@@ -82,6 +82,8 @@ impl CommandExecutor {
             inject_task,
             deliverable_id,
             force_new,
+            // #12077: the switch is read in the client, where the operator set it.
+            claude_sandbox: crate::core::claude_sandbox::sandbox_opted_in(),
         };
         match self.client().spawn_managed_session(&req).await {
             Ok(resp) => CommandResult::ManagedSpawned {
@@ -211,7 +213,13 @@ impl CommandExecutor {
     }
 
     /// `managed-send` — inject text into a managed session's pane.
-    pub(super) async fn managed_send(&self, target: &str, text: &str) -> CommandResult {
+    /// #12897: `origin` says whether the daemon checks the text as a relay.
+    pub(super) async fn managed_send(
+        &self,
+        target: &str,
+        text: &str,
+        origin: crate::client::command::SendAs,
+    ) -> CommandResult {
         if text.trim().is_empty() {
             return CommandResult::Error("send: text is required".to_string());
         }
@@ -219,14 +227,21 @@ impl CommandExecutor {
             Ok(s) => s.id,
             Err(err) => return err,
         };
-        match self.client().send_to_managed_session(&id, text).await {
+        match self
+            .client()
+            .send_to_managed_session(&id, text, origin)
+            .await
+        {
             // #11796: never print `sent` for a body that says it was not.
             Ok(resp) if !resp.sent => {
                 CommandResult::Error(format!("send failed: daemon reported sent=false for {id}"))
             }
+            // #12897: the daemon's `warning` rides on the result, so the CLI
+            // prints it on stderr (`managed_route::cli_warning`).
             Ok(resp) => CommandResult::ManagedSent {
                 id,
                 tmux_name: resp.tmux_name,
+                warning: resp.warning,
             },
             Err(e) => CommandResult::Error(format!("send failed: {e}")),
         }

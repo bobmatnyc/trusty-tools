@@ -20,9 +20,10 @@
 //! #11826 (parity window 7) adds `owner_wont_do` and the `user_state` step.
 //! MB1595 adds the PM-message intake (`pm_message`); PR-B2 the tm health
 //! `dep_degraded` step; the MB1595 fix round the `token` watcher.
-//! Steps owned elsewhere are left out: effort, dashboard, owner_* other than
-//! owner_answer (#11474) and owner_wont_do (#11826), auto_sleep and triage
-//! rules (#9801); the watchdog and Remote Control (#9779).
+//! #11881 adds the six other owner kinds the script raises (`owner_kinds`).
+//! Steps owned elsewhere are left out: dashboard, the owner_* steps not
+//! ported yet, auto_sleep and triage rules (#9801); the watchdog and Remote
+//! Control (#9779).
 //! Test: `tests/cycle_ported.rs` (the prototype's cycle tests, by name),
 //! `cycle_falls_back_to_transcript_when_status_ctx_is_none`,
 //! `failed_cycle_commits_nothing`.
@@ -34,12 +35,13 @@ use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
 use super::dep_health::{dep_health_step, read_tm_health};
-use super::events::read_events;
+use super::events::read_events_with;
 use super::host::{HostProbe, host_alerts};
 use super::inbox_alerts::{ctx_cycle_alerts, selftest_alerts};
 use super::listing::{Pane, capture, list_panes};
 use super::live_idle;
 use super::owner_answers::{ANSWER_KEY, WONT_DO_KEY, owner_answer_step};
+use super::owner_kinds::{KEYS as OWNER_KIND_KEYS, owner_kinds_step};
 use super::pm_intake::pm_intake_alerts;
 use super::push::{PushRoute, push_step};
 use super::routines::routine_alerts;
@@ -59,6 +61,7 @@ use super::windows::rename_windows;
 use super::zone::{read_zone, zone_alerts};
 use crate::classify::{Alert, PaneInfo, alert, dedup, evaluate, fleet_plan_alerts, parse_pane};
 use crate::error::{CycleError, TmuxError};
+use crate::inbox::cursor::Inbox;
 use crate::quiet::{is_test_fixture_session, read_quiet_sessions};
 use crate::self_ctx::self_ctx_tokens;
 use crate::serve::serve_fault_alerts;
@@ -302,16 +305,22 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     candidates.extend(selftest_alerts(&s.config.selftest_state, now));
     let failed = |e, log| Stopped::Failed(e, log);
-    match read_events(&s.config.events(), &mut state.events_offset, now) {
-        // #9822: a configured supervisor's own events drop too.
-        Ok(found) => candidates.extend(found.into_iter().filter(|a| !s.config.skips(&a.session))),
+    // #12433: the configured skip set (one source, `poller::skip`) drops events.
+    let skips = |session: &str| s.config.skips(session);
+    match read_events_with(&s.config.events(), &mut state.events_offset, now, &skips) {
+        Ok(found) => candidates.extend(found),
         Err(e) => return Err(failed(CycleError::Events(e), log)),
     }
     // See MB1595: fleet-poll.py's pm_intake_alerts, between events and host.
     let pm = &s.config.pm_messages;
+    // #11826: the acks and replies beside the queue hold an answered MCP message.
+    let read_inbox = Inbox {
+        dir: s.config.read_inbox.clone(),
+    };
     candidates.extend(pm_intake_alerts(
         &mut state.other,
         pm,
+        &read_inbox,
         now,
         s.dry_run,
         &mut log,
@@ -332,6 +341,9 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     // #11474: dashboard answers not yet relayed (fleet-poll.py's owner_answer step).
     let answers_ok = owner_answer_step(s.config, state, now, &mut candidates, &mut log);
+    // #11881: feedback, unpark, command, interactive, effort and steer, one
+    // read apart from the answers' so neither blocks the other.
+    let kinds_ok = owner_kinds_step(s.config, now, &mut candidates, &mut log);
     // PR-B2: tm health degraded because memory or search is down.
     let sock = s.config.tm_health_socket.as_deref();
     let (found, lines) = dep_health_step(sock, &read_tm_health, &mut state.other, now);
@@ -390,6 +402,12 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     if !user_state_ok {
         kept.extend(state.alerts.prefixed(USER_STATE_KEY));
+    }
+    if !kinds_ok {
+        // #11881: likewise the six owner kinds' keys.
+        for key in OWNER_KIND_KEYS {
+            kept.extend(state.alerts.prefixed(key));
+        }
     }
     let (new, suppressed) = dedup(&mut state.alerts, &candidates, now);
     state.alerts.restore(kept);

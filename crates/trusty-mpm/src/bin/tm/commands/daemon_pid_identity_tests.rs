@@ -113,11 +113,11 @@ fn real_pid_identity_never_calls_sleep_a_daemon() {
 }
 
 #[test]
-fn find_daemon_pids_finds_a_tm_daemon_process() {
+fn pid_identity_calls_a_tm_daemon_argv_a_daemon() {
     // A process named `tm` whose argv is exactly `tm daemon`: bash, reached
     // through a SYMLINK named `tm`, running the script `./daemon`, which blocks
-    // in the `read` builtin on a piped stdin — no child process. This is what
-    // `tm stop` must find.
+    // in the `read` builtin on a piped stdin — no child process. #12226: `tm
+    // stop` no longer scans by name; this pins the identity rule itself.
     // #9034: a symlink, never a copied executable. Writing a binary and then
     // exec'ing it races a sibling test thread's fork, which inherits the open
     // write fd and fails the exec with ETXTBSY. Only the `daemon` script is
@@ -136,8 +136,6 @@ fn find_daemon_pids_finds_a_tm_daemon_process() {
     );
     let pid = child.0.id();
     let identity = wait_for_identity(pid, PidIdentity::Daemon);
-    let found = super::super::daemon::find_daemon_pids().contains(&pid);
     drop(child);
     assert_eq!(identity, PidIdentity::Daemon, "`tm … daemon` is a daemon");
-    assert!(found, "find_daemon_pids must list a running tm daemon");
 }

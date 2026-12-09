@@ -49,9 +49,13 @@ DEFAULT_BATCH_SIZE = 256
 # Upper bound on the per-encode batch on MPS. Apple Silicon shares one unified
 # memory pool between CPU and GPU, so an unbounded batch (the parent may forward
 # a large TRUSTY_EMBED_BATCH_SIZE) can spike RSS and trigger jetsam. Clamp the
-# effective batch on MPS to keep the sidecar well under the ~800 MB peak the
-# spike measured.
-MPS_BATCH_CLAMP = 512
+# effective batch on MPS so one encode stays under the supervisor's footprint
+# ceiling.
+# #12387: the largest measured batch whose peak stays under the 4096 MB soft
+# ceiling. Peak phys_footprint, fp32, 512 texts x 256 tokens per request:
+# 512 -> 8126 MB, 256 -> 5047 MB, 128 -> 2431 MB, 64 -> 2026 MB. Throughput
+# at 128 (506 texts/s) matched 512 (462 texts/s).
+MPS_BATCH_CLAMP = 128
 
 
 def resolve_device(requested: str, mps_available: bool, cuda_available: bool) -> str:

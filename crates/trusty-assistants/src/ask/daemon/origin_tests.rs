@@ -1,0 +1,177 @@
+//! Which entry point a yes came through, over a real daemon socket (#12453).
+//!
+//! Why: a question sent through the MCP chat tool reached the daemon exactly
+//! as `ta ask` did, so its "yes" counted as the owner's and granted a pending
+//! write action. Only an owner channel may grant; a request with no origin
+//! (an older client, the console route) or an origin this build does not
+//! know grants nothing.
+//! What: each test proposes a send-mail action in an owner turn of the
+//! instance's plain thread, serves a daemon whose scripted model tries the
+//! action the way a write tool does ([`permission`] on the turn the engine
+//! set), sends one raw request line and reads what the gate decided.
+//! Test: this module IS the test surface.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use super::{factory, own_uid, raw_ask, serve, short_dir};
+use crate::ask::approval::{ApprovalCtx, AskTurn, permission, propose};
+use crate::ask::daemon::instance_socket_in;
+use crate::ask::mail::SEND_MAIL_KIND;
+use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
+use crate::ask::tests::{Scripted, empty_servers, instance, text};
+use crate::assistants::AssistantHome;
+use crate::handoff::architect::ask_thread_id;
+
+/// The account the action is proposed on.
+const ACCOUNT: &str = "ada@example.com";
+/// The owner's message that asked for the draft.
+const DRAFT_ASK: &str = "Email bob about lunch";
+
+/// Propose one send-mail action in an owner turn of `home`'s plain thread
+/// and log that finished turn, as the engine does; the id and payload.
+fn pending_mail(home: &AssistantHome) -> (String, Value) {
+    let ctx = ApprovalCtx {
+        home: home.path().to_path_buf(),
+        instance: home.id().as_str().to_string(),
+        turn: engine_turn(&ask_thread_id(home.id()), Some(DRAFT_ASK)),
+        account: ACCOUNT.to_string(),
+    };
+    let payload = json!({"to": ["bob@example.com"], "subject": "Lunch", "body": "Noon?"});
+    let id = propose(&ctx, SEND_MAIL_KIND, &payload)
+        .expect("proposed")
+        .id;
+    log_owner_turn(home.path(), None, DRAFT_ASK, "Reply yes to send it.");
+    (id, payload)
+}
+
+/// Send each of `lines` to a fresh daemon over a home holding one pending
+/// action. The model tries that action once per ask, as a write tool does
+/// with the id; returns each reply and each gate result (`Ok` means the
+/// action would have run).
+async fn gate_for(lines: &[Value]) -> (Vec<Value>, Vec<Result<(), String>>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let (id, payload) = pending_mail(&home);
+    let decided = Arc::new(Mutex::new(Vec::new()));
+    let (hook_home, hook_decided) = (home.clone(), Arc::clone(&decided));
+    let replies = lines.iter().map(|_| text("done")).collect();
+    let llm = Arc::new(Scripted::new(replies).on_call(move || {
+        let ctx = ApprovalCtx {
+            home: hook_home.path().to_path_buf(),
+            instance: hook_home.id().as_str().to_string(),
+            turn: AskTurn::current_or(ask_thread_id(hook_home.id())),
+            account: ACCOUNT.to_string(),
+        };
+        let result = permission(&ctx, SEND_MAIL_KIND, &id, &payload)
+            .map(drop)
+            .map_err(|e| e.to_string());
+        hook_decided.lock().expect("lock").push(result);
+    }));
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let mut replies = Vec::new();
+    for line in lines {
+        replies.push(raw_ask(&socket, &format!("{line}\n")).await);
+    }
+    running.finish().await;
+    let decided = decided.lock().expect("lock").clone();
+    (replies, decided)
+}
+
+/// Every reply is an answer and every gate call refused the action.
+fn assert_all_refused(replies: &[Value], decided: &[Result<(), String>], case: &str) {
+    for reply in replies {
+        assert_eq!(reply["answer"], "done", "{case}: {reply}");
+    }
+    assert_eq!(decided.len(), replies.len(), "{case}: {decided:?}");
+    for result in decided {
+        assert!(result.is_err(), "{case}: the action ran: {decided:?}");
+        // The fix's refusal, not some other one.
+        let refused = result.as_ref().err().map_or("", String::as_str);
+        assert!(refused.contains("owner's channel"), "{case}: {refused}");
+    }
+}
+
+/// The hole (#12453): an MCP-origin "yes" for a pending action is refused,
+/// and so is a later MCP turn, after that "yes" is in the turn log.
+#[tokio::test]
+async fn an_mcp_origin_yes_never_grants_a_pending_action() {
+    let (replies, decided) = gate_for(&[
+        json!({"protocol": 1, "question": "yes", "origin": "mcp"}),
+        json!({"protocol": 1, "question": "Send it now.", "origin": "mcp"}),
+    ])
+    .await;
+    assert_all_refused(&replies, &decided, "mcp");
+}
+
+/// The owner's channel still grants: a CLI-origin "yes" runs the action.
+#[tokio::test]
+async fn a_cli_origin_yes_grants_the_pending_action() {
+    let (replies, decided) =
+        gate_for(&[json!({"protocol": 1, "question": "yes", "origin": "cli"})]).await;
+    assert_eq!(replies[0]["answer"], "done", "{}", replies[0]);
+    assert_eq!(decided, [Ok(())]);
+}
+
+/// Fail closed: no origin (an older client) and an origin this build does
+/// not know are both answered, and neither grants.
+#[tokio::test]
+async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
+    for (case, line) in [
+        ("absent", json!({"protocol": 1, "question": "yes"})),
+        (
+            "unknown",
+            json!({"protocol": 1, "question": "yes", "origin": "satellite"}),
+        ),
+    ] {
+        let (replies, decided) = gate_for(&[line]).await;
+        assert_all_refused(&replies, &decided, case);
+    }
+}
+
+/// The console's `POST /api/console/assistants/{id}/ask` without a
+/// `thread_key` sends exactly `{"protocol":1,"question":…}` (pinned in
+/// trusty-console `tests/assistants_ask.rs`) into the instance's plain thread,
+/// the thread `ta ask` uses. Any loopback or tailnet caller can send it, so
+/// its "yes" grants nothing.
+#[tokio::test]
+async fn a_console_yes_without_a_thread_key_never_grants() {
+    let (replies, decided) = gate_for(&[json!({"protocol": 1, "question": "yes"})]).await;
+    assert_all_refused(&replies, &decided, "console");
+}
+
+/// The origin rides in the request at any protocol and is omitted when
+/// `None`; a request with no origin, or one this build does not know, still
+/// parses, so the ask is answered and only the gate refuses it.
+#[test]
+fn the_origin_travels_on_the_wire_and_an_unknown_one_still_parses() {
+    use crate::ask::AskKind;
+    use crate::ask::AskOrigin::{Cli, Mcp, Plan, Unknown};
+    use crate::ask::daemon::AskRequest;
+    use crate::ask::daemon::client::thread_request_line;
+
+    for (origin, wire) in [(Cli, "cli"), (Mcp, "mcp"), (Plan, "plan")] {
+        let (line, sent) =
+            thread_request_line("q", None, AskKind::Ask, None, Some(origin)).expect("request line");
+        let value: Value = serde_json::from_str(&line).expect("json");
+        assert_eq!((value["origin"].clone(), sent), (json!(wire), 1), "{line}");
+    }
+    let (line, _) = thread_request_line("q", None, AskKind::Ask, None, None).expect("request line");
+    assert_eq!(line, "{\"protocol\":1,\"question\":\"q\"}\n");
+    let old: AskRequest =
+        serde_json::from_str(r#"{"protocol":1,"question":"q"}"#).expect("old shape");
+    assert_eq!(old.origin, None);
+    let unknown: AskRequest =
+        serde_json::from_str(r#"{"protocol":1,"question":"q","origin":"satellite"}"#)
+            .expect("unknown origin");
+    assert_eq!(unknown.origin, Some(Unknown));
+}

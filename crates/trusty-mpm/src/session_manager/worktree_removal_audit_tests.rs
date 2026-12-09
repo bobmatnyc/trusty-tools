@@ -75,7 +75,13 @@ fn worktree_7885_the_agent_reaper_is_audited() {
     GitWorktreeFixture::commit_all_and_push(&wt, "landed");
     GitWorktreeFixture::stamp_agent_sentinel(&wt, "agent-7885reap");
     let (outcome, lines) = captured(|| {
-        crate::daemon::services::agent_worktree_reap::reap_worktree(&wt, "agent-7885reap", &[])
+        // #12339: the fixture's `origin` is no GitHub repository; inject "no PR".
+        crate::daemon::services::agent_worktree_reap::reap_worktree(
+            &wt,
+            "agent-7885reap",
+            &[],
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr,
+        )
     });
     assert!(
         matches!(

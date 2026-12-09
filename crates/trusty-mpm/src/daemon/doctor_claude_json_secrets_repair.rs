@@ -23,17 +23,36 @@ use trusty_common::launchd_secrets::{PlistCredentialEntry, PlistSecret};
 
 use super::doctor_claude_json_secrets::{
     CHECK_NAME, ClaudeJsonFinding, CredentialClass, EnvCredential, credential_entries, is_wide,
-    mode_of, scan_claude_json,
+    mode_of, roots, scan_claude_json,
 };
 use super::doctor_launchd_secrets_repair::import_all;
 use crate::core::doctor_repair::{RepairMode, RepairStep, StepStatus};
 
-/// Repair `<config_dir>/.claude.json` against the default credential store.
+/// Repair `<config_dir>/.claude.json` against the default credential store,
+/// then tighten a loose legacy root.
 ///
 /// Why/What: see the module doc. A clean dir produces no steps.
-/// Test: as [`repair_with_store`].
-pub fn repair_claude_json_secrets(config_dir: &Path, mode: RepairMode) -> Vec<RepairStep> {
-    repair_with_store(config_dir, mode, default_store().as_ref())
+/// Test: as [`repair_with_store`] and [`legacy_root_steps`].
+pub fn repair_claude_json_secrets(
+    config_dir: &Path,
+    legacy_root: Option<&Path>,
+    mode: RepairMode,
+) -> Vec<RepairStep> {
+    let mut steps = repair_with_store(config_dir, mode, default_store().as_ref());
+    steps.extend(legacy_root_steps(legacy_root, mode));
+    steps
+}
+
+/// `chmod 700` on the legacy root when it exists and is not 0700 (#11195).
+///
+/// What: the root directory only; no file inside it is read or chmod-ed.
+/// Test: `fix_tightens_a_wide_legacy_root`, `fix_is_silent_on_a_missing_legacy_root`.
+pub(crate) fn legacy_root_steps(legacy_root: Option<&Path>, mode: RepairMode) -> Vec<RepairStep> {
+    legacy_root
+        .and_then(roots::loose_root)
+        .map(|loose| roots::tighten_root(&loose.path, mode))
+        .into_iter()
+        .collect()
 }
 
 /// [`repair_claude_json_secrets`] against an injected store.
@@ -97,7 +116,7 @@ pub(crate) fn repair_with_store(
     }
     // #11195: launch re-applies this; `--fix` does it now.
     if finding.dir_too_wide() {
-        steps.push(tighten_dir(config_dir, mode));
+        steps.push(roots::tighten_root(config_dir, mode));
     }
     for (sibling, _) in &finding.wide_siblings {
         steps.push(tighten(
@@ -260,29 +279,6 @@ fn tighten(path: &Path, mode: RepairMode, note: &str) -> RepairStep {
         Ok(()) => step(path, what, StepStatus::Applied { backup: None }),
         Err(e) => step(
             path,
-            what,
-            StepStatus::Failed(format!("chmod failed: {}", e.kind())),
-        ),
-    }
-}
-
-/// Plan or apply `chmod 700` on the config dir (#11195).
-fn tighten_dir(dir: &Path, mode: RepairMode) -> RepairStep {
-    let what = "tighten the directory to 0700".to_string();
-    if mode == RepairMode::DryRun {
-        return step(dir, what, StepStatus::Planned);
-    }
-    #[cfg(unix)]
-    let result = {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-    };
-    #[cfg(not(unix))]
-    let result: std::io::Result<()> = Ok(());
-    match result {
-        Ok(()) => step(dir, what, StepStatus::Applied { backup: None }),
-        Err(e) => step(
-            dir,
             what,
             StepStatus::Failed(format!("chmod failed: {}", e.kind())),
         ),

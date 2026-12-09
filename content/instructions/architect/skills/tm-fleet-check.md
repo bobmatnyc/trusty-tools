@@ -3,7 +3,7 @@ name: tm-fleet-check
 description: The Architect's supervision pass. Read the records, verify the observation channel, discover the live tmux sessions, read the poller's alerts and any push events, capture the panes that need it (a full poll when there are no events), answer high-confidence prompts, escalate the rest to the user, check the work against the goals, and update the records in `local/`. Architect only.
 user-invocable: true
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 category: monitoring
 tags: [architect, fleet, monitoring, tmux]
 effort: high
@@ -118,10 +118,12 @@ its `CLAUDE.md`.
    exit status 1, means the pane could not be captured: send nothing.
 8. **Send with the two-step pattern**, never in one call.
    `scripts/relay.sh <session> '<text>'` types the text, checks the box and
-   presses Enter only when both checks pass; then capture to confirm:
+   presses Enter only when both checks pass; then capture to confirm. The
+   text carries `Task: <id>` with the Intent Ledger task it serves
+   (`architect-tmux-ops`, "The two-step send"):
 
    ```sh
-   scripts/relay.sh <session> '[<Name> Architect HH:MMZ] Architect answer: … (basis: …)'
+   scripts/relay.sh <session> '[<Name> Architect HH:MMZ] Architect answer: … (basis: …) Task: <id>'
    tmux capture-pane -p -t '=<session>:' -S -20    # a submitted turn and an acknowledgement
    ```
 

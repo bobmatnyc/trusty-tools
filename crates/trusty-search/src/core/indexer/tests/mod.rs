@@ -110,6 +110,10 @@ mod deferred_corpus_12064;
 mod embed_pool_routing;
 // #9284: chunks cut at the embedder window are counted and warned on.
 mod embed_window_9284;
+// #10664: embedder identity stamped on build, compared at load.
+mod embedder_identity_10664;
+// #10664 D3b: a mismatched index is text-only and rebuilds by itself.
+mod auto_rebuild_10664;
 mod eviction_kg_paths;
 mod exact_match_floor;
 mod exact_match_perf;
@@ -129,4 +133,6 @@ mod sops_8922;
 mod stage_timings_10195;
 mod window_split_10481;
 mod window_split_10504;
+// #12315: the batch writer removes a file's prior chunks before it commits.
+mod window_split_12315;
 mod zero_chunk_8976;

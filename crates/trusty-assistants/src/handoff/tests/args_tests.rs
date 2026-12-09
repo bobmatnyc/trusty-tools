@@ -20,7 +20,17 @@ fn the_target_is_required_and_checked() {
         matches!(&err, HandoffError::UnknownTarget(t) if t == "tx"),
         "{err:?}"
     );
-    assert!(err.to_string().contains("expected `tm` or `tc`"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("expected `tm`, `tc` or `architect`"),
+        "{err}"
+    );
+    // #12453 M22: the Architect takes only an approved proposal.
+    let err = parse_args(&words(&["izzie", "--to", "architect", "do"])).expect_err("architect");
+    assert!(
+        matches!(err, HandoffError::ArchitectNeedsProposal),
+        "{err:?}"
+    );
 
     let err = parse_args(&words(&["izzie", "--to"])).expect_err("dangling --to");
     assert!(matches!(err, HandoffError::MissingValue("--to")), "{err:?}");

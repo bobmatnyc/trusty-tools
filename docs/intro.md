@@ -11,6 +11,33 @@ README and rustdoc. Cross-cutting behavior contracts live in
 [`docs/specs/`](specs/README.md), and architectural decisions live in
 [`docs/adr/`](adr/README.md).
 
+## Start here
+
+Setup takes three steps. You do not configure any crate by hand.
+
+1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
+   services it needs) and the Architect's files. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Run `tm architect`.** The installer prints this as its next step. It
+   starts the Architect and attaches to it:
+
+   ```bash
+   tm architect
+   ```
+
+3. **Ask the Architect to configure the rest.** It knows which crate does
+   what, and it changes settings for you on request.
+
+The installer does all deterministic installation. The Architect does the
+configuration and optimization that need judgment.
+
+The direct `tctl install` route is the manual route, in
+[Install and Run trusty-mpm](getting-started/install-and-run-tm.md#manual-route-tctl-install).
+
 ## How this book is organized
 
 - **Architecture Decisions** — workspace-wide ADRs (Nygard format). The bar for
@@ -27,8 +54,7 @@ README and rustdoc. Cross-cutting behavior contracts live in
 - Workspace-wide decisions live in [`docs/adr/`](adr/README.md); crate-specific
   decisions live in `docs/<crate>/decisions/`.
 - Each top-level package's `README.md` and rustdoc stay **in-crate**. Extended
-  product documentation lives here when needed. See
-  [ADR-0001](adr/0001-docs-live-top-level.md) and the
+  product documentation lives here when needed. See the
   [documentation layout](reference/documentation-layout.md).
 
 For build commands, conventions, and the full crate inventory, see the

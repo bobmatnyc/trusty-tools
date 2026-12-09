@@ -162,7 +162,8 @@ fn default_global_top_k() -> usize {
 /// `a_slow_embed_degrades_to_lexical_and_still_searches_every_index`,
 /// `the_fan_out_deadline_starts_after_the_query_embed`,
 /// `global_search_skips_an_index_that_misses_the_deadline`,
-/// `an_index_whose_search_errors_marks_the_fan_out_partial`.
+/// `an_index_whose_search_errors_marks_the_fan_out_partial`,
+/// `fan_out_reports_bm25_truncation_over_the_cap` (#12809).
 pub(crate) async fn global_search_report(
     state: &Arc<SearchAppState>,
     req: GlobalSearchRequest,
@@ -226,6 +227,10 @@ pub(crate) async fn global_search_report(
             "rehydrating_indexes_skipped": 0_usize,
             "deadline_indexes_skipped": 0_usize,
             "deadline_skipped_index_ids": Vec::<String>::new(),
+            // #12809: same contract — present on every response.
+            "bm25_truncated": false,
+            "bm25_docs_dropped": 0_u64,
+            "bm25_truncated_index_ids": Vec::<String>::new(),
             "per_index_deadline_ms": per_index_deadline_ms,
             "query_embed": "not_run",
             "embed_degraded": false,
@@ -377,6 +382,10 @@ pub(crate) async fn global_search_report(
     crate::core::indexer::query_timings::mark(crate::core::indexer::QueryPhase::Fanout);
     // #10195: the targets, captured for the one `info` line below.
     let targets = active_ids.clone();
+    // #10534: every routed index records the read for the retention clock.
+    for id in &targets {
+        super::query_stamp::record_query_stamp(state, id).await;
+    }
     let deadline_at = tokio::time::Instant::now() + per_index_deadline;
     // #4087 / #5917 / #6581 / #9027: every way an index can contribute no lane
     // is classified by `search_one_index` and counted below, so a partial
@@ -522,6 +531,13 @@ pub(crate) async fn global_search_report(
         "rehydrating_indexes_skipped": deadline_skipped,
         "deadline_indexes_skipped": deadline_skipped,
         "deadline_skipped_index_ids": skips.deadline_ids,
+        // #12809: the fan-out's form of `meta.bm25_truncated` /
+        // `meta.bm25_docs_dropped`: some searched index's BM25 corpus cap kept
+        // chunks out of its lexical lane; those chunks can only match
+        // semantically. The ids name which indexes.
+        "bm25_truncated": !skips.bm25_truncated_ids.is_empty(),
+        "bm25_docs_dropped": skips.bm25_docs_dropped,
+        "bm25_truncated_index_ids": skips.bm25_truncated_ids,
         // One deadline for the whole fan-out, not a per-index budget.
         "per_index_deadline_ms": per_index_deadline_ms,
         // #9027: how the one query embed ended — `embedded`, `failed`,

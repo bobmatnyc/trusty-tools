@@ -522,3 +522,68 @@ fn authoritative_tier_treats_unknown_and_false_identically() {
         with_true.message
     );
 }
+
+/// #12412: a sandbox client's `/health` is answered by the SANDBOX daemon while
+/// launchd reports the PRODUCTION pid. In an isolated environment the row must
+/// not condemn that mismatch, must name no host pid or `kill`, and must not
+/// query launchd at all.
+#[test]
+fn isolated_environment_never_prescribes_killing_the_host_daemon_12412() {
+    let snapshot: HealthSnapshot =
+        serde_json::from_str(r#"{"status":"ok","pid":222,"supervised":false,"version":"1.3.0"}"#)
+            .expect("a /health payload parses");
+    let probed = std::cell::Cell::new(false);
+    let check = orphan_check_with(
+        Some(&snapshot),
+        true,
+        || {
+            probed.set(true);
+            launchd_probe::DaemonLabelProbe::Registered(LABEL.to_string())
+        },
+        |_| {
+            probed.set(true);
+            Ownership::Running(111)
+        },
+    );
+    assert!(
+        !matches!(check.status, CheckStatus::Fail | CheckStatus::Warn),
+        "isolated client got {:?}: {}",
+        check.status,
+        check.message
+    );
+    for forbidden in ["kill", "-TERM", "111"] {
+        assert!(
+            !check.message.contains(forbidden),
+            "message names `{forbidden}`: {}",
+            check.message
+        );
+    }
+    assert!(check.message.contains("isolated"), "{}", check.message);
+    assert!(!probed.get(), "a sandbox client queried the host's launchd");
+}
+
+/// #12412: outside isolation the same pid mismatch still fails, and both launchd
+/// probes run, so a guard stuck at `true` fails this test.
+#[test]
+fn host_environment_still_probes_launchd_and_fails_the_mismatch_12412() {
+    let snapshot: HealthSnapshot =
+        serde_json::from_str(r#"{"status":"ok","pid":222,"supervised":false,"version":"1.3.0"}"#)
+            .expect("a /health payload parses");
+    let (label_probed, ownership_probed) =
+        (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let check = orphan_check_with(
+        Some(&snapshot),
+        false,
+        || {
+            label_probed.set(true);
+            launchd_probe::DaemonLabelProbe::Registered(LABEL.to_string())
+        },
+        |_| {
+            ownership_probed.set(true);
+            Ownership::Running(111)
+        },
+    );
+    assert_eq!(check.status, CheckStatus::Fail, "{}", check.message);
+    assert!(label_probed.get(), "the label probe was not called");
+    assert!(ownership_probed.get(), "the ownership probe was not called");
+}

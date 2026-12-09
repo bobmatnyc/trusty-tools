@@ -585,15 +585,13 @@ impl CodeIndexer {
                     // nonzero value from a PRIOR rehydrate.
                     metrics::gauge!("trusty_bm25_docs_dropped", "index" => index_id.clone())
                         .set(dropped as f64);
-                    if dropped > 0 {
-                        tracing::warn!(
-                            corpus_size = n_chunks,
-                            dropped,
-                            "index '{index_id}': BM25 corpus cap reached during rehydrate — \
-                             {dropped} of {n_chunks} chunks are not lexically searchable \
-                             (issue #3684; override with TRUSTY_BM25_CORPUS_CAP)"
-                        );
-                    }
+                    // #12809: the shared warning names the cap too.
+                    crate::core::bm25::warn_load_truncation(
+                        &index_id,
+                        "rehydrate",
+                        n_chunks,
+                        dropped,
+                    );
 
                     // Phase 2: chunk map.
                     {

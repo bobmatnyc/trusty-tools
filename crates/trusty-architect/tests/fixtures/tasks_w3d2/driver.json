@@ -1,0 +1,1452 @@
+{
+ "globs": [
+  {
+   "expected": true,
+   "name": "tm-skip-a"
+  },
+  {
+   "expected": true,
+   "name": "tm-skip-"
+  },
+  {
+   "expected": true,
+   "name": "tm-archx"
+  },
+  {
+   "expected": false,
+   "name": "tm-arch"
+  },
+  {
+   "expected": false,
+   "name": "tm-archxy"
+  },
+  {
+   "expected": true,
+   "name": "tm-xz"
+  },
+  {
+   "expected": true,
+   "name": "tm-yz"
+  },
+  {
+   "expected": false,
+   "name": "tm-zz"
+  },
+  {
+   "expected": false,
+   "name": "TM-SKIP-a"
+  },
+  {
+   "expected": false,
+   "name": "tm-other"
+  }
+ ],
+ "step": [
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "fresh_send",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ],
+     [
+      "tm-b",
+      1795175300.0
+     ],
+     [
+      "tm-c",
+      null
+     ],
+     [
+      "tm-skip-1",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-b\", \"outcome\": \"skip\", \"reason\": \"no_unblocked_work (no open task or owed item)\", \"dry_run\": false}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-skip-1\", \"outcome\": \"skip\", \"reason\": \"skip_list\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}, \"tm-b\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"no_unblocked_work (no open task or owed item)\"}, \"tm-c\": {\"sent\": []}, \"tm-skip-1\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"skip_list\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "short_idle",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175900.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175900, \"sent_ep\": false, \"logged\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "closed",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "band_closed",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"band_not_open (closed)\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"band_not_open (closed)\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": null,
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "band_none",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"band_not_open (None)\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"band_not_open (None)\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "projection_unknown",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": null,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"projection_unknown\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "projection_high",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 95.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"projection 95% >= 95%\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"projection 95% >= 95%\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "projection_round",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 97.5,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"projection 98% >= 95%\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"projection 98% >= 95%\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "quiet",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "quiet": [
+     "tm-a"
+    ],
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"quiet_session\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"quiet_session\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "multi": {
+     "left": 3.0,
+     "pct": null
+    },
+    "name": "multi_unknown",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"projection_unknown\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "multi": {
+     "left": 3.0,
+     "pct": 96.5
+    },
+    "name": "multi_high",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"weekly 96% >= 95% (switch account)\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"weekly 96% >= 95% (switch account)\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "multi": {
+     "left": 0.0,
+     "pct": 10.0
+    },
+    "name": "multi_noleft",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"no capacity across accounts\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"no capacity across accounts\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "multi": {
+     "left": 2.5,
+     "pct": 10.0
+    },
+    "name": "multi_ok",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": null,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "dry_run": true,
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "dry_run",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ],
+     [
+      "tm-b",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": null,
+    "printed": [
+     "  work-driver {\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"would_send (2 unblocked of 2 tasks, 0 owed)\", \"dry_run\": true}",
+     "  work-driver {\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-b\", \"outcome\": \"skip\", \"reason\": \"no_unblocked_work (no open task or owed item)\", \"dry_run\": true}"
+    ],
+    "sends": [],
+    "state": null
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {
+     "tm-a": false
+    },
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "busy_box",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "send_fails",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {
+     "tm-a": [
+      false,
+      "relay refused: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ]
+    },
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"failed\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"relay refused: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "already_sent_episode",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0], \"episode\": 1795175300, \"sent_ep\": true}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0], \"episode\": 1795175300, \"sent_ep\": true}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "cap_reached",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ],
+     [
+      "tm-gone",
+      null
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0]}}"
+   },
+   "expected": {
+    "alerts": [
+     {
+      "detail": "tm-a: work cue sent 3 times in 24 h; no more until the window clears",
+      "fp": "tm-a@20777",
+      "kind": "work_driver_maxed",
+      "session": "tm-a"
+     }
+    ],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\", \"maxed_alerted\": 1795176000.0}, \"tm-gone\": {\"sent\": []}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "cap_alerted_recent",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"maxed_alerted\": 1795175990.0}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"maxed_alerted\": 1795175990.0, \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "prune_state",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795086000.0], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": null}, \"tm-gone\": {\"sent\": [1795175950.0]}, \"tm-old\": {\"sent\": [1795086000.0]}, \"tm-junk\": 5}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}, \"tm-gone\": {\"sent\": [1795175950.0]}, \"tm-old\": {\"sent\": [1795086000.0]}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "rearm",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      null
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0], \"episode\": 5, \"sent_ep\": true, \"logged\": \"x\"}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0], \"sent_ep\": true, \"logged\": \"x\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "new_episode",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0], \"episode\": 5, \"sent_ep\": true, \"logged\": \"skip_list\"}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "same_reason_once",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-b",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-b\": {\"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"no_unblocked_work (no open task or owed item)\"}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-b\": {\"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"no_unblocked_work (no open task or owed item)\", \"sent\": []}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "stamp_unchanged",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": {
+     "tm-a": 1234.5
+    },
+    "state_in": "{\"tm-a\": {\"sent\": [], \"cue_stamp\": 1234.5}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"il_unchanged_since_last_cue\", \"dry_run\": false}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [], \"cue_stamp\": 1234.5, \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"il_unchanged_since_last_cue\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "stamp_changed",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": {
+     "tm-a": 1300.25
+    },
+    "state_in": "{\"tm-a\": {\"sent\": [], \"cue_stamp\": 1234.5}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795176000.0], \"cue_stamp\": 1300.25, \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "corrupt_state",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{not json"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "list_state",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "[1, 2]"
+   },
+   "expected": {
+    "error": "AttributeError"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "int_since",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"sent\", \"reason\": \"2 unblocked of 2 tasks, 0 owed\", \"result\": \"sent\", \"idle_min\": 11}\n",
+    "printed": [],
+    "sends": [
+     [
+      "tm-a",
+      "[Architect relay] Work driver: you are idle with unblocked work in your IL. Take your highest-ranked unblocked item and run it to a pin ask; no polling (block on a PID), sonnet for routine agents. If nothing is unblocked, reply with one line saying why."
+     ]
+    ],
+    "state": "{\"tm-a\": {\"sent\": [1795176000.0], \"episode\": 1795175300, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": null}}"
+   }
+  }
+ ],
+ "unblocked": [
+  {
+   "expected": [
+    0,
+    "no open task or owed item"
+   ],
+   "state": {}
+  },
+  {
+   "expected": [
+    1,
+    "1 unblocked of 1 tasks, 0 owed"
+   ],
+   "state": {
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "open"
+     },
+     {
+      "id": "zyx-T1c",
+      "status": "done"
+     }
+    ]
+   }
+  },
+  {
+   "expected": [
+    0,
+    "1 open tasks, 0 owed, none unblocked"
+   ],
+   "state": {
+    "session": {
+     "waiting_on": [
+      {
+       "what": "answer on ZYX-T0B",
+       "who": "Owner"
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "running"
+     }
+    ]
+   }
+  },
+  {
+   "expected": [
+    2,
+    "2 unblocked of 1 tasks, 1 owed"
+   ],
+   "state": {
+    "session": {
+     "owed": [
+      {
+       "check": "ci",
+       "ref": "#12"
+      }
+     ],
+     "waiting_on": [
+      {
+       "what": "zyx-T0b",
+       "who": "peer"
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "open"
+     }
+    ]
+   }
+  },
+  {
+   "expected": [
+    1,
+    "1 unblocked of 0 tasks, 2 owed"
+   ],
+   "state": {
+    "session": {
+     "owed": [
+      {
+       "ref": "#12"
+      },
+      {
+       "check": "lint"
+      },
+      "junk"
+     ],
+     "waiting_on": [
+      {
+       "what": "#12 please",
+       "who": "lead"
+      }
+     ]
+    },
+    "tasks": []
+   }
+  },
+  {
+   "expected": [
+    1,
+    "1 unblocked of 2 tasks, 0 owed"
+   ],
+   "state": {
+    "session": {
+     "waiting_on": [
+      {
+       "what": "zyx-t0b",
+       "who": "owner"
+      },
+      {
+       "who": "owner"
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "open"
+     },
+     "junk",
+     {
+      "status": "open"
+     }
+    ]
+   }
+  },
+  {
+   "expected": [
+    1,
+    "1 unblocked of 1 tasks, 0 owed"
+   ],
+   "state": {
+    "session": "not a dict",
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "open"
+     }
+    ]
+   }
+  },
+  {
+   "expected": [
+    0,
+    "no open task or owed item"
+   ],
+   "state": {
+    "session": {
+     "owed": []
+    },
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "parked"
+     }
+    ]
+   }
+  }
+ ]
+}

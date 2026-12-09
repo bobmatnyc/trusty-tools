@@ -274,6 +274,8 @@ impl SessionRegistry {
                 entry.context_budget = Some(snapshot);
             }
         }
+        // #12518 (S2b): the budget slot of a managed session.
+        self.stage_durable_budget(id);
         self.record(
             id,
             Event::ContextBudget {

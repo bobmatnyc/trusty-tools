@@ -545,7 +545,7 @@ fn is_ssh_public_key_name(basename: &str) -> bool {
 /// `denies_a_glob_that_expands_onto_a_secret_file`,
 /// `allows_program_text_that_only_looks_like_a_brace_group`,
 /// `denies_program_text_with_an_unresolvable_brace_word`.
-fn denies_as_a_read_target(path: &str, scan: Scan) -> bool {
+pub(crate) fn denies_as_a_read_target(path: &str, scan: Scan) -> bool {
     // #8523: pm2's `save` file holds every managed process's environment.
     if names_a_process_manager_dump(path) {
         return true;
@@ -1430,7 +1430,7 @@ pub(crate) fn command_basename(token: &str) -> String {
 
 /// The deny reason, naming the file, the command that named it, and the way
 /// through (issue #7266).
-fn deny_reason(target: &str, how: &str) -> String {
+pub(crate) fn deny_reason(target: &str, how: &str) -> String {
     // #10761: an unreadable bracket word is refused for that, not its class.
     if let Some(reason) = unreadable_reason(target, how) {
         return reason;
@@ -1575,7 +1575,7 @@ mod tests {
     /// list exactly as it denies written directly.
     const WORD_LIST_BYPASS_CORPUS: &[&str] = &[
         "for f in ~/.aws/credentials; do cat $f; done",
-        "for f in /Users/masa/.aws/credentials; do cat $f; done",
+        "for f in /home/user/.aws/credentials; do cat $f; done",
         "for f in .aws/credentials; do cat $f; done",
         "for f in /var/run/secrets/kubernetes.io/serviceaccount/token; do cat $f; done",
         "for f in /etc/secrets; do cat $f; done",
@@ -2738,14 +2738,14 @@ mod tests {
     fn denies_a_pm2_dump_read_8523() {
         for command in [
             "cat ~/.pm2/dump.pm2",
-            "python3 -c 'import json; print(json.load(open(\"/Users/x/.pm2/dump.pm2\")))'",
+            "python3 -c 'import json; print(json.load(open(\"/home/user/.pm2/dump.pm2\")))'",
             "jq . ~/.pm2/dump.pm2.bak",
             "cat ~/.pm2/*",
         ] {
             let reason = eval(command).unwrap_or_else(|| panic!("`{command}` must deny"));
             assert!(reason.contains("dump.pm2"), "{reason}");
         }
-        let read = serde_json::json!({"file_path": "/Users/x/.pm2/dump.pm2"});
+        let read = serde_json::json!({"file_path": "/home/user/.pm2/dump.pm2"});
         assert!(evaluate_secret_file_read_tool("Read", Some(&read)).is_some());
         for command in [
             "ls -la ~/.pm2/dump.pm2",
@@ -2760,7 +2760,7 @@ mod tests {
     /// home recurses into `dump.pm2`. ALLOWED on `8dfcf2e1e`.
     #[test]
     fn denies_a_grep_over_the_pm2_home_8523() {
-        for path in ["/Users/x/.pm2", "/Users/x/.pm2/", "~/.pm2", ".pm2"] {
+        for path in ["/home/user/.pm2", "/home/user/.pm2/", "~/.pm2", ".pm2"] {
             let grep = serde_json::json!({"pattern": ".", "path": path, "output_mode": "content"});
             assert!(
                 evaluate_secret_file_read_tool("Grep", Some(&grep)).is_some(),

@@ -100,6 +100,26 @@ def test_poll_step_wakes_and_logs_held(tmp_path, monkeypatch):
     assert all(h["decision"] == "log" for h in held)
 
 
+def test_poll_step_holds_an_mcp_message_already_acked_or_replied(tmp_path, monkeypatch):
+    """#11826: an MCP message acked or replied is held; a PM's own acked message still wakes."""
+    monkeypatch.setenv("SUPERVISOR_INBOX_DIR", str(tmp_path))
+    monkeypatch.setenv("ARCHITECT_INBOX_DIR", str(tmp_path))
+    msgs = [M("decision", source="mcp", session="mcp:a", text="acked"),
+            M("decision", session="mcp:b", text="replied only"),
+            M("decision", source="mcp", session="mcp:c", text="open"),
+            M("decision", session="tm-a", text="a PM's own, acked")]
+    _write(pi.messages_path(), *msgs)
+    ids = [pi.msg_id(x) for x in (tmp_path / "pm-messages.jsonl").read_text().splitlines()]
+    _write(tmp_path / "pm-acks.jsonl", {"id": ids[0], "outcome": "o"}, {"id": ids[3], "outcome": "o"})
+    _write(tmp_path / "mcp-replies.jsonl", {"id": ids[1]})
+    mk = lambda kind, fp, detail, session, pane, now: {"kind": kind, "fingerprint": fp, "detail": detail}
+    out = tmp_path / "triage.jsonl"
+    alerts = pi.poll_step({}, mk, NOW, str(out))
+    assert [a["fingerprint"] for a in alerts] == [ids[2], ids[3]]
+    held = [json.loads(x) for x in out.read_text().splitlines()]
+    assert [(h["id"], h["reason"]) for h in held] == [(i, "mcp message already acked or replied") for i in ids[:2]]
+
+
 def test_poll_step_dry_run_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERVISOR_INBOX_DIR", str(tmp_path))
     monkeypatch.setenv("ARCHITECT_INBOX_DIR", str(tmp_path))

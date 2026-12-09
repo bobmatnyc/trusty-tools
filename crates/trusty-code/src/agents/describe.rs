@@ -362,12 +362,22 @@ pub(crate) fn describe_agent(
     let disk_path = disk_file(dir, name);
     let mut warnings: Vec<String> = Vec::new();
 
+    // #12707: a user-level agent is labelled and located, not called embedded.
+    let user_path = match (&disk_path, name.contains(':')) {
+        (None, false) => {
+            super::user_tier::resolve_user_agent(&super::user_tier::process_user_agent_dirs(), name)
+                .map(|(path, _)| path)
+        }
+        _ => None,
+    };
     let (tier, cfg) = match resolve_agent(dir, name) {
         Ok(cfg) => {
             let tier = if disk_path.is_some() {
                 disk_tier
             } else if name.contains(':') {
                 "plugin"
+            } else if user_path.is_some() {
+                "user"
             } else {
                 "embedded"
             };
@@ -404,7 +414,7 @@ pub(crate) fn describe_agent(
     Ok(json!({
         "name": cfg.as_ref().map_or_else(|| name.to_string(), |c| c.agent.name.clone()),
         "tier": tier,
-        "path": disk_path.as_ref().map(|p| p.display().to_string()),
+        "path": disk_path.as_ref().or(user_path.as_ref()).map(|p| p.display().to_string()),
         "role": cfg.as_ref().and_then(|c| c.agent.role.clone()),
         "description": cfg.as_ref().and_then(|c| c.agent.description.clone()),
         "model": cfg.as_ref().and_then(|c| c.agent.model.clone()),

@@ -46,7 +46,7 @@ What: five subcommands, each failing closed with a named reason.
       read by scripts/check_architect_subproject.sh) to
       content/instructions/architect/** (#9996). Fails on a missing pattern file,
       an empty or engine-rejected pattern, or a missing scan root.
-  public-leaks [--update-baseline] [PATH ...]
+  public-leaks [--update-baseline] [--require-private-names] [PATH ...]
       Every tracked text file (or PATH ...) against scripts/public_leak_patterns.txt,
       with a shrink-only baseline; see scripts/public_leaks.py.
 
@@ -535,6 +535,7 @@ def main():
     sub.add_parser("leaks")
     pub = sub.add_parser("public-leaks")
     pub.add_argument("--update-baseline", action="store_true")
+    pub.add_argument("--require-private-names", action="store_true")  # #12444: strict names lane
     pub.add_argument("paths", nargs="*")
     args = parser.parse_args()
     try:
@@ -548,7 +549,8 @@ def main():
             import public_leaks  # same directory; lazy so the other modes need only this file
 
             root = Path(os.environ.get("PUBLIC_LEAK_ROOT") or REPO_ROOT)
-            public_leaks.run(root, load_leak_rules, leak_findings, Fail, args.paths, args.update_baseline)
+            public_leaks.run(root, load_leak_rules, leak_findings, Fail, args.paths, args.update_baseline,
+                             args.require_private_names)
         else:
             cmd_sync(REPO_ROOT)
     except Fail as err:

@@ -1,0 +1,491 @@
+{
+ "now": 1795176000.0,
+ "items": [
+  {
+   "id": "T93",
+   "version": 3,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "il": "zyx-T0b",
+    "title": "port the block",
+    "created": "2026-11-18T08:00:00Z",
+    "refs": [
+     "own/repo#12",
+     "ci:own/repo:main"
+    ],
+    "session": "tm-z",
+    "last_msg_at": "2026-11-20T09:00:00Z"
+   }
+  },
+  {
+   "id": "T94",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "created": "2026-11-19T00:00:00Z",
+    "last_signal_at": "2026-11-20T11:00:00Z",
+    "refs": [
+     "own/repo#12"
+    ]
+   }
+  },
+  {
+   "id": "T95",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "parked": true,
+    "created": "2026-11-01"
+   }
+  },
+  {
+   "id": "T96",
+   "version": 2,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "last_signal_at": "2026-11-19T06:00:00Z",
+    "refs": [
+     "own/repo#13"
+    ],
+    "title": "quiet one"
+   }
+  },
+  {
+   "id": "T97",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open"
+   }
+  },
+  {
+   "id": "T98",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "done",
+    "created": "2026-11-01",
+    "refs": [
+     "own/repo#12"
+    ]
+   }
+  },
+  {
+   "id": "T99",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "created": "2026-11-20T11:30:00Z",
+    "refs": [
+     "git:/work/zyx:main"
+    ],
+    "il": null,
+    "session": null
+   }
+  },
+  {
+   "id": "Tab",
+   "version": 1,
+   "data": {
+    "kind": "decision",
+    "status": "open",
+    "created": "2026-11-01"
+   }
+  }
+ ],
+ "ledgers": [
+  [
+   "tm-zyx",
+   {
+    "code": "zyx",
+    "v": 1,
+    "next": {},
+    "goals": [],
+    "items": [],
+    "tasks": [
+     {
+      "id": "zyx-T0b",
+      "status": "open",
+      "created": "2026-11-18T08:00:00Z",
+      "title": "a"
+     },
+     {
+      "id": "zyx-T0c",
+      "status": "running",
+      "last_msg_at": "2026-11-20T10:00:00Z",
+      "title": "b"
+     },
+     {
+      "id": "zyx-T0d",
+      "status": "open"
+     },
+     {
+      "id": "zyx-T0e",
+      "status": "open",
+      "last_signal_at": "2026-11-19T10:00:00Z",
+      "created": "2026-11-01"
+     },
+     {
+      "id": "zyx-T0f",
+      "status": "parked"
+     },
+     {
+      "id": "zyx-T10",
+      "status": "done"
+     }
+    ],
+    "config": {
+     "wip_cap": 3
+    }
+   }
+  ],
+  [
+   "tm-wvu",
+   {
+    "code": "wvu",
+    "v": 1,
+    "next": {},
+    "goals": [],
+    "items": [],
+    "tasks": [
+     {
+      "id": "wvu-T01",
+      "status": "running",
+      "created": "2026-11-20"
+     }
+    ],
+    "config": {
+     "wip_cap": true
+    }
+   }
+  ]
+ ],
+ "msgs": [
+  {
+   "ts": "2026-11-20T09:00:00Z",
+   "sender": "mcp:pm-a",
+   "kind": "progress",
+   "text": "did it\nTask: zyx-T0b@1118"
+  },
+  {
+   "ts": "2026-11-20T09:05:00Z",
+   "sender": "pm-a",
+   "kind": "done",
+   "text": "no tag"
+  },
+  {
+   "ts": "2026-11-19T09:00:00Z",
+   "session": "pm-b",
+   "kind": "head",
+   "text": "Task: T93"
+  },
+  {
+   "ts": "2026-11-01T09:00:00Z",
+   "sender": "pm-b",
+   "kind": "head",
+   "text": "too old"
+  },
+  {
+   "ts": "2026-11-21T09:00:00Z",
+   "sender": "pm-b",
+   "kind": "head",
+   "text": "future"
+  },
+  {
+   "ts": "2026-11-20T09:00:00Z",
+   "sender": "pm-c",
+   "kind": "chat",
+   "text": "Task: T93"
+  },
+  {
+   "ts": "2026-11-20T09:00:00Z",
+   "kind": "blocker",
+   "text": "Task: T94"
+  },
+  {
+   "sender": "pm-d",
+   "kind": "progress",
+   "text": "no ts"
+  }
+ ],
+ "misses": [
+  {
+   "ts": "2026-11-20T08:00:00Z",
+   "kind": "relay"
+  },
+  {
+   "ts": "2026-10-01T08:00:00Z",
+   "kind": "relay"
+  },
+  {
+   "kind": "x"
+  }
+ ],
+ "runner": {
+  "gh pr view 12 -R own/repo --json updatedAt,statusCheckRollup": "{\"updatedAt\": \"2026-11-20T10:00:00Z\", \"statusCheckRollup\": [{\"completedAt\": \"2026-11-20T11:00:00Z\"}, {\"completedAt\": null}, \"junk\"]}",
+  "gh pr view 13 -R own/repo --json updatedAt,statusCheckRollup": "not json",
+  "gh pr view 14 -R own/repo --json updatedAt,statusCheckRollup": "{\"updatedAt\": \"1999-01-01T00:00:00Z\"}",
+  "git -C /work/zyx log -1 --format=%cI main": "2026-11-19T09:30:00+00:00\n",
+  "git -C /work/zyx log -1 --format=%cI a:b": "2026-11-18T09:30:00Z\n",
+  "gh run list -R own/repo -b main -L 1 --json createdAt,updatedAt": "[{\"createdAt\": \"2026-11-20T07:00:00Z\", \"updatedAt\": \"2026-11-20T07:30:00Z\"}, \"junk\"]",
+  "gh run list -R own/repo -b dev -L 1 --json createdAt,updatedAt": "{\"createdAt\": \"2026-11-20T07:00:00Z\"}"
+ },
+ "ref_times": [
+  [
+   "own/repo#12",
+   [
+    1795168800.0,
+    1795172400.0
+   ]
+  ],
+  [
+   "own/repo#13",
+   []
+  ],
+  [
+   "own/repo#14",
+   []
+  ],
+  [
+   "own/repo#99",
+   []
+  ],
+  [
+   "own/repo#12\n",
+   [
+    1795168800.0,
+    1795172400.0
+   ]
+  ],
+  [
+   "own/re/po#12",
+   []
+  ],
+  [
+   "own/repo#1a",
+   []
+  ],
+  [
+   "git:/work/zyx:main",
+   [
+    1795080600.0
+   ]
+  ],
+  [
+   "git:/work/zyx:a:b",
+   [
+    1794994200.0
+   ]
+  ],
+  [
+   "git:/work/zyx",
+   []
+  ],
+  [
+   "ci:own/repo:main",
+   [
+    1795158000.0,
+    1795159800.0
+   ]
+  ],
+  [
+   "ci:own/repo:dev",
+   []
+  ],
+  [
+   "ci:own/repo",
+   []
+  ],
+  [
+   "other",
+   []
+  ],
+  [
+   "x.y-z/r_1#12",
+   []
+  ]
+ ],
+ "verbs": [
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "stale"
+   ],
+   "stdout": "T93 il=zyx-T0b no signal for 52.0h (never; age since created) last_msg=2026-11-20T09:00:00Z tm-z port the block\nT96 il=- no signal for 30.0h last_msg=-  quiet one\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "stale",
+    "--json"
+   ],
+   "stdout": "[\n {\n  \"id\": \"T93\",\n  \"il\": \"zyx-T0b\",\n  \"signal_age_h\": 52.0,\n  \"has_signal\": false,\n  \"last_msg_at\": \"2026-11-20T09:00:00Z\",\n  \"session\": \"tm-z\",\n  \"title\": \"port the block\"\n },\n {\n  \"id\": \"T96\",\n  \"il\": \"\",\n  \"signal_age_h\": 30.0,\n  \"has_signal\": true,\n  \"last_msg_at\": \"\",\n  \"session\": \"\",\n  \"title\": \"quiet one\"\n }\n]\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "stale",
+    "--hours",
+    "1000"
+   ],
+   "stdout": "no open task is quiet for 1000.0h\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "stale",
+    "--hours",
+    "30.5"
+   ],
+   "stdout": "T93 il=zyx-T0b no signal for 52.0h (never; age since created) last_msg=2026-11-20T09:00:00Z tm-z port the block\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "wip"
+   ],
+   "stdout": "tm-zyx (zyx): active 4/3, parked 1 OVER CAP\n  quiet: zyx-T0d last=never \n  quiet: zyx-T0b last=2026-11-18T08:00:00Z a\n  quiet: zyx-T0e last=2026-11-19T10:00:00Z \ntm-wvu (wvu): active 1/8, parked 0\n  quiet: wvu-T01 last=2026-11-20T00:00:00Z \n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "wip",
+    "--json"
+   ],
+   "stdout": "[\n {\n  \"session\": \"tm-zyx\",\n  \"code\": \"zyx\",\n  \"active\": 4,\n  \"cap\": 3,\n  \"parked\": 1,\n  \"quietest\": [\n   {\n    \"id\": \"zyx-T0d\",\n    \"last\": \"never\",\n    \"title\": \"\"\n   },\n   {\n    \"id\": \"zyx-T0b\",\n    \"last\": \"2026-11-18T08:00:00Z\",\n    \"title\": \"a\"\n   },\n   {\n    \"id\": \"zyx-T0e\",\n    \"last\": \"2026-11-19T10:00:00Z\",\n    \"title\": \"\"\n   }\n  ]\n },\n {\n  \"session\": \"tm-wvu\",\n  \"code\": \"wvu\",\n  \"active\": 1,\n  \"cap\": 8,\n  \"parked\": 0,\n  \"quietest\": [\n   {\n    \"id\": \"wvu-T01\",\n    \"last\": \"2026-11-20T00:00:00Z\",\n    \"title\": \"\"\n   }\n  ]\n }\n]\ntm-zyx (zyx): active 4/3, parked 1 OVER CAP\n  quiet: zyx-T0d last=never \n  quiet: zyx-T0b last=2026-11-18T08:00:00Z a\n  quiet: zyx-T0e last=2026-11-19T10:00:00Z \ntm-wvu (wvu): active 1/8, parked 0\n  quiet: wvu-T01 last=2026-11-20T00:00:00Z \n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "compliance"
+   ],
+   "stdout": "?: 1 tagged, 0 untagged, 100.0%\npm-a: 1 tagged, 1 untagged, 50.0%\npm-b: 1 tagged, 0 untagged, 100.0%\nall: 3/4 = 75.0% over 14 days (progress/done/head/blocker/decision); 1 dispatch/relay misses; refuse bar: not met (before 2026-11-24; 75.0% < 90% over 14 days)\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "compliance",
+    "--json"
+   ],
+   "stdout": "{\n \"days\": 14,\n \"kinds\": [\n  \"progress\",\n  \"done\",\n  \"head\",\n  \"blocker\",\n  \"decision\"\n ],\n \"per_pm\": [\n  {\n   \"pm\": \"?\",\n   \"tagged\": 1,\n   \"untagged\": 0,\n   \"total\": 1,\n   \"pct\": 100.0\n  },\n  {\n   \"pm\": \"pm-a\",\n   \"tagged\": 1,\n   \"untagged\": 1,\n   \"total\": 2,\n   \"pct\": 50.0\n  },\n  {\n   \"pm\": \"pm-b\",\n   \"tagged\": 1,\n   \"untagged\": 0,\n   \"total\": 1,\n   \"pct\": 100.0\n  }\n ],\n \"tagged\": 3,\n \"total\": 4,\n \"pct\": 75.0,\n \"dispatch_relay_misses\": 1,\n \"refuse_eligible\": false,\n \"blockers\": [\n  \"before 2026-11-24\",\n  \"75.0% < 90% over 14 days\"\n ]\n}\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "compliance",
+    "--days",
+    "1"
+   ],
+   "stdout": "?: 1 tagged, 0 untagged, 100.0%\npm-a: 1 tagged, 1 untagged, 50.0%\nall: 2/3 = 66.7% over 1 days (progress/done/head/blocker/decision); 1 dispatch/relay misses; refuse bar: not met (before 2026-11-24; 66.7% < 90% over 1 days)\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "status"
+   ],
+   "stdout": "task pulse: 1 rejects, 1 orphans, 3 compliance misses\n",
+   "code": 0
+  },
+  {
+   "argv": [
+    "--inbox",
+    "<TMP>/inbox",
+    "--dash-root",
+    "<TMP>/store",
+    "--schedule",
+    "<TMP>/il-schedule.json",
+    "signals",
+    "--dry-run"
+   ],
+   "stdout": "T93: dry-run last_signal_at 2026-11-20T11:00:00Z\nT94: unchanged 2026-11-20T11:00:00Z\nT96: no signal found\nT99: dry-run last_signal_at 2026-11-19T09:30:00Z\n",
+   "code": 0
+  }
+ ],
+ "signals": {
+  "argv": [
+   "--inbox",
+   "<TMP>/inbox",
+   "--dash-root",
+   "<TMP>/store",
+   "--schedule",
+   "<TMP>/il-schedule.json",
+   "signals"
+  ],
+  "stdout": "T93: last_signal_at 2026-11-20T11:00:00Z\nT94: unchanged 2026-11-20T11:00:00Z\nT96: no signal found\nT99: last_signal_at 2026-11-19T09:30:00Z\n",
+  "code": 0,
+  "after": {
+   "T93": "2026-11-20T11:00:00Z",
+   "T94": "2026-11-20T11:00:00Z",
+   "T95": null,
+   "T96": "2026-11-19T06:00:00Z",
+   "T97": null,
+   "T98": null,
+   "T99": "2026-11-19T09:30:00Z",
+   "Tab": null
+  }
+ }
+}

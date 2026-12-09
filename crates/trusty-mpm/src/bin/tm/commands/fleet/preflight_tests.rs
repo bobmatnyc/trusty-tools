@@ -56,7 +56,16 @@ impl Scratch {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = super::git().arg("-C").arg(dir).args(args).output().unwrap();
+    // #12099: a fixture commit otherwise starts a detached
+    // `git maintenance run --auto`, whose `worktree prune` can delete the
+    // `.git/worktrees/<id>` record the next `worktree add` has just made.
+    let out = super::git()
+        .args(trusty_common::git::MAINTENANCE_DISABLE_ARGS)
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 

@@ -1,0 +1,4971 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "ctx-cycle.py": "169c4d6a264daf47e7d402dd5d40b2b05010cda6",
+   "ctx-watch.py": "f98892894a3913cce8227c030aca7fb37f130300",
+   "fleet-poll.py": "c9af5613b2f952284fab46a9dc9fd1bf05987df4",
+   "input-state.py": "70bcdb10d362284ffbf8db9ceb38eb0c82ec0dd7"
+  }
+ },
+ "t0": 1792216800,
+ "env": {
+  "IL_SCHEDULE": "<W>/sched.json",
+  "SESSIONS_DIR": "<W>/sessions",
+  "TRANSCRIPT_BASE": "<W>/projects",
+  "CTX_CYCLE_JSONL": "<W>/cycle.jsonl",
+  "CTX_CYCLE_LOG": "<W>/cycle.log",
+  "CTX_CHECKPOINT_DIR": "<W>/ckpt",
+  "SUPERVISOR_INBOX_DIR": "<W>/inbox"
+ },
+ "cases": [
+  {
+   "name": "dry-run-default",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "dry-run-flag",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--dry-run"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "dry-run-suggestion-box",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x",
+    "box": "try this",
+    "dim": true
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "gate-datg-fresh-rc",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}",
+    "proj/fresh_rc": "1"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 1 il-fresh: datg fresh rc=1: no output; written 120s ago\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"1 il-fresh: datg fresh rc=1: no output; written 120s ago\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 1 il-fresh: datg fresh rc=1: no output; written 120s ago\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 1 il-fresh: datg fresh rc=1: no output; written 120s ago\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-il-old",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:43:20Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 1 il-fresh: IL written 1000s ago, limit 900s: ask the PM to write its IL\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"1 il-fresh: IL written 1000s ago, limit 900s: ask the PM to write its IL\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 1 il-fresh: IL written 1000s ago, limit 900s: ask the PM to write its IL\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 1 il-fresh: IL written 1000s ago, limit 900s: ask the PM to write its IL\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-owed-vague",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main\", \"expect\": \"latest\", \"ref\": \"r\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 2 owed-exact: owed entry without an exact value: {'check': 'main', 'expect': 'latest', 'ref': 'r'}\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"2 owed-exact: owed entry without an exact value: {'check': 'main', 'expect': 'latest', 'ref': 'r'}\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 2 owed-exact: owed entry without an exact value: {'check': 'main', 'expect': 'latest', 'ref': 'r'}\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 2 owed-exact: owed entry without an exact value: {'check': 'main', 'expect': 'latest', 'ref': 'r'}\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-owed-missing",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 2 owed-exact: owed missing (record exact values or owed_none)\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"2 owed-exact: owed missing (record exact values or owed_none)\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 2 owed-exact: owed missing (record exact values or owed_none)\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 2 owed-exact: owed missing (record exact values or owed_none)\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-crons-missing",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 3 crons-recorded: session.crons missing\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"3 crons-recorded: session.crons missing\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 3 crons-recorded: session.crons missing\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 3 crons-recorded: session.crons missing\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-il-agents",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [{\"id\": \"a\", \"goal\": \"g\", \"what\": \"w\"}], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 4 no-agent-no-tool: il agents=1, pane agents=0, turn_active=False\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"4 no-agent-no-tool: il agents=1, pane agents=0, turn_active=False\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 4 no-agent-no-tool: il agents=1, pane agents=0, turn_active=False\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 4 no-agent-no-tool: il agents=1, pane agents=0, turn_active=False\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-pane-agents",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 4 no-agent-no-tool: il agents=0, pane agents=1, turn_active=False\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x",
+    "agents": 1
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"4 no-agent-no-tool: il agents=0, pane agents=1, turn_active=False\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 4 no-agent-no-tool: il agents=0, pane agents=1, turn_active=False\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 4 no-agent-no-tool: il agents=0, pane agents=1, turn_active=False\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-spinning",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 4 no-agent-no-tool: il agents=0, pane agents=0, turn_active=True\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x",
+    "spinning": true
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"4 no-agent-no-tool: il agents=0, pane agents=0, turn_active=True\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 4 no-agent-no-tool: il agents=0, pane agents=0, turn_active=True\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 4 no-agent-no-tool: il agents=0, pane agents=0, turn_active=True\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-box-typed",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 5 input-box: box=typed\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x",
+    "box": "half typed draft"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"5 input-box: box=typed\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 5 input-box: box=typed\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 5 input-box: box=typed\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-dialog",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 5 input-box: box=typed; 6 no-dialog: dialog open\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x",
+    "dialog": true
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"5 input-box: box=typed\", \"6 no-dialog: dialog open\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 5 input-box: box=typed; 6 no-dialog: dialog open\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 5 input-box: box=typed; 6 no-dialog: dialog open\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-disabled",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": false}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"8 enabled-not-paused: disabled, paused or do_not_clear\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-paused",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\", \"paused_sessions\": [\"tm-x\"]}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"8 enabled-not-paused: disabled, paused or do_not_clear\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "gate-do-not-clear-project",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\", \"do_not_clear\": [\"<W>/proj\"]}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"8 enabled-not-paused: disabled, paused or do_not_clear\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=3 step=gates gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "owed-none",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\", \"owed_none\": true}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "architect-refused-without-self",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-architect:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-architect\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-architect",
+      "--signal",
+      "S2",
+      "--live"
+     ],
+     "stdout": "EXIT 2 tm-architect S2 live: tm-architect is refused unless --self is passed\n",
+     "stderr": "",
+     "code": 2,
+     "calls": [],
+     "start": 1792216800,
+     "end": 1792216800
+    },
+    {
+     "argv": [
+      "tm-architect",
+      "--signal",
+      "S2",
+      "--self"
+     ],
+     "stdout": "OK tm-architect S2 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-architect:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-architect:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-architect:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-architect"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-architect\", \"signal\": \"S2\", \"live\": true, \"pilot\": false, \"ctx_before\": null, \"ctx_after\": null, \"stale_reported\": null, \"gates\": \"n/a\", \"exit\": 2, \"step\": \"start\", \"error\": \"tm-architect is refused unless --self is passed\", \"seconds\": 0}\n{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-architect\", \"signal\": \"S2\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-architect-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:00Z tm-architect live S2 exit=2 step=start tm-architect is refused unless --self is passed\n2026-10-17T06:00:10Z tm-architect dry-run S2: gates pass, checkpoint <W>/ckpt/tm-architect-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-architect dry-run S2 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-architect-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "live-happy",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"no-carry-record\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:00:34Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|crons|2026-10-17T06\", \"detail\": \"crons not carried after the clear: no-carry-record\", \"display\": \"[tm-x]: ctxcycle: crons not carried after the clear: no-carry-record\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "carry-carried",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true,
+    "carry": [
+     "c1"
+    ]
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"carried\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "carry-missing",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true,
+    "carry": []
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"missing:c1\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:00:34Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|crons|2026-10-17T06\", \"detail\": \"crons not carried after the clear: missing:c1\", \"display\": \"[tm-x]: ctxcycle: crons not carried after the clear: missing:c1\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "carry-no-record",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"no-carry-record\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:00:34Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|crons|2026-10-17T06\", \"detail\": \"crons not carried after the clear: no-carry-record\", \"display\": \"[tm-x]: ctxcycle: crons not carried after the clear: no-carry-record\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "no-crons-none-expected",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"none-expected\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=0\n"
+   }
+  },
+  {
+   "name": "resume-cost-and-work",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--resume-cost"
+     ],
+     "stdout": "{\"ctx_first_turn\": 90000, \"ctx_first_work\": 99000, \"ctx_growth_to_work\": 9000, \"turns_to_work\": 3, \"session\": \"tm-x\", \"cycle_ts\": \"2026-10-17T06:00:00Z\", \"ctx_after_logged\": 99000}\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [],
+     "start": 1792216834,
+     "end": 1792216834
+    },
+    {
+     "argv": [
+      "tm-other",
+      "--resume-cost"
+     ],
+     "stdout": "{\"error\": \"no live done cycle with sid_after logged for tm-other\"}\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [],
+     "start": 1792216834,
+     "end": 1792216834
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true,
+    "turns": [
+     [
+      6,
+      95000,
+      null
+     ],
+     [
+      9,
+      99000,
+      "Edit"
+     ]
+    ]
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 99000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": 99000, \"ctx_growth_to_work\": 9000, \"turns_to_work\": 3, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"no-carry-record\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:00:34Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|crons|2026-10-17T06\", \"detail\": \"crons not carried after the clear: no-carry-record\", \"display\": \"[tm-x]: ctxcycle: crons not carried after the clear: no-carry-record\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "two-pms-own-state-file",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T01 the OTHER pm's task\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:59:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}",
+    "proj/.trusty-mpm/datg/tm-x/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/tm-x/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "entry-state-path-wins",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true, \"state_path\": \"<W>/proj/.trusty-mpm/datg/state.json\"}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [
+    "proj/.trusty-mpm/datg/tm-x"
+   ],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "il-fresh-state-missing",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "EXIT 3 tm-x S1 dry-run: gate failed: 1 il-fresh: state file unreadable or missing: <W>/proj/.trusty-mpm/datg/state.json (datg fresh rc=0); 2 owed-exact: owed missing (record exact values or owed_none); 3 crons-recorded: session.crons missing\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": null, \"gates\": [\"1 il-fresh: state file unreadable or missing: <W>/proj/.trusty-mpm/datg/state.json (datg fresh rc=0)\", \"2 owed-exact: owed missing (record exact values or owed_none)\", \"3 crons-recorded: session.crons missing\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 1 il-fresh: state file unreadable or missing: <W>/proj/.trusty-mpm/datg/state.json (datg fresh rc=0); 2 owed-exact: owed missing (record exact values or owed_none); 3 crons-recorded: session.crons missing\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1 exit=3 step=gates gate failed: 1 il-fresh: state file unreadable or missing: <W>/proj/.trusty-mpm/datg/state.json (datg fresh rc=0); 2 owed-exact: owed missing (record exact values or owed_none); 3 crons-recorded: session.crons missing\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "il-fresh-written-missing",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}]}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "EXIT 3 tm-x S1 dry-run: gate failed: 1 il-fresh: session.written_at None missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"1 il-fresh: session.written_at None missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 1 il-fresh: session.written_at None missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1 exit=3 step=gates gate failed: 1 il-fresh: session.written_at None missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "il-fresh-written-unparseable",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"yesterday\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "EXIT 3 tm-x S1 dry-run: gate failed: 1 il-fresh: session.written_at 'yesterday' missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"1 il-fresh: session.written_at 'yesterday' missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 1 il-fresh: session.written_at 'yesterday' missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1 exit=3 step=gates gate failed: 1 il-fresh: session.written_at 'yesterday' missing or unparseable in <W>/proj/.trusty-mpm/datg/state.json: the PM has not written its IL (datg fresh rc=0)\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "il-fresh-written-epoch",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"yesterday\", \"written_epoch\": 1792216770}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=yesterday task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "rate-limit-second-clear",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216834
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "pane": {},
+     "il": {
+      "written_at": 600
+     },
+     "stdout": "EXIT 3 tm-x S1 live: gate failed: 7 rate-limit: 1 clears in 60 min, 1 in 24 h\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216834,
+     "end": 1792216844
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:00:32Z\", \"crons_vs_cronlist\": \"no-carry-record\", \"seconds\": 34}\n{\"ts\": \"2026-10-17T06:00:34Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 90000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"7 rate-limit: 1 clears in 60 min, 1 in 24 h\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 7 rate-limit: 1 clears in 60 min, 1 in 24 h\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:00:34Z tm-x live S1 exit=0 step=done \n2026-10-17T06:00:44Z tm-x live S1 exit=3 step=gates gate failed: 7 rate-limit: 1 clears in 60 min, 1 in 24 h\n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:00:34Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|crons|2026-10-17T06\", \"detail\": \"crons not carried after the clear: no-carry-record\", \"display\": \"[tm-x]: ctxcycle: crons not carried after the clear: no-carry-record\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "clear-not-verified",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 5 tm-x S1 live: reset not verified within 30 s: resume line not sent\n",
+     "stderr": "",
+     "code": 5,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216854
+    }
+   ],
+   "react": {},
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 5, \"step\": \"verify-clear\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"error\": \"reset not verified within 30 s: resume line not sent\", \"seconds\": 54}\n",
+    "cycle.log": "2026-10-17T06:00:54Z tm-x live S1 exit=5 step=verify-clear reset not verified within 30 s: resume line not sent\n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:00:54Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|5|2026-10-17T06\", \"detail\": \"reset not verified within 30 s: resume line not sent\", \"display\": \"[tm-x]: ctxcycle: reset not verified within 30 s: resume line not sent\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "resume-unverified",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 7 tm-x S1 live: resume_unverified: no new turn with a digest read or IL write in 120 s\n",
+     "stderr": "",
+     "code": 7,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:00Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216959
+    }
+   ],
+   "react": {
+    "clear": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 7, \"step\": \"verify-resume\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"error\": \"resume_unverified: no new turn with a digest read or IL write in 120 s\", \"seconds\": 159}\n",
+    "cycle.log": "2026-10-17T06:00:22Z tm-x clear verified: session id changed\n2026-10-17T06:02:39Z tm-x live S1 exit=7 step=verify-resume resume_unverified: no new turn with a digest read or IL write in 120 s\n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:02:39Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|7|2026-10-17T06\", \"detail\": \"resume_unverified: no new turn with a digest read or IL write in 120 s\", \"display\": \"[tm-x]: ctxcycle: resume_unverified: no new turn with a digest read or IL write in 120 s\"}\n",
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "echo-mismatch",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 8 tm-x S1 live: echo mismatch (box typed: 'something else typed by a human'): Enter not sent\n",
+     "stderr": "",
+     "code": 8,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216821
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x",
+    "echo": "something else typed by a human"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 8, \"step\": \"clear\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"error\": \"echo mismatch (box typed: 'something else typed by a human'): Enter not sent\", \"seconds\": 21}\n",
+    "cycle.log": "2026-10-17T06:00:21Z tm-x live S1 exit=8 step=clear echo mismatch (box typed: 'something else typed by a human'): Enter not sent\n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "wrong-pane-name",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 8 tm-x S1 live: pane session name is not tm-x: refusing to send\n",
+     "stderr": "",
+     "code": 8,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216820
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-other"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 8, \"step\": \"clear\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"error\": \"pane session name is not tm-x: refusing to send\", \"seconds\": 20}\n",
+    "cycle.log": "2026-10-17T06:00:20Z tm-x live S1 exit=8 step=clear pane session name is not tm-x: refusing to send\n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "bad-digest",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}",
+    "proj/digest_bad": "1"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 6 tm-x S1 live: digest does not match the IL (written_at/task missing)\n",
+     "stderr": "",
+     "code": 6,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 6, \"step\": \"checkpoint\", \"error\": \"digest does not match the IL (written_at/task missing)\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x live S1 exit=6 step=checkpoint digest does not match the IL (written_at/task missing)\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "pilot-snapshots",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}",
+    "snap-other.md": "snapshot of tm-other",
+    "snap-empty.md": "",
+    "snap-old.md": "tm-x",
+    "snap-good.md": "pause of tm-x"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live",
+      "--pilot"
+     ],
+     "stdout": "EXIT 2 tm-x S1 live: --pilot requires --pause-snapshot PATH (verified /tm-session-pause snapshot)\n",
+     "stderr": "",
+     "code": 2,
+     "calls": [],
+     "start": 1792216800,
+     "end": 1792216800
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live",
+      "--pilot",
+      "--pause-snapshot",
+      "<W>/snap-other.md"
+     ],
+     "mtimes": {
+      "snap-other.md": 60
+     },
+     "stdout": "EXIT 6 tm-x S1 live: pause snapshot empty, older than 60 min, or not naming the session\n",
+     "stderr": "",
+     "code": 6,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live",
+      "--pilot",
+      "--pause-snapshot",
+      "<W>/snap-empty.md"
+     ],
+     "mtimes": {
+      "snap-empty.md": 60
+     },
+     "stdout": "EXIT 6 tm-x S1 live: pause snapshot empty, older than 60 min, or not naming the session\n",
+     "stderr": "",
+     "code": 6,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216810,
+     "end": 1792216820
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live",
+      "--pilot",
+      "--pause-snapshot",
+      "<W>/snap-old.md"
+     ],
+     "mtimes": {
+      "snap-old.md": 7200
+     },
+     "stdout": "EXIT 6 tm-x S1 live: pause snapshot empty, older than 60 min, or not naming the session\n",
+     "stderr": "",
+     "code": 6,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216820,
+     "end": 1792216830
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live",
+      "--pilot",
+      "--pause-snapshot",
+      "<W>/snap-missing.md"
+     ],
+     "stdout": "EXIT 6 tm-x S1 live: pause snapshot unreadable: [Errno 2] No such file or directory: '<W>/snap-missing.md'\n",
+     "stderr": "",
+     "code": 6,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216830,
+     "end": 1792216840
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live",
+      "--pilot",
+      "--pause-snapshot",
+      "<W>/snap-good.md"
+     ],
+     "mtimes": {
+      "snap-good.md": 60
+     },
+     "stdout": "OK tm-x S1 live: done\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "/clear"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "-l",
+       "[Avery Architect 06:01Z] Context cleared by the IL cycle. Resume: run python3 <SRC>/datg.py --project <W>/proj digest. Crons and Monitors survive the clear and keep firing: re-create none (CronList will not show them; the digest keeps their ids). Verify each owed check by command, then continue \"next\". Do not run /tm-session-resume."
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "display-message",
+       "-p",
+       "-t",
+       "=tm-x:",
+       "#{session_name}"
+      ],
+      [
+       "send-keys",
+       "-t",
+       "=tm-x:",
+       "Enter"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216840,
+     "end": 1792216874
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": true, \"ctx_before\": null, \"ctx_after\": null, \"stale_reported\": null, \"gates\": \"n/a\", \"exit\": 2, \"step\": \"start\", \"error\": \"--pilot requires --pause-snapshot PATH (verified /tm-session-pause snapshot)\", \"seconds\": 0}\n{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": true, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 6, \"step\": \"snapshot\", \"error\": \"pause snapshot empty, older than 60 min, or not naming the session\", \"seconds\": 10}\n{\"ts\": \"2026-10-17T06:00:10Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": true, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 6, \"step\": \"snapshot\", \"error\": \"pause snapshot empty, older than 60 min, or not naming the session\", \"seconds\": 10}\n{\"ts\": \"2026-10-17T06:00:20Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": true, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 6, \"step\": \"snapshot\", \"error\": \"pause snapshot empty, older than 60 min, or not naming the session\", \"seconds\": 10}\n{\"ts\": \"2026-10-17T06:00:30Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": true, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 6, \"step\": \"snapshot\", \"error\": \"pause snapshot unreadable: [Errno 2] No such file or directory: '<W>/snap-missing.md'\", \"seconds\": 10}\n{\"ts\": \"2026-10-17T06:00:40Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": true, \"ctx_before\": 200000, \"ctx_after\": 90000, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"done\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060050Z.md\", \"ctx_first_turn\": 90000, \"ctx_first_work\": null, \"ctx_growth_to_work\": null, \"turns_to_work\": null, \"sid_after\": \"sid2\", \"resume_at\": \"2026-10-17T06:01:12Z\", \"crons_vs_cronlist\": \"no-carry-record\", \"seconds\": 34}\n",
+    "cycle.log": "2026-10-17T06:00:00Z tm-x live S1 exit=2 step=start --pilot requires --pause-snapshot PATH (verified /tm-session-pause snapshot)\n2026-10-17T06:00:10Z tm-x live S1 exit=6 step=snapshot pause snapshot empty, older than 60 min, or not naming the session\n2026-10-17T06:00:20Z tm-x live S1 exit=6 step=snapshot pause snapshot empty, older than 60 min, or not naming the session\n2026-10-17T06:00:30Z tm-x live S1 exit=6 step=snapshot pause snapshot empty, older than 60 min, or not naming the session\n2026-10-17T06:00:40Z tm-x live S1 exit=6 step=snapshot pause snapshot unreadable: [Errno 2] No such file or directory: '<W>/snap-missing.md'\n2026-10-17T06:01:02Z tm-x clear verified: session id changed\n2026-10-17T06:01:14Z tm-x live S1 exit=0 step=done \n",
+    "inbox/ctx-cycle-alerts.jsonl": "{\"ts\": \"2026-10-17T06:01:14Z\", \"session\": \"tm-x\", \"kind\": \"ctxcycle\", \"fingerprint\": \"ctxcycle|tm-x|crons|2026-10-17T06\", \"detail\": \"crons not carried after the clear: no-carry-record\", \"display\": \"[tm-x]: ctxcycle: crons not carried after the clear: no-carry-record\"}\n",
+    "ckpt/tm-x-2026-10-17T060050Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "no-q5-live-needs-snapshot",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": false}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--live"
+     ],
+     "stdout": "EXIT 2 tm-x S1 live: until the owner rules Q5 a live clear needs --pause-snapshot PATH\n",
+     "stderr": "",
+     "code": 2,
+     "calls": [],
+     "start": 1792216800,
+     "end": 1792216800
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": true, \"pilot\": false, \"ctx_before\": null, \"ctx_after\": null, \"stale_reported\": null, \"gates\": \"n/a\", \"exit\": 2, \"step\": \"start\", \"error\": \"until the owner rules Q5 a live clear needs --pause-snapshot PATH\", \"seconds\": 0}\n{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:00Z tm-x live S1 exit=2 step=start until the owner rules Q5 a live clear needs --pause-snapshot PATH\n2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  },
+  {
+   "name": "not-scheduled",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "EXIT 2 tm-x S1 dry-run: tm-x is not in il-schedule.json sessions and no --project given\n",
+     "stderr": "",
+     "code": 2,
+     "calls": [],
+     "start": 1792216800,
+     "end": 1792216800
+    },
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "EXIT 3 tm-x S1 dry-run: gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": null, \"ctx_after\": null, \"stale_reported\": null, \"gates\": \"n/a\", \"exit\": 2, \"step\": \"start\", \"error\": \"tm-x is not in il-schedule.json sessions and no --project given\", \"seconds\": 0}\n{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": [\"8 enabled-not-paused: disabled, paused or do_not_clear\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:00Z tm-x dry-run S1 exit=2 step=start tm-x is not in il-schedule.json sessions and no --project given\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=3 step=gates gate failed: 8 enabled-not-paused: disabled, paused or do_not_clear\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "project-override-drops-state-path",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true, \"state_path\": \"<W>/nowhere/state.json\"}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "EXIT 3 tm-x S1 dry-run: gate failed: 1 il-fresh: state file unreadable or missing: <W>/nowhere/state.json (datg fresh rc=0); 2 owed-exact: owed missing (record exact values or owed_none); 3 crons-recorded: session.crons missing\n",
+     "stderr": "",
+     "code": 3,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": 200000, \"ctx_after\": null, \"stale_reported\": null, \"gates\": [\"1 il-fresh: state file unreadable or missing: <W>/nowhere/state.json (datg fresh rc=0)\", \"2 owed-exact: owed missing (record exact values or owed_none)\", \"3 crons-recorded: session.crons missing\"], \"exit\": 3, \"step\": \"gates\", \"error\": \"gate failed: 1 il-fresh: state file unreadable or missing: <W>/nowhere/state.json (datg fresh rc=0); 2 owed-exact: owed missing (record exact values or owed_none); 3 crons-recorded: session.crons missing\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1 exit=3 step=gates gate failed: 1 il-fresh: state file unreadable or missing: <W>/nowhere/state.json (datg fresh rc=0); 2 owed-exact: owed missing (record exact values or owed_none); 3 crons-recorded: session.crons missing\n",
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "entry-without-project",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "",
+     "stderr": "TRACEBACK KeyError: 'project'\n",
+     "code": 1,
+     "calls": [],
+     "start": 1792216800,
+     "end": 1792216800
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": null,
+    "cycle.log": null,
+    "inbox/ctx-cycle-alerts.jsonl": null
+   }
+  },
+  {
+   "name": "no-registry-entry",
+   "files": {
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:55:00Z\", \"message\": {\"usage\": {\"input_tokens\": 200000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"task\": \"df-T04 ship\", \"next\": \"merge\", \"agents\": [], \"boundary_at\": \"2026-10-17T05:53:20Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:53:30Z\", \"active\": 20, \"stale\": 80, \"ctx\": 200000, \"keep\": \"x\"}, \"owed\": [{\"check\": \"main sha after merge\", \"expect\": \"abc1234\", \"ref\": \"https://example.com/pr/1\"}], \"crons\": [{\"id\": \"c1\", \"schedule\": \"*/10 * * * *\", \"prompt\": \"poll\"}], \"written_at\": \"2026-10-17T05:58:00Z\"}}",
+    "sched.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"enabled\": true}], \"rulings\": {\"q5_fresh_il\": true}, \"owner_name\": \"Avery\"}"
+   },
+   "dirs": [],
+   "runs": [
+    {
+     "argv": [
+      "tm-x",
+      "--signal",
+      "S1"
+     ],
+     "stdout": "OK tm-x S1 dry-run: dry-run\n",
+     "stderr": "",
+     "code": 0,
+     "calls": [
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ],
+      [
+       "capture-pane",
+       "-e",
+       "-p",
+       "-S",
+       "-80",
+       "-t",
+       "=tm-x:"
+      ]
+     ],
+     "start": 1792216800,
+     "end": 1792216810
+    }
+   ],
+   "react": {
+    "clear": true,
+    "resume": true
+   },
+   "pane": {
+    "name": "tm-x"
+   },
+   "il_file": "proj/.trusty-mpm/datg/state.json",
+   "written": {
+    "cycle.jsonl": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"signal\": \"S1\", \"live\": false, \"pilot\": false, \"ctx_before\": null, \"ctx_after\": null, \"stale_reported\": 80, \"gates\": \"pass\", \"exit\": 0, \"step\": \"dry-run\", \"checkpoint\": \"<W>/ckpt/tm-x-2026-10-17T060010Z.md\", \"seconds\": 10}\n",
+    "cycle.log": "2026-10-17T06:00:10Z tm-x dry-run S1: gates pass, checkpoint <W>/ckpt/tm-x-2026-10-17T060010Z.md; would send /clear and the resume line (1 crons kept)\n2026-10-17T06:00:10Z tm-x dry-run S1 exit=0 step=dry-run \n",
+    "inbox/ctx-cycle-alerts.jsonl": null,
+    "ckpt/tm-x-2026-10-17T060010Z.md": "written_at=2026-10-17T05:58:00Z task=df-T04 ship crons=1\n"
+   }
+  }
+ ],
+ "cli": [
+  {
+   "args": [
+    "-h"
+   ],
+   "stdout": "usage: trusty-architect-session ctx-cycle [-h] [--signal {S1,S2,S3,S4,S5}]\n                                          [--live | --dry-run]\n                                          [--project PROJECT] [--self]\n                                          [--pilot]\n                                          [--pause-snapshot PAUSE_SNAPSHOT]\n                                          [--resume-cost]\n                                          session\n\nGated /clear + IL resume for one session (dry run by default).\n\npositional arguments:\n  session\n\noptions:\n  -h, --help            show this help message and exit\n  --signal {S1,S2,S3,S4,S5}\n  --live                send keys (default is a dry run)\n  --dry-run             the default; accepted for clarity\n  --project PROJECT     project dir (default: the schedule entry)\n  --self                allow tm-architect\n  --pilot               pilot cycle: needs --pause-snapshot\n  --pause-snapshot PAUSE_SNAPSHOT\n                        path of a fresh /tm-session-pause snapshot\n  --resume-cost         print the first-turn usage and growth to first work of\n                        SESSION's last live cycle\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [],
+   "stdout": "",
+   "stderr": "usage: trusty-architect-session ctx-cycle [-h] [--signal {S1,S2,S3,S4,S5}]\n                                          [--live | --dry-run]\n                                          [--project PROJECT] [--self]\n                                          [--pilot]\n                                          [--pause-snapshot PAUSE_SNAPSHOT]\n                                          [--resume-cost]\n                                          session\ntrusty-architect-session ctx-cycle: error: the following arguments are required: session\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "tm-x"
+   ],
+   "stdout": "",
+   "stderr": "usage: trusty-architect-session ctx-cycle [-h] [--signal {S1,S2,S3,S4,S5}]\n                                          [--live | --dry-run]\n                                          [--project PROJECT] [--self]\n                                          [--pilot]\n                                          [--pause-snapshot PAUSE_SNAPSHOT]\n                                          [--resume-cost]\n                                          session\ntrusty-architect-session ctx-cycle: error: --signal is required\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "tm-x",
+    "--signal",
+    "S9"
+   ],
+   "stdout": "",
+   "stderr": "usage: trusty-architect-session ctx-cycle [-h] [--signal {S1,S2,S3,S4,S5}]\n                                          [--live | --dry-run]\n                                          [--project PROJECT] [--self]\n                                          [--pilot]\n                                          [--pause-snapshot PAUSE_SNAPSHOT]\n                                          [--resume-cost]\n                                          session\ntrusty-architect-session ctx-cycle: error: argument --signal: invalid choice: 'S9' (choose from 'S1', 'S2', 'S3', 'S4', 'S5')\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "tm-x",
+    "--signal",
+    "S1",
+    "--live",
+    "--dry-run"
+   ],
+   "stdout": "",
+   "stderr": "usage: trusty-architect-session ctx-cycle [-h] [--signal {S1,S2,S3,S4,S5}]\n                                          [--live | --dry-run]\n                                          [--project PROJECT] [--self]\n                                          [--pilot]\n                                          [--pause-snapshot PAUSE_SNAPSHOT]\n                                          [--resume-cost]\n                                          session\ntrusty-architect-session ctx-cycle: error: argument --dry-run: not allowed with argument --live\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "tm-x",
+    "--signal",
+    "S1",
+    "--bogus"
+   ],
+   "stdout": "",
+   "stderr": "usage: trusty-architect-session ctx-cycle [-h] [--signal {S1,S2,S3,S4,S5}]\n                                          [--live | --dry-run]\n                                          [--project PROJECT] [--self]\n                                          [--pilot]\n                                          [--pause-snapshot PAUSE_SNAPSHOT]\n                                          [--resume-cost]\n                                          session\ntrusty-architect-session ctx-cycle: error: unrecognized arguments: --bogus\n",
+   "code": 2
+  }
+ ]
+}

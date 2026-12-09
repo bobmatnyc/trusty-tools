@@ -67,10 +67,12 @@ const DISK_SIZE_INTERVAL: Duration = Duration::from_secs(60);
 /// staleness to [`DISK_SIZE_INTERVAL`] — fine for an at-a-glance footprint.
 /// What: spawns a detached tokio task holding a `Weak<SearchAppState>` so the
 /// ticker stops automatically when the daemon drops its last `Arc`. Each tick
-/// runs the (blocking) directory walk on `spawn_blocking` so it never stalls
-/// the async runtime, then stores the byte total atomically.
-/// Test: covered indirectly — `health_includes_resource_fields` asserts the
-/// `disk_bytes` field is present and non-negative.
+/// reads `indexes.toml` and sums the registered index stores on
+/// `spawn_blocking` (#12652: never the data-dir root), then stores the total.
+/// A tick that cannot read the registry keeps the previous figure.
+/// Test: `disk_size_ticker_skips_unregistered_data_dir_content`,
+/// `disk_size_ticker_counts_a_colocated_registered_store`,
+/// `health_includes_resource_fields`.
 pub(super) fn spawn_disk_size_ticker(state: Arc<SearchAppState>) {
     let weak = Arc::downgrade(&state);
     tokio::spawn(async move {
@@ -86,19 +88,25 @@ pub(super) fn spawn_disk_size_ticker(state: Arc<SearchAppState>) {
             };
             // The directory walk is blocking filesystem I/O — run it on the
             // blocking pool so it never parks an async worker thread.
-            let bytes =
-                tokio::task::spawn_blocking(|| match crate::service::persistence::data_dir() {
-                    Ok(dir) => trusty_common::sys_metrics::dir_size_bytes(&dir),
-                    Err(e) => {
-                        tracing::debug!("disk_size_ticker: could not resolve data dir: {e}");
-                        0
-                    }
-                })
-                .await
-                .unwrap_or(0);
-            state
-                .disk_bytes
-                .store(bytes, std::sync::atomic::Ordering::Relaxed);
+            // #12652: walk the registered index stores, not the data-dir root,
+            // which also holds unregistered bulk (leaked stores, the py venv).
+            let pass = tokio::task::spawn_blocking(|| {
+                crate::service::persistence::load_index_registry()
+                    .map(|entries| super::status::registered_indexes_disk_bytes(&entries))
+            })
+            .await;
+            match pass {
+                Ok(Ok(bytes)) => state
+                    .disk_bytes
+                    .store(bytes, std::sync::atomic::Ordering::Relaxed),
+                Ok(Err(e)) => tracing::warn!(
+                    "disk_size_ticker: could not read the index registry: {e:#}; \
+                     keeping the previous disk_bytes"
+                ),
+                Err(e) => tracing::warn!(
+                    "disk_size_ticker: size pass failed: {e}; keeping the previous disk_bytes"
+                ),
+            }
         }
     });
 }
@@ -398,6 +406,8 @@ pub(super) fn spawn_watcher_idle_suspend_ticker(state: Arc<SearchAppState>) {
 /// registration removed, on-disk data preserved. [`is_reapable_orphan`] only
 /// fires when the root is missing AND its parent survives, so an unmounted
 /// external volume is never reaped.
+/// #10534: each tick then runs `retention::evict_idle_once`, so
+/// `TRUSTY_ORPHAN_REAP_SECS=0` disables the 30-day retention pass too.
 /// Test: `orphan_reaper` unit tests cover the predicate + interval; one pass
 /// is [`reap_orphans_once`].
 ///
@@ -424,6 +434,11 @@ pub(super) fn spawn_orphan_reaper_ticker(state: Arc<SearchAppState>) {
                 tracing::info!(
                     "orphan-reaper: reaped {reaped} orphaned registration(s) this cycle"
                 );
+            }
+            // #10534: the same hygiene cadence runs the 30-day retention pass.
+            let evicted = super::retention::evict_idle_once(&state).await;
+            if evicted > 0 {
+                tracing::info!("retention: evicted {evicted} idle index(es) this cycle");
             }
         }
     });
@@ -470,7 +485,7 @@ pub(super) async fn reap_orphans_once(state: &Arc<SearchAppState>) -> usize {
         // #6380: no expectation. The reaper reads the registration and
         // deletes it in the same pass, so it has no earlier census whose
         // root could have gone stale.
-        if super::project_park::unregister_with_map(state, &id, false, None)
+        if super::project_park::unregister_with_map(state, &id, false, None, None)
             .await
             .removed
         {

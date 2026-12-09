@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 
 use super::band::BandConfig;
 use super::pyfmt::{py_float, py_int};
+use super::skip::{architect_sessions, is_skipped};
 use super::steps::usage::UsagePaths;
 use super::watchdog::{FROZEN_MIN_DEFAULT, SILENT_MINUTES_DEFAULT};
-use super::{SKIP_SESSIONS, SUPERVISOR};
 use crate::error::ConfigError;
 use crate::install_paths::{self, InstallPathsError};
 use crate::self_ctx::{default_dir, projects_dir};
@@ -116,11 +116,11 @@ pub struct Config {
     pub band: BandConfig,
     /// `<root>/local/quiet-sessions.txt`: sessions whose `idle` alerts drop.
     pub quiet_sessions: PathBuf,
-    /// The Architect's session: the one pane the poller wakes. [`SUPERVISOR`]
-    /// here; `tm architect poll` sets `ARCHITECT_SESSION` (#9822).
+    /// The Architect's session: the one pane the poller wakes.
+    /// `ARCHITECT_SESSION`, default [`super::SUPERVISOR`] (#9822, #12433).
     pub supervisor: String,
-    /// The poller's own session, never watched: `tm-architect-poll` here;
-    /// `tm architect poll` sets `ARCHITECT_POLL_SESSION` (#9822).
+    /// The poller's own session, never watched: `ARCHITECT_POLL_SESSION`,
+    /// default `<supervisor>-poll` (#9822, #12433).
     pub poll_session: String,
     /// The usage step's ledger, cache, account file and probe (#9801).
     pub usage: UsagePaths,
@@ -177,6 +177,8 @@ impl Config {
                 .map_or(default, PathBuf::from)
         };
         let mut problems = Vec::new();
+        // #12433: ARCHITECT_SESSION / ARCHITECT_POLL_SESSION, the governor's derivation.
+        let (supervisor, poll_session) = architect_sessions(get);
         // #9171 A3b-2 ruling Q4: a bad LOAD_FACTOR turns off host alerts only.
         let load_factor = match get("LOAD_FACTOR") {
             None => Some(LOAD_FACTOR_DEFAULT),
@@ -219,18 +221,9 @@ impl Config {
             "ARCHITECT_READ_INBOX_DIR",
             path("ARCHITECT_INBOX_DIR", inbox.clone()),
         );
-        // #9801: usage.py's paths, read as usage.py reads them.
-        let claude_dir = path("CLAUDE_CONFIG_DIR", config.clone());
-        let usage = UsagePaths {
-            ledger: path("USAGE_LEDGER", root.join("local/usage/ledger.jsonl")),
-            cache: path(
-                "USAGE_STATUSLINE_CACHE",
-                inbox.join("statusline-usage.json"),
-            ),
-            claude_json: path("USAGE_CLAUDE_JSON", claude_dir.join(".claude.json")),
-            probe_script: root.join("scripts/usage-probe.sh"),
-            probe_log: inbox.join("usage-probe.log"),
-        };
+        // #9801: usage.py's paths, read as usage.py reads them (#12030 P3c3:
+        // shared with the usage CLI).
+        let usage = UsagePaths::from_env(root, home, get)?;
         Ok(Self {
             inbox: inbox.clone(),
             sessions_dir: path("SESSIONS_DIR", config.join("sessions")),
@@ -285,8 +278,8 @@ impl Config {
                 ),
             },
             quiet_sessions: root.join("local").join("quiet-sessions.txt"),
-            supervisor: SUPERVISOR.to_owned(),
-            poll_session: format!("{SUPERVISOR}-poll"),
+            supervisor,
+            poll_session,
             usage,
             root: root.to_owned(),
             relaunch_script: root.join("scripts/session-relaunch.sh"),
@@ -310,13 +303,13 @@ impl Config {
     }
 
     /// True for a session the poller never watches and whose events it drops:
-    /// [`SKIP_SESSIONS`], plus this config's supervisor and poller sessions.
+    /// this config's supervisor and poller sessions and `tm-supervisor-collector`
+    /// (#12433: [`super::skip`], the governor's set; no fixed instance names).
     ///
-    /// Test: `a_configured_supervisor_is_skipped_and_the_only_pane_woken`.
+    /// Test: `a_configured_supervisor_is_skipped_and_the_only_pane_woken`,
+    /// `skip_sessions_follow_the_environment`.
     pub fn skips(&self, session: &str) -> bool {
-        SKIP_SESSIONS.contains(&session)
-            || session == self.supervisor
-            || session == self.poll_session
+        is_skipped(session, &self.supervisor, &self.poll_session)
     }
 
     /// `<read_inbox>/events.jsonl`: hook events the poller turns into

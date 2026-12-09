@@ -83,10 +83,13 @@ impl RepairHost {
 /// [`crate::core::paths::FrameworkPaths::for_managed_workspace`]`(workspace)`;
 /// tests inject a hermetic [`crate::core::paths::FrameworkPaths::under`]).
 /// `Ok(())` when the workspace is (or becomes) complete; `Err(detail)` naming
-/// every residual gap otherwise.
+/// every residual gap otherwise. #12488: a note (no launch record) also runs
+/// the repair, so a resumed workspace gets its record back before launch; a
+/// note that survives the repair is an `Err`, logged like any other.
 ///
 /// Test: `ensure_deployment_complete_noops_for_unknown_workspace`,
 /// `ensure_deployment_complete_ok_when_already_complete`,
+/// `the_gate_rewrites_a_missing_launch_record_before_resume_12488`,
 /// `ensure_deployment_complete_does_not_abort_when_no_carrier_reachable`
 /// (`lifecycle_tests.rs`) cover this function directly; #2172's
 /// non-blocking-call-site contract (every `spawn_managed_*`/`resume_managed`
@@ -113,8 +116,20 @@ pub(super) fn ensure_deployment_complete(
     // doc comment. Runs regardless of the completeness verdict below and can
     // NEVER turn this `Ok` branch into an `Err`; it only logs.
     warn_if_no_persona_carrier(&outcome.after.gaps, workspace, session_id);
-    if outcome.before.is_complete() {
+    if !outcome.attempted {
         return Ok(());
+    }
+    // #12488: a repair started by a note (a lost launch record) failed when the
+    // note survives it; that is the same `Err` as gaps left after a repair.
+    if outcome.is_complete() && !outcome.after.notes.is_empty() {
+        return Err(format!(
+            "deployment repair did not write the launch-settings record ({}): {}",
+            outcome.after.notes.join("; "),
+            outcome
+                .repair_error
+                .as_deref()
+                .unwrap_or("no pipeline error")
+        ));
     }
     if outcome.is_complete() {
         info!(
@@ -187,7 +202,8 @@ pub(super) fn warn_if_no_persona_carrier(
 /// rationale.
 /// What: `true` when `gaps` contains NONE of the output-style-related
 /// [`crate::core::deploy_validate::DeploymentGap`] variants
-/// (`OutputStyleKeyMissing`, `OutputStyleUnknownId`, `OutputStyleFileMissing`)
+/// (`OutputStyleKeyMissing`, `LaunchSettingsRecordUnreadable`, `OutputStyleUnknownId`,
+/// `OutputStyleFileMissing`)
 /// — the output-style carrier is intact — OR
 /// `<workspace>/.trusty-mpm/last-instructions.md` exists and is non-empty (the
 /// prompt-file carrier). `false` only when NEITHER carrier is reachable.
@@ -204,6 +220,8 @@ pub(super) fn carrier_reachable(
         matches!(
             g,
             DeploymentGap::OutputStyleKeyMissing
+                // #12077: the record carries `outputStyle`; unreadable, no style.
+                | DeploymentGap::LaunchSettingsRecordUnreadable(_)
                 | DeploymentGap::OutputStyleUnknownId(_)
                 | DeploymentGap::OutputStyleFileMissing(_)
         )

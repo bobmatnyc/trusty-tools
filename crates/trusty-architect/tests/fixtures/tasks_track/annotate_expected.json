@@ -1,0 +1,223 @@
+[
+ {
+  "data": {
+   "created": "2026-11-19T00:00:00Z",
+   "goal": "G07",
+   "il": "aq-T0b",
+   "kind": "task",
+   "log": [
+    {
+     "at": "2026-11-20T09:30:00Z",
+     "text": "PR #45 merged"
+    },
+    "junk"
+   ],
+   "movement": {
+    "active_days": 0,
+    "ids": [
+     "T1a",
+     "aq-T0b"
+    ],
+    "last_at": "2026-11-20T09:55:00Z",
+    "last_kind": "report",
+    "n_24h": 7,
+    "n_7d": 8,
+    "note_at": "2026-11-20T11:59:00Z",
+    "reported": {
+     "at": "2026-11-20T09:50:00Z",
+     "by": "handback",
+     "pct": 40
+    },
+    "stage": "pr_merged",
+    "stamp_at": "2026-11-20T11:58:20Z",
+    "state": "moving",
+    "tokens": {
+     "adjustments": 3,
+     "budget": 9000,
+     "cc": 0,
+     "checkpoint": {
+      "at": 100,
+      "factor": 1.98,
+      "new": 9000,
+      "old": 4556,
+      "signal": "merged, live check pending",
+      "time": "2026-11-20T11:59:59Z"
+     },
+     "closed": false,
+     "in": 5600,
+     "out": 500,
+     "pct": 90,
+     "read": 0,
+     "scope": "task",
+     "seed": "median of 3 closed tasks of goal G07",
+     "spent": 8100,
+     "turns": 3,
+     "unattr_pct": 25
+    }
+   },
+   "progress": {
+    "estimated_at": "2026-11-20T09:00:00Z",
+    "pct": 33.5
+   },
+   "reported": {
+    "at": "2026-11-20T09:45:00Z",
+    "done": "pushed",
+    "pct": 60
+   },
+   "session": "tm-alpha",
+   "status": "open",
+   "status_at": "2026-11-20T11:00:00Z",
+   "steps": [
+    {
+     "id": "s1"
+    },
+    {
+     "title": "x"
+    },
+    "junk"
+   ],
+   "updates": [
+    {
+     "at": "2026-11-20T11:59:00Z"
+    }
+   ]
+  },
+  "id": "T1a",
+  "version": 3
+ },
+ {
+  "data": {
+   "created": "2026-11-20T00:00:00Z",
+   "factory": {
+    "state": "overdue"
+   },
+   "goal": "G07",
+   "kind": "task",
+   "movement": {
+    "active_days": 0,
+    "ids": [
+     "T2b"
+    ],
+    "last_at": null,
+    "last_kind": null,
+    "n_24h": 0,
+    "n_7d": 0,
+    "note_at": null,
+    "reported": null,
+    "stage": "none",
+    "stamp_at": "2026-11-18T12:00:00Z",
+    "state": "stale",
+    "tokens": {
+     "adjustments": 0,
+     "budget": 4000,
+     "cc": 0,
+     "checkpoint": null,
+     "closed": false,
+     "in": 700,
+     "out": 20,
+     "pct": 20,
+     "read": 0,
+     "scope": "session",
+     "seed": "median of 3 closed tasks of goal G07",
+     "spent": 800,
+     "turns": 1,
+     "unattr_pct": null
+    }
+   },
+   "parked": true,
+   "session": " tm-beta ",
+   "status": "open"
+  },
+  "id": "T2b",
+  "version": 1
+ },
+ {
+  "data": {
+   "created": "2026-11-15T00:00:00Z",
+   "done_at": "2026-11-15T12:00:00Z",
+   "goal": "G07",
+   "kind": "task",
+   "status": "done"
+  },
+  "id": "T3c",
+  "version": 1
+ },
+ {
+  "data": {
+   "created": "2026-11-16T00:00:00Z",
+   "done_at": "2026-11-16T12:00:00Z",
+   "goal": "G07",
+   "kind": "task",
+   "status": "done"
+  },
+  "id": "T4d",
+  "version": 1
+ },
+ {
+  "data": {
+   "done_at": "2026-11-17T12:00:00Z",
+   "goal": "G07",
+   "kind": "task",
+   "status": "done"
+  },
+  "id": "T5e",
+  "version": 1
+ },
+ {
+  "data": {
+   "kind": "note",
+   "status": "open"
+  },
+  "id": "T6f",
+  "version": 1
+ },
+ {
+  "data": {
+   "kind": "task",
+   "status": "cancelled"
+  },
+  "id": "T7g",
+  "version": 1
+ },
+ {
+  "data": {
+   "created": "2026-11-10T00:00:00Z",
+   "kind": "task",
+   "movement": {
+    "active_days": 0,
+    "ids": [
+     "T8h"
+    ],
+    "last_at": null,
+    "last_kind": null,
+    "n_24h": 0,
+    "n_7d": 0,
+    "note_at": null,
+    "reported": null,
+    "stage": "none",
+    "stamp_at": null,
+    "state": "parked",
+    "tokens": {
+     "adjustments": 0,
+     "budget": 4000,
+     "cc": 0,
+     "checkpoint": null,
+     "closed": false,
+     "in": 0,
+     "out": 0,
+     "pct": 0,
+     "read": 0,
+     "scope": "task",
+     "seed": "median of 3 closed tasks",
+     "spent": 0,
+     "turns": 0,
+     "unattr_pct": null
+    }
+   },
+   "parked": true,
+   "status": "open"
+  },
+  "id": "T8h",
+  "version": 1
+ }
+]

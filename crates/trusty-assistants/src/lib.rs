@@ -45,10 +45,12 @@ pub mod channels;
 pub mod cli;
 // #11742: per-verb help and `ta list`.
 mod cli_verbs;
+// #12453: `ta okg ingest`, a model-free doc-store ingest.
 pub mod env_compat;
 pub mod events;
 pub mod identity;
 pub mod intent;
+mod okg_ingest_cli;
 // #10746 S11: the agent-side KB glue over trusty-okf, moved from the deleted
 // trusty-kb crate (SPEC-OKF-01 §2.7.2).
 pub mod kb;
@@ -72,6 +74,8 @@ pub mod memory;
 // routes; they are kept unchanged rather than rewritten in this cut.
 #[allow(dead_code)]
 pub mod operations;
+// #12835: `ta plan`, scheduled plans and their store.
+pub mod plan;
 pub mod plugins;
 pub mod rbac;
 // #11632: the project registry the knowledge pipeline reads its sources from.
@@ -83,6 +87,8 @@ pub mod state_writer;
 pub mod stores;
 pub mod tls;
 pub mod tools;
+// #12453 I6: `ta tui`, an HTTP client of the chat server.
+pub mod tui;
 pub mod untrusted;
 pub mod usage;
 

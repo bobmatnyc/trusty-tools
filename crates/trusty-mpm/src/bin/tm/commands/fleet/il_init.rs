@@ -16,6 +16,8 @@
 //! typed `hold` field when that field is empty; the old checkpoint wording in
 //! `local/usage-policy.md` is replaced, that phrase only.
 //! Nothing here gates a context clear.
+//! #13045: when `datg.py` must run and `python3` is not installed, the ledger
+//! and hooks steps are `Skipped` with that reason; both hooks run it too.
 //! Test: `il_init_tests.rs`.
 
 use std::path::{Path, PathBuf};
@@ -36,6 +38,56 @@ const PLACEHOLDER_TASK: &str = "needs owner input: what is the Architect working
 const PLACEHOLDER_NEXT: &str = "needs owner input: what is the next step?";
 /// The two events the ledger hooks serve.
 pub(crate) const EVENTS: [&str; 2] = ["Stop", "SessionStart"];
+/// The interpreter `datg.py` and `datg-hook.sh` run under.
+const PYTHON: &str = "python3";
+
+/// Why a `datg.py` run did not succeed (#13045).
+#[derive(Debug, thiserror::Error)]
+enum DatgError {
+    /// The interpreter is not installed: its spawn failed with `NotFound`.
+    #[error("{0} not found")]
+    NoPython(String),
+    /// Any other failure: another spawn error, or `datg.py`'s own stderr.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// Classify a spawn error of `python`; only `NotFound` means "not installed".
+fn spawn_error(python: &str, e: &std::io::Error) -> DatgError {
+    // #13045: typed on the error kind, never on its text.
+    if e.kind() == std::io::ErrorKind::NotFound {
+        DatgError::NoPython(python.to_owned())
+    } else {
+        DatgError::Failed(format!("{python} could not run: {e}"))
+    }
+}
+
+/// Whether `python` is absent: `python --version` fails to spawn with `NotFound`.
+/// Any other outcome counts as present, so a real failure still reaches `datg`.
+fn python_missing(python: &str) -> bool {
+    Command::new(python)
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_err_and(|e| matches!(spawn_error(python, &e), DatgError::NoPython(_)))
+}
+
+/// The `Skipped` line for a ledger that needs `python`, which is not installed.
+fn no_python_ledger(python: &str) -> Step {
+    Step::Skipped(format!(
+        "Intent Ledger in {IL_DIR}: {python} not found; install {python} and run `tm fleet \
+         init` again (local/state.md and local/usage-policy.md are unchanged)"
+    ))
+}
+
+/// The `Skipped` line for the ledger hooks, which run `python`.
+fn no_python_hooks(python: &str) -> Step {
+    Step::Skipped(format!(
+        "Intent Ledger hooks in .claude/settings.json: not added, because they run {python}, \
+         which is not found; install {python} and run `tm fleet init` again"
+    ))
+}
 
 /// The ledger's state file.
 pub(crate) fn state_path(dir: &Path) -> PathBuf {
@@ -61,6 +113,22 @@ pub(crate) fn hook_command(dir: &Path, session: &str) -> String {
 
 /// Every step, in order; see the module doc.
 pub(crate) fn steps(dir: &Path, session: &str) -> Vec<Step> {
+    steps_with(dir, session, PYTHON)
+}
+
+/// [`steps`] with the interpreter named, so a test can name a missing one
+/// without touching the process `PATH`.
+///
+/// Why: #13045 — on a host without `python3` the ledger step failed and
+/// `tm fleet init` exited 1, which failed the public install.
+/// What: `python` runs only when `datg.py` must: no ledger yet (the ledger
+/// step's own spawn), or holds to record into an existing ledger (probed by
+/// [`python_missing`] first). Found absent: a `Skipped` ledger line and a
+/// `Skipped` hooks line, and nothing is written; the hooks would run
+/// `python3` on every turn. Otherwise the steps in the module doc.
+/// Test: `a_missing_python_skips_the_ledger_and_its_hooks_13045`,
+/// `an_existing_ledger_with_no_holds_never_runs_python_13045`.
+pub(crate) fn steps_with(dir: &Path, session: &str, python: &str) -> Vec<Step> {
     // #10579: read the HOLD first; hold-like text that cannot be read stops here,
     // before a ledger exists, so no ledger is ever seeded without its HOLD.
     // #10579: only a missing state.md reads as empty; an unreadable one stops here.
@@ -121,42 +189,67 @@ pub(crate) fn steps(dir: &Path, session: &str) -> Vec<Step> {
              set --ref KEY=none`), then run tm fleet init again"
         ))];
     }
-    let mut out = vec![ledger_step(dir)];
+    // #13045: probe only when an existing ledger must take holds; a new ledger's
+    // own spawn reports a missing interpreter, and otherwise python never runs.
+    if !new_ledger && holds.any() && python_missing(python) {
+        return vec![no_python_ledger(python), no_python_hooks(python)];
+    }
+    let ledger = ledger_step_with(dir, python);
+    // #13045: a ledger skipped for a missing interpreter gets no hooks or holds.
+    if matches!(ledger, Step::Skipped(_)) {
+        return vec![ledger, no_python_hooks(python)];
+    }
+    let mut out = vec![ledger];
     out.push(hooks_step(dir, session));
-    out.extend(holds.any().then(|| hold_step(dir, &holds, &work)).flatten());
+    out.extend(
+        holds
+            .any()
+            .then(|| hold_step(dir, python, &holds, &work))
+            .flatten(),
+    );
     out.extend(placeholder_note);
     out.extend(usage_policy_step(dir));
     out
 }
 
-/// Run `datg.py --project <dir>/local/il <args>`; Err with its stderr.
-fn datg(dir: &Path, args: &[&str]) -> Result<String, String> {
+/// Run `<python> datg.py --project <dir>/local/il <args>`; `Err` is typed
+/// so a missing interpreter is told apart from every other failure (#13045).
+fn datg(dir: &Path, python: &str, args: &[&str]) -> Result<String, DatgError> {
     let il = dir.join(IL_DIR);
-    let out = Command::new("python3")
+    let out = Command::new(python)
         .arg(dir.join("scripts/datg.py"))
         .arg("--project")
         .arg(&il)
         .args(args)
         .output()
-        .map_err(|e| format!("python3 could not run: {e}"))?;
+        .map_err(|e| spawn_error(python, &e))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        Err(DatgError::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ))
     }
 }
 
-/// Create the ledger when it is absent; never touch an existing one.
-fn ledger_step(dir: &Path) -> Step {
+/// Create the ledger with `python` when it is absent; never touch an existing one.
+///
+/// What: a missing `python` is `Skipped` with that reason (#13045); every
+/// other `datg.py` failure stays `Failed`.
+/// Test: `a_missing_python_skips_the_ledger_step_13045`,
+/// `a_datg_failure_with_python_present_still_fails_the_ledger_13045`.
+pub(crate) fn ledger_step_with(dir: &Path, python: &str) -> Step {
     if state_path(dir).is_file() {
         return Step::Unchanged(format!("Intent Ledger in {IL_DIR} (kept as is)"));
     }
     if let Err(e) = std::fs::create_dir_all(dir.join(IL_DIR)) {
         return Step::Failed(format!("could not create {IL_DIR}: {e}"));
     }
-    match datg(dir, &["init", "--code", CODE]) {
+    match datg(dir, python, &["init", "--code", CODE]) {
         Ok(_) => Step::Changed(format!("created the Intent Ledger in {IL_DIR}")),
-        Err(e) => Step::Failed(format!(
+        // #13045: only a missing interpreter skips; anything else is a real failure.
+        Err(DatgError::NoPython(p)) => no_python_ledger(&p),
+        Err(e @ DatgError::Failed(_)) => Step::Failed(format!(
             "could not create the Intent Ledger in {IL_DIR} ({e})"
         )),
     }
@@ -276,8 +369,15 @@ pub(crate) fn work_in_state_md(text: &str) -> (Option<String>, Option<String>) {
 
 /// Move the active holds (with the task and next found beside them) into the
 /// ledger: the usage hold into `hold`, the merge hold into `merge_hold`, each
-/// only when that field is empty (an existing value wins).
-fn hold_step(dir: &Path, holds: &Holds, work: &(Option<String>, Option<String>)) -> Option<Step> {
+/// only when that field is empty (an existing value wins). A missing `python`
+/// is `Skipped` and the holds stay in `local/state.md` (#13045).
+/// Test: `a_missing_python_skips_the_hold_step_13045`.
+pub(crate) fn hold_step(
+    dir: &Path,
+    python: &str,
+    holds: &Holds,
+    work: &(Option<String>, Option<String>),
+) -> Option<Step> {
     let read = std::fs::read_to_string(state_path(dir))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -314,12 +414,18 @@ fn hold_step(dir: &Path, holds: &Holds, work: &(Option<String>, Option<String>))
     if let Some(next) = work.1.as_deref().filter(|_| open("next")) {
         args.extend(["--next", next]);
     }
-    Some(match datg(dir, &args) {
+    Some(match datg(dir, python, &args) {
         Ok(_) => Step::Changed(format!(
             "moved {} from local/state.md into the Intent Ledger (local/state.md is unchanged)",
             moved.join(" and ")
         )),
-        Err(e) => Step::Failed(format!(
+        // #13045: the interpreter vanished after the ledger step; the HOLD stays in state.md.
+        Err(DatgError::NoPython(p)) => Step::Skipped(format!(
+            "{} not recorded in the Intent Ledger: {p} not found; they stay in local/state.md. \
+             Install {p} and run `tm fleet init` again",
+            moved.join(" and ")
+        )),
+        Err(e @ DatgError::Failed(_)) => Step::Failed(format!(
             "could not record the holds in the Intent Ledger ({e})"
         )),
     })

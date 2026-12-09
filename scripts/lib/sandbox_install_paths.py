@@ -17,7 +17,10 @@ and `H/.trusty-tools`, then writes install.toml through a temp file and a rename
 It refuses (exit 1) when `H/.trusty-tools` or install.toml is a symlink, or
 `H/.trusty-tools` resolves outside H (#11821 P6b); the temp file is created
 exclusively, without following a symlink, mode 0600.
-Test: scripts/sandbox_install_paths_selftest.sh.
+`config-dir --home H` prints the config dir the daemon resolves: `config_dir`
+from `H/.trusty-tools/install.toml` when it names one, else H (#11793). A broken
+file exits 1 with one `refused:` line.
+Test: scripts/sandbox_install_paths_selftest.sh, scripts/sandbox_code_daemon_selftest.sh.
 """
 from __future__ import annotations
 
@@ -88,9 +91,20 @@ def write(a: argparse.Namespace) -> int:
     return 0
 
 
+def config_dir(a: argparse.Namespace) -> int:
+    # #11793: where the sandbox's content cache lives (`<config dir>/.trusty-mpm/content`).
+    try:
+        values = read_install_file(a.home) or {}
+    except InstallPathsError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    print(values.get(CONFIG_DIR) or a.home)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=("check", "write"))
+    ap.add_argument("cmd", choices=("check", "write", "config-dir"))
     ap.add_argument("--root")
     ap.add_argument("--home", required=True)
     ap.add_argument("--projects-root")
@@ -100,6 +114,8 @@ def main(argv: list[str]) -> int:
         if not a.root:
             ap.error("check needs --root")
         return check(a)
+    if a.cmd == "config-dir":
+        return config_dir(a)
     return write(a)
 
 

@@ -1,6 +1,6 @@
 [package]
 name = "trusty-secrets"
-version = "0.9.3"
+version = "0.9.4"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -31,7 +31,7 @@ default = ["api", "store", "server"]
 # were already optional; still no tokio, keyring, fd-lock or trusty-common.
 api = ["dep:serde", "dep:thiserror", "dep:serde_json", "dep:libc"]
 # #11738: `sha2` for the vault blob's integrity digest (already in the graph).
-store = ["api", "dep:keyring", "dep:security-framework", "dep:fd-lock", "dep:serde_json", "dep:serde_yaml", "dep:dirs", "dep:libc", "dep:zeroize", "dep:sha2"]
+store = ["api", "dep:keyring", "dep:security-framework", "dep:core-foundation", "dep:fd-lock", "dep:serde_json", "dep:serde_yaml", "dep:dirs", "dep:libc", "dep:zeroize", "dep:sha2"]
 ancestry = ["dep:thiserror", "dep:libc"]
 server = ["store", "ancestry", "dep:tokio", "dep:trusty-common", "dep:sha2", "dep:rand_core"]
 # #7519: the blocking runner and template-file guard the CLI-backed backends
@@ -110,6 +110,9 @@ keyring = { version = "3", optional = true, default-features = false, features =
 # #10589: the `OSStatus` inside a `keyring` platform error, read by downcast.
 # Already in the graph through `keyring`'s `apple-native`; no new crate.
 security-framework = { version = "3", optional = true }
+# #12479: the CF wrappers the stored-ACL check reads its ACL arrays through.
+# Already in the graph through `security-framework` 3; no new crate.
+core-foundation = { version = "0.10", optional = true }
 
 # #9326: the file backend's `geteuid`, `O_NOFOLLOW` and `ELOOP`. Unix only,
 # because the file backend is.
@@ -124,3 +127,6 @@ serde_json = { workspace = true }
 # already in the graph through trusty-common, with the same features.
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+# #12479: `test-util` gives the migrate long-prompt test a paused clock, so
+# it holds a call past the old 17 s bound without a real wait. Tests only.
+tokio = { workspace = true, features = ["test-util"] }

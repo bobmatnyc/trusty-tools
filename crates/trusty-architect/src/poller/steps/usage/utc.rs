@@ -4,17 +4,19 @@
 //! Why: usage alert text and fingerprints carry times computed by `datetime`
 //! arithmetic (`t + timedelta(hours=x)`, `.total_seconds()`), so the port
 //! must round exactly where CPython rounds (#9801). The crate takes no date
-//! dependency (#9171 A1), so the arithmetic is written here.
+//! dependency for this arithmetic (#9171 A1), so it is written here; zone
+//! rules alone come from chrono-tz (owner ruling D3d).
 //! What: [`UtcTime`] holds microseconds since the epoch. [`UtcTime::from_unix`]
 //! is `datetime.fromtimestamp(t, UTC)`; [`UtcTime::plus_hours`] is
 //! `+ timedelta(hours=h)` (CPython's `accum` rounding); [`UtcTime::parse_iso`]
 //! is `fromisoformat(s.replace("Z", "+00:00")).astimezone(UTC)` for the
 //! extended forms; [`UtcTime::iso`] and [`UtcTime::ny`] are the two
-//! `strftime` renderings `usage.py` prints. New York time uses the US rule in
-//! force since 2007 (second Sunday of March to first Sunday of November).
+//! `strftime` renderings `usage.py` prints. New York time comes from the
+//! bundled IANA data through [`Zone`] (#12030 P3b), with its divergences.
 //! Test: `utc_times_round_like_cpython`, `parse_iso_reads_the_extended_forms`,
 //! `ny_follows_the_dst_rule` (below), and the goldens in `tests/parity_usage.rs`.
 
+use super::zone::Zone;
 use crate::classify::alerts::{civil_from_days, days_from_civil, iso};
 use crate::error::UsageError;
 
@@ -126,7 +128,7 @@ impl UtcTime {
     pub fn ny(self) -> String {
         const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         let utc = self.0.div_euclid(US_PER_S);
-        let local = utc + ny_offset(utc);
+        let local = utc + Zone::NEW_YORK.offset_secs(self);
         let (days, rem) = (local.div_euclid(86_400), local.rem_euclid(86_400));
         let (_, month, day) = civil_from_days(days);
         let weekday = DAYS[(days + 4).rem_euclid(7) as usize];
@@ -221,23 +223,6 @@ fn parse_clock(s: &str) -> Option<i64> {
         us += six.parse::<i64>().ok()?;
     }
     Some(us)
-}
-
-/// New York's offset from UTC, in seconds, at `utc` seconds since the epoch.
-fn ny_offset(utc: i64) -> i64 {
-    let (year, _, _) = civil_from_days(utc.div_euclid(86_400));
-    let sunday = |month: i64, nth: i64| {
-        let first = days_from_civil(year, month, 1);
-        first + (7 - (first + 4).rem_euclid(7)) % 7 + 7 * (nth - 1)
-    };
-    // 02:00 local: 07:00 UTC in March (EST), 06:00 UTC in November (EDT).
-    let start = sunday(3, 2) * 86_400 + 7 * 3600;
-    let end = sunday(11, 1) * 86_400 + 6 * 3600;
-    if (start..end).contains(&utc) {
-        -4 * 3600
-    } else {
-        -5 * 3600
-    }
 }
 
 #[cfg(test)]

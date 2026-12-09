@@ -302,6 +302,7 @@ fn harness_branch_name(tree: &Path) -> Option<String> {
 }
 
 /// The deny text: the agent, the missing tree and branch, and the remedy.
+/// It names the harness record it checked, never the dispatch (#12361).
 ///
 /// `confirmed` is true only when the harness record showed the tree removed,
 /// or the probe observed it missing; the re-dispatch advice belongs there.
@@ -326,10 +327,12 @@ fn deny_reason(
         "Its worktree could not be verified, so it may still be live: retry, or check `git \
          worktree list` before resuming or re-dispatching."
     };
+    // #12361: say what was checked — the harness record — not how it was dispatched.
     format!(
-        "Resume refused (#8004): agent `{agent}` was dispatched with `isolation: \"worktree\"`, \
-         and its worktree{tree} {state}. A SendMessage now would resume it in the main \
-         checkout, where it cannot commit (ADR-0061). {advice}{branch}"
+        "Resume refused (#8004): the harness record of agent `{agent}` \
+         (`subagents/agent-{agent}.meta.json`) was checked: the worktree it records{tree} \
+         {state}. A SendMessage now would resume it in the main checkout, where \
+         it cannot commit (ADR-0061). {advice}{branch}"
     )
 }
 
@@ -415,6 +418,21 @@ mod tests {
             "{reason}"
         );
         assert!(reason.contains("re-dispatch fresh"), "{reason}");
+    }
+
+    /// 🔴 REGRESSION (#12361): the refusal states the harness record it
+    /// checked and never claims the dispatch used `isolation: "worktree"`,
+    /// which this rule does not see.
+    #[test]
+    fn the_deny_text_names_the_record_checked_not_the_dispatch_12361() {
+        let s = Session::new();
+        s.record(r#"{"agentType":"rust-engineer","worktreeCleanlyRemoved":true}"#);
+        let reason = denial(s.verdict());
+        assert!(
+            reason.contains(&format!("harness record of agent `{AGENT}`")),
+            "{reason}"
+        );
+        assert!(!reason.contains("was dispatched with"), "{reason}");
     }
 
     #[test]

@@ -289,17 +289,19 @@ fn markers_present_in_reports_every_marker_when_all_are_set() {
 /// cannot pass a supervisor's stamp on to its child.
 #[test]
 fn both_helpers_clear_the_profile_stamp() {
-    let stamp = "TRUSTY_MPM_SESSION_PROFILE";
-    assert!(
-        parse_env_unset_vars(&format!("env{} x", env_unset_flags())).contains(&stamp),
-        "env_unset_flags must unset {stamp}"
-    );
-    let mut cmd = std::process::Command::new("true");
-    scrub_command(&mut cmd);
-    assert!(
-        cmd.get_envs().any(|(k, v)| k == stamp && v.is_none()),
-        "scrub_command must remove {stamp}"
-    );
+    // #9879: the `tm prompt` headless mark is scrubbed like the profile stamp.
+    for stamp in ["TRUSTY_MPM_SESSION_PROFILE", "TM_HEADLESS_PROMPT"] {
+        assert!(
+            parse_env_unset_vars(&format!("env{} x", env_unset_flags())).contains(&stamp),
+            "env_unset_flags must unset {stamp}"
+        );
+        let mut cmd = std::process::Command::new("true");
+        scrub_command(&mut cmd);
+        assert!(
+            cmd.get_envs().any(|(k, v)| k == stamp && v.is_none()),
+            "scrub_command must remove {stamp}"
+        );
+    }
 }
 
 /// #8453: the prefix really drops an inherited stamp through the system

@@ -184,11 +184,13 @@ pub(super) async fn spawn_managed_on_main(
     let fw = crate::core::paths::FrameworkPaths::for_managed_workspace(local_path);
     // The content comes from the launch directory, not the managed checkout.
     let repo_url = source.repo_url.as_deref();
-    prepare_inproject_session(&fw, session_id, local_path, dirs.launch, repo_url)?;
+    // #10025: the user tier `CLAUDE_CONFIG_DIR` names, as the repair below uses.
+    let host = RepairHost::for_state(state);
+    prepare_inproject_session(&fw, session_id, local_path, dirs.launch, repo_url, &host)?;
 
     emit(ProvisioningStage::CreatingTmuxSession);
     let record = mgr
-        .create_with_reserved_name(
+        .create_with_reserved_name_sandboxed(
             *session_id,
             reserved_name,
             params.task.clone(),
@@ -199,12 +201,19 @@ pub(super) async fn spawn_managed_on_main(
             runtime,
             params.ephemeral.unwrap_or(false),
             false, // workspace_owned: the operator's own main checkout, never auto-deletable
+            params.claude_sandbox, // #12077 AC3: refused, never the default server
         )
         .await
         .map_err(|e| {
             warn!(id = %session_id, "spawn_managed (launch-on-main): create failed: {e}");
             e.to_string()
         })?;
+    // #12077: the request's sandbox opt-in rides on the record, for every resume;
+    // a failed write refuses the spawn (fail closed).
+    let record = mgr
+        .set_claude_sandbox_noted(record, params.claude_sandbox)
+        .await
+        .map_err(|e| format!("TM_CLAUDE_SANDBOX=1 opt-in not stored, spawn refused: {e}"))?;
 
     // #8934: a local-only record has no `owner/repo` to reconnect by.
     if let Some(source_id) = &source.source_id
@@ -235,7 +244,7 @@ pub(super) async fn spawn_managed_on_main(
         local_path,
         record.repo_url.as_deref(),
         session_id,
-        RepairHost::for_state(state),
+        host,
     ) {
         warn!(
             id = %session_id,
@@ -256,7 +265,8 @@ pub(super) async fn spawn_managed_on_main(
     // has taken ownership of its Arc.
     let tmux_driver = tmux_arc.clone();
     // #8233: the daemon's own framework root, never the process home.
-    let adapter = crate::runtime::build_adapter(record.runtime, tmux_arc, state.framework_root());
+    // #12077: the record carries the sandbox opt-in.
+    let adapter = crate::runtime::build_record_adapter(&record, tmux_arc, state.framework_root());
     let gh_env = resolve_gh_env(state, local_path).await;
     if let Err(e) = adapter.spawn(
         &record.tmux_name,

@@ -1,0 +1,102 @@
+{
+  "version": 3,
+  "argv": [],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": [\n  1\n ]\n}\n",
+    "local/cache/shadow/owner-queue/sessions/S01.json": "{\n \"name\": \"pm-alpha\",\n \"version\": 2\n}\n",
+    "local/cache/shadow/owner-queue/sessions/S02.json": "{\n \"name\": \"pm-beta\",\n \"version\": 1\n}\n",
+    "local/cache/shadow/owner-queue/sessions/S03.json": "{\n \"name\": \"pm-gamma\",\n \"version\": 5\n}\n",
+    "local/rig.json": "{\n \"boards\": [\n  {\n   \"key\": \"owner-a/45\",\n   \"owner\": \"owner-a\",\n   \"kind\": \"user\",\n   \"number\": 45,\n   \"gh_config\": \"gh-a\",\n   \"min_interval_s\": 3600,\n   \"url\": \"https://host.example.com/users/owner-a/projects/45\",\n   \"sessions\": [\n    \"pm-alpha\",\n    \"pm-beta\"\n   ]\n  },\n  {\n   \"key\": \"org-b/2\",\n   \"owner\": \"org-b\",\n   \"number\": 2,\n   \"gh_config\": \"gh-b\",\n   \"url\": \"https://host.example.com/orgs/org-b/projects/2\",\n   \"sessions\": [\n    \"pm-gamma\"\n   ]\n  },\n  {\n   \"key\": \"org-b/3\",\n   \"owner\": \"org-b\",\n   \"number\": 3,\n   \"gh_config\": \"gh-b\",\n   \"url\": \"https://host.example.com/orgs/org-b/projects/2\",\n   \"sessions\": [\n    \"pm-alpha\"\n   ]\n  }\n ]\n}\n"
+  },
+  "reads": [
+    "local/cache/shadow/board-feed-state.json",
+    "local/rig.json"
+  ],
+  "stdout": "board_feed: ERROR AttributeError: 'list' object has no attribute 'get'\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "gh": [
+        {
+          "argv": [
+            "api",
+            "rate_limit"
+          ],
+          "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}",
+          "stderr": "",
+          "exit": 0
+        },
+        {
+          "argv": [
+            "api",
+            "graphql",
+            "-f",
+            "query=query($login: String!, $number: Int!, $after: String) {\n  rateLimit { cost remaining }\n  owner: user(login: $login) { projectV2(number: $number) { items(first: 100, after: $after) {\n    totalCount pageInfo { hasNextPage endCursor }\n    nodes { id\n      status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } }\n      content { ... on Issue { number title } ... on PullRequest { number title } ... on DraftIssue { title } } } } } }\n}",
+            "-f",
+            "login=owner-a",
+            "-F",
+            "number=45"
+          ],
+          "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4000}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 2, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}]}}}}}",
+          "stderr": "",
+          "exit": 0
+        },
+        {
+          "argv": [
+            "api",
+            "graphql",
+            "-f",
+            "query=query($login: String!, $number: Int!, $after: String) {\n  rateLimit { cost remaining }\n  owner: user(login: $login) { projectV2(number: $number) { items(first: 100, after: $after) {\n    totalCount pageInfo { hasNextPage endCursor }\n    nodes { id\n      status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } }\n      content { ... on Issue { number title } ... on PullRequest { number title } ... on DraftIssue { title } } } } } }\n}",
+            "-f",
+            "login=owner-a",
+            "-F",
+            "number=45",
+            "-f",
+            "after=c1"
+          ],
+          "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4000}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 2, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}, {\"id\": \"PVTI_a4\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}",
+          "stderr": "",
+          "exit": 0
+        },
+        {
+          "argv": [
+            "api",
+            "graphql",
+            "-f",
+            "query=query($login: String!, $number: Int!, $after: String) {\n  rateLimit { cost remaining }\n  owner: organization(login: $login) { projectV2(number: $number) { items(first: 100, after: $after) {\n    totalCount pageInfo { hasNextPage endCursor }\n    nodes { id\n      status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } }\n      content { ... on Issue { number title } ... on PullRequest { number title } ... on DraftIssue { title } } } } } }\n}",
+            "-f",
+            "login=org-b",
+            "-F",
+            "number=2"
+          ],
+          "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 3, \"remaining\": 4000}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 1, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"I1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}]}}}}}",
+          "stderr": "",
+          "exit": 0
+        },
+        {
+          "argv": [
+            "api",
+            "graphql",
+            "-f",
+            "query=query($login: String!, $number: Int!, $after: String) {\n  rateLimit { cost remaining }\n  owner: organization(login: $login) { projectV2(number: $number) { items(first: 100, after: $after) {\n    totalCount pageInfo { hasNextPage endCursor }\n    nodes { id\n      status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } }\n      content { ... on Issue { number title } ... on PullRequest { number title } ... on DraftIssue { title } } } } } }\n}",
+            "-f",
+            "login=org-b",
+            "-F",
+            "number=3"
+          ],
+          "stdout": "",
+          "stderr": "\n  HTTP 502: bad gateway\nmore\n",
+          "exit": 1
+        }
+      ]
+    },
+    "calls": []
+  },
+  "clock": 1795784400
+}

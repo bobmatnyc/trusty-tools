@@ -1,0 +1,68 @@
+{
+ "items": [
+  {
+   "id": "T9a",
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "title": "for aq-T1c",
+    "session": "tm-delta",
+    "goal": "G05",
+    "created": "2026-11-18T00:00:00Z"
+   }
+  },
+  {
+   "id": "T9b",
+   "data": {
+    "status": "open",
+    "title": "orphan",
+    "session": "tm-eps",
+    "goal": "ab-G03"
+   }
+  },
+  {
+   "id": "T9c",
+   "data": {
+    "kind": "task",
+    "status": "done",
+    "title": "aq-T0b"
+   }
+  },
+  {
+   "id": "X1",
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "title": "aq-T0b"
+   }
+  }
+ ],
+ "goals": [
+  {
+   "id": "G05",
+   "data": {
+    "title": "Goal five",
+    "sessions": [
+     "tm-zeta",
+     "tm-delta"
+    ]
+   }
+  }
+ ],
+ "sessions": [
+  {
+   "id": "S01",
+   "data": {
+    "name": "tm-eta",
+    "goal": "G06"
+   }
+  },
+  {
+   "id": "S02",
+   "data": {
+    "name": "tm-zeta",
+    "goal": "ab-G04"
+   }
+  }
+ ]
+}

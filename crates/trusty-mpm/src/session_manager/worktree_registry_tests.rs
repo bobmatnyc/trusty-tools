@@ -910,6 +910,30 @@ fn scan_admits_a_worktree_under_an_adopted_checkout() {
     );
 }
 
+/// #12403: a scan whose deadline has passed answers `None`, never a partial
+/// list; one that never stops returns what the plain scan returns.
+#[test]
+fn a_scan_past_its_deadline_answers_none() {
+    let fixture = GitWorktreeFixture::new();
+    let wt = fixture.add_worktree("deadline-one");
+    let canonical = std::fs::canonicalize(&wt).expect("canonical worktree");
+    let elsewhere = tempfile::tempdir().expect("tempdir");
+    let adopted = std::slice::from_ref(&fixture.repo);
+
+    let stopped = scan_registered_worktrees_until(elsewhere.path(), adopted, &|| true);
+    assert!(
+        stopped.is_none(),
+        "a passed deadline must stop the scan: {stopped:?}"
+    );
+
+    let open = scan_registered_worktrees_until(elsewhere.path(), adopted, &|| false)
+        .expect("a scan that is never stopped answers a list");
+    assert!(
+        open.iter().any(|s| s.path == canonical),
+        "the unstopped scan must find the worktree; got {open:?}"
+    );
+}
+
 /// The admitted subset reaches `prune` through `enumerate`, so it must widen
 /// the same way.
 #[test]

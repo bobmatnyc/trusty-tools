@@ -229,12 +229,39 @@ pub fn load_for_write(paths: &StorePaths) -> Result<State, LedgerError> {
     Ok(state)
 }
 
-/// An exclusive `flock` on `path`, held until the file drops. `wait` bounds
+/// A held `flock`, released with `LOCK_UN` when the guard drops.
+///
+/// Why: a child another thread spawns while the lock fd is open inherits a
+/// copy of it until it execs, so a bare close leaves the lock held (#12183).
+/// What: `LOCK_UN` on drop frees the open file description's lock whatever
+/// copies exist; the fd then closes.
+/// Test: `a_dropped_lock_is_free_at_once_while_another_thread_spawns_children`.
+#[derive(Debug)]
+pub struct FlockGuard {
+    file: File,
+}
+
+impl FlockGuard {
+    /// Wraps a file the caller has just locked with `flock`.
+    pub(crate) fn locked(file: File) -> Self {
+        Self { file }
+    }
+}
+
+impl Drop for FlockGuard {
+    fn drop(&mut self) {
+        // #12183: unlock explicitly; a close alone waits on inherited copies.
+        // SAFETY: the fd is open for the life of `self.file`; flock touches nothing else.
+        unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+/// An exclusive `flock` on `path`, held until the guard drops. `wait` bounds
 /// the wait (#9758: a hung holder never hangs a writer); `None` blocks.
 ///
 /// # Errors
 /// [`LedgerError::Unavailable`] when `wait` passes; [`LedgerError::Io`].
-pub(crate) fn lock(path: &Path, wait: Option<Duration>) -> Result<File, LedgerError> {
+pub(crate) fn lock(path: &Path, wait: Option<Duration>) -> Result<FlockGuard, LedgerError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(LedgerError::io(parent))?;
     }
@@ -249,7 +276,7 @@ pub(crate) fn lock(path: &Path, wait: Option<Duration>) -> Result<File, LedgerEr
     loop {
         // SAFETY: the fd is open for the life of `file`; flock touches nothing else.
         if unsafe { libc::flock(file.as_raw_fd(), mode) } == 0 {
-            return Ok(file);
+            return Ok(FlockGuard::locked(file));
         }
         let err = std::io::Error::last_os_error();
         match wait {

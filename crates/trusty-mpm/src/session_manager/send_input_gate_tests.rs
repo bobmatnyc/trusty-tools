@@ -18,6 +18,7 @@
 use std::path::PathBuf;
 
 use super::record::ManagedSessionState;
+use super::relay_gate::SendOrigin;
 use super::tests::{make_manager, make_manager_with_pane};
 
 /// send_input must be rejected for Provisioning and Errored sessions (#3591).
@@ -230,7 +231,11 @@ async fn send_input_observed_reports_unsubmitted_paste() {
         .insert("%1".to_string(), EMPTY_BOX.into());
 
     let state = mgr
-        .send_input_observed(&record.id, "a very long coordination message")
+        .send_input_observed(
+            &record.id,
+            "a very long coordination message",
+            SendOrigin::Owner,
+        )
         .await
         .expect("the send itself succeeds — only the SUBMIT is in question");
     assert_eq!(
@@ -291,7 +296,7 @@ async fn send_input_observed_reports_submitted_on_a_clean_prompt() {
         .insert("%1".to_string(), EMPTY_BOX.into());
 
     let state = mgr
-        .send_input_observed(&record.id, "short message")
+        .send_input_observed(&record.id, "short message", SendOrigin::Owner)
         .await
         .expect("send");
     assert_eq!(state, crate::session_manager::SubmitState::Submitted);
@@ -349,7 +354,10 @@ async fn assert_refused_on_a_full_box(held: &str) {
         .unwrap()
         .insert("%1".to_string(), box_text);
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "input_not_empty", "{held}");
     assert!(!state.delivered());
@@ -395,7 +403,7 @@ async fn send_input_observed_skips_the_echo_check_for_tcode() {
     }
 
     let state = mgr
-        .send_input_observed(&id, "hello tcode")
+        .send_input_observed(&id, "hello tcode", SendOrigin::Owner)
         .await
         .expect("send");
 
@@ -432,7 +440,10 @@ async fn send_input_observed_withholds_enter_when_the_head_is_dropped() {
     )
     .await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "not_echoed");
     assert!(
@@ -463,7 +474,10 @@ async fn send_input_observed_presses_enter_after_a_full_echo() {
     let dir = crate::test_support::hermetic_temp_dir();
     let (mgr, fake, id) = active_session_showing(&dir, &format!("● Working…\n❯ {LONG}\n")).await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state, crate::session_manager::SubmitState::Submitted);
     assert!(state.delivered());
@@ -476,6 +490,37 @@ async fn send_input_observed_presses_enter_after_a_full_echo() {
     );
 }
 
+/// #12646: the 13:38Z incident send to a live, idle `tm-ta` pane, 80 columns
+/// wide. Claude Code word-wrapped the 40-character SHA onto an indented
+/// second row, so the `❯` row held 38 of the 60 compared characters. The full
+/// text echoed, so Enter is pressed and the send reports `submitted`.
+/// Pre-fix the echo check read only the `❯` row and answered `not_echoed`.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_presses_enter_after_a_word_wrapped_echo() {
+    let sent = "[tm-trusty-tui] #12453 I1 merged: main 8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 \
+                (PR #12628). turn_view is in trusty-code-tui 0.3.0; I2 notes are in the PR comment.";
+    let rule = "─".repeat(80);
+    let wrapped = format!(
+        "✻ Waiting for 2 background agents to finish\n\n{rule}\n\
+         ❯ [tm-trusty-tui] #12453 I1 merged: main\n  \
+         8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 (PR #12628). turn_view is in\n  \
+         trusty-code-tui 0.3.0; I2 notes are in the PR comment.\n{rule}\n  \
+         ⏵⏵ bypass permissions on · 4 background tasks\n"
+    );
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = active_session_showing(&dir, &wrapped).await;
+
+    let state = mgr
+        .send_input_observed(&id, sent, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(state.as_str(), "submitted");
+    let keys = fake.pane_key_calls.lock().unwrap().clone();
+    assert_eq!(keys, vec![("%1".to_string(), "Enter".to_string())]);
+}
+
 /// #10747: Claude Code collapsed the text into its paste placeholder; that
 /// counts as the full text, so Enter is pressed.
 /// Test: this function IS the test.
@@ -485,7 +530,10 @@ async fn send_input_observed_presses_enter_on_a_paste_placeholder() {
     let (mgr, fake, id) =
         active_session_showing(&dir, "● Working…\n❯ [Pasted text #1 +2 lines]\n").await;
 
-    let _ = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let _ = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     let keys = fake.pane_key_calls.lock().unwrap().clone();
     assert_eq!(keys, vec![("%1".to_string(), "Enter".to_string())]);
@@ -512,7 +560,10 @@ async fn send_input_observed_waits_for_a_busy_receiver_to_commit_the_paste() {
         .unwrap()
         .extend([BUSY_PASTE, BUSY_PASTE, BUSY_PASTE].map(String::from));
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state, crate::session_manager::SubmitState::Submitted);
     assert!(state.delivered());
@@ -529,7 +580,10 @@ async fn send_input_observed_is_unverified_when_a_busy_receiver_keeps_the_paste(
     let dir = crate::test_support::hermetic_temp_dir();
     let (mgr, fake, id) = active_session_showing(&dir, BUSY_PASTE).await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state, crate::session_manager::SubmitState::Unverified);
     assert!(state.delivered(), "undetermined must never be sent:false");
@@ -542,4 +596,361 @@ async fn send_input_observed_is_unverified_when_a_busy_receiver_keeps_the_paste(
         fake.pane_capture_calls.lock().unwrap().len() > 2,
         "the pane was re-read after Enter"
     );
+}
+
+/// #12236: the box after a clear that did not take, as an escaped capture.
+const HELD_TAIL: &str =
+    "out\n────────────\n❯ to avoid chasing the guard by trial edits.\n────────────\n";
+
+/// #12236: an Active session whose box never echoes the head of [`LONG`], so
+/// every send reaches the clear; `after_clear` scripts the escaped reads
+/// that follow the empty pre-type read.
+async fn unechoed_session(
+    dir: &tempfile::TempDir,
+    after_clear: &[&str],
+) -> (
+    super::manager::SessionManager,
+    std::sync::Arc<super::tests::FakeTmuxDriver>,
+    crate::session_manager::ManagedSessionId,
+) {
+    let (mgr, fake, id) = active_session_showing(
+        dir,
+        "● Bash(cargo test)\n❯ to avoid chasing the guard by trial edits.\n",
+    )
+    .await;
+    {
+        let mut script = fake.escaped_capture_script.lock().unwrap();
+        script.push_back(EMPTY_BOX.into());
+        script.extend(after_clear.iter().map(|s| s.to_string()));
+    }
+    (mgr, fake, id)
+}
+
+/// The `C-u` keys a send pressed; a send that was not echoed never presses Enter.
+fn clear_keys(fake: &super::tests::FakeTmuxDriver) -> usize {
+    let keys = fake.pane_key_calls.lock().unwrap();
+    assert!(!keys.iter().any(|(_, k)| k == "Enter"), "Enter: {keys:?}");
+    keys.iter().filter(|(_, k)| k == "C-u").count()
+}
+
+/// #12236: the clear never empties the box. The verdict must not claim the
+/// box was cleared. Pre-fix `send_input_observed` pressed `C-u` once, never
+/// re-read the box, and answered `not_echoed` ("the box was cleared") while
+/// the text stayed in the box.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_a_box_the_clear_did_not_empty() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    fake.escaped_capture_responses
+        .lock()
+        .unwrap()
+        .insert("%1".to_string(), HELD_TAIL.into());
+
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(state.as_str(), "not_echoed_uncleared");
+    assert!(!state.delivered());
+    let reason = state.reason().unwrap_or_default();
+    assert!(!reason.contains("box was cleared"), "{reason}");
+    assert!(reason.contains("may still hold"), "{reason}");
+    assert!(clear_keys(&fake) > 1, "the clear was retried");
+}
+
+/// #12236 error arm: the box cannot be read after the clear, so the clear
+/// is unverified and the verdict must say so, never `not_echoed`.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_an_unreadable_box_after_the_clear() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    // Every escaped read after the scripted pre-type read fails.
+    fake.escaped_capture_responses.lock().unwrap().clear();
+
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(state.as_str(), "not_echoed_uncleared");
+    assert!(!state.delivered());
+}
+
+/// #12236: the first `C-u` leaves the text (a late paste lands after it);
+/// the send clears again and reports `not_echoed` only once a read shows
+/// the box empty. Pre-fix one `C-u` was pressed and never checked.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_clears_again_when_the_first_clear_misses() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[HELD_TAIL]).await;
+
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(state.as_str(), "not_echoed");
+    assert!(!state.delivered());
+    assert_eq!(clear_keys(&fake), 2, "cleared, re-read, cleared again");
+}
+
+/// #12236: the residual a `not_echoed_uncleared` send reported.
+fn residual_of(outcome: &super::SubmitOutcome) -> super::BoxResidual {
+    assert_eq!(outcome.state.as_str(), "not_echoed_uncleared");
+    assert!(!outcome.state.delivered());
+    outcome
+        .residual
+        .clone()
+        .expect("an uncleared box carries a residual")
+}
+
+/// #12236 (c): every read inside the clear window shows the dropped-head
+/// tail, and the full paste lands after the last `C-u`, past the 1 s clear
+/// deadline. The answer reports the text the post-deadline read saw.
+/// Pre-fix `clear_unechoed_box` returned a bare bool and dropped every read.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline() {
+    let in_window = (super::submit_probe::CLEAR_DEADLINE.as_millis()
+        / super::submit_probe::CLEAR_POLL.as_millis()) as usize;
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &vec![HELD_TAIL; in_window]).await;
+    fake.escaped_capture_responses.lock().unwrap().insert(
+        "%1".to_string(),
+        format!("out\n────────────\n❯ {LONG}\n────────────\n"),
+    );
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(
+        clear_keys(&fake),
+        in_window,
+        "the paste landed after the last C-u"
+    );
+    assert_eq!(
+        residual_of(&outcome),
+        super::BoxResidual::Text {
+            text: LONG.to_string(),
+            truncated: false
+        }
+    );
+}
+
+/// #12236 (c): the box keeps a truncated prefix of the text, wrapped over
+/// two rows and styled; the answer reports that prefix, escapes stripped,
+/// and nothing from above the box. Pre-fix the prefix was never reported.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_a_truncated_prefix_left_in_the_box() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    fake.escaped_capture_responses.lock().unwrap().insert(
+        "%1".to_string(),
+        "private output\n────────────\n❯ \u{1b}[1mCheck the guard source before editing \
+         anything, then\u{1b}[0m\n  report the rule it enforces, so we know which\n────────────\n"
+            .into(),
+    );
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(
+        residual_of(&outcome),
+        super::BoxResidual::Text {
+            text: "Check the guard source before editing anything, then\n\
+                   report the rule it enforces, so we know which"
+                .into(),
+            truncated: false
+        }
+    );
+    assert!(clear_keys(&fake) > 1, "the clear was retried");
+}
+
+/// #12236 (c): no read after the clear succeeds, so the box text is
+/// unknown, never reported as empty. Pre-fix no residual existed.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_unknown_text_when_the_box_read_fails() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    fake.escaped_capture_responses.lock().unwrap().clear();
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    let residual = residual_of(&outcome);
+    assert_eq!(residual, super::BoxResidual::Unknown);
+    assert_eq!(residual.to_json()["known"], false);
+    assert!(residual.to_json()["text"].is_null(), "unknown, not empty");
+}
+
+/// #12236 (d): the 12-01 incident's receiver was mid-turn (a busy marker on
+/// the pane). The text never echoes and the box keeps a prefix: the send
+/// answers `not_echoed_uncleared` with that prefix and never presses Enter.
+/// Pre-fix no not_echoed test used a busy pane and no residual existed.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_never_presses_enter_on_a_busy_unechoed_pane() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let busy = "✻ Waiting for 1 background agent (esc to interrupt)\n";
+    assert!(
+        super::submit_probe::BUSY_MARKERS
+            .iter()
+            .all(|m| busy.contains(m))
+    );
+    let (mgr, fake, id) = active_session_showing(&dir, &format!("{busy}❯ owner at\n")).await;
+    fake.escaped_capture_script
+        .lock()
+        .unwrap()
+        .push_back(format!("{busy}────────────\n❯ \n────────────\n"));
+    fake.escaped_capture_responses.lock().unwrap().insert(
+        "%1".to_string(),
+        format!("{busy}────────────\n❯ Check the guard source before editing\n────────────\n"),
+    );
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+
+    assert_eq!(
+        residual_of(&outcome),
+        super::BoxResidual::Text {
+            text: "Check the guard source before editing".into(),
+            truncated: false
+        }
+    );
+    assert!(clear_keys(&fake) > 1, "cleared, never Enter");
+    assert!(
+        fake.pane_send_calls.lock().unwrap().is_empty(),
+        "no text+Enter send"
+    );
+}
+
+/// A relay checked under `[pm] task_ref_mode = "refuse"` (#12897).
+const REFUSE: SendOrigin = SendOrigin::Relay(crate::core::task_ref::TaskRefMode::Refuse);
+
+/// The number of tmux calls the fake recorded against the pane or session.
+fn tmux_calls(fake: &super::tests::FakeTmuxDriver) -> usize {
+    fake.pane_literal_calls.lock().unwrap().len()
+        + fake.pane_key_calls.lock().unwrap().len()
+        + fake.pane_send_calls.lock().unwrap().len()
+        + fake.pane_capture_calls.lock().unwrap().len()
+        + fake.send_calls.lock().unwrap().len()
+}
+
+/// #12897: in refuse mode a relay with no ledger `Task: <id>` (none, a goal
+/// id, an issue number) answers `task_id_missing` and touches no pane.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_refuse_mode_types_nothing() {
+    for text in [
+        "rebase onto main",
+        "Task: ti-G01 rebase",
+        "Task: #12897 rebase",
+    ] {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let (mgr, fake, id) =
+            active_session_showing(&dir, &format!("● Working…\n❯ {text}\n")).await;
+
+        let outcome = mgr
+            .send_input_observed_outcome(&id, text, REFUSE)
+            .await
+            .expect("a refusal is a verdict, not an error");
+
+        assert_eq!(outcome.state.as_str(), "task_id_missing", "{text}");
+        assert!(!outcome.state.delivered(), "{text}");
+        assert!(
+            outcome
+                .state
+                .reason()
+                .is_some_and(|r| r.contains("Task: <id>")),
+            "{text}"
+        );
+        assert_eq!(outcome.warning, None, "{text}");
+        assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call: {text}");
+    }
+}
+
+/// #12897: in refuse mode a relay carrying a stamped or unstamped ledger id
+/// is delivered as before.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_refuse_mode_delivers_a_ledger_task() {
+    for text in ["Task: zz-T0x@0101 rebase", "rebase. Task: zz-T0x"] {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let (mgr, fake, id) =
+            active_session_showing(&dir, &format!("● Working…\n❯ {text}\n")).await;
+
+        let outcome = mgr
+            .send_input_observed_outcome(&id, text, REFUSE)
+            .await
+            .expect("send");
+
+        assert_eq!(outcome.state.as_str(), "submitted", "{text}");
+        assert_eq!(outcome.warning, None, "{text}");
+        assert_eq!(fake.pane_literal_calls.lock().unwrap().len(), 1, "{text}");
+    }
+}
+
+/// #12897: in warn mode a relay with no task is delivered and carries the
+/// warning.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_warn_mode_delivers_with_a_warning() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = active_session_showing(&dir, &format!("● Working…\n❯ {LONG}\n")).await;
+    let warn = SendOrigin::Relay(crate::core::task_ref::TaskRefMode::Warn);
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG, warn)
+        .await
+        .expect("send");
+
+    assert_eq!(outcome.state.as_str(), "submitted");
+    assert_eq!(outcome.warning, Some(crate::core::task_ref::RELAY_WARNING));
+    assert_eq!(
+        fake.pane_literal_calls.lock().unwrap().len(),
+        1,
+        "typed once"
+    );
+}
+
+/// #12897: in refuse mode the owner's own send and a relay into a runtime
+/// other than Claude Code are not checked.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_refuse_mode_exempts_owner_and_other_runtimes() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake, id) = active_session_showing(&dir, &format!("● Working…\n❯ {LONG}\n")).await;
+    let owner = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+    assert_eq!(owner.as_str(), "submitted");
+
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake, id) = active_session_showing(&dir, "$ tcode ready\n").await;
+    {
+        let mut store = mgr.store.write().await;
+        let mut r = store.get(&id).await.unwrap();
+        r.runtime = crate::runtime::RuntimeKind::Tcode;
+        store.upsert(r).await.unwrap();
+    }
+    let tcode = mgr
+        .send_input_observed(&id, "hello tcode", REFUSE)
+        .await
+        .expect("send");
+    assert!(tcode.delivered(), "{}", tcode.as_str());
 }

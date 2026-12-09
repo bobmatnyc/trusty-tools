@@ -22,6 +22,8 @@ pub mod execution_style;
 pub mod file_filter;
 // #11632: grep only, as `memory::vector_search`'s fallback.
 pub mod fs_reader;
+// #12986: the local sync check a `granola-sync` skill binds.
+pub mod granola_sync;
 pub mod izzie;
 pub mod knowledge_history;
 pub mod mcp_live;

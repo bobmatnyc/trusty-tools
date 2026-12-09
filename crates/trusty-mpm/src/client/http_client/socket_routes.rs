@@ -82,12 +82,14 @@ pub(crate) const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/sessions/{id}/output", "mpm.sessions.output"),
     ("GET", "/sessions/{id}/pane", "mpm.sessions.pane"),
     ("PATCH", "/sessions/{id}/pid", "mpm.sessions.set_pid"),
+    ("PATCH", "/sessions/{id}/name", "mpm.sessions.rename"),
     (
         "GET",
         "/sessions/{id}/events/poll",
         "mpm.sessions.events_poll",
     ),
     ("GET", "/events/poll", "mpm.events.poll"),
+    ("GET", "/events/daemon/poll", "mpm.events.daemon_poll"),
     ("POST", "/hooks", "mpm.hooks.ingest"),
     // ---- managed sessions (slice 4), fleet-wide first ----
     ("POST", "/api/v1/sessions/managed", "mpm.managed.spawn"),

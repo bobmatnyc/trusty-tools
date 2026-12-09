@@ -104,7 +104,11 @@ fn an_open_registry_warns_8980() {
 /// doctor route says so. Covers the route wiring only: the route's file read
 /// uses the host's framework root, not this temp dir.
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn a_sealed_daemon_warns_on_the_doctor_route_after_the_file_is_fixed_8980() {
+    let _env = crate::daemon::doctor::hang_tests::HermeticDoctorEnv::enter();
     let dir = tempfile::tempdir().expect("tempdir");
     let (_, file) = registry(dir.path(), 0o600);
     std::fs::write(&file, b"{\"version\":1,\"sessions\":").expect("corrupt it");

@@ -446,7 +446,8 @@ pub(crate) fn shim_dir(state_root: &Path, verified: &VerifiedLogin) -> PathBuf {
 /// never runs a half-written or non-executable shim. An unchanged script is not
 /// rewritten.
 /// Test: `the_shim_is_0755_inside_a_0700_dir`,
-/// `a_written_shim_runs_gh_with_the_pinned_token_only`.
+/// `a_written_shim_runs_gh_with_the_pinned_token_only`,
+/// `a_failed_install_after_a_written_temp_leaves_no_temp_file`.
 pub(crate) fn write_gh_shim(
     state_root: &Path,
     verified: &VerifiedLogin,
@@ -467,10 +468,16 @@ pub(crate) fn write_gh_shim(
         return Ok(dir);
     }
     let temp = dir.join(format!(".gh.{}.tmp", std::process::id()));
-    std::fs::write(&temp, script.as_bytes()).map_err(|e| fail("write", &temp, e))?;
-    set_mode(&temp, 0o755).map_err(|e| fail("protect", &temp, e))?;
-    std::fs::rename(&temp, &target).map_err(|e| fail("install", &target, e))?;
-    Ok(dir)
+    let installed = std::fs::write(&temp, script.as_bytes())
+        .map_err(|e| fail("write", &temp, e))
+        .and_then(|()| set_mode(&temp, 0o755).map_err(|e| fail("protect", &temp, e)))
+        .and_then(|()| std::fs::rename(&temp, &target).map_err(|e| fail("install", &target, e)));
+    if installed.is_err() {
+        // #12107: a failed rewrite leaves the old shim and no stray temp file;
+        // the temp is ours, so a failed removal changes nothing reported.
+        let _ = std::fs::remove_file(&temp);
+    }
+    installed.map(|()| dir)
 }
 
 /// Set `path`'s permission bits.

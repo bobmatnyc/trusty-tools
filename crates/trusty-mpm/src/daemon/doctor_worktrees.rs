@@ -82,14 +82,36 @@ pub(crate) async fn gather_worktree_counts(
     repos_root: &Path,
     // #7357: resolved by `run_doctor_for_manager`, never here.
     adopted: &[std::path::PathBuf],
-) -> Option<WorktreeOrphanCounts> {
-    match mgr.reconcile_worktree_inventory(repos_root, adopted).await {
-        Ok(report) => Some(WorktreeOrphanCounts::from_reconcile(&report)),
+    // #12218: the scan's blocking thread stops itself here.
+    deadline: std::time::Instant,
+) -> InventoryOutcome {
+    match mgr
+        .reconcile_worktree_inventory_until(repos_root, adopted, Some(deadline))
+        .await
+    {
+        Ok(Some(report)) => InventoryOutcome::Counts(WorktreeOrphanCounts::from_reconcile(&report)),
+        Ok(None) => InventoryOutcome::DeadlineReached,
         Err(e) => {
             tracing::error!("doctor: worktree inventory unavailable: {e}");
-            None
+            InventoryOutcome::Unavailable
         }
     }
+}
+
+/// What the bounded worktree inventory produced for doctor (#12218).
+///
+/// Why: a scan that hit its deadline and a scan that failed are different rows —
+/// the first is the timeout row, the second the "unavailable" row — and
+/// neither may read as a count.
+/// Test: `a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InventoryOutcome {
+    /// The scan finished; these are its counts.
+    Counts(WorktreeOrphanCounts),
+    /// The scan failed; no count was established.
+    Unavailable,
+    /// The scan stopped at its deadline; no count was established.
+    DeadlineReached,
 }
 
 /// Probe for orphaned per-session git worktrees under the managed workspace root.

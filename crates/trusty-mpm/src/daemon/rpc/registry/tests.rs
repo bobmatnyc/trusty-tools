@@ -882,6 +882,7 @@ async fn projects_current_resolves_a_url_registration_after_restart_11345() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("persist the URL row");
@@ -1013,6 +1014,7 @@ async fn seed_project(state: &Arc<DaemonState>, name: &str) {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("seed the project registry");
@@ -2562,4 +2564,47 @@ async fn rpc_delegation_repair_caller_that_is_not_text_is_unestablished() {
         crate::core::agent::DelegationStatus::Running,
         "a refused repair writes nothing"
     );
+}
+
+/// The stored `registered_via` of `name`, read through `GET /api/v1/projects`.
+async fn listed_origin(state: &Arc<DaemonState>, name: &str) -> Value {
+    let (status, list) = http(state, "GET", "/api/v1/projects", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let row = list["projects"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|p| p["name"] == name).cloned())
+        .unwrap_or_else(|| panic!("{name} is listed: {list}"));
+    row.get("registered_via").cloned().unwrap_or(Value::Null)
+}
+
+/// AC 1 and AC 4 (#12216): `POST /api/v1/projects` (`tm projects register`)
+/// writes `explicit`, and `POST /projects` (`tm project init`) upgrades an
+/// `auto` row it keeps to `explicit`.
+/// Test: this function IS the test.
+#[tokio::test]
+// #6671: reads the project registry, which seeds from `$HOME`.
+#[serial_test::serial]
+async fn explicit_routes_record_explicit_origin_12216() {
+    let (state, dir, _home_dir, _home) = hermetic_isolated_home();
+    let url = "https://example.invalid/acme/gizmo.git";
+    let Some(repo) = git_repo(&dir, "gizmo", Some(url)) else {
+        return; // no git on this runner
+    };
+    // An `auto` row for the checkout, as a session start would leave it.
+    let store_dir = crate::project::registry_data_dir_under(state.framework_root());
+    std::fs::create_dir_all(&store_dir).expect("mkdir registry");
+    let auto_row = json!({ "projects": { "gizmo": {
+        "name": "gizmo", "repo_url": url, "default_branch": "main",
+        "registered_via": "auto",
+    }}});
+    std::fs::write(store_dir.join("projects.json"), auto_row.to_string()).expect("seed row");
+
+    let (status, init) = http(&state, "POST", "/projects", Some(json!({ "path": repo }))).await;
+    assert_eq!(status, StatusCode::OK, "{init}");
+    assert_eq!(listed_origin(&state, "gizmo").await, "explicit");
+
+    let body = json!({ "name": "widget", "repo_url": "https://example.invalid/acme/widget" });
+    let (status, registered) = http(&state, "POST", "/api/v1/projects", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    assert_eq!(listed_origin(&state, "widget").await, "explicit");
 }

@@ -56,6 +56,7 @@ async fn register_project(
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register project");

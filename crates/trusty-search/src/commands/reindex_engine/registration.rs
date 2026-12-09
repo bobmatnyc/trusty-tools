@@ -48,6 +48,9 @@ pub struct RegisterFilters {
     pub include_paths: Vec<String>,
     pub exclude_globs: Vec<String>,
     pub extensions: Vec<String>,
+    /// #12936: extensions admitted beyond the walker's built-in list; sent
+    /// as `extra_extensions` only when non-empty.
+    pub extra_extensions: Vec<String>,
     pub domain_terms: Vec<String>,
     /// Issue #109, Phase 1: when `true`, the CLI tells the daemon to register
     /// this index as `lexical_only` — the reindex pipeline skips Stages 2/3
@@ -86,6 +89,7 @@ impl Default for RegisterFilters {
             include_paths: vec![],
             exclude_globs: vec![],
             extensions: vec![],
+            extra_extensions: vec![],
             domain_terms: vec![],
             lexical_only: false,
             skip_kg: false,
@@ -210,6 +214,10 @@ pub(crate) async fn register_on(
             if let Some(line) = size_caps_warning(index_name, &body) {
                 eprintln!("{line}");
             }
+            // #12936: so do the extra extensions.
+            if let Some(line) = extra_extensions_warning(index_name, &body) {
+                eprintln!("{line}");
+            }
             Ok(RegisterOutcome::Registered { created })
         }
         // #9214 H2: unreachable only; it used to be `Err(_) => Unreachable`.
@@ -277,6 +285,9 @@ fn create_params(
     if !filters.extensions.is_empty() {
         create_body["extensions"] = serde_json::json!(filters.extensions);
     }
+    if !filters.extra_extensions.is_empty() {
+        create_body["extra_extensions"] = serde_json::json!(filters.extra_extensions);
+    }
     if !filters.domain_terms.is_empty() {
         create_body["domain_terms"] = serde_json::json!(filters.domain_terms);
     }
@@ -323,6 +334,31 @@ pub(crate) fn size_caps_warning(index_name: &str, body: &serde_json::Value) -> O
          delete the index and re-index to change the size caps",
         caps("registered_size_caps"),
         caps("requested_size_caps"),
+    ))
+}
+
+/// The warning line for a create answer whose `extra_extensions` were not applied.
+///
+/// Why (#12936): the list is set at registration, so a list added to the yaml
+/// for an existing index does nothing; the user must be told.
+/// What: `Some(line)` when the daemon answered `extra_extensions_applied:
+/// false`, naming the index, both lists and the remedy; `None` otherwise.
+/// Test: `a_create_answer_with_unapplied_extra_extensions_yields_one_warning_line`.
+pub(crate) fn extra_extensions_warning(
+    index_name: &str,
+    body: &serde_json::Value,
+) -> Option<String> {
+    if body
+        .get("extra_extensions_applied")
+        .and_then(|v| v.as_bool())
+        != Some(false)
+    {
+        return None;
+    }
+    Some(format!(
+        "warning: index '{index_name}' is already registered with extra_extensions {} \
+         (requested {}); delete the index and re-index to change them",
+        body["registered_extra_extensions"], body["requested_extra_extensions"],
     ))
 }
 

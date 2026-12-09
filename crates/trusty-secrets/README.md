@@ -1,5 +1,9 @@
 # trusty-secrets
 
+`trusty-secrets` provides project- and owner-scoped secret storage for the trusty-* tools, with an OS Keychain backend.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![crates.io](https://img.shields.io/crates/v/trusty-secrets.svg)](https://crates.io/crates/trusty-secrets)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -13,7 +17,6 @@ and are not available yet.
 
 Design: [DOC-74](../../docs/specs/DOC-74-secrets-integration.md) section 15.
 Product intent: [PRD-SECRETS-01](../../docs/prd/PRD-SECRETS-01-console-secrets.md).
-Tracking: [#9073](https://github.com/bobmatnyc/trusty-tools/issues/9073).
 
 ## Where values live
 
@@ -50,7 +53,7 @@ Apart from value files, the crate writes only the names-only index at
 `~/.trusty-tools/trusty-secrets/index/`. Each file is mode 0600 in a 0700
 directory. It lists key names, value lengths and update times. It never holds
 a value or an agent rule. The file backend also keeps each key's agent deny as
-a 0600 file under `<values root>/.agent-controls/` (#10386).
+a 0600 file under `<values root>/.agent-controls/`.
 
 ## Scopes
 
@@ -161,7 +164,7 @@ started may still land then. Until it ends, every later call on the same
 Keychain item fails at once with `backend_timeout`, so that late write cannot
 replace a newer one. A file call is not bounded by the deadline, but the
 request is: 2 s past its deadline it answers `deadline_exceeded` while the
-call keeps its thread until it returns (#9572). Each server process runs at most
+call keeps its thread until it returns. Each server process runs at most
 64 method calls at once; a request that waits for a free slot past its
 deadline also answers `deadline_exceeded`, so calls that never return hold at
 most 64 threads per server process, and a slot granted after the deadline
@@ -266,8 +269,7 @@ cargo install trusty-secrets --version <version> --features cli-backends --locke
 ## Keeper
 
 Shims only, provisional: no test has run against a real Keeper account, so
-the command output shapes and messages below are not yet confirmed
-([#7519](https://github.com/bobmatnyc/trusty-tools/issues/7519)).
+the command output shapes and messages below are not yet confirmed.
 
 With the `cli-backends` feature (Unix), the `keeper` backend keeps values in
 Keeper through Keeper Commander, `keeper`. Only the machine config can enable
@@ -312,8 +314,7 @@ Keychain values into plaintext files.
 ## GitHub Actions push
 
 Shims only, provisional: no test has run against a real repository, so the
-`gh` output shapes and messages below are not yet confirmed
-([#9069](https://github.com/bobmatnyc/trusty-tools/issues/9069)).
+`gh` output shapes and messages below are not yet confirmed.
 
 With the `cli-backends` feature (Unix), `copy --to github-actions` pushes
 named keys into the Actions secrets of the checkout's `origin` repository
@@ -345,8 +346,7 @@ secrets:
 ## Vercel push
 
 Shims only, provisional: no test has run against a real Vercel project, so
-the CLI's flags, output shapes and messages below are not yet confirmed
-([#9069](https://github.com/bobmatnyc/trusty-tools/issues/9069)).
+the CLI's flags, output shapes and messages below are not yet confirmed.
 
 With the `cli-backends` feature (Unix), `copy --to vercel` pushes named keys
 into the `production` and `preview` environment variables of the Vercel
@@ -504,7 +504,7 @@ one went in. A value of 8 characters or fewer shows only its length, as
 - Keep values out of agent transcripts. An agent session records everything
   typed into it, and the record goes to the model provider. Refer to a secret
   by key name or `secret://` reference, never by value.
-- Agents use keys by default (#10386, the `.env.local` model): an indexed
+- Agents use keys by default: an indexed
   key is usable under a Claude Code parent unless the operator denied it. The
   backend holds the deny as its own item per key: on the Keychain, service
   `trusty-secrets.agents-deny`, account `<vault>/<key>`; on the file backend,
@@ -514,18 +514,18 @@ one went in. A value of 8 characters or fewer shows only its length, as
   migration its keys are usable and a deny is refused (`unsupported`).
   `store::resolve_reference` with `agent_parent` set refuses a denied key, or
   one whose deny cannot be read, before it reads the value.
-- A vault written before #10386 is migrated once, recorded per vault (on the
+- A vault written before per-key agent denies is migrated once, recorded per vault (on the
   Keychain, service `trusty-secrets.agents-deny-migrated`, account
   `<vault>`). `store::DEFAULT_AGENT_DENY_MIGRATION` picks the mode:
   `OpenAll` (the default, owner ruling D6a) writes no deny, so every existing
   key becomes usable by agents; `KeepClosed` writes a deny for each key whose
-  pre-#10386 "agents may use" flag (service `trusty-secrets.agents`) was off.
+  earlier "agents may use" flag (service `trusty-secrets.agents`) was off.
   Either way the old flag items are removed. A marker or lookup that cannot
   be read refuses.
 - `secrets.delete`, removing a deny and a copy to a sync target refuse a
   caller with a Claude Code ancestor (`agent_use_refused`); an unreadable
   ancestry or no peer pid refuses (`grant_refused`). Writing a deny is
-  allowed to an agent. #10459: an agent may `set` and locally `copy` a key
+  allowed to an agent. An agent may `set` and locally `copy` a key
   with no deny; a denied key is `agent_key_denied`, checked under the key's
   index lock, and a failed deny lookup refuses. An agent's `set`
   confirmation is `[N chars]` only. An agent's grant, resolve, set and copy

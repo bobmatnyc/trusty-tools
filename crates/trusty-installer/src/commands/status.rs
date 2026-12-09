@@ -18,6 +18,7 @@
 use serde::Serialize;
 
 use super::probe::probe_member_health;
+use super::probe_http::ProbeOutcome;
 use super::stable_set::stable_set;
 use super::update_engine::installed_version;
 use crate::output::render_json;
@@ -38,6 +39,10 @@ pub struct MemberStatus {
     pub health: String,
     /// Whether this member is a daemon (health is `n/a` otherwise).
     pub daemon: bool,
+    /// #12486: why the probe itself failed — for an on-demand member, the
+    /// spawn error and the child's stderr tail. Omitted from JSON when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// #10130: an internal member (see `StableMember::internal`). Not
     /// serialized, so the `--json` schema is unchanged; read only by the
     /// verdict, which does not count an absent internal member as missing.
@@ -115,14 +120,15 @@ pub fn run(json: bool) -> i32 {
     let mut members = Vec::new();
     for m in stable_set() {
         let installed = installed_version(&m.binary);
-        let (health, daemon) = if m.daemon {
-            // #4246: the probe is now typed; `status` renders only the flat word.
-            (
-                probe_member_health(&m.binary, m.manage)
-                    .health_string()
-                    .to_owned(),
-                true,
-            )
+        let (health, daemon, detail) = if m.daemon {
+            // #4246: the probe is now typed; `status` renders the flat word.
+            let outcome = probe_member_health(&m.binary, m.manage);
+            // #12486: a probe that failed (e.g. a spawn) also renders its reason.
+            let detail = match &outcome {
+                ProbeOutcome::ProbeFailed { detail } => Some(detail.clone()),
+                _ => None,
+            };
+            (outcome.health_string().to_owned(), true, detail)
         } else {
             (
                 if installed.is_some() {
@@ -132,6 +138,7 @@ pub fn run(json: bool) -> i32 {
                 }
                 .to_owned(),
                 false,
+                None,
             )
         };
         members.push(MemberStatus {
@@ -139,6 +146,7 @@ pub fn run(json: bool) -> i32 {
             installed,
             health,
             daemon,
+            detail,
             internal: m.internal,
         });
     }
@@ -162,12 +170,31 @@ pub fn run(json: bool) -> i32 {
 /// What: Prints one aligned row per member + the verdict footer.
 /// Test: Side-effect-only; the data is tested via `StatusReport`.
 fn print_human(report: &StatusReport) {
-    println!("tctl status — stack summary");
+    for line in human_lines(report) {
+        println!("{line}");
+    }
+}
+
+/// The lines [`print_human`] prints.
+///
+/// What: a header, one aligned row per member — followed by an indented
+/// `reason:` line when its probe failed (#12486) — and the verdict footer.
+/// Test: `tests::human_lines_show_a_failed_probes_reason`.
+fn human_lines(report: &StatusReport) -> Vec<String> {
+    let mut lines = vec!["tctl status — stack summary".to_owned()];
     for m in &report.members {
         let ver = m.installed.as_deref().unwrap_or("(absent)");
-        println!("  {:<18} {:<12} {}", m.member, ver, m.health);
+        lines.push(format!("  {:<18} {:<12} {}", m.member, ver, m.health));
+        if let Some(detail) = &m.detail {
+            lines.push(format!("      reason: {detail}"));
+        }
     }
-    println!("verdict: {} (exit {})", report.verdict, report.exit_code());
+    lines.push(format!(
+        "verdict: {} (exit {})",
+        report.verdict,
+        report.exit_code()
+    ));
+    lines
 }
 
 #[cfg(test)]
@@ -180,8 +207,37 @@ mod tests {
             installed: installed.map(str::to_owned),
             health: health.to_owned(),
             daemon,
+            detail: None,
             internal: false,
         }
+    }
+
+    /// Why (#12486): a spawn that failed showed only `down`; the child's own
+    /// reason sat in a log nobody was pointed at.
+    /// What: a down member with a probe-failure detail renders it on the next
+    /// line and in JSON; a healthy member carries no `detail` key.
+    /// Test: This is the test.
+    #[test]
+    fn human_lines_show_a_failed_probes_reason() {
+        let report = StatusReport::build(vec![
+            MemberStatus {
+                detail: Some("exited before binding — child stderr: Error: boom".to_owned()),
+                ..ms("trusty-analyze", Some("0.13.1"), "down", true)
+            },
+            ms("trusty-search", Some("0.20.0"), "healthy", true),
+        ]);
+        let lines = human_lines(&report);
+        assert!(lines[1].contains("trusty-analyze"), "{lines:?}");
+        assert!(
+            lines[2].contains("reason:") && lines[2].contains("Error: boom"),
+            "{lines:?}"
+        );
+        assert!(lines[3].contains("trusty-search"), "{lines:?}");
+        let v = serde_json::to_value(&report).expect("serialises");
+        assert!(v["members"][0]["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("Error: boom")));
+        assert!(v["members"][1].get("detail").is_none(), "{v}");
     }
 
     /// Why: The JSON envelope is a public contract; pin its shape.

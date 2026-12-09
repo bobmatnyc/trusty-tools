@@ -297,7 +297,8 @@ fn conflict_finding(op: &str, paths: &[String]) -> Finding {
 /// Why: without the lock an incomplete intent may be a live writer's op in
 /// flight, so neither recovery nor staging cleanup is safe. What: each
 /// incomplete operation's file-step paths are marked on this handle (a write
-/// to them returns `RecoveryPending`), and each is reported: a
+/// to them returns `RecoveryPending` unless the journal shows the operation
+/// complete once the write holds the lock, #12586), and each is reported: a
 /// `recovery_conflict` when a file step is at neither pre- nor post-image,
 /// else `interrupted_operation`. `Bundle::recover_interrupted` recovers.
 /// Test: `concurrent_open_never_recovers_a_live_op`,

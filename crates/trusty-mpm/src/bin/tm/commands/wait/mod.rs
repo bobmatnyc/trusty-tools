@@ -131,6 +131,15 @@ const SLICE_MIN: u64 = 5;
 /// Why: the harness allows a 600s foreground call at most, and a slice that
 /// reaches for the whole of it leaves no room for the poll itself.
 const SLICE_MAX: u64 = 500;
+/// The resolved slice for `--slice 0`: no slice at all, so the hard deadline
+/// is the only thing that ends a call.
+///
+/// Why: #12607 — a `run_in_background` call has no harness ceiling to stay
+/// under. `u64::MAX` rather than `timeout_s` because a check wait's budget
+/// restarts on a new head (#10668), which would move the deadline past a
+/// slice that equalled the original timeout and bring exit 75 back.
+/// Test: `slice_zero_blocks_to_the_deadline_without_pending`.
+const SLICE_UNBOUNDED: u64 = u64::MAX;
 /// Largest permitted hard timeout, in seconds (24h).
 const TIMEOUT_MAX: u64 = 86_400;
 
@@ -177,9 +186,11 @@ impl WaitFor {
 /// Why: see [`Plan`].
 /// What: applies the verb's default interval when none was given, clamps the
 /// interval to its floor, clamps the slice to `SLICE_MIN..=SLICE_MAX`, caps the
-/// timeout at 24h, and never lets a slice exceed the whole timeout.
+/// timeout at 24h, and never lets a slice exceed the whole timeout. A slice of
+/// 0 resolves to [`SLICE_UNBOUNDED`].
 /// Test: `plan_uses_the_verb_default_interval`,
-/// `plan_clamps_interval_to_the_verb_floor`, `plan_clamps_slice`.
+/// `plan_clamps_interval_to_the_verb_floor`, `plan_clamps_slice`,
+/// `slice_zero_blocks_to_the_deadline_without_pending`.
 pub(crate) fn resolve_plan(args: &WaitArgs) -> anyhow::Result<Plan> {
     anyhow::ensure!(args.timeout > 0, "--timeout must be at least 1 second");
     let timeout_s = args.timeout.min(TIMEOUT_MAX);
@@ -187,7 +198,12 @@ pub(crate) fn resolve_plan(args: &WaitArgs) -> anyhow::Result<Plan> {
         .interval
         .unwrap_or_else(|| args.condition.default_interval())
         .max(args.condition.interval_floor());
-    let slice_s = args.slice.clamp(SLICE_MIN, SLICE_MAX).min(timeout_s);
+    // #12607: 0 means no slice — block to the deadline (run_in_background only).
+    let slice_s = if args.slice == 0 {
+        SLICE_UNBOUNDED
+    } else {
+        args.slice.clamp(SLICE_MIN, SLICE_MAX).min(timeout_s)
+    };
     Ok(Plan {
         timeout_s,
         interval_s,
@@ -518,7 +534,13 @@ pub(crate) fn rerun_command(args: &WaitArgs, plan: &Plan) -> String {
     if args.interval.is_some() {
         parts.push(format!("--interval {}", plan.interval_s));
     }
-    parts.push(format!("--slice {}", plan.slice_s));
+    // #12607: echo the unbounded slice as the `0` that asked for it.
+    let slice = if plan.slice_s == SLICE_UNBOUNDED {
+        0
+    } else {
+        plan.slice_s
+    };
+    parts.push(format!("--slice {slice}"));
     if let Some(d) = &args.state_dir {
         parts.push(format!("--state-dir {}", d.display()));
     }

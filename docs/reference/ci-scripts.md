@@ -56,6 +56,16 @@ what it stops; the header says why it exists.
 | `check_token_drift.mjs` | `node scripts/check_token_drift.mjs` (no arguments) | `token-drift.yml` | Compares each Tailwind app's hand-transcribed `--color-*` RGB triples against the canonical Foundry `tokens.css`. `ci.yml` deliberately does NOT duplicate it (`ci.yml`, `ui-checks` job): `token-drift.yml` already runs it across all seven crates directly rather than through each `package.json`. |
 | `check_context_budget.sh` | `bash scripts/check_context_budget.sh [--update]` | `ci.yml` (`changes`) | Sums the bytes of `CLAUDE.md`, the framework instruction sections and the active output style against `scripts/context-budget-baseline.tsv`, and fails when the TOTAL grew more than 5% or any one file more than 10%. Every managed session pays for those three on its first assistant turn; #4513's audits measured 98k–107k tokens against a 50k target, and the creep between them was many small additions rather than one reviewable commit, so no single PR ever looked like the problem (#7424). A deliberate growth is recorded in the same PR with `--update`. It is a STEP of the existing `changes` job, not a job of its own: a new required context wedges every open PR that predates it (#5962). Reading and the trim levers: [startup-context-budget.md](startup-context-budget.md). |
 
+**Running the CI-only script checks locally (#12452, #12542).**
+`scripts/member-gate-lints.sh --rung <N>` runs every CI-only script check, each
+with its CI step's command, and fails on any failure. The list, the CI step
+each mirrors, and its scope:
+[ci-gates.md](ci-gates.md#running-cis-script-checks-locally-12542). A rollup
+member has no PR and gets no CI run, so its owner runs this before offering
+the head. Rungs: [test-ladder-baseline.md](test-ladder-baseline.md). Its
+self-test, `scripts/member-gate-lints_selftest.sh`, runs in `ci.yml`'s
+`changes` job.
+
 ## Self-tests
 
 Eleven of the thirteen have a companion test that proves the gate can still fail — a

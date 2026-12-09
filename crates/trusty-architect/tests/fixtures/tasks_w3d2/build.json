@@ -1,0 +1,662 @@
+[
+ {
+  "input": {
+   "now": 1795176000.0,
+   "days": 1,
+   "rows": [
+    [
+     "acme/app",
+     [
+      {
+       "databaseId": 1,
+       "displayTitle": "t1",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "main",
+       "headSha": "s1",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/1",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 2,
+       "displayTitle": "t2",
+       "status": "in_progress",
+       "conclusion": null,
+       "headBranch": "feat/issue-42-x",
+       "headSha": "s2",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/2",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 3,
+       "displayTitle": "t3",
+       "status": "queued",
+       "conclusion": null,
+       "headBranch": "fix_123",
+       "headSha": "s3",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/3",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 4,
+       "displayTitle": "t4",
+       "status": "completed",
+       "conclusion": "failure",
+       "headBranch": "gh-7",
+       "headSha": "s4",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/4",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 5,
+       "displayTitle": "t5",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "main",
+       "headSha": "s5",
+       "event": "push",
+       "createdAt": "2026-11-10T00:00:00Z",
+       "startedAt": null,
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/5",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 6,
+       "displayTitle": "t6",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "main",
+       "headSha": "s6",
+       "event": "push",
+       "createdAt": "bad",
+       "startedAt": "",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/6",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 7,
+       "displayTitle": null,
+       "status": "completed",
+       "conclusion": "skipped",
+       "headBranch": "i12/x",
+       "headSha": "s7",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/7",
+       "workflowName": null
+      },
+      {
+       "databaseId": null,
+       "displayTitle": "t8",
+       "status": "waiting",
+       "conclusion": null,
+       "headBranch": "feat/issue-42-x",
+       "headSha": "s8",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/8",
+       "workflowName": "CI"
+      }
+     ],
+     [
+      {
+       "number": 10,
+       "title": "Fix: things",
+       "body": "Closes #42 and fixes acme/app#43; refs: #42\nPart of #44",
+       "headRefName": "feat/issue-42-x",
+       "headRefOid": "h10",
+       "url": "https://github.com/acme/app/pull/10",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      },
+      {
+       "number": 11,
+       "title": "PR 11",
+       "body": "",
+       "headRefName": "fix_123",
+       "headRefOid": "h11",
+       "url": "https://github.com/acme/app/pull/11",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": [
+        {
+         "__typename": "CheckRun",
+         "status": "IN_PROGRESS"
+        }
+       ]
+      },
+      {
+       "number": 12,
+       "title": "PR 12",
+       "body": "",
+       "headRefName": "gh-7",
+       "headRefOid": "h12",
+       "url": "https://github.com/acme/app/pull/12",
+       "state": "MERGED",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      },
+      {
+       "number": 13,
+       "title": "resolved #9 x",
+       "body": "",
+       "headRefName": "other",
+       "headRefOid": "h13",
+       "url": "https://github.com/acme/app/pull/13",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": [
+        {
+         "__typename": "StatusContext",
+         "state": "PENDING"
+        }
+       ]
+      },
+      {
+       "number": 14,
+       "title": "RESOLVES:  #77",
+       "body": "",
+       "headRefName": "feat/issue-42-x",
+       "headRefOid": "h14",
+       "url": "https://github.com/acme/app/pull/14",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      }
+     ]
+    ],
+    [
+     "acme/tool",
+     [
+      {
+       "databaseId": 20,
+       "displayTitle": "t20",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "wt-branch",
+       "headSha": "s20",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/20",
+       "workflowName": "CI"
+      }
+     ],
+     [
+      {
+       "number": 20,
+       "title": "PR 20",
+       "body": "close #5",
+       "headRefName": "wt-branch",
+       "headRefOid": "h20",
+       "url": "https://github.com/acme/app/pull/20",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      }
+     ],
+     {
+      "jobs": {}
+     }
+    ]
+   ],
+   "alert_lines": [
+    "{\"ts\": \"2026-11-20T11:00:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-a.b GATE gate green on #120. more\"}",
+    "{\"ts\": \"2026-11-20T11:10:00Z\", \"kind\": \"pm_message\", \"detail\": \"from sender= x sender=tm-c GATE gate RED; fail\"}",
+    "{\"ts\": \"2026-11-20T11:20:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-d GATE gate running now\"}",
+    "{\"ts\": \"2026-11-20T11:30:00Z\", \"kind\": \"pm_message\", \"detail\": \"GATE gate pass, no sender\"}",
+    "{\"ts\": \"2026-11-10T11:30:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-e GATE gate pass\"}",
+    "{\"ts\": \"2026-11-20T11:40:00Z\", \"kind\": \"alert\", \"detail\": \"sender=tm-f GATE gate pass\"}",
+    "not json"
+   ],
+   "job_lines": [
+    "start=2026-11-20T09:00:00Z end=2026-11-20T09:30:00Z host=gate-1 key=k1 rc=0 path=/w/app-wt/ args=cargo test -p x",
+    "start=2026-11-20T10:00:00Z end=2026-11-20T10:10:00Z host= key=k2 rc=1 path=/w/tool args=clippy",
+    "start=2026-11-20T11:00:00Z key=k3 path= a.b=c args=",
+    "start=2026-11-17T11:00:00Z key=k4",
+    "junk line"
+   ],
+   "branches": {
+    "/w/app-wt/": "feat/issue-42-x",
+    "/w/tool": null
+   },
+   "mcp_lines": [
+    "{\"ts\": \"2026-11-20T10:30:00Z\", \"text\": \"PR acme/app#10 merged\"}",
+    "{\"ts\": \"bad\", \"text\": \"x\"}",
+    "{\"ts\": \"2026-11-20T10:31:00Z\", \"text\": 5}",
+    "[]",
+    "nope"
+   ],
+   "action_lines": [
+    "- 2026-11-20T10:40Z arch: released acme/app v1.2",
+    "-2026-11-20T10:41Z   tight",
+    "- 2026-11-20T10:42Z",
+    "* 2026-11-20T10:43Z x"
+   ],
+   "context": null
+  },
+  "expected": "{\"generated_at\": 1795176000.0, \"since\": 1795089600.0, \"days\": 1, \"lanes\": [\"evo\", \"gate-1\", \"tm-a.b\", \"tm-c\", \"tm-d\", \"GitHub CI\"], \"items\": [{\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": \"acme/app\", \"id\": \"evojob-1795165200-k1\", \"status\": \"pass\", \"start\": 1795165200.0, \"end\": 1795167000.0, \"duration_s\": 1800, \"title\": \"GATE app-wt: cargo test -p x\", \"url\": null, \"branch\": \"feat/issue-42-x\", \"pr\": {\"number\": 14, \"url\": \"https://github.com/acme/app/pull/14\", \"title\": \"RESOLVES:  #77\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 77, \"url\": \"https://github.com/acme/app/issues/77\"}]}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795168800-k2\", \"status\": \"fail\", \"start\": 1795168800.0, \"end\": 1795169400.0, \"duration_s\": 600, \"title\": \"GATE tool: clippy\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"1\", \"status\": \"pass\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"CI: t1\", \"url\": \"https://github.com/acme/app/actions/runs/1\", \"branch\": \"main\", \"pr\": null, \"issues\": []}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"2\", \"status\": \"running\", \"start\": 1795168805.0, \"end\": null, \"duration_s\": null, \"title\": \"CI: t2\", \"url\": \"https://github.com/acme/app/actions/runs/2\", \"branch\": \"feat/issue-42-x\", \"pr\": {\"number\": 14, \"url\": \"https://github.com/acme/app/pull/14\", \"title\": \"RESOLVES:  #77\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 77, \"url\": \"https://github.com/acme/app/issues/77\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"3\", \"status\": \"queued\", \"start\": 1795168805.0, \"end\": null, \"duration_s\": null, \"title\": \"CI: t3\", \"url\": \"https://github.com/acme/app/actions/runs/3\", \"branch\": \"fix_123\", \"pr\": {\"number\": 11, \"url\": \"https://github.com/acme/app/pull/11\", \"title\": \"PR 11\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 123, \"url\": \"https://github.com/acme/app/issues/123\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"4\", \"status\": \"fail\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"CI: t4\", \"url\": \"https://github.com/acme/app/actions/runs/4\", \"branch\": \"gh-7\", \"pr\": {\"number\": 12, \"url\": \"https://github.com/acme/app/pull/12\", \"title\": \"PR 12\", \"state\": \"MERGED\"}, \"issues\": []}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"7\", \"status\": \"pass\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"run: \", \"url\": \"https://github.com/acme/app/actions/runs/7\", \"branch\": \"i12/x\", \"pr\": null, \"issues\": [{\"number\": 12, \"url\": \"https://github.com/acme/app/issues/12\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"\", \"status\": \"queued\", \"start\": 1795168805.0, \"end\": null, \"duration_s\": null, \"title\": \"CI: t8\", \"url\": \"https://github.com/acme/app/actions/runs/8\", \"branch\": \"feat/issue-42-x\", \"pr\": {\"number\": 14, \"url\": \"https://github.com/acme/app/pull/14\", \"title\": \"RESOLVES:  #77\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 77, \"url\": \"https://github.com/acme/app/issues/77\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/tool\", \"id\": \"20\", \"status\": \"pass\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"CI: t20\", \"url\": \"https://github.com/acme/app/actions/runs/20\", \"branch\": \"wt-branch\", \"pr\": {\"number\": 20, \"url\": \"https://github.com/acme/app/pull/20\", \"title\": \"PR 20\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 5, \"url\": \"https://github.com/acme/tool/issues/5\"}]}, {\"lane\": \"tm-a.b\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795172400\", \"status\": \"pass\", \"start\": 1795172400.0, \"end\": 1795172400.0, \"duration_s\": null, \"title\": \"GATE gate green on #120\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": [{\"number\": 120, \"url\": null}]}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795172400-k3\", \"status\": \"running\", \"start\": 1795172400.0, \"end\": null, \"duration_s\": null, \"title\": \"GATE k3: \", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-c\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173000\", \"status\": \"fail\", \"start\": 1795173000.0, \"end\": 1795173000.0, \"duration_s\": null, \"title\": \"GATE gate RED\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-d\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173600\", \"status\": \"running\", \"start\": 1795173600.0, \"end\": 1795173600.0, \"duration_s\": null, \"title\": \"GATE gate running now\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}], \"summary\": {\"running\": 3, \"queued\": 2, \"passed\": 5, \"failed\": 3, \"prs_waiting\": 3, \"issues\": 2}, \"pipeline\": {\"prs\": [{\"repo\": \"acme/app\", \"number\": 10, \"title\": \"Fix: things\", \"url\": \"https://github.com/acme/app/pull/10\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"feat/issue-42-x\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no checks reported\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"review\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"review\", \"on\": \"critic or reviewer: no review or critic record\", \"source\": \"GitHub reviews, critic lines\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/app\", \"number\": 11, \"title\": \"PR 11\", \"url\": \"https://github.com/acme/app/pull/11\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"fix_123\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"running\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": \"runner unknown (jobs not fetched)\", \"note\": \"1 checks\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"ci\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"ci\", \"label\": \"CI\", \"state\": \"running\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"1 checks\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"ci\", \"on\": \"CI run: check (runner unknown (jobs not fetched))\", \"source\": \"PR checks\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/app\", \"number\": 13, \"title\": \"resolved #9 x\", \"url\": \"https://github.com/acme/app/pull/13\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"other\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"running\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": \"runner unknown (jobs not fetched)\", \"note\": \"1 checks\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"ci\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"ci\", \"label\": \"CI\", \"state\": \"running\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"1 checks\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"ci\", \"on\": \"CI run: status (runner unknown (jobs not fetched))\", \"source\": \"PR checks\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/app\", \"number\": 14, \"title\": \"RESOLVES:  #77\", \"url\": \"https://github.com/acme/app/pull/14\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"feat/issue-42-x\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no checks reported\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"review\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"review\", \"on\": \"critic or reviewer: no review or critic record\", \"source\": \"GitHub reviews, critic lines\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/tool\", \"number\": 20, \"title\": \"PR 20\", \"url\": \"https://github.com/acme/app/pull/20\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"wt-branch\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no checks reported\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"review\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"review\", \"on\": \"critic or reviewer: no review or critic record\", \"source\": \"GitHub reviews, critic lines\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}], \"stale\": [], \"holdups\": [{\"repo\": \"acme/app\", \"number\": 10, \"stage\": \"review\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/app\", \"number\": 11, \"stage\": \"ci\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/app\", \"number\": 13, \"stage\": \"ci\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/app\", \"number\": 14, \"stage\": \"review\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/tool\", \"number\": 20, \"stage\": \"review\", \"wait_s\": 10800, \"level\": \"amber\"}], \"waits\": {\"counts\": {\"owner\": 0, \"ci\": 2, \"review\": 3, \"pin\": 0, \"fix\": 0, \"merge\": 0, \"other\": 0}, \"total\": 5, \"unavailable\": [\"live check: no source records one\", \"install on a host: no source records one\"]}, \"binaries\": []}, \"meta\": {\"refreshing\": false, \"done\": 0, \"total\": 0, \"stale\": false, \"age_s\": 0, \"errors\": {}}}"
+ },
+ {
+  "input": {
+   "now": 1795176000.0,
+   "days": 30,
+   "rows": [
+    [
+     "acme/app",
+     [
+      {
+       "databaseId": 1,
+       "displayTitle": "t1",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "main",
+       "headSha": "s1",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/1",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 2,
+       "displayTitle": "t2",
+       "status": "in_progress",
+       "conclusion": null,
+       "headBranch": "feat/issue-42-x",
+       "headSha": "s2",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/2",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 3,
+       "displayTitle": "t3",
+       "status": "queued",
+       "conclusion": null,
+       "headBranch": "fix_123",
+       "headSha": "s3",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/3",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 4,
+       "displayTitle": "t4",
+       "status": "completed",
+       "conclusion": "failure",
+       "headBranch": "gh-7",
+       "headSha": "s4",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/4",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 5,
+       "displayTitle": "t5",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "main",
+       "headSha": "s5",
+       "event": "push",
+       "createdAt": "2026-11-10T00:00:00Z",
+       "startedAt": null,
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/5",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 6,
+       "displayTitle": "t6",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "main",
+       "headSha": "s6",
+       "event": "push",
+       "createdAt": "bad",
+       "startedAt": "",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/6",
+       "workflowName": "CI"
+      },
+      {
+       "databaseId": 7,
+       "displayTitle": null,
+       "status": "completed",
+       "conclusion": "skipped",
+       "headBranch": "i12/x",
+       "headSha": "s7",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/7",
+       "workflowName": null
+      },
+      {
+       "databaseId": null,
+       "displayTitle": "t8",
+       "status": "waiting",
+       "conclusion": null,
+       "headBranch": "feat/issue-42-x",
+       "headSha": "s8",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/8",
+       "workflowName": "CI"
+      }
+     ],
+     [
+      {
+       "number": 10,
+       "title": "Fix: things",
+       "body": "Closes #42 and fixes acme/app#43; refs: #42\nPart of #44",
+       "headRefName": "feat/issue-42-x",
+       "headRefOid": "h10",
+       "url": "https://github.com/acme/app/pull/10",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      },
+      {
+       "number": 11,
+       "title": "PR 11",
+       "body": "",
+       "headRefName": "fix_123",
+       "headRefOid": "h11",
+       "url": "https://github.com/acme/app/pull/11",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": [
+        {
+         "__typename": "CheckRun",
+         "status": "IN_PROGRESS"
+        }
+       ]
+      },
+      {
+       "number": 12,
+       "title": "PR 12",
+       "body": "",
+       "headRefName": "gh-7",
+       "headRefOid": "h12",
+       "url": "https://github.com/acme/app/pull/12",
+       "state": "MERGED",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      },
+      {
+       "number": 13,
+       "title": "resolved #9 x",
+       "body": "",
+       "headRefName": "other",
+       "headRefOid": "h13",
+       "url": "https://github.com/acme/app/pull/13",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": [
+        {
+         "__typename": "StatusContext",
+         "state": "PENDING"
+        }
+       ]
+      },
+      {
+       "number": 14,
+       "title": "RESOLVES:  #77",
+       "body": "",
+       "headRefName": "feat/issue-42-x",
+       "headRefOid": "h14",
+       "url": "https://github.com/acme/app/pull/14",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      }
+     ]
+    ],
+    [
+     "acme/tool",
+     [
+      {
+       "databaseId": 20,
+       "displayTitle": "t20",
+       "status": "completed",
+       "conclusion": "success",
+       "headBranch": "wt-branch",
+       "headSha": "s20",
+       "event": "push",
+       "createdAt": "2026-11-20T10:00:00Z",
+       "startedAt": "2026-11-20T10:00:05Z",
+       "updatedAt": "2026-11-20T10:05:00Z",
+       "url": "https://github.com/acme/app/actions/runs/20",
+       "workflowName": "CI"
+      }
+     ],
+     [
+      {
+       "number": 20,
+       "title": "PR 20",
+       "body": "close #5",
+       "headRefName": "wt-branch",
+       "headRefOid": "h20",
+       "url": "https://github.com/acme/app/pull/20",
+       "state": "OPEN",
+       "isDraft": false,
+       "createdAt": "2026-11-20T09:00:00Z",
+       "updatedAt": "2026-11-20T10:00:00Z",
+       "mergedAt": null,
+       "closedAt": null,
+       "author": {
+        "login": "dev"
+       },
+       "reviewDecision": null,
+       "latestReviews": [],
+       "mergeStateStatus": "CLEAN",
+       "mergeCommit": null,
+       "statusCheckRollup": []
+      }
+     ]
+    ]
+   ],
+   "alert_lines": [],
+   "job_lines": [],
+   "branches": {},
+   "mcp_lines": [],
+   "action_lines": [],
+   "context": {
+    "unavailable": [
+     "ledger x"
+    ]
+   }
+  },
+  "expected": "{\"generated_at\": 1795176000.0, \"since\": 1794571200.0, \"days\": 7, \"lanes\": [\"GitHub CI\"], \"items\": [{\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"1\", \"status\": \"pass\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"CI: t1\", \"url\": \"https://github.com/acme/app/actions/runs/1\", \"branch\": \"main\", \"pr\": null, \"issues\": []}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"2\", \"status\": \"running\", \"start\": 1795168805.0, \"end\": null, \"duration_s\": null, \"title\": \"CI: t2\", \"url\": \"https://github.com/acme/app/actions/runs/2\", \"branch\": \"feat/issue-42-x\", \"pr\": {\"number\": 14, \"url\": \"https://github.com/acme/app/pull/14\", \"title\": \"RESOLVES:  #77\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 77, \"url\": \"https://github.com/acme/app/issues/77\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"3\", \"status\": \"queued\", \"start\": 1795168805.0, \"end\": null, \"duration_s\": null, \"title\": \"CI: t3\", \"url\": \"https://github.com/acme/app/actions/runs/3\", \"branch\": \"fix_123\", \"pr\": {\"number\": 11, \"url\": \"https://github.com/acme/app/pull/11\", \"title\": \"PR 11\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 123, \"url\": \"https://github.com/acme/app/issues/123\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"4\", \"status\": \"fail\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"CI: t4\", \"url\": \"https://github.com/acme/app/actions/runs/4\", \"branch\": \"gh-7\", \"pr\": {\"number\": 12, \"url\": \"https://github.com/acme/app/pull/12\", \"title\": \"PR 12\", \"state\": \"MERGED\"}, \"issues\": []}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"7\", \"status\": \"pass\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"run: \", \"url\": \"https://github.com/acme/app/actions/runs/7\", \"branch\": \"i12/x\", \"pr\": null, \"issues\": [{\"number\": 12, \"url\": \"https://github.com/acme/app/issues/12\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/app\", \"id\": \"\", \"status\": \"queued\", \"start\": 1795168805.0, \"end\": null, \"duration_s\": null, \"title\": \"CI: t8\", \"url\": \"https://github.com/acme/app/actions/runs/8\", \"branch\": \"feat/issue-42-x\", \"pr\": {\"number\": 14, \"url\": \"https://github.com/acme/app/pull/14\", \"title\": \"RESOLVES:  #77\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 77, \"url\": \"https://github.com/acme/app/issues/77\"}]}, {\"lane\": \"GitHub CI\", \"kind\": \"ci\", \"repo\": \"acme/tool\", \"id\": \"20\", \"status\": \"pass\", \"start\": 1795168805.0, \"end\": 1795169100.0, \"duration_s\": 295, \"title\": \"CI: t20\", \"url\": \"https://github.com/acme/app/actions/runs/20\", \"branch\": \"wt-branch\", \"pr\": {\"number\": 20, \"url\": \"https://github.com/acme/app/pull/20\", \"title\": \"PR 20\", \"state\": \"OPEN\"}, \"issues\": [{\"number\": 5, \"url\": \"https://github.com/acme/tool/issues/5\"}]}], \"summary\": {\"running\": 1, \"queued\": 2, \"passed\": 3, \"failed\": 1, \"prs_waiting\": 3, \"issues\": 2}, \"pipeline\": {\"prs\": [{\"repo\": \"acme/app\", \"number\": 10, \"title\": \"Fix: things\", \"url\": \"https://github.com/acme/app/pull/10\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"feat/issue-42-x\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no checks reported\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"review\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"review\", \"on\": \"critic or reviewer: no review or critic record\", \"source\": \"GitHub reviews, critic lines\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/app\", \"number\": 11, \"title\": \"PR 11\", \"url\": \"https://github.com/acme/app/pull/11\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"fix_123\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"running\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": \"runner unknown (jobs not fetched)\", \"note\": \"1 checks\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"ci\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"ci\", \"label\": \"CI\", \"state\": \"running\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"1 checks\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"ci\", \"on\": \"CI run: check (runner unknown (jobs not fetched))\", \"source\": \"PR checks\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/app\", \"number\": 13, \"title\": \"resolved #9 x\", \"url\": \"https://github.com/acme/app/pull/13\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"other\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"running\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": \"runner unknown (jobs not fetched)\", \"note\": \"1 checks\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"ci\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"ci\", \"label\": \"CI\", \"state\": \"running\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"1 checks\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"ci\", \"on\": \"CI run: status (runner unknown (jobs not fetched))\", \"source\": \"PR checks\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/app\", \"number\": 14, \"title\": \"RESOLVES:  #77\", \"url\": \"https://github.com/acme/app/pull/14\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"feat/issue-42-x\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no checks reported\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"review\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"review\", \"on\": \"critic or reviewer: no review or critic record\", \"source\": \"GitHub reviews, critic lines\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}, {\"repo\": \"acme/tool\", \"number\": 20, \"title\": \"PR 20\", \"url\": \"https://github.com/acme/app/pull/20\", \"state\": \"OPEN\", \"draft\": false, \"author\": \"dev\", \"branch\": \"wt-branch\", \"created\": 1795165200.0, \"merged\": null, \"stages\": [{\"key\": \"opened\", \"state\": \"done\", \"start\": 1795165200.0, \"end\": 1795165200.0, \"duration_s\": null, \"where\": null, \"note\": \"by dev\", \"url\": null}, {\"key\": \"ci\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no checks reported\", \"url\": null}, {\"key\": \"review\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no review or critic record\", \"url\": null}, {\"key\": \"pin\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"no pin record\", \"url\": null}, {\"key\": \"merged\", \"state\": \"waiting\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"merge state CLEAN\", \"url\": null}, {\"key\": \"release\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}, {\"key\": \"deployed\", \"state\": \"none\", \"start\": null, \"end\": null, \"duration_s\": null, \"where\": null, \"note\": \"not merged\", \"url\": null}], \"current\": \"review\", \"waiting_since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\", \"chain\": [{\"key\": \"opened\", \"label\": \"Build\", \"state\": \"done\", \"current\": false, \"future\": false, \"duration_s\": null, \"note\": \"by dev\"}, {\"key\": \"review\", \"label\": \"Critic\", \"state\": \"waiting\", \"current\": true, \"future\": false, \"duration_s\": null, \"note\": \"no review or critic record\"}, {\"key\": \"pin\", \"label\": \"Pin\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"no pin record\"}, {\"key\": \"merged\", \"label\": \"Merge\", \"state\": \"waiting\", \"current\": false, \"future\": true, \"duration_s\": null, \"note\": \"merge state CLEAN\"}], \"wait\": {\"kind\": \"review\", \"on\": \"critic or reviewer: no review or critic record\", \"source\": \"GitHub reviews, critic lines\", \"since\": 1795165200.0, \"wait_s\": 10800, \"level\": \"amber\"}, \"also\": []}], \"stale\": [], \"holdups\": [{\"repo\": \"acme/app\", \"number\": 10, \"stage\": \"review\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/app\", \"number\": 11, \"stage\": \"ci\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/app\", \"number\": 13, \"stage\": \"ci\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/app\", \"number\": 14, \"stage\": \"review\", \"wait_s\": 10800, \"level\": \"amber\"}, {\"repo\": \"acme/tool\", \"number\": 20, \"stage\": \"review\", \"wait_s\": 10800, \"level\": \"amber\"}], \"waits\": {\"counts\": {\"owner\": 0, \"ci\": 2, \"review\": 3, \"pin\": 0, \"fix\": 0, \"merge\": 0, \"other\": 0}, \"total\": 5, \"unavailable\": [\"ledger x\", \"live check: no source records one\", \"install on a host: no source records one\"]}, \"binaries\": []}, \"meta\": {\"refreshing\": false, \"done\": 0, \"total\": 0, \"stale\": false, \"age_s\": 0, \"errors\": {}}}"
+ },
+ {
+  "input": {
+   "now": 1795176000.0,
+   "days": 0,
+   "rows": [],
+   "alert_lines": [
+    "{\"ts\": \"2026-11-20T11:00:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-a.b GATE gate green on #120. more\"}",
+    "{\"ts\": \"2026-11-20T11:10:00Z\", \"kind\": \"pm_message\", \"detail\": \"from sender= x sender=tm-c GATE gate RED; fail\"}",
+    "{\"ts\": \"2026-11-20T11:20:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-d GATE gate running now\"}",
+    "{\"ts\": \"2026-11-20T11:30:00Z\", \"kind\": \"pm_message\", \"detail\": \"GATE gate pass, no sender\"}",
+    "{\"ts\": \"2026-11-10T11:30:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-e GATE gate pass\"}",
+    "{\"ts\": \"2026-11-20T11:40:00Z\", \"kind\": \"alert\", \"detail\": \"sender=tm-f GATE gate pass\"}",
+    "not json"
+   ],
+   "job_lines": [
+    "start=2026-11-20T09:00:00Z end=2026-11-20T09:30:00Z host=gate-1 key=k1 rc=0 path=/w/app-wt/ args=cargo test -p x",
+    "start=2026-11-20T10:00:00Z end=2026-11-20T10:10:00Z host= key=k2 rc=1 path=/w/tool args=clippy",
+    "start=2026-11-20T11:00:00Z key=k3 path= a.b=c args=",
+    "start=2026-11-17T11:00:00Z key=k4",
+    "junk line"
+   ],
+   "branches": {
+    "/w/app-wt/": "feat/issue-42-x",
+    "/w/tool": null
+   },
+   "mcp_lines": [],
+   "action_lines": [],
+   "context": null
+  },
+  "expected": "{\"generated_at\": 1795176000.0, \"since\": 1795089600.0, \"days\": 1, \"lanes\": [\"evo\", \"gate-1\", \"tm-a.b\", \"tm-c\", \"tm-d\", \"GitHub CI\"], \"items\": [{\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795165200-k1\", \"status\": \"pass\", \"start\": 1795165200.0, \"end\": 1795167000.0, \"duration_s\": 1800, \"title\": \"GATE app-wt: cargo test -p x\", \"url\": null, \"branch\": \"feat/issue-42-x\", \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795168800-k2\", \"status\": \"fail\", \"start\": 1795168800.0, \"end\": 1795169400.0, \"duration_s\": 600, \"title\": \"GATE tool: clippy\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-a.b\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795172400\", \"status\": \"pass\", \"start\": 1795172400.0, \"end\": 1795172400.0, \"duration_s\": null, \"title\": \"GATE gate green on #120\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": [{\"number\": 120, \"url\": null}]}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795172400-k3\", \"status\": \"running\", \"start\": 1795172400.0, \"end\": null, \"duration_s\": null, \"title\": \"GATE k3: \", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-c\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173000\", \"status\": \"fail\", \"start\": 1795173000.0, \"end\": 1795173000.0, \"duration_s\": null, \"title\": \"GATE gate RED\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-d\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173600\", \"status\": \"running\", \"start\": 1795173600.0, \"end\": 1795173600.0, \"duration_s\": null, \"title\": \"GATE gate running now\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}], \"summary\": {\"running\": 2, \"queued\": 0, \"passed\": 2, \"failed\": 2, \"prs_waiting\": 0, \"issues\": 0}, \"pipeline\": {\"prs\": [], \"stale\": [], \"holdups\": [], \"waits\": {\"counts\": {\"owner\": 0, \"ci\": 0, \"review\": 0, \"pin\": 0, \"fix\": 0, \"merge\": 0, \"other\": 0}, \"total\": 0, \"unavailable\": [\"live check: no source records one\", \"install on a host: no source records one\"]}, \"binaries\": []}, \"meta\": {\"refreshing\": false, \"done\": 0, \"total\": 0, \"stale\": false, \"age_s\": 0, \"errors\": {}}}"
+ }
+]

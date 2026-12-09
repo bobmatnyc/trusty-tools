@@ -1,0 +1,18 @@
+{"type":"user","timestamp":"2026-11-21T09:05:00Z","message":{"role":"user","content":"Please port the inbox next."},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:06:00Z","message":{"role":"user","content":"meta"},"origin":{"kind":"human"},"isMeta":true}
+{"type":"user","timestamp":"2026-11-21T09:07:00Z","message":{"role":"user","content":"side"},"origin":{"kind":"human"},"isSidechain":true}
+{"type":"user","timestamp":"2026-11-21T09:08:00Z","message":{"role":"user","content":"hooked"},"origin":{"kind":"hook"}}
+{"type":"user","timestamp":"2026-11-21T09:09:00Z","message":{"role":"user","content":[{"type":"text","text":"list content"}]},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:10:00Z","message":{"role":"user","content":"<command-name>/clear</command-name>"},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:11:00Z","message":{"role":"user","content":"[poll 12:00] wake"},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:12:00Z","message":{"role":"user","content":"Caveat: generated"},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:13:00Z","message":{"role":"user","content":"Resume from the Architect handoff at x"},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:14:00Z","message":{"role":"user","content":"   \n  "},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-10T09:15:00Z","message":{"role":"user","content":"Before the window."},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"not-a-time","message":{"role":"user","content":"Bad stamp."},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-21T09:16:00Z","message":{"role":"user","content":"The password: xxxxxxxx is in the file."},"origin":{"kind":"human"}}
+{"type":"user","timestamp":"2026-11-22T07:00:00Z","message":{"role":"user","content":"  Multi\nline\tprompt   with  gaps  "},"origin":{"kind":"human"}}
+not json at all
+{"type": "user", "timestamp": "2026-11-22T07:01:00Z", "message": {"content": "spaced dump style"}, "origin": {"kind": "human"}}
+{"type" : "user", "timestamp": "2026-11-22T07:02:00Z", "message": {"content": "odd spacing is skipped"}, "origin": {"kind": "human"}}
+{"type":"assistant","timestamp":"2026-11-22T07:03:00Z","message":{"role":"user","content":"assistant typed"},"origin":{"kind":"human"}}

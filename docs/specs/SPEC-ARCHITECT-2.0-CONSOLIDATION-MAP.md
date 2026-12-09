@@ -200,14 +200,14 @@ One row per file. 240 rows. Test, fixture and test-data files follow in the next
 | `dashboard_viz.py` | Rust module | console (Foundry) + architect::dashboard::views; post-2.0 | Rendering tier; port spec says the console takes it over. |
 | `dashboard_watch.py` | Rust module | architect::lifecycle | Projects nav and archive/restore; README says ports to trusty-architect. |
 | `datg-hook.sh` | Rust module | tm dbatg hook (architect::ledger) | Hook body becomes a verb. |
-| `datg.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_guards.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_log.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_ops.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_read.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_ready.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_store.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
-| `datg_task.py` | Rust module | architect::ledger::* (exists) | Intent Ledger store and verbs are in Rust (#9995). |
+| `datg.py` | Rust module | architect::il::* (exists; `trusty-architect-il datg`) | The live `datg` store and verbs, park verbs included (#12294); `hook`, `check-dispatch`, `stamp` stay in Python. `architect::ledger` is the DOC-82 `dbatg` store, not this one. |
+| `datg_guards.py` | Rust module | architect::il::* (exists) | Part of the `datg` surface `il/` ports (#12294). |
+| `datg_log.py` | Rust module | architect::il::* (exists) | Part of the `datg` surface `il/` ports (#12294). |
+| `datg_ops.py` | Rust module | architect::il::* (exists) | Part of the `datg` surface `il/` ports (#12294). |
+| `datg_read.py` | Rust module | architect::il::* (exists) | Part of the `datg` surface `il/` ports (#12294). |
+| `datg_ready.py` | Rust module | architect::il::* (exists) | Part of the `datg` surface `il/` ports (#12294). |
+| `datg_store.py` | Rust module | none needed (architect::il::size for its bars) | `datg.py` takes only its two size bars; `meta_il.py` uses its lock on purpose (architect::metail) (#12294). |
+| `datg_task.py` | Rust module | architect::il::* (exists) | Part of the `datg` surface `il/` ports (#12294). |
 | `db-ro.py` | job (stays a script) | on demand (no job) | Credential tools; port spec keeps them out of the 2.0 line. |
 | `doc_sync.py` | job (stays a script) | on demand (no job) | Host-local or prototype tool; port spec keeps it Python. |
 | `doctor.sh` | Rust module | tm architect init/doctor/start | Port spec N4. |

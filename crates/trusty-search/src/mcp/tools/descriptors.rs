@@ -232,6 +232,12 @@ pub fn tool_descriptors() -> Value {
                         "items": { "type": "string" },
                         "description": "Glob patterns to exclude from the walk, on top of the built-in ignores (.gitignore, node_modules, .git, target, dist, build, ...). Use this to bring an oversized tree under the index budget, e.g. [\"**/fixtures/**\", \"**/*.generated.ts\"]."
                     },
+                    // #12936: forwarded to search.index.create.
+                    "extra_extensions": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "File extensions to index beyond the built-in source list, without the leading dot, e.g. [\"sql\"]. Default none. Set at registration only: re-registering an existing index with another list answers extra_extensions_applied: false and changes nothing."
+                    },
                     // #11903: the #11655 size caps, forwarded to search.index.create.
                     "source_file_max_bytes": {
                         "type": "integer",

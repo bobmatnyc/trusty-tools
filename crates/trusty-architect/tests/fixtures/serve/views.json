@@ -1,0 +1,6 @@
+{
+ "il": {"projects": [{"name": "alpha", "open": 2, "ledger": "aq-001"}], "generated": "2099-01-01T00:00:00Z"},
+ "briefs": [{"project": "architect", "path": "docs/briefs/2026-01-01-b.md", "title": "Dated brief", "id": "B0aa"}],
+ "build_items": [{"kind": "ci", "repo": "org-a/alpha", "id": "11", "status": "running"}, {"kind": "ci", "repo": "org-a/alpha", "id": "12", "status": "completed"}, {"kind": "ci", "repo": "org-a/alpha", "id": "13", "status": "queued"}],
+ "archctx": {"ctx_k": 120.5, "approach_k": 150, "bar_k": 180}
+}

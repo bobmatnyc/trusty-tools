@@ -1791,6 +1791,9 @@ mod tests {
     /// would pass or fail with the host's configuration. The one-line gate
     /// itself is covered by `config_session_refs_*`.
     /// Test: itself.
+    // #10429: `publish_receipt` redacts `$HOME` read through `dirs::home_dir()`;
+    // a `#[serial]` test that repoints it mid-publish rewrites this snapshot.
+    #[serial_test::serial]
     #[tokio::test]
     async fn catchup_hydrates_a_deleted_cache_from_the_session_ref() {
         use crate::core::session_ref_publish::{SessionRefRequest, publish_receipt};

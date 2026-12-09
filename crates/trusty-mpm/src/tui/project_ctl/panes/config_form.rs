@@ -161,6 +161,7 @@ mod tests {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         }
     }
 

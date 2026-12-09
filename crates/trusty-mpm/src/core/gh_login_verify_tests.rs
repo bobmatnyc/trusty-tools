@@ -326,6 +326,7 @@ fn record(gh_account: Option<&str>, github: Option<GithubConfig>) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 

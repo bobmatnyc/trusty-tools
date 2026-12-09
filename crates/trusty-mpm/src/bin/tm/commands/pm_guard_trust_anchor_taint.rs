@@ -84,7 +84,8 @@ impl TaintAnchor {
 /// session; `None` when no taint is live or the call misses it.
 ///
 /// Test: `anchor_denies_rm_of_taint_file`, `anchor_denies_write_and_mv_of_taint_dir`,
-/// `anchor_denies_truncate_of_taint_file`, `the_architect_cannot_write_a_live_taint`.
+/// `anchor_denies_truncate_of_taint_file`, `the_architect_cannot_write_a_live_taint`,
+/// `the_architect_cannot_write_a_variable_after_cd_into_a_live_taint_12419`.
 pub(super) fn taint_verdict(
     writes: &Result<Vec<AnchorWrite>, UnplaceableWrite>,
     cwd: Option<&Path>,
@@ -103,6 +104,8 @@ pub(super) fn taint_verdict(
     let mut paths = Vec::new();
     anchor.extend(&mut anchors.guarded, &mut anchors.fence, &mut paths);
     anchors.names = component_names(&paths);
+    // #12419: a bare variable or glob after `cd` into the taint dir lands in it.
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(writes, cwd, home);
     super::judge_writes(&anchors, writes, cwd, home).map(|_| taint_reason("this write"))
 }
 

@@ -57,7 +57,8 @@
 //! - Symlinks are never followed and never counted, so a link out of a worktree
 //!   can neither inflate the figure nor loop.
 //! - [`IndexPolicy::max_depth`] caps descent; [`IndexPolicy::walk_budget`] caps
-//!   wall time. Either bound sets [`DirSize::truncated`] and returns the
+//!   wall time, read between directories AND inside one directory's listing
+//!   (#12218). Either bound sets [`DirSize::truncated`] and returns the
 //!   partial total rather than failing. A caller with a deadline of its own
 //!   tightens the wall-time bound for one call through
 //!   [`DirSizeIndex::measure_within`] (#6929); the policy ceiling still applies,
@@ -122,6 +123,14 @@ const BUDGET_CHECK_INTERVAL: usize = 256;
 /// an answer in about 200 ms, so under a second the walk pays for one
 /// `Instant::now` per directory, which is nanoseconds against a syscall.
 const CLOCK_EVERY_DIRECTORY_BELOW: Duration = Duration::from_secs(1);
+
+/// Entries listed inside ONE directory between two clock reads.
+///
+/// Why (#12218): the per-directory check alone cannot stop a walk that is
+/// inside one huge directory — a shared `target/debug/deps` held 584,263
+/// entries, and `tm doctor`'s 2-second size budget ran for over 70 seconds.
+/// 64 entry stats cost well under a millisecond, so this is the overshoot.
+const ENTRY_CHECK_INTERVAL: usize = 64;
 
 /// The bounds and cadences one [`DirSizeIndex`] runs under.
 ///
@@ -497,12 +506,17 @@ impl DirSizeIndex {
     /// reversing it guarantees every child is folded in before its parent.
     /// `budget` is already the tighter of the caller's and the policy's — see
     /// [`measure_within`](Self::measure_within), which is the only caller.
+    /// The budget also binds INSIDE one directory's listing: a listing the
+    /// deadline cuts contributes what it counted and is stored with no mtime,
+    /// so [`can_reuse`](Self::can_reuse) never serves it as complete.
     /// Test: `a_changed_subtree_is_the_only_one_re_read`,
     /// `a_deleted_subtree_drops_out_of_the_total`,
-    /// `a_caller_budget_bounds_the_walk_below_the_policy_ceiling`.
+    /// `a_caller_budget_bounds_the_walk_below_the_policy_ceiling`,
+    /// `the_budget_binds_inside_one_large_directory`.
     fn refresh(&mut self, root: &Path, budget: Duration) -> RootRecord {
         self.stats.refreshes += 1;
         let started = Instant::now();
+        let deadline = started.checked_add(budget);
         let mut truncated = false;
         let mut budget_exhausted = false;
         let mut unreadable: Vec<PathBuf> = Vec::new();
@@ -546,16 +560,23 @@ impl DirSizeIndex {
                 continue;
             };
             self.stats.directories_read += 1;
-            let (own_bytes, children) = sum_entries(entries);
+            let listing = sum_entries(entries, deadline);
             self.nodes.insert(
                 dir.clone(),
                 DirNode {
-                    mtime,
-                    own_bytes,
-                    children,
+                    // #12218: a cut listing keeps no mtime, so it is re-read
+                    // next time rather than reused as this directory's whole.
+                    mtime: if listing.cut { None } else { mtime },
+                    own_bytes: listing.own_bytes,
+                    children: listing.children,
                     read_at: Instant::now(),
                 },
             );
+            if listing.cut {
+                truncated = true;
+                budget_exhausted = true;
+                break;
+            }
             truncated |= self.push_children_of(&dir, depth, &mut stack);
         }
 
@@ -691,17 +712,41 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// What one directory's listing found, and whether the deadline cut it.
+struct Listing {
+    /// Sum of the direct regular-file lengths counted.
+    own_bytes: u64,
+    /// Child directories counted.
+    children: Vec<PathBuf>,
+    /// The deadline stopped the listing, so both fields are a lower bound.
+    cut: bool,
+}
+
 /// One directory's direct file bytes and its child directories.
 ///
 /// What: entry types come from `DirEntry::file_type`, which does not traverse a
 /// symlink, and a symlink is skipped outright — neither counted as a file nor
 /// descended into as a directory. That is what keeps a link pointing out of a
-/// worktree from inflating the figure or looping.
-/// Test: `a_symlink_is_neither_followed_nor_counted`.
-fn sum_entries(entries: std::fs::ReadDir) -> (u64, Vec<PathBuf>) {
+/// worktree from inflating the figure or looping. The clock is read every
+/// [`ENTRY_CHECK_INTERVAL`] entries; past `deadline` the listing stops and
+/// reports [`Listing::cut`]. `None` means no deadline.
+/// Test: `a_symlink_is_neither_followed_nor_counted`,
+/// `the_budget_binds_inside_one_large_directory`.
+fn sum_entries(entries: std::fs::ReadDir, deadline: Option<Instant>) -> Listing {
     let mut own_bytes = 0u64;
     let mut children = Vec::new();
-    for entry in entries.flatten() {
+    for (seen, entry) in entries.flatten().enumerate() {
+        // #12218: bound the walk inside one directory, not only between two.
+        if let Some(deadline) = deadline
+            && seen.is_multiple_of(ENTRY_CHECK_INTERVAL)
+            && Instant::now() >= deadline
+        {
+            return Listing {
+                own_bytes,
+                children,
+                cut: true,
+            };
+        }
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
@@ -716,7 +761,11 @@ fn sum_entries(entries: std::fs::ReadDir) -> (u64, Vec<PathBuf>) {
             own_bytes = own_bytes.saturating_add(md.len());
         }
     }
-    (own_bytes, children)
+    Listing {
+        own_bytes,
+        children,
+        cut: false,
+    }
 }
 
 #[cfg(test)]

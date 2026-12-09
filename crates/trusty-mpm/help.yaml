@@ -86,7 +86,7 @@ commands:
     flags:
       - name: addr
         type_hint: ADDR
-        description: DEPRECATED and ignored — the daemon binds no TCP port and serves its Unix socket only (#6288); removed in 2.0.0
+        description: DEPRECATED and ignored — the daemon binds no TCP port and serves its Unix socket only (#6288); kept through 2.0.x and removed in 3.0.0, after the `tm doctor --fix` plist migration (#12267)
       - name: tailscale
         description: DEPRECATED — daemon binds loopback only (ADR-0011, #3330); use trusty-console --tailscale instead
       - name: mcp

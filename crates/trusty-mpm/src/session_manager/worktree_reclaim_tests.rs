@@ -15,10 +15,11 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::session_manager::worktree_pr_rest::pr_state_for_branch;
 // #6867: the runner's own vocabulary — the failure type, and the keychain
 // predicate whose answer decides whether a poll can hang in `securityd`.
 use crate::session_manager::worktree_reclaim_gh::{
-    GhFailure, consults_the_keychain, gh_command, keychain_warning,
+    GhFailure, consults_the_keychain, gh_command, keychain_warning, run_with_timeout,
 };
 
 use crate::session_manager::worktree_git_fixture::{GitWorktreeFixture, deny_all};

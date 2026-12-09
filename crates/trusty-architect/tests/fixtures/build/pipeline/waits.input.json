@@ -1,0 +1,555 @@
+{
+ "now": 1795200000.0,
+ "since": 1795113600.0,
+ "rows": [
+  [
+   "org-c/gamma",
+   [],
+   [
+    {
+     "number": 11,
+     "state": "OPEN",
+     "title": "level 11",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g11",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    },
+    {
+     "number": 12,
+     "state": "OPEN",
+     "title": "level 12",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g12",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    },
+    {
+     "number": 13,
+     "state": "OPEN",
+     "title": "level 13",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g13",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    },
+    {
+     "number": 14,
+     "state": "OPEN",
+     "title": "level 14",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g14",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    },
+    {
+     "number": 21,
+     "state": "OPEN",
+     "title": "fails FAILURE",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g21",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "chk-failure",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE"
+      }
+     ]
+    },
+    {
+     "number": 22,
+     "state": "OPEN",
+     "title": "fails TIMED_OUT",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g22",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "chk-timed_out",
+       "status": "COMPLETED",
+       "conclusion": "TIMED_OUT"
+      }
+     ]
+    },
+    {
+     "number": 23,
+     "state": "OPEN",
+     "title": "fails CANCELLED",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g23",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "chk-cancelled",
+       "status": "COMPLETED",
+       "conclusion": "CANCELLED"
+      }
+     ]
+    },
+    {
+     "number": 24,
+     "state": "OPEN",
+     "title": "fails ACTION_REQUIRED",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g24",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "chk-action_required",
+       "status": "COMPLETED",
+       "conclusion": "ACTION_REQUIRED"
+      }
+     ]
+    },
+    {
+     "number": 25,
+     "state": "OPEN",
+     "title": "fails STARTUP_FAILURE",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g25",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "chk-startup_failure",
+       "status": "COMPLETED",
+       "conclusion": "STARTUP_FAILURE"
+      }
+     ]
+    },
+    {
+     "number": 26,
+     "state": "OPEN",
+     "title": "status FAILURE",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g26",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "StatusContext",
+       "state": "FAILURE",
+       "context": "ctx-failure"
+      }
+     ]
+    },
+    {
+     "number": 27,
+     "state": "OPEN",
+     "title": "status ERROR",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g27",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "StatusContext",
+       "state": "ERROR",
+       "context": "ctx-error"
+      }
+     ]
+    },
+    {
+     "number": 28,
+     "state": "OPEN",
+     "title": "fallbacks",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g28",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "a",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE"
+      },
+      {
+       "__typename": "CheckRun",
+       "context": "ctx-b",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS",
+       "state": "FAILURE"
+      },
+      {
+       "__typename": "CheckRun",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS",
+       "state": "ERROR"
+      }
+     ]
+    },
+    {
+     "number": 29,
+     "state": "OPEN",
+     "title": "conclusion ERROR only",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g29",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "e",
+       "status": "COMPLETED",
+       "conclusion": "ERROR"
+      }
+     ]
+    },
+    {
+     "number": 30,
+     "state": "OPEN",
+     "title": "four failing",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g30",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "f1",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "f2",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "f3",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "f4",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE"
+      }
+     ]
+    },
+    {
+     "number": 31,
+     "state": "OPEN",
+     "title": "pending context",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g31",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "StatusContext",
+       "state": "PENDING",
+       "context": "ctx-p"
+      },
+      {
+       "__typename": "StatusContext",
+       "state": "PENDING"
+      },
+      {
+       "__typename": "CheckRun",
+       "status": "IN_PROGRESS"
+      }
+     ]
+    },
+    {
+     "number": 32,
+     "state": "OPEN",
+     "title": "five unfinished",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g32",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "q1",
+       "status": "QUEUED"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "q2",
+       "status": "IN_PROGRESS"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "q3",
+       "status": "WAITING"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "q4",
+       "status": "PENDING"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "q5",
+       "status": null
+      }
+     ]
+    },
+    {
+     "number": 33,
+     "state": "OPEN",
+     "title": "four unfinished",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g33",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "u1",
+       "status": "QUEUED"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "u2",
+       "status": "QUEUED"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "u3",
+       "status": "QUEUED"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "u4",
+       "status": "QUEUED"
+      }
+     ]
+    },
+    {
+     "number": 41,
+     "state": "OPEN",
+     "title": "approved",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g41",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ],
+     "latestReviews": [
+      {
+       "state": "APPROVED",
+       "submittedAt": "2026-11-20T17:16:40Z"
+      }
+     ]
+    },
+    {
+     "number": 42,
+     "state": "OPEN",
+     "title": "changes",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g42",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ],
+     "latestReviews": [
+      {
+       "state": "CHANGES_REQUESTED",
+       "submittedAt": "2026-11-20T17:16:40Z",
+       "author": {
+        "login": "rev2"
+       }
+      }
+     ]
+    },
+    {
+     "number": 43,
+     "state": "OPEN",
+     "title": "critic blocked",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g43",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    },
+    {
+     "number": 44,
+     "state": "OPEN",
+     "title": "critic approve",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g44",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    },
+    {
+     "number": 45,
+     "state": "OPEN",
+     "title": "no review",
+     "author": {
+      "login": "dev5"
+     },
+     "headRefOid": "g45",
+     "createdAt": "2026-11-19T14:53:20Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "ok",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS"
+      }
+     ]
+    }
+   ],
+   null
+  ]
+ ],
+ "events": [
+  {
+   "ts": 1795199600.0,
+   "text": "critic BLOCKED #43"
+  },
+  {
+   "ts": 1795199700.0,
+   "text": "critic APPROVE #44"
+  }
+ ],
+ "ext": {
+  "items": [
+   {
+    "id": "D11",
+    "title": "level case 11",
+    "text": "waiting on org-c/gamma#11",
+    "created": 1795196401.0
+   },
+   {
+    "id": "D12",
+    "title": "level case 12",
+    "text": "waiting on org-c/gamma#12",
+    "created": 1795196400.0
+   },
+   {
+    "id": "D13",
+    "title": "level case 13",
+    "text": "waiting on org-c/gamma#13",
+    "created": 1795178401.0
+   },
+   {
+    "id": "D14",
+    "title": "level case 14",
+    "text": "waiting on org-c/gamma#14",
+    "created": 1795178400.0
+   }
+  ],
+  "sessions": [],
+  "unavailable": []
+ }
+}

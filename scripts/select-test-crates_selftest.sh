@@ -648,6 +648,45 @@ for helper in ci-create-local-main.sh ci-free-disk-space.sh ci-apt-install.sh; d
 trusty-mpm" "$(live_canary "scripts/${helper}")"
 done
 
+# #12635: a test that reads another crate's source by path selects its own
+# crate when that path changes, though no Cargo edge joins the two.
+echo "live: this repo's own SOURCE_READERS edges (#12635)"
+# live_has <label> <crate> <path>... — <crate> is among the selected crates.
+live_has() {
+  local label="$1" want="$2" out
+  shift 2
+  out="$(live_run "$@")"
+  if printf '%s\n' "$out" | grep -qxF "$want"; then
+    assert_eq "$label" "$want" "$want"
+  else
+    assert_eq "$label" "$want" "$out"
+  fi
+}
+live_has "live: trusty-assistants ask/daemon/mod.rs -> trusty-console" \
+  trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
+live_has "live: trusty-memory transport/uds.rs -> trusty-mcp" \
+  trusty-mcp crates/trusty-memory/src/transport/uds.rs
+live_has "live: trusty-events src/** (directory read) -> trusty-console" \
+  trusty-console crates/trusty-events/src/lib.rs
+# Drift guard: the derived lines are exactly what the planner's own
+# source-readers-scan comment prints today. A new source-reading test fails
+# here until its line is added; a stale line fails until it is removed.
+scan_cmd="$(awk '/^# BEGIN source-readers-scan$/ { on = 1; next } /^# END source-readers-scan$/ { exit } on' "${SCRIPT}" | sed -E 's/^# ?//')"
+scanned="$(cd "${REPO_ROOT}" && bash -c "${scan_cmd}" 2>&1)"
+declared="$(awk '/^SOURCE_READERS="/ { on = 1; next } on && /^"/ { exit } on && NF && !/#/' "${SCRIPT}" | sort -u)"
+if [ -n "${scan_cmd}" ] && [ "$(printf '%s\n' "${scanned}" | grep -c .)" -gt 20 ]; then
+  assert_eq "drift guard: SOURCE_READERS derived lines == source-readers-scan" \
+    "${scanned}" "${declared}"
+else
+  fail "drift guard: the source-readers-scan printed too little to trust: '${scanned}'"
+fi
+# A SOURCE_READERS crate that is not a workspace member fails open to ALL.
+sed 's#^trusty-mcp crates/trusty-memory/src/transport/uds.rs$#no-such-crate crates/trusty-memory/src/transport/uds.rs#' \
+  "${SCRIPT}" >"${WORK}/select-test-crates-nonmember.sh"
+assert_eq "live: SOURCE_READERS non-member crate -> all crates" \
+  "$(live_run Cargo.lock)" \
+  "$(cd "${REPO_ROOT}" && bash "${WORK}/select-test-crates-nonmember.sh" --files crates/trusty-memory/src/transport/uds.rs 2>/dev/null)"
+
 echo
 echo "${CASES} cases, ${FAILURES} failures"
 [ "${FAILURES}" -eq 0 ]

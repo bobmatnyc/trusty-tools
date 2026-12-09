@@ -48,6 +48,8 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "base-agent/ticket-pr-bodies-sparse",
             "base-agent/verbosity-scales",
             "base-agent/sparse-on-success-keeps-evidence",
+            "base-agent/summarizer-missing-fallback",
+            "base-agent/kill-by-recorded-pid",
         ],
     ),
     (
@@ -67,7 +69,10 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
     ),
     (
         "content/agents/research.md",
-        &["research/report-carries-findings"],
+        &[
+            "research/report-carries-findings",
+            "research/summarizer-missing-fallback",
+        ],
     ),
     (
         "content/agents/ticketing.md",
@@ -205,6 +210,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "tm-ticketing/every-issue-milestone-relationships-state",
             "tm-ticketing/propose-a-milestone-set",
             "tm-ticketing/status-and-label-name-one-stage",
+            "tm-ticketing/other-tracker-tables-unverified",
         ],
     ),
     (

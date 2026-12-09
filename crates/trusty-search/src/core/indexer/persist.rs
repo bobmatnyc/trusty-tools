@@ -200,13 +200,9 @@ impl CodeIndexer {
         let total = snapshot.chunks.len() - duplicate_ids;
         // Phase 1: refill BM25 from the restored corpus before publishing the
         // chunks map so concurrent reads can't observe a half-state.
-        {
-            let mut bm25 = self.bm25.write().await;
-            for chunk in &snapshot.chunks {
-                let text = Self::bm25_doc_text(chunk);
-                bm25.upsert_document(&chunk.id, &text);
-            }
-        }
+        let dropped = self.refill_bm25(&snapshot.chunks).await;
+        // #12809: one warning per load, not one per process.
+        crate::core::bm25::warn_load_truncation(&self.index_id, "snapshot restore", total, dropped);
         // Phase 2: publish chunks under a single write lock.
         {
             let mut corpus = self.chunks.write().await;
@@ -297,13 +293,9 @@ impl CodeIndexer {
         }
         // Phase 1: refill BM25 before publishing chunks so concurrent reads
         // can't observe a half-state (mirrors `load_chunks_from_disk`).
-        {
-            let mut bm25 = self.bm25.write().await;
-            for chunk in &chunks {
-                let text = Self::bm25_doc_text(chunk);
-                bm25.upsert_document(&chunk.id, &text);
-            }
-        }
+        let dropped = self.refill_bm25(&chunks).await;
+        // #12809: one warning per load, not one per process.
+        crate::core::bm25::warn_load_truncation(&self.index_id, "warm boot", total, dropped);
         // Phase 2: publish chunks.
         {
             let mut corpus_map = self.chunks.write().await;
@@ -331,6 +323,21 @@ impl CodeIndexer {
             self.index_id
         );
         Ok(total)
+    }
+
+    /// Upsert `chunks` into BM25 under one write guard; returns how many the
+    /// corpus cap refused.
+    ///
+    /// Why: #12809 — the plain upsert counted nothing, so a warm boot over the
+    /// cap could not report its own drop.
+    /// What: `upsert_document_reporting` per chunk, in the given order.
+    /// Test: `warm_boot_and_rehydrate_each_warn_on_bm25_truncation`.
+    async fn refill_bm25(&self, chunks: &[RawChunk]) -> usize {
+        let mut bm25 = self.bm25.write().await;
+        chunks
+            .iter()
+            .filter(|c| !bm25.upsert_document_reporting(&c.id, &Self::bm25_doc_text(c)))
+            .count()
     }
 
     /// Warm-boot helper: load the persisted KG when present, otherwise fall

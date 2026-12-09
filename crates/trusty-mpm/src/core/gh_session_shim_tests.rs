@@ -227,6 +227,26 @@ fn two_config_dirs_get_two_shims() {
     );
 }
 
+/// #12107: a write that succeeds and an install that fails leave no temp file
+/// and the target as it was. A directory at `<dir>/gh` makes the rename fail
+/// for root too, since no user may rename a file over a directory.
+#[test]
+fn a_failed_install_after_a_written_temp_leaves_no_temp_file() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let v = verified("github.com", Path::new("/gh"));
+    let dir = shim_dir(tmp.path(), &v);
+    let kept = dir.join("gh").join("kept");
+    std::fs::create_dir_all(kept.parent().expect("gh dir")).expect("gh as a dir");
+    std::fs::write(&kept, "original").expect("plant");
+
+    let err = write_gh_shim(tmp.path(), &v, Path::new("/bin/gh"), 5).expect_err("refused");
+
+    assert!(err.contains("cannot install"), "the rename failed: {err}");
+    let temp = dir.join(format!(".gh.{}.tmp", std::process::id()));
+    assert!(!temp.exists(), "no {} remains", temp.display());
+    assert_eq!(std::fs::read_to_string(&kept).expect("read"), "original");
+}
+
 /// 🔴 #9750: the script is 0755 inside a 0700 dir under a 0700 root.
 #[cfg(unix)]
 #[test]

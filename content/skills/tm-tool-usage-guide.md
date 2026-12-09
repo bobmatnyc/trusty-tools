@@ -181,7 +181,8 @@ and search verbs.
 - Implementation commands (`npm start`, `docker run`, `cargo build --release`
   as a deploy step) → the appropriate Ops agent.
 - Browser automation (`mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*`) →
-  Web QA (CB#6).
+  Web QA on trusty-browser only; claude-in-chrome only on explicit owner
+  request (CB#6).
 
 ## Forbidden MCP Tools for the PM
 
@@ -190,6 +191,6 @@ and search verbs.
 | Code modification | `Edit`, `Write` of source **past the direct-action budget** — delegate once a task will take more than 3 direct actions, or the moment a 3-action estimate stops holding mid-flight (#4594). Non-source writes and `.git/COMMIT_EDITMSG` are unbudgeted | `engineer` |
 | Deep investigation | `Grep`/`Glob` used repeatedly | Research |
 | Ticketing | `mcp__mcp-ticketer__*`, `mcp__github__*` issue/PR tools, `WebFetch` on ticket URLs | ticketing agent (see `tm-ticketing`) |
-| Browser | `mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*` | web-qa (on trusty-browser) |
+| Browser | `mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*` | web-qa, on trusty-browser only; claude-in-chrome only on explicit owner request |
 
 See `tm-circuit-breaker` for the full enforcement model and `tm-delegation-patterns` for agent selection.

@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOTIFY_CMD",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": []
+  }
+}
