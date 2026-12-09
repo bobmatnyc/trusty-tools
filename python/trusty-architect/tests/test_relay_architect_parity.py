@@ -12,8 +12,8 @@ import sys
 
 import pytest
 
-from test_relay import TEXT, box
-from test_relay_send import BUSY, SendStub, sent
+from test_relay import MARK, TEXT, box
+from test_relay_send import BUSY, STAMP, SUPERVISOR, SendStub, sent
 
 DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "dashboard-db.py")
 
@@ -74,3 +74,60 @@ def test_a_relay_naming_an_ar_task_logs_a_steering_entry(tmp_path):
                                     capture_output=True, text=True).stdout)
     steer = (got.get("data") or got)["steer_requests"]
     assert [(e["text"], e["by"]) for e in steer] == [(f"relayed to tm-api: {text}", "tm-architect")], steer
+
+
+# --- the Architect's 2026-12-09 23:19Z rulings (C1-C4) -------------------------------
+
+@pytest.mark.parametrize("flags,ok", [([], False), (["--kind", "status"], False), (["--kind", "raw"], True)])
+def test_c1_a_supervisor_marker_is_refused_unless_kind_raw(tmp_path, flags, ok):
+    stub = SendStub(tmp_path, [box(), box(SUPERVISOR)])
+    out = stub.send(*flags, "tm-api", SUPERVISOR)
+    if ok:
+        assert out.returncode == 0 and stub.sends() == sent(SUPERVISOR), out
+    else:
+        assert out.returncode == 1 and "NO-MARKER" in out.stdout and stub.calls() == [], out
+
+
+def test_c2_check_keeps_the_merged_output_and_exit_code(tmp_path):
+    stub = SendStub(tmp_path, [box()])
+    out = stub.send("--check", "tm-api", TEXT)
+    assert (out.returncode, out.stdout) == (0, f"tm-api CHECK box=empty would send: {TEXT}\n"), out
+    assert stub.sends() == [] and not (stub.dir / "inbox" / "relays.jsonl").exists()
+
+
+def test_c4_raw_still_needs_a_typed_box_after_typing(tmp_path):
+    stub = SendStub(tmp_path, [box(), box()])   # the typed text never reached the box
+    out = stub.send("--kind", "raw", "tm-api", "plain words")
+    assert out.returncode == 1 and "tm-api NOT-OURS input=empty" in out.stdout, out
+    assert stub.sends() == ["send-keys -t =tm-api: -l plain words"]   # typed, no Enter
+
+
+VOICE = "[Ada via Codex voice 20:16Z] ship the release"
+
+
+@pytest.mark.parametrize("flags,body,typed,ok", [
+    ([], f"{MARK} {VOICE}", f"{MARK} {VOICE}", True),           # marked text, then the owner's voice tag
+    (["--stamp"], VOICE, f"{STAMP} {VOICE}", True),              # stamped: the tag follows the stamp
+    ([], f"{MARK} [Eve via Codex voice 20:16Z] ship", None, False),   # not the configured owner
+    ([], f"{MARK} ship it [Ada via Codex voice 20:16Z]", None, False),  # the tag must lead the body
+])
+def test_c3_the_owners_voice_text_is_exempt_from_the_task_check(tmp_path, flags, body, typed, ok):
+    stub = SendStub(tmp_path, [box(), box(typed or body)])
+    stub.task_ref_mode("refuse")             # no Task: id anywhere
+    out = stub.send(*flags, "tm-api", body)
+    if ok:
+        assert out.returncode == 0 and stub.sends() == sent(typed), out
+    else:
+        assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout and stub.sends() == [], out
+
+
+@pytest.mark.parametrize("flags,ok", [([], False), (["--urgent"], True)])
+def test_c3_urgent_text_is_checked_and_only_the_flag_is_exempt(tmp_path, flags, ok):
+    text = f"{MARK} URGENT: stop the merge"
+    stub = SendStub(tmp_path, [box(), box(text)])
+    stub.task_ref_mode("refuse")
+    out = stub.send(*flags, "tm-api", text)
+    if ok:
+        assert out.returncode == 0 and stub.sends() == sent(text), out
+    else:
+        assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout and stub.sends() == [], out
