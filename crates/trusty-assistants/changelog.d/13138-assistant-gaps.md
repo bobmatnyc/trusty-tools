@@ -18,3 +18,12 @@ Changed
   lines without the field still read. A `ta` build from before this change
   refuses a line that has `origin`, so a downgrade over a newer log fails to
   load it.
+- `memory_remember` takes `replaces`, the drawer ids (from `memory_list`) of
+  a fact's earlier versions, and removes them once the new fact is stored, so
+  correcting a fact stored without a `fact_key` leaves one fact
+  ([#13138](https://github.com/bobmatnyc/trusty-tools/issues/13138)). Every
+  write result now carries an `outcome` sentence: added or stored in a slot,
+  which drawers were removed, and the expiry set or "No expiry was set". If a
+  named drawer cannot be removed, the call is an error saying both are stored.
+  An `expires_at` without a `fact_key` is still refused, now with "nothing was
+  saved and no expiry was set".

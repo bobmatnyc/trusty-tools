@@ -192,11 +192,12 @@ impl ToolExecutor for BoundMemory {
         );
         let list = operation(&self.name) == "memory_list";
         // #12453 M47: forget takes a drawer id from `memory_list`; writes take a slot.
+        // #13138: a write names the drawers it corrects (`replaces`).
         if operation(&self.name) == "memory_forget" {
             return json!({"type":"function","function":{"name":self.name,"description":"Delete one drawer from this assistant's own memory by the drawer_id memory_list shows. Another assistant's drawer is refused.","parameters":{"type":"object","additionalProperties":false,"properties":{"drawer_id":{"type":"string"}},"required":["drawer_id"]}}});
         }
         let mut properties = if write {
-            json!({"text":{"type":"string","minLength":1},"tags":{"type":"array","items":{"type":"string"}},"context":{"type":"string"},"room":{"type":"string"},"fact_key":{"type":"string","description":"Slot `<topic>:<subject>/<aspect>`, e.g. `person:daughter/name`. A later write to the same slot replaces this fact."},"expires_at":{"type":"string","description":"Optional RFC 3339 time the fact stops being current; needs fact_key."}})
+            json!({"text":{"type":"string","minLength":1},"tags":{"type":"array","items":{"type":"string"}},"context":{"type":"string"},"room":{"type":"string"},"fact_key":{"type":"string","description":"Slot `<topic>:<subject>/<aspect>`, e.g. `person:daughter/name`. A later write to the same slot replaces this fact."},"expires_at":{"type":"string","description":"Optional RFC 3339 time the fact stops being current; needs fact_key, or the write is refused."},"replaces":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":10,"description":"To correct a fact stored without this fact_key: the drawer_ids (from memory_list) of its earlier versions, removed once this fact is stored."}})
         } else if list {
             json!({"tag":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"room":{"type":"string"},"wing":{"type":"string"}})
         } else {
@@ -205,7 +206,7 @@ impl ToolExecutor for BoundMemory {
         if !write {
             properties["palace"] = json!({"type":"string","description":"Defaults to this assistant; other palaces require cross-palace reads enabled."});
         }
-        json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
+        json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
     }
     async fn execute(&self, args: Value) -> ToolResult {
         let _write_guard = if scope_for(&self.name) == "memory.write" {
@@ -264,14 +265,43 @@ async fn run_in_policy(
     tool: &str,
     args: Value,
 ) -> ToolResult {
+    // #13138: what a remember asked for, so its result states what was done.
+    let plan = args::write_plan(&args);
     let (method, args) = match arguments(policy, tool, args) {
         Ok(value) => value,
         Err(e) => return ToolResult::err(e),
     };
-    match call(socket, policy, &method, args).await {
-        Ok(result) => ToolResult::ok(result.to_string()),
-        Err(e) => ToolResult::err(format!("Durable memory operation failed: {e}")),
+    let plan = match plan {
+        _ if method != "memory_remember" => None,
+        Ok(plan) => Some(plan),
+        Err(e) => return ToolResult::err(e),
+    };
+    let mut result = match call(socket, policy, &method, args).await {
+        Ok(result) => result,
+        Err(e) => return ToolResult::err(format!("Durable memory operation failed: {e}")),
+    };
+    if let Some(mut plan) = plan {
+        let stored = &result["result"];
+        let drawer = stored["drawer_id"]
+            .as_str()
+            .or_else(|| stored["id"].as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        // The new drawer is never removed as an "earlier" one.
+        plan.replaces.retain(|id| *id != drawer);
+        // #13138: a correction removes the drawers it names, in the own palace.
+        for id in &plan.replaces {
+            let forget = json!({"palace": policy.namespace, "drawer_id": id});
+            if let Err(e) = call(socket, policy, "memory_forget", forget).await {
+                return ToolResult::err(format!(
+                    "The new fact was stored as drawer {drawer}, but earlier drawer {id} was \
+                     not removed, so both are stored now; no correction is complete: {e}"
+                ));
+            }
+        }
+        result["outcome"] = json!(plan.outcome(&drawer));
     }
+    ToolResult::ok(result.to_string())
 }
 
 /// One memory operation of `assistant` held to `palace`, for an ask turn.
