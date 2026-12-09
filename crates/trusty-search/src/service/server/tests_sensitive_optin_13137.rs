@@ -31,7 +31,10 @@ async fn validate_root_path_refuses_library_and_names_flag() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let error = body["error"].as_str().unwrap_or_default();
         assert!(error.contains("--allow-sensitive-path"), "{error}");
-        assert!(error.contains("sensitive home directory"), "{error}");
+        // The body flag skips the prefix class only; the home class still refuses.
+        if body_flag {
+            assert!(error.contains("sensitive home directory"), "{error}");
+        }
     }
 }
 
