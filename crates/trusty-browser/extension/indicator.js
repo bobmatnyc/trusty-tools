@@ -128,18 +128,15 @@ globalThis.TrustyControlIndicator = (() => {
       for (const [tabId, item] of [...claims]) if (item.claim === claim) await remove(tabId, claim);
     }).catch(() => {});
   }
-  // Why: page_screenshot must never show the agent's marks (#12983).
+  // Why: page_screenshot should not show the agent's marks (#12983), but never fails because of them.
   // What: hides (`on`) or shows again the marks in `documentId`, whatever document the claim names, since a tab
   //   that navigated may hold marks the claim no longer points at. A show sent while the tab is concealed draws
-  //   its marks hidden. Answers true when the content script confirmed it, or when the tab holds no claim and so
-  //   no marks; false when the message was refused or timed out with a claim present. Never rejects.
-  // Test: tests/js/agent_marks.test.mjs `a refused conceal never lets the marks into a screenshot`.
+  //   its marks hidden. Best effort: bounded at MARK_WAIT, and a refused or unanswered message is ignored.
+  // Test: tests/js/agent_marks.test.mjs `a refused or unanswered conceal still returns the capture`.
   const concealing = new Set();
   async function conceal(tabId, documentId, on) {
     if (on) concealing.add(tabId); else concealing.delete(tabId);
-    const said = await bounded(chrome.tabs.sendMessage(tabId,
-      {type:"trusty-control-indicator", action:"conceal", on}, {documentId}).then(() => true));
-    return said === true || !claims.has(tabId);
+    await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"conceal", on}, {documentId}));
   }
   // #12983: the pointer and ring at `at` (viewport CSS pixels) in the claimed document; never rejects.
   async function point(tabId, documentId, at) {

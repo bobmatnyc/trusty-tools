@@ -168,22 +168,26 @@ test("the banner shows while the agent works and leaves when its grant ends", as
   assert.deepEqual(seen(f).at(-1), ["clear", 7, "doc-7"]);
 });
 
-test("a refused conceal never lets the marks into a screenshot", async () => {
+test("a refused or unanswered conceal still returns the capture", {timeout:5000}, async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   assert.equal((await read(f, grant, 7)).ok, true);
   const concealed = viewable(f), send = f.chrome.tabs.sendMessage;
-  let refused = 0;
-  f.chrome.tabs.sendMessage = async (tab, message, options) => {
-    if (message.action === "conceal" && message.on) { refused++; throw new Error("Could not establish connection."); }
-    return send(tab, message, options);
-  };
-  const shot = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
-  // Tried twice, then refused: no capture was taken with the marks showing.
-  assert.equal(shot.ok, false, JSON.stringify(shot).slice(0, 300));
-  assert.equal(shot.error, "DocumentChanged");
-  assert.equal(shot.data, undefined);
-  assert.deepEqual([refused, concealed], [2, []]);
+  // The claimed document has no listener (a navigation before the banner came back): Chrome refuses the message.
+  let hide = () => Promise.reject(new Error("Could not establish connection. Receiving end does not exist."));
+  f.chrome.tabs.sendMessage = (tab, message, options) =>
+    message.action === "conceal" && message.on ? hide() : send(tab, message, options);
+  const refused = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
+  assert.equal(refused.ok, true, JSON.stringify(refused).slice(0, 300));
+  assert.equal(refused.result.data, "iVBORw0KGgo=");
+  // The listener never answers: the conceal's bound runs out and the capture is still taken.
+  hide = () => new Promise(() => {});
+  const pending = f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
+  await settle();
+  fire(f, 1500);
+  const hung = await pending;
+  assert.equal(hung.ok, true, JSON.stringify(hung).slice(0, 300));
+  assert.deepEqual(concealed, [false, false]);
   assert.equal(f.marks.findLast(m => m.action === "conceal").on, false);
 });
 
