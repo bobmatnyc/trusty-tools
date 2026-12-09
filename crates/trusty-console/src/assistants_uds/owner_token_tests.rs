@@ -37,6 +37,15 @@ fn headers(values: &[&str]) -> HeaderMap {
     map
 }
 
+/// One decision-table row: name, listener mark, owner config, headers, expected log fact.
+type Case<'a> = (
+    &'a str,
+    Option<&'a AdmittedBy>,
+    Option<&'a OwnerConfig>,
+    HeaderMap,
+    OwnerToken,
+);
+
 /// The passing case, then each arm that must not be owner, with its log fact.
 #[test]
 fn the_decision_table() {
@@ -62,13 +71,7 @@ fn the_decision_table() {
         login: "  ".to_owned(),
         token_file: file.path.clone(),
     };
-    let cases: [(
-        &str,
-        Option<&AdmittedBy>,
-        Option<&OwnerConfig>,
-        HeaderMap,
-        OwnerToken,
-    ); 11] = [
+    let cases: [Case<'_>; 11] = [
         (
             "no token",
             Some(&me),
