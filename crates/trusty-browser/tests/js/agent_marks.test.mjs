@@ -9,12 +9,20 @@ import {READ, codeFixture, connectGrant, plain, settle} from "./fixture.mjs";
 
 const contentSource = await readFile(new URL("../../extension/indicator_content.js", import.meta.url), "utf8");
 
-// A fake tabs.create: the new tab is 12 on `url`'s origin, in window 1.
+// A fake tabs.create: each new tab takes the next id from 12 on `url`'s origin, in window `f.newWindow` (1);
+// `f.newTab` sets extra fields on it, such as a popup `windowType`.
 const opens = f => {
+  let next = 12;
   f.chrome.tabs.create = async ({url}) => {
-    f.tabs.set(12, {doc:"doc-12", origin:new URL(url).origin, title:"New"});
-    return {id:12, windowId:1};
+    const id = next++, window = f.newWindow ?? 1;
+    f.tabs.set(id, {doc:"doc-" + id, origin:new URL(url).origin, title:"New", window, ...f.newTab});
+    return {id, windowId:window};
   };
+};
+const open = async (f, grant) => {
+  const r = await f.command("page_open_tab", {grant, url:"https://a.test/x"});
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r.result.tab;
 };
 const read = (f, grant, tab) => f.command("page_read", {grant, tab, document:"doc-" + tab, ...READ});
 const groupOf = (f, tab) => f.groups.get(f.tabs.get(tab).group);
@@ -23,42 +31,61 @@ test("the agent's tabs share one titled group per window", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   opens(f);
-  const opened = await f.command("page_open_tab", {grant, url:"https://a.test/x"});
-  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.equal(await open(f, grant), 12);
   assert.deepEqual({...groupOf(f, 12)}, {id:101, windowId:1, title:"trusty-browser", color:"orange"});
-  // A tab the user had open joins the same group once the agent acts on it.
-  assert.equal((await read(f, grant, 7)).ok, true);
-  assert.equal(f.tabs.get(7).group, 101);
+  // A second tab the agent opens in the window joins the same group.
+  assert.equal(await open(f, grant), 13);
+  assert.equal(f.tabs.get(13).group, 101);
   // Looking at a tab is not working in it.
   assert.equal((await f.command("page_tab", {grant, tab:8})).ok, true);
   assert.equal(f.tabs.get(8).group, undefined);
-  // Another window gets its own group.
-  f.tabs.get(9).window = 2;
-  assert.equal((await read(f, grant, 9)).ok, true);
-  assert.equal(groupOf(f, 9).windowId, 2);
+  // A tab opened in another window gets that window's own group.
+  f.newWindow = 2;
+  const other = await open(f, grant);
+  assert.equal(groupOf(f, other).windowId, 2);
   assert.deepEqual([...f.groups.values()].map(g => [g.windowId, g.title]), [[1, "trusty-browser"], [2, "trusty-browser"]]);
+});
+
+// #12983 AC3: "A tab the user already had open is not moved."
+test("a tab the user had open keeps its own group while the agent acts on it", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  opens(f);
+  await open(f, grant);
+  // Tab 7 sits in the user's own group, tab 8 in none, tab 9 is pinned.
+  f.groups.set(50, {id:50, windowId:1, title:"Work", color:"blue"});
+  f.tabs.get(7).group = 50;
+  f.tabs.get(9).pinned = true;
+  for (const tab of [7, 8, 9]) assert.equal((await read(f, grant, tab)).ok, true);
+  assert.equal(f.tabs.get(7).group, 50);
+  assert.deepEqual({...f.groups.get(50)}, {id:50, windowId:1, title:"Work", color:"blue"});
+  assert.equal(f.tabs.get(8).group, undefined);
+  assert.equal(f.tabs.get(9).group, undefined);
+  assert.equal(f.tabs.get(9).pinned, true);
+  // The banner still shows in each user tab the agent acted on.
+  const shown = new Set(f.marks.filter(m => m.action === "show").map(m => m.tab));
+  for (const tab of [7, 8, 9]) assert.ok(shown.has(tab), `no banner in tab ${tab}`);
 });
 
 test("a group the user removed is made again and a refused grouping never fails the op", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
-  await read(f, grant, 7);
-  // The user ungroups the tab; Chrome drops the empty group.
+  opens(f);
+  await open(f, grant);
+  // The user ungroups the tab; Chrome drops the empty group. The next tab the agent opens makes it again.
   f.groups.clear();
-  f.tabs.get(7).group = -1;
-  assert.equal((await read(f, grant, 7)).ok, true);
-  assert.equal(groupOf(f, 7).title, "trusty-browser");
-  // A popup window refuses grouping and a pinned tab is left pinned; both ops still succeed.
-  f.tabs.get(8).windowType = "popup";
-  f.tabs.get(9).pinned = true;
-  for (const tab of [8, 9]) {
-    assert.equal((await read(f, grant, tab)).ok, true);
-    assert.equal(f.tabs.get(tab).group, undefined);
-  }
+  f.tabs.get(12).group = -1;
+  const again = await open(f, grant);
+  assert.equal(groupOf(f, again).title, "trusty-browser");
+  assert.equal(f.tabs.get(12).group, -1);
+  // A tab opened in a popup window refuses grouping; the op still succeeds.
+  f.newTab = {windowType:"popup"};
+  const popup = await open(f, grant);
+  assert.equal(f.tabs.get(popup).group, undefined);
   // An extension without the tabGroups permission has no chrome.tabGroups.
+  f.newTab = {};
   delete f.chrome.tabGroups;
-  f.tabs.get(7).group = -1;
-  assert.equal((await read(f, grant, 7)).ok, true);
+  await open(f, grant);
 });
 
 // The messages the content script got, as [action, tab, document].

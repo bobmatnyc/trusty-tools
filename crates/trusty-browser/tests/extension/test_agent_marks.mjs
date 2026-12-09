@@ -1,11 +1,12 @@
 // #12983: the agent's tab group, working banner and pointer, against real Chromium.
 // Why: the fake-Chrome tests cannot show that Chromium groups the tab, that the marks take no part in the hit
 //   test a trusted click goes through, or that page_screenshot leaves them out of its pixels.
-// What: opens background_click.html in a background tab, reads it (the tab joins the group and shows the banner),
+// What: opens background_click.html in a background tab, reads it (the tab shows the banner and stays out of the
+//   group; a second copy opened by page_open_tab joins it),
 //   clicks the button through the marks, then compares page_screenshot, taken within the pointer's second, with
 //   raw captures taken with the marks shown and after they are cleared.
 // Run: node --test crates/trusty-browser/tests/extension/test_agent_marks.mjs
-// Test: `the agent's tab is grouped and its marks pass clicks through and stay out of screenshots`.
+// Test: `the agent's opened tab is grouped and its marks pass clicks through and stay out of screenshots`.
 import assert from "node:assert/strict";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
@@ -31,7 +32,7 @@ const RAW = `async tab => {
   } finally { await chrome.debugger.detach({tabId:tab}); }
 }`;
 
-test("the agent's tab is grouped and its marks pass clicks through and stay out of screenshots", {timeout:90000}, t =>
+test("the agent's opened tab is grouped and its marks pass clicks through and stay out of screenshots", {timeout:90000}, t =>
   withChromium(t, FIXTURE, async ({run, url}) => {
     const {tab} = await run(OPEN, url);
     const read = await run(OP, {op:"page_read", tab, document:null, scope_ref:null, max_chars:50000,
@@ -41,13 +42,20 @@ test("the agent's tab is grouped and its marks pass clicks through and stay out 
     const button = read.reply.result.elements.find(e => e.name === "Next photo")?.ref;
     assert.ok(button, JSON.stringify(read.reply.result.elements));
 
-    const group = await run(`async tab => {
+    // #12983 AC3: the tab was open before the agent acted on it, so it is not moved; a tab page_open_tab opens is.
+    const GROUP = `async tab => {
       const {groupId} = await chrome.tabs.get(tab);
       if (groupId < 0) return null;
       const {title, color} = await chrome.tabGroups.get(groupId);
       return {title, color};
-    }`, tab);
-    assert.deepEqual(group, {title:"trusty-browser", color:"orange"});
+    }`;
+    assert.equal(await run(GROUP, tab), null);
+    const opened = await run(`async url => {
+      const req = {id:2, email:"qa@example.org", grant:"g", op:"page_open_tab", url};
+      try { return await __qa.command(req); } catch (error) { return __qa.failure(req, error); }
+    }`, url);
+    assert.equal(opened.ok, true, JSON.stringify(opened));
+    assert.deepEqual(await run(GROUP, opened.result.tab), {title:"trusty-browser", color:"orange"});
 
     const host = await run(`async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
       const el = document.documentElement.lastElementChild, css = getComputedStyle(el);

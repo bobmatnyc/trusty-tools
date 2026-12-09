@@ -58,12 +58,13 @@ globalThis.TrustyControlIndicator = (() => {
       await badge();
     });
   }
-  // Why: the user must see which tabs the agent works in (#12983).
-  // What: puts the tab in this window's one group titled GROUP.title, found by title on every call, so a group
-  //   the user ungrouped or closed is made again and a restarted worker reuses its group. A pinned tab stays
-  //   pinned and ungrouped. Calls run one at a time, so two tabs never make two groups; a refusal (a popup or
-  //   app window, no tabGroups permission) is swallowed.
+  // Why: the user must see which tabs the agent opened (#12983); a tab the user already had open is never moved.
+  // What: puts a tab the agent opened in this window's one group titled GROUP.title, found by title on every
+  //   call, so a group the user ungrouped or closed is made again and a restarted worker reuses its group. A
+  //   pinned tab stays pinned and ungrouped. Calls run one at a time, so two tabs never make two groups; a
+  //   refusal (a popup or app window, no tabGroups permission) is swallowed.
   // Test: tests/js/agent_marks.test.mjs `the agent's tabs share one titled group per window`,
+  //   `a tab the user had open keeps its own group while the agent acts on it`,
   //   `a group the user removed is made again and a refused grouping never fails the op`.
   const GROUP = {title:"trusty-browser", color:"orange"};
   let grouping = Promise.resolve();
@@ -102,9 +103,10 @@ globalThis.TrustyControlIndicator = (() => {
       await update(tabId, hit?.documentId, {claim, workflow:"agent", ttl_ms:ttl});
     })());
   }
-  // #12983: the agent starts or goes on working in `tabId` under `claim` (its grant); never rejects.
-  async function working(tabId, claim) {
-    await group(tabId);
+  // #12983: the agent starts or goes on working in `tabId` under `claim` (its grant); never rejects. Only a tab
+  //   the agent `opened` joins the group (AC3); every tab it acts on shows the banner.
+  async function working(tabId, claim, {opened = false} = {}) {
+    if (opened) await group(tabId);
     await banner(tabId, claim, WORK_MS);
   }
   // #12983: a new document in a worked tab gets the banner again, for the time the work has left.

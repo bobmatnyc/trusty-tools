@@ -1537,7 +1537,7 @@ TrustyPages.commands = deps => {
         try { if ((await chrome.tabs.get(made.id)).status === "complete") wait.cancel(); } catch { wait.cancel(); }
         await wait.done;
         // #12983: once loaded, the tab joins the agent's group and shows the banner; this never fails the op.
-        await marks.working?.(made.id, req.grant);
+        await marks.working?.(made.id, req.grant, {opened:true});
         await deps.remember(made.id, new URL(req.url).origin);
         const {access, document, origin, title} = await probe(made.id);
         return {tab:made.id, window:made.windowId, access, document, origin, title};
@@ -1634,7 +1634,7 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
-      // #12983: the tab the agent acts on joins its group and shows the banner; this never fails the op.
+      // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
     }
     const result = await run[req.op](req, row);
