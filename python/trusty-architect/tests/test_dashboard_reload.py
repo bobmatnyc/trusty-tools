@@ -129,12 +129,14 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
         block = re.search(r"/\* BEGIN listSkip \*/(.*?)/\* END listSkip \*/", src, re.S).group(1)
         js = r"""
 let reloads = 0;
-const box = Object.assign({ tagName: "TEXTAREA", readOnly: false, getClientRects() { return this.hidden ? [] : [1]; }, closest: () => null, classList: { contains: () => false } }, JSON.parse(process.argv[3]));
-const reader = { hidden: false };
+const box = Object.assign({ tagName: "TEXTAREA", readOnly: false, getClientRects() { return this.hidden ? [] : [1]; }, classList: { contains: () => false },
+  closest(s) { return s === "dialog" && this.inDialog ? { open: true } : s === "details" && this.inDetails ? { open: true } : null; } }, JSON.parse(process.argv[3]));
+const reader = { hidden: false }, edit = { hidden: !!box.editHidden };
 global.window = { __stashDrafts() {} };
 global.location = { reload() { reloads++; } };
-global.document = { hidden: false, addEventListener() {}, removeEventListener() {}, querySelectorAll: (s) => (s === "textarea" ? [box] : []),
-  getElementById: (id) => (id === "reader" ? reader : id === box.id ? box : null) };
+global.document = { hidden: false, addEventListener() {}, removeEventListener() {},
+  querySelectorAll: (s) => (s === "input, textarea" || (s === "textarea" && box.tagName === "TEXTAREA") ? [box] : []),
+  getElementById: (id) => (id === "reader" ? reader : id === "rd-edit" ? edit : id === box.id ? box : null) };
 global.fetch = async () => ({ ok: true, status: 200, headers: { get: (k) => (k === "X-Page-Rev" ? "ffffffffffffffff" : null) }, json: async () => ({ rev: "r", docs: [] }) });
 (0, eval)(require("fs").readFileSync(process.argv[2], "utf8"));
 eval(require("fs").readFileSync(process.argv[1], "utf8"));
@@ -171,6 +173,35 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
         box = {"id": "rd-ta", "value": "edited markdown", "hidden": True}   # Preview mode hides the textarea
         self.assertEqual(self.reloads_over_textarea(box, "reader.hidden = true"), [0, 1])
         self.assertEqual(self.reloads_over_textarea(box, 'box.value = ""'), [0, 1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_reader_text_left_after_the_edit_ends_does_not_hold_the_reload(self):
+        box = {"id": "rd-ta", "value": "saved markdown", "hidden": True, "editHidden": True}   # Save/Cancel hid #rd-edit, the text stays
+        self.assertEqual(self.reloads_over_textarea(box), [1, 1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_settings_field_changed_in_the_open_dialog_holds_the_reload(self):
+        tz = {"tagName": "INPUT", "type": "text", "id": "set-tz", "inDialog": True, "__loaded": "America/New_York"}
+        self.assertEqual(self.reloads_over_textarea(dict(tz, value="Europe/Paris")), [0, 1])
+        self.assertEqual(self.reloads_over_textarea(dict(tz, value="America/New_York")), [1, 1])   # the loaded value is not a draft
+        t = {"tagName": "INPUT", "type": "time", "id": "set-sleep-start", "inDialog": True, "__loaded": "23:00"}
+        self.assertEqual(self.reloads_over_textarea(dict(t, value="23:00")), [1, 1])
+        self.assertEqual(self.reloads_over_textarea(dict(t, value="22:15")), [0, 1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_ledger_steer_text_holds_the_reload(self):
+        box = {"tagName": "INPUT", "type": "text", "inDetails": True, "__loaded": "", "value": "pause after the merge"}
+        self.assertEqual(self.reloads_over_textarea(box), [0, 1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_project_confirm_name_holds_the_reload(self):
+        box = {"tagName": "INPUT", "type": "text", "inDetails": True, "__loaded": "", "value": "acme/web"}
+        self.assertEqual(self.reloads_over_textarea(box), [0, 1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_paste_box_text_on_a_hidden_tab_holds_the_reload(self):
+        box = {"className": "sx-paste-text", "hidden": True, "inDetails": True, "__loaded": "", "value": "KEY=pasted"}
+        self.assertEqual(self.reloads_over_textarea(box), [0, 1])
 
 
 class TestPageStashesDrafts(unittest.TestCase):

@@ -6577,11 +6577,23 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* The shim's checkRev reload waits on the same draft test, plus any visible typed textarea anywhere (the reader editor #rd-ta and the secrets paste box sit outside .wrap and outside any form). */
   const typedTextarea = (doc) => Array.from(doc.querySelectorAll("textarea")).some((t) => !t.readOnly && String(t.value || "").trim() !== "" && t.getClientRects().length > 0);
-  const readerDraft = (doc) => {   /* the reader editor's text counts while the reader is open, even hidden behind Preview */
-    const r = doc.getElementById ? doc.getElementById("reader") : null, t = r && !r.hidden ? doc.getElementById("rd-ta") : null;
+  /* The reader is a div, not a <dialog>, so the open-container rule below cannot reach #rd-ta: its text counts while the reader is open and its editor (#rd-edit) shows, even hidden behind Preview. */
+  const readerDraft = (doc) => {
+    const g = (id) => (doc.getElementById ? doc.getElementById(id) : null), r = g("reader"), ed = g("rd-edit");
+    const t = r && !r.hidden && ed && !ed.hidden ? g("rd-ta") : null;
     return !!t && String(t.value || "").trim() !== "";
   };
-  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document) || typedTextarea(document) || readerDraft(document);
+  /* Any edited field of an open <dialog> or open <details>, visible or not (settings, the IL steer box, the project confirm box, the hidden paste tab). Edited means changed since the viewer first focused it, so a value the page filled in is not a draft. */
+  function openEdit(e) {
+    if (e.readOnly || !(e.tagName === "TEXTAREA" || /^(text|url|email|password|time)$/.test(e.type || "text"))) return false;
+    if (/(^q-|find$|filter$)/.test(e.id || "") || (e.classList && e.classList.contains("pf-input"))) return false;
+    if (!("__loaded" in e) || String(e.value || "").trim() === "" || e.value === e.__loaded) return false;
+    const g = e.closest("dialog"), d = e.closest("details");
+    return !!((g && g.open) || (d && d.open));
+  }
+  const openEdits = (doc) => Array.from(doc.querySelectorAll("input, textarea")).some(openEdit);
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("focusin", (ev) => { const t = ev.target; if (t && "value" in t && !("__loaded" in t)) t.__loaded = t.value; }, true);   /* the loaded value openEdit compares with */
+  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document) || typedTextarea(document) || readerDraft(document) || openEdits(document);
   /* END listSkip */
   const listSkip = makeListSkip();
   let listsDeferred = false;
