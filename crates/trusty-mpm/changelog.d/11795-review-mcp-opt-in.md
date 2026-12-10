@@ -1,2 +1,3 @@
 Changed
 - A default tm session now starts three tm MCP servers, `trusty-memory`, `trusty-search` and `trusty-mpm`; `trusty-review` is opt-in. Opt in with `tm mcp add trusty-review -- trusty-review serve --stdio`, or add `--project` for one project. On upgrade, tm removes once the `trusty-review` entry an earlier release seeded, only when it is exactly that seeded entry, and logs one line; an edited or later-added entry stays (refs [#11795](https://github.com/bobmatnyc/trusty-tools/issues/11795))
+- A host that had opted in by hand with exactly the old seeded `trusty-review` entry loses review once at upgrade; re-add it with `tm mcp add trusty-review -- trusty-review serve --stdio` ([#11795](https://github.com/bobmatnyc/trusty-tools/issues/11795))

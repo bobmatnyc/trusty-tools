@@ -421,6 +421,9 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
 /// Why: an opt-in written after the upgrade is byte-identical to the entry an
 /// older tm seeded, so the removal may run only once or it would undo the
 /// opt-in on the next launch.
+/// It lives in the config dir, not tm's state dir, because the config dir is
+/// the only path that identifies the one `.claude.json` it describes: the
+/// seeder's callers pair config dirs and state roots from separate resolvers.
 /// What: a basename inside the `CLAUDE_CONFIG_DIR`; its presence means "done".
 /// Test: `seed_removes_the_old_seeded_review_entry_once_11795`.
 pub const REVIEW_UNSEED_MARKER: &str = ".tm-11795-review-unseeded";
