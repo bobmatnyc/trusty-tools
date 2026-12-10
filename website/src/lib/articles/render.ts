@@ -136,12 +136,21 @@ function screenshot(file: string, caption: string, ctx: RenderContext): MdNode {
 	};
 }
 
+/** The one HTML comment an article may carry: a tutorial-runner expected-exit marker. */
+const TUTORIAL_EXIT = /^<!--\s*tutorial-exit:\s*\d{1,3}(\s*,\s*\d{1,3})*\s*-->$/;
+
 function transform(node: MdNode, ctx: RenderContext, problems: string[]): void {
 	const children = node.children;
 	if (!children) return;
 
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
+		if (child.type === 'html' && TUTORIAL_EXIT.test(child.value ?? '')) {
+			// #13251: a runner marker for scripts/tutorial_sandbox.py; the page shows nothing.
+			children.splice(index, 1);
+			index--;
+			continue;
+		}
 		if (child.type === 'html') problems.push(`raw HTML is not allowed: \`${child.value}\``);
 		if (child.type === 'heading' && child.depth === 1) {
 			problems.push('the body has an `# h1`; the title is the page h1, so start at `##`');

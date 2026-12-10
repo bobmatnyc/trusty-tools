@@ -27,10 +27,14 @@ The cycle has six steps: file an issue, start a session, have the PM resolve the
 ## 1. File the Issue
 
 ```bash
-gh issue create --repo your-org/notes-app --title "Add a search box to the notes list" --body "Typing in the box filters the list by title. Matching ignores case."
+ISSUE_URL=$(gh issue create --repo your-org/notes-app --title "Add a search box to the notes list" --body "Typing in the box filters the list by title. Matching ignores case.")
+ISSUE=${ISSUE_URL##*/}
+echo "$ISSUE_URL"
 ```
 
-`gh issue create` files the issue on GitHub and prints its URL. The number at the end of the URL is the issue number. This tutorial uses `1`.
+`gh issue create` files the issue on GitHub and prints its URL. The number at the end of the URL is the issue number. The command stores it in the shell variable `ISSUE`, and later steps use `$ISSUE`. Run the steps in one shell session so the variables carry over.
+
+The outputs shown on this page are from a hand run in which the issue was 1 and the pull request was 2. Your numbers differ.
 
 What you see
 
@@ -39,6 +43,8 @@ https://github.com/your-org/notes-app/issues/1
 ```
 
 ## 2. Start a Session on the Repository
+
+Run by hand on macOS at tm 1.16.2; transcript below.
 
 ```bash
 tm run your-org/notes-app
@@ -68,7 +74,7 @@ Run the `tmux attach-session` command it prints from a fresh shell.
 Send the PM a prompt. From any directory, address the session by name:
 
 ```bash
-tm sessions run tm-notes-app "Resolve issue #1. Branch from main, implement it with tests, and open a pull request that references the issue."
+tm sessions run tm-notes-app "Resolve issue #$ISSUE. Branch from main, implement it with tests, and open a pull request that references the issue."
 ```
 
 `tm sessions run` takes the session name. The short id that `tm sessions list` shows is not accepted, and `tm sessions send` reports `managed session tm-notes-app not found`. You can also type the same prompt into the attached Claude Code session.
@@ -86,6 +92,12 @@ Pull request #2 is open against main from feat/1-notes-search. It references
 #1 with no auto-closing keyword, so #1 stays open. Nothing is merged.
 ```
 
+Read the number of the pull request from GitHub and keep it in `PR`:
+
+```bash
+PR=$(gh pr list --repo your-org/notes-app --state open --json number --jq '.[0].number')
+```
+
 To see the session from another terminal, run this in the clone:
 
 ```bash
@@ -98,12 +110,31 @@ tm sessions list
 
 `tm sessions list` shows the sessions of the project in the current directory. The other session commands do not work for this session yet. `tm sessions ls` does not list it, and `tm sessions activity` answers `400 Bad Request: invalid session id`, for the name and for the short id alike. To follow the work, attach with `tmux attach-session -t '=tm-notes-app'`.
 
+Transcript of steps 2 and 3, run by hand on macOS at tm 1.16.2 (paths, account and session names shortened):
+
+```text
+$ tm run your-org/notes-app
+tm: cloned https://github.com/your-org/notes-app → ~/projects/notes-app
+╭──── Trusty MPM v1.16.2 ──────────────────────────────────────────────────────╮
+tm: session 'tm-notes-app' is ready, but tm could not verify it is safe to move this terminal's client — refusing to guess (issue #2678: an unverified switch-client can silently retarget an unrelated terminal).
+$ tm sessions send tm-notes-app "Resolve issue #1. ..."
+Error: managed session tm-notes-app not found
+$ tm sessions run tm-notes-app "Resolve issue #1. Branch from main, implement it with tests, and open a pull request that references the issue."
+ ▐▛███▛█   Claude Code v2.1.341
+ ▝▝   ▝▝   ~/projects/notes-app
+❯ Resolve issue #1. Branch from main, implement it with tests, and open a pull
+  request that references the issue.
+$ tm sessions list
+<short-id> Starting ~/projects/notes-app
+```
+
 ## 3a. Resolve an Issue in One Command
 
-You can skip the prompt in step 3. This command takes an issue number. Run it in the clone. Outside a git checkout it stops with `issue #3 could not be resolved via gh`.
+You can skip the prompt in step 3. This command takes the issue number from step 1. Run it in the clone. Outside a git checkout it stops with `issue #3 could not be resolved via gh`.
 
+<!-- tutorial-exit: 1 -->
 ```bash
-tm ticket 3 -m "Starting work on the note count."
+tm ticket "$ISSUE" -m "Starting work on the note count."
 ```
 
 `tm ticket` checks the issue on GitHub, derives a branch name of the form `<type>/<issue number>-<slug>` from the issue title and labels, and posts each `-m` value as a comment on the issue. You can repeat the flag.
@@ -123,8 +154,9 @@ In 1.16.2 the session does not start for a repository that tm cloned from a URL.
 
 First, wait for the checks on the pull request to settle:
 
+<!-- tutorial-exit: 75 -->
 ```bash
-tm wait --for check --pr 2 --repo your-org/notes-app
+tm wait --for check --pr "$PR" --repo your-org/notes-app
 ```
 
 `tm wait` exits with `0` when the checks have settled. It exits with `75` while they are still pending, and prints the command to run again:
@@ -136,7 +168,7 @@ tm-wait status=pending for=check elapsed=100 remaining=1700 polls=5 detail="no c
 A repository with no CI never reports a check, so `tm wait` stays pending. For such a repository, pass `--allow-empty-checks`:
 
 ```bash
-tm wait --for check --pr 2 --repo your-org/notes-app --allow-empty-checks
+tm wait --for check --pr "$PR" --repo your-org/notes-app --allow-empty-checks
 ```
 
 ```text
@@ -146,15 +178,16 @@ tm-wait status=met for=check elapsed=108 remaining=1692 polls=6 detail="no check
 Then read the pull request:
 
 ```bash
-gh pr view 2 --repo your-org/notes-app
+gh pr view "$PR" --repo your-org/notes-app
 ```
 
 ```bash
-gh pr diff 2 --repo your-org/notes-app
+gh pr diff "$PR" --repo your-org/notes-app
 ```
 
+<!-- tutorial-exit: 1 -->
 ```bash
-gh pr checks 2 --repo your-org/notes-app
+gh pr checks "$PR" --repo your-org/notes-app
 ```
 
 `gh pr view` shows the title, the body and the status. `gh pr diff` shows the change. `gh pr checks` lists each check and its result. For a repository with no CI it prints this and exits with `1`:
@@ -185,7 +218,7 @@ Tests: `node --test`, 6 of 6 pass. The page itself was not exercised in a browse
 For a second opinion, ask the PM for a review by the `code-critic` agent. This is a prompt. Send it with `tm sessions run`:
 
 ```bash
-tm sessions run tm-notes-app "Have the code-critic agent review pull request #2 and post its verdict as a comment."
+tm sessions run tm-notes-app "Have the code-critic agent review pull request #$PR and post its verdict as a comment."
 ```
 
 `code-critic` posts a line of the form `## Verdict: APPROVE`, `## Verdict: WARN` or `## Verdict: BLOCK`. Step 5 relies on this line.
@@ -199,18 +232,20 @@ failed to create review: GraphQL: Review Can not approve your own pull request (
 
 A second reviewer, signed in under another login, uses these commands:
 
+<!-- tutorial-exit: 1 -->
 ```bash
-gh pr review 2 --repo your-org/notes-app --request-changes --body "The search should ignore case."
+gh pr review "$PR" --repo your-org/notes-app --request-changes --body "The search should ignore case."
 ```
 
+<!-- tutorial-exit: 1 -->
 ```bash
-gh pr review 2 --repo your-org/notes-app --approve
+gh pr review "$PR" --repo your-org/notes-app --approve
 ```
 
 When a reviewer asks for changes, give the PM a prompt to act on them:
 
 ```text
-Address the review comments on pull request #2 and push the fix.
+Address the review comments on the pull request and push the fix.
 ```
 
 ## 5. Merge the Pull Request
@@ -225,8 +260,9 @@ This is a known bug, tracked in [issue 13251](https://github.com/bobmatnyc/trust
 
 Merge the pull request:
 
+<!-- tutorial-exit: 1 -->
 ```bash
-tm pr merge 2 --repo your-org/notes-app
+tm pr merge "$PR" --repo your-org/notes-app
 ```
 
 `tm pr merge` squash-merges the pull request. The body of the pull request becomes the commit message. It deletes the branch and cleans up after the merge. The command refuses, prints a one-line reason and exits non-zero when:
@@ -248,7 +284,7 @@ tm pr merge: refusing to merge #2 — no checks have registered yet — a merge 
 Pass `--allow-no-checks` for a repository with no CI:
 
 ```bash
-tm pr merge 2 --repo your-org/notes-app --allow-no-checks
+tm pr merge "$PR" --repo your-org/notes-app --allow-no-checks
 ```
 
 ```text
@@ -260,7 +296,7 @@ The merge happens on GitHub. Run the command in the clone. Outside a git checkou
 If checks are still running and you want the merge to happen when they pass, queue it instead:
 
 ```bash
-tm pr merge 2 --repo your-org/notes-app --auto
+tm pr merge "$PR" --repo your-org/notes-app --auto
 ```
 
 `--auto` arms GitHub auto-merge. Only this mode waits for a running check.
@@ -273,8 +309,9 @@ Use `tm pr merge`, not `gh pr merge`. The raw `gh` command skips every refusal a
 
 The clone itself still has the pull request branch checked out. `tm pr cleanup` never removes the clone, so a dry run in the clone reports three failures:
 
+<!-- tutorial-exit: 1 -->
 ```bash
-tm pr cleanup 2 --repo your-org/notes-app --dry-run
+tm pr cleanup "$PR" --repo your-org/notes-app --dry-run
 ```
 
 ```text
@@ -296,7 +333,7 @@ HEAD is now at b95ccca feat: add case-insensitive title search to notes list
 ```
 
 ```bash
-tm pr cleanup 2 --repo your-org/notes-app
+tm pr cleanup "$PR" --repo your-org/notes-app
 ```
 
 ```text

@@ -109,6 +109,13 @@ describe('body hardening', () => {
 		]);
 	});
 
+	it('drops a tutorial-exit marker comment and still refuses other HTML', () => {
+		const html = render('Text\n\n<!-- tutorial-exit: 1 -->\n```bash\nfalse\n```');
+		expect(html).not.toContain('tutorial-exit');
+		expect(html).toContain('false');
+		expect(problemsOf(() => render('<!-- other -->'))).toEqual(['raw HTML is not allowed: `<!-- other -->`']);
+	});
+
 	it('gives headings ids and renders GFM tables', () => {
 		const html = render('## Why It Matters\n\n| a | b |\n| - | - |\n| 1 | 2 |');
 		expect(html).toContain('<h2 id="why-it-matters">Why It Matters</h2>');
