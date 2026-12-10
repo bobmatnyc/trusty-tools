@@ -11,7 +11,7 @@
 //! What: [`LeaseScope`] is one pid plus one window id; [`render`] emits the
 //! version-3 YAML with the tool ceiling of `tests/fixtures/capabilities.live.yaml`
 //! plus `invoke_menu` (#11695), `bring_to_front` and `set_window_frame` (#11696)
-//! and `drag` (#11756) and `zoom` (#13164),
+//! `drag` (#11756), `zoom` (#13164) and `scroll` (#13163),
 //! and no `resources.apps` entry; the `write()` function stores it 0600 without following a
 //! symlink.
 //! Test: `manifest_pins_exact_pid_and_window_only`, `manifest_file_is_private`.
@@ -22,7 +22,7 @@ use std::path::Path;
 use crate::private;
 
 /// The daemon-side tool ceiling; the broker's policy narrows it further.
-pub const TOOLS: [&str; 16] = [
+pub const TOOLS: [&str; 17] = [
     "start_session",
     "end_session",
     "list_apps",
@@ -43,6 +43,8 @@ pub const TOOLS: [&str; 16] = [
     "drag",
     // #13164: the broker drives it only for `zoom_window` between two vouched reads.
     "zoom",
+    // #13163 (threat T15): element scroll and `scroll_at`, each behind the window-on-top gate.
+    "scroll",
 ];
 
 /// The one app window a lease may touch.
