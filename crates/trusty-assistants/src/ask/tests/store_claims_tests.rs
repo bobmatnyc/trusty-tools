@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 
 use super::memory_write_tests::home;
 use super::{Scripted, empty_servers, text, tool_call};
-use crate::ask::memory_write::TEST_SOCKET;
+use crate::ask::calendar::CALENDAR_TOOL_NAME;
+use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
+use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, TEST_SOCKET};
+use crate::ask::store_claims::checked;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
@@ -186,8 +189,75 @@ async fn ordinary_uses_of_the_words_are_unchanged() {
         // #13178 (gate run): prose about other people, from `artifact_claims_tests`.
         "We saved them a seat.",
         "We've noted their concerns and stored the boxes in the garage.",
+        // #13178 review: update, correction and note words that claim nothing.
+        "I updated the slides last week, per the doc.",
+        "I've updated the slides, according to the shared folder history.",
+        "The corrected figure is 12.",
+        "The noted author spoke at noon.",
+        "Your note says \"Noted! Room J2-A\" in the calendar.",
+        "I'll keep it short: Room J2-A.",
     ] {
         let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[], reply).await;
         assert_eq!(answer, reply);
     }
+}
+
+/// Why: #13178 criterion 1 names update and correction claims too; with no
+/// write in the turn each gets the not-saved line.
+#[tokio::test]
+async fn update_and_correction_claims_with_no_write_get_the_not_saved_line() {
+    for reply in [
+        "I've updated that: your meeting room is now Room J2-B.",
+        "Updated! Your meeting room is Room J2-B.",
+        "Corrected. Your meeting room is Room J2-B.",
+        "I've corrected your meeting room to Room J2-B.",
+        "I've made a note that your meeting room is Room J2-A.",
+        "Noted! Your meeting room is Room J2-A.",
+        "I'll note that your meeting room is Room J2-A.",
+        "I'll keep that in mind: your meeting room is Room J2-A.",
+    ] {
+        let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[], reply).await;
+        assert!(answer.ends_with(NOT_SAVED), "{reply} -> {answer}");
+    }
+}
+
+/// A successful call of `name`, as the turn's call log records it.
+fn succeeded(name: &str) -> ToolCallRecord {
+    ToolCallRecord {
+        name: name.to_string(),
+        server: BUILTIN_SERVER.to_string(),
+        ok: true,
+        text: "ok".to_string(),
+    }
+}
+
+/// Why: #13178 review — a calendar, task or forget write saves nothing, so
+/// it never backs "I've saved it".
+#[test]
+fn a_save_claim_beside_only_a_calendar_or_forget_write_is_not_backed() {
+    let reply = "I've saved it: Room J2-A on Friday.";
+    for tool in [CALENDAR_TOOL_NAME, MEMORY_FORGET_TOOL_NAME] {
+        let answer = checked(reply, &[succeeded(tool)]);
+        assert!(answer.ends_with(NOT_SAVED), "{tool}: {answer}");
+    }
+    assert_eq!(checked(reply, &[succeeded("save_markdown")]), reply);
+}
+
+/// Why: a turn with no call record is a turn that saved nothing.
+#[test]
+fn no_call_record_fails_closed() {
+    for reply in ["Stored! Room J2-A.", "I've saved it.", "Updated!"] {
+        assert!(checked(reply, &[]).ends_with(NOT_SAVED), "{reply}");
+    }
+    assert_eq!(checked("The room is J2-A.", &[]), "The room is J2-A.");
+}
+
+/// Why: a thread ask settles its answer through the same guard as a plain
+/// ask (`settle_saves` in `ask_thread`).
+#[tokio::test]
+async fn a_thread_turn_gets_the_same_guard() {
+    let reply = "Stored! Your meeting room is Room J2-A.";
+    let (answer, _) = ask(Some(AskOrigin::Cli), true, None, &[], reply).await;
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(answer.ends_with(NOT_SAVED), "{answer}");
 }

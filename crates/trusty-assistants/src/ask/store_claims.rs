@@ -7,12 +7,12 @@
 //! that static line is gone, so the tools that write are named only here.
 //! What: [`write_tools_line`] names the turn's write tools, read from the
 //! registry the model is given and classed by [`is_write_class`], and says a
-//! save claim needs one of them to succeed. [`checked`] appends [`NOT_SAVED`]
-//! to an answer whose own words claim a save or a store ([`SAVE_CLAIM`],
-//! [`MEMORY_CLAIM`]) when no write-class call succeeded in the turn, and
-//! [`NOT_REMEMBERED`] to a store claim when another write succeeded but
-//! `memory_remember` did not (issue criterion 1). An absent call record is
-//! an empty one, so the claim fails closed.
+//! save claim needs one of them to succeed. [`checked`] qualifies an answer
+//! whose own words claim a store, update or correction ([`MEMORY_CLAIM`])
+//! with no successful `memory_remember` (issue criterion 1), or a save
+//! ([`SAVE_CLAIM`]) with no successful [`SAVE_TOOLS`] call: it appends
+//! [`NOT_SAVED`], or [`NOT_REMEMBERED`] when another write succeeded. An
+//! absent call record is an empty one, so the claim fails closed.
 //! Test: `super::tests::store_claims_tests` — the whole module.
 
 use std::borrow::Cow;
@@ -21,6 +21,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use trusty_code::tools::ToolRegistry;
 
+use super::SAVE_MARKDOWN_TOOL_NAME;
 use super::about_me::is_write_class;
 use super::live_state::{ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
@@ -43,11 +44,16 @@ pub const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run succ
 /// What: first-person singular "I've/I have stored|noted|remembered|recorded",
 /// "I stored", "I'll/I will remember", "it's/that's/this is now|safely
 /// stored", "it/that has been stored", "stored|noted (it|that) for later", a
-/// bare "Stored!" sentence, and "saved|stored|added|updated|corrected|
-/// recorded|noted ... (in|to|into) (your|my|the) memory|palace" in one
-/// sentence. A negation ("I have not stored"), "already" (a claim about
-/// an earlier turn) and "we" (prose about other people: "We saved them a
-/// seat.", #13178 gate run) do not match.
+/// bare "Stored!", "Updated!", "Corrected." or "Noted!" sentence, and
+/// "saved|stored|added|updated|corrected|recorded|noted ... (in|to|into)
+/// (your|my|the) memory|palace" in one sentence. #13178 criterion 1 (update
+/// and correction): "I've updated|corrected" followed by it, that, this,
+/// your, my or "the fact|record|entry|detail|name|date|number|value", "I've
+/// made a note", "I'll note (that|it|this|down)" and "I'll keep (that|it|
+/// this) in mind". A negation ("I have not stored"), "already" (a claim
+/// about an earlier turn), "we" (prose about other people: "We saved them a
+/// seat.") and a past tense without "have" ("I updated the slides") do not
+/// match.
 static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?im)\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?",
@@ -57,15 +63,21 @@ static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
         r"|\b(?:it|that|this)(?:['’]s|\s+is)\s+(?:now|safely)\s+stored\b",
         r"|\b(?:it|that)\s+has\s+been\s+stored\b",
         r"|\b(?:stored|noted)\s+(?:(?:it|that)\s+)?for\s+later\b",
-        r"|(?:^|[.!?]\s+)stored\s*[!.]",
+        r"|(?:^|[.!?]\s+)(?:stored|updated|corrected|noted)\s*[!.]",
+        // #13178 criterion 1: an update or correction of the owner's facts.
+        r"|\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?(?:updated|corrected)\s+",
+        r"(?:it|that|this|your|my|the\s+(?:fact|record|entry|detail|name|date|number|value))\b",
+        r"|\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?made\s+a\s+note\b",
+        r"|\bI(?:['’]ll|\s+will)\s+(?:(?:now|also)\s+)?note\s+(?:that|it|this|down)\b",
+        r"|\bI(?:['’]ll|\s+will)\s+(?:(?:now|also|always)\s+)?keep\s+(?:that|it|this)\s+in\s+mind\b",
         r"|\b(?:saved|stored|added|updated|corrected|recorded|noted)\b[^.!?\n]{0,60}?",
         r"\b(?:in|to|into)\s+(?:your|my|the)\s+(?:memory|palace|memory\s+palace)\b",
     ))
     .expect("static regex")
 });
 
-/// A claim that this turn saved something, a file included: any successful
-/// write-class call backs it. The same shapes as [`MEMORY_CLAIM`] with
+/// A claim that this turn saved something, a file included: a successful
+/// [`SAVE_TOOLS`] call backs it (a calendar, task or forget call does not). The same shapes as [`MEMORY_CLAIM`] with
 /// "saved": "I've saved", "I saved", "it's now saved", "it has been saved",
 /// "saved (it|that) for later" and a bare "Saved!" sentence.
 static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
@@ -79,6 +91,9 @@ static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .expect("static regex")
 });
+
+/// The tools whose success backs a plain save claim (#13178 review).
+const SAVE_TOOLS: &[&str] = &[SAVE_MARKDOWN_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME];
 
 /// Inline code and quoted text: not the assistant's own words.
 static QUOTED: LazyLock<Regex> =
@@ -147,10 +162,11 @@ fn own_words(text: &str) -> String {
 ///
 /// Why: #13178 part 2 — prompt wording does not bind a model, so the owner
 /// must never see an unqualified save claim from a turn that saved nothing.
-/// What: with no successful [`is_write_class`] call in `calls`, any
-/// [`MEMORY_CLAIM`] or [`SAVE_CLAIM`] gets [`NOT_SAVED`]. With one but no
-/// successful `memory_remember`, a [`MEMORY_CLAIM`] gets [`NOT_REMEMBERED`]
-/// (#13178 criterion 1: a saved file is no stored fact). Otherwise, or when
+/// What: a [`MEMORY_CLAIM`] with no successful `memory_remember` gets
+/// [`NOT_SAVED`] when no [`is_write_class`] call succeeded, else
+/// [`NOT_REMEMBERED`] (#13178 criterion 1: a saved file is no stored fact).
+/// A [`SAVE_CLAIM`] with no successful [`SAVE_TOOLS`] call gets
+/// [`NOT_SAVED`]. Otherwise, or when
 /// the answer already ends in either line, it is unchanged (borrowed). The
 /// model's text may hold the requested answer, so it is qualified, not cut;
 /// the line follows on its own paragraph. An empty `calls` (no record)
@@ -159,22 +175,30 @@ fn own_words(text: &str) -> String {
 /// `super::tests::store_claims_tests::a_save_claim_after_a_failed_write_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_save_claim_after_a_successful_memory_write_is_unchanged`,
 /// `super::tests::store_claims_tests::ordinary_uses_of_the_words_are_unchanged`,
-/// `super::tests::store_claims_tests::a_memory_claim_beside_only_a_file_save_gets_the_not_stored_line`.
+/// `super::tests::store_claims_tests::a_memory_claim_beside_only_a_file_save_gets_the_not_stored_line`,
+/// `super::tests::store_claims_tests::update_and_correction_claims_with_no_write_get_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_save_claim_beside_only_a_calendar_or_forget_write_is_not_backed`,
+/// `super::tests::store_claims_tests::no_call_record_fails_closed`.
 pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, str> {
     let kept = answer.trim_end();
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
         return Cow::Borrowed(answer);
     }
     let own = own_words(answer);
-    let memory_claim = MEMORY_CLAIM.is_match(&own);
-    let line = if !calls.iter().any(|c| c.ok && is_write_class(&c.name)) {
-        (memory_claim || SAVE_CLAIM.is_match(&own)).then_some(NOT_SAVED)
-    } else {
-        // #13178 criterion 1: only a successful `memory_remember` backs a store.
-        let remembered = calls
+    let succeeded = |names: &[&str]| {
+        calls
             .iter()
-            .any(|c| c.ok && c.name == MEMORY_REMEMBER_TOOL_NAME);
-        (memory_claim && !remembered).then_some(NOT_REMEMBERED)
+            .any(|c| c.ok && names.contains(&c.name.as_str()))
+    };
+    let wrote = calls.iter().any(|c| c.ok && is_write_class(&c.name));
+    // #13178 criterion 1: only a successful `memory_remember` backs a store.
+    let line = if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
+        Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
+    } else if SAVE_CLAIM.is_match(&own) && !succeeded(SAVE_TOOLS) {
+        // #13178 review: a calendar, task or forget write is no save.
+        Some(NOT_SAVED)
+    } else {
+        None
     };
     match line {
         Some(line) => Cow::Owned(format!("{kept}\n\n{line}")),
