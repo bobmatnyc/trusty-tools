@@ -36,8 +36,9 @@ pub enum BackendKind {
 ///
 /// Why: consumers (TUI, SM agent, `tm list`) need to distinguish a requested
 /// stop from an error or a natural completion so they can decide what to do.
-/// What: four-variant enum covering every session-exit path.
-/// Test: `stop_reason_display`.
+/// What: one variant per session-exit path (the test lists them by exhaustive
+/// match, so this doc carries no count to go stale).
+/// Test: `stop_reason_display`, `stop_reason_serde_round_trip`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StopReason {
     /// Operator requested a graceful stop (`tm stop`).
@@ -482,6 +483,49 @@ mod tests {
             let json = serde_json::to_string(&kind).expect("serialize");
             let back: ActivityKind = serde_json::from_str(&json).expect("deserialize");
             assert_eq!(back, kind, "round trip of {json}");
+        }
+    }
+
+    /// #13101: the variant name of `reason`. No `_` arm, so a new
+    /// `StopReason` variant fails to compile here until it is listed.
+    fn stop_reason_variant_name(reason: &StopReason) -> &'static str {
+        match reason {
+            StopReason::Requested => "Requested",
+            StopReason::Forced => "Forced",
+            StopReason::Completed => "Completed",
+            StopReason::MaxRestartsExceeded => "MaxRestartsExceeded",
+            StopReason::AuthFailed => "AuthFailed",
+        }
+    }
+
+    /// #13101: every `StopReason` variant goes on the wire as its variant
+    /// name and reads back as itself.
+    #[test]
+    fn stop_reason_serde_round_trip() {
+        let reasons = [
+            StopReason::Requested,
+            StopReason::Forced,
+            StopReason::Completed,
+            StopReason::MaxRestartsExceeded,
+            StopReason::AuthFailed,
+        ];
+        let names: Vec<&str> = reasons.iter().map(stop_reason_variant_name).collect();
+        assert_eq!(
+            names,
+            [
+                "Requested",
+                "Forced",
+                "Completed",
+                "MaxRestartsExceeded",
+                "AuthFailed",
+            ],
+            "one sample per StopReason variant"
+        );
+        for (reason, name) in reasons.iter().zip(names) {
+            let json = serde_json::to_string(reason).expect("serialize");
+            assert_eq!(json, format!("\"{name}\""), "wire form of {name}");
+            let back: StopReason = serde_json::from_str(&json).expect("deserialize");
+            assert_eq!(&back, reason, "round trip of {json}");
         }
     }
 }
