@@ -177,6 +177,42 @@
     ]
    ]
   },
+  "new_d_two_labelled_recommended": {
+   "gap": 2,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain (Recommended) :: keep the page short and calm\"|\"Rich (Recommended) :: add colour and more density\"\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: open decision has no option with recommended: true and several options labelled \"(Recommended)\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 337, \"fields\": 5}\n"
+    ],
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain (Recommended) :: keep the page short and calm\"|\"Rich (Recommended) :: add colour and more density\"\nnext: y\n```\n",
+     1795200060,
+     "IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: open decision has no option with recommended: true and several options labelled \"(Recommended)\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 337, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 337, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "new_d_one_labelled_recommended": {
+   "gap": 2,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain :: keep the page short and calm\"|\"Rich (Recommended) :: add colour and more density\"\nnext: y\n```\n",
+     1795200000,
+     "OK\n",
+     0,
+     ""
+    ]
+   ]
+  },
   "session_record_3k_accepted": {
    "gap": 8,
    "state": "session3k",

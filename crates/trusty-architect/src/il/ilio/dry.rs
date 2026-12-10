@@ -159,8 +159,12 @@ pub fn dry_run(
 /// Departures: the store's other create rules are not run here. Its D `detail` floor
 /// is met by every planned D (`new_op` refuses under 120 characters), and owner text
 /// is refused by the datg step above; its schema and level-lint warnings are not ported.
+/// When the store prints level-lint warnings (e.g. a backticked word in a D detail),
+/// Python puts them in front of the DASH message and Rust does not; the exit code,
+/// reject code, field and metrics row are the same.
 /// Test: `dry_run_refusals_report_through_the_reject_path` (`new_d_two_recommended`,
-/// `new_d_no_recommended`), `a_dashboard_refusal_writes_nothing`.
+/// `new_d_no_recommended`, `new_d_two_labelled_recommended`,
+/// `new_d_one_labelled_recommended`), `a_dashboard_refusal_writes_nothing`.
 fn dashboard_validate(op: &Json) -> Result<(), String> {
     let opts = op.arr("opts");
     let flagged = opts

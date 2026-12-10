@@ -81,14 +81,17 @@ DETAIL_OK = ("The owner picks how the status page looks. Both ways keep the same
              "how dense the view reads for a person.")
 
 
-def new_d(stars):
-    """A valid `new: D` block whose two options carry the given `*` marks."""
-    return blk("task: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"" + DETAIL_OK + "\" opts \"Plain :: keep the page "
-               "short and calm\"" + stars[0] + "|\"Rich :: add colour and more density\"" + stars[1] + "\nnext: y")
+def new_d(stars, tags=("", "")):
+    """A valid `new: D` block whose two options carry the given `*` marks and label suffixes."""
+    return blk("task: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"" + DETAIL_OK + "\" opts \"Plain" + tags[0]
+               + " :: keep the page short and calm\"" + stars[0] + "|\"Rich" + tags[1] + " :: add colour and more density\""
+               + stars[1] + "\nnext: y")
 
 
 NEW_D2 = new_d(("*", "*"))
 NEW_D0 = new_d(("", ""))
+NEW_D_TWO_LABELLED = new_d(("", ""), (" (Recommended)", " (Recommended)"))
+NEW_D_ONE_LABELLED = new_d(("", ""), ("", " (Recommended)"))
 CASES = {
     # 1: every grammar reject, then the planning lines (`check_all`).
     "grammar_rejects_then_planning": (1, None, [("check", blk("task: fx-T01\ndone: x\npct: 101\nnew: T \"First\"\nnext: password = abcdefgh1"))]),
@@ -103,6 +106,10 @@ CASES = {
     # 2 (dashboard validation): the store's create rule refuses a D whose options carry two `recommended`, or none.
     "new_d_two_recommended": (2, None, [("check", NEW_D2), ("apply", NEW_D2)]),
     "new_d_no_recommended": (2, None, [("check", NEW_D0), ("apply", NEW_D0)]),
+    # No `*`: the store flags the one option labelled "(Recommended)", and refuses two such labels. The accepted case has
+    # a check step only: its apply creates a dashboard item, which the port leaves to Python.
+    "new_d_two_labelled_recommended": (2, None, [("check", NEW_D_TWO_LABELLED), ("apply", NEW_D_TWO_LABELLED)]),
+    "new_d_one_labelled_recommended": (2, None, [("check", NEW_D_ONE_LABELLED)]),
     # 2 (fix round): a session record of about 3 KB is under the freeze's 8192 B cap: check and apply accept it.
     "session_record_3k_accepted": (8, "session3k", [("check", blk("task: fx-T01\ndone: x\npct: 41\nnext: y")),
                                                     ("apply", blk("task: fx-T01\ndone: x\npct: 41\nnext: y"))]),

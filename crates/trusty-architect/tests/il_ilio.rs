@@ -203,8 +203,9 @@ fn dry_run_refusals_report_through_the_reject_path() {
 
 /// Why: #13005: a `DASH` refusal of `apply` leaves the ledger as it was, as `ilio.py`
 /// refuses before `dashboard_create` and `write_ops_ev`.
-/// What: the `apply` step of `new_d_two_recommended` and `new_d_no_recommended` exits 1
-/// with an `IL-REJECT DASH new:` line and `state.json` is byte-for-byte unchanged.
+/// What: the `apply --no-dashboard` step (the flag the Python caller passes, `mod.rs`)
+/// of `new_d_two_recommended` and `new_d_no_recommended` exits 1 with an
+/// `IL-REJECT DASH new:` line and `state.json` is byte-for-byte unchanged.
 /// Test: this test.
 #[test]
 fn a_dashboard_refusal_writes_nothing() {
@@ -216,22 +217,27 @@ fn a_dashboard_refusal_writes_nothing() {
         let before = fs::read(&state).unwrap();
         let step = &doc["cases"][name]["steps"][1];
         assert_eq!(step[0], "apply", "{name}");
+        // #13005: without the flag the port refuses every D before writing, so only
+        // `--no-dashboard` shows whether the DASH reject stops the write.
         let out = run_at(
-            &["ilio", "apply"],
+            &["ilio", "apply", "--no-dashboard"],
             step[1].as_str().unwrap(),
             &r.env,
             step[2].as_i64().unwrap(),
         );
-        assert_eq!(out.code, 1, "{name}: {}", out.stderr);
+        let wrote = fs::read(&state).unwrap() != before;
+        assert_eq!(
+            (out.code, wrote),
+            (1, false),
+            "{name}: exit {} wrote={wrote} stdout {:?} stderr {:?}",
+            out.code,
+            out.stdout,
+            out.stderr
+        );
         assert!(
             out.stdout.starts_with("IL-REJECT DASH new: "),
             "{name}: {}",
             out.stdout
-        );
-        assert_eq!(
-            fs::read(&state).unwrap(),
-            before,
-            "{name}: wrote the ledger"
         );
     }
 }
