@@ -30,6 +30,7 @@ struct PhoneChat: View {
     @State private var importing: Set<ThreadKey> = []
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
+    @State private var width: CGFloat = 0
     private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
 
     var body: some View {
@@ -94,6 +95,7 @@ struct PhoneChat: View {
                 Spacer()
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onDisappear { voiceChat.disconnect() }
         .onChange(of: store.selection) { voiceChat.disconnect() }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
@@ -127,7 +129,8 @@ struct PhoneChat: View {
         let key = thread.key
         let messages = (store.messages[key] ?? []).filter { $0.fromUser || voiceChat.heldTurn == nil || $0.replyTurnID != voiceChat.heldTurn }
         return PhoneTranscriptScroll(composerActivity: composerActivity) {
-            chatColumn(phoneInset: 22) {
+            // #13125: the transcript gutter grows with the width, as the web chat's does.
+            chatColumn(phoneInset: TranscriptGutter.width(for: width)) {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(thread.name).font(.system(.largeTitle, design: .serif, weight: .medium))
@@ -351,6 +354,20 @@ struct PhoneChat: View {
             Label(problem, systemImage: "exclamationmark.circle").font(.callout)
             Button("Reload") { Task { await retry() } }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Why: a fixed 22 pt left the phone transcript cramped (#13125); this is the native match of the web
+/// chat's `clamp(24px, 7vw, 32px)` from #13126.
+/// What: 7 % of the window width, held between 24 and 32 pt: 24 on a 320 pt phone, 27.3 at 390, 32 from
+/// about 457 up. Lists and code sit in the same `Text`, so they move with it. iPad keeps its own inset.
+/// Test: `TranscriptGutterTests`.
+enum TranscriptGutter {
+    static let minimum: CGFloat = 24
+    static let maximum: CGFloat = 32
+
+    static func width(for windowWidth: CGFloat) -> CGFloat {
+        min(maximum, max(minimum, windowWidth * 0.07))
     }
 }
 
