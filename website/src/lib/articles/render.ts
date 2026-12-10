@@ -136,8 +136,9 @@ function screenshot(file: string, caption: string, ctx: RenderContext): MdNode {
 	};
 }
 
-/** The one HTML comment an article may carry: a tutorial-runner expected-exit marker. */
+/** The HTML comments an article may carry: tutorial-runner expected-exit and skip markers. */
 const TUTORIAL_EXIT = /^<!--\s*tutorial-exit:\s*\d{1,3}(\s*,\s*\d{1,3})*\s*-->$/;
+const TUTORIAL_SKIP = /^<!--\s*tutorial-skip:(?:(?!-->).)*\S(?:(?!-->).)*-->$/;
 
 function transform(node: MdNode, ctx: RenderContext, problems: string[]): void {
 	const children = node.children;
@@ -145,7 +146,8 @@ function transform(node: MdNode, ctx: RenderContext, problems: string[]): void {
 
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
-		if (child.type === 'html' && TUTORIAL_EXIT.test(child.value ?? '')) {
+		const value = child.value ?? '';
+		if (child.type === 'html' && (TUTORIAL_EXIT.test(value) || TUTORIAL_SKIP.test(value))) {
 			// #13251: a runner marker for scripts/tutorial_sandbox.py; the page shows nothing.
 			children.splice(index, 1);
 			index--;

@@ -46,6 +46,7 @@ https://github.com/your-org/notes-app/issues/1
 
 Run by hand on macOS at tm 1.16.2; transcript below.
 
+<!-- tutorial-skip: hand-run on macOS, transcript below -->
 ```bash
 tm run your-org/notes-app
 ```
@@ -73,6 +74,7 @@ Run the `tmux attach-session` command it prints from a fresh shell.
 
 Send the PM a prompt. From any directory, address the session by name:
 
+<!-- tutorial-skip: hand-run on macOS, transcript below -->
 ```bash
 tm sessions run tm-notes-app "Resolve issue #$ISSUE. Branch from main, implement it with tests, and open a pull request that references the issue."
 ```
@@ -92,11 +94,15 @@ Pull request #2 is open against main from feat/1-notes-search. It references
 #1 with no auto-closing keyword, so #1 stays open. Nothing is merged.
 ```
 
-Read the number of the pull request from GitHub and keep it in `PR`:
+The PM opened the pull request from the clone, which still has the pull request branch checked out. Go to the clone and keep the number of that branch's pull request in `PR`. Use the path that `tm run` printed in step 2. The remaining steps run in the clone:
 
 ```bash
-PR=$(gh pr list --repo your-org/notes-app --state open --json number --jq '.[0].number')
+cd ~/projects/notes-app
+PR=$(gh pr view --json number --jq .number)
+echo "$PR"
 ```
+
+`gh pr view` with no pull request argument reads the pull request whose head is the current branch, so other open pull requests on the repository do not matter.
 
 To see the session from another terminal, run this in the clone:
 
