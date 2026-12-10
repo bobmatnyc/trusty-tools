@@ -19,6 +19,8 @@
 //! `computer_displays` (#13161) to its `list_displays`; `computer_permissions`
 //! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
 //! (#13164) to the broker's `zoom_window`, answered as an image part.
+//! #13163: `computer_scroll` naming `x` or `y` goes to the broker's
+//! `scroll_at` ([`routed_tool`]).
 //! Test: `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
 //! `screenshot_result_is_an_image_part`.
 
@@ -75,6 +77,20 @@ pub fn driver_tool(name: &str) -> Option<&'static str> {
         "computer_zoom" => crate::zoom::ZOOM_TOOL,
         _ => return None,
     })
+}
+
+/// The tool a `computer_*` call reaches with these arguments.
+///
+/// #13163: a scroll at a coordinate is the bounded broker tool `scroll_at`;
+/// one by element token stays the driver's `scroll`. A call naming both a
+/// token and a coordinate goes to `scroll_at`, which refuses the token.
+/// Test: `scroll_with_a_coordinate_routes_to_scroll_at`.
+pub fn routed_tool(name: &str, args: &Map<String, Value>) -> Option<&'static str> {
+    let at = args.contains_key("x") || args.contains_key("y");
+    if name == "computer_scroll" && at {
+        return Some(crate::pointer::SCROLL_AT_TOOL);
+    }
+    driver_tool(name)
 }
 
 /// The argument names `name`'s schema declares; `None` for an unknown tool.
@@ -181,7 +197,7 @@ impl McpServer {
         if let Some(extra) = args.keys().find(|k| !declared.contains(&k.as_str())) {
             return tool_error("bad_args", &format!("{name} takes no argument {extra}"));
         }
-        let mut req = match (broker_op(name), driver_tool(name)) {
+        let mut req = match (broker_op(name), routed_tool(name, &args)) {
             (Some(op), _) => {
                 let mut req = args.clone();
                 req.insert("op".into(), json!(op));

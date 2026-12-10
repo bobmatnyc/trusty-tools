@@ -8,7 +8,8 @@
 //! `screenshot_window` (#11694), `click_at` and `drag_at` (#11696), and
 //! `focus_window`, `move_window` and `resize_window` (#11696 Phase B), and
 //! `read_clipboard` and `write_clipboard` (#11696 Phase C), and `quit_app`
-//! (#11696 Phase D), `list_displays` (#13161) and `zoom_window` (#13164).
+//! (#11696 Phase D), `list_displays` (#13161), `zoom_window` (#13164) and
+//! `scroll_at` (#13163).
 //! Test: `every_inventory_tool_is_classified`, `verdict_counts_match_the_plan`
 //! in `tests/spike_policy.rs`; `screenshot_rule_is_filter_and_not_default`.
 
@@ -100,7 +101,19 @@ pub static RULES: [Rule; 56] = [
     ),
     filter("double_click", "as click", CLICK),
     filter("right_click", "as click", CLICK),
-    filter("scroll", "scroll a scoped element", CLICK),
+    // #13163: direction, unit (line or page) and amount are checked; fail closed.
+    filter(
+        "scroll",
+        "scroll a scoped element by line or page",
+        &[
+            pid_in_scope,
+            background_only,
+            window_scope_only,
+            no_modifiers,
+            element_addressed,
+            crate::pointer::scroll_opts,
+        ],
+    ),
     filter(
         "set_value",
         "AX set on a scoped element",
@@ -229,7 +242,7 @@ pub static RULES: [Rule; 56] = [
 ];
 
 /// Broker tools: driven through a driver tool, never named to the daemon.
-pub static BROKER_RULES: [Rule; 11] = [
+pub static BROKER_RULES: [Rule; 12] = [
     // #11694: driven as get_window_state with a screenshot; see `crate::screenshot`.
     filter(
         crate::screenshot::SCREENSHOT_TOOL,
@@ -241,6 +254,12 @@ pub static BROKER_RULES: [Rule; 11] = [
         crate::pointer::CLICK_AT_TOOL,
         "left click at a point inside the granted window's frame at event time",
         &[pid_in_scope, crate::pointer::click_args],
+    ),
+    // #13163: a wheel scroll at a point inside the frame, window on top at the point.
+    filter(
+        crate::pointer::SCROLL_AT_TOOL,
+        "wheel scroll at a point inside the granted window's frame at event time",
+        &[pid_in_scope, crate::pointer::scroll_args],
     ),
     filter(
         crate::pointer::DRAG_TOOL,

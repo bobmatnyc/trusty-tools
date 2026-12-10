@@ -263,7 +263,7 @@
  },
  {
   "name": "computer_scroll",
-  "description": "Scroll an element by token.",
+  "description": "Scroll by element token, or at a window-local x, y (top-left origin, the coordinate space of the granted window image) when the grant names coordinate_input; by is line (wheel notches) or page, amount 1 to 25. A coordinate scroll is refused unless the point lies inside the window's frame as the broker reads it just before, and unless the granted window is on top at that point.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -278,10 +278,36 @@
      "description": "Token from the last computer_read of this window."
     },
     "direction": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "up",
+      "down",
+      "left",
+      "right"
+     ]
+    },
+    "by": {
+     "type": "string",
+     "enum": [
+      "line",
+      "page"
+     ],
+     "description": "line scrolls wheel notches; page scrolls larger steps."
     },
     "amount": {
-     "type": "integer"
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 25
+    },
+    "x": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Window-local X, top-left origin; with y, instead of element_token."
+    },
+    "y": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Window-local Y, top-left origin."
     },
     "request_id": {
      "type": "string",
@@ -291,7 +317,7 @@
    "required": [
     "pid",
     "window_id",
-    "element_token"
+    "direction"
    ]
   }
  },

@@ -134,13 +134,13 @@ A relaunched app has a new pid and needs a rescope.
 4. Five bad codes in 60 s lock out minting and redeeming.
 
 A grant covers the default tools only. Every other tool needs its name in
-`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click and
-drag at a coordinate), `window_management` (focus, move, resize),
+`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
+scroll at a coordinate), `window_management` (focus, move, resize),
 `clipboard_read`, `clipboard_write`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
 `type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
 `get_session`, `list_sessions`, `start_session`, `end_session` and
 `check_permissions`. The broker refuses a
-grant that names `click_at`, `drag_at`, `focus_window`, `move_window`,
+grant that names `click_at`, `drag_at`, `scroll_at`, `focus_window`, `move_window`,
 `resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
 
 Browsers, terminals, Finder, System Settings and password managers need
@@ -194,7 +194,7 @@ stops the daemon and exits the broker.
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
 | `computer_right_click` | As click, secondary button. |
-| `computer_scroll` | Scroll an element by token. |
+| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point (the drag's gate and codes). Counted. |
 | `computer_type` | Insert up to 2000 characters into an element by token. |
 | `computer_set_value` | Set an AX value on an element by token. |
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
