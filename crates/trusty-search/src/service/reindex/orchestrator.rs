@@ -107,6 +107,7 @@ pub(super) fn collect_files_to_index(handle: &IndexHandle) -> crate::service::wa
     diag.missing_index_roots = missing;
     // #11651: name the files the size cap kept out of the index.
     diag.record_size_skips(&walk.oversized);
+    diag.skipped_cloud_only_total = walk.cloud_only as u64; // #13137
     drop(diag);
     walk
 }

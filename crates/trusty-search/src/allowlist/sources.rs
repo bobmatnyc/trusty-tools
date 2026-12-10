@@ -370,3 +370,36 @@ pub fn resolve_allow_source(
     }
     Ok(None)
 }
+
+/// Whether `path` is EXACTLY a root the user approved with
+/// `index add --allow-sensitive-path`.
+///
+/// Why (#13137): the stored opt-in is the only thing that overrides the hard
+/// denylist, and only for the folder the user named. A descendant, a
+/// provisioned worktree, a project-registry root or a request-body flag must
+/// never reach it.
+/// What: loads `allowlist.toml` and returns `true` when an entry with
+/// `allow_sensitive_path` set has a usable canonical path equal to `path`'s
+/// canonical form. Fails closed: an unreadable allowlist answers `false` and
+/// logs at `warn`.
+/// Test: `denial_for_root_honours_only_a_flagged_exact_entry`,
+/// `descendant_and_worktree_of_flagged_root_are_refused`.
+pub fn explicit_sensitive_override(path: &Path, paths: &AllowlistPaths) -> bool {
+    let cfg = match super::AllowlistConfig::load_from(&paths.allowlist_file()) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            tracing::warn!(
+                "allowlist: could not read the allowlist to check a sensitive-path \
+                 approval ({e:#}); the denylist applies (#13137)"
+            );
+            return false;
+        }
+    };
+    let target = super::canonicalise(path);
+    cfg.entries.iter().any(|entry| {
+        entry.allow_sensitive_path && {
+            let canonical = super::canonicalise(&entry.path);
+            is_usable_root(&canonical, "allowlist.toml") && canonical == target
+        }
+    })
+}

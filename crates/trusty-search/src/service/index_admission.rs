@@ -198,11 +198,13 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
     let mut walked_files: Vec<PathBuf> = Vec::new();
     let mut total_skipped_dirs: usize = 0;
     let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
+    let mut cloud_only = 0usize;
     let walk_opts = walk_options(handle);
     for subtree in &include_paths {
         let w = walk_source_files_with_options(subtree, &walk_opts);
         walked_files.extend(w.files);
         oversized.extend(w.oversized);
+        cloud_only += w.cloud_only;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
     }
 
@@ -220,6 +222,7 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         files: walked_files,
         skipped_dirs: total_skipped_dirs,
         oversized,
+        cloud_only,
     };
     (walked, missing)
 }
@@ -328,7 +331,7 @@ fn path_filter_admits(handle: &IndexHandle, path: &Path) -> bool {
     })
 }
 fn tombstone_file(path: &Path) -> bool {
-    if path.extension().and_then(|e| e.to_str()) != Some("md") {
+    if path.extension().and_then(|e| e.to_str()) != Some("md") || is_cloud_only(path) {
         return false;
     }
     use std::io::Read;
@@ -339,6 +342,15 @@ fn tombstone_file(path: &Path) -> bool {
     file.take(65 * 1024).read_to_end(&mut prefix).is_ok()
         && trusty_common::knowledge_document::is_tombstone(&String::from_utf8_lossy(&prefix))
 }
+/// #13137: whether `path` is a cloud-only (dataless) file; reads metadata only.
+fn is_cloud_only(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| crate::core::cloud_file::is_dataless(&m))
+}
+
+#[cfg(test)]
+#[path = "index_admission_cloud_13137_tests.rs"]
+mod cloud_13137_tests;
+
 /// Whether the live policy indexes a path — or whether that could not be decided.
 ///
 /// Why (#7396): [`apply_modified`] routes a negative answer into the REMOVAL
@@ -395,6 +407,12 @@ pub(crate) fn admits(handle: &IndexHandle, path: &Path) -> Admission {
         Ok(path) => path,
         Err(err) => return resolve_failure(path, &err),
     };
+    // #13137: decided from metadata alone, before any check that opens the file.
+    // Undetermined, not Excluded: the file still exists, so its chunks stay
+    // (#7396: never delete on an uncertain answer).
+    if is_cloud_only(&path) {
+        return Admission::Undetermined;
+    }
     if !configured_file(handle, &path) {
         return Admission::Excluded;
     }
@@ -475,7 +493,7 @@ fn walk_verdict(
 /// that counter; a deferred save is a fresh request.
 /// Test: `a_transient_canonicalize_failure_keeps_chunks_and_schedules_a_rescan`,
 /// `three_undecidable_events_schedule_exactly_one_rescan`.
-fn defer_to_rescan(
+pub(crate) fn defer_to_rescan(
     index_id: &crate::core::registry::IndexId,
     path: &Path,
     reason: &str,
@@ -489,6 +507,37 @@ fn defer_to_rescan(
         armed,
         "live admission could not be decided — index left untouched, deferring to a rescan",
     );
+}
+
+/// Settle a watcher edit whose file could not be read.
+///
+/// Why (#13137): a read that timed out (a stalled cloud folder, or every read
+/// slot held) can succeed later, so dropping it loses the edit; a read that
+/// can never succeed (bad encoding, a corrupt document, no permission) must
+/// not arm a rescan on every save.
+/// What: `Transient` defers to a rescan; `Permanent` warns and skips the edit.
+/// Test: `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `non_utf8_save_does_not_arm_a_rescan`.
+pub(crate) fn settle_read_failure(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    failure: crate::core::extract::ReadFailure,
+    rescan: Option<&RescanGate>,
+) {
+    use crate::core::extract::ReadFailure;
+    match failure {
+        ReadFailure::Transient(err) => {
+            defer_to_rescan(
+                index_id,
+                path,
+                &format!("file could not be read: {err}"),
+                rescan,
+            );
+        }
+        ReadFailure::Permanent(err) => {
+            tracing::warn!(index_id = %index_id, %err, ?path, "skip unreadable file");
+        }
+    }
 }
 
 /// Read live policy for each delivered modification, including updates after watcher startup.
@@ -518,7 +567,7 @@ pub(crate) async fn apply_modified(
     };
     match admits(&handle, path) {
         Admission::Included => {
-            crate::service::watch_loop::handle_modified_in_root(
+            if let Some(err) = crate::service::watch_loop::handle_modified_in_root(
                 path,
                 index_id,
                 watched,
@@ -526,7 +575,10 @@ pub(crate) async fn apply_modified(
                 indexed_files,
                 handle.size_caps,
             )
-            .await;
+            .await
+            {
+                settle_read_failure(index_id, path, err, rescan);
+            }
         }
         Admission::Excluded => {
             crate::service::watch_loop::handle_removed_in_root(
@@ -540,8 +592,12 @@ pub(crate) async fn apply_modified(
         }
         Admission::Undetermined => {
             // #9059: name the hold, not a resolution failure, when that is why.
-            let reason = crate::service::exclude_hold::hold(&handle)
-                .map_or_else(|| "path could not be resolved".to_string(), |h| h.reason());
+            let reason = match crate::service::exclude_hold::hold(&handle) {
+                Some(h) => h.reason(),
+                // #13137: an evicted file keeps its chunks until it is local again.
+                None if is_cloud_only(path) => "file is cloud-only (not downloaded)".to_string(),
+                None => "path could not be resolved".to_string(),
+            };
             defer_to_rescan(index_id, path, &reason, rescan);
         }
     }

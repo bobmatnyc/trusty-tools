@@ -176,12 +176,18 @@ pub fn extract_text_with_cap(path: &Path, cap: u64) -> Result<Extracted, Extract
         return Err(ExtractError::UnsupportedExtension(ext));
     }
 
-    let size = std::fs::metadata(path)
-        .map_err(|source| ExtractError::Io {
+    let meta = std::fs::metadata(path).map_err(|source| ExtractError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    // #13137: opening a cloud-only file makes the provider download it.
+    if crate::core::cloud_file::is_dataless(&meta) {
+        return Err(ExtractError::Io {
             path: path.display().to_string(),
-            source,
-        })?
-        .len();
+            source: std::io::Error::other("cloud-only (not downloaded); not read"),
+        });
+    }
+    let size = meta.len();
     if size > cap {
         return Err(ExtractError::TooLarge {
             path: path.display().to_string(),
@@ -238,74 +244,205 @@ pub async fn read_content(path: &Path) -> Result<String, String> {
 /// read unchanged (its cap is enforced by the walker and watcher gates).
 /// Test: `raised_office_cap_is_honoured_by_extraction`.
 pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, String> {
+    read_content_classified(path, cap)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Why a [`read_content_classified`] read failed, typed by whether a retry
+/// can succeed.
+///
+/// Why (#13137): the watcher defers an edit to a rescan only when the failure
+/// can clear; a file that will never read (bad encoding, a corrupt document,
+/// no permission) must not arm a rescan on every save.
+/// Test: `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `non_utf8_save_does_not_arm_a_rescan`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadFailure {
+    /// The read or extraction timed out, or its slot wait was cancelled.
+    Transient(String),
+    /// Any other failure; retrying the same bytes fails the same way.
+    Permanent(String),
+}
+
+impl std::fmt::Display for ReadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReadFailure::Transient(msg) | ReadFailure::Permanent(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// [`read_content_with_cap`] with a typed [`ReadFailure`] (#13137).
+///
+/// What: a plain-text read fails `Transient` on `ErrorKind::TimedOut` or
+/// `ErrorKind::Interrupted` (the slot wait was cancelled); an extraction fails
+/// `Transient` when it timed out or was cancelled. Everything else is
+/// `Permanent`.
+/// Test: `non_utf8_save_does_not_arm_a_rescan`.
+pub async fn read_content_classified(path: &Path, cap: u64) -> Result<String, ReadFailure> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
     if !is_extractable_ext(&ext) {
-        return read_text(path).await.map_err(|e| e.to_string());
+        return read_text(path).await.map_err(|e| match e.kind() {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted => {
+                ReadFailure::Transient(e.to_string())
+            }
+            _ => ReadFailure::Permanent(e.to_string()),
+        });
     }
 
     let owned = path.to_path_buf();
     let path_str = owned.display().to_string();
-    let extracted =
-        run_extract_with_timeout(move || extract_text_with_cap(&owned, cap), EXTRACT_TIMEOUT)
-            .await?;
+    let extracted = run_extract_in_slots(
+        &crate::core::bounded_io::read_slots(),
+        move || extract_text_with_cap(&owned, cap),
+        crate::core::bounded_io::read_limit(EXTRACT_TIMEOUT),
+    )
+    .await?;
     if let Some(warning) = extracted.warning {
         tracing::warn!(path = %path_str, %warning, "office document extraction warning");
     }
     Ok(extracted.text)
 }
 
+/// Longest a plain-text read may take before it is abandoned (#13137).
+pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Read a plain-text file as the indexer and `grep` see it.
 ///
 /// Why: a Delphi source is often Windows-1252, which `read_to_string` refuses,
 /// so the file was dropped from the index and skipped by `grep`. Both callers
-/// read through this one function so they agree on the text.
-/// What: a [`pascal::PASCAL_EXTS`] file (any case) is read as bytes and run
-/// through [`pascal::decode`]; every other file is `read_to_string` unchanged.
-/// Test: `pascal_sources_are_read_as_text`.
+/// read through this one function so they agree on the text. #13137: a read
+/// in a cloud-storage folder can stall or trigger a download, so the read is
+/// bounded and a cloud-only file is never opened.
+/// What: [`read_text_within`] with [`READ_TIMEOUT`].
+/// Test: `pascal_sources_are_read_as_text`, `stalled_read_times_out`.
 pub async fn read_text(path: &Path) -> std::io::Result<String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if pascal::is_pascal_ext(ext) {
-        return tokio::fs::read(path)
-            .await
-            .map(|bytes| pascal::decode(ext, bytes));
+    read_text_within(path, crate::core::bounded_io::read_limit(READ_TIMEOUT)).await
+}
+
+/// [`read_text`] with an explicit deadline.
+///
+/// What: refuses a dataless (cloud-only) file from its metadata, then reads.
+/// A [`pascal::PASCAL_EXTS`] file (any case) is read as bytes and run through
+/// [`pascal::decode`]; every other file is `read_to_string` unchanged. The
+/// stat and read run on one blocking thread that holds a
+/// [`crate::core::bounded_io::read_slots`] permit until it returns (#13137),
+/// so stalled reads cannot fill the blocking pool. Past `limit` (permit wait
+/// included) the read answers `ErrorKind::TimedOut` and the thread is
+/// abandoned with its permit.
+/// Test: `stalled_read_times_out`, `slot_cap_holds_while_an_abandoned_read_runs`.
+pub async fn read_text_within(path: &Path, limit: std::time::Duration) -> std::io::Result<String> {
+    use crate::core::bounded_io::{read_slots, run_with_slot, BoundedError};
+    let owned = path.to_path_buf();
+    let read = move || -> std::io::Result<String> {
+        // #13137: opening a cloud-only file makes the provider download it.
+        if crate::core::cloud_file::is_dataless(&std::fs::metadata(&owned)?) {
+            return Err(std::io::Error::other(format!(
+                "{} is cloud-only (not downloaded); not read",
+                owned.display()
+            )));
+        }
+        let ext = owned.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if pascal::is_pascal_ext(ext) {
+            return std::fs::read(&owned).map(|bytes| pascal::decode(ext, bytes));
+        }
+        std::fs::read_to_string(&owned)
+    };
+    match run_with_slot(&read_slots(), read, limit).await {
+        Ok(result) => result,
+        Err(BoundedError::TimedOut(_)) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("read of {} timed out after {limit:?}", path.display()),
+        )),
+        Err(BoundedError::Panicked(_)) => Err(std::io::Error::other(format!(
+            "read of {} panicked",
+            path.display()
+        ))),
+        // #13137: `Interrupted` marks it retryable for the watcher.
+        Err(BoundedError::Cancelled) => Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            format!(
+                "read of {} cancelled: runtime shutting down",
+                path.display()
+            ),
+        )),
     }
-    tokio::fs::read_to_string(path).await
 }
 
 /// Run a synchronous extraction closure on the blocking pool with a wall-clock
-/// timeout.
+/// timeout, holding a read slot of `slots`.
 ///
 /// Why: isolates the timeout/panic-containment plumbing from [`read_content`]
 /// so the timeout path is unit-testable with a deliberately slow closure
-/// instead of needing a real pathological document. Preserves the
-/// `JoinError -> Err(String)` panic-containment semantics: a panicking parser
+/// instead of needing a real pathological document. A panicking parser
 /// (pdf-extract has known panic paths on malformed input) is contained as an
-/// error, never propagated.
-/// What: `tokio::time::timeout` around `spawn_blocking(f)`. Timeout expiry
-/// and task panic both map to `Err(String)`, indistinguishable from an
-/// extraction error to callers (skip + log). See [`EXTRACT_TIMEOUT`]'s docs
-/// for the cannot-cancel-blocking-thread caveat.
+/// error, never propagated. #13137: the slot is held until the blocking
+/// thread returns, like a plain-text read, so stalled extractions count
+/// against the same cap.
+/// What: [`crate::core::bounded_io::run_with_slot`] around `f`. A timeout or
+/// a cancelled slot wait is [`ReadFailure::Transient`]; a panic or an
+/// extraction error is [`ReadFailure::Permanent`]. See [`EXTRACT_TIMEOUT`]'s
+/// docs for the cannot-cancel-blocking-thread caveat.
 /// Test: `test_run_extract_with_timeout_times_out`,
-/// `test_run_extract_with_timeout_passes_through_success`.
-async fn run_extract_with_timeout<F>(f: F, limit: std::time::Duration) -> Result<Extracted, String>
+/// `test_run_extract_with_timeout_passes_through_success`,
+/// `stalled_extraction_holds_its_slot_and_a_cloud_only_pdf_is_not_opened`.
+async fn run_extract_in_slots<F>(
+    slots: &std::sync::Arc<tokio::sync::Semaphore>,
+    f: F,
+    limit: std::time::Duration,
+) -> Result<Extracted, ReadFailure>
 where
     F: FnOnce() -> Result<Extracted, ExtractError> + Send + 'static,
 {
-    match tokio::time::timeout(limit, tokio::task::spawn_blocking(f)).await {
-        Err(_elapsed) => Err(format!("extraction timed out after {limit:?}")),
-        Ok(join) => join
-            .map_err(|e| format!("extract task panicked: {e}"))?
-            .map_err(|e| e.to_string()),
+    use crate::core::bounded_io::{run_with_slot, BoundedError};
+    match run_with_slot(slots, f, limit).await {
+        Ok(result) => result.map_err(|e| ReadFailure::Permanent(e.to_string())),
+        Err(BoundedError::TimedOut(_)) => Err(ReadFailure::Transient(format!(
+            "extraction timed out after {limit:?}"
+        ))),
+        Err(BoundedError::Panicked(_)) => {
+            Err(ReadFailure::Permanent("extract task panicked".to_string()))
+        }
+        Err(BoundedError::Cancelled) => {
+            Err(ReadFailure::Transient("extract task cancelled".to_string()))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #13137: a read that never answers ends at its deadline. A FIFO with no
+    /// writer blocks `open` the way a stalled cloud read does.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_read_times_out() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("stall.txt");
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("no NUL");
+        // SAFETY: NUL-terminated path in a private temp dir; creates the node.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            read_text_within(&path, std::time::Duration::from_millis(200)),
+        )
+        .await;
+        // Release the abandoned reader so the runtime can shut down.
+        drop(std::fs::OpenOptions::new().write(true).open(&path));
+        let err = outcome
+            .expect("the read must end at its deadline")
+            .expect_err("a stalled read is an error");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+    }
 
     #[test]
     fn test_is_extractable_ext() {
@@ -493,7 +630,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_extract_with_timeout_times_out() {
-        let result = run_extract_with_timeout(
+        let result = run_extract_in_slots(
+            &crate::core::bounded_io::read_slots(),
             || {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 Ok(Extracted {
@@ -504,13 +642,16 @@ mod tests {
             std::time::Duration::from_millis(20),
         )
         .await;
-        let err = result.expect_err("a stalled extraction must time out");
+        let err = result
+            .expect_err("a stalled extraction must time out")
+            .to_string();
         assert!(err.contains("timed out"), "{err}");
     }
 
     #[tokio::test]
     async fn test_run_extract_with_timeout_passes_through_success() {
-        let result = run_extract_with_timeout(
+        let result = run_extract_in_slots(
+            &crate::core::bounded_io::read_slots(),
             || {
                 Ok(Extracted {
                     text: "ok".to_string(),
@@ -521,5 +662,77 @@ mod tests {
         )
         .await;
         assert_eq!(result.expect("fast extraction must succeed").text, "ok");
+    }
+
+    /// #13137: a stalled extraction keeps its read slot after its caller gave
+    /// up, so the next extraction times out without starting; and a cloud-only
+    /// PDF is refused from its metadata, never opened (a FIFO would hang).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_extraction_holds_its_slot_and_a_cloud_only_pdf_is_not_opened() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let short = std::time::Duration::from_millis(100);
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let stalled = run_extract_in_slots(
+            &slots,
+            move || {
+                let _ = release_rx.recv();
+                Err(ExtractError::Pdf("released".into()))
+            },
+            short,
+        )
+        .await;
+        assert!(stalled
+            .expect_err("timed out")
+            .to_string()
+            .contains("timed out"));
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        let second = run_extract_in_slots(
+            &slots,
+            move || {
+                flag.store(true, Ordering::SeqCst);
+                Err(ExtractError::Pdf("ran".into()))
+            },
+            short,
+        )
+        .await;
+        assert!(second
+            .expect_err("no slot")
+            .to_string()
+            .contains("timed out"));
+        assert!(
+            !started.load(Ordering::SeqCst),
+            "started while the slot was held"
+        );
+        let _ = release_tx.send(());
+
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pdf = tmp.path().join("cloud.pdf");
+        let c_path = std::ffi::CString::new(pdf.as_os_str().as_bytes()).expect("no NUL");
+        // SAFETY: NUL-terminated path in a private temp dir; creates the node.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
+        let _mark = crate::core::cloud_file::mark_dataless_for_test(&pdf);
+        let probe = pdf.clone();
+        let refused = run_extract_in_slots(
+            &slots,
+            move || extract_text_with_cap(&probe, MAX_OFFICE_FILE_BYTES),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        // Release a reader blocked opening the FIFO, if the guard was missing.
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pdf);
+        }
+        let err = refused.expect_err("refused").to_string();
+        assert!(err.contains("cloud-only"), "{err}");
     }
 }

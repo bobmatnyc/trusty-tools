@@ -254,8 +254,11 @@ pub(crate) mod tests_components;
 mod tests_contrib_graph;
 #[cfg(test)]
 mod tests_denylist;
+// #13137: the stored per-root sensitive-path opt-in at `validate_root_path`.
 #[cfg(test)]
 mod tests_grep;
+#[cfg(test)]
+mod tests_sensitive_optin_13137;
 // #12936: `extra_extensions` on create, and search/grep over an admitted file.
 #[cfg(test)]
 mod tests_extra_extensions_12936;

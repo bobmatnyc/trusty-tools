@@ -75,8 +75,8 @@ pub(crate) enum IndexAction {
     /// approve a new path under the default-deny model — the daemon will
     /// refuse `POST /indexes` for any path not in the allowlist.
     ///
-    /// Paths matching the hard sensitive-path denylist (e.g. ~/.ssh, /tmp,
-    /// ~/.aws) are refused with a clear error even when this command is used.
+    /// Paths matching the sensitive-path denylist (e.g. ~/.ssh, /tmp,
+    /// ~/Library) are refused unless `--allow-sensitive-path` is passed.
     ///
     /// Examples:
     ///   trusty-search index add ~/Projects/my-repo
@@ -90,18 +90,17 @@ pub(crate) enum IndexAction {
         #[arg(short, long)]
         name: Option<String>,
 
-        /// Approve a path under an OS-temp or app-support prefix (issue #767)
+        /// Approve this exact folder even though it matches the sensitive-path
+        /// denylist (issues #767, #13137)
         ///
-        /// Relaxes ONLY the ephemeral-prefix denylist rows (`/tmp`,
-        /// `/private/tmp`, `/var/folders`, `Library/Application Support`) — the
-        /// rows for credential directories (`~/.ssh`, `~/.aws`), secret file
-        /// names (`.env`), and top-level home directories (`~/Desktop`) are
-        /// never relaxed and still refuse the path.
-        ///
-        /// Use this for a scratch or bake-off project that genuinely lives
-        /// under a temp prefix. Without it there is no way to approve such a
-        /// root, which is what made the daemon's own `allow_sensitive_path`
-        /// opt-in unreachable.
+        /// Overrides every denylist class for this one root: OS-temp and
+        /// app-support prefixes, credential-style folder names (`.ssh`,
+        /// `secrets`), the `.env` file name, and home folders such as
+        /// `~/Library` or `~/Documents`. The approval is stored on the
+        /// allowlist entry and applies to this exact path only; folders inside
+        /// it and worktrees under it do not inherit it. A credential-style
+        /// name prints a warning: search results from that folder can leave
+        /// this machine through the model provider.
         #[arg(long)]
         allow_sensitive_path: bool,
     },

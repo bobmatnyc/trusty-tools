@@ -69,6 +69,10 @@ mod tests_9169;
 #[cfg(test)]
 mod tests_12365;
 
+// #13137: a flagged sensitive-path approval survives warm-boot restore.
+#[cfg(test)]
+mod tests_13137;
+
 // #9949: the python bootstrap keeps retrying in the background past a slow start.
 #[cfg(test)]
 mod tests_9949;

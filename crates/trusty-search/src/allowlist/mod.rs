@@ -32,15 +32,19 @@ use std::path::{Path, PathBuf};
 
 mod grandfather;
 mod migration;
+pub mod sensitive;
 pub mod sources;
 pub use grandfather::{grandfather_existing_indexes, GrandfatherOutcome};
 pub use migration::{legacy_allowlist_path, try_migrate_legacy};
+pub use sensitive::{daemon_denial_for_root, denial_for_root, sensitive_classes, SensitiveClass};
 pub use sources::{AllowSource, AllowlistPaths};
 
 #[cfg(test)]
 mod collision_tests;
 #[cfg(test)]
 mod grandfather_tests;
+#[cfg(test)]
+mod sensitive_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
@@ -154,8 +158,9 @@ pub const SENSITIVE_HOME_TOP_DIRS: &[&str] = &[
 /// What: TOML `[[index]]` array entry. Only `path` is accepted; the former
 /// `root_path` alias was removed so daemon-registry entries cannot parse as
 /// allowlist approvals (they would bypass the opt-in security gate).
-/// Test: `roundtrip_preserves_all_fields`; `migration_daemon_registry_is_not_migrated`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Test: `roundtrip_preserves_all_fields`; `migration_daemon_registry_is_not_migrated`;
+/// `entry_toml_roundtrip_includes_sensitive_fields`, `old_entry_parses_without_sensitive_fields`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AllowlistEntry {
     /// Absolute path to the approved project root.
     pub path: PathBuf,
@@ -176,6 +181,16 @@ pub struct AllowlistEntry {
     /// Skip knowledge-graph construction for this index.
     #[serde(default, skip_serializing_if = "is_false")]
     pub skip_kg: bool,
+
+    /// #13137: the user approved this exact root despite the denylist, with
+    /// `index add --allow-sensitive-path`. Only that command sets it; it never
+    /// extends to descendants or worktrees. See [`sensitive::denial_for_root`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_sensitive_path: bool,
+
+    /// #13137: the denylist classes the opt-in overrode when it was granted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive_classes: Vec<SensitiveClass>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -355,8 +370,15 @@ impl AllowlistConfig {
     /// Test: `allowlist_contains_known_path`, `allowlist_misses_unknown_path`
     /// in `tests.rs`.
     pub fn contains(&self, path: &Path) -> bool {
+        self.get(path).is_some()
+    }
+
+    /// The entry whose canonical path equals `path`'s, if any.
+    pub fn get(&self, path: &Path) -> Option<&AllowlistEntry> {
         let target = canonicalise(path);
-        self.entries.iter().any(|e| canonicalise(&e.path) == target)
+        self.entries
+            .iter()
+            .find(|e| canonicalise(&e.path) == target)
     }
 }
 
@@ -449,7 +471,8 @@ pub enum AllowlistVerdict {
 /// runs FIRST and unconditionally, so no allowlist entry, project registration,
 /// or worktree derivation can ever admit a sensitive root — defence-in-depth
 /// survives however a root reaches the daemon.
-/// What: (1) [`is_denied`] → `Denied`; (2) [`sources::resolve_allow_source`] →
+/// What: (1) [`denial_for_root`] → `Denied` (#13137: a flagged exact
+/// `Explicit` entry overrides the denylist); (2) [`sources::resolve_allow_source`] →
 /// `Allowed(source)` or `NotAllowlisted`. A malformed `allowlist.toml` is
 /// propagated as an error and must be treated as a refusal by the caller — an
 /// unreadable policy is not an empty one.
@@ -457,8 +480,8 @@ pub enum AllowlistVerdict {
 /// `check_path_with_denies_unlisted`,
 /// `denylist_wins_over_project_registration` in `sources_tests.rs`.
 pub fn check_path_with(path: &Path, paths: &AllowlistPaths) -> Result<AllowlistVerdict> {
-    // Hard denylist runs first — no file I/O needed, and nothing overrides it.
-    if let Some(reason) = is_denied(path) {
+    // #13137: only the root's own flagged `Explicit` entry overrides this.
+    if let Some(reason) = denial_for_root(path, paths, false) {
         return Ok(AllowlistVerdict::Denied { reason });
     }
     match sources::resolve_allow_source(path, paths)? {
@@ -530,19 +553,17 @@ pub fn remove_from_allowlist(path: &Path, allowlist_path: Option<&Path>) -> Resu
 /// `denylist_blocks_home_toplevel`, `denylist_allows_safe_path`,
 /// `denylist_allows_path_with_sensitive_word_in_name` in `tests.rs`.
 pub fn is_denied(path: &Path) -> Option<String> {
-    is_denied_inner(path, false, false)
+    is_denied_inner(path, false, sensitive::Hint::Off)
 }
 
-/// Like [`is_denied`], but a `SENSITIVE_PATH_PREFIXES` refusal also names
-/// `--allow-sensitive-path` as the opt-in.
+/// Like [`is_denied`], but the refusal names `--allow-sensitive-path`.
 ///
-/// Why: #10364 — only `index add` accepts that flag. Every other caller
-/// (plain `index`, daemon start/restore, the gate helper) cannot act on the
-/// hint, so [`is_denied`] stays hint-free and this variant is for `index add`.
+/// Why: #10364, #13137 — the per-root opt-in now relaxes every class, so every
+/// refusal names it. [`is_denied`] stays hint-free for log-only callers.
 /// What: delegates to [`is_denied_inner`] with the hint enabled.
-/// Test: `denial_hint_names_flag_only_where_it_can_relax` in `tests.rs`.
+/// Test: `denial_hint_names_flag_for_every_class` in `tests.rs`.
 pub fn is_denied_hinting_flag(path: &Path) -> Option<String> {
-    is_denied_inner(path, false, true)
+    is_denied_inner(path, false, sensitive::Hint::Cli)
 }
 
 /// Like [`is_denied`], but SKIPS check (1) — the `SENSITIVE_PATH_PREFIXES`
@@ -569,93 +590,31 @@ pub fn is_denied_hinting_flag(path: &Path) -> Option<String> {
 /// Test: `denylist_allowing_sensitive_path_permits_tmp_and_var_folders`,
 /// `denylist_allowing_sensitive_path_still_blocks_ssh_and_home` in `tests.rs`.
 pub fn is_denied_allowing_sensitive_path(path: &Path) -> Option<String> {
-    is_denied_inner(path, true, false)
+    is_denied_inner(path, true, sensitive::Hint::Off)
 }
 
-/// Shared implementation for [`is_denied`], [`is_denied_hinting_flag`] and
-/// [`is_denied_allowing_sensitive_path`].
+/// Shared implementation for [`is_denied`], [`is_denied_hinting_flag`],
+/// [`is_denied_allowing_sensitive_path`] and [`denial_for_root`].
 ///
-/// Why: keeps the four-check denylist logic in exactly one place so the two
-/// public entry points can never drift out of sync on checks (2)-(4).
-/// What: identical to the four checks documented on [`is_denied`], except
-/// check (1) (`SENSITIVE_PATH_PREFIXES`) only runs when `allow_sensitive_path`
-/// is `false`; `flag_hint` appends the `--allow-sensitive-path` pointer to that
-/// check's reason.
+/// Why: keeps the four-check denylist in one place so the entry points never
+/// drift apart.
+/// What: runs [`sensitive::class_denial`] for each class in order and returns
+/// the first reason. `allow_sensitive_path` skips the path-prefix class;
+/// `hint` picks the approval pointer appended for the matched class (#13137:
+/// every class is overridable per root).
 /// Test: exercised transitively via the public wrappers' tests.
-fn is_denied_inner(path: &Path, allow_sensitive_path: bool, flag_hint: bool) -> Option<String> {
-    let path_str = path.to_string_lossy();
-    // Normalise separators so prefix checks work on Windows too.
-    let normalised = path_str.replace('\\', "/");
-
-    // 1. Fixed path-prefix patterns (OS-managed temporaries, macOS system dirs).
-    // Skipped entirely for an explicit, opted-in single-root request — see
-    // `is_denied_allowing_sensitive_path`'s doc comment for the rationale.
-    if !allow_sensitive_path {
-        for &prefix in SENSITIVE_PATH_PREFIXES {
-            if normalised.starts_with(prefix) {
-                // #10364: the one refusal `--allow-sensitive-path` relaxes.
-                let hint = if flag_hint {
-                    " (to index it anyway, pass --allow-sensitive-path to `index add`)"
-                } else {
-                    ""
-                };
-                return Some(format!(
-                    "path '{}' is under sensitive prefix '{}'; indexing refused{hint}",
-                    path.display(),
-                    prefix
-                ));
-            }
-        }
-    }
-
-    // 2. Whole-component matching: deny when any path component is an exact
-    //    sensitive name.  This prevents `/Projects/secrets-manager` from
-    //    being denied while still blocking `/etc/secrets` or `~/.ssh`.
-    for component in path.components() {
-        // Only check Normal components (skip Root, Prefix, CurDir, ParentDir).
-        if let std::path::Component::Normal(os_name) = component {
-            let name = os_name.to_string_lossy();
-            if SENSITIVE_COMPONENT_NAMES.contains(&&*name) {
-                return Some(format!(
-                    "path '{}' contains sensitive component '{}'; indexing refused",
-                    path.display(),
-                    name
-                ));
-            }
-        }
-    }
-
-    // 3. Exact file-name match (e.g. ".env" as the final path component).
-    if let Some(fname) = path.file_name() {
-        let name = fname.to_string_lossy();
-        if SENSITIVE_FILE_NAMES.contains(&&*name) {
-            return Some(format!(
-                "path '{}' has sensitive file name '{}'; indexing refused",
-                path.display(),
-                name
-            ));
-        }
-    }
-
-    // 4. Home-relative top-level directories.
-    if let Some(home) = dirs::home_dir() {
-        let home_str = home.to_string_lossy().replace('\\', "/");
-        // Strip the home prefix to get the relative part.
-        if let Some(rel) = normalised.strip_prefix(&*home_str) {
-            // rel is "" (for home itself) or "/" + something
-            let segment = rel.trim_start_matches('/');
-            // Top-level if there is zero or one path component remaining.
-            let first_component = segment.split('/').next().unwrap_or("");
-            if SENSITIVE_HOME_TOP_DIRS.contains(&first_component) {
-                return Some(format!(
-                    "path '{}' is a sensitive home directory; indexing refused",
-                    path.display()
-                ));
-            }
-        }
-    }
-
-    None
+fn is_denied_inner(
+    path: &Path,
+    allow_sensitive_path: bool,
+    hint: sensitive::Hint,
+) -> Option<String> {
+    SensitiveClass::ALL
+        .into_iter()
+        .filter(|class| !(allow_sensitive_path && *class == SensitiveClass::PathPrefix))
+        .find_map(|class| {
+            sensitive::class_denial(path, class)
+                .map(|reason| format!("{reason}{}", hint.text(class)))
+        })
 }
 
 /// Best-effort canonicalisation (mirrors `config.rs`).
