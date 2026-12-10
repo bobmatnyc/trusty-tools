@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde_json::{Value, json};
 
 use super::admin::REDRIVE_UNVERIFIABLE;
-use super::database::{MAX_PENDING, RedbStore};
+use super::database::{DUE, MAX_PENDING, MESSAGES, Record, RedbStore};
 use super::delivery::exhausted;
 use super::schedule::{
     ACK_TIMEOUT_MS, BACKOFF_BASE_MS, BACKOFF_CAP_MS, Clock, DELIVERED_RETENTION_MS, JITTER_PERCENT,
@@ -176,6 +176,49 @@ fn a_release_after_the_last_send_buries_instead_of_sending() {
     store.release(ALICE, reopened).expect("release");
     assert!(send(&store, reopened).is_empty(), "no sixth send");
     assert_buried(&store, reopened);
+}
+
+/// #13158 M2: a record overwritten behind its indexes. A send and a release
+/// fail closed; the timer drops the due entry and keeps running.
+#[test]
+fn a_stale_index_entry_fails_a_send_and_the_timer_drops_it() {
+    use redb::{ReadableDatabase as _, ReadableTableMetadata as _};
+
+    let (_tmp, store) = open_store();
+    store
+        .publish(ALICE, "m", json!(1), None, T0)
+        .expect("publish");
+    let receipt = Record::Delivered {
+        digest: [0; 32],
+        not_before_unix: None,
+        delivered_at_ms: Some(T0),
+    };
+    let tx = store.0.begin_write().expect("begin");
+    {
+        let mut messages = tx.open_table(MESSAGES).expect("messages");
+        let bytes = serde_json::to_vec(&receipt).expect("encode");
+        messages
+            .insert((ALICE, "m"), bytes.as_slice())
+            .expect("overwrite");
+    }
+    tx.commit().expect("commit");
+    let due_entries = || {
+        let tx = store.0.begin_read().expect("begin read");
+        tx.open_table(DUE).expect("due").len().expect("count")
+    };
+    assert_eq!(due_entries(), 1);
+
+    let sent = store.take_due(ALICE, T0, 64).map(|_| ());
+    let released = store.release(ALICE, T0);
+    for (step, outcome) in [("take_due", sent), ("release", released)] {
+        let error = outcome.err().map(|e| format!("{e:#}")).unwrap_or_default();
+        assert!(error.contains("not queued"), "{step}: {error:?}");
+    }
+
+    let expired = store.expire(T0).expect("the timer step still succeeds");
+    assert_eq!((expired.dead, expired.next_due_ms), (0, None));
+    assert_eq!(due_entries(), 0, "the stale due entry is dropped");
+    store.expire(T0 + 1).expect("and the next step too");
 }
 
 #[test]

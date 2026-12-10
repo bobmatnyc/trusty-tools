@@ -7,9 +7,13 @@
 //! due time (the ack deadline plus backoff) before the stream writes it; a
 //! due message already sent [`MAX_ATTEMPTS`] times is dead-lettered instead.
 //! [`RedbStore::release_at`] makes every unacked send due now when a new
-//! stream opens. [`RedbStore::expire_at`] is the timer's step. The
-//! [`QueueStore`] impl lives here too.
-//! Test: `super::retry_tests`.
+//! stream opens. [`RedbStore::expire_at`] is the timer's step. An index
+//! entry naming a message that is not queued fails a send or a release, but
+//! the timer drops it with an error log (#13158). The [`QueueStore`] impl
+//! lives here too.
+//! Test: `super::retry_tests`,
+//! `super::retry_tests::a_due_deadline_after_the_last_send_buries_instead_of_sending`,
+//! `super::retry_tests::a_stale_index_entry_fails_a_send_and_the_timer_drops_it`.
 
 use std::collections::BTreeMap;
 
@@ -144,17 +148,33 @@ impl RedbStore {
                 .context("read due index")?
             {
                 let (key, id) = entry.context("read due key")?;
-                due_now.push((key.value().1.to_string(), id.value().to_string()));
+                let (at, recipient, seq) = key.value();
+                due_now.push((at, recipient.to_string(), seq, id.value().to_string()));
             }
-            for (recipient, id) in due_now {
-                if let Some(Record::Queued {
-                    message, due_ms, ..
-                }) = t.record(&recipient, &id)?
-                    && message.attempt >= MAX_ATTEMPTS
-                {
-                    let reason = exhausted(message.attempt);
-                    t.bury(message, due_ms, reason, now_ms)?;
-                    expired.dead += 1;
+            for (at, recipient, seq, id) in due_now {
+                match t.record(&recipient, &id)? {
+                    Some(Record::Queued {
+                        message, due_ms, ..
+                    }) => {
+                        if message.attempt >= MAX_ATTEMPTS {
+                            let reason = exhausted(message.attempt);
+                            t.bury(message, due_ms, reason, now_ms)?;
+                            expired.dead += 1;
+                        }
+                    }
+                    // #13158 M2: an entry naming no queued message is dropped,
+                    // not failed on: an error here would stop the timer for
+                    // every recipient. take_due and release still fail closed.
+                    _ => {
+                        tracing::error!(
+                            %recipient,
+                            message_id = %id,
+                            "due index names a message that is not queued; dropping the entry"
+                        );
+                        t.due
+                            .remove((at, recipient.as_str(), seq))
+                            .context("drop stale due entry")?;
+                    }
                 }
             }
             // #13150 P1b: a receipt is kept seven days, then dropped.
