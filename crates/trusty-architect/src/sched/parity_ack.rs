@@ -62,6 +62,18 @@ pub enum Evidence {
     },
 }
 
+impl Evidence {
+    /// The evidence strength a proof line names (#11826 Architect ruling,
+    /// option b): `observed` when the live triage recorded the hold,
+    /// `inferred` when only the ack and shadow cycle times imply it.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Evidence::LiveHeld { .. } => "observed",
+            Evidence::ShadowRead { .. } => "inferred",
+        }
+    }
+}
+
 /// One excluded row and the evidence that classified it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AckRace {
@@ -74,7 +86,8 @@ pub struct AckRace {
 }
 
 impl AckRace {
-    /// One proof-record line: section, side, `id@at`, session, evidence.
+    /// One proof-record line: section, side, `id@at`, session, evidence
+    /// label ([`Evidence::label`]), evidence.
     pub fn line(&self) -> String {
         let u = &self.row;
         let side = if u.poller {
@@ -95,13 +108,18 @@ impl AckRace {
                 )
             }
             Evidence::ShadowRead { ack, next_shadow } => format!(
-                "earliest ack or reply {}, {} s after the live row; the next shadow cycle started {}, after the ack, so its intake held it as answered",
+                "earliest ack or reply {}, {} s after the live row; the next shadow cycle started {}, after the ack, so its intake would hold it as answered",
                 iso(*ack as f64),
                 ack - u.ts,
                 iso(*next_shadow as f64)
             ),
         };
-        format!("{} {side} {id}@{at} {}: {why}", self.section, u.session)
+        format!(
+            "{} {side} {id}@{at} {}: {}: {why}",
+            self.section,
+            u.session,
+            self.evidence.label()
+        )
     }
 }
 
@@ -263,7 +281,7 @@ pub fn summary(races: &[AckRace]) -> String {
     let (a, ap) = (count("alerts", false), count("alerts", true));
     let (w, wp) = (count("wakes", false), count("wakes", true));
     format!(
-        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only with the earliest ack or reply 0-{ACK_RACE_S} s after the live row and no later than the next shadow cycle start\n",
+        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (inferred) with the earliest ack or reply 0-{ACK_RACE_S} s after the live row and no later than the next shadow cycle start\n",
         a + ap,
         w + wp,
     )

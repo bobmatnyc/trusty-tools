@@ -204,7 +204,8 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true, false)?;
     let record = proof(&rep);
-    let evidence = "aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: live cycle starting 2023-11-15T00:00:30Z held it as answered; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start";
+    // #11826 Architect ruling (b): the scheduler-only arm saw the hold.
+    let evidence = "aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: observed: live cycle starting 2023-11-15T00:00:30Z held it as answered; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start";
     let want = format!(
         "ack-raced proof record (#11826 Dfp): 2 rows excluded\n  alerts scheduler-only {evidence}\n  wakes scheduler-only {evidence}\n"
     );
@@ -228,8 +229,12 @@ fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
         "P left out, Q and R kept: {rep:?}"
     );
     let record = proof(&rep);
-    let line = "  alerts poller-only pppppppppppp@2023-11-15T00:01:30Z mcp:p: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake held it as answered\n";
+    // #11826 Architect ruling (b): the poller-only arm infers the hold.
+    let line = "  alerts poller-only pppppppppppp@2023-11-15T00:01:30Z mcp:p: inferred: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake would hold it as answered\n";
     assert!(record.contains(line), "{record}");
+    for l in record.lines().filter(|l| l.contains(" poller-only ")) {
+        assert!(l.contains(": inferred: ") && !l.contains("observed"), "{l}");
+    }
     let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
     assert!(record.starts_with(head), "{record}");
     Ok(())

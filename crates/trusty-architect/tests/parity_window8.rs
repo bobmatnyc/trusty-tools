@@ -256,6 +256,15 @@ fn window8_ack_raced_pm_messages_are_excluded_with_a_proof_record() -> TestResul
         full.contains("  alerts poller-only cccccccccccc@"),
         "{full}"
     );
+    // #11826 Architect ruling (b): sched-only observed, poller-only inferred.
+    let label = |id: &str| full.lines().find(|l| l.contains(id)).map(str::to_owned);
+    let b = label("bbbbbbbbbbbb@").unwrap_or_default();
+    let c = label("cccccccccccc@").unwrap_or_default();
+    assert!(b.contains(": observed: "), "{full}");
+    assert!(
+        c.contains(": inferred: ") && !c.contains("observed"),
+        "{full}"
+    );
     for id in ["aaaaaaaaaaaa@", "eeeeeeeeeeee@", "ffffffffffff@"] {
         assert!(!full.contains(id), "{id}: {full}");
     }
