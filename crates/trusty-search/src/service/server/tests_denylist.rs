@@ -206,6 +206,7 @@ async fn validate_root_path_accepts_safe_project_dir() {
                 skip_kg: false,
                 allow_sensitive_path: false,
                 sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             },
             Some(&allowlist),
         )

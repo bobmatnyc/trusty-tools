@@ -385,21 +385,50 @@ pub fn resolve_allow_source(
 /// Test: `denial_for_root_honours_only_a_flagged_exact_entry`,
 /// `descendant_and_worktree_of_flagged_root_are_refused`.
 pub fn explicit_sensitive_override(path: &Path, paths: &AllowlistPaths) -> bool {
+    exact_entry_setting(path, paths, "a sensitive-path approval", |entry| {
+        entry.allow_sensitive_path.then_some(())
+    })
+    .is_some()
+}
+
+/// The download budget of the entry that is EXACTLY `path`, if it has one.
+///
+/// Why (#13170): downloading cloud-only files costs disk and network, so only
+/// the folder the user named with `index add --download-cloud-docs` gets it.
+/// A descendant, a provisioned worktree, a project-registry root or a request
+/// flag never does, as with [`explicit_sensitive_override`].
+/// What: the `download_cloud_docs` bytes of an entry whose usable canonical
+/// path equals `path`'s canonical form; `None` otherwise. Fails closed: an
+/// unreadable allowlist answers `None` and logs at `warn`.
+/// Test: `download_budget_honours_only_the_exact_entry`.
+pub fn explicit_download_budget(path: &Path, paths: &AllowlistPaths) -> Option<u64> {
+    exact_entry_setting(path, paths, "a cloud-download budget", |entry| {
+        entry.download_cloud_docs
+    })
+}
+
+/// `pick` applied to the `allowlist.toml` entry whose canonical path is
+/// exactly `path`'s; `None` when no entry matches or the file is unreadable.
+fn exact_entry_setting<T>(
+    path: &Path,
+    paths: &AllowlistPaths,
+    what: &str,
+    pick: impl Fn(&super::AllowlistEntry) -> Option<T>,
+) -> Option<T> {
     let cfg = match super::AllowlistConfig::load_from(&paths.allowlist_file()) {
         Ok(cfg) => cfg,
         Err(e) => {
             tracing::warn!(
-                "allowlist: could not read the allowlist to check a sensitive-path \
-                 approval ({e:#}); the denylist applies (#13137)"
+                "allowlist: could not read the allowlist to check {what} ({e:#}); \
+                 none applies (#13137, #13170)"
             );
-            return false;
+            return None;
         }
     };
     let target = super::canonicalise(path);
-    cfg.entries.iter().any(|entry| {
-        entry.allow_sensitive_path && {
-            let canonical = super::canonicalise(&entry.path);
-            is_usable_root(&canonical, "allowlist.toml") && canonical == target
-        }
+    cfg.entries.iter().find_map(|entry| {
+        let value = pick(entry)?;
+        let canonical = super::canonicalise(&entry.path);
+        (is_usable_root(&canonical, "allowlist.toml") && canonical == target).then_some(value)
     })
 }

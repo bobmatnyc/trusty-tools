@@ -190,6 +190,7 @@ pub fn grandfather_existing_indexes(
             skip_kg: false,
             allow_sensitive_path: false,
             sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         });
         outcome.seeded.push(root);
     }
@@ -236,6 +237,7 @@ pub fn grandfather_existing_indexes(
                         skip_kg: false,
                         allow_sensitive_path: false,
                         sensitive_classes: Vec::new(),
+                        download_cloud_docs: None,
                     });
                 }
                 if !outcome.seeded.is_empty() {

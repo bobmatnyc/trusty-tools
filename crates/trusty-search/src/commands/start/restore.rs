@@ -911,6 +911,7 @@ mod tests {
                 skip_kg: false,
                 allow_sensitive_path: false,
                 sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             },
             Some(&paths.allowlist_file()),
         )
@@ -1025,6 +1026,7 @@ mod tests {
             skip_kg: false,
             allow_sensitive_path: false,
             sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         });
         existing
             .save_to(&paths.allowlist_file())

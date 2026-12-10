@@ -441,6 +441,7 @@ fn approving(
                 skip_kg: false,
                 allow_sensitive_path: false,
                 sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             })
             .collect(),
     };

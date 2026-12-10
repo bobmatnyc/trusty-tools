@@ -92,6 +92,7 @@ fn allowlist(dir: &Path, approved: &[&Path]) -> AllowlistPaths {
                 skip_kg: false,
                 allow_sensitive_path: false,
                 sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             })
             .collect(),
     }
