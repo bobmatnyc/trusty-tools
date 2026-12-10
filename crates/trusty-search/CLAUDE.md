@@ -383,6 +383,12 @@ Register a new (empty) index. Idempotent: re-registering an existing id returns
   ```json
   { "id": "my-project", "created": false, "reason": "already exists" }
   ```
+- **`fda_notice`** (#12587): present on either 200 answer only when the
+  canonical root is on an external or network volume (`/Volumes/...`). One
+  line saying macOS Full Disk Access is needed only for such roots. The CLI
+  prints it as a `note:` line; the MCP `create_index` result carries it.
+  `/health`'s `warmboot_summary.indexes_skipped_external` is the live count of
+  probe-skipped roots on such a volume, a subset of `indexes_skipped_tcc`.
 - **Response 400** `invalid_exclude_glob` (#8922): an `exclude_globs` entry
   does not parse. Nothing is registered. `PATCH /indexes/:id/config` refuses
   the same way.

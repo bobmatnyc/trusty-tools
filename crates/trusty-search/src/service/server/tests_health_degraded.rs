@@ -747,3 +747,34 @@ async fn health_reports_degraded_for_an_abandoned_mid_walk_index() {
          frozen at 'walking' with nothing driving it"
     );
 }
+
+/// #12587 AC4/AC5: `/health` reports, live, how many probe-skipped roots sit on
+/// an external volume, separate from `indexes_skipped_tcc`. A stall on the boot
+/// volume counts in the second and never in the first, so a consumer can name
+/// Full Disk Access only for the external one.
+/// What: parks one probe-skipped entry under `/Volumes` and one on a local
+/// path; asserts `indexes_skipped_tcc == 2` and `indexes_skipped_external == 1`.
+/// Test: this IS the test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn health_counts_only_external_probe_skips_as_external() {
+    use crate::core::registry::IndexRegistry;
+    use crate::service::persistence::PersistedIndex;
+    use std::sync::Arc;
+
+    let state = Arc::new(SearchAppState::new(IndexRegistry::new()));
+    state.cold_store.park_probe_skipped(vec![
+        PersistedIndex::new("external-12587", "/Volumes/ExternalSSD-12587/project"),
+        PersistedIndex::new("local-12587", "/nonexistent-12587/local-project"),
+    ]);
+
+    let resp = health_report(Arc::clone(&state)).await;
+    let json = serde_json::to_value(&resp).expect("serialize");
+    let summary = &json["warmboot_summary"];
+    assert_eq!(summary["indexes_skipped_tcc"].as_u64(), Some(2), "{json}");
+    assert_eq!(
+        summary["indexes_skipped_external"].as_u64(),
+        Some(1),
+        "only the /Volumes root is external: {json}"
+    );
+}
