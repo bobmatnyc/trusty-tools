@@ -1,6 +1,6 @@
 ---
 name: tm-guards
-description: What to do when a trusty-mpm guard refuses a call the PM believes is a false positive — the PM reports it verbatim to the Architect; the Architect diagnoses it, picks the narrowest rule key (or files an issue for one), records it, applies it in the operator config, verifies, and switches it back on with tm doctor. Also lists the other guard switches and their gaps.
+description: What to do when a trusty-mpm guard refuses a call the PM believes is a false positive — the PM reports it verbatim to the Architect; the Architect may switch off a declared rule key itself under an eight-step flow (confirm, pick, record, apply, tm doctor, verify, report to the owner, switch back on). Also lists the other guard switches, which stay an owner action, and their gaps.
 user-invocable: true
 metadata:
   version: "0.1.0"
@@ -14,7 +14,7 @@ effort: low
 A guard refusal ends with `[policy <id> <rule>; source: <source>]`. The
 policy table, with its "Rule keys" section, is
 `docs/reference/guard-policies.md`. The Architect manages PMs and is the one
-who changes the guard for a false positive.
+who may switch a declared rule key for a false positive, under §2.
 
 ## 1. PM: report the refusal
 
@@ -29,26 +29,49 @@ Then stop that step. Do not wrap, script or reroute the refused command
 stays: prose a guard refuses inline may go through the Write tool and
 `--body-file`.
 
-## 2. Architect: diagnose
+## 2. Architect: the declared-key flow
 
-Confirm three things before any switch:
+The Architect may switch off any declared rule key itself once it confirms a
+false positive. It tells the owner in the same pass and switches the key back
+on when the fix ships. No owner decision is needed before the switch. The
+flow has eight steps. Do them in order.
 
-1. The rule id that refused, from the tag.
-2. The command, as the PM sent it.
-3. Proof that no credential is read: name each file and value the command
-   touches. A command that prints a credential, dumps a process or pod
-   environment, or reads a `.env`, key or launchd plist is not a false
-   positive. With `secrets = false` the guard no longer sees such a read in
-   a script body (§9), so read the body yourself.
+1. **Confirm.** Name the rule id from the `[policy …]` tag, the exact command
+   as the PM sent it, and proof that no credential is read: each file and
+   value the command touches. A command that prints a credential, dumps a
+   process or pod environment, or reads a `.env`, key or launchd plist is not
+   a false positive. With `secrets = false` the guard no longer sees such a
+   read in a script body (§6), so read the body yourself.
+2. **Pick the narrowest declared key.** Today the only one is `secrets`
+   (§3). If no declared key covers the case, switch nothing off. File or
+   update an issue for a new key, with the refused command as the cited false
+   positive.
+3. **Record.** Send the PM an Architect relay and write a palace note with:
+   the key and its value; the scope (host-wide, every session on the host);
+   the reason (the refusal it answers); the cited case (the command and rule
+   id); the expiry (until the fix ships, or a date).
+4. **Apply.** Set `[pm_guard.rules] secrets = false` in
+   `~/.trusty-mpm/config.toml` (§4). This is the Architect main thread with a
+   presence grant.
+5. **Run `tm doctor`.** The `pm_guard` row reads `Warn` (§4).
+6. **Verify.** The PM's refused call now allows and the PM's work proceeds.
+   The checks that stay on still refuse a real case: a credential print
+   (`security find-generic-password -s <svc> -w`) and a `Read` of `.env`.
+7. **Report to the owner** in the same pass: key, scope, reason, cited case,
+   and when it goes back on.
+8. **Switch the key back on when the fix ships.** Delete the line or set
+   `secrets = true`. Run `tm doctor`: the row reads `Ok`. Probe the original
+   real GP-007 case (a script whose body reads `.env`): it refuses again.
+   Close the palace note.
 
 To reproduce a refusal without running anything, feed the call to the hook:
 `printf '%s' '<PreToolUse JSON>' | tm hook --pm-guard`. Output with
 `"deny"` is a refusal; empty output is an allow.
 
-## 3. Architect: pick the narrowest key
+## 3. What `secrets = false` changes
 
-Use a `[pm_guard.rules]` key only when it covers the refusal. Today there is
-one key, `secrets`. With `secrets = false`:
+Use a `[pm_guard.rules]` key only when it covers the refusal. With
+`secrets = false`:
 
 - **Off:** GP-007 `secret-file-read` in a script the Bash command runs, and
   only these checks: a secret-file name in the script body (for example
@@ -61,21 +84,7 @@ one key, `secrets`. With `secrets = false`:
   names (`cat .env`); a `Read`-tool open of a secret file; every other policy in
   `guard-policies.md`.
 
-If no key covers the refusal, do not switch off the whole guard. File or
-update an issue asking for a new key, with the refused command as the cited
-false positive.
-
-## 4. Architect: record
-
-Before applying, write a relay to the PM and a palace note with:
-
-- the key and its value;
-- the scope: host-wide, every session on the host;
-- the reason: the refusal it answers;
-- the cited case: the command and rule id;
-- the expiry: when it is switched back on.
-
-## 5. Architect: apply
+## 4. Apply and `tm doctor`
 
 Add the key to the operator file `~/.trusty-mpm/config.toml`. A project
 `.trusty-mpm.toml` grants nothing.
@@ -90,8 +99,8 @@ write it, and only with a live presence grant; without one the write is
 refused with the `tm presence local` remedy. No PM, agent or subagent may
 write it, under any bypass.
 
-The key takes effect on the next tool call; no relaunch. Run `tm doctor`.
-The `pm_guard` row reads `Warn`:
+The key takes effect on the next tool call; no relaunch. The `pm_guard` row
+of `tm doctor` reads `Warn`:
 
 ```text
 pm-guard enabled — launches write the `hook --pm-guard` PreToolUse entry; [pm_guard.rules] secrets = false switches off GP-007 secret-file-read (in a script the Bash command runs, only: a secret-file name in its body, a body the guard cannot read or parse, a script path computed at run time. Still on: credential print, nested read and env dump, launchd plist (inline and in a script body), a secret file the command itself names, and the Read-tool check); GP-056 computed-command (the whole check: a computed command word in an sh -c, bash -c or eval string. GP-007's credential-print and launchd-plist checks stay on); a key takes effect on the next tool call
@@ -101,21 +110,12 @@ A misspelt key is named as `unknown key(s) under [pm_guard.rules], ignored`.
 A missing key, a non-boolean value or a file that does not parse leaves
 every check on.
 
-## 6. Architect: verify
+## 5. Who switches, and other switches
 
-With the hook probe from section 2:
-
-1. The PM's refused call now allows, and the PM's work proceeds.
-2. The checks that stay on still refuse a real case: a credential print
-   (`security find-generic-password -s <svc> -w`) and a `Read` of `.env`.
-
-## 7. Architect: switch it back on
-
-Delete the line or set `secrets = true`. Run `tm doctor`: the row reads
-`Ok`. Probe the original real GP-007 case (a script whose body reads
-`.env`): it refuses again. Close the palace note.
-
-## 8. Other switches
+Who switches: the Architect, for declared `[pm_guard.rules]` keys only, under
+the flow in §2. Nothing else is the Architect's to switch. A whole guard
+(`[pm_guard] enabled = false`), an undeclared rule and every env bypass below
+stay an owner action.
 
 Narrowest first. The `[pm_guard.rules]` key above is narrower than all of them.
 
@@ -138,7 +138,7 @@ are absolute is the Absolute column of `docs/reference/guard-policies.md`;
 those hold under `TRUSTY_MPM_PM_UNRESTRICTED` and `TRUSTY_MPM_DISABLE_HOOKS`.
 The egress guard and the shadow guard have no switch.
 
-## 9. Known gaps
+## 6. Known gaps
 
 - A rule key is host-wide: it applies to every session on the host. There is
   no per-session scope.
