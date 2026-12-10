@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call, without_turn_lines};
 use crate::agents::FALLBACK_MODEL;
+use crate::ask::store_claims::NOT_SAVED;
 use crate::ask::{
     AskEngine, AskError, AskKind, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord,
     ask_log_line,
@@ -25,6 +26,8 @@ fn add_ask_table(home: &AssistantHome, table: &str) {
     std::fs::write(home.config_path(), body).unwrap();
 }
 
+/// #13178 W1: a correction turn answered "Noted." with no memory write ends
+/// in the not-saved line, in the answer and in the replayed log.
 #[tokio::test]
 async fn a_second_ask_sees_the_first_turn() {
     let tmp = tempfile::tempdir().unwrap();
@@ -34,7 +37,9 @@ async fn a_second_ask_sees_the_first_turn() {
 
     let llm = Arc::new(Scripted::new(vec![text(first_a)]));
     let answer = engine(&home, &llm, &tmp).ask(first_q).await.unwrap();
-    assert_eq!(answer, first_a);
+    // #13178: no `memory_remember` ran, so the correction is qualified.
+    let first_logged = format!("{first_a}\n\n{NOT_SAVED}");
+    assert_eq!(answer, first_logged);
 
     let llm = Arc::new(Scripted::new(vec![text("Your name is Ann.")]));
     let answer = engine(&home, &llm, &tmp)
@@ -56,7 +61,7 @@ async fn a_second_ask_sees_the_first_turn() {
     );
     assert!(system.contains(OKG_SEARCH_TOOL_NAME), "{system}");
     assert_eq!(content(1), first_q);
-    assert_eq!(content(2), first_a);
+    assert_eq!(content(2), first_logged);
     assert_eq!(content(3), "What is my name?");
 
     let turns = TurnLog::for_home(&home).read().unwrap();
@@ -886,7 +891,8 @@ async fn a_keyed_ask_never_replays_or_recalls_another_keys_turns() {
         replay,
         [
             "Remember the archive code FEN-2222.",
-            "Noted.",
+            // #13178: the logged answer carries the not-saved line.
+            format!("Noted.\n\n{NOT_SAVED}").as_str(),
             "What was the archive code?"
         ]
     );
@@ -910,7 +916,8 @@ async fn a_keyless_ask_still_sees_turns_of_every_key() {
             "Suggest a name for a cat.",
             "Miso.",
             "Remember the archive code FEN-2222.",
-            "Noted.",
+            // #13178: the logged answer carries the not-saved line.
+            format!("Noted.\n\n{NOT_SAVED}").as_str(),
             "What was the archive code?"
         ]
     );

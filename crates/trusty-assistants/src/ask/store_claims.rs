@@ -98,12 +98,15 @@ static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// An owner sentence asking to remember, note, store or record a fact, or
-/// correcting one ("Correction: ...", "Update: ..."): only a successful
-/// `memory_remember` backs it (#13178 part B).
+/// correcting a fact about the owner or the assistant ("Correction: my name
+/// is Ann"): only a successful `memory_remember` backs it (#13178 part B).
 ///
 /// What: anchored at the sentence start, after an optional "please", "also",
 /// "and", "now", "ok" or "okay"; "store", "record" and "save" need an object
-/// ("this", "that", "it", "my", "the") so "Store hours" asks for nothing.
+/// ("this", "that", "it", "my", "the") so "Store hours" asks for nothing. A
+/// "Correction:" or "Update:" counts only when "my", "I", "I'm", "your",
+/// "you're" or "call me" follows, so a correction of the task's input
+/// ("Correction: use this newer ledger ...") asks for no write.
 /// [`asks_to`] skips a sentence ending in "?", so "Do you remember ...?" and
 /// "Remember when ...?" ask for no write.
 static MEMORY_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
@@ -111,7 +114,9 @@ static MEMORY_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)^(?:(?:please|also|and|now|ok|okay)\b,?\s+)*",
         r"(?:remember\b|note\b|make\s+a\s+note\b",
         r"|(?:store|record)\s+(?:this|that|it|my|the)\b",
-        r"|(?:correction|update)\s*[:—–-])",
+        // #13178 fix round: a correction of a personal fact, not of a task input.
+        r"|(?:correction|update)\s*[:—–-]\s*(?:actually,?\s+)?",
+        r"(?:my|i|i['’]m|your|you['’]re|you\s+are|call\s+me)\b)",
     ))
     .expect("static regex")
 });

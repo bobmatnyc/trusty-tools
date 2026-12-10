@@ -39,7 +39,8 @@ async fn ask(
     calls: &[(&str, Value)],
     reply: &str,
 ) -> (String, String) {
-    let question = "Remember that my meeting room is Room J2-A";
+    // #13178 fix round: a turn asking for no write, so these tests check the reply alone.
+    let question = "Tell me about my meeting room.";
     ask_to(question, origin, event, socket, calls, reply).await
 }
 
@@ -381,4 +382,22 @@ async fn a_thread_turn_reads_the_request_too() {
     let origin = Some(AskOrigin::Cli);
     let (answer, _) = ask_to(question, origin, true, None, &[], "Noted.").await;
     assert!(answer.ends_with(NOT_SAVED), "{answer}");
+}
+
+/// Why: #13178 fix round — a "Correction:" of a fact about the owner asks
+/// for a memory write, so "Noted." with none gets the line.
+#[tokio::test]
+async fn a_personal_fact_correction_with_no_write_gets_the_not_saved_line() {
+    let answer = ask_bare("Correction: my name is Ann, not Bea.", "Noted.").await;
+    assert_eq!(answer, format!("Noted.\n\n{NOT_SAVED}"));
+}
+
+/// Why: #13178 fix round — a "Correction:" of the task's input asks for no
+/// memory write, so the answer is unchanged.
+#[tokio::test]
+async fn a_task_input_correction_is_not_flagged() {
+    let question = "Correction: use this newer April ledger addendum for the same 24 sites: \
+                    1056 test credits. Revise the brief.";
+    let reply = "44 test credits per site (1056 / 24).";
+    assert_eq!(ask_bare(question, reply).await, reply);
 }
