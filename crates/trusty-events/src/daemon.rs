@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use crate::bus::{DEFAULT_CAPACITY, EventBus, EventBusConfig};
 use crate::log::{DEFAULT_RETAIN_DAYS, DurableLog, LogConfig, LogError};
-use crate::queue::{Queue, QueueError};
+use crate::queue::{self, Queue, QueueError};
 use crate::serve::{self, ServeError, ServeLimits};
 
 /// Ring capacity when none is given (DOC-73 §4.3).
@@ -209,6 +209,8 @@ pub async fn run(
             }
         }
     };
+    // #13150 P1b: the queue's one timer: due times, retries, dead letters.
+    let timer = queue::spawn_timer(Arc::clone(&queue));
     let served = serve::serve_with_queue(
         &listener,
         Arc::clone(&bus),
@@ -217,6 +219,7 @@ pub async fn run(
         stop,
     )
     .await;
+    timer.abort();
 
     // #9075: stop handing out seq, then let the writer drain what it holds,
     // so every seq already handed out is on disk for the next start.

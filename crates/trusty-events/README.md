@@ -67,6 +67,29 @@ days, and never deletes the newest file that holds an event. On start it
 reads that file and continues `seq` from there. The
 console's old `trusty-console/event_log/` directory is not read.
 
+## Durable queue
+
+The same socket serves a per-recipient queue stored in
+`<data dir>/trusty-events/queue/queue.redb`:
+
+- `events.queue.publish { recipient, message_id, payload, not_before_unix? }`
+  stores a message. `not_before_unix` is UTC epoch seconds; a past time is
+  sent at once, and more than 400 days ahead is refused.
+- `events.queue.stream { recipient }` sends each message when it is due.
+- `events.queue.ack { recipient, message_id }` marks it delivered.
+- A send not acked within 30 s is sent again after a backoff of 5 s doubling
+  to 5 min, less up to 20% jitter. After 5 unacked sends the message is
+  `dead`.
+- `events.queue.list { recipient? }` and `trusty-events queue list` show, per
+  recipient, the pending count, the oldest pending age, attempts, last error
+  and dead letters.
+- `events.queue.redrive { recipient, message_id }` queues a dead letter again
+  under the same id. A queued or delivered message is left as it is. An id
+  with no record is refused, because prior acceptance cannot be checked.
+
+An acked message keeps its id and a content digest for 7 days. Dead letters
+stay until redriven.
+
 ## Exit status
 
 | Exit | When |
