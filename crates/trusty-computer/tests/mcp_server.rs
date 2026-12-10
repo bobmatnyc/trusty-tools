@@ -13,8 +13,9 @@ use trusty_computer::mcp::{driver_tool, tools};
 use trusty_computer::policy::{self, Verdict};
 
 /// Plan section 5, in table order, plus `computer_screenshot` (#11694) and
-/// `computer_invoke_menu` (#11695).
-const PLAN_TOOLS: [&str; 30] = [
+/// `computer_invoke_menu` (#11695), and the later tools in surface order
+/// (`computer_displays`, #13161).
+const PLAN_TOOLS: [&str; 31] = [
     "computer_connect",
     "computer_status",
     "computer_release",
@@ -43,6 +44,7 @@ const PLAN_TOOLS: [&str; 30] = [
     "computer_clipboard_read",
     "computer_clipboard_write",
     "computer_quit",
+    "computer_displays",
     "computer_wait",
     "computer_refresh",
 ];

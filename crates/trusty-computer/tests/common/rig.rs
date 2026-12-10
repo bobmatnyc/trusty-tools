@@ -24,6 +24,7 @@ use trusty_computer::broker::{Broker, Clock, Inner};
 use trusty_computer::broker_server::BrokerServer;
 use trusty_computer::clipboard::Pasteboard;
 use trusty_computer::grants::Grant;
+use trusty_computer::host::{Display, HostProbe};
 use trusty_computer::supervisor::Supervisor;
 use trusty_computer::window_order::{WindowLister, WindowRecord};
 
@@ -86,6 +87,8 @@ pub struct Rig {
     pub quitter: Arc<FakeQuitter>,
     /// #11756: the window order a drag is checked against.
     pub windows: Arc<FakeWindowLister>,
+    /// #13161: the host facts the broker reads itself.
+    pub host: Arc<FakeHost>,
     codes: Mutex<HashMap<String, String>>,
 }
 
@@ -228,6 +231,29 @@ impl Quitter for FakeQuitter {
     }
 }
 
+/// Host facts the test sets (#13161); no display until set.
+pub struct FakeHost {
+    pub displays: Mutex<Result<Vec<Display>, String>>,
+    /// Display reads answered so far.
+    pub reads: AtomicU64,
+}
+
+impl Default for FakeHost {
+    fn default() -> FakeHost {
+        FakeHost {
+            displays: Mutex::new(Ok(Vec::new())),
+            reads: AtomicU64::new(0),
+        }
+    }
+}
+
+impl HostProbe for FakeHost {
+    fn displays(&self) -> Result<Vec<Display>, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.displays.lock().expect("displays").clone()
+    }
+}
+
 /// A call request.
 pub fn call(grant: &str, tool: &str, rid: &str, args: Value) -> Value {
     json!({"op": "call", "grant_id": grant, "tool": tool, "request_id": rid, "args": args})
@@ -269,13 +295,15 @@ impl Rig {
         let pasteboard = Arc::new(FakePasteboard::default());
         let quitter = Arc::new(FakeQuitter::default());
         let windows = Arc::new(FakeWindowLister::default());
+        let host = Arc::new(FakeHost::default());
         let broker = Broker::new(sup, &state, clock, dialog.clone()).expect("broker");
         let broker = broker
             .with_dialog_timeout(Duration::from_millis(500))
             .with_app_resolver(resolver.clone())
             .with_pasteboard(pasteboard.clone())
             .with_quitter(quitter.clone())
-            .with_window_lister(windows.clone());
+            .with_window_lister(windows.clone())
+            .with_host(host.clone());
         let broker = Arc::new(broker);
         let mut server = BrokerServer::bind(&state).expect("bind");
         server.spawn(Arc::clone(&broker));
@@ -303,6 +331,7 @@ impl Rig {
             pasteboard,
             quitter,
             windows,
+            host,
             codes: Mutex::new(HashMap::new()),
         }
     }

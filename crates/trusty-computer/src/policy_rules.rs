@@ -8,14 +8,14 @@
 //! `screenshot_window` (#11694), `click_at` and `drag_at` (#11696), and
 //! `focus_window`, `move_window` and `resize_window` (#11696 Phase B), and
 //! `read_clipboard` and `write_clipboard` (#11696 Phase C), and `quit_app`
-//! (#11696 Phase D).
+//! (#11696 Phase D), and `list_displays` (#13161).
 //! Test: `every_inventory_tool_is_classified`, `verdict_counts_match_the_plan`
 //! in `tests/spike_policy.rs`; `screenshot_rule_is_filter_and_not_default`.
 
 use crate::policy::{
     Check, Rule, Verdict, background_only, element_addressed, hotkey_safe, launch_in_scope,
-    no_modifiers, no_paths, no_prompt, no_screenshot, pid_in_scope, press_key_safe, text_bounded,
-    window_only, window_scope_only,
+    no_args, no_modifiers, no_paths, no_prompt, no_screenshot, pid_in_scope, press_key_safe,
+    text_bounded, window_only, window_scope_only,
 };
 
 const fn allow(tool: &'static str, reason: &'static str) -> Rule {
@@ -224,7 +224,7 @@ pub static RULES: [Rule; 56] = [
 ];
 
 /// Broker tools: driven through a driver tool, never named to the daemon.
-pub static BROKER_RULES: [Rule; 9] = [
+pub static BROKER_RULES: [Rule; 10] = [
     // #11694: driven as get_window_state with a screenshot; see `crate::screenshot`.
     filter(
         crate::screenshot::SCREENSHOT_TOOL,
@@ -274,5 +274,11 @@ pub static BROKER_RULES: [Rule; 9] = [
         crate::app_quit::QUIT_TOOL,
         "graceful quit of the granted app only; grant flag app_quit",
         &[pid_in_scope, crate::app_quit::quit_args],
+    ),
+    // #13161: read by the broker from CoreGraphics; no pid, window or pixels, no argument.
+    filter(
+        crate::host::DISPLAYS_TOOL,
+        "size, origin and scale of each display; grant name list_displays",
+        &[no_args],
     ),
 ];

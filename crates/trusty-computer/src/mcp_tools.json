@@ -708,6 +708,20 @@
   }
  },
  {
+  "name": "computer_displays",
+  "description": "Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names list_displays; display geometry only, never an image or window content. Read by the broker; takes no argument.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
   "name": "computer_wait",
   "description": "Sleep up to 5 s in the broker; keeps the lease alive.",
   "inputSchema": {

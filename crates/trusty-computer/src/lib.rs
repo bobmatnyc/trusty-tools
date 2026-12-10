@@ -53,6 +53,7 @@ pub mod codesign;
 pub mod consent;
 pub mod driver;
 pub mod grants;
+pub mod host;
 pub mod journal;
 pub mod launchd;
 pub mod launcher;

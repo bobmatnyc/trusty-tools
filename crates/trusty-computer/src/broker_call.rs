@@ -26,6 +26,7 @@
 //! A clipboard call (#11696 Phase C) needs its own grant flag and is run by
 //! [`clipboard::run`] on the broker's pasteboard (size cap, redaction), not
 //! by the daemon.
+//! `list_displays` (#13161) is answered by the broker from [`host::HostProbe`].
 //! A counted call (#12941, [`action_cap::is_counted`]) past the grant's cap is
 //! refused `action_cap_reached` after the scope gates; one that passes every
 //! gate writes its count to `grants.json` just before `forward`, and a failed
@@ -45,6 +46,7 @@ use crate::audit::summarize_args;
 use crate::broker::{Ctx, Inner, refusal};
 use crate::clipboard;
 use crate::driver::{DriverError, is_manifest_idle};
+use crate::host;
 use crate::journal::{self, Outcome};
 use crate::launcher::Launcher;
 use crate::menu;
@@ -371,6 +373,9 @@ impl<L: Launcher> Inner<L> {
             let (reply, fields) = app_quit::run(&*self.quitter, grant.scope.pid, &grant.bundle_id);
             rec.extend(fields);
             (reply, Outcome::Known)
+        } else if tool == host::DISPLAYS_TOOL {
+            // #13161: the bounded daemon sees no display; the broker reads CoreGraphics.
+            (host::displays_reply(self.host.displays()), Outcome::Known)
         } else {
             self.drive(driver_tool, &driver_args, grant.scope)
         };

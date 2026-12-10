@@ -136,7 +136,7 @@ A relaunched app has a new pid and needs a rescope.
 A grant covers the default tools only. Every other tool needs its name in
 `--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click and
 drag at a coordinate), `window_management` (focus, move, resize),
-`clipboard_read`, `clipboard_write` and `app_quit`. The driver tools are
+`clipboard_read`, `clipboard_write`, `app_quit` and `list_displays`. The driver tools are
 `type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
 `get_session`, `list_sessions`, `start_session`, `end_session` and
 `check_permissions`. The broker refuses a
@@ -166,7 +166,8 @@ audit data. The operator sets another value at grant time with
 `--max-actions N` (N of 0 is refused `bad_max_actions`). Counted tools are
 every tool except the read-only ones (`list_apps`, `list_windows`,
 `get_window_state`, `verify_state`, `get_screen_size`, `get_session`,
-`list_sessions`, `check_permissions`, `screenshot_window`, `read_clipboard`),
+`list_sessions`, `check_permissions`, `screenshot_window`, `read_clipboard`,
+`list_displays`),
 which stay usable at the cap. A counted call past the cap is refused
 `action_cap_reached`, audited, and reaches no driver call. A replay from the
 journal does not count again. The count is written to `grants.json` before the
@@ -208,6 +209,7 @@ stops the daemon and exits the broker.
 | `computer_clipboard_read` | Plain text of the clipboard, when the grant names `clipboard_read`. Refused above 102400 bytes; passwords, API keys, tokens and private keys are replaced with `[REDACTED]`. Text only. |
 | `computer_clipboard_write` | Replace the clipboard with plain text, when the grant names `clipboard_write`. Refused above 102400 bytes; never an image or a file. |
 | `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
+| `computer_displays` | Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names `list_displays`. Read by the broker from CoreGraphics (the driver's `get_screen_size` reports the main display only); no argument, no image, uncounted. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
 
