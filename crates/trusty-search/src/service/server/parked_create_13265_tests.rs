@@ -9,7 +9,7 @@
 //! Test: this module. Run with `cargo test -p trusty-search parked_create_13265`.
 
 use super::registration_8499_tests::post_create;
-use super::tests_8499::{clean_repo, mock_state, unregister};
+use super::tests_8499::{clean_repo, create_req, mock_state, unregister};
 use super::tests_components::IsolatedDataDir;
 use crate::core::corpus::CorpusStore;
 use crate::core::registry::IndexId;
@@ -77,14 +77,16 @@ async fn create_on_a_parked_id_answers_created_false_and_opens_no_second_indexer
     drop(held);
 }
 
-/// #13265 AC2: a restore in flight with no cold entry, as during warm boot,
-/// also answers `created: false`.
+/// #13265: a restore in flight with no cold entry, as during warm boot, has
+/// no root to compare and may still fail, so the create answers the retryable
+/// `503 index_loading` and opens nothing.
 ///
-/// Why: pre-fix the create registered a second handle beside the restore.
+/// Why: pre-fix the create registered a second handle beside the restore;
+/// `05e15b7f77` answered `created: false` for an id that might never exist.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
-async fn create_while_a_restore_is_in_flight_answers_created_false() {
+async fn create_while_a_restore_is_in_flight_answers_retryable_loading() {
     let _data = IsolatedDataDir::new();
     let state = mock_state().await;
     let (_dir, root) = clean_repo("inflight-13265-", None);
@@ -93,11 +95,82 @@ async fn create_while_a_restore_is_in_flight_answers_created_false() {
     let guard = state.cold_store.begin_restore(&id).expect("claim");
 
     let (status, body) = post_create(&state, ID, &root, true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["created"], false, "#13265: {body}");
-    assert_eq!(body["parked"], true, "{body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "#13265: {body}");
+    assert_eq!(body["error"], "index_loading", "{body}");
+    assert_eq!(body["retryable"], true, "{body}");
     assert!(state.registry.get(&id).is_none(), "nothing registered");
     drop(guard);
+}
+
+/// #13265: a create at a root other than the one a warm-boot restore is
+/// loading never answers `created: false`.
+///
+/// Why: with no cold entry the roots cannot be compared; `05e15b7f77`
+/// answered `created: false` echoing the request's root.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn create_at_another_root_while_a_restore_is_in_flight_never_answers_created_false() {
+    let _data = IsolatedDataDir::new();
+    let state = mock_state().await;
+    let (_dir, other_root) = clean_repo("inflight-other-13265-", None);
+    const ID: &str = "inflight-other-13265";
+    let id = IndexId::new(ID);
+    // The warm-boot restore of `ID` at some other tree holds the mark.
+    let guard = state.cold_store.begin_restore(&id).expect("claim");
+
+    let (status, body) = post_create(&state, ID, &other_root, true).await;
+    assert_ne!(body["created"], false, "#13265: {status}: {body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["retryable"], true, "{body}");
+    assert!(state.registry.get(&id).is_none(), "nothing registered");
+    drop(guard);
+}
+
+/// #13265: a create carrying an option the live answer would check (here
+/// `extra_extensions`) on a parked id is refused retryably, never answered
+/// `created: false` with the option dropped.
+///
+/// Why: `05e15b7f77` skipped every check `registered_answer` runs for a live
+/// handle, so the option vanished without a signal.
+/// What: parks an index, then creates with `extra_extensions`; asserts
+/// `503 index_not_resident` with `retryable` and `restore_via`, nothing
+/// registered, and the cold entry kept.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn create_with_an_option_on_a_parked_id_is_refused_retryably_not_dropped() {
+    let _data = IsolatedDataDir::new();
+    let state = mock_state().await;
+    let (_dir, root) = clean_repo("options-13265-", None);
+    const ID: &str = "options-13265";
+    let id = IndexId::new(ID);
+    let (status, body) = post_create(&state, ID, &root, true).await;
+    assert_eq!(status, StatusCode::OK, "create: {body}");
+    let entry = crate::service::persistence::find_index_registry_entry(ID)
+        .expect("read indexes.toml")
+        .expect("persisted");
+    let parked = crate::service::lazy_loader::cold_park_index(
+        &id,
+        &state.registry,
+        &state.cold_store,
+        entry,
+        || false,
+    )
+    .await;
+    assert!(parked, "parked");
+    state.watcher_manager.stop_for_index(&id).await;
+
+    let mut req = create_req(ID, root.clone());
+    req.lexical_only = Some(true);
+    req.extra_extensions = Some(vec!["sql".to_string()]);
+    let (status, body) = super::test_support::create_answer(&state, req).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "#13265: {body}");
+    assert_eq!(body["error"], "index_not_resident", "{body}");
+    assert_eq!(body["retryable"], true, "{body}");
+    assert!(body["restore_via"].is_string(), "{body}");
+    assert!(state.registry.get(&id).is_none(), "no second indexer");
+    assert!(state.cold_store.contains(&id), "the cold entry stays");
 }
 
 /// #13265: a cold entry at a different root keeps the #3993 reap path.

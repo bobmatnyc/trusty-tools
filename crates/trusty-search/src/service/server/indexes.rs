@@ -374,12 +374,12 @@ pub(crate) async fn create_index_report(
     // IS serving, which is the whole difference.
     // #13265: the cold store is read BEFORE the registry; a restore registers
     // before it reaps its cold entry, so one of the two is always seen.
-    let parked = super::create_parked::parked_answer(state, &id, &req.root_path);
+    let parked = super::create_parked::parked_answer(state, &id, &req);
     if let Some(registered) = state.registry.get(&id) {
         return super::create_parked::registered_answer(&req, &registered).await;
     }
-    if let Some(body) = parked {
-        return Ok(body);
+    if let Some(answer) = parked {
+        return answer;
     }
     // Issue #2336: reject a second live index over the same canonical
     // root_path. Two registrations sharing one colocated root resolve to the

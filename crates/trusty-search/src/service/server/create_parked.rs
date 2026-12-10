@@ -9,57 +9,87 @@
 //! What: [`parked_answer`] and [`registered_answer`].
 //! Test: `parked_create_13265_tests`, `tests_same_id_root_mismatch`.
 
-use std::path::Path;
-
 use crate::core::registry::{IndexHandle, IndexId};
 
+use super::create_layout::Refusal;
 use super::helpers::{identifies_same_root, root_path_mismatch_response};
 use super::router::CreateIndexRequest;
 use super::state::SearchAppState;
 
-/// The `created: false` body for an id that is registered but not resident.
+/// The create's answer for an id that is registered but not resident.
 ///
 /// Why (#13265): see the module doc. The caller reads this BEFORE the live
 /// registry: a restore registers its handle before it reaps the cold entry,
 /// so either the cold entry or the live handle is always visible.
-/// What: `None` (today's path) for a failed entry, since re-create is its
-/// remedy; for a pending cold entry at another root, which keeps the #3993
-/// reap; and for an id in neither the cold store nor a restore. Otherwise
-/// `{id, created: false, reason: "already exists", parked: true, root_path}`.
-/// Every lookup is an in-memory map read that cannot fail. Writes nothing:
+/// What: `created: false` only for a pending, not-failed cold entry at the
+/// same root, and only when the request asks for no registration option the
+/// live answer would check (see [`asks_for_registration_options`]); with one,
+/// the `503 index_not_resident` refusal (`retryable`, `restore_via`), so the
+/// option is checked once the index is loaded, never dropped. A restore in
+/// flight with no cold entry has no root to compare, so it answers the
+/// retryable `503 index_loading`. `None` (today's path) for a failed id, a
+/// cold entry at another root (the #3993 reap), or an id in neither store.
+/// `is_failed` is read after the cold entry, so a restore failing between
+/// the reads takes today's path. Reads in-memory maps only; writes nothing:
 /// no `register`, `mark_loaded_if` or `purge`.
 /// Test: `create_on_a_parked_id_answers_created_false_and_opens_no_second_indexer`,
-/// `create_while_a_restore_is_in_flight_answers_created_false`,
+/// `create_with_an_option_on_a_parked_id_is_refused_retryably_not_dropped`,
+/// `create_while_a_restore_is_in_flight_answers_retryable_loading`,
+/// `create_at_another_root_while_a_restore_is_in_flight_never_answers_created_false`,
 /// `create_over_a_cold_entry_at_another_root_still_reaps_it`,
 /// `create_over_a_failed_cold_entry_still_registers`.
 pub(super) fn parked_answer(
     state: &SearchAppState,
     id: &IndexId,
-    root: &Path,
-) -> Option<serde_json::Value> {
-    if state.cold_store.is_failed(id) {
+    req: &CreateIndexRequest,
+) -> Option<Result<serde_json::Value, Refusal>> {
+    let Some(parked_root) = state.cold_store.pending_root(id) else {
+        // #13265: a restore with no cold entry cannot be checked against this
+        // root, and may still fail; never claim the id exists.
+        if state.cold_store.is_restore_in_flight(id) && !state.cold_store.is_failed(id) {
+            let retry = crate::service::lazy_loader::cold_reload_timeout().as_secs();
+            let (status, body) = super::index_resolve::index_loading_response(id, retry);
+            return Some(Err((status, body.0)));
+        }
+        return None;
+    };
+    // #13265: re-read after the cold entry; a failed id keeps the re-create path.
+    if !identifies_same_root(&parked_root, &req.root_path) || state.cold_store.is_failed(id) {
         return None;
     }
-    let parked_root = match state.cold_store.pending_root(id) {
-        Some(cold) if identifies_same_root(&cold, root) => cold,
-        Some(_) => return None,
-        None if state.cold_store.is_restore_in_flight(id) => root.to_path_buf(),
-        None => return None,
-    };
+    if asks_for_registration_options(req) {
+        // #13265: refused, never dropped; a search loads it, then the live
+        // answer checks the options against the real registration.
+        let (status, body) = super::degraded::residency_miss_response(&state.cold_store, id);
+        return Some(Err((status, body.0)));
+    }
     tracing::info!(
         "create_index: '{}' is registered and parked at {} — answering created:false \
          without opening a second indexer (#13265)",
         id,
         parked_root.display(),
     );
-    Some(serde_json::json!({
+    Some(Ok(serde_json::json!({
         "id": id.0,
         "created": false,
         "reason": "already exists",
         "parked": true,
         // Lossy for a non-UTF-8 path, as the resident answer is (#5827).
         "root_path": parked_root.display().to_string(),
-    }))
+    })))
+}
+
+/// Does `req` carry an option [`registered_answer`] checks against the index?
+///
+/// What: `colocated: false` (#8147), any `roots` (#7434), a size cap
+/// (#11655) or `extra_extensions` (#12936).
+/// Test: `create_with_an_option_on_a_parked_id_is_refused_retryably_not_dropped`.
+fn asks_for_registration_options(req: &CreateIndexRequest) -> bool {
+    req.colocated == Some(false)
+        || req.roots.as_ref().is_some_and(|r| !r.is_empty())
+        || req.source_file_max_bytes.is_some()
+        || req.office_file_max_bytes.is_some()
+        || req.extra_extensions.as_ref().is_some_and(|e| !e.is_empty())
 }
 
 /// The answer for an id that already has a live handle.

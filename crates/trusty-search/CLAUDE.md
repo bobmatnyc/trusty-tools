@@ -401,10 +401,14 @@ Register a new (empty) index. Idempotent: re-registering an existing id returns
   exists there; a missing store is never created. Nothing is registered and no
   store is written. `PATCH /indexes/:id` refuses a new root the same way, and
   also answers `409` while a reindex holds that index.
-- **Response 200** (registered but parked, #13265): an id whose cold entry is
-  at the same root, or whose restore is in flight, answers
+- **Response 200** (registered but parked, #13265): an id whose pending cold
+  entry is at the same root answers
   `{ "created": false, "reason": "already exists", "parked": true }` and opens
-  no second indexer. A failed cold entry, or one at another root, takes the
+  no second indexer. With `roots`, `colocated: false`, a size cap or
+  `extra_extensions` it answers the retryable `503 index_not_resident`
+  instead (options are checked once the index loads, never dropped). A
+  restore in flight with no cold entry answers the retryable
+  `503 index_loading`. A failed cold entry, or one at another root, takes the
   create path.
 - **Response 503** `index_corpus_unavailable` (#8499): the store is still
   open under an earlier registration of the same index (a deferred embed job
