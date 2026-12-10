@@ -112,6 +112,15 @@ TM_SANDBOX_DIR="$XDG_RUNTIME_DIR/tmd"
 mkdir -p "$TM_SANDBOX_DIR"
 "$TM_SANDBOX_LAUNCHER" --dir "$TM_SANDBOX_DIR" --bin "$HOME/.cargo/bin/tm" > "$XDG_RUNTIME_DIR/tmd.log" 2>&1 < /dev/null &
 TM_SANDBOX_LAUNCHER_PID=$!
+tm_sandbox_stop() {
+  test -e "$TM_SANDBOX_DIR/daemon.pid" || return 0
+  kill -TERM "$(cat "$TM_SANDBOX_DIR/daemon.pid")"
+  for _ in $(seq 1 16); do kill -0 "$TM_SANDBOX_LAUNCHER_PID" 2>/dev/null || break; sleep 0.5; done
+}
+tm_sandbox_prev_trap=$(trap -p EXIT)
+tm_sandbox_prev_trap=${tm_sandbox_prev_trap#"trap -- "}
+tm_sandbox_prev_trap=${tm_sandbox_prev_trap%" EXIT"}
+eval "trap -- 'tm_sandbox_stop || true; '${tm_sandbox_prev_trap:-''} EXIT"
 export TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE="$TM_SANDBOX_DIR/data" TRUSTY_MPM_SOCKET="$TM_SANDBOX_DIR/data/trusty-mpm/trusty-mpm.sock"
 for _ in $(seq 1 120); do
   test -S "$TRUSTY_MPM_SOCKET" && break
@@ -337,6 +346,16 @@ The repository in the run had no CI, so the first merge was refused:
 tm pr merge: refusing to merge #2 — no checks have registered yet — a merge now would land unchecked, and only `--auto` can wait for a required check (#8614); re-run `tm pr merge 2` once CI registers, or pass `--allow-no-checks` for a repo with no CI; `gh pr merge` was not called
 ```
 
+Before the merge, take the clone off the pull request branch. `tm pr merge` cleans up right after the merge, and that clean-up keeps a branch that a checkout still holds and exits `1`. This is a known bug, tracked in [issue 13251](https://github.com/bobmatnyc/trusty-tools/issues/13251):
+
+```bash
+git switch --detach
+```
+
+```text
+HEAD is now at b95ccca feat: add case-insensitive title search to notes list
+```
+
 Pass `--allow-no-checks` for a repository with no CI:
 
 ```bash
@@ -351,11 +370,12 @@ The merge happens on GitHub. Run the command in the clone. Outside a git checkou
 
 If checks are still running and you want the merge to happen when they pass, queue it instead:
 
+<!-- tutorial-exit: 1 -->
 ```bash
 tm pr merge "$PR" --repo "$REPO" --auto
 ```
 
-`--auto` arms GitHub auto-merge. Only this mode waits for a running check.
+`--auto` arms GitHub auto-merge. Only this mode waits for a running check. On a pull request that is already merged, as in the run, it refuses with `the PR is already MERGED — nothing to merge`.
 
 Use `tm pr merge`, not `gh pr merge`. The raw `gh` command skips every refusal above, including the `code-critic` verdict.
 
@@ -363,30 +383,21 @@ Use `tm pr merge`, not `gh pr merge`. The raw `gh` command skips every refusal a
 
 `tm pr cleanup` confirms that the pull request is merged, then removes its remote branch, its worktrees, its local branches and any session claim, and finally prunes stale worktree entries. It must run in the clone. Outside a git checkout it stops with `tm pr: not inside a git checkout`.
 
-The clone itself still has the pull request branch checked out. `tm pr cleanup` never removes the clone, so a dry run in the clone reports three failures:
+The clone was taken off the pull request branch before the merge, so the merge already cleaned up. A dry run in the clone finds nothing left to do:
 
-<!-- tutorial-exit: 1 -->
 ```bash
 tm pr cleanup "$PR" --repo "$REPO" --dry-run
 ```
 
 ```text
 pr: ok — #2 is MERGED (head feat/1-notes-search at b95cccab, merge commit 3b6e2c680dd691a9967c8ae72ecf03b4898f9bab)
-remote-branch: FAILED — kept origin/feat/1-notes-search: ~/projects/notes-app still holds it (#11714)
-worktree: FAILED — ~/projects/notes-app: holds feat/1-notes-search and was kept — cleanup runs its git commands in this checkout and never removes it; run `git switch --detach` in it, then `git branch -D feat/1-notes-search`; or run `tm pr cleanup 2` from the main checkout
-local-branch: FAILED — kept feat/1-notes-search: the worktree at ~/projects/notes-app has it checked out, and git refuses to delete a branch a worktree holds
+remote-branch: ok — origin/feat/1-notes-search is already gone
+worktree: ok — no worktree holds feat/1-notes-search
+local-branch: ok — no local branch left to delete
 prune: ok — would run `git worktree prune` and `git fetch --prune origin`
 ```
 
-This is a known bug, tracked in [issue 13251](https://github.com/bobmatnyc/trusty-tools/issues/13251). The workaround is to detach the clone from the branch, then run the clean-up:
-
-```bash
-git switch --detach
-```
-
-```text
-HEAD is now at b95ccca feat: add case-insensitive title search to notes list
-```
+If the clone still holds the branch, the dry run reports `FAILED` for the remote branch, the worktree and the local branch. Run `git switch --detach` in the clone, then run the clean-up:
 
 ```bash
 tm pr cleanup "$PR" --repo "$REPO"
@@ -396,7 +407,7 @@ tm pr cleanup "$PR" --repo "$REPO"
 pr: ok — #2 is MERGED (head feat/1-notes-search at b95cccab, merge commit 3b6e2c680dd691a9967c8ae72ecf03b4898f9bab)
 remote-branch: ok — origin/feat/1-notes-search is already gone
 worktree: ok — no worktree holds feat/1-notes-search
-local-branch: ok — deleted feat/1-notes-search
+local-branch: ok — no local branch left to delete
 prune: ok — pruned worktree records and fetched with --prune
 ```
 
@@ -430,9 +441,9 @@ tm watch poll: done — 0 dispatched, 0 considered
 
 `tm watch poll` lists the open issues that carry the routing label, which is `tm-agent` by default. Pass the full `owner/repo`. A bare project name fails with `could not resolve project`, unless `watch.repo` is set in the tm config. With `--dry-run` the command reports what it would dispatch and starts nothing. Change the label with `--label`. Without `--dry-run` and `--execute`, the command only lists. With `--execute`, it dispatches each issue to a managed session, the way `tm ticket` does. The run did not use `--execute`. `tm watch listen` repeats the poll on an interval.
 
-<!-- tutorial-setup: stand-in teardown; stops the sandbox tm daemon by the pid its launcher recorded, then waits for the launcher's own teardown -->
+<!-- tutorial-setup: stand-in teardown; stops the sandbox tm daemon by the pid its launcher recorded and checks the launcher's own teardown; the EXIT trap does the same if a step fails -->
 ```bash
-kill -TERM "$(cat "$TM_SANDBOX_DIR/daemon.pid")"
+tm_sandbox_stop
 wait "$TM_SANDBOX_LAUNCHER_PID"
 test ! -e "$TM_SANDBOX_DIR/daemon.pid"
 ```
