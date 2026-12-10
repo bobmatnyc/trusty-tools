@@ -37,7 +37,7 @@
 use std::path::Path;
 
 use anyhow::{Context, bail};
-use trusty_mpm::core::project_skill_tier::architect_seed::ArchitectSeed;
+use trusty_mpm::core::project_skill_tier::architect_seed::{ArchitectSeed, ArchitectSeedError};
 
 use self::plan::Disposition;
 use super::Step;
@@ -97,6 +97,42 @@ pub(crate) fn files(seed: &ArchitectSeed) -> Vec<Seeded<'_>> {
         .chain(embedded)
         .chain(skills)
         .collect()
+}
+
+/// The `WARNING` steps for the seed files `seed` lacks, one per file.
+///
+/// Why: #12878 — a seed skill or agent missing from the pinned content must
+/// not stop `tm fleet init` or `tm fleet relaunch`, yet must not pass
+/// silently either. What: one `Skipped` step per
+/// [`ArchitectSeed::missing_warnings`] line; none when nothing is missing.
+/// Test: `a_missing_seed_skill_warns_and_init_seeds_the_rest_12878`.
+pub(crate) fn warning_steps(seed: &ArchitectSeed) -> Vec<Step> {
+    seed.missing_warnings()
+        .into_iter()
+        .map(Step::Skipped)
+        .collect()
+}
+
+/// [`warning_steps`] for a seed load, or one `WARNING` step naming why the
+/// seed could not be read (its error names the file and the content).
+///
+/// Why: #12878 — a relaunch reuses the seeded `CLAUDE.md`, so even the
+/// template missing from content is a warning there, never a stop.
+/// Test: `relaunch_warns_on_a_missing_seed_and_still_starts_12878`.
+pub(crate) fn warnings_of(seed: Result<ArchitectSeed, ArchitectSeedError>) -> Vec<Step> {
+    match seed {
+        Ok(seed) => warning_steps(&seed),
+        Err(err) => vec![Step::Skipped(format!("WARNING {err}"))],
+    }
+}
+
+/// [`warnings_of`] the local content for `dir`, never fetching; the
+/// relaunch's production seed check (#12878).
+pub(crate) fn launch_warnings(dir: &Path) -> Vec<Step> {
+    warnings_of(ArchitectSeed::resolve_for(
+        dir,
+        trusty_mpm::core::content_source::Fetch::Never,
+    ))
 }
 
 /// Directories `tm fleet init` guarantees, created when absent.

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use trusty_mpm::core::architect_conversation::ConversationStart;
 use trusty_mpm::core::architect_launch::ARCHITECT_RECORDS;
+use trusty_mpm::core::content_source::Fetch;
 use trusty_mpm::core::process::PaneClaude;
+use trusty_mpm::core::project_skill_tier::architect_seed::ArchitectSeed;
 use trusty_mpm::core::twin_identity::ArmingRecord;
 use trusty_mpm::session_manager::ManagedSessionId;
 use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
@@ -31,6 +33,21 @@ thread_local! {
     static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The poller session's pane; `None` answers [`PANE`] for it too.
     static POLL_PANE: RefCell<Option<PaneState>> = const { RefCell::new(None) };
+    /// #12878: the scratch checkout [`seeds_of_fixture`] reads; `None` warns nothing.
+    static SEED_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The relaunch's seed check against [`SEED_ROOT`], never the host content.
+fn seeds_of_fixture(_: &Path) -> Vec<Step> {
+    match SEED_ROOT.with(|r| r.borrow().clone()) {
+        Some(root) => super::super::seed::warnings_of(ArchitectSeed::resolve_in(
+            &root,
+            None,
+            None,
+            Fetch::Never,
+        )),
+        None => Vec::new(),
+    }
 }
 
 fn pane(name: &str) -> PaneState {
@@ -270,6 +287,7 @@ const STUB: Ops = Ops {
     claim: claim_free,
     resume: resume_daemon,
     start: start_bound,
+    seed_warnings: seeds_of_fixture,
 };
 
 /// A scratch home and Architect directory, with the stubs' state planted.
@@ -365,6 +383,30 @@ fn relaunch_starts_the_absent_architect_and_registers_it_12839() {
     ] {
         assert!(text.contains(&want), "{want}: {text}");
     }
+}
+
+/// #12878: content missing a seed skill does not stop a relaunch. The report
+/// warns, naming the file and the content origin, and the Architect starts.
+#[test]
+fn relaunch_warns_on_a_missing_seed_and_still_starts_12878() {
+    let checkout = super::super::tests::checkout_without("architect/skills/trusty-tools.md");
+    let root = std::fs::canonicalize(checkout.path()).unwrap();
+    SEED_ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    let report = fx.relaunch(ops);
+    SEED_ROOT.with(|r| *r.borrow_mut() = None);
+    let report = report.expect("a missing seed skill does not stop the relaunch");
+    let text = report.render();
+    assert!(!report.failed(), "{text}");
+    assert!(calls().contains(&"start tm-architect".to_owned()), "{text}");
+    assert!(
+        text.contains("WARNING")
+            && text.contains("instructions/architect/skills/trusty-tools.md")
+            && text.contains(&root.display().to_string()),
+        "{text}"
+    );
 }
 
 /// #12839: a stopped record of a kind the daemon resumes still goes through

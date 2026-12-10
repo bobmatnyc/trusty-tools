@@ -1797,6 +1797,59 @@ mod il_init_tests;
 #[path = "dashboard_agent_tests.rs"]
 mod dashboard_agent_tests;
 
+/// A scratch checkout carrying the repository's content minus `gone`
+/// (relative to `content/instructions/`), for a seed-skew test (#12878).
+pub(super) fn checkout_without(gone: &str) -> tempfile::TempDir {
+    let checkout = tempfile::tempdir().unwrap();
+    let repo = trusty_common::test_harness::test_repo_root().expect("resolve the checkout");
+    copy_tree(&repo.join("content"), &checkout.path().join("content"));
+    std::fs::create_dir_all(checkout.path().join(".git")).unwrap();
+    std::fs::write(checkout.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::remove_file(checkout.path().join("content/instructions").join(gone)).unwrap();
+    checkout
+}
+
+/// #12878: a content source missing one seed skill still seeds the Architect.
+/// Init warns, naming the file and the content origin, and writes the rest.
+/// A missing `CLAUDE.md` template, which the Architect cannot run without,
+/// still refuses before any write.
+#[test]
+fn a_missing_seed_skill_warns_and_init_seeds_the_rest_12878() {
+    let fx = Fixture::new();
+    let checkout = checkout_without("architect/skills/trusty-tools.md");
+    let root = std::fs::canonicalize(checkout.path()).unwrap();
+    let report = init_with_seed(&fx.dir(), fx.home(), false, NO_TMUX, None, |_| {
+        ArchitectSeed::resolve_in(&root, None, None, Fetch::Never)
+    })
+    .expect("a missing seed skill does not stop init");
+    let text = report.render();
+    assert!(!report.failed(), "{text}");
+    assert!(
+        text.contains("WARNING")
+            && text.contains("instructions/architect/skills/trusty-tools.md")
+            && text.contains(&root.display().to_string()),
+        "{text}"
+    );
+    assert!(fx.dir().join("CLAUDE.md").is_file(), "{text}");
+    assert!(
+        fx.dir()
+            .join(".claude/skills/tm-fleet-check/SKILL.md")
+            .is_file()
+    );
+    assert!(!fx.dir().join(".claude/skills/trusty-tools").exists());
+
+    let fx = Fixture::new();
+    let checkout = checkout_without("architect/templates/CLAUDE.md");
+    let root = checkout.path().to_path_buf();
+    let err = init_with_seed(&fx.dir(), fx.home(), false, NO_TMUX, None, |_| {
+        ArchitectSeed::resolve_in(&root, None, None, Fetch::Never)
+    })
+    .expect_err("the CLAUDE.md template is required");
+    let text = format!("{err:#}");
+    assert!(text.contains("architect/templates/CLAUDE.md"), "{text}");
+    assert!(!fx.dir().exists(), "the project directory was created");
+}
+
 /// Copy the tree at `from` to `to`, files and directories only.
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
