@@ -65,7 +65,7 @@ async fn hits(state: &Arc<SearchAppState>, name: &str) -> usize {
     let query = serde_json::from_value(serde_json::json!({ "text": PROBE })).expect("query");
     match super::search::search_report(state, name, query).await {
         Ok(body) => body["results"].as_array().map_or(0, Vec::len),
-        Err((s, b)) => panic!("search refused with {s}: {}", b.0),
+        Err((s, b)) => panic!("search refused with {s}: {}", b),
     }
 }
 
