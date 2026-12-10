@@ -206,3 +206,21 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
     assert!(!parity::render(&rep).contains("proof record"));
     Ok(())
 }
+
+/// #13234: a poller-only `pm_message` the live side raised and the ack then
+/// answered before the shadow's next read is ack-raced. The evidence is the
+/// shadow side's: the live triage never holds a row the live side raised.
+/// `Q` (acked after the shadow's next read) and `R` (never acked) stay in.
+/// Red on 2576574357: the poller-only arm read live held rows, so it was 0.
+#[test]
+fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true, true)?;
+    assert_eq!(rep.alerts.poller_only, 2, "P left out, Q and R kept: {rep:?}");
+    let record = proof(&rep);
+    let line = "  alerts poller-only pppppppppppp@2023-11-15T00:01:30Z mcp:p: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake held it as answered\n";
+    assert!(record.contains(line), "{record}");
+    let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
+    assert!(record.starts_with(head), "{record}");
+    Ok(())
+}
