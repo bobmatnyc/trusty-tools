@@ -42,6 +42,7 @@ mod cycle;
 pub mod dep_health;
 pub mod digest;
 mod dry_keys;
+mod effort_step;
 mod events;
 mod host;
 mod inbox_alerts;
