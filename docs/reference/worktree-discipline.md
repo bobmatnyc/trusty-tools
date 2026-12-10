@@ -210,6 +210,33 @@ raced when two sessions paused at once (#7782), and left the fast-forward watch
 blocked on a dirty sessions log. `**/.trusty-mpm/*` in `.gitignore` covers the
 store; do not re-add a `!.trusty-mpm/sessions/` negation.
 
+## Linking a Private Settings File Into a New Worktree
+
+A project's git-ignored private settings file (`<main-checkout>/.env.local`)
+does not exist in a fresh worktree. An agent cannot create it there: the PM
+guard refuses any `ln` or `cp` command that names the file, because it is in
+the guard's secret-bearing class (#7266). No `tm` verb provisions it (#10756).
+
+This step is manual by design. A person runs it once per new worktree, from a
+shell in the main checkout:
+
+```bash
+ln -s "$PWD/.env.local" <worktree>/.env.local
+```
+
+A symlink keeps one copy of the private file, so an edit in the main checkout
+reaches every worktree. Copy the file instead only when a worktree must hold
+different values.
+
+Check it worked from the worktree:
+
+```bash
+ls -l <worktree>/.env.local
+```
+
+The listing shows a link to `<main-checkout>/.env.local`. A missing file or a
+dangling link fails the check.
+
 ## Resuming parked work
 
 Claude Code mints a fresh isolation worktree for every isolated dispatch. The

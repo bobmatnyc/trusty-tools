@@ -296,7 +296,8 @@ pub(crate) async fn list_indexes_report(
 /// code.
 /// Test: `create_over_the_socket_matches_the_http_body`,
 /// `a_root_the_allowlist_has_not_approved_is_refused_and_registers_nothing` in
-/// `crate::service::rpc::writes`.
+/// `crate::service::rpc::writes`;
+/// `mcp_create_index_carries_the_fda_notice_for_an_external_root` (#12587).
 pub(crate) async fn create_index_report(
     state: &Arc<SearchAppState>,
     mut req: CreateIndexRequest,
@@ -406,6 +407,8 @@ pub(crate) async fn create_index_report(
         super::create_size_caps::report_unapplied(&req, &registered, &mut body);
         // #12936: so do the extra extensions.
         super::create_extra_extensions::report_unapplied(&req, &registered, &mut body);
+        // #12587: Full Disk Access is named only for an external root.
+        crate::service::warm_boot::fda::attach_notice(&registered_root, &mut body);
         return Ok(body);
     }
     // Issue #2336: reject a second live index over the same canonical
@@ -960,7 +963,7 @@ pub(crate) async fn create_index_report(
     // Push event so connected dashboards refresh their index list without a
     // page reload (mirrors the trusty-memory `palace_created` pattern).
     state.emit(DaemonEvent::IndexRegistered { id: req.id.clone() });
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "id": req.id,
         "created": true,
         // DOC-37: echo the derived identity so a caller registering an index
@@ -968,5 +971,9 @@ pub(crate) async fn create_index_report(
         "repo_identity": repo_identity,
         // #10532: the resolved exclude profile, `name@hash`.
         "profile": resolved_profile.label(),
-    }))
+    });
+    // #12587 AC3: a root on an external or network volume carries the one
+    // conditional Full Disk Access notice; a local root carries none.
+    crate::service::warm_boot::fda::attach_notice(&registered.root_path, &mut body);
+    Ok(body)
 }

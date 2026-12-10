@@ -107,10 +107,10 @@ class Paths:
     def test_text_before_the_header_is_still_transformed(self) -> None:
         blk = block(f"{TABLE}\n{NAME_LINE}\n{SOURCE}", "````")
         text, vizzes, named = self.play(f"Plan ready.\n{NAME_LINE} before\n\n{blk}")
-        self.assertEqual(text, "Plan ready.\n\n" + blk)
+        self.assertEqual(text, f"Plan ready.\n{NAME_LINE} before\n\n{blk}")  # #13196: not the last line, so shown
         self.assertEqual(vizzes, [])
         if self.names_thread:
-            self.assertEqual([n["name"] for n in named], ["Fixture approval before"])
+            self.assertEqual(named, [])
 
     def test_a_viz_before_the_header_is_still_extracted(self) -> None:
         blk = block(f"{TABLE}\n{SOURCE}")
@@ -130,11 +130,11 @@ class Paths:
     def test_a_mid_line_or_lower_case_header_does_not_start_a_block(self) -> None:
         reply = f"Intro.\nSee Pending action wa-1 mid-line.\npending action wa-2 lower.\n{NAME_LINE}\n{TABLE}"
         text, vizzes, named = self.play(reply)
-        self.assertNotIn("thread-name", text)
+        self.assertIn(NAME_LINE, text)  # #13196: the table follows it, so it is not the last line
         self.assertTrue(text.startswith("Intro.\nSee Pending action wa-1 mid-line.\npending action wa-2 lower."), text)
         self.assertEqual([v["kind"] for v in vizzes], ["table"])
         if self.names_thread:
-            self.assertEqual([n["name"] for n in named], ["Fixture approval"])
+            self.assertEqual(named, [])
 
 
 class LiveCase(ChatCase):

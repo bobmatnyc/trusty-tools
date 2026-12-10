@@ -86,6 +86,9 @@ BAND = [
     [30.5, 16, 300, 70, 0, "open"], [5.0, 16, 150, 70, 0, "open"], [5.0, 16, 150, 70, 0, "hold"],
     [5.0, 16, 300, 70, 0, "weird"], [4.0, 4, 250, 50, 0, None], [7.5, 4, 250, 50, 0, "open"],
     [0.0, 16, 300, 70, 255, None], [0.0, 16, 300, 70, 256, None],
+    # #11826 (D0w): swap stops only under 20% free memory; 72/open replays 12-09 14:43.
+    [0.0, 16, 300, 72, 300, "open"], [0.0, 16, 300, 19, 256, None],
+    [0.0, 16, 300, None, 256, None], [0.0, 16, 300, 20, 256, None],
 ]
 
 BAND_ALERTS = [
@@ -124,7 +127,9 @@ HOST = [
     {"case": "every_alert", "probe": probe((50.0, 40.0, 33.3), disk=(2**40, 2**40 - 2**30, 2**30),
                                            swap=2048.0, mem=10.0), "state": {"band": "open"}},
     {"case": "idle_swap_keeps_open", "probe": probe((1.0, 1.0, 1.0), swap=6800.0, activity=255), "state": {"band": "open"}},
-    {"case": "active_swap_stops", "probe": probe((1.0, 1.0, 1.0), activity=256), "state": {"band": "open"}},
+    # #11826 (D0w): swap activity stops the band only with memory free unknown or under 20%.
+    {"case": "active_swap_stops", "probe": probe((1.0, 1.0, 1.0), mem=None, activity=256), "state": {"band": "open"}},
+    {"case": "active_swap_ample_mem_keeps_open", "probe": probe((1.0, 1.0, 1.0), mem=72.0, activity=300), "state": {"band": "open"}},
 ]
 
 

@@ -228,7 +228,8 @@ pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, 
 /// [`NOT_SAVED`]. Otherwise, or when
 /// the answer already ends in either line, it is unchanged (borrowed). The
 /// model's text may hold the requested answer, so it is qualified, not cut;
-/// the line follows on its own paragraph. An empty `calls` (no record)
+/// the line follows on its own paragraph, before a closing thread-name line
+/// (#13237). An empty `calls` (no record)
 /// counts as nothing saved.
 /// #13178 part B: a model that writes nothing can answer "Remember X" with
 /// "Noted." or "Done — ... is saved.", words no reply pattern can hold. So,
@@ -253,13 +254,15 @@ pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, 
 /// `super::tests::store_claims_tests::a_remember_request_after_a_successful_memory_write_is_unchanged`,
 /// `super::tests::store_claims_tests::a_save_request_is_backed_by_a_file_save_but_a_remember_request_is_not`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
-/// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`.
+/// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
+/// `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`.
 pub(crate) fn checked_for<'a>(
     answer: &'a str,
     question: &str,
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
-    let kept = answer.trim_end();
+    // #13237: the checks and the line go before a closing thread-name line.
+    let (kept, _) = super::writing::split_name(answer);
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
         return Cow::Borrowed(answer);
     }
@@ -289,7 +292,7 @@ pub(crate) fn checked_for<'a>(
         None
     };
     match line {
-        Some(line) => Cow::Owned(format!("{kept}\n\n{line}")),
+        Some(line) => Cow::Owned(super::writing::with_note(answer, line)),
         None => Cow::Borrowed(answer),
     }
 }

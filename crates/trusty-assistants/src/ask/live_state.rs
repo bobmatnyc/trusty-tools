@@ -598,5 +598,6 @@ pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &st
         tool_calls = turn.calls.len(),
         "ask: the answer named an id or title no connector returned this turn; marked unverified",
     );
-    format!("{out}\n\n{UNVERIFIED_NOTE}")
+    // #13237: before a closing thread-name line.
+    super::writing::with_note(&out, UNVERIFIED_NOTE)
 }

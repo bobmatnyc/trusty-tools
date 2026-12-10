@@ -30,6 +30,12 @@ Other exports:
   CodeMirror. A failed load or a throw mounts the textarea instead.
   `src/fallback.js` imports no CodeMirror code, so it still works when the
   bundle does not load.
+- `createMdReadView(host, { value, ariaLabel })`: the rendered read view
+  (#13233). Tables, task lists, nested lists and code blocks show as HTML
+  elements built with `textContent`, so raw HTML in the text stays text.
+  Links and images show their label only. The handle has `kind` `"rendered"`,
+  and `getValue()` returns `value` byte for byte. Edit with `createMdEditor`.
+- `renderMarkdown(element, text)`: the same rendering into an element.
 - `createLazyViews({ mount, unmount, cap, rootMargin })`: mounts a view
   for each observed element when it comes near the viewport. It keeps at most
   `cap` views (default 40) and destroys the oldest off-screen view first.

@@ -117,11 +117,6 @@ fn refuse_hidden(key: &str, text: &str) -> Result<(), MailError> {
 
 // See #12453: the chat window strips these from every answer, so a draft
 // holding one would hide text from the owner who approves it.
-/// A line the window drops as a thread name: `thread_names.py` `_LINE_RE`,
-/// any case, after optional whitespace and `-`/`+`/`>` markers.
-static THREAD_NAME_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:").expect("static regex")
-});
 /// The opening of a block the window renders as a chart, not text:
 /// `viz.py` `BLOCK_RE`, widened to any case and any following text.
 static VIZ_OPEN: LazyLock<Regex> =
@@ -134,7 +129,7 @@ static VIZ_OPEN: LazyLock<Regex> =
 fn refuse_window_hidden(key: &str, text: &str) -> Result<(), MailError> {
     let hidden = if VIZ_OPEN.is_match(text) {
         "a ```viz block"
-    } else if text.split('\n').any(|line| THREAD_NAME_LINE.is_match(line)) {
+    } else if text.split('\n').any(super::writing::is_name_line) {
         "a `thread-name:` line"
     } else {
         return Ok(());

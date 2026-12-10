@@ -26,6 +26,7 @@ use super::memory_write::{
     MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, socket, write_palace,
 };
 use super::owner_turns::AskTurn;
+use super::writing::with_note;
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::{REPLACES_QUEUED, execute_in_palace};
 
@@ -187,7 +188,8 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
 /// `answer` with this turn's queued forgets settled (see the module doc).
 ///
 /// Every outcome is stated in the answer, after the model's own words, so a
-/// model that said "forgotten" cannot hide a refusal or a failed delete.
+/// model that said "forgotten" cannot hide a refusal or a failed delete;
+/// before a closing thread-name line (#13237).
 /// Test: `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
 /// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`,
@@ -205,16 +207,16 @@ pub(crate) async fn settle(
     let assistant = home.id().as_str();
     let own = match write_palace(home, own_palace_of(home)) {
         Ok(own) => own,
-        Err(e) => return format!("{answer}\n\nNothing was forgotten: {e}"),
+        Err(e) => return with_note(&answer, &format!("Nothing was forgotten: {e}")),
     };
     if let [id] = ids.as_slice() {
         return match delete(assistant, &own, id).await {
-            Ok(()) => format!("{answer}\n\nForgot drawer {id}."),
-            Err(e) => format!("{answer}\n\nDrawer {id} was not forgotten: {e}"),
+            Ok(()) => with_note(&answer, &format!("Forgot drawer {id}.")),
+            Err(e) => with_note(&answer, &format!("Drawer {id} was not forgotten: {e}")),
         };
     }
     let mut notice = format!(
-        "{answer}\n\nNothing was forgotten: this turn asked to remove {} drawers, and a forget \
+        "Nothing was forgotten: this turn asked to remove {} drawers, and a forget \
          that matches more than one asks first. Which one did you mean?",
         ids.len()
     );
@@ -239,7 +241,7 @@ pub(crate) async fn settle(
         Ok(Err(e)) => notice.push_str(&format!("\nName the one you meant ({e}).")),
         Err(e) => notice.push_str(&format!("\nName the one you meant ({e}).")),
     }
-    notice
+    with_note(&answer, &notice)
 }
 
 /// Each of `ids`' text in the own palace, for the owner to choose from; a

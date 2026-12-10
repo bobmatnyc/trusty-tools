@@ -10,6 +10,7 @@ use std::fs;
 use common::{key, record};
 use sched_support::{T0, layout};
 use trusty_architect::classify::{PaneState, evaluate, parse_pane};
+use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::sched::parity;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -143,17 +144,23 @@ fn window8_owner_kinds_join_as_matched_or_one_sided_rows() -> TestResult {
     Ok(())
 }
 
+/// The poller-only `c` row's id and its `pm-messages.jsonl` line (#13234).
+const C: &str = "49e725834175";
+const C_MSG: &str =
+    r#"{"ts": "2023-11-15T00:01:20Z", "session": "mcp:c", "kind": "decision", "text": "c"}"#;
+
 /// Writes the window-8 ack race. Scheduler-only `pm_message` alerts at T0,
 /// each held by the live triage as answered except `f`: `a`'s ack comes
 /// 500 s after the cycle start; `b`'s earliest ack or reply 45 s after (a
 /// reply, its ack later); `e`'s earliest 60 s before (a reply), though its
 /// ack is 50 s after; `f` has an ack 20 s after but no held row. Poller-only
-/// `c` is held 40 s after its window starts. `raced` false writes no held,
-/// ack or reply rows.
+/// `c` is held 40 s after its window starts; its message arrived at
+/// 00:01:20, after that window's 00:01:00 start (#13234), and its id is
+/// `sha1(C_MSG)[:12]`. `raced` false writes no held, ack or reply rows.
 fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Report> {
     let l = layout(dir);
     fs::create_dir_all(dir.join("inbox"))?;
-    let (a, b, c) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc");
+    let (a, b, c) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb", C);
     let (e, f) = ("eeeeeeeeeeee", "ffffffffffff");
     let mut first = vec![key("tm-a", "ctx", "31")];
     for (s, id) in [("mcp:a", a), ("mcp:b", b), ("mcp:e", e), ("mcp:f", f)] {
@@ -200,6 +207,13 @@ fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Re
     fs::write(dir.join("inbox/triage.jsonl"), triage)?;
     fs::write(dir.join("inbox/pm-acks.jsonl"), acks)?;
     fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
+    // #13234: the poller-only arm joins `c` to its message's arrival.
+    fs::write(dir.join("inbox/pm-messages.jsonl"), format!("{C_MSG}\n"))?;
+    let inbox = Inbox {
+        dir: dir.join("inbox"),
+    };
+    let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, [C], "C is sha1(C_MSG)[:12]");
     Ok(parity::load(&l, T0)?)
 }
 
@@ -217,25 +231,56 @@ fn verdict_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// #11826 window 8: a scheduler-only `pm_message` the live triage held as
-/// answered, whose earliest ack or reply came 0-120 s after the shadow cycle
-/// start, is counted on one information line (and the poller-only one held
-/// within 120 s of its window start); the verdict and both percentages do
-/// not move. Red on origin/main: the report had no such line. Red on
-/// 4d31d49674: it timed the triage row, not the ack, and counted `a` and `e`.
+/// #11826 window 8, Dfp ruling ("Exclude them"): a scheduler-only
+/// `pm_message` the live triage held as answered, whose earliest ack or
+/// reply came 0-120 s after the shadow cycle start (`b`), and a poller-only
+/// one acked before the next shadow read (`c`, #13234) leave the comparison
+/// and are listed in the proof record; `a`, `e` and `f` stay in. Red on
+/// origin/main: the report had no such line. Red on 4d31d49674: it timed
+/// the triage row, not the ack, and counted `a` and `e`. Red on 2576574357:
+/// the rows were counted, not excluded.
 #[test]
-fn window8_ack_raced_pm_messages_are_counted_but_not_discounted() -> TestResult {
+fn window8_ack_raced_pm_messages_are_excluded_with_a_proof_record() -> TestResult {
     let (with, without) = (tempfile::tempdir()?, tempfile::tempdir()?);
     let raced = ack_race_fixture(with.path(), true)?;
     let plain = ack_race_fixture(without.path(), false)?;
     let (text, base) = (parity::render(&raced), parity::render(&plain));
-    let line = "pm_message ack-raced, not discounted: scheduler-only";
-    assert!(text.contains(&format!("{line} 1, poller-only 1")), "{text}");
-    assert!(base.contains(&format!("{line} 0, poller-only 0")), "{base}");
-    assert_eq!((raced.alerts, raced.wakes), (plain.alerts, plain.wakes));
-    assert_eq!(raced.alerts.scheduler_only, 4, "{text}");
-    assert_eq!(raced.alerts.poller_only, 1, "{text}");
-    assert_eq!(verdict_lines(&text), verdict_lines(&base));
+    let line = "pm_message ack-raced rows excluded (#11826 Dfp): alerts";
+    let wakes = "wakes 0 (scheduler-only 0, poller-only 0)";
+    let want = format!("{line} 2 (scheduler-only 1, poller-only 1), {wakes}\n");
+    assert!(text.contains(&want), "{text}");
+    let want = format!("{line} 0 (scheduler-only 0, poller-only 0), {wakes}\n");
+    assert!(base.contains(&want), "{base}");
+    assert_eq!(
+        (plain.alerts.scheduler_only, plain.alerts.poller_only),
+        (4, 1)
+    );
+    assert_eq!(raced.alerts.scheduler_only, 3, "{text}");
+    assert_eq!(raced.alerts.poller_only, 0, "{text}");
+    assert_eq!(raced.alerts.matched, plain.alerts.matched);
+    assert_eq!(raced.wakes, plain.wakes);
     assert_eq!(verdict_lines(&text).len(), 5, "{text}");
+    let th = trusty_architect::sched::cutover::Thresholds::default();
+    let full = parity::render_by_kind(&raced, &th, Some(0));
+    assert!(
+        full.contains("  alerts scheduler-only bbbbbbbbbbbb@"),
+        "{full}"
+    );
+    assert!(
+        full.contains(&format!("  alerts poller-only {C}@")),
+        "{full}"
+    );
+    // #11826 Architect ruling (b): sched-only observed, poller-only inferred.
+    let label = |id: &str| full.lines().find(|l| l.contains(id)).map(str::to_owned);
+    let b = label("bbbbbbbbbbbb@").unwrap_or_default();
+    let c = label(&format!("{C}@")).unwrap_or_default();
+    assert!(b.contains(": observed: "), "{full}");
+    assert!(
+        c.contains(": inferred: ") && !c.contains("observed"),
+        "{full}"
+    );
+    for id in ["aaaaaaaaaaaa@", "eeeeeeeeeeee@", "ffffffffffff@"] {
+        assert!(!full.contains(id), "{id}: {full}");
+    }
     Ok(())
 }

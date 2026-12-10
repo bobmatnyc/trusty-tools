@@ -165,15 +165,17 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
 
     def show_block(text: str) -> None:
         blocks.append(text)
-        if not gate_open:  # the first block text: settle the name filter, keep a blank line before the block
+        if not gate_open:  # the first block text: show the held head text, keep a blank line before the block
             gate_open.append(True)
-            send(names.finish()[0])
+            send(names.flush())  # #13196: a name line before the block is not the reply's last line
             done = "".join(sent)
+            head_shown.append(done)
             if done.strip():
                 send("\n" * max(0, 2 - (len(done) - len(done.rstrip("\n")))))
-        send(text)
+        send(names.feed(text))  # #13196: the block's final name line names the thread; the rest stays as stored
 
     gate_open: list[bool] = []
+    head_shown: list[str] = []  # #13196: the block's name line is judged with the head's fences
     blocks: list[str] = []
     try:
         for seq, step in enumerate(script):
@@ -200,7 +202,8 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
         tail, name = names.finish()
         send(tail)
         if shown and blocks and "text" in shown:  # a table viz redraws the reply from its takeaway
-            shown = {**shown, "text": pending_action.attach(shown["text"], "".join(blocks))}
+            kept = pending_action.split_block_name("".join(blocks), "".join(head_shown))[0]
+            shown = {**shown, "text": pending_action.attach(shown["text"], kept)}
         if shown:
             handler._send_event("viz", shown)
         stored = True

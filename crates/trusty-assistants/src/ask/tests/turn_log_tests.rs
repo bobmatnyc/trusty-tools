@@ -195,3 +195,45 @@ fn a_line_without_origin_still_reads_and_one_with_it_round_trips() {
     let turns = log.load().unwrap().turns;
     assert_eq!(turns.last(), Some(&record));
 }
+
+/// #13225: stored turns replay without the window's naming request and
+/// without their closing `thread-name:` line, including lines logged before
+/// the fix; the new question keeps its naming request, so a window turn is
+/// still asked for its name.
+#[test]
+fn replay_drops_the_naming_request_and_name_line() {
+    use crate::ask::owner_turns::WINDOW_NAME_REQUEST;
+    use crate::ask::turn_log::replay;
+    // Two old-format window turns: the first seeds the transcript, the
+    // second goes through the loop over the rest.
+    let turns = [
+        TurnRecord::now(
+            &format!("Plan the review{WINDOW_NAME_REQUEST}"),
+            "Here is a plan.\n\nthread-name: Review plan",
+        ),
+        TurnRecord::now(
+            &format!("Move it to Friday{WINDOW_NAME_REQUEST}"),
+            "Moved.\n\n**thread-name:** Review plan\n",
+        ),
+        TurnRecord::now("A plain question", "A plain answer."),
+    ];
+    let current = format!("And the agenda?{WINDOW_NAME_REQUEST}");
+    let messages = replay("system", &turns, &current).messages();
+    let texts: Vec<String> = messages
+        .iter()
+        .map(|m| m.content.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "system",
+            "Plan the review",
+            "Here is a plan.",
+            "Move it to Friday",
+            "Moved.",
+            "A plain question",
+            "A plain answer.",
+            current.as_str(),
+        ]
+    );
+}

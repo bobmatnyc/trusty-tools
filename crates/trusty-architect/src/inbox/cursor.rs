@@ -54,12 +54,19 @@ impl Message {
         as_str(get(&self.msg, "source")) == Some("mcp")
             || get(&self.msg, "session")
                 .filter(|s| truthy(s))
-                .is_some_and(|s| py_str(s).starts_with("mcp:"))
+                .is_some_and(|s| is_mcp_session(&py_str(s)))
     }
 
     pub(crate) fn field(&self, k: &str) -> Option<&PyValue> {
         get(&self.msg, k)
     }
+}
+
+/// The session arm of [`Message::is_mcp`]: an `mcp:*` session is the MCP
+/// channel's. Shared with the parity ack-race rule (#13234), which has the
+/// row's session but not the message.
+pub fn is_mcp_session(session: &str) -> bool {
+    session.starts_with("mcp:")
 }
 
 /// `ValueError` / `ReplyRequired` text of a refused ack.

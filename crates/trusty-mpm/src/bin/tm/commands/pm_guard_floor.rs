@@ -382,6 +382,7 @@ fn universal_floor(
     // No secret value reaches the transcript; #8939: the same gated decision
     // as the guarded path, so the Architect's `tm env` exemption holds here.
     // #8625: the deny carries its own label (`kuzu-store-read`, ruling Q7).
+    // #13183: a `[pm_guard.rules]` key lifts the same script-body arms here too.
     evaluate_secret_file_read_gated(tool_name, tool_input, hook_cwd, gate)
 }
 

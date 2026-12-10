@@ -305,6 +305,7 @@ universal = [
   "tm-epic",
   "tm-estimation",
   "tm-git-file-tracking",
+  "tm-guards",
   "tm-init",
   "tm-issues-prune",
   "tm-memory-import",

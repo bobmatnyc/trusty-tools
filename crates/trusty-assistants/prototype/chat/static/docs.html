@@ -35,7 +35,6 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
 .block-body[hidden] { display: none; }
 .block-view { cursor: text; }
 .block-view:empty, .block-body[hidden] + .block-view, .block.has-view > .block-body { display: none; }
-.kind-code .block-view .cm-content, .kind-table .block-view .cm-content, .kind-front_matter .block-view .cm-content { font-family: var(--trusty-mono); font-size: 13px; }
 .md-edit { border: 1.5px solid var(--trusty-border); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); max-height: 70vh; overflow: auto; }
 .kind-heading .block-body { font-family: var(--trusty-display); font-weight: 600; font-size: 17px; }
 .kind-code .block-body, .kind-table .block-body, .kind-front_matter .block-body { font-family: var(--trusty-mono); font-size: 13px; background: var(--trusty-surface-raised); padding: var(--trusty-space-1) var(--trusty-space-2); border-radius: var(--trusty-radius-sm); overflow-x: auto; }
@@ -152,10 +151,10 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
   let mdLoad = null, lazy = null;
   const md = () => mdLoad || (mdLoad = import(document.querySelector('meta[name="md-editor"]').content)
     .catch((e) => { console.error("md-editor: using plain text and the textarea:", e); return null; }));
-  function readViews(m) { // one readonly view per block, mounted near the viewport, at most 40 live
+  function readViews(m) { // one read view per block near the viewport, at most 40 live
     lazy = m.createLazyViews({ cap: 40, unmount: (wrap) => wrap.classList.remove("has-view"), mount: (wrap) => {
-      const ed = m.createMdEditor(wrap.querySelector(".block-view"), { value: wrap.querySelector(".block-body").textContent,
-        readonly: true, ariaLabel: "Block " + (Number(wrap.dataset.index) + 1) });
+      const ed = m.createMdReadView(wrap.querySelector(".block-view"), { value: wrap.querySelector(".block-body").textContent,
+        ariaLabel: "Block " + (Number(wrap.dataset.index) + 1) });
       wrap.classList.add("has-view");
       return ed;
     } });
@@ -195,7 +194,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     body.tabIndex = 0; body.title = "Click to edit this block";
     body.onclick = () => edit(wrap, b);
     body.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); edit(wrap, b); } };
-    const view = el("div", "block-view"); // #13102: the readonly CodeMirror view mounts here
+    const view = el("div", "block-view"); // #13233
     view.tabIndex = 0; view.title = body.title;
     view.onclick = () => { if (!String(getSelection())) edit(wrap, b); }; // a drag-select to copy does not open the editor
     view.onkeydown = body.onkeydown;

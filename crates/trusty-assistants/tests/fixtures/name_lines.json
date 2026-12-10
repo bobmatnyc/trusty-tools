@@ -1,0 +1,178 @@
+{
+  "cases": [
+    {
+      "id": "final-plain",
+      "input": "Done.\n\nthread-name: Weekly plan",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "marker-bold-tag",
+      "input": "Done.\n\n**thread-name:** Weekly plan",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "marker-italic-tag",
+      "input": "Done.\n\n*thread-name*: Weekly plan",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "marker-backticks",
+      "input": "Done.\n\n`thread-name: Weekly plan`",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "marker-list",
+      "input": "Done.\n\n- thread-name: Weekly plan",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "marker-quote",
+      "input": "Done.\n\n> thread-name: Weekly plan",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "marker-case",
+      "input": "Done.\n\n**Thread-Name**: Weekly plan",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "fenced-name-alone",
+      "input": "Example:\n\n```\nthread-name: Not a name\n```",
+      "text": "Example:\n\n```\nthread-name: Not a name\n```",
+      "name": null
+    },
+    {
+      "id": "fenced-name-last-unclosed",
+      "input": "Example:\n```text\nthread-name: Not a name\n",
+      "text": "Example:\n```text\nthread-name: Not a name\n",
+      "name": null
+    },
+    {
+      "id": "fenced-example-and-final",
+      "input": "Example:\n\n```\nthread-name: Not a name\n```\n\nthread-name: Real name",
+      "text": "Example:\n\n```\nthread-name: Not a name\n```",
+      "name": "Real name"
+    },
+    {
+      "id": "quoted-not-last",
+      "input": "Intro.\n> thread-name: quoted example\nMore text.",
+      "text": "Intro.\n> thread-name: quoted example\nMore text.",
+      "name": null
+    },
+    {
+      "id": "plain-not-last",
+      "input": "thread-name: early\n\nThe answer.",
+      "text": "thread-name: early\n\nThe answer.",
+      "name": null
+    },
+    {
+      "id": "two-name-lines",
+      "input": "A.\nthread-name: first\n\nthread-name: second\n",
+      "text": "A.\nthread-name: first",
+      "name": "second"
+    },
+    {
+      "id": "trailing-blanks",
+      "input": "Done.\n\nthread-name: Weekly plan\n\n \n",
+      "text": "Done.",
+      "name": "Weekly plan"
+    },
+    {
+      "id": "empty-name",
+      "input": "Done.\n\nthread-name:\n",
+      "text": "Done.",
+      "name": null
+    },
+    {
+      "id": "over-long-name",
+      "input": "Done.\nthread-name: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "text": "Done.",
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    {
+      "id": "no-name-byte-for-byte",
+      "input": "Totals\n```\n",
+      "text": "Totals\n```\n",
+      "name": null
+    },
+    {
+      "id": "not-saved-after-name-13237",
+      "input": "Text.\n\nthread-name: X\n\nNot saved: the note was not stored.",
+      "text": "Text.\n\nthread-name: X\n\nNot saved: the note was not stored.",
+      "name": null
+    },
+    {
+      "id": "closed-fence-before-name",
+      "input": "```\ncode\n```\nthread-name: X",
+      "text": "```\ncode\n```",
+      "name": "X"
+    },
+    {
+      "id": "two-notes-before-name",
+      "input": "Body.\n\nNot saved: the note was not stored.\n\nForgot: the old marker was not removed.\n\nthread-name: X",
+      "text": "Body.\n\nNot saved: the note was not stored.\n\nForgot: the old marker was not removed.",
+      "name": "X"
+    },
+    {
+      "id": "unclosed-fence-before-name",
+      "input": "```\ncode\nthread-name: X",
+      "text": "```\ncode\nthread-name: X",
+      "name": null
+    },
+    {
+      "id": "after-ta-request-block",
+      "input": "Here is the request.\n\n```ta-request\n{\"title\": \"Fixture request\"}\n```\n\nthread-name: Fixture request",
+      "text": "Here is the request.\n\n```ta-request\n{\"title\": \"Fixture request\"}\n```",
+      "name": "Fixture request"
+    },
+    {
+      "id": "after-pending-action-block",
+      "input": "Pending action wa-0000000001 (reply yes to approve):\n```\nSend the note.\n```\n\nthread-name: Fixture plan",
+      "text": "Pending action wa-0000000001 (reply yes to approve):\n```\nSend the note.\n```",
+      "name": "Fixture plan"
+    },
+    {
+      "id": "indented-fence-lines-count",
+      "input": "Code:\n    ```\n    x = 1\n    ```\nthread-name: X",
+      "text": "Code:\n    ```\n    x = 1\n    ```",
+      "name": "X"
+    },
+    {
+      "id": "fence-lines-counted-not-matched",
+      "input": "````\n```\n````\nthread-name: X",
+      "text": "````\n```\n````\nthread-name: X",
+      "name": null
+    },
+    {
+      "id": "tilde-is-not-a-fence",
+      "input": "~~~\nthread-name: X",
+      "text": "~~~",
+      "name": "X"
+    },
+    {
+      "id": "name-line-starting-with-a-fence",
+      "input": "Done.\n```thread-name: X",
+      "text": "Done.",
+      "name": "X"
+    },
+    {
+      "id": "header-inside-a-fence-then-name",
+      "input": "Earlier I proposed:\n```\nPending action wa-0000000001 (reply yes to approve):\nSend the note.\n```\n\nthread-name: Note follow-up",
+      "text": "Earlier I proposed:\n```\nPending action wa-0000000001 (reply yes to approve):\nSend the note.\n```",
+      "name": "Note follow-up"
+    },
+    {
+      "id": "header-after-an-open-fence",
+      "input": "```\nPending action wa-1 (reply yes to approve):\nthread-name: X",
+      "text": "```\nPending action wa-1 (reply yes to approve):\nthread-name: X",
+      "name": null
+    }
+  ]
+}

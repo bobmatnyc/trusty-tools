@@ -150,6 +150,8 @@ mod tm_hook_pm_guard_pem_consumers;
 // #8928 step 7: the Write/Edit protected-path check.
 mod tm_hook_pm_guard_protected_paths_8928;
 mod tm_hook_pm_guard_refusing_daemon_9526;
+// #13183: `[pm_guard.rules] secrets = false` through the real hook.
+mod tm_hook_pm_guard_rule_keys_13183;
 mod tm_hook_pm_guard_secret_batch;
 // #9791: `file -f`/`-m` on a secret file under each bypass and for the Architect.
 mod tm_hook_pm_guard_secret_file_list_9791;
