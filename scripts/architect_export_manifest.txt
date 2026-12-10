@@ -27,6 +27,7 @@ scripts/quiet-sessions.py
 scripts/relay-marker.py
 scripts/relay.sh
 scripts/relay_provenance.py
+# hand-scrubbed (#13061, the prototype copy names the owner; its answer sweep is not shipped): scripts/task_steer.py
 scripts/self-ctx.py
 scripts/start-fleet-poll.sh
 
