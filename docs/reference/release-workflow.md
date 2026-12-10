@@ -733,7 +733,9 @@ The script:
      - `--options runtime` (Hardened Runtime — required for notarization)
      - `--timestamp` (secure timestamp from Apple's servers)
    - Verifies signatures with `codesign --verify --deep --strict`.
-3. Prints one-time FDA grant instructions and daemon restart commands.
+3. Prints daemon restart commands. It prints no FDA step: Full Disk Access is
+   needed only for index roots on external or network volumes (#12587); see
+   [One-Time FDA Grant](#one-time-fda-grant-after-first-signed-install).
 
 Already have binaries on PATH and just want to (re-)sign them? Skip the cargo
 install step entirely:
@@ -1081,6 +1083,16 @@ Prefix `cargo install --git https://github.com/bobmatnyc/trusty-tools --rev <sha
 `tm build-lease` refuses a `cargo install` run from `$HOME`, because there is no git origin to key a slot. Run the lease from a repo checkout and `cd "$HOME"` inside the leased command, so no workspace `[patch]` applies.
 
 ### One-Time FDA Grant (after first signed install)
+
+trusty-search needs Full Disk Access only for index roots on external or
+network volumes (#12587). A local-disk index never needs it, and trusty-search
+refuses the TCC-protected home folders (`~/Desktop`, `~/Documents`,
+`~/Downloads`, `~/Library` and the like) as index roots. Skip this section
+unless an index root is on such a volume.
+
+If an index on an external or network volume fails with a permission error
+after an update, remove `trusty-search` from the Full Disk Access list, then
+follow the steps below.
 
 After the first signed install, grant Full Disk Access once:
 

@@ -79,7 +79,8 @@ DEFAULT_INSTALL_DIR="${CARGO_HOME:-${HOME}/.cargo}/bin"
 # sourcing; neither is a user-facing setting.
 PATH_PROBE_BASE_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 PATH_PROBE_TIMEOUT_SECS=10
-FDA_DOCS_URL="${REPO_URL}/blob/main/CLAUDE.md"
+# #12587: CLAUDE.md has no FDA text; point at the release-workflow FDA section.
+FDA_DOCS_URL="${REPO_URL}/blob/main/docs/reference/release-workflow.md#one-time-fda-grant-after-first-signed-install"
 
 # Linux arm64 (aarch64) release target triple.
 #
@@ -897,12 +898,14 @@ download_and_install() {
 # What: Invoke `trusty-installer install -y` when ASSUME_YES=1; otherwise
 #      `trusty-installer install`, with stdin from /dev/tty when stdin is not a
 #      terminal but /dev/tty opens, so the user answers its prompt. Captures
-#      its exit status, then prints the macOS Full Disk Access note (macOS
-#      only). Returns the captured bootstrap exit status as this function's
-#      own exit status (via `return`) so the caller can act on it.
+#      its exit status, then (macOS only) prints one conditional sentence:
+#      Full Disk Access matters only for trusty-search index roots on external
+#      or network volumes (#12587). Returns the captured bootstrap exit
+#      status as this function's own exit status (via `return`) so the caller
+#      can act on it.
 # Test: `test_curl_pipe_with_terminal_bootstraps_from_tty`,
-#      `test_yes_bootstraps_with_yes_flag` in tests/test-install-path.sh; on
-#      macOS the FDA box is printed; a non-zero exit from the bootstrap
+#      `test_yes_bootstraps_with_yes_flag` in tests/test-install-path.sh;
+#      tests/test-install-fda-note.sh pins the FDA sentence; a non-zero exit from the bootstrap
 #      command is captured and returned rather than swallowed.
 post_install() {
     _bin_path="$1"
@@ -923,16 +926,10 @@ post_install() {
         warn "'${BIN} install' exited ${_bootstrap_status}; one or more components may not be installed. Review output above."
     fi
 
-    # macOS Full Disk Access note — daemons need FDA to read external volumes.
+    # #12587: one conditional sentence; FDA steps live in the linked doc.
     if [ "$(uname -s)" = "Darwin" ]; then
         say ""
-        say "==================================================================="
-        say "macOS note: Daemons need Full Disk Access to read external volumes."
-        say "After installation, go to:"
-        say "  System Settings -> Privacy & Security -> Full Disk Access"
-        say "Remove and re-add each daemon binary if it loses access."
-        say "See: ${FDA_DOCS_URL}"
-        say "==================================================================="
+        say "macOS: trusty-search needs Full Disk Access only for index roots on external or network volumes; see ${FDA_DOCS_URL}"
     fi
 
     return "${_bootstrap_status}"

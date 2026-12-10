@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # scripts/install-trusty-search-signed.sh
 #
-# Why: Every `cargo install trusty-search` produces a binary with a new cdhash
+# Why: trusty-search needs Full Disk Access only for index roots on external
+# or network volumes; a local-disk index never needs it (#12587). For such a
+# root, every `cargo install trusty-search` produces a binary with a new cdhash
 # (ad-hoc / linker-signed), causing macOS TCC to revoke the Full Disk Access
 # grant — the user must re-grant FDA manually after every reinstall (#873).
 # Signing with a stable Developer ID Application identity + fixed --identifier

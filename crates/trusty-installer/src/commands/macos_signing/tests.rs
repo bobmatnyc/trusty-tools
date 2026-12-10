@@ -579,80 +579,105 @@ fn identifier_migration_notice_silent_when_unchanged_or_absent() {
     assert!(identifier_migration_notice("trusty-search", "com.trusty.trusty-search").is_none());
 }
 
-/// Why (#3846): a first install has no prior FDA entry to remove — the
-/// fresh-install variant must NOT tell the operator to remove anything, only
-/// to grant FDA once, and must stay terse (≤3 lines) with a pointer to the
-/// full doc instead of inlining every step.
-/// What: Calls `fda_guidance` with `existed_before = false` and checks the
-/// output has no remove/re-add language, references the binary path, and
-/// points at the doc anchor.
+/// Why (#3846, #12587): a first install has no prior FDA entry to remove, and
+/// FDA matters only for index roots on external or network volumes, so the
+/// line must state that condition and carry no grant or remove step.
+/// What: Checks `fda_guidance` is one line naming Full Disk Access, the
+/// external-volume condition and the doc anchor, with no remove or grant step.
 /// Test: This is the test.
 #[test]
 fn fda_guidance_fresh_install_has_no_remove_step() {
-    let guidance = fda_guidance("/usr/local/bin/trusty-search", false);
+    let guidance = fda_guidance();
     assert!(
         !guidance.to_lowercase().contains("remove"),
-        "fresh-install guidance must not mention removing a prior entry: {guidance}"
+        "guidance must not mention removing a prior entry: {guidance}"
     );
     assert!(
-        guidance.contains("/usr/local/bin/trusty-search"),
-        "binary path not in guidance"
+        !guidance.contains("Grant it once"),
+        "guidance must carry no grant step: {guidance}"
     );
     assert!(
         guidance.contains("Full Disk Access"),
         "FDA label not in guidance"
     );
     assert!(
-        guidance.contains("docs/reference/release-workflow.md"),
-        "must point at the full-detail doc"
+        guidance.contains("external or network volumes"),
+        "guidance must state the external-volume condition: {guidance}"
     );
     assert!(
-        guidance.lines().count() <= 3,
-        "fresh-install guidance must stay terse (<=3 lines): {guidance}"
+        guidance.contains(
+            "docs/reference/release-workflow.md#one-time-fda-grant-after-first-signed-install"
+        ),
+        "must point at the FDA doc section"
     );
+    assert_eq!(guidance.lines().count(), 1, "one line only: {guidance}");
 }
 
-/// Why (#3846): replacing an existing binary DOES invalidate its FDA
-/// grant (cdhash changed), so the reinstall variant must retain the
-/// remove-then-re-add + daemon-restart guidance the fresh variant omits.
-/// What: Calls `fda_guidance` with `existed_before = true` and checks for
-/// remove/re-add language, the binary path, and terseness.
+/// Why (#12587, Architect ruling): a reinstall prints the same conditional
+/// line as a fresh install; the remove/re-add re-grant steps and the
+/// code-signature claim are dropped.
+/// What: Asserts `fda_guidance` carries no re-grant, re-add, signature or
+/// cdhash wording, and no "read other apps' files" reason.
 /// Test: This is the test.
 #[test]
-fn fda_guidance_reinstall_has_remove_and_readd() {
-    let guidance = fda_guidance("/usr/local/bin/trusty-search", true);
-    assert!(
-        guidance.to_lowercase().contains("re-grant") || guidance.to_lowercase().contains("remove"),
-        "reinstall guidance must mention re-granting/removing the stale entry: {guidance}"
-    );
-    assert!(
-        guidance.contains("/usr/local/bin/trusty-search"),
-        "binary path not in guidance"
-    );
-    assert!(
-        guidance.contains("docs/reference/release-workflow.md"),
-        "must point at the full-detail doc"
-    );
-    assert!(
-        guidance.lines().count() <= 3,
-        "reinstall guidance must stay terse (<=3 lines): {guidance}"
-    );
+fn fda_guidance_reinstall_has_no_regrant_steps() {
+    let guidance = fda_guidance().to_lowercase();
+    for banned in [
+        "re-grant",
+        "re-add",
+        "signature",
+        "cdhash",
+        "read other apps' files",
+    ] {
+        assert!(
+            !guidance.contains(banned),
+            "guidance must not contain {banned:?}: {guidance}"
+        );
+    }
+}
+
+/// Why (#12587): `tctl install` without a signing identity printed grant
+/// steps (fresh) or remove/re-add steps (reinstall) for trusty-search on every
+/// macOS install, whatever volume the index roots were on.
+/// What: Runs `post_install_signed_set` for the search set with an injected
+/// no-cert probe, for both `existed_before` values; asserts exactly one FDA
+/// line, the external-volume condition, no grant/re-add step, no
+/// "read other apps' files", and the signing-tip flag still set. A found cert
+/// yields no guidance.
+/// Test: This is the test.
+#[test]
+fn post_install_signed_set_no_cert_search_prints_one_conditional_fda_line() {
+    let path = std::path::Path::new("/usr/local/bin/trusty-search");
+    for existed_before in [false, true] {
+        let (note, needs_tip) =
+            post_install_signed_set(SEARCH_SET, false, existed_before, path, || false)
+                .expect("no cert must yield guidance for trusty-search");
+        let fda_lines: Vec<&str> = note
+            .lines()
+            .filter(|l| l.contains("Full Disk Access"))
+            .collect();
+        assert_eq!(fda_lines.len(), 1, "exactly one FDA line: {note}");
+        assert!(note.contains("external or network volumes"), "{note}");
+        assert!(!note.contains("Grant it once"), "{note}");
+        assert!(!note.contains("read other apps' files"), "{note}");
+        assert!(!note.to_lowercase().contains("re-add"), "{note}");
+        assert!(needs_tip, "signing tip still follows the guidance");
+    }
+    assert!(post_install_signed_set(SEARCH_SET, false, false, path, || true).is_none());
 }
 
 /// Why (#3846): the preamble must not claim `cargo install` specifically —
 /// this install path is prebuilt-tarball-based via `tctl`, and the guidance
 /// text must be installation-method-agnostic.
-/// What: Asserts neither guidance variant mentions `cargo install`.
+/// What: Asserts the guidance does not mention `cargo install`.
 /// Test: This is the test.
 #[test]
 fn fda_guidance_is_install_method_agnostic() {
-    for existed_before in [false, true] {
-        let guidance = fda_guidance("/usr/local/bin/trusty-search", existed_before);
-        assert!(
-            !guidance.contains("cargo install"),
-            "guidance must not name a specific install method: {guidance}"
-        );
-    }
+    let guidance = fda_guidance();
+    assert!(
+        !guidance.contains("cargo install"),
+        "guidance must not name a specific install method: {guidance}"
+    );
 }
 
 /// Why: `TRUSTY_SIGN_IDENTITY` env var must override the keychain probe.
@@ -768,18 +793,15 @@ fn parse_developer_id_identity_skips_malformed_line() {
 /// the per-component guidance into [`signing_persistence_tip`] so it prints
 /// once per run, not once per component — `fda_guidance` must no longer
 /// embed it.
-/// What: Asserts neither variant of `fda_guidance` mentions Developer ID,
-/// while `signing_persistence_tip` itself does.
+/// What: Asserts `fda_guidance` does not mention Developer ID.
 /// Test: This is the test.
 #[test]
 fn fda_guidance_no_longer_embeds_signing_tip() {
-    for existed_before in [false, true] {
-        let g = fda_guidance("/some/path/trusty-search", existed_before);
-        assert!(
-            !g.contains("Developer ID"),
-            "the once-per-run signing tip must not be embedded per-component: {g}"
-        );
-    }
+    let g = fda_guidance();
+    assert!(
+        !g.contains("Developer ID"),
+        "the once-per-run signing tip must not be embedded per-component: {g}"
+    );
 }
 
 /// Why: The App-Data TCC guidance must reference the binary path and the
