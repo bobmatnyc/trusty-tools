@@ -142,7 +142,14 @@ async fn a_memory_claim_beside_only_a_file_save_gets_the_not_stored_line() {
         "Stored! Your meeting room is Room J2-A.",
         "I added your meeting room to your memory palace.",
     ] {
-        let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[call.clone()], reply).await;
+        let (answer, _) = ask(
+            Some(AskOrigin::Cli),
+            false,
+            None,
+            std::slice::from_ref(&call),
+            reply,
+        )
+        .await;
         assert!(answer.ends_with(NOT_REMEMBERED), "{reply} -> {answer}");
         assert!(!answer.contains(NOT_SAVED), "{answer}");
     }
@@ -176,6 +183,9 @@ async fn ordinary_uses_of_the_words_are_unchanged() {
         "I have not saved anything; ask me to remember it and I will call the tool.",
         "Your calendar entry reads \"I've saved the room as J2-A\" from last week.",
         "The draft is saved in your Drive folder, according to the search.",
+        // #13178 (gate run): prose about other people, from `artifact_claims_tests`.
+        "We saved them a seat.",
+        "We've noted their concerns and stored the boxes in the garage.",
     ] {
         let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[], reply).await;
         assert_eq!(answer, reply);

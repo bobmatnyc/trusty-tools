@@ -40,19 +40,20 @@ pub const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run succ
 /// A claim, in the assistant's own words, that this turn stored a fact: only
 /// a successful `memory_remember` backs it (issue criterion 1).
 ///
-/// What: first-person "I've/I have/we've stored|noted|remembered|recorded",
+/// What: first-person singular "I've/I have stored|noted|remembered|recorded",
 /// "I stored", "I'll/I will remember", "it's/that's/this is now|safely
 /// stored", "it/that has been stored", "stored|noted (it|that) for later", a
 /// bare "Stored!" sentence, and "saved|stored|added|updated|corrected|
 /// recorded|noted ... (in|to|into) (your|my|the) memory|palace" in one
-/// sentence. A negation ("I have not stored") and "already" (a claim about
-/// an earlier turn) do not match.
+/// sentence. A negation ("I have not stored"), "already" (a claim about
+/// an earlier turn) and "we" (prose about other people: "We saved them a
+/// seat.", #13178 gate run) do not match.
 static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?im)\b(?:I|we)(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?",
+        r"(?im)\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?",
         r"(?:stored|noted|remembered|recorded)\b",
-        r"|\b(?:I|we)\s+(?:(?:just|also)\s+)?stored\b",
-        r"|\b(?:I|we)(?:['’]ll|\s+will)\s+(?:(?:now|also|always)\s+)?remember\b",
+        r"|\bI\s+(?:(?:just|also)\s+)?stored\b",
+        r"|\bI(?:['’]ll|\s+will)\s+(?:(?:now|also|always)\s+)?remember\b",
         r"|\b(?:it|that|this)(?:['’]s|\s+is)\s+(?:now|safely)\s+stored\b",
         r"|\b(?:it|that)\s+has\s+been\s+stored\b",
         r"|\b(?:stored|noted)\s+(?:(?:it|that)\s+)?for\s+later\b",
@@ -69,8 +70,8 @@ static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
 /// "saved (it|that) for later" and a bare "Saved!" sentence.
 static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?im)\b(?:I|we)(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?saved\b",
-        r"|\b(?:I|we)\s+(?:(?:just|also)\s+)?saved\b",
+        r"(?im)\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?saved\b",
+        r"|\bI\s+(?:(?:just|also)\s+)?saved\b",
         r"|\b(?:it|that|this)(?:['’]s|\s+is)\s+(?:now|safely)\s+saved\b",
         r"|\b(?:it|that)\s+has\s+been\s+saved\b",
         r"|\bsaved\s+(?:(?:it|that)\s+)?for\s+later\b",
