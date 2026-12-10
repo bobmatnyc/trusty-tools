@@ -111,6 +111,8 @@ pub fn profile_time_line() -> String {
 /// #12981: asked for something that needs a tool it does not have, the
 /// assistant says plainly it has no tool for that; a web search is not live
 /// data.
+/// #13178: it names no write tool; the ask adds one line naming the
+/// registry's write tools (`store_claims::write_tools_line`).
 /// #12453: this is a full turn with no MCP tool loaded, so it names no MCP
 /// tool (the palace passage needs `memory_recall` loaded; [`turn_prompt`]).
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
@@ -228,23 +230,9 @@ pub(super) fn prompt_offering(
     }
     let save = offers(SAVE_MARKDOWN_TOOL_NAME);
     let send = offers(SEND_EMAIL_TOOL_NAME);
-    let writes: Vec<String> = [
-        (send, SEND_EMAIL_TOOL_NAME),
-        (save, SAVE_MARKDOWN_TOOL_NAME),
-    ]
-    .into_iter()
-    .filter(|(on, _)| *on)
-    .map(|(_, name)| format!("`{name}`"))
-    .collect();
-    if writes.is_empty() {
-        out.push_str("Your tools are read-only: ");
-    } else {
-        out.push_str(&format!(
-            "Apart from {}, your tools are read-only: ",
-            writes.join(" and ")
-        ));
-    }
-    out.push_str("you cannot run commands, change files or send messages.\n");
+    // #13178: which tools write is said once, from the turn's registry
+    // (`store_claims::write_tools_line`); this static text no longer lists them.
+    out.push_str("You cannot run commands.\n");
     if save {
         out.push_str(&format!(
             "The one way to save a file is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \

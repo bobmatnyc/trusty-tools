@@ -124,6 +124,30 @@ async fn a_save_claim_after_a_failed_write_gets_the_not_saved_line() {
     assert!(answer.ends_with(NOT_SAVED), "{answer}");
 }
 
+/// The line a memory claim gets when another write, not `memory_remember`,
+/// succeeded (pinned user text).
+const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run successfully in this \
+     turn, so no fact in this reply was remembered.";
+
+/// Why: #13178 criterion 1 — a store claim needs a successful
+/// `memory_remember`; a saved Markdown file does not back "I've remembered".
+#[tokio::test]
+async fn a_memory_claim_beside_only_a_file_save_gets_the_not_stored_line() {
+    let call = (
+        "save_markdown",
+        json!({"content": "# Rooms\n\nJ2-A\n", "title": "rooms"}),
+    );
+    for reply in [
+        "I've remembered that your meeting room is Room J2-A.",
+        "Stored! Your meeting room is Room J2-A.",
+        "I added your meeting room to your memory palace.",
+    ] {
+        let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[call.clone()], reply).await;
+        assert!(answer.ends_with(NOT_REMEMBERED), "{reply} -> {answer}");
+        assert!(!answer.contains(NOT_SAVED), "{answer}");
+    }
+}
+
 /// Why: a genuine save answers normally, with no added line.
 #[tokio::test]
 async fn a_save_claim_after_a_successful_memory_write_is_unchanged() {

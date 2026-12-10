@@ -397,7 +397,11 @@ async fn an_event_thread_is_read_only_whatever_the_origin() {
                 "{origin:?} names {tool}: {prompt}"
             );
         }
-        assert!(prompt.contains("Your tools are read-only: "), "{prompt}");
+        // #13178: the write tools are named once, from the registry: none here.
+        assert!(
+            prompt.contains("Write tools in this turn: none."),
+            "{prompt}"
+        );
         let instructions = home.read_instructions().expect("instructions");
         let event_prompt = turn_prompt_in(&home, &instructions, origin, Some(Origin::Event), &[]);
         assert!(prompt.starts_with(&event_prompt), "{origin:?}: {prompt}");
@@ -485,14 +489,12 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
             );
             assert!(offered.iter().any(|n| n == tool), "{tool}: {offered:?}");
         }
-        // Clean removal: the read-only line and the no-save line stand alone.
+        // Clean removal: the commands line and the no-save line stand alone.
+        // #13178: no static list of write tools is left to contradict the
+        // registry's line.
         assert!(!prompt.contains("Apart from"), "{prompt}");
-        assert!(
-            prompt.contains(
-                "Your tools are read-only: you cannot run commands, change files or send messages.\n"
-            ),
-            "{prompt}"
-        );
+        assert!(!prompt.contains("read-only: "), "{prompt}");
+        assert!(prompt.contains("You cannot run commands.\n"), "{prompt}");
         assert!(
             prompt.contains("You cannot create or save a file of any kind"),
             "{prompt}"
@@ -658,15 +660,16 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 }
 
 /// The system prompt exactly as `ask/mod.rs` built it at 2fa2f34224, copied
-/// verbatim; the pin for `a_full_turn_prompt_is_unchanged`.
+/// verbatim, except #13178's one change: the static "Apart from ..., your
+/// tools are read-only" line is now "You cannot run commands."; the pin for
+/// `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Apart from `{SEND_EMAIL_TOOL_NAME}` and `{SAVE_MARKDOWN_TOOL_NAME}`, your tools are \
-         read-only: you cannot run commands, change files or send messages.\n\
+         You cannot run commands.\n\
          The one way to save a file is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
          draft or save a document, save it with that tool (markdown text only, never a \
          filesystem path) and name the saved file in your reply. {two_saves} To export or save an existing \
