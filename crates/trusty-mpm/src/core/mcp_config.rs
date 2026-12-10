@@ -289,23 +289,26 @@ pub fn build_remote_entry(
 /// `mcpServers[name] = entry`. When the key already maps to a value equal to
 /// `entry`, nothing is written and `Ok(false)` is returned; otherwise the merged
 /// config is written atomically and `Ok(true)` is returned. Creates the config
-/// dir and a fresh `{}` when absent. Adding `trusty-review` also writes
+/// dir and a fresh `{}` when absent. Adding `trusty-review` first writes
 /// [`REVIEW_UNSEED_MARKER`], on the unchanged path too, so the one-time
-/// removal in [`seed_builtin_servers`] never takes back an explicit opt-in.
+/// removal in [`seed_builtin_servers`] never takes back an explicit opt-in;
+/// a marker that cannot be written fails the add before the entry is written.
 /// Test: `add_then_get_roundtrips`, `add_is_idempotent`, `add_preserves_other_keys`,
-/// `add_review_before_the_first_seed_survives_the_seed_11795`.
+/// `add_review_before_the_first_seed_survives_the_seed_11795`,
+/// `add_review_errors_when_the_marker_is_unwritable_11795`.
 pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
+    // #11795: an explicit review opt-in ends the one-time unseed for this dir,
+    // even when the entry is already present. Marker first: an entry written
+    // without it would be removed by the next seed.
+    if name == OPT_IN_BUILTIN_TRUSTY_REVIEW {
+        mark_review_unseeded(config_dir)?;
+    }
     let (path, mut config) = read_config(config_dir)?;
     let servers = mcp_servers_mut(&mut config);
     let changed = servers.get(name) != Some(&entry);
     if changed {
         servers.insert(name.to_string(), entry);
         write(&path, &config)?;
-    }
-    // #11795: an explicit review opt-in ends the one-time unseed for this dir,
-    // even when the entry was already present and nothing was written.
-    if name == OPT_IN_BUILTIN_TRUSTY_REVIEW {
-        mark_review_unseeded(config_dir);
     }
     Ok(changed)
 }
@@ -335,8 +338,10 @@ pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
 /// path (ADR-0042 decision item 3) and must win. This function never
 /// overwrites, never reorders, and never removes — with one exception (#11795):
 /// once per config dir it removes a `trusty-review` entry that exactly equals
-/// the entry an older tm seeded, logs one line, and writes
-/// [`REVIEW_UNSEED_MARKER`] so a later opt-in is never removed.
+/// the entry an older tm seeded and logs one line. It writes
+/// [`REVIEW_UNSEED_MARKER`] before that removal so a later opt-in is never
+/// removed: a marker it cannot write returns an error with nothing removed,
+/// and a marker it cannot stat skips the removal.
 ///
 /// **It also never quarantines.** Unlike [`read_config`], a `.claude.json`
 /// that is malformed, or whose `mcpServers` is not an object, makes this
@@ -359,7 +364,9 @@ pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
 /// `seed_builtin_servers_creates_the_config_when_the_dir_is_absent`,
 /// `seed_builtin_servers_errors_when_claude_json_is_unreadable`,
 /// `seed_removes_the_old_seeded_review_entry_once_11795`,
-/// `seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795`.
+/// `seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795`,
+/// `seed_errors_and_keeps_review_when_the_marker_is_unwritable_11795`,
+/// `seed_skips_the_unseed_when_the_marker_is_unstatable_11795`.
 pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
     // #4181: the guard spans read → mutate → write, not just the write.
     let _guard = crate::core::claude_json_guard::lock();
@@ -392,7 +399,12 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
         .expect("mcpServers is an object — checked immediately above");
 
     // #11795: drop the review entry an older tm seeded, once per config dir.
-    let unseed_due = !config_dir.join(REVIEW_UNSEED_MARKER).exists();
+    // The marker is written before the removal, so a marker failure leaves the
+    // entry in place and the removal can never run a second time.
+    let unseed_due = review_unseed_due(config_dir);
+    if unseed_due {
+        mark_review_unseeded(config_dir)?;
+    }
     let unseeded = unseed_due && remove_seeded_review(servers);
 
     let mut seeded: Vec<String> = Vec::new();
@@ -417,9 +429,6 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
              opt back in with `tm mcp add trusty-review -- trusty-review serve --stdio` (#11795)",
             path.display()
         );
-    }
-    if unseed_due {
-        mark_review_unseeded(config_dir);
     }
     Ok(seeded)
 }
@@ -454,22 +463,46 @@ fn remove_seeded_review(servers: &mut Map<String, Value>) -> bool {
     servers.remove(OPT_IN_BUILTIN_TRUSTY_REVIEW).is_some()
 }
 
+/// Whether the #11795 review unseed is still due for `config_dir`.
+///
+/// Why: an unknown marker state must never delete an operator's entry.
+/// What: `true` only when [`REVIEW_UNSEED_MARKER`] is definitely absent; a
+/// stat error (permission denied, a symlink loop) logs one warning and
+/// answers `false`, so the removal is skipped.
+/// Test: `seed_skips_the_unseed_when_the_marker_is_unstatable_11795`.
+fn review_unseed_due(config_dir: &Path) -> bool {
+    let marker = config_dir.join(REVIEW_UNSEED_MARKER);
+    match marker.try_exists() {
+        Ok(present) => !present,
+        Err(e) => {
+            tracing::warn!(
+                "skipping the #11795 trusty-review unseed: cannot read {}: {e}",
+                marker.display()
+            );
+            false
+        }
+    }
+}
+
 /// Record that the #11795 review unseed has run for `config_dir`.
 ///
-/// Why: see [`REVIEW_UNSEED_MARKER`]. A failed write is logged, not raised:
-/// seeding is non-fatal, and the cost is one more check on the next launch.
+/// Why: see [`REVIEW_UNSEED_MARKER`]. A failed write is an error: callers
+/// write the marker before the removal or the opt-in, so a removal with no
+/// marker cannot happen and later repeat against a re-added entry.
 /// What: creates `config_dir` if needed and writes the empty marker file.
-/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`.
-fn mark_review_unseeded(config_dir: &Path) {
+/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`,
+/// `seed_errors_and_keeps_review_when_the_marker_is_unwritable_11795`.
+fn mark_review_unseeded(config_dir: &Path) -> Result<()> {
     let marker = config_dir.join(REVIEW_UNSEED_MARKER);
     crate::core::home_write_fence::check(&marker); // #8545
-    if let Err(e) = std::fs::create_dir_all(config_dir).and_then(|()| std::fs::write(&marker, b""))
-    {
-        tracing::warn!(
-            "could not record the #11795 review unseed at {}: {e}",
-            marker.display()
-        );
-    }
+    std::fs::create_dir_all(config_dir)
+        .and_then(|()| std::fs::write(&marker, b""))
+        .with_context(|| {
+            format!(
+                "could not record the #11795 review unseed at {}",
+                marker.display()
+            )
+        })
 }
 
 /// Declare an MCP server in a PROJECT's own `.mcp.json` (#7422).

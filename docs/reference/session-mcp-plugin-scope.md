@@ -44,7 +44,21 @@ A host seeded by a tm release before #11795 has a `trusty-review` entry in its
 user scope. On the first launch after the upgrade, tm removes that entry once,
 only when it is exactly the entry tm seeded, and logs one line. An edited
 entry stays. A marker file, `.tm-11795-review-unseeded` in the config dir,
-records that the check ran, so an opt-in added later is never removed.
+records that the check ran, so an opt-in added later is never removed. tm
+writes the marker before it removes the entry. If the marker cannot be
+written, the seed reports an error and removes nothing; if its state cannot
+be read, tm skips the removal. `tm mcp add trusty-review` writes the marker
+too, and fails without adding the entry when it cannot.
+
+Two bundled agents list `mcp__trusty-review` in their tools: `code-critic`
+and `version-control`. A project that dispatches either one needs review
+loaded, for every session or for that project:
+
+```bash
+tm mcp add trusty-review --project -- trusty-review serve --stdio
+```
+
+Without it, those agents run with no review tools.
 
 **`--strict-mcp-config` is not passed.** That flag makes Claude Code ignore
 every MCP source except the `--mcp-config` file, and it is what made #7422's

@@ -682,7 +682,10 @@ fn seed_skips_the_unseed_when_the_marker_is_unstatable_11795() {
     plant_review(tmp.path(), canonical.clone());
     let marker = tmp.path().join(REVIEW_UNSEED_MARKER);
     std::os::unix::fs::symlink(REVIEW_UNSEED_MARKER, &marker).unwrap();
-    assert!(marker.try_exists().is_err(), "the fixture must be unstatable");
+    assert!(
+        marker.try_exists().is_err(),
+        "the fixture must be unstatable"
+    );
 
     seed_builtin_servers(tmp.path()).expect("an unstatable marker skips only the unseed");
 
