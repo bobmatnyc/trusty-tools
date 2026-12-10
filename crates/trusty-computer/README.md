@@ -136,12 +136,12 @@ A relaunched app has a new pid and needs a rescope.
 A grant covers the default tools only. Every other tool needs its name in
 `--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
 scroll at a coordinate), `window_management` (focus, move, resize),
-`clipboard_read`, `clipboard_write`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
+`clipboard_read`, `clipboard_write`, `clipboard_paste`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
 `type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
 `get_session`, `list_sessions`, `start_session`, `end_session` and
 `check_permissions`. The broker refuses a
 grant that names `click_at`, `drag_at`, `scroll_at`, `focus_window`, `move_window`,
-`resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
+`resize_window`, `read_clipboard`, `write_clipboard`, `paste_text` or `quit_app` directly.
 
 Browsers, terminals, Finder, System Settings and password managers need
 `--allow-sensitive`. Grants persist in `grants.json` (0600) until they expire
@@ -208,6 +208,7 @@ stops the daemon and exits the broker.
 | `computer_resize_window` | Resize the granted window to width x height desktop points (1 to 16384), origin kept; same grant flag and refusals as `computer_focus`. |
 | `computer_clipboard_read` | Plain text of the clipboard, when the grant names `clipboard_read`. Refused above 102400 bytes; passwords, API keys, tokens and private keys are replaced with `[REDACTED]`. Text only. |
 | `computer_clipboard_write` | Replace the clipboard with plain text, when the grant names `clipboard_write`. Refused above 102400 bytes; never an image or a file. |
+| `computer_clipboard_paste` | Paste plain or RTF text (`format`: `plain` or `rtf`; RTF with a field, an OLE object or form-field data is refused `paste_rtf_active`) into the focused element of the granted window, when the grant names `clipboard_paste`. The broker writes the text to the clipboard, sends `cmd+v` with `press_key`, confirms by read-back, waits 250 ms and writes the previous clipboard back, also when the write or the key fails. A failed restore clears the clipboard and answers `clipboard_restore_failed`. Refused above 102400 bytes, and when the previous clipboard cannot be read, is over 102400 bytes, is not text or reads empty (`paste_prior_not_text`): `pbpaste` cannot return an image or a file, so such a clipboard could not be restored. Counted. |
 | `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
 | `computer_zoom` | JPEG crop of the region `x1,y1`-`x2,y2` of the granted window (window-local, top-left origin, the coordinate space of `computer_screenshot`; the driver pads 20% per side and returns at most 500 wide), when the grant names `zoom_window`. The broker reads the window before the crop and again after it; each read must pass the `computer_screenshot` refusals (incomplete tree, password field, unproven capture), and the region must lie inside the first read's frame (`region_out_of_bounds`, no crop). Returns `window_id`, `pid`, `mime_type`, `region` and `image`; uncounted; a replay returns a note, not the image. The driver's own `zoom` stays denied. |
 | `computer_displays` | Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names `list_displays`. Read by the broker from CoreGraphics (the driver's `get_screen_size` reports the main display only); no argument, no image, uncounted. |

@@ -24,6 +24,10 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub trait Pasteboard: Send + Sync {
     /// The clipboard's plain text as bytes, at most `limit` of them.
     fn read(&self, limit: usize) -> Result<Vec<u8>, String>;
+    /// The clipboard as RTF when it holds RTF, else as plain text (#13165: the paste restore).
+    fn read_rich(&self, limit: usize) -> Result<Vec<u8>, String> {
+        self.read(limit)
+    }
     /// Replace the clipboard with `text`.
     fn write(&self, text: &str) -> Result<(), String>;
 }
@@ -32,6 +36,8 @@ pub trait Pasteboard: Send + Sync {
 pub struct SystemPasteboard {
     /// The read command, program first.
     pub paste: Vec<String>,
+    /// The read command that prefers RTF (#13165), program first.
+    pub paste_rich: Vec<String>,
     /// The write command, program first; it reads the text on stdin.
     pub copy: Vec<String>,
     /// The deadline of each command.
@@ -43,6 +49,7 @@ impl Default for SystemPasteboard {
         let argv = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect();
         SystemPasteboard {
             paste: argv(&["/usr/bin/pbpaste", "-Prefer", "txt"]),
+            paste_rich: argv(&["/usr/bin/pbpaste", "-Prefer", "rtf"]),
             copy: argv(&["/usr/bin/pbcopy"]),
             timeout: TIMEOUT,
         }
@@ -86,10 +93,10 @@ fn wait_until(
     }
 }
 
-impl Pasteboard for SystemPasteboard {
-    fn read(&self, limit: usize) -> Result<Vec<u8>, String> {
+impl SystemPasteboard {
+    fn read_with(&self, argv: &[String], limit: usize) -> Result<Vec<u8>, String> {
         let start = Instant::now();
-        let mut child = spawn(&self.paste, Stdio::null(), Stdio::piped())?;
+        let mut child = spawn(argv, Stdio::null(), Stdio::piped())?;
         let stdout = child.stdout.take().ok_or("pbpaste: no stdout")?;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -109,6 +116,16 @@ impl Pasteboard for SystemPasteboard {
         }
         wait_until(&mut child, "pbpaste", start, self.timeout)?;
         Ok(out)
+    }
+}
+
+impl Pasteboard for SystemPasteboard {
+    fn read(&self, limit: usize) -> Result<Vec<u8>, String> {
+        self.read_with(&self.paste, limit)
+    }
+
+    fn read_rich(&self, limit: usize) -> Result<Vec<u8>, String> {
+        self.read_with(&self.paste_rich, limit)
     }
 
     fn write(&self, text: &str) -> Result<(), String> {

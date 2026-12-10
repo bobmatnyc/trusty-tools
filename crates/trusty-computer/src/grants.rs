@@ -357,9 +357,11 @@ impl Grants {
             // clipboard flag grants its one tool. Checked before the policy
             // row, since a clipboard flag shares the driver tool's DENY name.
             // #11696 Phase D: the `app_quit` flag grants `quit_app` the same way.
+            // #13165: the `clipboard_paste` flag grants `paste_text` the same way.
             if tool == crate::window_mgmt::GRANT_FLAG
                 || crate::clipboard::FLAGS.contains(&tool.as_str())
                 || tool == crate::app_quit::GRANT_FLAG
+                || tool == crate::paste::GRANT_FLAG
             {
                 tools.insert(tool.clone());
                 continue;
@@ -368,6 +370,7 @@ impl Grants {
                 || crate::window_mgmt::is_window_tool(tool)
                 || crate::clipboard::is_clipboard_tool(tool)
                 || tool == crate::app_quit::QUIT_TOOL
+                || tool == crate::paste::PASTE_TOOL
             {
                 return Err(GrantError::BadTool(tool.clone()));
             }
