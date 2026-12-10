@@ -228,19 +228,21 @@ fn test_wake_alerts_deduped_capped_and_counted() {
 // Python: test_idle_swap_does_not_hold_band_at_stop
 #[test]
 fn test_idle_swap_does_not_hold_band_at_stop() {
-    let b = |pages: f64| {
+    let b = |mem: Option<f64>, pages: f64| {
         builder_band(
             &BandConfig::default(),
             2.0,
             16,
             500.0,
-            Some(60.0),
+            mem,
             Some(pages),
             Some("stop"),
         )
     };
-    assert_eq!(b(0.0).as_str(), "open");
-    assert_eq!(b(300.0).as_str(), "stop");
+    assert_eq!(b(Some(60.0), 0.0).as_str(), "open");
+    // #11826 (D0w): activity counts only under 20% free; unknown memory still stops.
+    assert_eq!(b(Some(60.0), 300.0).as_str(), "open");
+    assert_eq!(b(None, 300.0).as_str(), "stop");
 }
 
 /// The delta of two `vm_stat` reads.
