@@ -437,7 +437,8 @@ fn verify_malformed_reply_is_an_error_never_satisfied() {
     let reply = rig.call(DRIVER_TOOL, "m1", args(json!([header("Alice")]), json!({})));
     assert_eq!(reply["ok"], false, "{reply}");
     assert_eq!(reply["code"], MALFORMED, "{reply}");
-    assert!(reply.get("result").is_none(), "{reply}");
+    // No status of the unreadable reply reaches the agent.
+    assert!(reply["result"].is_null(), "{reply}");
     // One outcome for two predicates.
     rig.daemon(|d| {
         d.set_verify(
