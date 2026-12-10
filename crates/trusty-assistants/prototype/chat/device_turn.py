@@ -236,9 +236,9 @@ class DeviceTurns:
         for turn in stale:
             with turn.lock:
                 if turn.outcome is None:
-                    _finish(turn.assistant, turn, "", state="failed", error="device turn expired",
-                            work=[], files=[], result="", worked_ms=int((now - turn.signed_at) * 1000))
-                    turn.outcome = ("", HTTPStatus.GONE, {"error": "turn_expired"})
+                    saved = _finish(turn.assistant, turn, "", state="failed", error="device turn expired",
+                                    work=[], files=[], result="", worked_ms=int((now - turn.signed_at) * 1000))
+                    turn.outcome = ("", HTTPStatus.GONE, _saved({"error": "turn_expired"}, saved))
 
     def begin(self, handler: Any, assistant: Any, body: dict[str, Any]) -> dict[str, Any]:
         """Build, sign and open one device turn; the receipt (module doc)."""
@@ -338,10 +338,11 @@ class DeviceTurns:
             raise DeviceError(HTTPStatus.INTERNAL_SERVER_ERROR, "turn_log_unwritable") from None
         shown, found, name = pending_action.process(text)  # as emit_live: the name line names the thread
         assistant.set_reply(turn.turn_id, shown, found)
-        saved = _finish(assistant, turn, shown, name=name, viz=found, **owner_requests.finished(shown), **work,
-                        result=shown)
-        # Contract v1.1: the display text, the stored reply without its closing ta-request fence.
-        display = owner_requests.FENCE_RE.sub("", shown).rstrip()
+        request = owner_requests.finished(shown)
+        saved = _finish(assistant, turn, shown, name=name, viz=found, **request, **work, result=shown)
+        # Contract v1.1: the stored reply; only a recorded request's fence is cut, as static/index.html draws it.
+        fence = owner_requests.FENCE_RE.search(shown) if request else None
+        display = (shown[:fence.start()] if fence else shown).rstrip()
         return HTTPStatus.OK, _saved({**committed, "reply": display}, saved)
 
 

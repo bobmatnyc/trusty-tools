@@ -277,6 +277,35 @@ class ResultTests(DeviceCase):
         self.assertNotIn("thread-name", turn["reply"])
         self.assertEqual(turn["request"]["id"], "r1")
 
+    def test_an_earlier_quoted_fence_and_the_tail_stay_in_the_reply(self) -> None:
+        _, d = self.begin()
+        quoted = '```ta-request\n{"id": "example"}\n```'
+        fence = '```ta-request\n{"id": "r1", "question": "Which day?", "fields": [{"name": "day", "label": "Day", "kind": "text", "required": true}]}\n```'
+        text = f"Format looks like:\n\n{quoted}\n\nThat is the shape.\n\n{fence}"
+        status, body = self.result(d["turn_id"], converse(text))
+        self.assertEqual(status, 200, body)
+        self.assertIn(quoted, body["reply"])
+        self.assertIn("That is the shape.", body["reply"])
+        self.assertEqual(body["reply"], self.thread_turn(d["thread"]["id"], d["turn_id"])["reply"].rstrip(),
+                         "two fences store no request, so nothing is stripped (as the web page draws it)")
+
+    def test_an_invalid_closing_fence_with_no_request_stays_in_the_reply(self) -> None:
+        _, d = self.begin()
+        text = "Here you go.\n\n```ta-request\nnot json\n```"
+        status, body = self.result(d["turn_id"], converse(text))
+        self.assertEqual((status, body["reply"]), (200, text))
+        self.assertNotIn("request", self.thread_turn(d["thread"]["id"], d["turn_id"]))
+
+    def test_a_swept_turn_reports_a_refused_thread_write(self) -> None:
+        _, d = self.begin()
+        self.now[0] += device_turn.COMMIT_WINDOW + 1
+        with mock.patch.object(threads.ThreadStore, "finish_turn", side_effect=WorkspaceError(500, "disk full")):
+            self.srv.device_turns.sweep()
+        stored = self.srv.device_turns._turns[d["turn_id"]].outcome
+        self.assertEqual(stored[1:], (410, {"error": "turn_expired", "thread_saved": False}))
+        self.assertEqual(self.result(d["turn_id"], converse("late")),
+                         (410, {"error": "turn_expired", "thread_saved": False}))
+
     def test_a_refused_thread_write_is_reported_in_the_answer(self) -> None:
         _, d = self.begin()
         with mock.patch.object(threads.ThreadStore, "finish_turn", side_effect=WorkspaceError(500, "disk full")):
