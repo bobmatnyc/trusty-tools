@@ -136,11 +136,14 @@ case "$URL" in http://127.0.0.1:[0-9]*/) pass "url is loopback" ;; *) fail "url 
 CHAT_PID="$(cat "$SANDBOX/chat.pid" 2>/dev/null || true)"
 expect_eq "GET /" "$(curl -s -o /dev/null -w '%{http_code}' "$URL" || echo 000)" 200
 expect_eq "GET /api/threads" "$(curl -s -o "$TMP_ROOT/threads.json" -w '%{http_code}' "${URL}api/threads" || echo 000)" 200
-curl -s -o "$TMP_ROOT/turn.json" -H 'Content-Type: application/json' -d '{"text":"cancel me"}' \
+# #13159: a POST with no Origin needs the owner token; the launcher sets no
+# token file, so the POSTs send the page's own Origin, as the browser does.
+ORIGIN="${URL%/}"
+curl -s -o "$TMP_ROOT/turn.json" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -d '{"text":"cancel me"}' \
   "${URL}api/assistants/mock-a/chat/turn" || true
 TURN="$(json "$TMP_ROOT/turn.json" 'j["turn_id"]')"
 TID="$(json "$TMP_ROOT/turn.json" 'j["thread"]["id"]')"
-curl -s -o "$TMP_ROOT/cancel.json" -H 'Content-Type: application/json' -d '{}' \
+curl -s -o "$TMP_ROOT/cancel.json" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -d '{}' \
   "${URL}api/assistants/mock-a/chat/cancel/$TURN" || true
 expect_eq "cancel answers interrupted" "$(json "$TMP_ROOT/cancel.json" 'j["state"]')" interrupted
 curl -s -o "$TMP_ROOT/thread.json" "${URL}api/assistants/mock-a/threads/$TID" || true
