@@ -39,6 +39,20 @@ async fn ask(
     calls: &[(&str, Value)],
     reply: &str,
 ) -> (String, String) {
+    // #13178 fix round: a turn asking for no write, so these tests check the reply alone.
+    let question = "Tell me about my meeting room.";
+    ask_to(question, origin, event, socket, calls, reply).await
+}
+
+/// [`ask`] with the owner's `question` as the turn's user text.
+async fn ask_to(
+    question: &str,
+    origin: Option<AskOrigin>,
+    event: bool,
+    socket: Option<&std::path::Path>,
+    calls: &[(&str, Value)],
+    reply: &str,
+) -> (String, String) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = home(&tmp, "izzie");
     let mut script: Vec<_> = calls
@@ -60,10 +74,7 @@ async fn ask(
         std::path::Path::to_path_buf,
     );
     let answer = TEST_SOCKET
-        .scope(
-            socket,
-            engine.ask("Remember that my meeting room is Room J2-A"),
-        )
+        .scope(socket, engine.ask(question))
         .await
         .expect("the ask answers");
     let system = llm.requests()[0].messages[0]
@@ -271,4 +282,146 @@ async fn a_thread_turn_gets_the_same_guard() {
     let (answer, _) = ask(Some(AskOrigin::Cli), true, None, &[], reply).await;
     assert!(answer.starts_with(reply), "{answer}");
     assert!(answer.ends_with(NOT_SAVED), "{answer}");
+}
+
+/// #13178: one CLI ask of `question` with no write; its answer.
+async fn ask_bare(question: &str, reply: &str) -> String {
+    let origin = Some(AskOrigin::Cli);
+    ask_to(question, origin, false, None, &[], reply).await.0
+}
+
+/// Why: #13178 — the live escape on the installed build: "Remember that my
+/// locker code is 4417." answered "Done — ... is saved." with 0 tool calls.
+#[tokio::test]
+async fn a_remember_request_answered_done_with_no_write_gets_the_not_saved_line() {
+    let reply = "Done — your locker code **4417** is saved.";
+    let answer = ask_bare("Remember that my locker code is 4417.", reply).await;
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(answer.ends_with(NOT_SAVED), "{answer}");
+}
+
+/// Why: #13178 W3 marker one — "Remember my W3 test marker one ..." answered
+/// "Already have it ... already stored" after only a `memory_recall`.
+#[tokio::test]
+async fn a_remember_request_answered_already_stored_gets_the_not_saved_line() {
+    let question = "Remember my W3 test marker one: FERN-OTTER-1210-A.";
+    let reply = "Already have it — your W3 test marker one is already stored.";
+    let recall = ("memory_recall", json!({"query": "W3 test marker one"}));
+    let origin = Some(AskOrigin::Cli);
+    let (answer, _) = ask_to(question, origin, false, None, &[recall], reply).await;
+    assert!(answer.ends_with(NOT_SAVED), "{answer}");
+}
+
+/// Why: #13178 — the known limit of the reply-only guard: "Remember X" or
+/// "Correction: ..." answered with a bare "Noted." and no write.
+#[tokio::test]
+async fn a_remember_or_correction_request_answered_noted_gets_the_not_saved_line() {
+    for question in [
+        "Remember the archive code FEN-9382.",
+        "Please remember that my locker code is 4417.",
+        "Correction: my locker code is 4418, not 4417.",
+        "Note that the archive room is on floor 3.",
+    ] {
+        let answer = ask_bare(question, "Noted.").await;
+        assert_eq!(answer, format!("Noted.\n\n{NOT_SAVED}"), "{question}");
+    }
+}
+
+/// Why: #13178 — a question about memory, or "save" in another sense, asks
+/// for no write, so a plain answer stays unchanged.
+#[tokio::test]
+async fn an_ordinary_question_is_not_flagged() {
+    let reply = "Your locker code is 4417.";
+    for question in [
+        "What do you remember about my locker?",
+        "Do you remember my locker code?",
+        "Remember when I told you my locker code?",
+        "Can you save me time and find my locker code.",
+        "Store hours on Sunday, and my locker code.",
+        "Noted, thanks. What is my locker code?",
+    ] {
+        assert_eq!(ask_bare(question, reply).await, reply, "{question}");
+    }
+}
+
+/// Why: #13178 — a successful `memory_remember` backs a remember request, so
+/// even a bare "Noted." answers unchanged.
+#[tokio::test]
+async fn a_remember_request_after_a_successful_memory_write_is_unchanged() {
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let call = ("memory_remember", json!({"text": "Locker code is 4417"}));
+    let question = "Remember that my locker code is 4417.";
+    let origin = Some(AskOrigin::Cli);
+    let socket = Some(daemon.socket());
+    let (answer, _) = ask_to(question, origin, false, socket, &[call], "Noted.").await;
+    assert_eq!(drawers.lock().expect("lock").len(), 1, "the write ran");
+    assert_eq!(answer, "Noted.");
+}
+
+/// Why: #13178 — "save this" is backed by a saved file; "remember" is not.
+#[tokio::test]
+async fn a_save_request_is_backed_by_a_file_save_but_a_remember_request_is_not() {
+    let call = (
+        "save_markdown",
+        json!({"content": "# Rooms\n\nJ2-A\n", "title": "rooms"}),
+    );
+    let origin = Some(AskOrigin::Cli);
+    let calls = std::slice::from_ref(&call);
+    let (saved, _) = ask_to("Save this: Room J2-A.", origin, false, None, calls, "Done.").await;
+    assert!(!saved.contains(NOT_SAVED), "{saved}");
+    let question = "Remember that my meeting room is Room J2-A.";
+    let (kept, _) = ask_to(question, origin, false, None, calls, "Done.").await;
+    assert!(kept.ends_with(NOT_REMEMBERED), "{kept}");
+}
+
+/// Why: #13178 — a thread ask reads the owner's request too.
+#[tokio::test]
+async fn a_thread_turn_reads_the_request_too() {
+    let question = "Remember that my locker code is 4417.";
+    let origin = Some(AskOrigin::Cli);
+    let (answer, _) = ask_to(question, origin, true, None, &[], "Noted.").await;
+    assert!(answer.ends_with(NOT_SAVED), "{answer}");
+}
+
+/// Why: #13178 fix round — a "Correction:" of a fact about the owner asks
+/// for a memory write, so "Noted." with none gets the line.
+#[tokio::test]
+async fn a_personal_fact_correction_with_no_write_gets_the_not_saved_line() {
+    let answer = ask_bare("Correction: my name is Ann, not Bea.", "Noted.").await;
+    assert_eq!(answer, format!("Noted.\n\n{NOT_SAVED}"));
+}
+
+/// Why: #13178 fix round — a "Correction:" of the task's input asks for no
+/// memory write, so the answer is unchanged.
+#[tokio::test]
+async fn a_task_input_correction_is_not_flagged() {
+    let question = "Correction: use this newer April ledger addendum for the same 24 sites: \
+                    1056 test credits. Revise the brief.";
+    let reply = "44 test credits per site (1056 / 24).";
+    assert_eq!(ask_bare(question, reply).await, reply);
+}
+
+/// Why: #13178 final round (critic H1, H4, L6) — a task instruction, or a
+/// correction of the task's input, asks for no memory write, so the answer
+/// is unchanged. Known limit: a bare "Update: my draft is attached." states
+/// a my-X-is-Y fact and still gets the line; with ", revise section 2." it
+/// does not.
+#[tokio::test]
+async fn a_task_instruction_or_task_input_correction_is_not_flagged() {
+    // A reply that claims nothing, as in `an_ordinary_question_is_not_flagged`.
+    let reply = "Your locker code is 4417.";
+    for question in [
+        // H1: a correction of the task's input.
+        "Correction: I meant the April ledger, not March. Revise the brief.",
+        "Correction: your summary had the wrong total. Revise it.",
+        "Update: my draft is attached, revise section 2.",
+        // H4: "Remember to ...", "Remember what ..." and "Note the ..." instruct.
+        "Draft a reply to Bob. Remember to mention the deadline Friday.",
+        "Remember what I said about the budget, and draft the email.",
+        "Note the date in the header and fix it.",
+        "Note the date in the header.",
+    ] {
+        assert_eq!(ask_bare(question, reply).await, reply, "{question}");
+    }
 }

@@ -5,7 +5,7 @@
 //! What: the thread ask ([`AskEngine::ask_thread`]), the files session
 //! ([`AskEngine::with_files_session`], [`AskEngine::file_session`]), the
 //! pending-action block ([`AskEngine::with_pending_action`]), the timeout log
-//! line ([`timeout_log_line`]) and round count, and [`settle_saves`], the one
+//! line ([`timeout_log_line`]) and round count, and [`settle_turn_saves`], the one
 //! save settlement of an answer: a turn that called `save_markdown` gets
 //! [`save_markdown::settle_files`] and then [`artifact_claims::checked_with`]
 //! under [`save_markdown::NO_FILE_SAVED`], so a failed save shows one notice
@@ -31,16 +31,30 @@ use super::{
 };
 use crate::assistants::AssistantHome;
 
+/// [`settle_turn_saves`] with no owner request, for the tests that settle a
+/// bare answer.
+#[cfg(test)] // #13178: the asks call `settle_turn_saves` with the request.
+pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
+    settle_turn_saves(answer, "", home, calls)
+}
+
 /// `answer` with this turn's saves settled (#12832 D1).
 ///
 /// What: a turn with a `save_markdown` call gets
 /// [`save_markdown::settle_files`], then [`artifact_claims::checked_with`]
 /// under [`save_markdown::NO_FILE_SAVED`]; a turn without one gets
 /// [`artifact_claims::checked`], as on main. #13178: then
-/// [`store_claims::checked`], so no save claim stands without a write.
+/// [`store_claims::checked_for`] over the answer and the owner's `question`,
+/// so no save claim or save request stands without a write.
 /// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
-/// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`.
-pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
+/// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`.
+pub(crate) fn settle_turn_saves(
+    answer: &str,
+    question: &str,
+    home: &AssistantHome,
+    calls: &[ToolCallRecord],
+) -> String {
     let answer = if calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
         let answer = save_markdown::settle_files(answer, calls);
         artifact_claims::checked_with(&answer, home, calls, save_markdown::NO_FILE_SAVED)
@@ -49,7 +63,7 @@ pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCall
         artifact_claims::checked(answer, home, calls).into_owned()
     };
     // #13178: last, so a claim the checks above kept still needs a write.
-    store_claims::checked(&answer, calls).into_owned()
+    store_claims::checked_for(&answer, question, calls).into_owned()
 }
 
 impl AskEngine {
@@ -153,7 +167,8 @@ impl AskEngine {
                 // #12832: as in a plain ask.
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
                 // #12832, #12841: as in a plain ask.
-                let answer = settle_saves(&answer, &self.home, &turn.calls);
+                // #13178: the owner's request is read too.
+                let answer = settle_turn_saves(&answer, &text, &self.home, &turn.calls);
                 // #12832 crit 10: as in a plain ask.
                 let session = self.file_session();
                 let answer =

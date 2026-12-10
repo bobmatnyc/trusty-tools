@@ -178,8 +178,14 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
 const SEED_Q: &str = "Remember: my locker code is LOCK-4417.";
 const SEED_A: &str = "Noted: LOCK-4417.";
 
-/// Assert `request` is [system, user(seed), assistant(seed reply), user(q)].
-fn assert_seed_replayed(request: &trusty_code::llm::ChatRequest, question: &str) {
+/// The seed answer an ask returns and logs: no `memory_remember` ran, so
+/// #13178 appends the not-saved line.
+fn seed_answered() -> String {
+    format!("{SEED_A}\n\n{}", crate::ask::store_claims::NOT_SAVED)
+}
+
+/// Assert `request` is [system, user(seed), assistant(`answer`), user(q)].
+fn assert_seed_replayed(request: &trusty_code::llm::ChatRequest, answer: &str, question: &str) {
     let roles: Vec<&str> = request.messages.iter().map(|m| m.role.as_str()).collect();
     assert_eq!(
         roles,
@@ -190,7 +196,7 @@ fn assert_seed_replayed(request: &trusty_code::llm::ChatRequest, question: &str)
         .iter()
         .map(|m| m.content.as_deref().unwrap_or_default())
         .collect();
-    assert_eq!(contents, [SEED_Q, SEED_A, question]);
+    assert_eq!(contents, [SEED_Q, answer, question]);
 }
 
 /// #12453 (AC3): a turn one client wrote reaches the model request of the
@@ -210,7 +216,10 @@ async fn a_fact_seeded_by_one_writer_is_in_the_next_request() {
     )
     .await;
 
-    assert_eq!(ask_at(&socket, SEED_Q).await.expect("seed"), SEED_A);
+    assert_eq!(
+        ask_at(&socket, SEED_Q).await.expect("seed"),
+        seed_answered()
+    );
     let question = "What is my locker code?";
     assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
 
@@ -218,7 +227,7 @@ async fn a_fact_seeded_by_one_writer_is_in_the_next_request() {
     assert_eq!((summary.accepted, summary.answered), (2, 2), "{summary:?}");
     let requests = llm.requests();
     assert_eq!(requests.len(), 2);
-    assert_seed_replayed(&requests[1], question);
+    assert_seed_replayed(&requests[1], &seed_answered(), question);
 }
 
 /// #12453 (AC3): a turn already in the log (a CLI turn written before the
@@ -244,7 +253,7 @@ async fn a_fact_appended_to_the_log_is_in_the_daemons_next_request() {
     let question = "What is my locker code?";
     assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
     running.finish().await;
-    assert_seed_replayed(&llm.requests()[0], question);
+    assert_seed_replayed(&llm.requests()[0], SEED_A, question);
 }
 
 /// #12453 (AC3): after the daemon exits idle, a fresh daemon's first model
@@ -263,7 +272,10 @@ async fn a_fact_survives_an_idle_exit_into_the_next_request() {
         None,
     )
     .await;
-    assert_eq!(ask_at(&socket, SEED_Q).await.expect("seed"), SEED_A);
+    assert_eq!(
+        ask_at(&socket, SEED_Q).await.expect("seed"),
+        seed_answered()
+    );
     assert_eq!(running.finish().await.exit, ServeExit::Idle);
     assert!(!socket.exists(), "the first daemon is gone");
 
@@ -278,7 +290,7 @@ async fn a_fact_survives_an_idle_exit_into_the_next_request() {
     let question = "What is my locker code?";
     assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
     assert_eq!(running.finish().await.exit, ServeExit::Idle);
-    assert_seed_replayed(&second.requests()[0], question);
+    assert_seed_replayed(&second.requests()[0], &seed_answered(), question);
 }
 
 #[tokio::test]
