@@ -35,6 +35,7 @@ pub mod fresh;
 pub mod headroom;
 pub mod logger;
 pub mod parity;
+pub mod parity_ack;
 pub mod parity_join;
 pub mod parity_kind;
 pub mod parity_pair;

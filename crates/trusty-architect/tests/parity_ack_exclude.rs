@@ -128,7 +128,10 @@ fn dfp_excludes_ack_raced_rows_with_evidence() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true, false)?;
     assert_eq!(rep.alerts.matched, 1, "{rep:?}");
-    assert_eq!(rep.alerts.scheduler_only, 2, "A left out, N and L kept: {rep:?}");
+    assert_eq!(
+        rep.alerts.scheduler_only, 2,
+        "A left out, N and L kept: {rep:?}"
+    );
     assert_eq!(rep.wakes.matched, 1, "{rep:?}");
     assert_eq!(rep.wakes.scheduler_only, 1, "A left out, N kept: {rep:?}");
     assert_eq!(rep.alerts_identity.scheduler_only, 2, "{rep:?}");
@@ -181,7 +184,10 @@ fn dfp_exclusion_shrinks_the_denominator_only() -> TestResult {
     assert!((rep.alert_pct() - 100.0 / 3.0).abs() < 1e-9, "{rep:?}");
     assert!((rep.wake_pct() - 50.0).abs() < 1e-9, "{rep:?}");
     let text = parity::render(&rep);
-    assert!(text.contains("alert match: 33.3% (identity only 33.3%)\n"), "{text}");
+    assert!(
+        text.contains("alert match: 33.3% (identity only 33.3%)\n"),
+        "{text}"
+    );
     assert!(text.contains("wake match: 50.0%"), "{text}");
     assert!(
         text.contains("verdict: FAIL (identity plus fallback; needs at least 120 cycles and 95.0% for alerts and for wakes)\n"),
@@ -198,9 +204,10 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true, false)?;
     let record = proof(&rep);
-    let want = "ack-raced proof record (#11826 Dfp): 2 rows excluded\n\
-  alerts scheduler-only aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: the live triage held it as answered at 2023-11-15T00:00:30Z; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start\n\
-  wakes scheduler-only aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: the live triage held it as answered at 2023-11-15T00:00:30Z; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start\n";
+    let evidence = "aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: the live triage held it as answered at 2023-11-15T00:00:30Z; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start";
+    let want = format!(
+        "ack-raced proof record (#11826 Dfp): 2 rows excluded\n  alerts scheduler-only {evidence}\n  wakes scheduler-only {evidence}\n"
+    );
     assert_eq!(record, want);
     // Without --by-kind the report prints the count only.
     assert!(!parity::render(&rep).contains("proof record"));
@@ -216,7 +223,10 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
 fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true, true)?;
-    assert_eq!(rep.alerts.poller_only, 2, "P left out, Q and R kept: {rep:?}");
+    assert_eq!(
+        rep.alerts.poller_only, 2,
+        "P left out, Q and R kept: {rep:?}"
+    );
     let record = proof(&rep);
     let line = "  alerts poller-only pppppppppppp@2023-11-15T00:01:30Z mcp:p: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake held it as answered\n";
     assert!(record.contains(line), "{record}");
