@@ -7,7 +7,9 @@ mod common;
 use common::rig::{Rig, WINDOW};
 use serde_json::{Value, json};
 use trusty_computer::action_cap::is_counted;
-use trusty_computer::permissions::{DRIVER_TOOL, driver_args, report, status};
+use trusty_computer::permissions::{
+    DRIVER_TOOL, EVENT_SYNTHESIZING_NOTE, driver_args, report, status,
+};
 use trusty_computer::policy::{Scope, check_call};
 
 /// The source of the host probe, to prove no request API is linked.
@@ -59,6 +61,7 @@ fn report_maps_each_status() {
         );
         assert_eq!(got["subjects"]["event_synthesizing"], "broker");
         assert_eq!(got["subjects"]["accessibility"], "driver");
+        assert_eq!(got["notes"]["event_synthesizing"], EVENT_SYNTHESIZING_NOTE);
     }
     // A reply without a structured part is all unknown for the driver's two.
     let out = report(&json!({"content": []}), Some(true));
