@@ -262,6 +262,15 @@ is omitted. A repeated id is answered from the journal and not run again.
   daemon you start yourself does not get these; run
   `cua-driver telemetry disable` once to persist the setting in
   `~/.cua-driver/config.json`.
+- **An agent cannot read text from the screen image.** When the accessibility
+  tree misses visible text, the broker has no OCR or Apple Vision fallback.
+  Read the accessibility tree with `computer_read`; `computer_screenshot` and
+  `computer_zoom` return an image for a human to view. Not planned (owner
+  decision, 2026-12-10).
+- **An agent cannot select text or perform a secondary accessibility
+  action.** `select_text` and `perform_secondary_action` are not in Cua Driver
+  0.23.2. Use `computer_set_value` for text entry. Not planned (owner decision,
+  2026-12-10).
 
 ## Development
 
