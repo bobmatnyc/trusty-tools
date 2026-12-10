@@ -408,6 +408,10 @@ impl PlanStore {
     /// What: refuses a rule with no slot after `now` (a past `once`). With an
     /// `origin_thread`, returns the active or paused plan with the same
     /// assistant, thread, instruction, rule and zone and writes nothing.
+    /// Title and monitor are not compared, so one thread cannot keep two
+    /// identical live plans. A second plan needs a changed instruction,
+    /// schedule or zone, or the first plan deleted; a deleted, complete or
+    /// missed plan does not block. Without `origin_thread` there is no check.
     /// Otherwise mints a 12-hex id unused in this store and appends one
     /// `created` record. The check and the append run under one lock.
     /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`,

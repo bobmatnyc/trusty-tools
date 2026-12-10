@@ -59,6 +59,7 @@ slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
 A --once plan more than 24 h overdue is marked missed and not run.\n\
 --origin-thread records the chat thread that asked for the plan: 1 to 64 of\n\
 A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
+A repeat from the same thread returns the existing plan.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist only, with the data dir of the\n\
