@@ -10,7 +10,7 @@
 //! print, a launchd plist read, a nested dump, `cat .env.local`, a `Read` of
 //! `.env` and the GP-016, GP-008, GP-006 and GP-005 fixtures still refuse.
 //! With no key, a `true` key or an unparseable file, the GP-007 Bash read
-//! still refuses.
+//! still refuses; the key in the project's `.trusty-mpm.toml` lifts nothing.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_rule_keys_13183::`.
 
 use trusty_common::install_paths::MPM_DIR_NAME;
@@ -194,6 +194,32 @@ fn a_missing_or_unparseable_key_keeps_the_refusal_13183() {
             let env: Vec<(&str, &str)> = path.into_iter().collect();
             let out = run(&fx, &bash_payload(&fx, "cat .env.local"), &env, None);
             assert!(refused_by(&out, "GP-007"), "{extra:?} {path:?}: {out}");
+        }
+    }
+}
+
+/// 🔴 REGRESSION (#13183, only the operator file is read): `secrets = false`
+/// in the project's `.trusty-mpm.toml` lifts nothing. The lifted GP-056 row
+/// is still refused on the guarded path and under the bypass; the control,
+/// the same project file plus the operator key, lets it run, so no other
+/// rule refuses it in this fixture.
+#[test]
+fn a_project_layer_key_lifts_nothing_13183() {
+    let (command, id) = LIFTED[3];
+    for (operator, refused) in [("", true), ("\n[pm_guard.rules]\nsecrets = false\n", false)] {
+        let fx = fixture(operator);
+        let project = fx.project.join(".trusty-mpm.toml");
+        let mut body = std::fs::read_to_string(&project).expect("read project config");
+        body.push_str("\n[pm_guard.rules]\nsecrets = false\n");
+        std::fs::write(&project, body).expect("write project config");
+        for path in PATHS {
+            let env: Vec<(&str, &str)> = path.into_iter().collect();
+            let out = run(&fx, &bash_payload(&fx, command), &env, None);
+            if refused {
+                assert!(refused_by(&out, id), "project key only, {path:?}: {out}");
+            } else {
+                assert!(!out.contains("\"deny\""), "operator key, {path:?}: {out}");
+            }
         }
     }
 }

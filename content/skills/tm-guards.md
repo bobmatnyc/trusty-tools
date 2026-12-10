@@ -57,8 +57,8 @@ one key, `secrets`. With `secrets = false`:
   `eval`).
 - **Still on:** the credential-print, nested-read/env-dump and launchd-plist
   checks, inline and in a script body; a secret file the command itself
-  names (`cat .env`); a `Read`-tool open of a secret file; GP-016, GP-008,
-  GP-009, GP-006 and GP-005.
+  names (`cat .env`); a `Read`-tool open of a secret file; every other policy in
+  `guard-policies.md`.
 
 If no key covers the refusal, do not switch off the whole guard. File or
 update an issue asking for a new key, with the refused command as the cited
@@ -116,11 +116,13 @@ Delete the line or set `secrets = true`. Run `tm doctor`: the row reads
 
 ## 8. Other switches
 
+Narrowest first. The `[pm_guard.rules]` key above is narrower than all of them.
+
 | Switch | Where | Scope | Takes effect | Logged by code | Back on |
 |---|---|---|---|---|---|
 | per-process env var (below) | the one command's environment | one gate | that process | no | unset it |
-| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, hard floors included | next session launch | `tm doctor` row warns | remove it, relaunch |
-| `TRUSTY_MPM_DISABLE_HOOKS=1` | the session's environment | every hook; emergency only | that process | no | unset it |
+| `TRUSTY_MPM_DISABLE_HOOKS=1` | the session's environment | every pm-guard rule that is not absolute; the absolute floors still run first | that process | no | unset it |
+| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them | next session launch | `tm doctor` row warns | remove it, relaunch |
 
 | Variable | Gate it opens |
 |---|---|
@@ -130,10 +132,10 @@ Delete the line or set `secrets = true`. Run `tm doctor`: the row reads
 | `TRUSTY_MPM_ALLOW_MCP_SPAWN=1` | the daemon's MCP spawn gate |
 | `TRUSTY_MPM_PM_UNRESTRICTED=1` | every pm-guard rule that is not absolute |
 
-A PM sets one of these only when its brief names that variable. These hold
-under every env var, and only `enabled = false` lifts the `--pm-guard` ones:
-GP-005, GP-006, GP-008, GP-009, GP-013, GP-054, and GP-007 outside the
-`secrets` key. The egress guard and the shadow guard have no switch.
+A PM sets one of these only when its brief names that variable. Which rules
+are absolute is the Absolute column of `docs/reference/guard-policies.md`;
+those hold under `TRUSTY_MPM_PM_UNRESTRICTED` and `TRUSTY_MPM_DISABLE_HOOKS`.
+The egress guard and the shadow guard have no switch.
 
 ## 9. Known gaps
 

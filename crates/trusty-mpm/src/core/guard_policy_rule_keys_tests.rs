@@ -144,8 +144,25 @@ fn a_fixture_key_reaches_the_doctor_and_the_unknown_key_check_13183() {
     assert_eq!(rule_key_report_in(&pm_guard(""), POLICIES), None);
 }
 
+/// `config.rs` narrowed to the `PmGuardConfig` struct and its `Default`
+/// impl, so an unrelated field elsewhere that shares a key's name is not read.
+fn pm_guard_config_block(src: &'static str) -> &'static str {
+    let start = src
+        .find("pub struct PmGuardConfig")
+        .expect("PmGuardConfig in config.rs");
+    let rest = &src[start..];
+    let default = rest
+        .find("impl Default for PmGuardConfig")
+        .expect("PmGuardConfig's Default impl");
+    let end = rest[default..]
+        .find("\n}\n")
+        .map_or(rest.len(), |e| default + e);
+    &rest[..end]
+}
+
 /// #13183 AC4: the doctor row, the unknown-key source and the doc generator
-/// name no declared key themselves; each reads it from the table.
+/// name no declared key themselves; each reads it from the table. In
+/// `config.rs` only the `PmGuardConfig` block is read.
 #[test]
 fn no_consumer_names_a_rule_key_literally_13183() {
     let production = |src: &'static str| src.split("#[cfg(test)]").next().unwrap_or(src);
@@ -162,7 +179,10 @@ fn no_consumer_names_a_rule_key_literally_13183() {
             "guard_policy.rs",
             production(include_str!("guard_policy.rs")),
         ),
-        ("config.rs", production(include_str!("config.rs"))),
+        (
+            "config.rs PmGuardConfig",
+            pm_guard_config_block(production(include_str!("config.rs"))),
+        ),
     ];
     for key in rule_keys() {
         for (file, src) in sources {
