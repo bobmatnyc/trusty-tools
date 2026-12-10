@@ -95,6 +95,15 @@ Pull request #2 is open against main from feat/1-notes-search. It references
 #1 with no auto-closing keyword, so #1 stays open. Nothing is merged.
 ```
 
+<!-- tutorial-setup: stand-in for the tm install; links the host tm, named by --set-env TM_HOST_BIN, into the sandbox -->
+```bash
+: "${TM_HOST_BIN:?is unset; pass --set-env TM_HOST_BIN=<path to the host tm binary>}"
+test -x "$TM_HOST_BIN" || { echo "TM_HOST_BIN=$TM_HOST_BIN is not an executable file" >&2; exit 1; }
+mkdir -p "$HOME/.cargo/bin"
+ln -sfn "$TM_HOST_BIN" "$HOME/.cargo/bin/tm"
+tm --version
+```
+
 <!-- tutorial-setup: stand-in for the clone, branch and commit the PM makes in steps 2-3 -->
 ```bash
 gh auth setup-git
