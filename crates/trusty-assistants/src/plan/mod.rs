@@ -1,0 +1,92 @@
+//! Scheduled plans: an instruction an assistant runs on a rule (#12835,
+//! epic #12834).
+//!
+//! Why: an assistant needs work that recurs (a daily brief, a weekly check)
+//! without a person asking each time. This module is the plan store, the
+//! rules and the `ta plan` verbs, the tick that fires a due plan (#12836)
+//! and the missed-run rule after downtime (#12837).
+//! What: [`rule`] parses the six rule forms and computes the next run as a
+//! UTC instant in an IANA zone; [`store`] keeps `<home>/stores/plans.jsonl`,
+//! append-only and folded per plan id, with the lock taken per operation;
+//! [`cli`] is `ta plan add|list|pause|resume|delete`. #12836: [`tick`]
+//! posts each due slot once, [`run`] is the long-lived runner and [`agent`]
+//! its macOS launchd agent. #12837: [`catchup`] decides what a late tick
+//! runs.
+//! Test: `tests` — the whole module; `tests/plan_cli.rs` drives
+//! the built binary.
+
+// #12836: the launchd agent, the runner verbs, the loop and the tick.
+pub mod agent;
+// #12837: the missed-run rule.
+pub mod catchup;
+pub mod cli;
+pub(crate) mod cli_run;
+pub mod rule;
+pub mod run;
+pub mod store;
+pub mod tick;
+
+#[cfg(test)]
+mod tests;
+
+use thiserror::Error;
+
+pub use rule::{Rule, Schedule, next_run, parse_zone, resolve_zone};
+pub use store::{Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState};
+
+/// Exit status of a refused `ta plan` request (bad rule, zone, flag, or an
+/// unknown assistant or plan). The console maps it to a 4xx (#12865).
+/// Test: `an_invalid_rule_exits_2_with_a_message`.
+pub const EXIT_REFUSED: u8 = 2;
+
+/// Why a plan operation failed.
+///
+/// Why: the console calls `ta plan` as a subprocess and must tell a refused
+/// request (exit 2) from a store failure (exit 1).
+/// What: [`Self::is_refusal`] is false only for [`Self::Store`] and
+/// [`Self::Homes`], the failures a retry may fix.
+/// Test: `an_invalid_rule_exits_2_with_a_message`,
+/// `a_schedule_without_a_zone_is_refused`.
+#[derive(Debug, Error)]
+pub enum PlanError {
+    /// The command line was malformed.
+    #[error("{0}\n\n{usage}", usage = cli::PLAN_USAGE_SHORT)]
+    Usage(String),
+    /// The rule is not one this build accepts.
+    #[error("invalid rule: {0}")]
+    InvalidRule(String),
+    /// `--tz` or the profile names no IANA zone.
+    #[error("unknown time zone `{0}`; give an IANA name such as America/New_York")]
+    InvalidZone(String),
+    /// Neither `--tz` nor the user profile names a zone.
+    #[error(
+        "no time zone: pass --tz <IANA zone> or set `timezone` in the user profile (ta config profile)"
+    )]
+    NoZone,
+    /// The instruction is empty.
+    #[error("the instruction is empty")]
+    EmptyInstruction,
+    /// The assistant id names no instance home; the text names the path.
+    #[error("{0}")]
+    UnknownAssistant(String),
+    /// No live plan has this id.
+    #[error("unknown plan `{0}`")]
+    UnknownPlan(String),
+    /// The store could not be opened, locked, read or written.
+    #[error("plan store: {0}")]
+    Store(#[from] crate::handoff::HandoffError),
+    /// The assistants root could not be found or read.
+    #[error("assistant homes: {0}")]
+    Homes(String),
+    /// The runner's data dir conflicts with the live ask agents' (#12836).
+    #[error("{0}")]
+    DataDir(String),
+}
+
+impl PlanError {
+    /// Whether the request itself was refused (exit [`EXIT_REFUSED`]).
+    /// Test: `an_invalid_rule_exits_2_with_a_message`.
+    pub fn is_refusal(&self) -> bool {
+        !matches!(self, Self::Store(_) | Self::Homes(_))
+    }
+}

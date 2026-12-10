@@ -43,7 +43,14 @@ pub(super) fn scan_one_root(root: &std::path::Path) -> Vec<ColocatedDiscovery> {
         Ok(found) => found,
         Err(e) => {
             let kind = e.kind();
-            if kind == std::io::ErrorKind::PermissionDenied {
+            // #12587: Full Disk Access is named only for an external root.
+            if kind == std::io::ErrorKind::PermissionDenied && !is_likely_external_volume(root) {
+                tracing::error!(
+                    "warm-boot: PERMISSION DENIED accessing root {} during colocated scan: {e}. \
+                     (issue #718)",
+                    root.display()
+                );
+            } else if kind == std::io::ErrorKind::PermissionDenied {
                 tracing::error!(
                     "warm-boot: PERMISSION DENIED accessing root {} during colocated scan: {e}. \
                      Under launchd, this is typically a TCC denial on an external or protected \

@@ -174,6 +174,7 @@ scripts/self-clear.sh|crates/trusty-mpm/src/assets/architect/scripts/self-clear.
 scripts/state-archive.py|crates/trusty-mpm/src/assets/architect/scripts/state-archive.py
 scripts/architect-idle.py|crates/trusty-mpm/src/assets/architect/scripts/architect-idle.py
 scripts/dashboard_store.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_store.py
+scripts/dashboard_list_memo.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_list_memo.py
 scripts/dashboard_jsonl.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_jsonl.py
 scripts/dashboard_schema.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_schema.py
 scripts/dashboard_derive.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_derive.py
@@ -194,6 +195,8 @@ scripts/dashboard_viz.py|crates/trusty-mpm/src/assets/architect/scripts/dashboar
 scripts/dashboard_harness.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness.py
 scripts/dashboard_routes.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_routes.py
 scripts/dashboard_fleet.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_fleet.py
+scripts/dashboard_former.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_former.py
+scripts/dashboard_agentmeta.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_agentmeta.py
 scripts/dashboard_harness_base.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness_base.py
 scripts/dashboard_mask.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_mask.py
 scripts/dashboard_pane_tail.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_pane_tail.py
@@ -240,6 +243,7 @@ scripts/start-fleet-poll.sh|crates/trusty-mpm/src/assets/architect/scripts/start
 scripts/relay.sh|crates/trusty-mpm/src/assets/architect/scripts/relay.sh
 scripts/relay_provenance.py|crates/trusty-mpm/src/assets/architect/scripts/relay_provenance.py
 scripts/relay_supersession.py|crates/trusty-mpm/src/assets/architect/scripts/relay_supersession.py
+scripts/task_steer.py|crates/trusty-mpm/src/assets/architect/scripts/task_steer.py
 scripts/posted.sh|crates/trusty-mpm/src/assets/architect/scripts/posted.sh
 scripts/relay-marker.py|crates/trusty-mpm/src/assets/architect/scripts/relay-marker.py
 scripts/architect_config.py|crates/trusty-mpm/src/assets/architect/scripts/architect_config.py
@@ -266,7 +270,6 @@ templates/local/architect.json|crates/trusty-mpm/src/assets/architect/templates/
 templates/local/il-schedule.json|crates/trusty-mpm/src/assets/architect/templates/local/il-schedule.json
 scripts/architect-start.sh|crates/trusty-mpm/src/assets/architect/scripts/architect-start.sh
 scripts/poll-supervise.sh|crates/trusty-mpm/src/assets/architect/scripts/poll-supervise.sh
-scripts/poll-reset-wake.py|crates/trusty-mpm/src/assets/architect/scripts/poll-reset-wake.py
 scripts/rc-restore.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-restore.sh
 scripts/rc-disconnect.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-disconnect.sh
 scripts/session-relaunch.sh|crates/trusty-mpm/src/assets/architect/scripts/session-relaunch.sh

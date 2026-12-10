@@ -2,7 +2,7 @@
 
 Generated from `Cli::command()` (clap's command-tree introspection) — every `tm <command>` and its nested subcommands, verbatim. Source: `crates/trusty-mpm/src/bin/tm/cli/mod.rs` (top-level `Command` enum) plus one action enum per group under `cli/actions/*.rs`. Regenerate with `tm generate capabilities`.
 
-77 top-level commands.
+80 top-level commands.
 
 - `agent` — Inspect the deployed agent roster's declared skills (DOC-42, issue #2889)
   - `list` — List every deployed agent with its declared skills
@@ -33,6 +33,8 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `self-ctx` — Print the Architect's own context in tokens (`self-ctx.py`)
   - `serve` — The poll cycle as a service, run on local events (#9779)
   - `up` — Bring the Architect up from any state, then attach (#11364)
+- `archive` — Copy closed Claude transcripts and prompt logs to the S3 archive
+  - `run` — Upload closed Claude transcripts and trusty-memory prompt logs
 - `attach` — Attach to an existing session by ID, name prefix, or project path. Opens the multipane TUI focused on the matched session (#6483)
 - `auth` — Manage the tm-managed `CLAUDE_CODE_OAUTH_TOKEN` store (issue #2246)
   - `clear-token` — Remove the stored token, if present
@@ -122,6 +124,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
     - `create` — File an epic tracker and its phase issues from a committed plan document
     - `defer` — Append one row to a tracker's `deferred` block (#8448)
     - `sync` — Regenerate a tracker's `phases` block from its live child issues
+  - `injection-report` — Print the prompt-injection scan's positives, grouped by issue and rule
   - `next` — List the ready issues to take next, ranked by goal, priority and age
   - `repair` — Resolve a mid-transition issue carrying multiple state labels
   - `seed-config` — Write the default lifecycle model and the `agents.ticketing` block to the user config path
@@ -293,6 +296,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `rebind` — Re-bind a session's record to its live tmux pane (#9313)
   - `reconcile-worktrees` — Report every git-registered worktree against `sessions.json` (#4288)
   - `rename` — Rename a managed session — from the list OR from within a session
+  - `restart` — Restart a managed session: stop its runtime, then resume it
   - `resume` — Resume a stopped/paused session (managed or project session)
   - `run` — Send a command to a session's tmux pane
   - `runtime-stop` — \[DEPRECATED\] Stop a managed session's runtime — use `stop` instead
@@ -330,6 +334,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `rebind` — Re-bind a session's record to its live tmux pane (#9313)
   - `reconcile-worktrees` — Report every git-registered worktree against `sessions.json` (#4288)
   - `rename` — Rename a managed session — from the list OR from within a session
+  - `restart` — Restart a managed session: stop its runtime, then resume it
   - `resume` — Resume a stopped/paused session (managed or project session)
   - `run` — Send a command to a session's tmux pane
   - `runtime-stop` — \[DEPRECATED\] Stop a managed session's runtime — use `stop` instead
@@ -339,6 +344,12 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `sync-assets` — Re-sync a live managed session's deployed agents/skills/output-styles against the current catalog (issue #2444)
   - `tui` — Launch the coordinator TUI: an input box over a live session list (#1272)
 - `shell-init` — Print a shell wrapper so `tm run <alias>` leaves you in that repo
+- `skills` — Pull skills from external git repositories into the user tier (#10184)
+  - `source` — Manage git repositories that supply skills to the user tier
+    - `add` — Register a git skill source in `config.toml`, then sync
+    - `list` — List configured sources with their last sync
+    - `remove` — Remove a source from `config.toml`; copied skills stay in place
+  - `sync` — Clone or refresh every configured source into `~/.trusty-mpm/skills/`
 - `slack` — Manage the Slack remote-management bot (start, stop) — DOC-20 adapter #1294
   - `start` — Start the Slack bot process (Socket Mode — no public webhook required)
   - `stop` — Stop the Slack bot process if running
@@ -354,6 +365,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `stop` — Stop the Telegram bot process if running
 - `ticket` — One-shot issue → branch → PR → close workflow (#1237)
 - `tui` — Launch the ratatui TUI on the console home screen (one tile per service; Enter on MPM opens the projects dashboard)
+- `turns` — Per-turn records: session, turn, task and tokens (#12897)
 - `update` — Refresh a loaded alias — pull latest and re-deploy managed config (DOC-24)
 - `validate` — Validate a workspace's deployed `.claude/{agents,skills}` payload and `settings.json` against the canonical bundled roster (issue #2158)
 - `wait` — Wait for a condition, in-turn, without blocking past the harness ceiling

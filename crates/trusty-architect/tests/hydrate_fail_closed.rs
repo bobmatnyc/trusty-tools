@@ -280,3 +280,51 @@ fn hydrate_reports_an_uncaught_error_in_one_line() {
         "hydrate: error: AttributeError: 'list' object has no attribute 'get'\n"
     );
 }
+
+/// Why: #12290: a reader that cannot start must be named, never read as "nothing new".
+/// What: `DATG_CMD`, `DASHBOARD_DB_CMD` and `ARCHITECT_MCP_CMD` name a binary
+/// that does not exist: the PM and the Architect IL show `acts read failed
+/// (exit 3)`, and the D/B and MCP headers name `FileNotFoundError`; exit 0.
+/// Test: this test.
+#[test]
+fn hydrate_names_readers_that_cannot_start() {
+    let mut wd = World::new();
+    let missing = format!("{}/no-such-binary", wd.root.display());
+    for var in ["DATG_CMD", "DASHBOARD_DB_CMD", "ARCHITECT_MCP_CMD"] {
+        wd.set_env(var, Some(&missing));
+    }
+    let out = wd.run(&SINCE);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    for want in [
+        "\n!! tm-a: acts read failed (exit 3)\n",
+        "\n- Architect IL: acts read failed (exit 3)\n",
+        "\n## Open D/B (0)  [dashboard read failed (FileNotFoundError)]\n",
+        "\n## Unread MCP: 0  [mcp list failed (FileNotFoundError)]\n",
+    ] {
+        assert!(out.stdout.contains(want), "{want}: {}", out.stdout);
+    }
+}
+
+/// Why: #12290: a command variable that does not split must stop the report, not run something else.
+/// What: each of the three command variables set to `'a` in turn: one
+/// `hydrate: <VAR>: No closing quotation` line, exit 1, nothing on stdout.
+/// Test: this test.
+#[test]
+fn hydrate_refuses_an_unsplittable_command_var() {
+    let mut wd = World::new();
+    for var in ["DATG_CMD", "DASHBOARD_DB_CMD", "ARCHITECT_MCP_CMD"] {
+        let kept = wd
+            .env
+            .iter()
+            .find(|(k, _)| k == var)
+            .map(|(_, v)| v.clone());
+        wd.set_env(var, Some("'a"));
+        let out = wd.run(&SINCE);
+        assert_eq!((out.stdout.as_str(), out.code), ("", 1), "{var}");
+        assert_eq!(
+            out.stderr,
+            format!("hydrate: {var}: No closing quotation\n")
+        );
+        wd.set_env(var, kept.as_deref());
+    }
+}

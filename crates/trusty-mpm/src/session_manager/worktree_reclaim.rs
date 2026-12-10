@@ -45,17 +45,10 @@ use super::worktree_reclaim_landed::{
 
 // #6561: the `gh` runner lives next door so this file stays under the SLOC cap;
 // the re-import keeps every call site (and `super::*` in the tests) unchanged.
-use super::worktree_reclaim_gh::{
-    GH_TIMEOUT, PR_JSON_FIELDS, gh_pr_list_command, resolve_daemon_gh_env, run_with_timeout,
-};
-// #6867: the single-flight + backoff gate every `gh` poll passes through.
-use super::worktree_reclaim_gh_gate as gh_gate;
+use super::worktree_reclaim_gh::GH_TIMEOUT;
 // #6927: the operator keep-list gate 0 consults.
 pub(crate) use super::worktree_keep_list::KeepList;
 use super::worktree_registry::Admission;
-// #7057: the repository every `gh` call below is pinned to, read from the
-// target directory's own `origin` rather than inferred by `gh`.
-use super::worktree_repo_slug::repo_slug_for;
 use super::worktree_safety::DirtyWorktree;
 // #6507: the verdict vocabulary lives next door so this file stays under the
 // SLOC cap; the re-export keeps every call site (and `super::*` in the tests)
@@ -69,8 +62,8 @@ pub(crate) use super::worktree_reclaim_claim::{
 // #7652: gate 4 — both ownership halves and the agent probe type — lives next
 // door for the SLOC cap; re-exported so every call site stays unchanged.
 pub(crate) use super::worktree_reclaim_ownership::{
-    AgentStateProbe, SessionOwners, agent_ownership_blocks, session_ownership_blocks,
-    unattributed_nested_blocks,
+    AgentStateProbe, SessionOwners, agent_ownership_blocks, agent_ownership_blocks_with_lock,
+    session_ownership_blocks, unattributed_nested_blocks,
 };
 
 /// How many pull requests one `gh pr list` call retrieves (#2919).
@@ -204,7 +197,7 @@ struct PrRow {
 /// Test: `pr_index_absent_branch_is_no_pr_when_complete`,
 /// `pr_index_truncated_reply_makes_absent_branches_unknown`,
 /// `pr_index_reports_a_failed_lookup_with_its_reason`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct PrIndex {
     /// Branch name → the most blocking state observed for it.
     by_branch: BTreeMap<String, BranchPrState>,
@@ -329,84 +322,7 @@ impl PrIndex {
     /// Test: `a_budgeted_survey_answers_within_its_budget`,
     /// `pr_index_from_gh_reads_this_repository`.
     pub(crate) fn from_gh_within(registry_root: &Path, timeout: Duration) -> Self {
-        Self::from_gh_listing(registry_root, PR_INDEX_LIMIT, timeout)
-    }
-
-    /// [`from_gh_within`](Self::from_gh_within), asking for up to `limit` rows
-    /// (#8301). The reclaim survey asks for every pull request in one call, so
-    /// no branch needs a lookup of its own; see `worktree_reclaim_budget`.
-    pub(crate) fn from_gh_listing(registry_root: &Path, limit: usize, timeout: Duration) -> Self {
-        // #7057: WHICH repository, read from this root's own `origin` rather
-        // than left to `gh` to infer from the working directory. Resolved
-        // before the gate because a root whose repository cannot be
-        // established must not spawn a poll at all.
-        let repo = match repo_slug_for(registry_root) {
-            Ok(repo) => repo,
-            Err(reason) => {
-                tracing::warn!(
-                    root = %registry_root.display(),
-                    reason = %reason,
-                    "worktree-reclaim: the repository for this root could not be \
-                     established — every branch under it will block (#7057)"
-                );
-                return Self::unavailable_because(reason);
-            }
-        };
-        // #6867: through the gate, so a survey that overlaps another spawns no
-        // second `gh`, and a root that has hung three times running is skipped
-        // rather than polled again. The identity resolution sits INSIDE the
-        // closure because it shells out to git — a suspended root must not pay
-        // for that either.
-        // #8301: keyed by the limit — a 400-row reply is not a full listing.
-        let outcome = gh_gate::shared().poll(registry_root, &format!("index:{limit}"), || {
-            // #6623: resolved once per registry root — the daemon's own gh
-            // identity, since launchd hands it neither `GH_TOKEN` nor
-            // `GH_CONFIG_DIR`.
-            let gh_env = resolve_daemon_gh_env(registry_root, &repo)?;
-            let identity = gh_env.describe();
-            let mut cmd = gh_pr_list_command(registry_root, &gh_env, &repo);
-            cmd.args(["--state", "all", "--limit"])
-                .arg(limit.to_string())
-                .args(["--json", PR_JSON_FIELDS]);
-            // #6929: the caller's ceiling, so a lookup cannot outlive the
-            // survey that asked for it.
-            run_with_timeout(cmd, timeout).map_err(|f| f.with_identity(identity))
-        });
-        match outcome {
-            Ok(stdout) => {
-                let index = Self::from_json(&stdout, limit);
-                // #2919: logged because "resolved 0 branches" is the signature
-                // of a call that ran but answered nothing — the shape the bogus
-                // `-C` flag produced, which was otherwise invisible.
-                tracing::debug!(
-                    root = %registry_root.display(),
-                    repo = %repo,
-                    branches = index.branch_count(),
-                    complete = index.is_complete(),
-                    "worktree-reclaim: built pull-request index (#2919)"
-                );
-                index
-            }
-            Err(failure) => {
-                // #6561: WARN, not debug, and carrying the reason. A silent
-                // debug line is why an auth failure across all 261 worktrees
-                // surfaced only as "0 reclaimable". #6623: the resolved
-                // identity rides along, so "used the wrong config dir" reads
-                // differently from "used none at all".
-                tracing::warn!(
-                    root = %registry_root.display(),
-                    repo = %repo,
-                    reason = %failure,
-                    identity = %failure.identity(),
-                    "worktree-reclaim: the pull-request lookup failed — every branch \
-                     will block, and the survey reports this reason (#6561, #6623)"
-                );
-                // #7057: the repository is part of the reason. A lookup aimed
-                // at the wrong repository fails exactly like one aimed at the
-                // right one, so the slug rides along to the operator.
-                Self::unavailable_because(format!("{failure} (repository searched: {repo})"))
-            }
-        }
+        Self::from_gh_listing(registry_root, "all", PR_INDEX_LIMIT, timeout)
     }
 
     /// Is this index known to hold every pull request (#2919)?
@@ -434,6 +350,12 @@ impl PrIndex {
     /// Test: `pr_index_from_gh_reads_this_repository`.
     pub(crate) fn branch_count(&self) -> usize {
         self.by_branch.len()
+    }
+
+    /// Why the lookup that built this index failed; `None` when it answered.
+    /// #12640: the open-PR budget reads it to tell a rate-limit refusal apart.
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
     }
 
     /// The state this index reports for `branch`.
@@ -517,103 +439,9 @@ impl PrIndex {
     }
 }
 
-/// Ask `gh` about ONE branch, for when the bulk index was truncated (#2919).
-///
-/// Why: [`PR_INDEX_LIMIT`] is always exceeded on this repository (4526 pull
-/// requests), so the bulk index cannot reach the OLD worktrees — which are
-/// exactly the ones a reclamation sweep is for. Falling back to a targeted
-/// query for the branches the bulk index could not answer removes that ceiling
-/// without paying one network call per worktree in the common case. It costs
-/// one call per unresolved branch, so only the operator-invoked reclaim path
-/// uses it; the `tm doctor` probe has a 3-second budget and discloses the
-/// truncation instead.
-/// What: `gh pr list --repo <owner/repo> --head <branch> --state all`, with the
-/// slug read from `registry_root`'s own `origin` (#7057). Fork rows are dropped
-/// by [`PrIndex::from_json`] exactly as in the bulk path. A failure or timeout
-/// yields [`BranchPrState::LookupFailed`] carrying `gh`'s own first stderr line
-/// and the repository that was searched (#6561, #7057); it used to yield a
-/// cause-free `Unknown`. Either blocks.
-///
-/// #6561: this resolves a SQUASH-MERGED pull request whose head branch was
-/// deleted at merge. `--head` matches the pull request's recorded
-/// `headRefName`, which outlives the branch, so all three worktrees the issue
-/// names answer `MERGED` here. The deleted branch was never the reason they
-/// read unknown — the `gh` call was.
-/// Test: `pr_state_for_branch_reports_a_failed_call_as_lookup_failed`,
-/// `pr_index_resolves_a_squash_merged_pr_whose_head_branch_was_deleted`.
-pub(crate) fn pr_state_for_branch(registry_root: &Path, branch: &str) -> BranchPrState {
-    pr_state_for_branch_within(registry_root, branch, GH_TIMEOUT)
-}
-
-/// [`pr_state_for_branch`] with the `gh` subprocess bound to `timeout`.
-///
-/// Why: the same bound [`PrIndex::from_gh_within`] exists for, and it matters
-/// more here — this is the SECOND `gh` call a worktree can pay for, so an
-/// unbounded one doubles the overrun past a caller's deadline (#6929).
-/// What: identical to [`pr_state_for_branch`] but for the subprocess bound.
-/// Test: `a_budgeted_survey_answers_within_its_budget`,
-/// `pr_state_for_branch_reports_a_failed_call_as_lookup_failed`.
-pub(crate) fn pr_state_for_branch_within(
-    registry_root: &Path,
-    branch: &str,
-    timeout: Duration,
-) -> BranchPrState {
-    const PER_BRANCH_LIMIT: usize = 50;
-    // #7057: same per-directory resolution as the bulk index, and the same
-    // refusal when it cannot be established.
-    let repo = match repo_slug_for(registry_root) {
-        Ok(repo) => repo,
-        Err(reason) => {
-            tracing::warn!(
-                root = %registry_root.display(),
-                branch = %branch,
-                reason = %reason,
-                "worktree-reclaim: the repository for this root could not be \
-                 established — this branch will block (#7057)"
-            );
-            return BranchPrState::LookupFailed { reason };
-        }
-    };
-    // #6867: keyed by the BRANCH, not merely the root — two branches do not
-    // have the same answer, so sharing one call's stdout between them would
-    // be a correctness bug rather than a saving.
-    let outcome = gh_gate::shared().poll(registry_root, &format!("head:{branch}"), || {
-        // #6623: same resolution as the bulk index — this call has its own
-        // working directory and must not rely on the daemon's bare launchd
-        // environment either.
-        let gh_env = resolve_daemon_gh_env(registry_root, &repo)?;
-        let identity = gh_env.describe();
-        let mut cmd = gh_pr_list_command(registry_root, &gh_env, &repo);
-        cmd.args(["--head", branch, "--state", "all", "--limit"])
-            .arg(PER_BRANCH_LIMIT.to_string())
-            .args(["--json", PR_JSON_FIELDS]);
-        // #6929: bounded by the caller's remaining budget, not a fixed ceiling.
-        run_with_timeout(cmd, timeout).map_err(|f| f.with_identity(identity))
-    });
-    match outcome {
-        Ok(stdout) => PrIndex::from_json(&stdout, PER_BRANCH_LIMIT).state_for(Some(branch)),
-        Err(failure) => {
-            // #6507: WARN, matching `PrIndex::from_gh`. This arm used to be
-            // silent at every level, so a per-branch failure — the path this
-            // repository's 4526-PR history forces every older branch through —
-            // left no trace in the log at all and the survey reported only a
-            // count.
-            tracing::warn!(
-                root = %registry_root.display(),
-                repo = %repo,
-                branch = %branch,
-                reason = %failure,
-                identity = %failure.identity(),
-                "worktree-reclaim: the per-branch pull-request lookup failed — this \
-                 branch will block, and the survey reports this reason (#6507)"
-            );
-            BranchPrState::LookupFailed {
-                // #7057: which repository was asked is part of the reason.
-                reason: format!("{failure} (repository searched: {repo})"),
-            }
-        }
-    }
-}
+// #12640: `pr_state_for_branch` asked GitHub about ONE branch with its own
+// GraphQL call. It now reads the repository's REST listing; it lives in
+// `worktree_pr_rest`.
 
 /// Is `path` a worktree trusty-mpm provisioned and can therefore remove
 /// (#2919)?
@@ -722,6 +550,10 @@ pub(crate) const NOT_INSPECTED_REASON: &str = "survey deadline reached before in
 /// `worktree_reclaim_owner_liveness_tests`.
 // #7652: `owners` is an eighth, required argument for the reason `agent_state`
 // is one — a caller with no session store must hand over an UNREAD map.
+// #13115: the disk survey was this function's one production caller and now
+// passes its own lock probe through `classify_with_lock`; the test suites still
+// use this shape.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn classify(
     path: &Path,
@@ -775,6 +607,44 @@ pub(crate) fn classify_with_landed_content(
     keep_list: &KeepList,
     landed_content: LandedContentProbe<'_>,
 ) -> ReclaimVerdict {
+    classify_with_lock(
+        path,
+        admission,
+        claim,
+        pr,
+        probe_dirt,
+        agent_state,
+        owners,
+        keep_list,
+        landed_content,
+        &super::worktree_owner_gate::lock_liveness,
+    )
+}
+
+/// [`classify_with_landed_content`], with the lock probe gates 1 and 4 ask
+/// supplied (#13115).
+///
+/// Why: `git worktree list` is a fork per call, and the disk survey made one per
+/// classified harness tree, stalling the daemon's allocator-bound handlers.
+/// The survey passes a probe that lists once per repository; the destructive
+/// reclaim and `tm pr cleanup` never come through here with anything but the
+/// live [`lock_liveness`](super::worktree_owner_gate::lock_liveness).
+/// What: as [`classify_with_landed_content`]; `lock` answers (a) wherever the
+/// gates ask who holds a tree's git lock.
+/// Test: `a_survey_lists_each_repos_worktrees_once`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn classify_with_lock(
+    path: &Path,
+    admission: Admission,
+    claim: &ClaimState,
+    pr: &BranchPrState,
+    probe_dirt: &dyn Fn(&Path) -> Option<DirtyWorktree>,
+    agent_state: AgentStateProbe<'_>,
+    owners: &SessionOwners,
+    keep_list: &KeepList,
+    landed_content: LandedContentProbe<'_>,
+    lock: super::worktree_owner_gate::LockProbe<'_>,
+) -> ReclaimVerdict {
     // Gate 0 (#6927): the operator's own standing veto outranks every answer
     // the gates below could compute, so it is asked first — see DOC-73 §16.4.
     if let Some(kept) = keep_list.keeps(path) {
@@ -791,7 +661,7 @@ pub(crate) fn classify_with_landed_content(
     // #7771: a harness lock whose pid is gone or reused is released; only a
     // live, matching holder (or an unjudgeable lock) still refuses here.
     let stale_lock = admission == Admission::HarnessAgentLock
-        && match super::worktree_owner_gate::lock_liveness(path).refusal() {
+        && match lock(path).refusal() {
             Some(why) => {
                 let reason = format!("{} — {why}", admission.reason());
                 return ReclaimVerdict::blocked_by_agent(ReclaimGate::Admission, reason);
@@ -832,7 +702,8 @@ pub(crate) fn classify_with_landed_content(
     // #5829: recorded as its OWN verdict kind, because sparing a live agent's
     // tree is the one refusal the operator must be told about by name — see
     // `ReclaimVerdict::BlockedByAgent`.
-    if let Some(reason) = agent_ownership_blocks(path, agent_state, owners) {
+    // #13115: asked through the caller's lock probe.
+    if let Some(reason) = agent_ownership_blocks_with_lock(path, agent_state, owners, lock) {
         return ReclaimVerdict::blocked_by_agent(ReclaimGate::AgentOwnership, reason);
     }
     // Gate 4b (#7652): gate 2 no longer refuses a live foreign session's

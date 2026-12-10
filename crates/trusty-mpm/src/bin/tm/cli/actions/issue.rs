@@ -115,6 +115,14 @@ pub(crate) enum IssueCmd {
         #[arg(long)]
         refresh: bool,
     },
+    /// Print the prompt-injection scan's positives, grouped by issue and rule.
+    ///
+    /// Reads the local log only. Ends with the read paths the scan does not cover.
+    InjectionReport {
+        /// Window to report: `<n>d`, `<n>h` or `<n>m`.
+        #[arg(long, default_value = "7d")]
+        since: String,
+    },
     /// Resolve a mid-transition issue carrying multiple state labels.
     Repair {
         /// Issue number.

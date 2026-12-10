@@ -261,7 +261,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
     const PINNED: [(&str, &str); 18] = [
         (
             "tm-fleet-check",
-            "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
+            "7488f9e8a69ba8817caccecb187002b0f5c951b9d6f867ba761cf16a741ac120",
         ),
         (
             "tm-context-refresh",
@@ -269,11 +269,11 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-tmux-ops",
-            "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
+            "5147d19e35a954e3ccaa8a87627cac059764855157e3cf6de6fb40fd5548b27d",
         ),
         (
             "architect-operating-rules",
-            "cd4130f466da33d8b63baa6a5948d2474b2677862f4b1df4a89d62b5b91dd249",
+            "bf7b7a532ed74659b319190586c82bc18a1dcc1f17b38220100d22d6c6b928dd",
         ),
         (
             "architect-workflow",
@@ -330,8 +330,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            // #12441: the environment-variables page named without a `docs/` path.
-            "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
+            // #12441: the install order names `tm fleet init --no-launch`.
+            "5b5412b2531c682cfc56a1f26e64581e680f19aad3657cf0d44ec8ff9e4277e2",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

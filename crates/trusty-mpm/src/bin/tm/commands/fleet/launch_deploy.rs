@@ -52,6 +52,8 @@ pub(crate) const POLLER_SCRIPTS: &[&str] = &[
     "scripts/il-cron.py",
     "scripts/architect_config.py",
     "scripts/start-fleet-poll.sh",
+    // #11844: start-fleet-poll.sh runs it as the poller session command.
+    "scripts/poll-supervise.sh",
 ];
 
 /// The deployed scripts the dashboard server runs: `dashboard-serve.py` and
@@ -68,6 +70,8 @@ pub(crate) const DASHBOARD_SCRIPTS: &[&str] = &[
     "scripts/dashboard_harness_base.py",
     "scripts/dashboard_routes.py",
     "scripts/dashboard_fleet.py",
+    "scripts/dashboard_former.py",
+    "scripts/dashboard_agentmeta.py",
     "scripts/dashboard_mask.py",
     "scripts/dashboard_pane_tail.py",
     "scripts/dashboard_attach.py",
@@ -77,6 +81,8 @@ pub(crate) const DASHBOARD_SCRIPTS: &[&str] = &[
     "scripts/dashboard_keynames.py",
     "scripts/dashboard_archctx.py",
     "scripts/dashboard_store.py",
+    // #12717: dashboard_store.py imports it.
+    "scripts/dashboard_list_memo.py",
     "scripts/dashboard_jsonl.py",
     "scripts/dashboard_schema.py",
     "scripts/dashboard_derive.py",

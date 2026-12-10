@@ -4,8 +4,26 @@ A library of wire types for the trusty-mpm delegation guard: `dg.event.v1`, the 
 
 Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
 
+## Use
+
+The crate is not on crates.io; depend on it from the repository:
+
+```toml
+[dependencies]
+trusty-delegation-guard = { git = "https://github.com/bobmatnyc/trusty-tools" }
+```
+
+Hash a session id the way a stored event does:
+
+```rust
+use trusty_delegation_guard::hash::session_hash;
+
+let hash = session_hash("session-1");
+println!("{}", hash.as_str());
+```
+
 Wire types for the trusty-mpm focused delegation guard, a SHADOW-only
-observer of Agent/Task dispatches ([#10892](https://github.com/bobmatnyc/trusty-tools/issues/10892)).
+observer of Agent/Task dispatches.
 
 The `types` feature (default, and the only feature today) defines:
 

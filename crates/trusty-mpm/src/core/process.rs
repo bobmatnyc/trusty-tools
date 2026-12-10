@@ -310,14 +310,31 @@ fn process_args(pid: u32) -> Option<String> {
             return Some(cmdline.replace('\0', " "));
         }
     }
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "args="])
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    // #12689: bounded, so a hung `ps` is killed, never waited on.
+    ps_field(pid, "args=")
+}
+
+/// `ps -p <pid> -o <field>`'s stdout, or `None` when `ps` failed, exited
+/// non-zero or outlived its budget.
+///
+/// Why (#12689): `.output()` waits forever, and the `tm doctor` row
+/// `session_names` reaches this `ps` through [`find_claude_pid_in_tmux`] and
+/// [`claude_child_of`]; a hung `ps` outlived the abandoned row.
+/// What: [`crate::core::bounded_proc::run_bounded`] at
+/// [`crate::core::doctor_bounded::CHILD_BUDGET`], stdin closed as `.output()`
+/// had it; the `ps` is killed with its process group at the budget, or at the
+/// caller's [`crate::core::bounded_proc::with_deadline`] when that is earlier.
+/// Every caller already read a failed lookup as "unknown".
+/// Test: `doctor_spawn_sites_are_bounded_or_allowlisted_12689`.
+fn ps_field(pid: u32, field: &str) -> Option<String> {
+    let pid = pid.to_string();
+    let mut cmd = Command::new("ps");
+    cmd.args(["-p", pid.as_str(), "-o", field])
+        .stdin(std::process::Stdio::null());
+    let out =
+        crate::core::bounded_proc::run_bounded(cmd, crate::core::doctor_bounded::CHILD_BUDGET)
+            .ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 /// Check whether process `pid`'s command name contains `claude`.
@@ -343,17 +360,8 @@ fn process_name_matches(pid: u32, needle: &str) -> Option<bool> {
             return Some(comm.to_ascii_lowercase().contains(&needle));
         }
     }
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
-        .output();
-    match output {
-        Ok(out) if out.status.success() => Some(
-            String::from_utf8_lossy(&out.stdout)
-                .to_ascii_lowercase()
-                .contains(&needle),
-        ),
-        _ => None,
-    }
+    // #12689: bounded, so a hung `ps` is killed, never waited on.
+    ps_field(pid, "comm=").map(|comm| comm.to_ascii_lowercase().contains(&needle))
 }
 
 /// Check whether the process at `pid` is (still) a `claude` process.

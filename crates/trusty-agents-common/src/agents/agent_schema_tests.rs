@@ -119,7 +119,7 @@ fn schema_of_a_hand_authored_file() {
 #[test]
 fn schema_of_a_minimal_hand_authored_file_with_no_exotic_key() {
     let doc = "---\nname: code-critic\nrole: qa\n\
-               description: Adversarial outside review for Bob Matsuoka's articles.\n\
+               description: Adversarial outside review for Example Developer's articles.\n\
                model: sonnet\n---\n\n# Writing Critic\n\nHand-written by the operator.\n";
     let keys = frontmatter_keys(doc).expect("well-formed block");
     assert!(

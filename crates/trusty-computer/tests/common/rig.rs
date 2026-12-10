@@ -10,7 +10,7 @@
 //! agent session that redeems its code and holds the lease.
 //! Test: `tests/broker_spike.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ use trusty_computer::broker::{Broker, Clock, Inner};
 use trusty_computer::broker_server::BrokerServer;
 use trusty_computer::clipboard::Pasteboard;
 use trusty_computer::grants::Grant;
+use trusty_computer::host::{Display, HostProbe};
 use trusty_computer::supervisor::Supervisor;
 use trusty_computer::window_order::{WindowLister, WindowRecord};
 
@@ -86,12 +87,18 @@ pub struct Rig {
     pub quitter: Arc<FakeQuitter>,
     /// #11756: the window order a drag is checked against.
     pub windows: Arc<FakeWindowLister>,
+    /// #13161: the host facts the broker reads itself.
+    pub host: Arc<FakeHost>,
     codes: Mutex<HashMap<String, String>>,
 }
 
 /// A window order the test sets; empty (nothing on screen) until set (#11756).
 pub struct FakeWindowLister {
     pub list: Mutex<Result<Vec<WindowRecord>, String>>,
+    /// #11813: answered, one per read, before `list`.
+    pub queued: Mutex<VecDeque<Result<Vec<WindowRecord>, String>>>,
+    /// #11813: pid -> executable path; an unlisted pid fails the lookup.
+    pub executables: Mutex<HashMap<u32, String>>,
     /// Reads answered so far.
     pub reads: AtomicU64,
 }
@@ -100,6 +107,8 @@ impl Default for FakeWindowLister {
     fn default() -> FakeWindowLister {
         FakeWindowLister {
             list: Mutex::new(Ok(Vec::new())),
+            queued: Mutex::new(VecDeque::new()),
+            executables: Mutex::new(HashMap::new()),
             reads: AtomicU64::new(0),
         }
     }
@@ -110,12 +119,37 @@ impl FakeWindowLister {
     pub fn set(&self, list: Result<Vec<WindowRecord>, String>) {
         *self.list.lock().expect("windows") = list;
     }
+
+    /// Answer the next read with `list`, before any queued earlier is used up.
+    pub fn queue(&self, list: Result<Vec<WindowRecord>, String>) {
+        self.queued.lock().expect("queued").push_back(list);
+    }
+
+    /// Report `path` as the executable of `pid`.
+    pub fn set_executable(&self, pid: u32, path: &str) {
+        self.executables
+            .lock()
+            .expect("executables")
+            .insert(pid, path.to_owned());
+    }
 }
 
 impl WindowLister for FakeWindowLister {
     fn on_screen(&self) -> Result<Vec<WindowRecord>, String> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(next) = self.queued.lock().expect("queued").pop_front() {
+            return next;
+        }
         self.list.lock().expect("windows").clone()
+    }
+
+    fn executable(&self, pid: u32) -> Result<String, String> {
+        self.executables
+            .lock()
+            .expect("executables")
+            .get(&pid)
+            .cloned()
+            .ok_or_else(|| format!("pid {pid}: no executable"))
     }
 }
 
@@ -197,6 +231,36 @@ impl Quitter for FakeQuitter {
     }
 }
 
+/// Host facts the test sets (#13161); no display until set.
+pub struct FakeHost {
+    pub displays: Mutex<Result<Vec<Display>, String>>,
+    /// #13162: the post-event preflight answer.
+    pub post_event: Mutex<Option<bool>>,
+    /// Display reads answered so far.
+    pub reads: AtomicU64,
+}
+
+impl Default for FakeHost {
+    fn default() -> FakeHost {
+        FakeHost {
+            displays: Mutex::new(Ok(Vec::new())),
+            post_event: Mutex::new(None),
+            reads: AtomicU64::new(0),
+        }
+    }
+}
+
+impl HostProbe for FakeHost {
+    fn displays(&self) -> Result<Vec<Display>, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.displays.lock().expect("displays").clone()
+    }
+
+    fn post_event_access(&self) -> Option<bool> {
+        *self.post_event.lock().expect("post_event")
+    }
+}
+
 /// A call request.
 pub fn call(grant: &str, tool: &str, rid: &str, args: Value) -> Value {
     json!({"op": "call", "grant_id": grant, "tool": tool, "request_id": rid, "args": args})
@@ -215,6 +279,11 @@ impl Rig {
 
     /// A rig whose grant names `window` and adds `extra` tools.
     pub fn with(extra: &[&str], window: u64) -> Rig {
+        Rig::with_cap(extra, window, None)
+    }
+
+    /// As [`Rig::with`], the grant carrying `max_actions` when given (#12941).
+    pub fn with_cap(extra: &[&str], window: u64, max_actions: Option<u64>) -> Rig {
         let dir = short_tmp();
         let state = dir.path().join("s");
         let readback = dir.path().join("fixture.json");
@@ -233,17 +302,23 @@ impl Rig {
         let pasteboard = Arc::new(FakePasteboard::default());
         let quitter = Arc::new(FakeQuitter::default());
         let windows = Arc::new(FakeWindowLister::default());
+        let host = Arc::new(FakeHost::default());
         let broker = Broker::new(sup, &state, clock, dialog.clone()).expect("broker");
         let broker = broker
             .with_dialog_timeout(Duration::from_millis(500))
             .with_app_resolver(resolver.clone())
             .with_pasteboard(pasteboard.clone())
             .with_quitter(quitter.clone())
-            .with_window_lister(windows.clone());
+            .with_window_lister(windows.clone())
+            .with_host(host.clone());
         let broker = Arc::new(broker);
         let mut server = BrokerServer::bind(&state).expect("bind");
         server.spawn(Arc::clone(&broker));
-        let minted = consent(&server.operator, &dialog, &grant_req(extra, window));
+        let mut request = grant_req(extra, window);
+        if let Some(n) = max_actions {
+            request["max_actions"] = json!(n);
+        }
+        let minted = consent(&server.operator, &dialog, &request);
         let id = minted["result"]["grant"]["id"].as_str().expect("grant id");
         let grant = broker.lock().grant(id).cloned().expect("grant");
         let mut conn = Conn::open(&server.agent);
@@ -263,6 +338,7 @@ impl Rig {
             pasteboard,
             quitter,
             windows,
+            host,
             codes: Mutex::new(HashMap::new()),
         }
     }

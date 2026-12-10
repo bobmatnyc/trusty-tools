@@ -26,6 +26,9 @@ pub const SOURCE_EXTS: &[&str] = &[
     "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "java",
     "c", "cpp", "h", "hpp", "cs", "rb", "php", "swift", "kt", "kts",
     "scala", "groovy", "gradle", "sh",
+    // Delphi / Object Pascal: read through crate::core::extract::pascal,
+    // which decodes Windows-1252 and drops binary `.dfm` forms.
+    "pas", "dpr", "dpk", "inc", "dfm",
     // Documentation
     "md", "mdx",
     // Structured config / data
@@ -373,6 +376,10 @@ pub struct WalkOptions {
     /// #11655: the per-index source and office/PDF caps. Default 1 MiB and
     /// 10 MiB. `data_file_max_bytes` still applies on top for [`DATA_EXTS`].
     pub size_caps: crate::service::size_caps::FileSizeCaps,
+    /// #12936: extensions (no leading dot, matched without case) admitted on
+    /// top of [`SOURCE_EXTS`], e.g. `["sql"]`. Default empty: no change.
+    /// Name skips, doc exclusion and size caps still apply to them.
+    pub extra_extensions: Vec<String>,
 }
 
 impl Default for WalkOptions {
@@ -391,6 +398,7 @@ impl Default for WalkOptions {
             extra_skip_dirs: default_extra_skip_dirs(),
             data_file_max_bytes: DEFAULT_DATA_FILE_MAX_BYTES,
             size_caps: crate::service::size_caps::FileSizeCaps::default(),
+            extra_extensions: Vec::new(),
         }
     }
 }
@@ -563,7 +571,7 @@ pub fn should_skip_path_with_caps(
     path: &Path,
     caps: crate::service::size_caps::FileSizeCaps,
 ) -> bool {
-    skip_by_name(path) || oversize_len(path, caps, u64::MAX).is_some()
+    skip_by_name(path) || !matches!(stat_admission(path, caps, u64::MAX), Admission::Admitted)
 }
 
 /// The name/extension half of [`should_skip_path`]; never touches the disk.
@@ -623,20 +631,29 @@ fn skip_by_name(path: &Path) -> bool {
     false
 }
 
-/// #11651: the file's size when it exceeds its size cap, else `None`.
+/// #11651: the verdict of the one `stat` the walker spends per file.
 ///
 /// Why: the walker reports what the size gate refused, so the gate must say
-/// how large the file was, from one `stat`.
-/// What: the cap is `caps.for_ext` (office documents get `caps.office`,
-/// #2923; #11655 made both caps per-index), lowered to `data_cap` for
-/// [`DATA_EXTS`] (#1372). A failed `stat` is not oversize.
+/// how large the file was, from one `stat`. #13137: the same `stat` tells a
+/// cloud-only (dataless) file, which is never opened or read.
+/// What: `CloudOnly` when `st_flags` has `SF_DATALESS`; else `TooLarge(len)`
+/// over the cap `caps.for_ext` (office documents get `caps.office`, #2923;
+/// #11655 made both caps per-index), lowered to `data_cap` for [`DATA_EXTS`]
+/// (#1372). A failed `stat` is admitted, as before.
 /// Test: `oversized_file_is_recorded_with_reason_and_size`,
-/// `raised_source_cap_indexes_a_file_over_the_old_default`.
-fn oversize_len(
+/// `raised_source_cap_indexes_a_file_over_the_old_default`,
+/// `dataless_flag_bit_is_detected`.
+fn stat_admission(
     path: &Path,
     caps: crate::service::size_caps::FileSizeCaps,
     data_cap: u64,
-) -> Option<u64> {
+) -> Admission {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Admission::Admitted;
+    };
+    if crate::core::cloud_file::is_dataless(&meta) {
+        return Admission::CloudOnly(meta.len());
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -646,8 +663,10 @@ fn oversize_len(
     if DATA_EXTS.contains(&ext.as_str()) {
         cap = cap.min(data_cap);
     }
-    let len = std::fs::metadata(path).ok()?.len();
-    (len > cap).then_some(len)
+    match meta.len() {
+        len if len > cap => Admission::TooLarge(len),
+        _ => Admission::Admitted,
+    }
 }
 
 /// Whether `len` bytes of content at `path` exceed a size cap the walker
@@ -808,6 +827,11 @@ pub struct WalkResult {
     pub skipped_dirs: usize,
     /// #11651: files refused only for size, with their length in bytes.
     pub oversized: Vec<(PathBuf, u64)>,
+    /// #13137: cloud-only (dataless) files skipped without being read.
+    /// #13170: with their logical size, so an opted-in root can download them.
+    pub cloud_only: Vec<(PathBuf, u64)>,
+    /// #13170: files refused by the extension allow-list (counted only).
+    pub unsupported_ext: usize,
 }
 
 /// Walk `root` recursively and return every source file under it.
@@ -878,7 +902,7 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
     let mut files = Vec::new();
     let mut skipped_dirs = 0usize;
-    let mut oversized = Vec::new();
+    let (mut oversized, mut cloud_only, mut unsupported_ext) = (Vec::new(), Vec::new(), 0usize);
 
     // Resolve any symlink components so emitted file paths never carry a
     // symlink alias the caller didn't intend. Falls back to the input on
@@ -921,6 +945,8 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         match path_admission(&canonical_root, path, opts) {
             Admission::Admitted => files.push(path.to_path_buf()),
             Admission::TooLarge(len) => oversized.push((path.to_path_buf(), len)),
+            Admission::CloudOnly(len) => cloud_only.push((path.to_path_buf(), len)),
+            Admission::UnsupportedExt => unsupported_ext += 1,
             Admission::Rejected => {}
         }
     }
@@ -929,6 +955,8 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         files,
         skipped_dirs,
         oversized,
+        cloud_only,
+        unsupported_ext,
     }
 }
 
@@ -943,6 +971,11 @@ enum Admission {
     Rejected,
     /// Refused only by a size cap; carries the file's length.
     TooLarge(u64),
+    /// #13137: content not on this disk (`SF_DATALESS`); never read.
+    /// #13170: carries the logical size.
+    CloudOnly(u64),
+    /// #13170: refused by the extension allow-list.
+    UnsupportedExt,
 }
 
 /// [`path_admitted`] with the refusal reason the walk records (#11651).
@@ -978,10 +1011,13 @@ fn path_admission(root: &Path, path: &Path, opts: &WalkOptions) -> Admission {
     }
     // Extension allow-list: only known source extensions enter the indexer.
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return Admission::Rejected;
+        return Admission::UnsupportedExt;
     };
-    if !SOURCE_EXTS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-        return Admission::Rejected;
+    // #12936: the index's opt-in `extra_extensions` widen this list. A
+    // hand-edited `indexes.toml` entry may carry a leading dot.
+    let listed = |e: &str| e.trim().trim_start_matches('.').eq_ignore_ascii_case(ext);
+    if !SOURCE_EXTS.iter().any(|e| listed(e)) && !opts.extra_extensions.iter().any(|e| listed(e)) {
+        return Admission::UnsupportedExt;
     }
     // Path-level skip: minified filenames, binaries.
     if skip_by_name(path) {
@@ -995,10 +1031,7 @@ fn path_admission(root: &Path, path: &Path, opts: &WalkOptions) -> Admission {
     // Size caps: global/office (#2923) and the tighter data cap (#1372).
     // #11651: checked last so the refusal is reported as a size skip only.
     // #11655: the index's own caps, not the constants.
-    match oversize_len(path, opts.size_caps, opts.data_file_max_bytes) {
-        Some(len) => Admission::TooLarge(len),
-        None => Admission::Admitted,
-    }
+    stat_admission(path, opts.size_caps, opts.data_file_max_bytes)
 }
 
 /// Use the same ignore sources for walking and single-file admission.
@@ -2376,6 +2409,36 @@ mod tests {
             assert!(
                 names.contains(&expected.to_string()),
                 "{expected} must be walked: {names:?}"
+            );
+        }
+    }
+
+    /// Delphi / Object Pascal sources and forms enter the walk whatever the
+    /// extension's case.
+    #[test]
+    fn test_walker_includes_pascal_sources_any_case() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        let expected = [
+            "Unit1.pas",
+            "PROJECT.DPR",
+            "Pkg.dpk",
+            "defs.INC",
+            "Main.dfm",
+            "OLD.DFM",
+        ];
+        for name in expected {
+            fs::write(root.join(name), "unit X;\n").unwrap();
+        }
+        let names: Vec<String> = walk_source_files(root)
+            .files
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect();
+        for name in expected {
+            assert!(
+                names.iter().any(|n| n == name),
+                "{name} must be walked: {names:?}"
             );
         }
     }

@@ -69,16 +69,28 @@ pub(crate) mod linux_lifecycle;
 pub mod machine_history;
 pub mod mcp_handle;
 pub mod metrics_poller;
+// #12717: raise the open-file soft limit at startup.
+#[cfg(unix)]
+pub mod nofile;
 pub mod poller;
+// #12849: bind-address preflight that replaces the exit-1 crash loop.
+pub mod port_guard;
 pub mod proxy;
 // #10907: the console's own request counters behind `console.console_metrics`.
 pub mod request_metrics;
+// #12849: poll backoff and WARN-once log edges.
+pub mod retry;
 pub mod routes;
 // #6285: the console's client to trusty-search, which no longer serves HTTP.
 // #6155: the trusty-memory and trusty-analyze bridges, siblings of
 // `search_uds`. Each maps one dashboard's REST-shaped paths onto that daemon's
 // own `<domain>.*` methods.
 pub mod analyze_uds;
+// #12302: the Architect dashboard's routes over the in-process port. Shadow
+// only: compiled under the non-default `architect-dashboard` feature and not
+// mounted by `build_router`.
+#[cfg(feature = "architect-dashboard")]
+pub mod architect_dashboard;
 // #11747: the Trusty Assistants list and turn-history routes, and the ask wire.
 pub mod assistants_uds;
 pub mod memory_uds;
@@ -359,6 +371,7 @@ pub fn run_port(args: PortArgs) -> Result<()> {
 /// `TRUSTY_CONSOLE_BIND`), builds the router, binds TCP listener(s), writes
 /// the discovery file, starts the background health-poll task, optionally opens
 /// a browser, then serves until SIGTERM/SIGINT with graceful shutdown.
+/// #12849: a port preflight runs first (`port_guard::await_free_port`).
 /// Every address is served by `tailnet_peer::serve_listeners`, which gates
 /// each non-loopback listener behind the tailnet peer gate (#7524) and each
 /// loopback listener behind its own Host/Origin check (#9792); all run until
@@ -367,8 +380,12 @@ pub fn run_port(args: PortArgs) -> Result<()> {
 /// Test: Server integration tests in `server.rs` cover the router directly
 /// without exercising this function (to avoid real TCP binding in unit tests);
 /// the listener wiring is `explicit_non_loopback_listener_is_gated_7524`;
-/// `run_serve_refuses_a_bad_token_file_before_binding_11074`.
+/// `run_serve_refuses_a_bad_token_file_before_binding_11074`;
+/// `serve_exits_ok_when_a_live_console_holds_the_port_12849`.
 pub async fn run_serve(args: ServeArgs) -> Result<()> {
+    // #12717: raise the open-file soft limit first; fail-soft, never blocks startup.
+    #[cfg(unix)]
+    nofile::raise_nofile_soft_limit();
     // #11074: a bad token file stops the console here, before anything binds.
     let token_gate = console_token::TokenGate::from_env()?;
     // ── resolve bind mode ───────────────────────────────────────────────────
@@ -376,9 +393,45 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
     let port = bind::port_from_addr(&args.http, DEFAULT_PORT);
     let addrs = bind::resolve_bind_addrs(&mode, port, bind::detect_tailscale_ipv4);
 
+    // #12849: before anything is built — a live console holder ends this run
+    // with exit 0; a foreign holder is reported once and waited out in-process.
+    let recorded = || {
+        trusty_common::read_daemon_addr("trusty-console")
+            .ok()
+            .flatten()
+            .and_then(|a| a.parse().ok())
+    };
+    let preflight = port_guard::await_free_port(
+        &addrs,
+        recorded,
+        port_guard::RETRY_BASE,
+        port_guard::RETRY_CAP,
+    )
+    .await;
+    if let port_guard::Preflight::AlreadyServed { .. } = preflight {
+        return Ok(());
+    }
+
     // ── service setup ───────────────────────────────────────────────────────
     let connectors = detect::all_connectors();
-    let state = server::AppState::new(connectors);
+    // #12453, #13070: owner asks need the configured login AND the owner token;
+    // config.yaml survives `service install`. Facts only: never the login or token.
+    let owner = assistants_uds::owner_config::OwnerConfig::load();
+    match owner.as_ref() {
+        Some(o) => tracing::info!(
+            "assistants: owner login configured; owner token: configured ({}, {})",
+            o.token_file.display(),
+            if o.token_file.is_file() {
+                "present"
+            } else {
+                "absent"
+            }
+        ),
+        None => tracing::info!(
+            "assistants: owner login or owner token file not configured; no ask goes as the owner's"
+        ),
+    }
+    let state = server::AppState::new(connectors).with_assistants_owner(owner);
     // #9066: a bridge that cannot be built leaves every secrets route refusing.
     #[cfg(unix)]
     let state = match secrets_uds::SecretsBridge::for_home() {
@@ -653,6 +706,10 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
 // #11074: the one global tracing capture tests share.
 #[cfg(all(test, unix))]
 mod test_log_capture;
+
+// #12849: serve preflight and poller backoff, end to end.
+#[cfg(all(test, unix))]
+mod serve_lifecycle_tests;
 
 #[cfg(test)]
 mod tests {

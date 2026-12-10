@@ -3,15 +3,16 @@
  * and posts one question at a time. The console answers each failure with a
  * status and a JSON `error` (plus `hint`, `kind` or `available`), and the
  * page must show those texts, never anything it sent itself.
- * What: `createApi(fetchImpl)` returns `list()`, `turns(id, limit)` and
- * `ask(id, question)`. Every call is a same-origin `fetch` with the default
- * credentials mode; `ask` is a JSON `POST`, whose `Origin` the browser adds.
- * A non-2xx answer throws `AssistantsApiError` with the status and the body's
+ * What: `createApi(fetchImpl)` returns `list()`, `turns(id, limit)`,
+ * `ask(id, question)` and, for #12866, `plans(id)`, `createPlan(id, body)`,
+ * `deletePlan`, `pausePlan` and `resumePlan(id, planId)`. Every call is a
+ * same-origin `fetch` with the default credentials mode; `ask` and
+ * `createPlan` are JSON `POST`s, whose `Origin` the browser adds. A non-2xx answer throws `AssistantsApiError` with the status and the body's
  * strings. `errorLines(err)` turns one into the lines the page shows.
  * Test: `src/lib/api.test.js`.
  */
 
-import { askUrl, listUrl, turnsUrl } from './base.js';
+import { askUrl, listUrl, planActionUrl, planUrl, plansUrl, turnsUrl } from './base.js';
 
 /** What a 429 shows (#11748: the console's ask pool is full). */
 export const BUSY_TEXT = 'assistants busy, try again';
@@ -81,14 +82,22 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     return json;
   }
 
+  const postJson = (url, body) =>
+    send(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
   return {
     list: () => send(listUrl(), { method: 'GET' }),
     turns: (id, limit) => send(turnsUrl(id, limit), { method: 'GET' }),
-    ask: (id, question) =>
-      send(askUrl(id), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question }),
-      }),
+    ask: (id, question) => postJson(askUrl(id), { question }),
+    // #12866: the plan routes of #12865; the body is sent as given.
+    plans: (id) => send(plansUrl(id), { method: 'GET' }),
+    createPlan: (id, body) => postJson(plansUrl(id), body),
+    deletePlan: (id, planId) => send(planUrl(id, planId), { method: 'DELETE' }),
+    pausePlan: (id, planId) => send(planActionUrl(id, planId, 'pause'), { method: 'POST' }),
+    resumePlan: (id, planId) => send(planActionUrl(id, planId, 'resume'), { method: 'POST' }),
   };
 }

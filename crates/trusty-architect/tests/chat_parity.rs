@@ -552,6 +552,32 @@ fn turn_json(t: &turns::Turn) -> Value {
     })
 }
 
+// #12897: a relay.sh flag is never read as the session name.
+#[test]
+fn relay_sh_flags_are_never_the_session() {
+    for flags in ["--owner ", "--no-task ", "--no-task --owner ", ""] {
+        let command = format!("scripts/relay.sh {flags}tm-api \"hello there\"");
+        let rec = json!({
+            "type": "assistant",
+            "uuid": "u1",
+            "timestamp": "2026-01-01T10:00:00Z",
+            "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]},
+        });
+        let events = thread::parse_transcript(&[rec.to_string()]);
+        let relays: Vec<(&str, &str)> = events
+            .iter()
+            .filter(|e| e["kind"] == "relay")
+            .map(|e| {
+                (
+                    e["to"].as_str().unwrap_or(""),
+                    e["text"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(relays, vec![("tm-api", "hello there")], "{command}");
+    }
+}
+
 /// The `chat_activity.Tail` seam: each complete line that parses as a JSON
 /// object, at its byte offset.
 fn conversation(text: &str) -> turns::Conversation {

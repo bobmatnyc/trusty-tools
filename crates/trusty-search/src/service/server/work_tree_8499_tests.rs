@@ -196,10 +196,10 @@ fn a_git_file_marks_the_top_of_a_linked_worktree() {
 /// how round 1's `index_survives_git_reset_hard_and_clean_fdx` flaked under
 /// full-suite load.
 /// What: a held clone of the registered handle stands in for the parked
-/// embed job, which holds exactly that — waiting on the real, process-wide
-/// queue made the release depend on every other test's jobs. The index is
-/// parked cold as the residency sweep parks it, then re-registered; dropping
-/// the clone releases the store and the retry registers.
+/// embed job. Since #13216 the park closes the corpus even while that clone
+/// lives, so the busy store is now a second `CorpusStore` the test opens on
+/// the same file after the park. Re-registering answers `503`; dropping the
+/// second store releases the file and the retry registers.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
@@ -213,6 +213,14 @@ async fn re_register_while_an_earlier_handle_holds_the_store_is_retryable() {
     let (status, body) = post_create(&state, ID, &root, true).await;
     assert_eq!(status, StatusCode::OK, "create: {body}");
     let earlier = state.registry.get(&id).expect("registered");
+    let redb_path = earlier
+        .indexer
+        .read()
+        .await
+        .corpus_store()
+        .expect("a durable corpus")
+        .path()
+        .to_path_buf();
     let entry = crate::service::persistence::find_index_registry_entry(ID)
         .expect("read indexes.toml")
         .expect("persisted");
@@ -227,6 +235,10 @@ async fn re_register_while_an_earlier_handle_holds_the_store_is_retryable() {
     assert!(parked, "parked");
     // As `residency_sweep` does after a park.
     state.watcher_manager.stop_for_index(&id).await;
+    // #13216: the park closed the corpus despite `earlier`; a second opener
+    // on the same file is what keeps it busy now.
+    let busy = crate::core::corpus::CorpusStore::open(&redb_path)
+        .expect("#13216: the park must leave the corpus file closed");
 
     let (status, body) = post_create(&state, ID, &root, true).await;
     assert_eq!(
@@ -238,9 +250,10 @@ async fn re_register_while_an_earlier_handle_holds_the_store_is_retryable() {
     assert_eq!(body["retryable"], true, "{body}");
     assert!(state.registry.get(&id).is_none(), "nothing registered");
 
-    drop(earlier);
+    drop(busy);
     let (status, body) = post_create(&state, ID, &root, true).await;
     assert_eq!(status, StatusCode::OK, "retry after release: {body}");
+    drop(earlier);
     unregister(&state, ID).await;
 }
 

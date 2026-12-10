@@ -2,7 +2,8 @@
 //! its converter (#12263, #12470).
 //!
 //! Why: the shipped agent instructions tell agents to outline large files with
-//! `trusty-summarizer`, and 2.0.0 includes it (#12262). A host
+//! `trusty-summarizer`, and the trusty-mpm 2.0.0 release includes it, as
+//! crate 0.2.0 (#12262). A host
 //! without the binary gave no sign of it, so every agent run there hit a
 //! missing command with no diagnostic. #12470: a CLI without its
 //! `trusty-summarizer-convert` worker reads text but not PDF or Office files,

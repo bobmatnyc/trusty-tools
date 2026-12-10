@@ -41,8 +41,11 @@ pub struct AppState {
 /// `scope_tests`.
 pub async fn handle_tool_call(state: &AppState, name: &str, args: Value) -> Value {
     // #10746: ok-T20 read-only scope preset
+    // #13118: Calendar list actions read; the guard needs the action to tell.
+    let action = args.get("action").and_then(Value::as_str);
     if let Some((profile, granted)) = state.client.recorded_scopes(services::account_of(&args))
-        && let Some(refusal) = crate::scope_guard::readonly_refusal(name, &profile, &granted)
+        && let Some(refusal) =
+            crate::scope_guard::readonly_refusal_for_call(name, action, &profile, &granted)
     {
         return json!({ "error": refusal });
     }

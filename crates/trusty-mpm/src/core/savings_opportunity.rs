@@ -306,6 +306,14 @@ fn record_drop(
     Ok(OpportunityAppend::DayFullMarked)
 }
 
+/// [`prune_day_files`] with real removal, for a day-file ledger that creates
+/// its own day file (the issue-scan log creates it 0600 before appending).
+///
+/// Test: `old_issue_scan_day_files_are_pruned`.
+pub fn prune_day_files_in(dir: &Path, keep: usize) {
+    prune_day_files(dir, keep, &|p| std::fs::remove_file(p));
+}
+
 /// Delete every file of the oldest days in `dir` until at most `keep` days remain.
 ///
 /// Why (#10981 round 2): retention is housekeeping, so it must never cost the
@@ -357,7 +365,8 @@ fn prune_day_files(dir: &Path, keep: usize, remove: &dyn Fn(&Path) -> std::io::R
 }
 
 /// Whether `s` is shaped `YYYY-MM-DD`.
-fn is_day(s: &str) -> bool {
+// #12897: crate-visible so the turn ledger reader names day files the same way.
+pub(crate) fn is_day(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10
         && b.iter().enumerate().all(|(i, c)| match i {

@@ -75,6 +75,53 @@ async fn write_tool_on_readonly_profile_fails_naming_the_scope_and_sends_nothing
     assert!(sent.is_empty(), "no request may reach Google: {sent:?}");
 }
 
+/// Why: a `readonly-calendar` profile reads the calendar and never writes it
+/// (#13118).
+/// What: on a six-scope profile `query_free_busy` and `manage_events list`
+/// reach the fake Google; `manage_events create` and `compose_email` are
+/// refused with no request sent.
+/// Test: this test.
+#[tokio::test]
+async fn readonly_calendar_profile_reads_calendar_and_blocks_writes() {
+    let mut scopes = READONLY.to_vec();
+    scopes.push("https://www.googleapis.com/auth/calendar.readonly");
+    let reads = [
+        (
+            "query_free_busy",
+            json!({ "time_min": "2030-01-01T00:00:00Z", "time_max": "2030-01-02T00:00:00Z" }),
+        ),
+        ("manage_events", json!({ "action": "list" })),
+    ];
+    for (tool, args) in reads {
+        let server = google_403().await;
+        let st = state(&server, &scopes);
+        let out = handle_tool_call(&st, tool, args).await;
+        let sent = server.received_requests().await.unwrap_or_default();
+        assert!(!sent.is_empty(), "{tool} must reach Google: {out}");
+    }
+    let writes = [
+        (
+            "manage_events",
+            json!({ "action": "create", "summary": "x" }),
+        ),
+        ("compose_email", send_args()),
+    ];
+    for (tool, args) in writes {
+        let server = google_403().await;
+        let st = state(&server, &scopes);
+        let out = handle_tool_call(&st, tool, args).await;
+        assert!(
+            out["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("read-only"),
+            "{out}"
+        );
+        let sent = server.received_requests().await.unwrap_or_default();
+        assert!(sent.is_empty(), "{tool} must send nothing: {sent:?}");
+    }
+}
+
 /// Why: the guard must not break reads on a read-only profile, nor writes on
 /// a full or legacy profile.
 /// What: each case reaches the fake Google (one request at least).

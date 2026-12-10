@@ -74,7 +74,8 @@ fn admissible(state: &SearchAppState, entry: &PersistedIndex) -> bool {
     {
         return false;
     }
-    if crate::allowlist::is_denied_allowing_sensitive_path(&canonical).is_some() {
+    // #13137: honours the root's own flagged `Explicit` entry only.
+    if crate::allowlist::denial_for_root(&canonical, &state.allowlist_paths, true).is_some() {
         return false;
     }
     !matches!(

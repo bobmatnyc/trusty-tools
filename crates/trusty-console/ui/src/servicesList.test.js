@@ -25,6 +25,7 @@ import {
   sortByDisplayName,
   statusCounts,
 } from './servicesList.js';
+import { SERVICE_PAGE_MAP } from './assistantsNav.js';
 
 /** One mebibyte, so the fixtures below read as the figures the column shows. */
 const MIB = 1024 * 1024;
@@ -165,6 +166,20 @@ test('a reported daemon URL does not make a row clickable', () => {
   assert.equal(row.hasDashboard, false);
   assert.equal(row.ariaLabel, null);
   assert.equal('dashboardUrl' in row, false);
+});
+
+// #13252: the Trusty Assistants row opens its own page, so it is clickable
+// through the same `dashboards` set App.svelte builds from SERVICE_PAGE_MAP.
+test('the Trusty Assistants row is clickable and shows dashes for CPU and memory', () => {
+  const roster = [
+    { id: 'trusty-assistants', display_name: 'Trusty Assistants', status: 'available', lifecycle: 'on_demand', cpu_pct: null, rss_bytes: null },
+  ];
+  const [row] = serviceRows(roster, {}, new Set(Object.keys(SERVICE_PAGE_MAP)));
+  assert.equal(row.hasDashboard, true);
+  assert.equal(row.displayName, 'Trusty Assistants');
+  assert.equal(row.cpuLabel, DASH);
+  assert.equal(row.memoryLabel, DASH);
+  assert.match(row.ariaLabel, /^Trusty Assistants, .* — open dashboard$/);
 });
 
 // ── #6642: the clickable row's accessible name ─────────────────────────────

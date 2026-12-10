@@ -579,7 +579,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The 35 binaries `cargo install trusty-architect` places (#12265).
+/// The 37 binaries `cargo install trusty-architect` places (#12265).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
 /// one, or a release install drops 23 of them and a cargo install collides.
@@ -595,6 +595,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 // #12294: added il-jobs, the W3e-1 ctx-watch port.
 // #12292: added tasks, the W3d1 task-tracking script entry points.
 // #12291: added hooks, the W3c-3 per-turn hooks binary.
+// #12300: added mcp, the W4c MCP bridge (architect-mcp.py port).
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
@@ -615,6 +616,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-inbox",
     "trusty-architect-instructions", // #12283 W2c
     "trusty-architect-level-lint",
+    "trusty-architect-mcp",               // #12300 W4c
     "trusty-architect-project-lifecycle", // #12287 W2g
     "trusty-architect-rc",                // #12281 W2a
     "trusty-architect-replay",

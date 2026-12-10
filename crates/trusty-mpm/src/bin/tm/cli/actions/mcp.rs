@@ -58,9 +58,9 @@ pub(crate) enum McpCmd {
         /// user scope.
         ///
         /// One declaration point, tracked in git, reviewed in the PR that
-        /// needed it. Claude Code approves project-scope servers itself
-        /// (`enableAllProjectMcpServers` / `enabledMcpjsonServers`, or its
-        /// prompt). Without the flag the server goes to the user scope, where
+        /// needed it. Also approves the server for Claude Code by adding its
+        /// name to `enabledMcpjsonServers` in `.claude/settings.local.json`
+        /// (#11795). Without the flag the server goes to the user scope, where
         /// it loads in every tm session with no grant (#7892).
         #[arg(long)]
         project: bool,

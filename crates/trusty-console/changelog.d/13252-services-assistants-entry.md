@@ -1,0 +1,2 @@
+Added
+- The home Services list has a Trusty Assistants row. `GET /api/console/services` returns `trusty-assistants` (on-demand): `running` when an instance's ask daemon accepts a connect, `available` when `ta` is on PATH or an instance home exists, else `absent`. Clicking the row opens `/tools/assistants/` on the same host, loopback or tailnet. The poll dials at most 8 ask sockets per pass, 250 ms each ([#13252](https://github.com/bobmatnyc/trusty-tools/issues/13252)).

@@ -15,7 +15,7 @@ no external CLI is required. The token file is wire-compatible with the
 original Python `gworkspace-mcp`, so an existing token file is picked up
 unchanged.
 
-> **Breaking change (issue #2644):** the native binary was renamed from
+> **Breaking change:** the native binary was renamed from
 > `gworkspace-mcp` to `trusty-gworkspace-mcp`. Previously the cargo-installed
 > native binary and the legacy pipx-installed Python package both claimed the
 > `gworkspace-mcp` name on `$PATH`, so which implementation actually launched
@@ -97,6 +97,26 @@ adds a scope. A refresh keeps the scopes granted at consent, so a profile
 authorized before `gmail.settings.basic` was requested gets
 `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT` from `manage_gmail_filters` and
 `manage_gmail_settings` until it re-runs `setup`.
+
+#### Read-only scope presets
+
+`setup --scopes <preset>` requests a closed set of scopes with no write
+scope. The default profile name is refused: pass `--profile <name>`.
+
+| Preset | Scopes |
+|---|---|
+| `readonly` | `openid`, `userinfo.email`, `gmail.readonly`, `drive.readonly`, `documents.readonly` |
+| `readonly-calendar` | the five above plus `calendar.readonly` |
+
+```sh
+trusty-gworkspace-mcp setup --profile assistant --scopes readonly-calendar
+```
+
+A grant that carries any scope outside the preset, or (for `readonly-calendar`)
+lacks any of its six, is refused and stores nothing. On a `readonly-calendar`
+profile `query_free_busy` and the `list` action of `manage_events` and
+`manage_calendars` run; every write tool fails with an error naming the missing
+scope. Any other `--scopes` value is refused (#13118).
 
 Default-profile rules: the first profile you authorize becomes the default; a
 later `setup` of a *different* profile leaves the existing default untouched.
@@ -193,7 +213,7 @@ for a profile authorized via `setup --oauth-client` (see above).
 Removing the current default reassigns it to another remaining profile
 (alphabetically next) rather than leaving no default at all.
 
-The same operations are also available as MCP tools (issue #3503), so an
+The same operations are also available as MCP tools, so an
 agent can manage accounts without shelling out to the CLI:
 
 - `list_accounts` — read-only, as above; each entry includes a `client` field
@@ -320,7 +340,7 @@ adding a new tool means: write the function, add a `match` arm in
   native; no external CLI is involved.
 - **Two-tier token lookup.** `./.gworkspace-mcp/tokens.json` overrides
   `~/.gworkspace-mcp/tokens.json` — useful for per-project profiles.
-- **Concurrency-safe token writes (issue #3502).** Every read-modify-write of
+- **Concurrency-safe token writes.** Every read-modify-write of
   `tokens.json` (refresh, consent persistence, account default/remove) goes
   through `TokenStorage::update`, which serialises callers in-process and
   holds an advisory cross-process lock on a sidecar `tokens.json.lock` file
@@ -329,7 +349,7 @@ adding a new tool means: write the function, add a `match` arm in
 - **Errors as data.** Tool failures return `{"error": "..."}` inside the
   MCP `content` envelope rather than JSON-RPC framing errors, so the
   model gets actionable feedback.
-- **`add_account`'s blocking design (issue #3503).** Authorizing an account
+- **`add_account`'s blocking design.** Authorizing an account
   needs a human to finish consent in a browser, which an MCP tool call can't
   do end-to-end on its own. Rather than adding a background task + a separate
   poll/status tool, `add_account` reuses the existing consent flow verbatim
@@ -339,7 +359,7 @@ adding a new tool means: write the function, add a `match` arm in
   blocks for up to the timeout, so clients with a shorter built-in call
   timeout may see it fail even though retrying is always safe (no token is
   persisted until the exchange fully succeeds).
-- **Per-profile OAuth clients (issue #3518).** A Google refresh token is bound
+- **Per-profile OAuth clients.** A Google refresh token is bound
   to the client that issued it, so `oauth::client_store` resolves the client
   to use PER PROFILE — its own file at `~/.gworkspace-mcp/clients/<profile>.json`
   if one was persisted (via `setup --oauth-client` or `add_account`'s

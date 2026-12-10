@@ -2,9 +2,9 @@
 //!
 //! Why: every existing test for `graceful_bootstrap`/`swap_back_watchdog`
 //! (`start/tests.rs`) drives at most ONE ort→python transition or ONE
-//! python→ort swap-back in isolation. Production itself only ever cycles
-//! once per daemon lifetime (`drive_bootstrap`'s doc: "no re-bootstrap after
-//! failure"). Neither proves what happens under REPEATED cycling — which
+//! python→ort swap-back in isolation. Before #12582 production cycled at
+//! most once per daemon lifetime; it now re-arms python after every
+//! fallback (`start/tests_12582.rs`). Neither proves what happens under REPEATED cycling — which
 //! matters because the epic names two concrete leak candidates that can only
 //! show up across multiple cycles: (a) a leaked python child if
 //! `PythonAdapterTeardown::teardown()` is ever skipped, and (b) an orphaned
@@ -51,10 +51,38 @@ use crate::service::SearchAppState;
 use super::graceful_bootstrap::{drive_bootstrap, PythonAdapterTeardown, PythonBootstrap};
 use super::swap_back_watchdog::{drive_swap_back_watchdog, SwapBackOps};
 
-/// #9949: wall-clock bound on one real `run_graceful_python_bootstrap` call.
+/// #9949: wall-clock bound on one real python bootstrap.
 /// A warm venv bootstraps in well under a minute; a probe failure retries
 /// forever now, so the soak must not wait on it unbounded.
 const BOOTSTRAP_BOUND: Duration = Duration::from_secs(300);
+
+/// #12582: `run_graceful_python_bootstrap` now owns the watch and the re-arm,
+/// so it no longer returns after the swap to python. Spawn it, wait (bounded
+/// by [`BOOTSTRAP_BOUND`]) until python serves or the task ends, and hand the
+/// task back for the caller to abort once the cycle it drives is observed.
+async fn spawn_real_lifecycle(
+    switchable: &Arc<SwitchableEmbedder>,
+    state: &SearchAppState,
+) -> tokio::task::JoinHandle<()> {
+    let task = tokio::spawn(super::graceful_bootstrap::run_graceful_python_bootstrap(
+        Arc::clone(switchable),
+        state.clone(),
+    ));
+    let deadline = std::time::Instant::now() + BOOTSTRAP_BOUND;
+    while switchable.active().kind != BackendKind::Python
+        && !task.is_finished()
+        && std::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    task
+}
+
+/// Stop a lifecycle task from [`spawn_real_lifecycle`] and wait for it.
+async fn stop_real_lifecycle(task: tokio::task::JoinHandle<()>) {
+    task.abort();
+    let _ = task.await;
+}
 
 // ============================================================================
 // Fast, deterministic fakes.
@@ -454,9 +482,9 @@ fn count_processes_matching(needle: &str) -> usize {
 
 /// Real repeated ort→python→ort cycling through the actual production entry
 /// point (`graceful_bootstrap::run_graceful_python_bootstrap`), which itself
-/// spawns the real `swap_back_watchdog` on success — exercising the EXACT
-/// code path a daemon runs, just invoked several times by this test (since
-/// production only ever calls it once per daemon lifetime).
+/// runs the real `swap_back_watchdog` on success — exercising the EXACT
+/// code path a daemon runs, one task per cycle (#12582: each task is stopped
+/// once its swap-back is observed, before it re-arms on its own).
 ///
 /// Requires a real `trusty-embedderd` + `trusty-embedderd-py` launcher with
 /// its `uv`-managed venv already bootstrapped (torch + sentence-transformers)
@@ -510,14 +538,7 @@ async fn real_repeated_ort_python_ort_cycles_soak() {
         eprintln!("soak: cycle {cycle}/{CYCLES} — bootstrapping ort -> python");
         // #9949: a probe failure retries forever; bound it so the diagnostic
         // panic below stays reachable. A timeout leaves the backend on ort.
-        let _ = tokio::time::timeout(
-            BOOTSTRAP_BOUND,
-            super::graceful_bootstrap::run_graceful_python_bootstrap(
-                Arc::clone(&switchable),
-                state.clone(),
-            ),
-        )
-        .await;
+        let lifecycle = spawn_real_lifecycle(&switchable, &state).await;
 
         let active = switchable.active();
         if active.kind != BackendKind::Python {
@@ -587,6 +608,9 @@ async fn real_repeated_ort_python_ort_cycles_soak() {
              after swap-back; found {procs_now} — a python child likely \
              survived its teardown"
         );
+        // #12582: the task now waits to re-arm python; end it before the
+        // next cycle starts its own.
+        stop_real_lifecycle(lifecycle).await;
     }
 
     eprintln!(
@@ -659,14 +683,7 @@ async fn real_build_ort_failure_leaves_no_orphan_and_recovers() {
     let baseline_python_procs = count_processes_matching("trusty-embedderd-py");
 
     // #9949: bound the retrying bootstrap; the assertion below reports a miss.
-    let _ = tokio::time::timeout(
-        BOOTSTRAP_BOUND,
-        super::graceful_bootstrap::run_graceful_python_bootstrap(
-            Arc::clone(&switchable),
-            state.clone(),
-        ),
-    )
-    .await;
+    let lifecycle = spawn_real_lifecycle(&switchable, &state).await;
     assert_eq!(
         switchable.active().kind,
         BackendKind::Python,
@@ -710,6 +727,8 @@ async fn real_build_ort_failure_leaves_no_orphan_and_recovers() {
     // hold regardless, but we don't want a failed assertion to leave the
     // process env poisoned for any later test in the same binary.
     std::env::set_var("TRUSTY_EMBEDDERD_BIN", &real_ort_bin);
+    // #12582: a failed ort build ends the lifecycle task by itself.
+    stop_real_lifecycle(lifecycle).await;
 
     assert_eq!(
         switchable.active().kind,
@@ -730,20 +749,14 @@ async fn real_build_ort_failure_leaves_no_orphan_and_recovers() {
     // Recovery: with a valid TRUSTY_EMBEDDERD_BIN restored, one more real
     // bootstrap cycle on the SAME switchable/state must succeed cleanly.
     // #9949: bound the retrying bootstrap; the assertion below reports a miss.
-    let _ = tokio::time::timeout(
-        BOOTSTRAP_BOUND,
-        super::graceful_bootstrap::run_graceful_python_bootstrap(
-            Arc::clone(&switchable),
-            state.clone(),
-        ),
-    )
-    .await;
+    let recovery = spawn_real_lifecycle(&switchable, &state).await;
     assert_eq!(
         switchable.active().kind,
         BackendKind::Python,
         "recovery bootstrap after a build_ort() failure must still succeed — \
          the earlier failure must not have permanently wedged this switchable"
     );
+    stop_real_lifecycle(recovery).await;
 
     std::env::remove_var("TRUSTY_EMBEDDERD_MAX_RESTARTS");
     std::env::remove_var("TRUSTY_EMBEDDERD_BIN");

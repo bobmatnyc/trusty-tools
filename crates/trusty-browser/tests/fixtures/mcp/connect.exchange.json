@@ -57,7 +57,12 @@
  {
   "send": "{\"jsonrpc\": \"2.0\", \"id\": 8, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_connect\", \"arguments\": {\"profile\": \"p1\"}}}",
   "recv": "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_connect: {\\\"ok\\\":false,\\\"error\\\":\\\"AlreadyConnected\\\",\\\"message\\\":\\\"A session is already held; call browser_disconnect first\\\"}\"}],\"isError\":true}}",
-  "frames": []
+  "frames": [
+   {
+    "request": "{\"op\": \"profiles\"}",
+    "reply": "{\"ok\":true,\"profiles\":[{\"profile\":\"p1\",\"email\":\"a@example.com\",\"grant\":\"g-0123456789ab\"}]}"
+   }
+  ]
  },
  {
   "send": "{\"jsonrpc\": \"2.0\", \"id\": 9, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_tabs\", \"arguments\": {}}}",

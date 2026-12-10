@@ -12,7 +12,7 @@
   "files": {},
   "reads": [],
   "stdout": "",
-  "stderr": "usage: brief-id.py assign [-h] [--project PROJECT] path\nbrief-id.py assign: error: the following arguments are required: path\n",
+  "stderr": "usage: brief-id.py assign [-h] [--project PROJECT] [--request] [--link LINK]\n                          path\nbrief-id.py assign: error: the following arguments are required: path\n",
   "exit": 2,
   "writes": {},
   "clock": 1795784400

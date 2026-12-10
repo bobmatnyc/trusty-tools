@@ -61,7 +61,7 @@ pub struct HostRefused {
 }
 
 impl HostRefused {
-    fn new(code: &'static str, message: impl Into<String>) -> HostRefused {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> HostRefused {
         HostRefused {
             code,
             message: message.into(),
@@ -391,7 +391,8 @@ fn own_exe() -> io::Result<PathBuf> {
 /// may pair a profile. What: `host_not_native_host` (unreadable identity or a
 /// different executable/argv), `host_parent_not_chrome`, `host_unsafe_flag`,
 /// `host_timeout` (codesign over 5 s), `host_codesign` (signature failed, or
-/// the peer's PID/parent changed during the check).
+/// the peer's PID/parent changed during the check), `host_chrome_update_pending`
+/// (codesign failed and Chrome must relaunch into an update waiting on disk).
 /// Test: `enroll-host-refused` in `captured_exchanges_replay_byte_identically`.
 #[cfg(target_os = "macos")]
 pub fn verify_chrome_host(sock: &impl AsRawFd, state: &Path) -> Result<(), HostRefused> {
@@ -422,15 +423,11 @@ pub fn verify_chrome_host(sock: &impl AsRawFd, state: &Path) -> Result<(), HostR
             "expected the existing Chrome profile store",
         ));
     }
-    let signed = match codesign_pid(parent, CHROME_REQUIREMENT) {
-        Ok(ok) => ok,
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
-            return Err(HostRefused::new("host_timeout", "codesign timed out"));
-        }
-        Err(e) => return Err(not_host(e)),
-    };
+    // #12436: the signature check runs behind a probe seam so the updated-on-disk state is testable.
+    use crate::chrome_signature::{CHROME_PIN, SystemProbe, parent_signature};
+    parent_signature(&SystemProbe::chrome(), parent, &CHROME_PIN)?;
     let same = parent_pid(pid).ok() == Some(parent) && kernel_pid(sock).ok() == Some(pid);
-    if !signed || !same {
+    if !same {
         return Err(HostRefused::new(
             "host_codesign",
             "Chrome code identity could not be verified",

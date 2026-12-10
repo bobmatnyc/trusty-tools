@@ -66,5 +66,13 @@
 # This row drops when the workspace moves to brotli 9 and zstd 0.14 (the alloc
 # pair follows brotli) and to tower-http 0.7.
 #
+# RAISED 89 -> 90 on 2026-12-05 (#12764, calamine 0.38 -> 0.39 for
+# RUSTSEC-2026-0628). calamine 0.39 depends on cfb ^0.16; tauri-utils (the
+# trusty-code-gui Tauri stack) pulls infer 0.19, which pins cfb ^0.7, so cfb
+# appears at 0.7.3 and 0.16.0. Measured 90 on 2026-12-05 at c68942bfe5 plus
+# this commit's dependency change; the only new name in the list is cfb.
+#
+# This row drops when infer (via tauri-utils) moves to cfb 0.16.
+#
 # One bare integer, first non-comment line:
-89
+90

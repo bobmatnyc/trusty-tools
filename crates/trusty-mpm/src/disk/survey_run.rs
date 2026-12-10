@@ -31,12 +31,15 @@ use super::survey::{
     PrRef, Reason, ReasonCode, SizeNote, TierCounts, WorktreeFacts, WorktreeTier, classify_tier,
     group_by_session,
 };
+use super::worktree_list_memo::{WorktreeListMemo, WorktreeLister};
 use crate::session_manager::worktree_keep_list::KeepList;
 use crate::session_manager::worktree_ownership::{SentinelOwner, read_sentinel_owner};
 use crate::session_manager::worktree_reclaim::{
-    AgentStateProbe, BranchPrState, LiveClaims, ReclaimGate, ReclaimVerdict, classify,
+    AgentStateProbe, BranchPrState, LiveClaims, ReclaimGate, ReclaimVerdict, classify_with_lock,
 };
-use crate::session_manager::worktree_registry::{ScannedWorktree, scan_registered_worktrees};
+use crate::session_manager::worktree_registry::{
+    ScannedWorktree, list_registered_worktrees, scan_registered_worktrees,
+};
 use crate::session_manager::worktree_safety::DirtyWorktree;
 
 /// The probes one survey run reads its facts through.
@@ -203,6 +206,37 @@ pub(crate) fn run(
     // whatever real worktrees it names. `&[]` is the pre-#7357 behaviour.
     adopted: &[PathBuf],
 ) -> DiskSurvey {
+    run_with_lister(
+        repos_root,
+        keep_list,
+        probes,
+        deadline,
+        project,
+        group_by,
+        adopted,
+        &list_registered_worktrees,
+    )
+}
+
+/// [`run`], with the `git worktree list` probe injected (#13115).
+///
+/// Why: the survey's lock check (#7771 condition a) lists a repository's
+/// worktrees, and `run` is the narrowest seam that sees every classified tree
+/// of one pass, so a test can count the lister's calls.
+/// What: as [`run`]; `lister` answers every worktree-list question the pass's
+/// classification asks.
+/// Test: `a_survey_lists_each_repos_worktrees_once`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_with_lister(
+    repos_root: &Path,
+    keep_list: &KeepList,
+    probes: &DiskProbes<'_>,
+    deadline: Option<Instant>,
+    project: Option<&str>,
+    group_by: GroupBy,
+    adopted: &[PathBuf],
+    lister: WorktreeLister<'_>,
+) -> DiskSurvey {
     // #6929: nothing is STARTED once the budget is spent, and whatever is
     // started gets only the time actually left — no probe and no walk may
     // outlive the survey that asked for it.
@@ -219,6 +253,8 @@ pub(crate) fn run(
             Budget::Left(left) => Measured::Figure((probes.measure)(path, left)),
         }
     };
+    // #13115: the registered-worktree lists, one per repository, for THIS pass.
+    let list_memo = WorktreeListMemo::new(lister);
     let mut grouped: BTreeMap<PathBuf, Vec<DiskWorktree>> = BTreeMap::new();
     let cache: RefCell<HashMap<PathBuf, Option<DirtyWorktree>>> = RefCell::new(HashMap::new());
     // One dirt probe per worktree, shared by the reclaim classifier and the
@@ -250,7 +286,15 @@ pub(crate) fn run(
             // A crossing DURING this inspection is recorded by `measure`
             // itself, which is the only thing `inspect` can hit the deadline
             // on — so there is nothing to set here.
-            Budget::Left(left) => inspect(&scanned, keep_list, probes, &probe_dirt, &measure, left),
+            Budget::Left(left) => inspect(
+                &scanned,
+                keep_list,
+                probes,
+                &probe_dirt,
+                &measure,
+                &list_memo,
+                left,
+            ),
         };
         grouped
             .entry(scanned.project.clone())
@@ -341,13 +385,17 @@ fn inspect(
     probes: &DiskProbes<'_>,
     probe_dirt: &dyn Fn(&Path) -> Option<DirtyWorktree>,
     measure: &dyn Fn(&Path) -> Measured,
+    list_memo: &WorktreeListMemo<'_>,
     left: Option<Duration>,
 ) -> DiskWorktree {
     // #6929: the lookup is the expensive probe and the only one that reaches
     // the network, so it is the one the remaining budget has to bound.
     let pr = (probes.pr_state)(scanned, left);
     let claim = probes.claims.claim_state(&scanned.path);
-    let verdict = classify(
+    // #13115: gates 1 and 4 ask who holds the tree's git lock, answered from the
+    // pass's one list of this repository instead of a `git` fork per tree.
+    let lock = |path: &Path| list_memo.lock_liveness(&scanned.registry_root, path);
+    let verdict = classify_with_lock(
         &scanned.path,
         scanned.admission,
         &claim,
@@ -357,6 +405,8 @@ fn inspect(
         // #7652: gate 4b's owner map travels with the claim set.
         &probes.claims.owners,
         keep_list,
+        None,
+        &lock,
     );
     let facts = WorktreeFacts {
         path: &scanned.path,

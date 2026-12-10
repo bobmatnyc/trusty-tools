@@ -174,11 +174,38 @@ impl DeploymentGap {
 /// Why: callers need both the raw gap list (for detailed reporting) and a
 /// single completeness verdict (for the spawn/resume gate).
 /// What: an ordered [`Vec<DeploymentGap>`]; empty means complete.
-/// Test: `validate_complete_workspace_has_no_gaps`.
+/// #12488: `notes` carries states that are not gaps, such as
+/// [`OUTPUT_STYLE_AT_FIRST_LAUNCH`]; a note never makes a report incomplete.
+/// Test: `validate_complete_workspace_has_no_gaps`,
+/// `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidationReport {
     /// Every gap found, in the order the probes ran.
     pub gaps: Vec<DeploymentGap>,
+    /// Informational lines that are not gaps (#12488).
+    pub notes: Vec<String>,
+}
+
+/// The note for a project no session has launched in yet (#12488): it has no
+/// launch-settings record, and the first launch writes `outputStyle` on it.
+pub const OUTPUT_STYLE_AT_FIRST_LAUNCH: &str =
+    "output style is set at first launch (no launch-settings record yet)";
+
+/// Whether a project awaits its first launch (#12488): no `outputStyle` set in
+/// any scope and no launch-settings record.
+///
+/// Why: `tm validate`, the doctor `deployment` row and the doctor
+/// `output_style` row must agree on the one state that is a note, not a gap
+/// or a warning; one predicate keeps them from drifting.
+/// What: `true` only when `style` is `None` and `record_exists` is `false`.
+/// The caller reads the record first: an unreadable record is the caller's
+/// error, never `false` here.
+/// Test: `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`,
+/// `a_launch_record_without_an_output_style_is_still_a_gap_12488`,
+/// `output_style_is_informational_before_the_first_launch_12488`,
+/// `output_style_warns_when_a_launch_record_carries_no_style_12488`.
+pub(crate) fn awaits_first_launch(style: Option<&str>, record_exists: bool) -> bool {
+    style.is_none() && !record_exists
 }
 
 impl ValidationReport {
@@ -266,10 +293,11 @@ pub(crate) fn validate_workspace_in(fw: &FrameworkPaths, settings_dir: &Path) ->
 /// The probe sequence, with the settings dir named by the caller.
 fn validate_workspace_at(fw: &FrameworkPaths, settings_dir: &Path) -> ValidationReport {
     let mut gaps = Vec::new();
+    let mut notes = Vec::new();
     validate_agents(fw, &mut gaps);
     validate_skills(fw, &mut gaps);
-    validate_settings(fw, settings_dir, &mut gaps);
-    ValidationReport { gaps }
+    validate_settings(fw, settings_dir, &mut gaps, &mut notes);
+    ValidationReport { gaps, notes }
 }
 
 /// Probe the deployed agent roster against the EXPECTED per-project set
@@ -353,8 +381,18 @@ fn validate_skills(fw: &FrameworkPaths, gaps: &mut Vec<DeploymentGap>) {
 /// #12077: `outputStyle` is read from the launch-settings record first, then
 /// from the file; see [`effective_output_style`]. An absent file reads as
 /// `{}`: a launch writes no key into it, so a clean project has none.
-/// Test: `an_absent_settings_file_is_not_a_gap_12077`.
-fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<DeploymentGap>) {
+/// #12488: no `outputStyle` anywhere AND no launch record is the state of a
+/// project no session has launched in; it is a note, not a gap. A record that
+/// exists without the key is still [`DeploymentGap::OutputStyleKeyMissing`].
+/// Test: `an_absent_settings_file_is_not_a_gap_12077`,
+/// `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`,
+/// `a_launch_record_without_an_output_style_is_still_a_gap_12488`.
+fn validate_settings(
+    fw: &FrameworkPaths,
+    settings_dir: &Path,
+    gaps: &mut Vec<DeploymentGap>,
+    notes: &mut Vec<String>,
+) {
     let settings_path = settings_dir.join("settings.json");
     let text = match std::fs::read_to_string(&settings_path) {
         Ok(text) => text,
@@ -374,8 +412,10 @@ fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<De
 
     match effective_output_style(fw, &value) {
         Err(detail) => gaps.push(DeploymentGap::LaunchSettingsRecordUnreadable(detail)),
-        Ok(None) => gaps.push(DeploymentGap::OutputStyleKeyMissing),
-        Ok(Some(id)) => match OUTPUT_STYLES.iter().find(|s| s.id == id) {
+        // #12488: only the exact "never launched" state is downgraded.
+        Ok((_, true)) => notes.push(OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()),
+        Ok((None, false)) => gaps.push(DeploymentGap::OutputStyleKeyMissing),
+        Ok((Some(id), false)) => match OUTPUT_STYLES.iter().find(|s| s.id == id) {
             None => gaps.push(DeploymentGap::OutputStyleUnknownId(id)),
             Some(style) => {
                 let style_path = settings_dir.join("output-styles").join(style.file_name);
@@ -402,7 +442,8 @@ fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<De
 /// What: the record's value (the `--settings` flag tier outranks every file),
 /// else `settings` (the parsed `settings.json`), else the project's
 /// `settings.local.json`, which the launch leaves to win
-/// (`launch_keys_for`). `Ok(None)` when none sets it.
+/// (`launch_keys_for`). The style is `None` when none sets it. #12488: the
+/// second value is [`awaits_first_launch`] over that style and the record.
 ///
 /// # Errors
 ///
@@ -411,11 +452,12 @@ fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<De
 ///
 /// Test: `a_record_output_style_closes_the_key_gap_12077`,
 /// `a_record_output_style_still_needs_its_style_file_12077`,
-/// `an_unreadable_launch_record_is_a_gap_never_a_pass_12077`.
+/// `an_unreadable_launch_record_is_a_gap_never_a_pass_12077`,
+/// `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`.
 fn effective_output_style(
     fw: &FrameworkPaths,
     settings: &serde_json::Value,
-) -> Result<Option<String>, String> {
+) -> Result<(Option<String>, bool), String> {
     let style = |value: &serde_json::Value| {
         value
             .get(crate::core::session_launch::launch_keys::OUTPUT_STYLE_KEY)
@@ -431,11 +473,13 @@ fn effective_output_style(
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     };
-    Ok(record
+    let id = record
         .as_ref()
         .and_then(style)
         .or_else(|| style(settings))
-        .or_else(|| local().as_ref().and_then(style)))
+        .or_else(|| local().as_ref().and_then(style));
+    let first_launch = awaits_first_launch(id.as_deref(), record.is_some());
+    Ok((id, first_launch))
 }
 
 /// The outcome of [`validate_and_repair`].
@@ -444,9 +488,8 @@ fn effective_output_style(
 /// not just the final state but whether a repair was attempted and whether it
 /// actually closed the gaps found before it ran.
 /// What: the pre-repair and post-repair [`ValidationReport`]s, whether the
-/// repair succeeded, and the repair error (if any). Whether a repair was
-/// ATTEMPTED is `!before.is_complete()` — an attempt runs exactly when the
-/// pre-repair report had gaps.
+/// repair succeeded, and the repair error (if any). `attempted` says whether
+/// the pipeline ran: on gaps, or (#12488) on a note at the launch gate.
 /// Test: `repair_closes_gaps_on_incomplete_workspace`,
 /// `repair_is_a_noop_on_already_complete_workspace`,
 /// `repair_is_not_reported_when_the_pipeline_fails_fatally`.
@@ -457,6 +500,9 @@ pub struct RepairOutcome {
     /// Validation result after the repair attempt (equals `before` when no
     /// repair ran).
     pub after: ValidationReport,
+    /// Whether the pipeline ran: `before` had gaps, or (#12488) the launch gate
+    /// saw a note — a complete `before` then still ran a repair.
+    pub attempted: bool,
     /// Whether the repair SUCCEEDED — it ran, the pipeline returned no error,
     /// and it left the workspace complete.
     ///
@@ -518,11 +564,16 @@ pub fn validate_and_repair(
 /// a home (#12077: and no `statusLine`); a daemon pinned to a test home must not reach `$HOME`.
 /// #9999: the daemon's `RepairHost` also names the config dir, so the tier
 /// follows `CLAUDE_CONFIG_DIR` as `tm validate --repair` does (#9846).
+/// #12488: this is the launch gate (spawn, resume, boot reconcile). It also
+/// repairs a report whose only finding is a note: resume never prepares the
+/// session, so a lost launch record would otherwise stay lost and the session
+/// would launch without `outputStyle`. `tm validate --repair` does not.
 /// What: the same repair, with `home` and `claude_config_dir` handed to
 /// [`crate::core::session_launch::prepare_session_for_repair_in`].
 /// Test: `the_claim_is_still_held_when_the_route_types_into_the_pane`,
 /// `repair_writes_auto_memory_off`,
-/// `the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999`.
+/// `the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999`,
+/// `the_gate_rewrites_a_missing_launch_record_before_resume_12488`.
 pub fn validate_and_repair_under(
     fw: &FrameworkPaths,
     workspace: &Path,
@@ -530,7 +581,7 @@ pub fn validate_and_repair_under(
     home: Option<&Path>,
     claude_config_dir: Option<&Path>,
 ) -> RepairOutcome {
-    repair_with(fw, workspace, repo_url, None, home, claude_config_dir)
+    repair_with(fw, workspace, repo_url, None, home, claude_config_dir, true)
 }
 
 /// [`validate_and_repair`] with the hook binary pinned by the caller.
@@ -557,6 +608,7 @@ pub fn validate_and_repair_with_exe(
         hook_exe,
         dirs::home_dir().as_deref(),
         config_dir.as_deref(),
+        false,
     )
 }
 
@@ -568,11 +620,13 @@ pub fn validate_and_repair_with_exe(
 /// What: validate; return early when complete; otherwise re-run the
 /// preparation pipeline through
 /// [`crate::core::session_launch::prepare_session_for_repair_in`] and
-/// re-validate.
+/// re-validate. #12488: `repair_notes` also runs it for a complete report
+/// that carries a note; the pipeline runs once, never in a loop.
 /// Test: `repair_closes_gaps_on_incomplete_workspace`,
 /// `repair_writes_auto_memory_off`,
 /// `repair_is_not_reported_when_the_pipeline_fails_fatally`,
-/// `repair_writes_the_user_tier_under_claude_config_dir`.
+/// `repair_writes_the_user_tier_under_claude_config_dir`,
+/// `the_gate_rewrites_a_missing_launch_record_before_resume_12488`.
 fn repair_with(
     fw: &FrameworkPaths,
     workspace: &Path,
@@ -580,14 +634,17 @@ fn repair_with(
     hook_exe: Option<&Path>,
     home: Option<&Path>,
     claude_config_dir: Option<&Path>,
+    repair_notes: bool,
 ) -> RepairOutcome {
     let before = validate_workspace(fw);
     // #10425: the same decision `tm validate --repair --dry-run` previews.
-    let plan = before.repair_plan();
-    if plan == RepairPlan::Nothing {
+    // #12488: the launch gate also repairs a note (a lost launch record).
+    let on_note = repair_notes && !before.notes.is_empty();
+    if before.repair_plan() == RepairPlan::Nothing && !on_note {
         return RepairOutcome {
             after: before.clone(),
             before,
+            attempted: false,
             repaired: false,
             repair_error: None,
         };
@@ -614,6 +671,7 @@ fn repair_with(
     RepairOutcome {
         before,
         after,
+        attempted: true,
         repaired,
         repair_error,
     }

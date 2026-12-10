@@ -1,6 +1,6 @@
 //! The W3d2 command lines on `trusty-architect-tasks`: `factory-tasks`
 //! (`factory_tasks.py seed|check`), `task-tag` (`task_tag.py
-//! relay-check|has-tag`) and `task-pulse` (`task_pulse.py`, in
+//! relay-check|has-tag|mode`) and `task-pulse` (`task_pulse.py`, in
 //! [`super::cli_pulse`] since #12471).
 //!
 //! Why: the poller and relay call these scripts; each verb takes the
@@ -11,7 +11,8 @@
 //! (the factory sessions, the owner's label) come from `local/rig.json`
 //! and `local/architect.json`, never constants.
 //! Departures: `factory-tasks seed` takes ids from the store snapshot
-//! without the id counter hint, and plans its documents into the trial
+//! without the id counter hint (a dry run names one next id for every
+//! session, as the script does), and plans its documents into the trial
 //! dashboard log; the factory sender aliases and per-session actions have
 //! no rig key yet, so every session reports under its own name and gets
 //! the common actions.
@@ -27,24 +28,9 @@ use super::shadow::ShadowRoot;
 use super::steer::Item;
 use super::tag_relay;
 use crate::dashboard::store::{Doc, Format, Snapshot};
-use crate::il::json::Json;
-use crate::pyjson_load::{PyInt, PyValue};
+use crate::pyval::to_json;
 use crate::tasks::store_read::list_docs;
 use crate::writers::{Outcome, outcome};
-
-/// A decoded Python JSON value as the crate's ordered JSON.
-fn to_json(v: &PyValue) -> Json {
-    match v {
-        PyValue::Null => Json::Null,
-        PyValue::Bool(b) => Json::Bool(*b),
-        PyValue::Int(PyInt::Small(i)) => Json::Int(*i),
-        PyValue::Int(PyInt::Big(s)) => Json::parse(s).unwrap_or(Json::Null),
-        PyValue::Float(f) => Json::Float(*f),
-        PyValue::Str(s) => Json::Str(s.clone()),
-        PyValue::List(l) => Json::Arr(l.iter().map(to_json).collect()),
-        PyValue::Dict(d) => Json::Obj(d.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
-    }
-}
 
 /// The dashboard store root and format (`DASHBOARD_ROOT`, `DASHBOARD_FORMAT`).
 pub(super) fn store_of(
@@ -108,13 +94,11 @@ pub fn run(
     match verb {
         "factory-tasks" => factory_tasks(args, checkout, shadow, deps, now),
         "task-tag" => {
-            let (err, code) = tag_relay::main(
-                args,
-                (deps.env)("TASK_TAG_MODE").as_deref(),
-                checkout,
-                shadow,
-                now,
-            );
+            // #12897: `mode` prints to stdout; every other verb only to stderr.
+            if let Some((out, err, code)) = tag_relay::mode_verb(args, deps.env, checkout) {
+                return outcome(out, err, code);
+            }
+            let (err, code) = tag_relay::main(args, deps.env, checkout, shadow, now);
             outcome(String::new(), err, code)
         }
         // #12471: every task_pulse.py verb lives in cli_pulse.
@@ -122,8 +106,11 @@ pub fn run(
     }
 }
 
-const FACTORY_USAGE: &str =
-    "usage: factory_tasks.py [-h] [--root ROOT] [--dry-run] [--cadence CADENCE] {seed,check}";
+// #12471: argparse wraps the usage at 78 columns.
+const FACTORY_USAGE: &str = concat!(
+    "usage: factory_tasks.py [-h] [--root ROOT] [--dry-run] [--cadence CADENCE]\n",
+    "                        {seed,check}"
+);
 
 fn factory_tasks(
     args: &[String],
@@ -230,6 +217,11 @@ fn factory_cmd(
     }
     let mut next = || {
         let id = crate::dashboard::ids::next_id(&snap, 'T')?;
+        // #12471: a dry run stores nothing, so the script's next snapshot
+        // names the same id for every session.
+        if dry {
+            return Some(id);
+        }
         if let Some(items) = snap.get_mut("items") {
             items.push(Doc {
                 id: id.clone(),

@@ -242,3 +242,48 @@ fn the_cache_holds_at_most_max_keys_and_evicts_the_oldest_pass() {
     );
     assert!(inner.entries.contains_key(&project_key("new")));
 }
+
+/// 🔴 REGRESSION (#13194): the daemon-start warm pass takes the free slot,
+/// and once its complete pass lands the first budgeted call is served from
+/// the cache, complete — with no budgeted pass of its own having overrun.
+///
+/// Fails on origin/main: `warm` did not exist, and a key no live pass had
+/// marked as exceeding the budget was answered `Plan::Live`.
+#[test]
+fn warm_takes_the_free_slot_and_the_landed_pass_is_served() {
+    let cache = DiskSurveyCache::default();
+    let t0 = Instant::now();
+    assert!(cache.warm(&key()), "the slot is free at daemon start");
+    assert_eq!(
+        cache.plan(&key(), t0),
+        Plan::Live,
+        "nothing is served before the warm pass lands"
+    );
+
+    cache.after_background(&key(), Ok(survey(false, Some(512))), t0);
+    let Plan::Serve { survey, refresh } = cache.plan(&key(), t0 + Duration::from_secs(5)) else {
+        panic!("the landed warm pass must be served");
+    };
+    assert!(!refresh, "a 5-second-old pass needs no refresh");
+    assert_eq!(survey["freshness"], "cached", "{survey}");
+    assert_eq!(survey["partial"], false, "{survey}");
+    assert_eq!(survey["background_pass"], "idle", "{survey}");
+    assert_eq!(survey["root"]["bytes"], 512, "{survey}");
+}
+
+/// #13194: a warm request while another pass holds the slot changes nothing,
+/// so the warm pass never races a live refresh.
+#[test]
+fn warm_never_takes_a_held_slot() {
+    let cache = DiskSurveyCache::default();
+    let t0 = Instant::now();
+    let (_, took) = cache.after_live(&project_key("p"), survey(true, None), t0, t0);
+    assert!(took, "precondition: another key's pass holds the slot");
+
+    assert!(!cache.warm(&key()), "a held slot is never taken");
+    assert!(
+        !cache.inner.lock().entries.contains_key(&key()),
+        "a refused warm request leaves no mark"
+    );
+    assert!(!cache.warm(&key()), "still held");
+}

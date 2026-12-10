@@ -61,6 +61,8 @@ mod doctor_startup_context;
 pub mod doctor_launchd_process_type;
 // #12267: a daemon plist still passing the deprecated `--addr`.
 pub mod doctor_launchd_addr_flag;
+// #12849: the trusty-console launchd job — missing, disabled or not loaded.
+pub mod doctor_console_launchd;
 // #8415: the observed priority of the RUNNING tmux server, which a plist fix
 // does not lift until the server restarts.
 mod doctor_tmux_priority;
@@ -393,6 +395,9 @@ pub async fn serve_with_shutdown(
     let rpc_task = tokio::spawn(async move {
         socket::serve_until_shutdown(rpc, rpc_state, rpc_drain.cancelled_owned()).await;
     });
+    // #13194: one warm `disk_survey` pass, spawned once the socket serves; a
+    // scratch-root daemon skips it, as the pass reads the operator's fleet.
+    drop(mcp_disk::warm_at_start(&state, host_state_refusal(&state)));
     // #6288 S3a: the socket is the only listener, so its loop ending is the
     // daemon ending. An end nobody asked for is an error, never a warning.
     let served = socket::join_serve_task(rpc_task, &drain).await;

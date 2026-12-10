@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "--bogus"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: dashboard_feed.py [-h] [--out OUT] [--ledger LEDGER]\n                         [--store-root STORE_ROOT] [--live LIVE]\ndashboard_feed.py: error: unrecognized arguments: --bogus\n",
+  "exit": 2,
+  "writes": {},
+  "clock": 1795784400
+}

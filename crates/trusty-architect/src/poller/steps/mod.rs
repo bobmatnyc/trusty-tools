@@ -10,6 +10,8 @@
 //! adds [`ledger_shim`].
 //! Test: see each module.
 
+// #12301: the port of fleet-poll-ledger.py; the steps stay Python behind a seam. Unwired.
+pub mod ledger_run;
 // #11540: the ledger-bound steps, a Python shim run every 60 s.
 pub mod ledger_shim;
 // MB1595 window 3: reminders the live poller fired, in a shadow run.

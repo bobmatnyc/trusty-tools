@@ -4,14 +4,14 @@
 
 Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
 
-Formerly `trusty-agents`; #11632 renamed the crate and its binary (`tagent`
-is now `ta`, and `tagent` stays as a deprecated alias for one release).
+Formerly `trusty-agents`. The binary is `ta`; `tagent` stays as a deprecated
+alias for one release.
 
 The assistant core of the trusty-* tools: per-assistant homes and OKG stores,
 channels and listeners, memory and knowledge, plus one serving surface — a
 stdio MCP server.
 
-#11632 cut the agent harness this crate used to be: the PM orchestrator and
+The crate has no agent harness. It has no PM orchestrator and
 CTRL controller, sub-agent subprocesses and their NDJSON IPC, the REPL, the
 workflow engine, the tmux manager, the HTTP API (`tagent --api`, `--serve`,
 `--port`), its Svelte/Tauri desktop UI, the Slack and Telegram bot gateways,
@@ -79,7 +79,65 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
+daemon already serves the instance, or when the instance has a recorded stop
+(the refusal is on stderr, nothing is bound); 1 when the stop marker is
+unreadable or corrupt (same refusal, but launchd retries); 143 when SIGTERM or
+SIGINT ends it. Under a LaunchAgent with `KeepAlive {SuccessfulExit=false}`
+only a non-zero exit brings it back, so a recorded stop stays down. To load a new binary,
+run `launchctl kickstart -k gui/<uid>/com.trusty.assistants.ask.<instance>`.
+
+To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
+server's API root in the instance's `config.toml`. The address is used as
+written, with `/chat/completions` added; each instance has its own, and no
+API key is read. A `lemonade/` model without `base_url` is refused, and so is a
+`base_url` with no `lemonade/` model or with a user name or password in it. A
+failed request names the address tried. `brief_model` may be a `lemonade/`
+model too and uses the same address.
+
+```toml
+[ask]
+model = "lemonade/Qwen3-4B-GGUF"
+base_url = "http://127.0.0.1:8000/api/v1"
+```
+
 MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
+The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
+
+An ask can call the read-only `service_directory` tool. It takes no arguments.
+For each local Trusty service it gives the id, the everyday names ("event
+service" is `trusty-events`), a one-line purpose, its health and what this
+assistant may do with it. The event bus's health is read in that call through
+`events.health` (a version that is not a short plain token prints as
+`unreadable`); the other services come second-hand from `console.fleet_status`.
+Each failure is named: no socket, connect refused, peer hung up, directory mode,
+timeout, RPC error, or a reply that does not decode. The output says when the
+data directory is overridden, and names a socket only relative to the data
+directory. The "may do" part lists the turn's registered tools for that service.
+
+## `ta runner`
+
+`ta runner run` serves every assistant instance in one process (#12951). It
+binds each non-stopped instance's existing socket, so `ta ask`, the console
+and ta-chat reach it unchanged. Each instance starts its MCP servers once,
+before the Runner prints `ready`, and never exits idle. An instance that
+fails is retried after a delay doubling from 1 s to 60 s; the others keep
+serving. Each instance's lines go to its own log in the data directory.
+SIGTERM exits 143. Adding, removing or resuming an instance needs a restart.
+
+`ta runner install-agent` writes `~/Library/LaunchAgents/com.trusty.assistants.runner.plist`
+(`KeepAlive` on a failed exit) with the live ask agents' data directory, and
+loads nothing. Unload the per-instance ask agents before loading it; a socket
+another daemon holds is retried until that daemon exits. While the Runner waits
+to retry an instance, `ta ask` can still start that instance's own daemon on
+demand, which then holds the socket until it exits idle.
+
+An instance whose serve ends within 60 s of its bind keeps backing off; only a
+serve that lasted 60 s resets the delay. A stop does not wait for an MCP start.
+launchd discards the Runner's stderr, so a startup failure or a panic is also
+written to the instance logs that already exist in the data directory. A line
+equal to one of a log's last two lines is not written again, so a restart loop
+adds nothing until the state changes.
 
 ## `ta handoff`
 
@@ -100,9 +158,11 @@ without one, `tm` uses the instance home.
 ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 ```
 
+An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
+
 ## Where it keeps data
 
-The rename did not move any data (#11632, owner ruling Dcm):
+The rename did not move any data:
 
 | What | Path |
 |---|---|
@@ -123,7 +183,7 @@ The rename did not move any data (#11632, owner ruling Dcm):
 
 ## Install
 
-Install `ta` only, with `scripts/install-trusty-assistants-signed.sh` (#11650).
+Install `ta` only, with `scripts/install-trusty-assistants-signed.sh`.
 It runs `cargo install ... --bin ta --locked`, signs `ta` alone, and exits 1 if
 the `tagent` in the install root changed. Never install the `tagent` alias:
 the `tagent` in `~/.cargo/bin` comes from the older `trusty-agents` package and
@@ -142,8 +202,12 @@ TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
 ```
 
+`--runner OTHER` starts `ta runner run` in the sandbox instead, asks the
+instance and OTHER through it, checks that no per-instance daemon started, and
+requires exit 143 on TERM. It loads no launchd job.
+
 `scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
-switch of transport and a restart (#12453). It sends turns through the
+switch of transport and a restart. It sends turns through the
 console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
 and the daemon, and asserts the order of the turn log. It runs offline with
 the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`

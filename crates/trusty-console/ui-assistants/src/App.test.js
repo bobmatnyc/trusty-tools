@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import App from './App.svelte';
 import { BUSY_TEXT, createApi } from './lib/api.js';
-import { fakeConsole, turnsBody } from './lib/fake.js';
+import { dayLabel, timeOfDay, toDate } from './lib/day.js';
+import { DAILY_BLOCK, fakeConsole, scheduleAnswer, turnsBody } from './lib/fake.js';
+import { MULTI_DAY, NOT_UNDERSTOOD } from './lib/scheduleBlock.js';
 
 let target;
 let app;
@@ -188,5 +190,221 @@ describe('ask', () => {
     expect(texts('turn-question')).toEqual(['cto question']);
     expect(q('question').value).toBe('hi');
     expect(q('ask').disabled).toBe(false);
+  });
+});
+
+// #13112: the history is drawn from the stored turns alone, so a reload shows the same separators.
+describe('day separators', () => {
+  const kinds = () => [...target.querySelectorAll('[data-testid="day-sep"], [data-testid="turn"]')].map((el) =>
+    el.dataset.testid === 'day-sep' ? 'sep:' + el.textContent.trim() : 'turn:' + el.querySelector('[data-testid="turn-question"]').textContent);
+
+  test('a stored history opens each local day with a separator and shows a local time per turn', async () => {
+    const now = new Date();
+    const stored = [
+      { at: '2026-11-20T10:00:00Z', question: 'old', answer: 'a' },
+      { at: now.toISOString(), question: 'new one', answer: 'b' },
+      { at: now.toISOString(), question: 'new two', answer: 'c' },
+    ];
+    const first = toDate(stored[0].at);
+    for (let load = 0; load < 2; load += 1) {
+      if (app) unmount(app);
+      await open({ turns: ({ id }) => [200, turnsBody(id, { turns: stored })] });
+      expect(kinds()).toEqual(['sep:' + dayLabel(first), 'turn:old', 'sep:Today', 'turn:new one', 'turn:new two']);
+      expect(texts('turn-time')).toEqual([timeOfDay(first), timeOfDay(now), timeOfDay(now)]);
+      expect(q('turn-time').getAttribute('datetime')).toBe('2026-11-20T10:00:00Z');
+    }
+  });
+
+  // #13112 slice 1b: the row shows when the ask was received; the answer time is labelled.
+  test('a turn with asked_at shows the ask time and labels the answer time', async () => {
+    const turn = { asked_at: '2026-11-20T09:59:00Z', at: '2026-11-20T10:01:00Z', question: 'q', answer: 'a' };
+    const old = { at: '2026-11-20T10:05:00Z', question: 'o', answer: 'b' };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turn, old] })] });
+    const asked = toDate(turn.asked_at);
+    expect(texts('turn-time')).toEqual([timeOfDay(asked), timeOfDay(toDate(old.at))]);
+    const [first, second] = target.querySelectorAll('[data-testid="turn-time"]');
+    expect(first.getAttribute('datetime')).toBe(turn.asked_at);
+    expect(first.getAttribute('title')).toBe('asked 2026-11-20T09:59:00Z, answered 2026-11-20T10:01:00Z');
+    expect(second.getAttribute('datetime')).toBe(old.at);
+    expect(second.getAttribute('title')).toBe(old.at);
+  });
+
+  // #13112 slice 2: a finished scheduled run is labelled in text; an ordinary turn is not.
+  test('a scheduled turn shows "Sent by scheduled task"; an ordinary turn does not', async () => {
+    const scheduled = { at: '2026-11-20T10:00:00Z', question: 'daily brief', answer: 'done', origin: 'scheduled' };
+    const ordinary = { at: '2026-11-20T10:05:00Z', question: 'q', answer: 'a' };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [scheduled, ordinary] })] });
+    const rows = all('turn');
+    expect(rows).toHaveLength(2);
+    const label = rows[0].querySelector('[data-testid="turn-origin"]');
+    expect(label?.textContent.trim()).toBe('Sent by scheduled task');
+    expect(rows[1].querySelector('[data-testid="turn-origin"]')).toBeNull();
+  });
+
+  test('an answered ask joins today\'s group without a second separator', async () => {
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [{ at: new Date().toISOString(), question: 'q', answer: 'a' }] })] });
+    type('later');
+    submit();
+    await settle();
+    expect(kinds()).toEqual(['sep:Today', 'turn:q', 'turn:later']);
+  });
+});
+
+// See #13112 slice 4: a ```schedule block in an owner answer becomes a confirm card.
+describe('schedule card', () => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const block = scheduleAnswer(DAILY_BLOCK);
+  const turnWith = (extra) => ({ at: '2026-11-20T10:00:00Z', question: 'q', answer: block, ...extra });
+  const cardIn = (row) => row.querySelector('[data-testid="schedule-card"]');
+  const creates = (fake) => fake.calls.filter((c) => c.route === 'plan-create');
+
+  // The one exclusion proof: the same valid block on a plan turn gives no card and no create.
+  test('the same block on a scheduled or plan-thread turn gives no card and no createPlan; an owner turn does', async () => {
+    const turns = [
+      turnWith({ origin: 'scheduled' }),
+      turnWith({ thread_key: 'plan_morning_mail' }),
+      turnWith({ origin: 'mystery' }),
+      turnWith({ question: 'owner asks' }),
+    ];
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns })] });
+    const rows = all('turn');
+    expect(rows).toHaveLength(4);
+    expect(rows.map((r) => cardIn(r) !== null)).toEqual([false, false, false, true]);
+    expect(all('schedule-note')).toHaveLength(0);
+    all('schedule-create').forEach((b) => b.click());
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(creates(fake)[0].body.instruction).toBe(DAILY_BLOCK.instruction);
+  });
+
+  // See #13112 crit 4: tool output never creates a task. A turn line holds only the question and
+  // the final answer (console `assistants_uds/turns.rs` `TurnRecord`, deny_unknown_fields); the one
+  // tool-call output the page receives is the ask 200's `files` (`ask_route.rs`: the names the ask's
+  // save calls returned). A valid block there, with none in the answer, gives no card and no POST.
+  test('a block in the ask reply\'s tool-call files, not in its answer, gives no card and no createPlan', async () => {
+    const fake = await open({ ask: ({ id }) => [200, { instance: id, answer: 'Saved the note.', files: [block] }] });
+    type('save my note');
+    submit();
+    await settle();
+    expect(texts('turn-answer').at(-1)).toBe('Saved the note.');
+    expect(all('schedule-card')).toHaveLength(0);
+    expect(all('schedule-note')).toHaveLength(0);
+    expect(creates(fake)).toHaveLength(0);
+  });
+
+  test('an asked answer shows the card; Create posts only the plan fields with the browser zone', async () => {
+    const fake = await open({ ask: ({ id }) => [200, { instance: id, answer: scheduleAnswer(DAILY_BLOCK) }] });
+    type('every morning at 8, summarize my unread email');
+    submit();
+    await settle();
+    expect(q('schedule-instruction').textContent).toBe('Summarize my unread email');
+    expect(q('schedule-when').textContent).toBe('Every day at 08:00');
+    expect(q('schedule-zone').textContent).toBe(`Times are in ${zone}`);
+    expect(q('schedule-drafts').textContent).toBe('Drafts only, never sends');
+    expect(creates(fake)).toHaveLength(0);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(creates(fake)[0].body).toEqual({ instruction: DAILY_BLOCK.instruction, rule: DAILY_BLOCK.rule, title: 'Morning mail', tz: zone });
+    expect(q('schedule-created').textContent).toBe('Scheduled task created: new1');
+    expect(q('schedule-create')).toBeNull();
+  });
+
+  test('an instruction with no messages shows no drafts note', async () => {
+    const quiet = { instruction: 'Check the build', rule: { kind: 'hourly' } };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: scheduleAnswer(quiet) })] })] });
+    expect(q('schedule-card')).not.toBeNull();
+    expect(q('schedule-drafts')).toBeNull();
+  });
+
+  test('a 400 shows the CLI message inline and Create stays', async () => {
+    const fake = await open({
+      turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+      'plan-create': () => [400, { error: 'unknown time zone `Mars/Base`' }],
+    });
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(q('schedule-error').textContent).toContain('unknown time zone `Mars/Base`');
+    expect(q('schedule-create')).not.toBeNull();
+    expect(q('schedule-created')).toBeNull();
+  });
+
+  // See #13112 fix round: a card shown again after a reload never makes the same plan twice.
+  test('after a reload the same block shows "Already scheduled" and makes no second POST', async () => {
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    q('schedule-create').click();
+    await settle();
+    expect(q('schedule-created').textContent).toBe('Scheduled task created: new1');
+    instance('cto').click();
+    await settle();
+    expect(q('schedule-card')).not.toBeNull();
+    expect(q('schedule-exists')?.textContent).toBe('Already scheduled (plan new1)');
+    expect(q('schedule-create')).toBeNull();
+    expect(creates(fake)).toHaveLength(1);
+  });
+
+  // See #13112: a plan that already ran, or is paused, still holds the block; no Create.
+  test('a complete or paused plan with the same block shows its status and no Create', async () => {
+    const held = (state, extra) => ({ id: 'done1', state, instruction: DAILY_BLOCK.instruction, rule: DAILY_BLOCK.rule, tz: 'UTC', ...extra });
+    for (const [plan, want] of [
+      [held('complete', { last_slot: '2027-01-05T08:00:00Z' }), 'Ran on 2027-01-05 08:00 (plan done1)'],
+      [held('paused'), 'Already scheduled, paused (plan done1)'],
+    ]) {
+      const fake = await open({
+        turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+        plans: () => [200, { plans: [plan] }],
+      });
+      expect(q('schedule-exists')?.textContent).toBe(want);
+      expect(q('schedule-create')).toBeNull();
+      expect(creates(fake)).toHaveLength(0);
+      unmount(app);
+      app = null;
+      target.replaceChildren();
+    }
+  });
+
+  test('Create is off while the plan list is read, while the POST runs, and when the list fails', async () => {
+    const fake = fakeConsole({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    const releaseList = fake.hold('plans');
+    app = mount(App, { target, props: { api: createApi(fake.fetchImpl) } });
+    await settle();
+    expect(q('schedule-create').disabled).toBe(true);
+    releaseList();
+    await settle();
+    expect(q('schedule-create').disabled).toBe(false);
+    const releaseCreate = fake.hold('plan-create');
+    q('schedule-create').click();
+    await settle();
+    expect(q('schedule-create').disabled).toBe(true);
+    q('schedule-create').click();
+    releaseCreate();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    unmount(app);
+    app = null;
+    const down = await open({
+      turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+      plans: () => [503, { error: 'the ta binary was not found', hint: 'install ta' }],
+    });
+    expect(q('schedule-check-error').textContent).toContain('the ta binary was not found');
+    expect(q('schedule-create').disabled).toBe(true);
+    expect(creates(down)).toHaveLength(0);
+  });
+
+  test('Dismiss hides the card and creates nothing', async () => {
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    q('schedule-dismiss').click();
+    flushSync();
+    expect(q('schedule-card')).toBeNull();
+    expect(creates(fake)).toHaveLength(0);
+  });
+
+  test('a multi-day request and a broken block show a note and no card', async () => {
+    const multi = scheduleAnswer({ instruction: 'Check mail every weekday', rule: { kind: 'daily', at: '08:00' } });
+    const broken = scheduleAnswer('{"instruction": "x", "rule": ');
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: multi }), turnWith({ answer: broken })] })] });
+    expect(q('schedule-card')).toBeNull();
+    expect(texts('schedule-note')).toEqual([MULTI_DAY, NOT_UNDERSTOOD]);
   });
 });

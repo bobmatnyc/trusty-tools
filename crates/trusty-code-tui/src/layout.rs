@@ -27,6 +27,7 @@ use crate::widgets::input_composer::draw_input;
 use crate::widgets::permission_prompt::{draw_permission_prompt, prompt_height};
 use crate::widgets::scrollback::{chat_line_count, draw_chat};
 use crate::widgets::status_line::draw_statusline;
+use crate::widgets::turn_rows::{draw_turn_panel, panel_height};
 
 /// Render a dim horizontal rule across `area` — the visual divider above and
 /// below the input row.
@@ -83,10 +84,13 @@ pub fn draw(f: &mut ratatui::Frame, app: &ReplApp) {
     // is asked for rather than assumed, because a reopened prompt carries one
     // extra retry row — see `prompt_height`.
     let prompt_h = prompt_height(app);
+    // #12453 (I2): the live row and the message queue sit above the input,
+    // and cost rows only while a turn runs or a message waits.
+    let turn_h = panel_height(app);
 
-    // Reserved rows below chat: prompt + top_sep(1) + input(1) + bot_sep(1) +
-    // statusline(1) + bottom spacer minimum(1).
-    let reserved: u16 = 5 + prompt_h;
+    // Reserved rows below chat: prompt + turn panel + top_sep(1) + input(1) +
+    // bot_sep(1) + statusline(1) + bottom spacer minimum(1).
+    let reserved: u16 = 5 + prompt_h + turn_h;
     let available_h = area.height.saturating_sub(reserved) as usize;
     let chat_h = content_h
         .min(available_h)
@@ -97,6 +101,7 @@ pub fn draw(f: &mut ratatui::Frame, app: &ReplApp) {
         .constraints([
             Constraint::Length(chat_h as u16),
             Constraint::Length(prompt_h), // permission prompt (0 when none)
+            Constraint::Length(turn_h),   // live row + queue (0 when idle)
             Constraint::Length(1),        // separator above input
             Constraint::Length(1),        // input
             Constraint::Length(1),        // separator below input
@@ -107,11 +112,12 @@ pub fn draw(f: &mut ratatui::Frame, app: &ReplApp) {
 
     draw_chat(f, app, chunks[0]);
     draw_permission_prompt(f, app, chunks[1]);
-    draw_separator(f, chunks[2]);
-    draw_input(f, app, chunks[3]);
-    draw_separator(f, chunks[4]);
-    draw_statusline(f, app, chunks[5]);
-    f.render_widget(Paragraph::new(""), chunks[6]);
+    draw_turn_panel(f, app, chunks[2]);
+    draw_separator(f, chunks[3]);
+    draw_input(f, app, chunks[4]);
+    draw_separator(f, chunks[5]);
+    draw_statusline(f, app, chunks[6]);
+    f.render_widget(Paragraph::new(""), chunks[7]);
 }
 
 #[cfg(test)]

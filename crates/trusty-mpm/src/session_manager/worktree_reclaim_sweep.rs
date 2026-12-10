@@ -324,6 +324,8 @@ fn survey_scanned(
             verdict,
         });
     }
+    // #12640: one count line per pass, not one log line per branch.
+    super::worktree_pr_rest::log_rest_lookup_counts("worktree-reclaim survey");
     // The measurement deadline starts HERE, when the phase does — not when the
     // survey did. See `SurveyBudget::measure`.
     let measure_deadline = budget.measure.map(|d| Instant::now() + d);

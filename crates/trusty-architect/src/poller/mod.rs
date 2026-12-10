@@ -31,6 +31,7 @@
 //! `tests/d5r_shadow.rs`, `tests/p1b_ported.rs`, `tests/parity_p1b.rs`.
 
 mod architect;
+pub mod auto_sleep; // #12301: the sleep-timer port, unwired until the poller flip.
 mod band;
 pub(crate) mod box_text;
 mod completion;
@@ -41,6 +42,7 @@ mod cycle;
 pub mod dep_health;
 pub mod digest;
 mod dry_keys;
+mod effort_step;
 mod events;
 mod host;
 mod inbox_alerts;
@@ -81,7 +83,7 @@ pub use crate::error::{CycleError, RunError};
 pub use band::{
     BAND_HOLD_FREE_GIB, BAND_HOLD_LOAD_FACTOR, BAND_OPEN_LOAD_FACTOR, BAND_REHOLD_LOAD_FACTOR,
     BAND_STOP_FREE_GIB, BAND_STOP_LOAD_FACTOR, BAND_STOP_MEM_FREE_PCT, BAND_SWAP_ACTIVE_PAGES,
-    Band, BandConfig, band_alerts, builder_band,
+    BAND_SWAP_MEM_FREE_PCT, Band, BandConfig, band_alerts, builder_band,
 };
 pub use completion::{COMPLETE_MIN_CTX_PCT, completion_alerts, il_task_complete_for};
 pub use config::{

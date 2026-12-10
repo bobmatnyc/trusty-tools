@@ -19,10 +19,10 @@ use tokio::sync::{Mutex, Notify, watch};
 use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 
 use super::{
-    AskDaemonError, AskReply, AskRequest, MAX_LINE_BYTES, OwnedSocketPath, PROTOCOL_VERSION,
-    ReplyErrorKind, ReplyOutcome,
+    AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION, MAX_LINE_BYTES,
+    MIN_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
 };
-use crate::ask::{AskEngine, AskError};
+use crate::ask::{AskEngine, AskError, SharedMcp};
 
 /// Builds the engine for one ask. A fresh engine per ask gives each ask its
 /// own adapter state; the turn log carries the context.
@@ -55,6 +55,8 @@ pub struct ServeOptions {
     pub health_socket: Option<PathBuf>,
     /// The uid a peer must have. Production passes this process's uid.
     pub own_uid: u32,
+    /// #12453: the MCP set `factory`'s engines share; reset after a dropped ask.
+    pub mcp: SharedMcp,
 }
 
 /// Why [`BoundDaemon::serve`] returned.
@@ -78,7 +80,7 @@ pub struct ServeSummary {
     pub answered: usize,
     /// Asks that returned an error to a connected client.
     pub failed: usize,
-    /// Asks whose client left first; each was cancelled.
+    /// Asks whose client left first; each was dropped mid-flight (#12453).
     pub abandoned: usize,
 }
 
@@ -168,6 +170,8 @@ impl Drop for ConnGuard {
 /// State every connection handler shares.
 struct Shared {
     factory: EngineFactory,
+    /// #12453: the engines' shared MCP set, reset when a started ask is dropped.
+    mcp: SharedMcp,
     /// One ask at a time per instance: the turn log has one writer.
     ask_lock: Mutex<()>,
     stop: watch::Receiver<bool>,
@@ -221,6 +225,7 @@ impl BoundDaemon {
         let activity = Arc::new(Activity::default());
         let shared = Arc::new(Shared {
             factory,
+            mcp: options.mcp.clone(),
             ask_lock: Mutex::new(()),
             stop: stop_rx,
             counts: std::sync::Mutex::new(ServeSummary {
@@ -257,7 +262,8 @@ impl BoundDaemon {
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "ask daemon: backlog check failed; exiting");
-                        break ServeExit::Idle;
+                        // #13116: a failure is not a release; non-zero lets launchd restart.
+                        break ServeExit::Shutdown;
                     }
                 }
             }
@@ -382,13 +388,25 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
     // check already sees this connection.
     let guard = activity.open();
     let shared = Arc::clone(shared);
-    tokio::spawn(async move {
+    // #12951: under the Runner, the handler logs to its instance's log.
+    tokio::spawn(crate::runner::log::inherit(async move {
         let _guard = guard;
         handle(stream, &shared).await;
-    });
+    }));
 }
 
 /// Serve one connection: read the request, run the ask, write the reply.
+///
+/// Why: #12453 — a hang-up (Ctrl-C at the keyboard) must stop the ask, not
+/// pay for a model call nobody reads and log its answer.
+/// What: on the client's EOF or the daemon's stop, the ask future is dropped
+/// at once, cancelling any call in flight; no answer is logged for it and it
+/// counts as `abandoned`. When the dropped ask held the ask lock, the shared
+/// MCP set is reset first, so a tool call cut mid-frame never reaches the
+/// next ask and the old stdio children are killed.
+/// Test: `super::tests::a_hang_up_mid_model_call_drops_the_call_and_logs_nothing`,
+/// `super::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`,
+/// `super::tests::a_client_disconnect_cancels_its_ask`.
 async fn handle(stream: UnixStream, shared: &Shared) {
     let (read, mut write) = stream.into_split();
     let mut read = BufReader::new(read);
@@ -404,48 +422,66 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             () = stopped(&mut stop) => return,
         }
     }
-    let question = match parse_request(&line) {
-        Ok(question) => question,
+    let request = match parse_request(&line) {
+        Ok(request) => request,
         Err((kind, message)) => {
-            write_reply(&mut write, ReplyOutcome::Error { kind, message }).await;
+            let outcome = ReplyOutcome::Error { kind, message };
+            write_reply(&mut write, FILES_PROTOCOL_VERSION, outcome, Vec::new()).await;
             return;
         }
     };
+    // #12453: reply in the client's version, so a version-1 client reads it.
+    let protocol = request.protocol;
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let work = run_ask(shared, &question, Arc::clone(&cancel));
-    tokio::pin!(work);
+    // #12453: set once the ask holds the lock and may touch the MCP set.
+    let began = AtomicBool::new(false);
+    // #12453: boxed, so `drop(work)` below drops the ask itself.
+    let mut work = Box::pin(run_ask(shared, request, Arc::clone(&cancel), &began));
     let finished = tokio::select! {
         result = &mut work => Some(result),
         () = client_gone(&mut read, &mut stop) => None,
     };
     let Some(result) = finished else {
-        // #11650: the client left (or the daemon is stopping): cancel this ask
-        // and let it stop at its next turn boundary.
+        // #12453: the client left (or the daemon is stopping): drop the ask
+        // now, with any model or tool call in flight. The turn-log write is
+        // synchronous, so a drop lands before it or after it, never inside it.
+        // The flag still reaches any holder of a clone the drop cannot reach.
         cancel.store(true, Ordering::SeqCst);
-        let result = work.await;
-        tracing::info!(ended = ?result.as_ref().map(|_| "answered"), "ask daemon: client left mid-ask");
+        // #12453: reset before the drop releases the ask lock, so the next
+        // ask can only see the fresh cell; the drop then frees the old set.
+        if began.load(Ordering::SeqCst) {
+            shared.mcp.reset();
+        }
+        drop(work);
+        let ended = if *stop.borrow() {
+            "dropped: daemon stopping"
+        } else {
+            "dropped: client hung up"
+        };
+        tracing::info!(ended, "ask daemon: client left mid-ask");
         shared.count(|c| c.abandoned += 1);
         return;
     };
-    let outcome = match result {
-        Ok(answer) => {
+    let (outcome, files) = match result {
+        Ok((answer, files)) => {
             shared.count(|c| c.answered += 1);
-            ReplyOutcome::Answer { answer }
+            (ReplyOutcome::Answer { answer }, files)
         }
         Err(e) => {
             shared.count(|c| c.failed += 1);
-            ReplyOutcome::Error {
+            let outcome = ReplyOutcome::Error {
                 kind: ReplyErrorKind::Ask,
                 message: e.to_string(),
-            }
+            };
+            (outcome, Vec::new())
         }
     };
-    write_reply(&mut write, outcome).await;
+    write_reply(&mut write, protocol, outcome, files).await;
 }
 
-/// The question in `line`, or the reply-error to send instead.
-fn parse_request(line: &str) -> Result<String, (ReplyErrorKind, String)> {
+/// The request in `line`, or the reply-error to send instead.
+fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let bad = |m: String| (ReplyErrorKind::BadRequest, m);
     if !line.ends_with('\n') {
         return Err(bad(format!(
@@ -455,31 +491,54 @@ fn parse_request(line: &str) -> Result<String, (ReplyErrorKind, String)> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| bad(format!("not JSON: {e}")))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    if theirs != Some(u64::from(PROTOCOL_VERSION)) {
+    // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted;
+    // #12832 Dc4: 4 (files_session) too.
+    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(FILES_PROTOCOL_VERSION);
+    if !theirs.is_some_and(|v| spoken.contains(&v)) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
-            format!("the client speaks protocol {theirs}, this daemon speaks {PROTOCOL_VERSION}"),
+            format!(
+                "the client speaks protocol {theirs}, this daemon speaks \
+                 {MIN_PROTOCOL_VERSION} to {FILES_PROTOCOL_VERSION}"
+            ),
         ));
     }
     let request: AskRequest =
         serde_json::from_value(value).map_err(|e| bad(format!("not an ask request: {e}")))?;
-    Ok(request.question)
+    Ok(request)
 }
 
 /// One ask, after any ask ahead of it.
 async fn run_ask(
     shared: &Shared,
-    question: &str,
+    request: AskRequest,
     cancel: Arc<AtomicBool>,
-) -> Result<String, AskError> {
+    began: &AtomicBool,
+) -> Result<(String, Vec<String>), AskError> {
     let _turn = shared.ask_lock.lock().await;
+    began.store(true, Ordering::SeqCst);
     // A client that left while queued never reaches the model.
     if cancel.load(Ordering::SeqCst) {
         return Err(AskError::Cancelled);
     }
-    let engine = (shared.factory)()?;
-    engine.ask_with_cancel(question, cancel).await
+    // #12518: the usage log is the client's, per ask.
+    // #12453: the kind is the client's too; absent is a plain ask.
+    // #12453 M23: a thread request answers in its thread file; `ask_lock`
+    // is held, so an `open` turn found here is an orphan.
+    let engine = (shared.factory)()?
+        .with_request_usage_log(request.usage_log)
+        .with_kind(request.kind.unwrap_or_default())
+        .with_thread(request.thread)
+        // #12832 Dc4: the UI thread's own file store, validated at the parse.
+        .with_files_session(request.files_session)
+        .with_thread_key(request.thread_key)
+        // #12453: the request's origin decides whether its turn is the owner's.
+        .with_origin(request.origin)
+        // #12945: display only; `about_me` prints it, no gate reads it.
+        .with_client_surface(request.client_surface)
+        .under_ask_lock();
+    engine.ask_with_files(&request.question, cancel).await
 }
 
 /// Resolve when the client closes its end, or when the daemon stops.
@@ -505,12 +564,19 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stopping| *stopping).await;
 }
 
-/// Write `outcome` as this daemon's reply; a client already gone is not an error.
-async fn write_reply(write: &mut OwnedWriteHalf, outcome: ReplyOutcome) {
+/// Write `outcome` and the ask's saved `files` as this daemon's reply; a
+/// client already gone is not an error.
+async fn write_reply(
+    write: &mut OwnedWriteHalf,
+    protocol: u32,
+    outcome: ReplyOutcome,
+    files: Vec<String>,
+) {
     let reply = AskReply {
-        protocol: PROTOCOL_VERSION,
+        protocol,
         daemon_pid: std::process::id(),
         outcome,
+        files,
     };
     let mut line = match serde_json::to_string(&reply) {
         Ok(line) => line,

@@ -66,18 +66,19 @@ pub async fn handle_index(
     //    denied until we parse the config (each index may have its own root),
     //    so we only check the top-level `project_path` here and rely on the
     //    daemon guard for individual slice roots.
-    if let Some(reason) = crate::allowlist::is_denied(&project_path) {
+    // #13137: a root the user approved with `index add --allow-sensitive-path`
+    // passes; the refusal names that flag.
+    let allow_paths = crate::allowlist::AllowlistPaths::default();
+    if let Some(reason) = crate::allowlist::denial_for_root(&project_path, &allow_paths, false) {
         anyhow::bail!(
             "indexing refused: {reason}\n\
-             (the daemon will also refuse this root — \
-             choose a project directory instead)"
+             (the daemon will also refuse this root unless you approve it)"
         );
     }
 
     // 1b. #767: same shape for the opt-in gate. The daemon is authoritative
     //    (`validate_root_path`), but starting it and building an indexer only
     //    to be refused wastes ~seconds and buries the actionable message.
-    let allow_paths = crate::allowlist::AllowlistPaths::default();
     // A denylist hit was already reported above; an unreadable allowlist is
     // left to the daemon, which is the authority.
     if let Ok(crate::allowlist::AllowlistVerdict::NotAllowlisted) =
@@ -349,6 +350,8 @@ pub(crate) fn filters_from_index_config(idx: &IndexConfig) -> RegisterFilters {
         include_paths: idx.paths.clone(),
         exclude_globs: idx.exclude.clone(),
         extensions,
+        // #12936: YAML `extra_extensions` reach the daemon's create call.
+        extra_extensions: idx.extra_extensions.clone(),
         domain_terms: idx.domain_terms.clone(),
         // YAML-driven multi-index config doesn't expose `lexical_only` in
         // v0.9.0 — the CLI flag is the only way to opt in for now.

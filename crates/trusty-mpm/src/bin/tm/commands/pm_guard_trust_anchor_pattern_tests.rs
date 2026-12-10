@@ -22,8 +22,6 @@ fn a_variable_or_glob_target_outside_every_anchor_is_allowed_12419() {
         // A literal assigned to a variable earlier in the same command.
         "T=.trusty-mpm/refresh/2026-12-01.tsv && (printf '%s\\n' a; cat in.txt | sort) > $T && awk -F'\\t' '{print $1}' $T",
         "T=out.tsv && echo a > $T",
-        "echo x > \"$OUT\"",
-        "echo x > ${OUT}",
         // A loop writing one file per item under a scratch directory.
         "for n in 101 102 103; do gh issue view $n --json body > /tmp/x/$n.json; done",
         "echo hi > /tmp/e.$$",
@@ -31,15 +29,20 @@ fn a_variable_or_glob_target_outside_every_anchor_is_allowed_12419() {
         "cp a.txt /tmp/scan/$f",
         "cp a.txt /tmp/scan/${f}",
         "cp $f /tmp/x/",
-        "cp a.txt $S/m/lib/",
-        "cat a.txt > \"$S/m/lib/out.sh\"",
-        "cp a.txt $S/m/lib/*.sh",
+        "S=/tmp/s; cp a.txt $S/m/lib/",
+        "S=/tmp/s; cat a.txt > \"$S/m/lib/out.sh\"",
+        "S=/tmp/s; cp a.txt $S/m/lib/*.sh",
         "echo x > out/$n.log",
         "echo x | tee /tmp/q4/$n.log",
         "sed -i '' 's/a/b/' /tmp/scan/*.txt",
         "mv /tmp/scan/*.txt /tmp/done/",
     ] {
         assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+    // #12322 (ruling A): a variable the command never assigns, leading the
+    // destination, is refused.
+    for command in ["echo x > \"$OUT\"", "echo x > ${OUT}", "cp a.txt $S/m/lib/"] {
+        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
     }
 }
 
@@ -125,11 +128,18 @@ fn a_bare_variable_in_an_anchor_working_directory_is_denied_12419() {
         );
     }
     for command in [
-        "cd /tmp/x && echo x > $f",
+        "cd /tmp/x && f=a.txt && echo x > $f",
         "cd /tmp/x && for f in a b; do sed -i '' s/a/b/ $f; done",
-        "pushd /tmp/x && echo x > $f",
+        "pushd /tmp/x && f=a.txt && echo x > $f",
         "f=out.tsv; echo x > $f",
     ] {
         assert_eq!(pm_bash_in(&fx, &fx.cwd, command), None, "denied: {command}");
+    }
+    // #12322 (ruling A): an unassigned `$f` is refused wherever it lands.
+    for command in ["cd /tmp/x && echo x > $f", "pushd /tmp/x && echo x > $f"] {
+        assert!(
+            pm_bash_in(&fx, &fx.cwd, command).is_some(),
+            "allowed: {command}"
+        );
     }
 }

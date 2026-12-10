@@ -6,15 +6,84 @@
 //! What: the shared fixtures; the tests live in the submodules.
 //! Test: this module IS the test surface.
 
+// #12945: the read-only `about_me` tool and the display-only client surface.
+mod about_me_tests;
+// #12841: no unbacked creation claim, no source file as an artifact.
+mod artifact_claims_tests;
+// #12453 M48: timing spans for cold-start measurement.
+mod ask_timing_tests;
+// #12869: a catch-up search keeps files holding fewer of its terms.
+mod catch_up_retrieval_tests;
+// #12831: a cited file must exist.
+mod cited_sources_tests;
 mod config_tests;
+// #12881: a coverage total must be stated by a source read in the ask.
+mod coverage_totals_tests;
+// #12453 M39: an instance-scoped connector (`trusty-things`).
+mod connector_scope_tests;
 mod engine_tests;
+// #12453 M24: event and unknown-origin turns get a read-only registry.
+mod event_turn_tools_tests;
+// #12453: every gworkspace tool runs as the bound account.
+mod gw_scope_tests;
+// #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
+mod lemonade_tests;
+// #12830: live-state answers after replayed turns.
+mod live_state_tests;
+mod live_state_unit_tests;
+// #12453: `send_email`, sent only after the owner's typed yes.
+mod mail_tests;
+// #12453 M42: trusty-memory reads held to the own palace.
+mod memory_read_tests;
+// #12453 M47: own-palace memory writes on an owner-channel ask.
+mod memory_write_tests;
+// #13152: a forget matching several drawers asks first.
+mod memory_forget_tests;
+// #13178: no save claim stands without a successful write tool call.
+mod store_claims_tests;
+// #12453: the instance's `[mcp]` table in an ask.
+mod mcp_scope_tests;
+// #12655: MCP startup before the first model request.
+mod mcp_startup_tests;
+// #12981: the `metro-north` read-only MCP server, exactly two tools.
+mod metro_north_scope_tests;
 mod recall_tests;
+// #12453 R11: the persistent state block.
+mod state_tests;
+// #12881: a relayed task's status comes only from the source.
+mod relayed_status_tests;
+// #12518: the per-request usage log.
+mod request_usage_tests;
+// #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
+mod read_saved_tests;
+// #12832: the one write tool, `save_markdown`.
+mod save_markdown_tests;
+// #12453: `service_directory`, its health states and what it never prints.
+mod service_directory_tests;
+// #12453: the Slack read tools without direct messages.
+mod slack_read_tests;
+// #12841: a request built on a named document searches the OKG first.
+mod source_lookup_tests;
+// #12860: a source label must name a known source.
+mod source_labels_tests;
+// #12453 M23: origin-labelled threads.
+mod thread_tests;
 mod tools_tests;
 mod turn_log_tests;
+// #12453: the read-only web search, HTTP stubbed on loopback.
+mod web_search_tests;
+// #12832: the writing flow: search by title, multi-word search, handoff replies.
+mod writing_tests;
+mod writing_unit_tests;
+// #12832 crit 10: the article and the teaser both saved in this thread.
+mod writing_flow_tests;
+mod writing_flow_unit_tests;
+// #12921: the own-write tools are opt-in per instance.
+mod write_grants_tests;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use trusty_code::llm::{
@@ -23,10 +92,12 @@ use trusty_code::llm::{
 };
 use trusty_common::inference::{ProviderCapabilities, ProviderId, capabilities};
 
+use crate::ask::bound_account::{AccountBinding, AccountError};
+use crate::ask::gw_scope::SharedBinding;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 /// An adapter that replays queued replies and records every request.
-pub(super) struct Scripted {
+pub(crate) struct Scripted {
     replies: Mutex<VecDeque<ChatResponse>>,
     seen: Mutex<Vec<ChatRequest>>,
     on_call: Option<Box<dyn Fn() + Send + Sync>>,
@@ -34,7 +105,7 @@ pub(super) struct Scripted {
 }
 
 impl Scripted {
-    pub(super) fn new(replies: Vec<ChatResponse>) -> Self {
+    pub(crate) fn new(replies: Vec<ChatResponse>) -> Self {
         Self {
             replies: Mutex::new(replies.into()),
             seen: Mutex::new(Vec::new()),
@@ -44,18 +115,18 @@ impl Scripted {
     }
 
     /// Sleep `delay` inside every `chat` call before replying.
-    pub(super) fn delayed(mut self, delay: std::time::Duration) -> Self {
+    pub(crate) fn delayed(mut self, delay: std::time::Duration) -> Self {
         self.delay = Some(delay);
         self
     }
 
     /// Run `hook` inside every `chat` call, after the request is recorded.
-    pub(super) fn on_call(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(crate) fn on_call(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_call = Some(Box::new(hook));
         self
     }
 
-    pub(super) fn requests(&self) -> Vec<ChatRequest> {
+    pub(crate) fn requests(&self) -> Vec<ChatRequest> {
         self.seen.lock().expect("lock").clone()
     }
 }
@@ -99,11 +170,12 @@ fn response(message: AssistantMessage, finish: &str) -> ChatResponse {
 }
 
 /// A final text reply.
-pub(super) fn text(body: &str) -> ChatResponse {
+pub(crate) fn text(body: &str) -> ChatResponse {
     response(
         AssistantMessage {
             content: Some(body.into()),
             tool_calls: vec![],
+            reasoning: Vec::new(),
         },
         "stop",
     )
@@ -122,6 +194,7 @@ pub(super) fn tool_call(name: &str, args: serde_json::Value) -> ChatResponse {
                     arguments: args.to_string(),
                 },
             }],
+            reasoning: Vec::new(),
         },
         "tool_calls",
     )
@@ -140,11 +213,68 @@ pub(super) fn instance(tmp: &tempfile::TempDir) -> AssistantHome {
     home
 }
 
+/// #12453: `prompt` without its `Current date and time:` line and, #13178,
+/// its write-tools line, so a test can pin the rest of the system prompt byte
+/// for byte. Panics when either line is absent, which is itself the
+/// assertion that the model received both.
+pub(super) fn without_turn_lines(prompt: &str) -> String {
+    let prompt = without_line(prompt, "\nCurrent date and time:");
+    without_line(
+        &prompt,
+        &format!("\n{}", crate::ask::store_claims::WRITE_LINE_PREFIX),
+    )
+}
+
+/// `prompt` without the line `marker` (a newline, then the line's start) opens.
+fn without_line(prompt: &str, marker: &str) -> String {
+    let start = prompt
+        .find(marker)
+        .unwrap_or_else(|| panic!("the system prompt carries {marker:?}"));
+    let end = prompt[start + 1..]
+        .find('\n')
+        .map_or(prompt.len(), |at| start + 1 + at);
+    format!("{}{}", &prompt[..start], &prompt[end..])
+}
+
+/// #12453: grant `home` the `send_email` tool, as `[grants] send_email =
+/// "approve"`. Call it at most once, and not beside another `[grants]` table.
+pub(super) fn grant_send_email(home: &AssistantHome) {
+    let path = home.config_path();
+    let seeded = std::fs::read_to_string(&path).unwrap_or_default();
+    let grant = "[grants]\nsend_email = \"approve\"\n";
+    std::fs::write(&path, format!("{seeded}\n{grant}")).expect("write config.toml");
+}
+
 /// A temp `servers.toml` declaring no servers.
-pub(super) fn empty_servers(tmp: &tempfile::TempDir) -> PathBuf {
+pub(crate) fn empty_servers(tmp: &tempfile::TempDir) -> PathBuf {
     let path = tmp.path().join("servers.toml");
     std::fs::write(&path, "").expect("write servers.toml");
     path
+}
+
+/// A fixed gworkspace binding: `Some(account)` resolves to it, `None` is unbound.
+struct FixedBinding(Option<&'static str>);
+
+impl AccountBinding for FixedBinding {
+    fn resolve(&self, assistant: &str, provider: &str) -> Result<String, AccountError> {
+        match self.0 {
+            Some(account) => Ok(account.to_string()),
+            None => Err(AccountError::NoBinding {
+                assistant: assistant.to_string(),
+                provider: provider.to_string(),
+            }),
+        }
+    }
+}
+
+/// A shared binding that resolves every call to `account`.
+pub(super) fn bound_to(account: &'static str) -> SharedBinding {
+    Arc::new(FixedBinding(Some(account)))
+}
+
+/// A shared binding with no account bound.
+pub(super) fn unbound() -> SharedBinding {
+    Arc::new(FixedBinding(None))
 }
 
 /// The name of every tool in a registry, sorted.

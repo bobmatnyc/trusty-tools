@@ -18,7 +18,7 @@
 
 ---
 
-## Quickstart: the two-step path
+## Quickstart: the three-step path
 
 You do not configure any crate by hand.
 
@@ -29,18 +29,18 @@ You do not configure any crate by hand.
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. **Start the Architect.** The installer prints this as its next step:
+2. **Run `tm architect`.** The installer prints this as its next step. It
+   starts the Architect and attaches to it:
 
    ```bash
    tm architect
    ```
 
-   The Architect configures the rest. It knows which crate does what, and it
-   changes settings for you on request.
+3. **Ask the Architect to configure the rest.** It knows which crate does
+   what, and it changes settings for you on request.
 
 The installer does all deterministic installation. The Architect does the
-configuration and optimization that need judgment
-([ADR-0078](../adr/0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md)).
+configuration and optimization that need judgment.
 
 ---
 
@@ -132,7 +132,7 @@ This command:
 - Automatically installs trusty-mpm **and its transitive dependencies** (trusty-memory, trusty-search) in the correct order.
 - Prefers prebuilt binaries (fast download + verify). Falls back to `cargo install` if prebuilts are unavailable.
 - Health-gates each installation (verifies the binary exists and responds to `--version`).
-- Starts daemons as system services (launchd on macOS, systemd on Linux). Linux units are tracked in [#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469).
+- Starts daemons as system services (launchd on macOS, systemd on Linux). `tctl install` places no Linux service units.
 - Runs `tm content update` once `trusty-mpm` is placed; see [Content step](#content-step-tm-content-update).
 
 **Flags** (`tctl install --help` is authoritative):
@@ -283,7 +283,7 @@ Use the graceful restart convention (SIGTERM, not SIGKILL):
 # On macOS — each daemon's own `service install` is the restart. It writes the
 # unit, evicts any agent an older installer registered under a different label,
 # reloads only when something actually changed, and puts the previous unit back
-# if the new one fails to load ([#4868]).
+# if the new one fails to load.
 trusty-search service install
 trusty-memory service install
 
@@ -293,13 +293,9 @@ launchctl kickstart -k gui/$(id -u)/com.trusty.mpm
 ```
 
 Do not hand-run a `launchctl bootout` / `bootstrap` pair against a plist path.
-That is what this page used to advise, and it named
-`com.trusty.trusty-search.plist` — a file that no longer exists, because
-`service install` deletes it as a legacy alias of `com.trusty.search`
-([#4868]). A bootout/bootstrap pair also cannot evict a unit registered under a
+The legacy file `com.trusty.trusty-search.plist` does not exist, because
+`service install` deletes it as a legacy alias of `com.trusty.search`. A bootout/bootstrap pair also cannot evict a unit registered under a
 different label, and leaves the daemon down if the bootstrap fails.
-
-[#4868]: https://github.com/bobmatnyc/trusty-tools/issues/4868
 
 On Linux, the repository ships two units. Neither is installed for you: copy them in place yourself.
 

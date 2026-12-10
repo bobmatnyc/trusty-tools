@@ -8,13 +8,18 @@ use std::path::{Path, PathBuf};
 
 use trusty_mpm::core::architect_conversation::ConversationStart;
 use trusty_mpm::core::architect_launch::ARCHITECT_RECORDS;
+use trusty_mpm::core::content_source::Fetch;
 use trusty_mpm::core::process::PaneClaude;
+use trusty_mpm::core::project_skill_tier::architect_seed::ArchitectSeed;
 use trusty_mpm::core::twin_identity::ArmingRecord;
+use trusty_mpm::session_manager::ManagedSessionId;
+use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
 
 use super::super::launch::{Launched, PaneState, Pending, Unbound};
 use super::super::session_name::SessionNames;
 use super::super::{Probe, Step};
 use super::*;
+use crate::commands::launch_host::LaunchClaim;
 
 /// The PID the stubbed pane's `claude` has; no such process exists.
 const OLD_PID: u32 = 3_999_901;
@@ -28,6 +33,21 @@ thread_local! {
     static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The poller session's pane; `None` answers [`PANE`] for it too.
     static POLL_PANE: RefCell<Option<PaneState>> = const { RefCell::new(None) };
+    /// #12878: the scratch checkout [`seeds_of_fixture`] reads; `None` warns nothing.
+    static SEED_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The relaunch's seed check against [`SEED_ROOT`], never the host content.
+fn seeds_of_fixture(_: &Path) -> Vec<Step> {
+    match SEED_ROOT.with(|r| r.borrow().clone()) {
+        Some(root) => super::super::seed::warnings_of(ArchitectSeed::resolve_in(
+            &root,
+            None,
+            None,
+            Fetch::Never,
+        )),
+        None => Vec::new(),
+    }
 }
 
 fn pane(name: &str) -> PaneState {
@@ -135,6 +155,123 @@ fn prepare_shim_stopped(_: &Path, _: &Path, _: &str) -> anyhow::Result<Pending> 
     }))
 }
 
+/// #12839: no record holds the session name.
+fn claim_free(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    Ok(LaunchClaim::Free)
+}
+
+/// #12839: a stopped record of `kind` with `id` holds the session name.
+fn held(session: &str, id: &str, kind: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    let holder = serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": session,
+        "state": "stopped",
+        "kind": kind,
+    }))
+    .expect("summary");
+    Ok(LaunchClaim::Resume(Box::new(holder)))
+}
+
+/// #12839: the Architect's own stopped record of `dir`, kind `supervisor`.
+fn claim_architect(dir: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(session, &architect_id(dir), "supervisor")
+}
+
+/// #12839: a stopped `supervisor` record that is not `dir`'s.
+fn claim_other_architect(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(
+        session,
+        "26a9f4f4-0000-5000-8000-000000000000",
+        "supervisor",
+    )
+}
+
+/// #12839: a stopped Architect helper record holds the name.
+fn claim_helper(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(session, "aux-12839", "supervisor_aux")
+}
+
+/// #12839: a stopped ordinary record of the directory holds the name.
+fn claim_ordinary(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(session, "held-12839", "ordinary")
+}
+
+/// #12839: the daemon cannot be read.
+fn claim_unreadable(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    anyhow::bail!("the tm daemon cannot be reached")
+}
+
+/// #12839: a live record holds the name, so the claim refuses.
+fn claim_live(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    anyhow::bail!("tmux session name {session} is already held by managed session x (state active)")
+}
+
+/// #12839: the name runs on another tmux server.
+fn claim_running(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    Ok(LaunchClaim::Running {
+        name: session.to_owned(),
+        socket: None,
+    })
+}
+
+/// The Architect record id of `dir`.
+fn architect_id(dir: &Path) -> String {
+    ManagedSessionId::for_architect(dir, ARCHITECT_ROLE).to_string()
+}
+
+/// The daemon's resume route: it refuses a live record of a protected kind
+/// with the daemon's own rule and text (`refuse_protected`), else logs the
+/// resume; reaches no daemon.
+fn resume_daemon(holder: &ManagedSessionSummary) -> anyhow::Result<()> {
+    use trusty_mpm::session_manager::architect::{ProtectedVerb, refusal, refuses_verbs};
+    use trusty_mpm::session_manager::{ManagedSessionState, SessionKind};
+    let kind = holder.kind.unwrap_or(SessionKind::Ordinary);
+    let state = ManagedSessionState::from_wire(&holder.state).expect("a known state");
+    if refuses_verbs(kind, &state) {
+        call(&format!("refused {}", holder.id));
+        anyhow::bail!(
+            "409: {}",
+            refusal(&holder.name, kind, ProtectedVerb::Resume)
+        );
+    }
+    call(&format!("resume {}", holder.id));
+    Ok(())
+}
+
+/// Creates no session: logs the start and records `NEW_PID`.
+fn start_bound(dir: &Path, _: &Path, session: &str) -> anyhow::Result<Launched> {
+    call(&format!("start {session}"));
+    let record = ArmingRecord {
+        pid: NEW_PID,
+        start_time: 1,
+        project_dir: dir.to_path_buf(),
+        armed_at: String::new(),
+    };
+    Ok((Ok(record), ConversationStart::Resume("c-1".to_owned())))
+}
+
+/// #12839: the launch path refuses (a session `init`'s path cannot create).
+fn start_fails(_: &Path, _: &Path, session: &str) -> anyhow::Result<Launched> {
+    call(&format!("start {session}"));
+    anyhow::bail!("tmux refused to create {session}: duplicate session")
+}
+
+/// #12839: the session was created but no `claude` was recorded.
+fn start_unbound(_: &Path, _: &Path, session: &str) -> anyhow::Result<Launched> {
+    call(&format!("start {session}"));
+    Ok((
+        Err(Unbound::NoClaude(
+            "no claude under the pane shell".to_owned(),
+        )),
+        ConversationStart::Resume("c-1".to_owned()),
+    ))
+}
+
 const STUB: Ops = Ops {
     probe: Probe {
         pane,
@@ -147,6 +284,10 @@ const STUB: Ops = Ops {
     stop: stop_ok,
     prepare: prepare_bound,
     start_poller,
+    claim: claim_free,
+    resume: resume_daemon,
+    start: start_bound,
+    seed_warnings: seeds_of_fixture,
 };
 
 /// A scratch home and Architect directory, with the stubs' state planted.
@@ -193,14 +334,185 @@ fn live() -> PaneState {
     PaneState::Live(PathBuf::new())
 }
 
+/// #12839: with no session and no stopped record, relaunch refuses, names
+/// `tm fleet init`, and only reads the claim.
 #[test]
-fn relaunch_refuses_an_absent_session_and_names_init() {
+fn relaunch_refuses_an_absent_session_with_no_record_and_names_init() {
     let fx = Fixture::new(PaneState::Absent, &[]);
     let err = fx.relaunch(STUB).expect_err("an absent session is refused");
     let text = format!("{err:#}");
     assert!(text.contains("no tmux session tm-architect runs"), "{text}");
     assert!(text.contains("tm fleet init --dir"), "{text}");
-    assert!(calls().is_empty(), "{:?}", calls());
+    assert_eq!(calls(), ["claim tm-architect"]);
+}
+
+/// #12839 (ruling D86): with no session, the Architect's own stopped
+/// `supervisor` record is started on the launch path `init` uses, never
+/// sent to the daemon's resume route (which refuses it), and bound like a
+/// live relaunch: the poller, then the registration of that same record.
+#[test]
+fn relaunch_starts_the_absent_architect_and_registers_it_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    let report = fx
+        .relaunch(ops)
+        .expect("the stopped Architect comes back up");
+    assert_eq!(
+        calls(),
+        [
+            "claim tm-architect",
+            "start tm-architect",
+            "start-poller tm-architect-poll"
+        ]
+    );
+    assert!(!report.failed(), "{}", report.render());
+    let reg = report.registration.as_ref().expect("a registration");
+    assert_eq!(reg.session, "tm-architect");
+    assert_eq!(reg.dir, fx.dir());
+    // The daemon upserts the registration under this id: the stopped one.
+    assert_eq!(architect_id(&reg.dir), architect_id(&fx.dir()));
+    let text = report.render();
+    for want in [
+        format!(
+            "created it for the stopped Architect record {}",
+            architect_id(&fx.dir())
+        ),
+        format!("bound to claude pid {NEW_PID}"),
+        "started poller session tm-architect-poll".to_owned(),
+    ] {
+        assert!(text.contains(&want), "{want}: {text}");
+    }
+}
+
+/// #12878: content missing a seed skill does not stop a relaunch. The report
+/// warns, naming the file and the content origin, and the Architect starts.
+#[test]
+fn relaunch_warns_on_a_missing_seed_and_still_starts_12878() {
+    let checkout = super::super::tests::checkout_without("architect/skills/trusty-tools.md");
+    let root = std::fs::canonicalize(checkout.path()).unwrap();
+    SEED_ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    let report = fx.relaunch(ops);
+    SEED_ROOT.with(|r| *r.borrow_mut() = None);
+    let report = report.expect("a missing seed skill does not stop the relaunch");
+    let text = report.render();
+    assert!(!report.failed(), "{text}");
+    assert!(calls().contains(&"start tm-architect".to_owned()), "{text}");
+    assert!(
+        text.contains("WARNING")
+            && text.contains("instructions/architect/skills/trusty-tools.md")
+            && text.contains(&root.display().to_string()),
+        "{text}"
+    );
+}
+
+/// #12878: a relaunch reuses the seeded `CLAUDE.md`, so content without the
+/// template warns (the seed load's error, naming the file) and still starts.
+#[test]
+fn relaunch_warns_on_a_missing_template_and_still_starts_12878() {
+    let checkout = super::super::tests::checkout_without("architect/templates/CLAUDE.md");
+    let root = std::fs::canonicalize(checkout.path()).unwrap();
+    SEED_ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    let report = fx.relaunch(ops);
+    SEED_ROOT.with(|r| *r.borrow_mut() = None);
+    let report = report.expect("a missing template does not stop the relaunch");
+    let text = report.render();
+    assert!(!report.failed(), "{text}");
+    assert!(calls().contains(&"start tm-architect".to_owned()), "{text}");
+    assert!(
+        text.contains("WARNING")
+            && text.contains("instructions/architect/templates/CLAUDE.md")
+            && text.contains(&root.display().to_string()),
+        "{text}"
+    );
+}
+
+/// #12839: a stopped record of a kind the daemon resumes still goes through
+/// the daemon's resume route (#12845); nothing is started or registered.
+#[test]
+fn relaunch_resumes_a_stopped_ordinary_record_through_the_daemon_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_ordinary;
+    let report = fx.relaunch(ops).expect("a stopped record resumes");
+    assert_eq!(calls(), ["claim tm-architect", "resume held-12839"]);
+    assert!(!report.failed(), "{}", report.render());
+    assert!(report.registration.is_none());
+    let text = report.render();
+    assert!(
+        text.contains("resumed its stopped record held-12839"),
+        "{text}"
+    );
+}
+
+/// #12839: with no session, every claim other than a resumable record of
+/// this directory refuses after the claim read alone: nothing is resumed,
+/// started, polled or registered.
+#[test]
+fn relaunch_refuses_every_other_claim_before_any_change_12839() {
+    type Claim = fn(&Path, &str) -> anyhow::Result<LaunchClaim>;
+    let cases: [(Claim, &str); 6] = [
+        (claim_unreadable, "its stopped record cannot be read"),
+        (claim_live, "already held by managed session"),
+        (claim_running, "other than the fleet's"),
+        (claim_other_architect, "is not the record of"),
+        (claim_helper, "protected kind ArchitectAux"),
+        (claim_free, "tm fleet init --dir"),
+    ];
+    for (i, (claim, want)) in cases.into_iter().enumerate() {
+        let fx = Fixture::new(PaneState::Absent, &[]);
+        let mut ops = STUB;
+        ops.claim = claim;
+        let err = fx.relaunch(ops).expect_err("refused");
+        let text = format!("{err:#}");
+        assert!(text.contains(want), "case {i}: {text}");
+        assert_eq!(calls(), ["claim tm-architect"], "case {i}");
+    }
+}
+
+/// #12839 fail-open check: the launch path refusing fails the relaunch,
+/// with no poller and no registration.
+#[test]
+fn relaunch_fails_and_registers_nothing_when_the_absent_architect_cannot_start_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    ops.start = start_fails;
+    let err = fx.relaunch(ops).expect_err("a failed start fails");
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("the Architect was NOT started for its stopped record")
+            && text.contains("duplicate session"),
+        "{text}"
+    );
+    assert_eq!(calls(), ["claim tm-architect", "start tm-architect"]);
+}
+
+/// #12839 fail-open check: an Architect started with no recorded `claude`
+/// is stopped and fails the relaunch, with no poller and no registration.
+#[test]
+fn relaunch_fails_and_registers_nothing_when_the_absent_architect_is_unbound_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    ops.start = start_unbound;
+    let err = fx.relaunch(ops).expect_err("an unbound start fails");
+    let text = format!("{err:#}");
+    assert!(text.contains("is NOT bound"), "{text}");
+    assert_eq!(
+        calls(),
+        [
+            "claim tm-architect".to_owned(),
+            "start tm-architect".to_owned(),
+            format!("stop {OLD_PID}")
+        ]
+    );
 }
 
 /// One refusal case: the pane, the `claude` answers, the PID lookup and the

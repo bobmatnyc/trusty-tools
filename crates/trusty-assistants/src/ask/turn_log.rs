@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::error::AskError;
+use super::owner_turns::AskOrigin;
 use crate::assistants::AssistantHome;
 
 /// File name of the turn log inside the home's `stores/` directory.
@@ -25,7 +26,10 @@ pub const TURN_LOG_FILE: &str = "ask-turns.jsonl";
 pub const TURN_RECORD_VERSION: u32 = 1;
 
 /// One answered question.
-/// Test: `super::tests::turn_log_tests::appended_turns_read_back_in_order`.
+/// Test: `super::tests::turn_log_tests::appended_turns_read_back_in_order`,
+/// `super::tests::turn_log_tests::a_record_with_asked_at_round_trips`,
+/// `super::tests::turn_log_tests::a_line_without_asked_at_still_reads`,
+/// `super::tests::turn_log_tests::a_line_without_origin_still_reads_and_one_with_it_round_trips`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnRecord {
@@ -33,21 +37,66 @@ pub struct TurnRecord {
     pub v: u32,
     /// RFC 3339 time the answer was recorded.
     pub at: String,
+    /// #13112: RFC 3339 time the ask was received, before recall and the
+    /// model call; absent on a line written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<String>,
     /// The user's question.
     pub question: String,
     /// The assistant's final answer.
     pub answer: String,
+    /// #12453: the window-thread key of a plain ask; omitted when absent, so
+    /// an unkeyed line keeps its old bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
+    /// #13138: the entry point the ask arrived through, from the engine's
+    /// [`AskOrigin`] (the request's parsed `origin`, never the question or
+    /// any other client text); `unknown` when the request named none. Absent
+    /// on a line written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AskOrigin>,
 }
 
 impl TurnRecord {
-    /// A record stamped with the current time.
+    /// A record answered now; asked at the same instant until
+    /// [`TurnRecord::with_asked_at`] says otherwise (#13112).
     pub fn now(question: &str, answer: &str) -> Self {
+        let at = chrono::Utc::now().to_rfc3339();
         Self {
             v: TURN_RECORD_VERSION,
-            at: chrono::Utc::now().to_rfc3339(),
+            asked_at: Some(at.clone()),
+            at,
             question: question.to_string(),
             answer: answer.to_string(),
+            thread_key: None,
+            origin: None,
         }
+    }
+
+    /// This record asked at RFC 3339 time `asked_at` (#13112).
+    /// Test: `super::tests::engine_tests::an_ask_records_when_it_was_asked_before_the_answer`.
+    #[must_use]
+    pub fn with_asked_at(mut self, asked_at: String) -> Self {
+        self.asked_at = Some(asked_at);
+        self
+    }
+
+    /// This record arrived through `origin`; `None` (no origin in the
+    /// request) is recorded as [`AskOrigin::Unknown`], never left out or
+    /// guessed (#13138).
+    /// Test: `super::tests::engine_tests::each_new_turn_records_the_origin_it_arrived_by`.
+    #[must_use]
+    pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
+        self.origin = Some(origin.unwrap_or(AskOrigin::Unknown));
+        self
+    }
+
+    /// This record with window-thread key `key` (#12453).
+    /// Test: `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`.
+    #[must_use]
+    pub fn with_thread_key(mut self, key: Option<String>) -> Self {
+        self.thread_key = key;
+        self
     }
 }
 
@@ -61,8 +110,14 @@ pub struct TurnLog {
 impl TurnLog {
     /// The turn log of `home`. Touches no filesystem.
     pub fn for_home(home: &AssistantHome) -> Self {
+        Self::in_stores(&home.stores_dir())
+    }
+
+    /// The turn log in the home's `stores/` dir `stores`. Touches no
+    /// filesystem. #12453: the write-approval gate has the home path only.
+    pub(crate) fn in_stores(stores: &Path) -> Self {
         Self {
-            path: home.stores_dir().join(TURN_LOG_FILE),
+            path: stores.join(TURN_LOG_FILE),
         }
     }
 
@@ -313,4 +368,49 @@ pub fn replay_window(turns: &[TurnRecord], max_turns: usize, max_chars: usize) -
         kept += 1;
     }
     &turns[turns.len() - kept..]
+}
+
+/// A transcript holding `turns` (the replay window), then `question` as the
+/// new user turn. #12881: moved here from `ask/mod.rs` to keep that file
+/// under the SLOC cap.
+///
+/// Why: #13225 — a replayed window turn taught the model to end a plain
+/// `ta ask` reply with a `thread-name:` line.
+/// What: each stored question loses the window's naming request
+/// ([`super::owner_turns::owner_part`]) and each stored answer its closing
+/// name line ([`super::writing::split_name`]); the log is not rewritten.
+/// `question` goes in unchanged, so a window turn is still asked for a name.
+/// Test: `super::tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `super::tests::turn_log_tests::replay_drops_the_naming_request_and_name_line`.
+pub(crate) fn replay(
+    system: &str,
+    turns: &[TurnRecord],
+    question: &str,
+) -> trusty_code::agent_loop::Transcript {
+    use trusty_code::agent_loop::Transcript;
+    let Some((first, rest)) = turns.split_first() else {
+        return Transcript::seed(system, question);
+    };
+    let mut transcript = Transcript::seed(system, replayed_question(first));
+    transcript.push_assistant(Some(replayed_answer(first)), &[]);
+    for turn in rest {
+        transcript.push_user(replayed_question(turn));
+        transcript.push_assistant(Some(replayed_answer(turn)), &[]);
+    }
+    transcript.push_user(question);
+    transcript
+}
+
+/// #13225: `turn`'s question without the window's naming request.
+fn replayed_question(turn: &TurnRecord) -> &str {
+    super::owner_turns::owner_part(&turn.question)
+}
+
+/// #13225: `turn`'s answer without its closing `thread-name:` line; an answer
+/// with no name line is replayed byte for byte.
+fn replayed_answer(turn: &TurnRecord) -> String {
+    match super::writing::split_name(&turn.answer) {
+        (body, Some(_)) => body.to_string(),
+        (_, None) => turn.answer.clone(),
+    }
 }

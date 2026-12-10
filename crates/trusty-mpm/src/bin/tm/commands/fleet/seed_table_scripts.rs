@@ -65,6 +65,8 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     // siblings from its own directory, and dashboard_schema.py reads
     // `schemas/dashboard/` beside `scripts/`, so all of them ship together.
     script!("dashboard_store.py", true),
+    // #12717: the list reads dashboard_store.py imports (shared read, list memo).
+    script!("dashboard_list_memo.py", false),
     script!("dashboard_jsonl.py", false),
     script!("dashboard_schema.py", false),
     script!("dashboard_derive.py", false),
@@ -91,6 +93,10 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     // server and the pending-answers hook import by name or run by path.
     script!("dashboard_routes.py", false),
     script!("dashboard_fleet.py", false),
+    // The tm daemon's session records, the current-or-earlier label, former sessions and the orphan reason the harness snapshot imports.
+    script!("dashboard_former.py", false),
+    // The agent details and last-event times the Worktrees view reads from the harness snapshot.
+    script!("dashboard_agentmeta.py", false),
     script!("dashboard_harness_base.py", false),
     // #11065: the pane-tail masker the session-tail provider (phase 2) imports.
     script!("dashboard_mask.py", false),
@@ -125,6 +131,8 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     script!("relay_provenance.py", false),
     // #10960: the supersession check relay_provenance.py imports at load.
     script!("relay_supersession.py", false),
+    // #13061: relay.sh runs this sibling to log a ledger task's steering entry.
+    script!("task_steer.py", false),
     // posted.sh runs this sibling by path.
     script!("relay-marker.py", false),
     // See #10161: the `local/architect.json` loader; a module, not a command.
@@ -152,7 +160,6 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     // ships with S1.
     script!("architect-start.sh", true),
     script!("poll-supervise.sh", true),
-    script!("poll-reset-wake.py", true),
     script!("rc-restore.sh", true),
     script!("rc-disconnect.sh", true),
     script!("session-relaunch.sh", true),

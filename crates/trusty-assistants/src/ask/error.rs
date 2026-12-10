@@ -18,6 +18,15 @@ use crate::assistants::AssistantError;
 /// Why/What/Test: see this module's doc comment.
 #[derive(Debug, Error)]
 pub enum AskError {
+    /// #12453: the instance is stopped; nothing was read or sent.
+    #[error("{0}")]
+    Stopped(String),
+
+    /// #12453: the saved agenda or the handoff ledger could not be read, so
+    /// the ask does not run as if the instance had no goals or delegations.
+    #[error("cannot read the instance's saved state: {0}")]
+    State(String),
+
     /// The question was empty or whitespace only.
     #[error("the question is empty")]
     EmptyQuestion,
@@ -55,6 +64,12 @@ pub enum AskError {
         source: std::io::Error,
     },
 
+    /// #12453 M39: the instance's MCP servers (its `[mcp]` table over the
+    /// global file) could not be resolved. The ask is refused: it never
+    /// falls back to the global servers and never runs with none.
+    #[error("cannot resolve the instance's MCP servers, so the ask was refused: {0}")]
+    McpScope(String),
+
     /// The production inference client could not be built.
     #[error("cannot build the inference client: {0}")]
     Client(String),
@@ -75,9 +90,48 @@ pub enum AskError {
     #[error("the model returned an empty answer")]
     EmptyAnswer,
 
+    // See #12453
+    /// The turn's pending write action could not be read, so the answer is
+    /// withheld and the question is not logged: a later yes grants nothing.
+    #[error("the pending action could not be read, so the answer was withheld: {0}")]
+    PendingAction(String),
+
     /// Any other loop failure, including an inference error.
     #[error("the agent loop failed: {0}")]
     Loop(#[source] AgentLoopError),
+
+    /// #12453: a window-thread key that is malformed, or sent with a thread.
+    #[error("thread_key is refused: {0}")]
+    InvalidThreadKey(String),
+
+    // #12453 M23: the thread store's failures.
+    /// An origin outside `owner | branch | task | architect`.
+    #[error("unknown origin `{0}`: expected owner, branch, task or architect")]
+    UnknownOrigin(String),
+
+    /// The key's turn is still open; a second run is refused.
+    #[error("thread `{id}` has a turn still open; wait for it to finish")]
+    ThreadBusy { id: String },
+
+    // #12453 M23: a key keeps its first text; nothing is written on refusal.
+    /// The key was posted again with text that differs from its stored turn.
+    #[error(
+        "thread key `{key}` (thread `{id}`) was posted with different text; \
+         the stored turn's text differs, so use a new key for a new decision"
+    )]
+    ThreadTextMismatch { key: String, id: String },
+
+    /// A thread file is not a valid thread.
+    #[error("thread `{}` is corrupt: {reason}", path.display())]
+    CorruptThread { path: PathBuf, reason: String },
+
+    /// A thread file could not be read or written.
+    #[error("thread `{}` could not be used: {source}", path.display())]
+    ThreadIo {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl From<AgentLoopError> for AskError {

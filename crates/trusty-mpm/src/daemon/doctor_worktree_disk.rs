@@ -331,8 +331,12 @@ where
     // network call PER unresolved branch, which cannot fit a 3-second budget —
     // the probe discloses the truncation instead, and the operator-invoked
     // reclaim path does the per-branch work.
+    let outer = SURVEY_TIMEOUT + SURVEY_TIMEOUT + SURVEY_TIMEOUT_GRACE;
+    // #12689: every `git`/`gh` child the survey starts is killed by the time
+    // the outer timeout fires, so no child holds the blocking task past it.
+    let child_deadline = std::time::Instant::now() + outer;
     let joined = tokio::time::timeout(
-        SURVEY_TIMEOUT + SURVEY_TIMEOUT + SURVEY_TIMEOUT_GRACE,
+        outer,
         // #5661: a REPORT-only probe with no delegation registry to consult, so
         // it says so — `Unknown` refuses, which keeps an agent-owned worktree
         // out of the reclaimable count `tm doctor` prints and out of the command
@@ -345,16 +349,18 @@ where
             // it advertises — and a config that will not parse reports nothing
             // reclaimable rather than everything.
             let keep_list = crate::core::trusty_tools_config::load_disk_keep_list();
-            survey_with_index(
-                &root,
-                &active,
-                &index_for,
-                &|_| AgentDelegationState::Unknown,
-                budget,
-                false,
-                &keep_list,
-                &adopted,
-            )
+            crate::core::bounded_proc::with_deadline(child_deadline, || {
+                survey_with_index(
+                    &root,
+                    &active,
+                    &index_for,
+                    &|_| AgentDelegationState::Unknown,
+                    budget,
+                    false,
+                    &keep_list,
+                    &adopted,
+                )
+            })
         }),
     )
     .await;

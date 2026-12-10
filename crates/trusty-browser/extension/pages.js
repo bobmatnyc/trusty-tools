@@ -8,8 +8,11 @@ if (!globalThis.TrustyEmulation && typeof importScripts === "function") importSc
 // #11808: actions inside cross-origin child frames.
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
 globalThis.TrustyPages = (() => {
-  // Returns [origin, title, url] and changes nothing; the InjectionResult supplies the documentId.
-  function pageProbe() { return [location.origin, document.title, location.href.slice(0, 2048)]; }
+  // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
+  // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
+  function pageProbe() {
+    return [location.origin, document.title, location.href.slice(0, 2048), document.visibilityState];
+  }
 
   // Why: a trusted click must land only on the element a read of this document reported (#11294); the
   //   worker then drives real input at the point this returns.
@@ -41,6 +44,35 @@ globalThis.TrustyPages = (() => {
       y += at.top + frame.clientTop + parseFloat(css.paddingTop);
       node = frame;
     }
+  }
+
+  // Why: #12446 (owner decision Duv): when another extension's frame keeps Chrome from lending the debugger,
+  //   a click may still land as a page-script click. It is a scoped exception to #11294's trusted-only input,
+  //   never the first path: act() runs it only after the trusted click was refused.
+  // What: hit-tests the point in this document's CSS pixels, follows it down open shadow roots and into
+  //   same-origin frames (taking off each frame's content-box offset), and clicks the deepest element with
+  //   HTMLElement.click(), or a bubbling synthetic click on an element without one (SVG). The page sees
+  //   isTrusted false. Nothing at the point answers Obscured; a frame whose document it cannot read answers
+  //   FrameUnreachable. Either way nothing was clicked. Self-contained for injection.
+  // Test: tests/extension/test_debugger_uat.py `test_another_extensions_frame_refuses_then_the_script_click_lands`.
+  function pageScriptClick({x, y}) {
+    let hit = document.elementFromPoint(x, y);
+    for (let depth = 0; hit && depth < 32; depth++) {
+      const inner = hit.shadowRoot?.elementFromPoint?.(x, y);
+      if (inner && inner !== hit) { hit = inner; continue; }
+      if (!["iframe","frame"].includes(hit.localName)) break;
+      let doc = null;
+      try { doc = hit.contentDocument; } catch { /* cross-origin */ }
+      if (!doc) return {error:"FrameUnreachable"};
+      const at = hit.getBoundingClientRect(), css = hit.ownerDocument.defaultView.getComputedStyle(hit);
+      x -= at.left + hit.clientLeft + parseFloat(css.paddingLeft);
+      y -= at.top + hit.clientTop + parseFloat(css.paddingTop);
+      hit = doc.elementFromPoint(x, y);
+    }
+    if (!hit) return {error:"Obscured"};
+    if (typeof hit.click === "function") hit.click();
+    else hit.dispatchEvent(new MouseEvent("click", {bubbles:true, cancelable:true, composed:true, clientX:x, clientY:y}));
+    return {ok:true};
   }
 
   // Why: a screenshot must record which viewport it shows, and a coordinate action must see the same one (#11211).
@@ -638,13 +670,16 @@ globalThis.TrustyPages = (() => {
     return {ok:true};
   }
 
-  // URL floor: https any host, or http on 127.0.0.1; no credentials; at most 8192 characters.
+  // URL floor: https any host, or http on 127.0.0.1 or localhost; no credentials; at most 8192 characters.
+  // #12619: localhost is loopback too; Connect grants it beside 127.0.0.1.
+  // Test: tests/js/pages.test.mjs `a tab opens on loopback http on any port and on no other http host`.
   function urlAllowed(url) {
     if (typeof url !== "string" || !url || url.length > 8192) return false;
     let address;
     try { address = new URL(url); } catch { return false; }
     if (address.username || address.password) return false;
-    return address.protocol === "https:" || (address.protocol === "http:" && address.hostname === "127.0.0.1");
+    return address.protocol === "https:" ||
+      (address.protocol === "http:" && ["127.0.0.1", "localhost"].includes(address.hostname));
   }
   // #11286: the keys page_press accepts; any other single printable character is also a key.
   const NAMED_KEYS = ["Enter","Tab","Escape","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight",
@@ -658,7 +693,8 @@ globalThis.TrustyPages = (() => {
   const modifiersAllowed = value => Array.isArray(value) && value.every(m => MODIFIERS.includes(m)) &&
     new Set(value).size === value.length;
   const {pageInspect, pageRead, pageFind, pageFrames} = globalThis.TrustyPageRead;
-  return {pageProbe, pageInspect, pageRead, pageFind, pageFrames, pageTarget, pageView, pageFocus, pageHover,
+  return {pageProbe, pageInspect, pageRead, pageFind, pageFrames, pageTarget, pageScriptClick, pageView, pageFocus,
+    pageHover,
     pageKeys, pageType,
     pagePress,
     pageScroll, pageSelect, pageSetFiles, pageDrag, trusted, urlAllowed, keyAllowed, modifiersAllowed};
@@ -669,7 +705,8 @@ globalThis.TrustyPages = (() => {
 //   then runs it against the explicit tab id. No path reads "the active tab".
 // Test: tests/test_worker.mjs `a tab grant never reaches another tab`, `stale document refuses before the page runs`.
 TrustyPages.commands = deps => {
-  const {pageProbe, pageInspect, pageFrames, pageTarget, pageView, pageFocus, pageHover, pageKeys, pageScroll,
+  const {pageProbe, pageInspect, pageFrames, pageTarget, pageScriptClick, pageView, pageFocus, pageHover, pageKeys,
+    pageScroll,
     pageSelect,
     pageSetFiles,
     pageDrag, trusted, urlAllowed,
@@ -679,8 +716,9 @@ TrustyPages.commands = deps => {
   // #12244: `holder`, `cause` and `next` say who refused the debugger and what to do.
   // #12255: `reason`, `site` and `landed` say which check could not confirm an outcome, and where a click went.
   // #12438: `stage` says which step of a click was reached when it was refused or its outcome was lost.
+  // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
-    "reason","site","landed","stage"];
+    "reason","site","landed","stage","fallback"];
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -710,6 +748,10 @@ TrustyPages.commands = deps => {
     VIEW.every(k => Number.isFinite(v[k]));
   // #11211: base64 characters a capture may carry, so the reply stays under the 1 MiB native frame limit.
   const CAPTURE_BUDGET = 700000;
+  // #12983: the tab group and marks (indicator.js); a harness that stubs the indicator has none.
+  const marks = globalThis.TrustyControlIndicator ?? {};
+  // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in.
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab"];
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -763,7 +805,13 @@ TrustyPages.commands = deps => {
     const seen = {access:true, document:hit.documentId, origin:hit.result[0], title:String(hit.result[1]).slice(0, 200)};
     return withUrl ? {...seen, url:String(hit.result[2] ?? "").slice(0, 2048)} : seen;
   }
-  async function needed(tabId) { return refuse("PermissionNeeded", {tab:tabId, origin:await deps.originOf(tabId)}); }
+  // #12639: grants are profile-wide, so a tab without access needs the extension reload that installs the
+  //   manifest's hosts, then Connect; the broker's refusal.rs `ACCESS_NEXT` carries the same text.
+  // Test: tests/js/pages.test.mjs `a tab without access is refused with the reload and Connect remedy`.
+  const ACCESS_NEXT = "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup";
+  async function needed(tabId) {
+    return refuse("PermissionNeeded", {tab:tabId, origin:await deps.originOf(tabId), next:ACCESS_NEXT});
+  }
 
   // #11301: cross-origin child frames for page_read and page_find (docs/activation-codes.md, "Element addressing").
   const CHILD_FRAMES = 8, DENIED_FRAMES = 20, READ_LIMIT = 262144 - 512;
@@ -818,7 +866,8 @@ TrustyPages.commands = deps => {
   }
   const frameKey = (tab, id) => tab + ":" + id;
   // #11808: resolves a frame-scoped action ref to the child document a read recorded.
-  const frameActs = TrustyFrameActs.worker({refuse, probe, granted, frameDocs, frameKey, pageProbe});
+  const frameActs = TrustyFrameActs.worker({refuse, probe, granted, frameDocs, frameKey, pageProbe,
+    accessNext:ACCESS_NEXT});
   // A child entry's ref (and its container's) gain the frame key; every entry names its frame.
   const inFrame = (id, entry) => id === 0 ? {...entry, frame:0} : {...entry, ref:id + ":" + entry.ref, frame:id,
     ...(entry.in ? {in:{...entry.in, ref:id + ":" + entry.in.ref}} : {})};
@@ -1063,20 +1112,29 @@ TrustyPages.commands = deps => {
   //   `a no-access tab is never debugger-attached`, `a failed dialog answer or a hung command answers OutcomeUnknown`,
   //   `a timed-out click sends no input after a later attach`; tests/extension/test_emulation.mjs
   //   `a click that stalls before any input names the stage it reached`,
-  //   `a click that stalls in a mouse event is OutcomeUnknown at stage dispatch`.
+  //   `a click that stalls in a mouse event is OutcomeUnknown at stage dispatch`;
+  //   tests/extension/test_background_click.mjs `a trusted click lands on a link and a button in a background tab`.
+  // #12660: in a hidden tab, focus emulation is on for the attachment (stage page_enable), so input is acked.
   // #11211: `aim` replaces the ref lookup with another source of the point (a captured coordinate).
-  async function act(req, drive, aim) {
+  // #12446: `clicks` (page_click, page_click_at) names the path in the reply, `path` "trusted", and lets a
+  //   `scriptable` refusal of the trusted click fall back to `scripted`; the trusted click always runs first.
+  async function act(req, drive, aim, clicks = false) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     if (req.document === null) throw changed(await probe(req.tab));
     const first = await probe(req.tab);
     if (!first.access || first.document !== req.document) throw changed(first);
     // #11808: a frame-scoped ref is resolved, and its origin's permission checked, before any attachment.
     const frame = await frameActs.of(req);
-    try { return await attached(req, drive, aim, first, frame); } catch (error) { throw frameActs.tag(error, frame); }
+    try {
+      const done = await attached(req, drive, aim, first, frame);
+      return clicks ? {...done, path:"trusted"} : done;
+    } catch (error) {
+      if (!clicks || !scriptable(error)) throw frameActs.tag(error, frame);
+      try { return await scripted(req, aim, frame, error); } catch (late) { throw frameActs.tag(late, frame); }
+    }
   }
   async function attached(req, drive, aim, first, frame) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
-    const target = frame ? frame.document : req.document;
     // #11294: once act returns, its leftover work must not reach a later attachment to this tab.
     let aborted = false;
     // #12438: the step reached, named on a refusal or a lost outcome. From `dispatch` on, input was sent.
@@ -1103,6 +1161,8 @@ TrustyPages.commands = deps => {
     // #12244: a refused attach names its holder and a next step; our own leftover is freed and retried.
     const {own, release} = await claimed(req).catch(error => { throw staged(error, stage); });
     stage = "page_enable";
+    // #12660: set once focus emulation is on; a shared (emulation) attachment has it turned off again.
+    let focusing = false;
     let seen = null, answered = Promise.resolve(true), timer;
     const answer = (source, method, params) => {
       if (source.tabId !== req.tab || method !== "Page.javascriptDialogOpening") return;
@@ -1124,6 +1184,11 @@ TrustyPages.commands = deps => {
       aborted = true;
       clearTimeout(timer);
       chrome.debugger.onEvent.removeListener(answer);
+      // #12660: our own detach drops the override; a held emulation attachment stays, so it is undone here.
+      if (focusing && !own) {
+        await chrome.debugger.sendCommand(debuggee, "Emulation.setFocusEmulationEnabled", {enabled:false})
+          .catch(() => {});
+      }
       await release(own);
     }
     const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
@@ -1131,16 +1196,33 @@ TrustyPages.commands = deps => {
 
     async function steps() {
       await raw("Page.enable");
+      // #12660: a hidden tab (an agent-opened background tab) draws no frames, and Chromium acks each CDP mouse
+      //   event only at a frame, so a click there outran the 5 s bound at stage dispatch. Focus emulation lets
+      //   the page draw while attached, without activating the tab or focusing its window.
+      if (await hidden(req.tab)) {
+        focusing = true;
+        await raw("Emulation.setFocusEmulationEnabled", {enabled:true});
+      }
       stage = "target";
-      const point = await (aim || byRef)();
+      const point = await (aim || (() => targetOf(req, frame)))();
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       if (frame) stage = "frame_locate";
-      const at = frame ? await frameActs.locate(req, frame, point, raw) : point;
+      // #12983: locate's DOM.getNodeForLocation hit-tests pointer-events:none elements too, so the marks would
+      //   cover the owner iframe; they are hidden while the child's point is located.
+      let at = point;
+      if (frame) {
+        await marks.conceal?.(req.tab, req.document, true);
+        try { at = await frameActs.locate(req, frame, point, raw); } finally {
+          await marks.conceal?.(req.tab, req.document, false);
+        }
+      }
       // #12255: no witness is installed once act() has returned.
       if (frame) stage = "frame_watch";
       const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
       let seen = null;
+      // #12983: the agent's pointer at the point, drawn before the input; it takes no pointer events.
+      await marks.point?.(req.tab, req.document, at);
       try {
         await drive(send, at);
         stage = "settle";
@@ -1157,26 +1239,92 @@ TrustyPages.commands = deps => {
       }
       if (seen && !seen.hit) throw unknown("click_not_witnessed", "act.witness", {landed:seen.landed});
     }
-
-    async function byRef() {
-      let hit;
-      try {
-        [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]},
-          func:pageTarget, args:[frame ? frame.childRef : req.ref]});
-      } catch {
-        if (frame) throw await frameActs.lost(req, frame);
-        const now = await probe(req.tab);
-        // The lease's document is still current, so the failure came from the page: the outcome is unknown.
-        if (now.access && now.document === req.document) throw unknown("target_injection_failed", "act.target");
-        throw changed(now);
-      }
-      const point = hit?.result, error = point?.error;
-      if (["StaleElement","Obscured"].includes(error)) throw refuse(error, {tab:req.tab});
-      if (point?.ok !== true || hit.documentId !== target || !Number.isFinite(point.x) ||
-          !Number.isFinite(point.y)) throw unknown("target_unconfirmed", "act.target.reply");
-      return point;
-    }
   }
+
+  // #12983: page_type has no click point, so the pointer goes to the ref's centre, read by pageTarget as a click
+  //   reads it. Only a top-document ref; a failure draws nothing and never fails the typing.
+  async function pointAtRef(req) {
+    if (!marks.point || req.document === null || !REF.test(req.ref)) return;
+    try {
+      const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
+        func:pageTarget, args:[req.ref]});
+      if (hit?.result?.ok === true && hit.documentId === req.document) await marks.point(req.tab, req.document, hit.result);
+    } catch { /* The pointer is advisory. */ }
+  }
+
+  // The ref's centre in the target document (the lease's, or a frame-scoped ref's child), via pageTarget.
+  // #12446: shared by the trusted click and the script-click fallback.
+  async function targetOf(req, frame) {
+    const target = frame ? frame.document : req.document;
+    let hit;
+    try {
+      [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]},
+        func:pageTarget, args:[frame ? frame.childRef : req.ref]});
+    } catch {
+      if (frame) throw await frameActs.lost(req, frame);
+      const now = await probe(req.tab);
+      // The lease's document is still current, so the failure came from the page: the outcome is unknown.
+      if (now.access && now.document === req.document) throw unknown("target_injection_failed", "act.target");
+      throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
+    }
+    const point = hit?.result, error = point?.error;
+    if (["StaleElement","Obscured"].includes(error)) throw refuse(error, {tab:req.tab});
+    if (point?.ok !== true || hit.documentId !== target || !Number.isFinite(point.x) ||
+        !Number.isFinite(point.y)) throw unknown("target_unconfirmed", "act.target.reply");
+    return point;
+  }
+
+  // Why: #12446 (owner decision Duv, "Allow the fallback only when the normal click is refused"): a page where
+  //   another extension's frame keeps Chrome from lending the debugger must still take a click, without
+  //   weakening #11294 anywhere the trusted click can run.
+  // What: true only for the trusted click's own attach refusal: DebuggerBusy at stage attach whose holder is
+  //   "extension-frame" or "unknown", and not `hung` (an attach Chrome never answered). Holder
+  //   "trusty-browser" (#12438, our own command still running) and every other error stay as they are.
+  // Test: tests/extension/test_emulation.mjs `only an extension-frame or unknown attach refusal falls back`.
+  const scriptable = error => error?.message === "DebuggerBusy" && !error.hung && error.fields?.stage === "attach" &&
+    ["extension-frame","unknown"].includes(error.fields?.holder);
+
+  // Why: the script click must never report a click that did not happen, nor hide the trusted refusal (#12446).
+  // What: finds the point the trusted click would have used (`aim`, else the ref through targetOf), then
+  //   injects pageScriptClick there, in the same document only, bounded by SCRIPT_WAIT. Any failure before the
+  //   click script is sent answers the trusted refusal, with `fallback` naming why (snake_case of the error):
+  //   nothing was clicked. Once it is sent, an unanswered, failed or unconfirmed injection is OutcomeUnknown
+  //   at stage "script" (a dialog the click opened blocks it, and no debugger can answer the dialog). Success
+  //   alone answers `path` "script" with the refusal's `holder`.
+  // Test: tests/extension/test_emulation.mjs `an extension-frame refusal falls back to a script click`,
+  //   `a script click that cannot find its point answers the refusal`,
+  //   `a script click whose injection fails is OutcomeUnknown, never success`.
+  const SCRIPT_WAIT = 1500;
+  async function scripted(req, aim, frame, refused) {
+    const target = frame ? frame.document : req.document;
+    let point;
+    try { point = await (aim || (() => targetOf(req, frame)))(); } catch (error) { throw unclicked(refused, error); }
+    // #12983: a child frame's point is in its own viewport, so only a top-document click shows the pointer.
+    if (!frame) await marks.point?.(req.tab, req.document, point);
+    let hit, timer;
+    const bound = new Promise(done => { timer = setTimeout(() => done(null), SCRIPT_WAIT); });
+    try {
+      [hit] = await Promise.race([bound.then(() => [null]), chrome.scripting.executeScript({
+        target:{tabId:req.tab, documentIds:[target]}, func:pageScriptClick, args:[{x:point.x, y:point.y}]})]);
+    } catch {
+      throw unknown("script_injection_failed", "act.script", {stage:"script"});
+    } finally { clearTimeout(timer); }
+    if (hit === null) throw unknown("script_unanswered", "act.script", {stage:"script"});
+    const result = hit?.result;
+    if (hit?.documentId === target && ["Obscured","FrameUnreachable"].includes(result?.error)) {
+      throw unclicked(refused, new Error(result.error));
+    }
+    if (result?.ok !== true || hit.documentId !== target) throw unknown("script_unconfirmed", "act.script.reply",
+      {stage:"script"});
+    const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
+    return {document:req.document, path:"script", holder:refused.fields.holder, ...where};
+  }
+  // The trusted refusal, unchanged, plus why the script click did not run.
+  const unclicked = (refused, error) => {
+    const why = String(error?.message ?? "script_failed").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    refused.fields.fallback = /^[a-z0-9_]{1,64}$/.test(why) ? why : "script_failed";
+    return refused;
+  };
 
   // #11211: the viewport metrics (with the tab's zoom), read in the lease's document.
   async function viewOf(req) {
@@ -1237,7 +1385,14 @@ TrustyPages.commands = deps => {
     async function shoot() {
       const metrics = await viewOf(req);
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
-      const shot = await shotOf({format:"png", captureBeyondViewport:false});
+      // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
+      let shot;
+      try {
+        await marks.conceal?.(req.tab, req.document, true);
+        shot = await shotOf({format:"png", captureBeyondViewport:false});
+      } finally {
+        await marks.conceal?.(req.tab, req.document, false);
+      }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
       if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
@@ -1253,6 +1408,51 @@ TrustyPages.commands = deps => {
     if (!(req.x < metrics.css_width && req.y < metrics.css_height)) throw refuse("OutOfViewport", {tab:req.tab});
     return {ok:true, x:req.x, y:req.y};
   };
+
+  // #12440: true when the tab's top document is hidden: a background tab, or a minimized or covered window.
+  async function hidden(tabId) {
+    try {
+      const [hit] = await chrome.scripting.executeScript({target:{tabId, frameIds:[0]}, func:pageProbe});
+      return hit?.result?.[3] === "hidden";
+    } catch { return false; }
+  }
+
+  // Why: a hidden tab draws no frames, so a streamed page's Suspense swap (React's `$RC` reveal, which waits on
+  //   a rendering frame) never runs and a read returns the loading fallback (#12440).
+  // What: takes the tab's debugger turn (TrustyEmulation.claim) and sends one CDP Page.captureScreenshot,
+  //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
+  //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
+  //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
+  //   PAINT_WAIT, claim included; it never refuses. Returns null after a frame, else why none was forced:
+  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed". The turn ends, detaching an
+  //   attachment of its own, before it returns or, after a timeout, once the claim resolves.
+  // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
+  //   `a read of a visible tab never attaches the debugger`,
+  //   `a read of a hidden tab whose debugger is busy still reads and names why`; real Chromium in
+  //   tests/extension/test_streamed_read.mjs.
+  const PAINT_WAIT = 2000;
+  async function painted(tabId) {
+    let turn = null, ended = false, late = false, timer;
+    const end = async () => {
+      if (!turn || ended) return;
+      ended = true;
+      await turn.release(turn.own);
+    };
+    const work = (async () => {
+      try { turn = await TrustyEmulation.claim(tabId); } catch { return "debugger_busy"; }
+      if (late) { await end(); return "timed_out"; }
+      await chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
+        {format:"jpeg", quality:1, captureBeyondViewport:false});
+      return null;
+    })().catch(() => "capture_failed");
+    const bound = new Promise(done => {
+      timer = setTimeout(() => { late = true; done("timed_out"); }, PAINT_WAIT);
+    });
+    try { return await Promise.race([work, bound]); } finally {
+      clearTimeout(timer);
+      await end();
+    }
+  }
 
   const run = {
     async page_tabs(req, row) {
@@ -1270,9 +1470,13 @@ TrustyPages.commands = deps => {
     page_tab:req => probe(req.tab),
     async page_read(req) {
       await landed(req.tab);
+      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run; a read that
+      //   could not force one still reads and says why in `unpainted`.
+      const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
+      const noted = out => unpainted ? {...out, unpainted} : out;
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
         include_text:req.include_text};
-      if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
+      if (FRAME_REF.test(req.scope_ref ?? "")) return noted(await frameScoped(req, "read", "scope_ref", options));
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
       const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
@@ -1289,9 +1493,9 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
         text:result.text, elements:result.elements, truncated:result.truncated};
-      if (!many || hit.documentId !== plan.top.documentId) return base;
-      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
+      if (!many || hit.documentId !== plan.top.documentId) return noted(base);
+      return noted(await withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
+        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget));
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {
@@ -1314,8 +1518,9 @@ TrustyPages.commands = deps => {
       if (!plan || !(plan.frames.length || plan.denied.length) || hit.documentId !== plan.top.documentId) return base;
       return withFrames(req, base, plan, "find", {...terms, within_ref:null}, req.limit, READ_LIMIT);
     },
-    page_click:req => act(req, trusted.click),
-    page_click_at:req => act(req, trusted.click, atPoint(req)),
+    // #12446: both clicks name their path and may fall back to a script click after a refused attach.
+    page_click:req => act(req, trusted.click, undefined, true),
+    page_click_at:req => act(req, trusted.click, atPoint(req), true),
     // #11211: a trusted click focuses the point, then CDP Input.insertText types as one trusted input.
     page_type_at:req => act(req, async (send, point) => {
       await trusted.click(send, point);
@@ -1333,6 +1538,8 @@ TrustyPages.commands = deps => {
         const wait = settle(made.id, 5000, true);
         try { if ((await chrome.tabs.get(made.id)).status === "complete") wait.cancel(); } catch { wait.cancel(); }
         await wait.done;
+        // #12983: once loaded, the tab joins the agent's group and shows the banner; this never fails the op.
+        await marks.working?.(made.id, req.grant, {opened:true});
         await deps.remember(made.id, new URL(req.url).origin);
         const {access, document, origin, title} = await probe(made.id);
         return {tab:made.id, window:made.windowId, access, document, origin, title};
@@ -1348,7 +1555,10 @@ TrustyPages.commands = deps => {
       try { await chrome.tabs.remove(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       return {closed:true};
     },
-    page_type:req => inject(req, pageKeys, at => [at, "type", req.text]),
+    async page_type(req) {
+      await pointAtRef(req); // #12983
+      return inject(req, pageKeys, at => [at, "type", req.text]);
+    },
     page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}]),
     page_scroll(req) {
       if ((req.to === "element") !== (req.ref !== null)) throw refuse("InvalidRequest");
@@ -1417,6 +1627,7 @@ TrustyPages.commands = deps => {
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       await TrustyEmulation.resetGrant(req.grant); // #11371
+      await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
     const row = await deps.grant(req.grant);
@@ -1425,6 +1636,8 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
+      // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
+      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
     }
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};

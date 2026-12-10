@@ -20,6 +20,7 @@ SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 sys.path.insert(0, SCRIPTS)
 import datg  # noqa: E402
 import datg_store  # noqa: E402  (#11101: _STATE_DIR lives here)
+import ids36  # noqa: E402  (#11135: the id suffix is base 34)
 
 HOOK = os.path.join(SCRIPTS, "datg-hook.sh")
 BEFORE = datetime(2026, 10, 10, tzinfo=timezone.utc)
@@ -36,10 +37,21 @@ class Base(unittest.TestCase):
         self.sp = datg.paths(self.p)[1]
         self.lp = datg.paths(self.p)[2]
         # #11101: Task-miss and WIP-cap records land in this test's own inbox, in warn mode
-        self._env = mock.patch.dict(os.environ, {"ARCHITECT_INBOX_DIR": os.path.join(self.p, "inbox")})
+        # #12897: and the task mode comes from this test's own tm config dir, never the operator's.
+        self._env = mock.patch.dict(os.environ, {"ARCHITECT_INBOX_DIR": os.path.join(self.p, "inbox"),
+                                                 "TRUSTY_MPM_CONFIG_DIR": os.path.join(self.p, "cfg")})
         self._env.start()
         self.addCleanup(self._env.stop)
         os.environ.pop("TASK_TAG_MODE", None)
+
+    def task_ref_mode(self, value):
+        """#12897: `[pm] task_ref_mode` in this test's tm config.toml (conftest may point it elsewhere), the one
+        task-mode setting."""
+        import task_tag
+        path = task_tag.config_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'[pm]\ntask_ref_mode = "{value}"\n')
 
     def state(self):
         with open(self.sp) as f:
@@ -526,7 +538,10 @@ class ArchiveCase(Base):
         r = run_cli(self.p, ["prune"])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([i["id"] for i in self.state()["items"]], ["th-D03", "th-D04"])
-        self.assertEqual(run_cli(self.p, ["prune"]).stdout.strip(), "nothing to prune")
+        # #12622: an empty prune names what stays and the next step.
+        self.assertRegex(run_cli(self.p, ["prune"]).stdout.strip(),
+                         r"^nothing to prune: 2 open items and tasks; largest: th-\S+ \(\d+ B\).*; "
+                         r"close <id> to free space$")
 
     def test_title_limit_is_120(self):
         datg.write_ops(self.p, [{"op": "add", "kind": "T", "title": "t" * 120, "goal": "th-G01"}])
@@ -839,7 +854,7 @@ class TaskTagCase(Base):
     def test_refuse_mode_blocks_missing_unknown_and_reused_id(self):
         t = self.add_task()
         st = datg.load_state(self.p)
-        st["config"]["task_mode"] = "refuse"
+        self.task_ref_mode("refuse")
         ok = f"Goal: th-G01 Task: {t['id']}@{self.mmdd(t)}"
         self.assertEqual(datg.check_dispatch(st, ok, AFTER)[0], "allow")
         self.assertEqual(datg.check_dispatch(st, "Goal: th-G01 go", AFTER)[0], "block")
@@ -884,10 +899,7 @@ class TaskTagCase(Base):
         del datg.WARNINGS[:]
         self.add_task()                                   # 1 parked pair does not count: 2 active, no warning
         self.assertEqual(datg.WARNINGS, [])
-        st = datg.load_state(self.p)
-        st["config"]["task_mode"] = "refuse"
-        with open(self.sp, "w") as f:
-            json.dump(st, f)
+        self.task_ref_mode("refuse")
         with self.assertRaises(datg.DatgError):
             self.add_task()
 
@@ -896,28 +908,28 @@ class TaskTagCase(Base):
 
 
 class NextIdCase(unittest.TestCase):
-    """_next_id wraps past ff and recycles free low ids."""
+    """_next_id wraps past zz and recycles free low ids (#11135: base-34 suffix, ids36)."""
 
     @staticmethod
     def st(used, nxt):
         return {"code": "th", "goals": [], "items": [],
-                "tasks": [{"id": f"th-T{i:02x}"} for i in used], "next": {"T": nxt}}
+                "tasks": [{"id": f"th-T{ids36.enc(i)}"} for i in used], "next": {"T": nxt}}
 
     def test_wraps_to_free_low_id_and_pointer_follows(self):
-        st = self.st(range(0x10, 0x100), "ff")
+        st = self.st(range(0x10, ids36.SPACE), "zz")
         self.assertEqual(datg._next_id(st, "T"), "th-T01")
         self.assertEqual(st["next"]["T"], "02")
 
     def test_scans_up_before_wrapping(self):
-        st = self.st([0xfe], "fe")
-        self.assertEqual(datg._next_id(st, "T"), "th-Tff")
-        self.assertEqual(st["next"]["T"], "01")  # ff wraps to 01
+        st = self.st([ids36.SPACE - 2], "zy")
+        self.assertEqual(datg._next_id(st, "T"), "th-Tzz")
+        self.assertEqual(st["next"]["T"], "01")  # zz wraps to 01
 
-    def test_error_only_when_all_255_used(self):
-        st = self.st(range(1, 256), "80")
+    def test_error_only_when_all_1155_used(self):
+        st = self.st(range(1, ids36.SPACE), "80")
         with self.assertRaises(datg.DatgError):
             datg._next_id(st, "T")
-        st = self.st([i for i in range(1, 256) if i != 0x05], "ff")
+        st = self.st([i for i in range(1, ids36.SPACE) if i != 0x05], "zz")
         self.assertEqual(datg._next_id(st, "T"), "th-T05")
 
 

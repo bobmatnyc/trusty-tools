@@ -1,0 +1,2 @@
+Added
+- `computer_displays` (broker tool `list_displays`, named in the grant) answers each display's id, main flag, origin and size in desktop points, backing size and scale factor. The broker reads it from public CoreGraphics calls that need no TCC permission; the bounded daemon, whose `get_screen_size` reports the main display only, is not asked. It takes no argument (any key is refused `bad_args`), is audited, is not counted against the action cap, and a failed read is refused `display_info_unavailable` (#13161).

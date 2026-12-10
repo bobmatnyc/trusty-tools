@@ -11,7 +11,8 @@
 //! `worktree_registry_row_with_no_ledger_is_ok_and_names_the_backfill`,
 //! `worktree_registry_row_warns_on_malformed_lines`,
 //! `worktree_registry_row_drops_a_tree_reconciled_as_removed`,
-//! `worktree_registry_row_warns_on_a_hook_ingest_failure`.
+//! `worktree_registry_row_warns_on_a_hook_ingest_failure`,
+//! `worktree_registry_row_names_the_failure_age_12664`.
 
 use std::path::Path;
 
@@ -39,10 +40,17 @@ pub(crate) fn check_worktree_registry(home: &Path) -> DoctorCheck {
     // records it beside the ledger and this row reports it.
     let failure = match read_ingest_failure(&ledger) {
         Ok(None) => return row,
+        // #12664: the record's age, and whether only a backfill clears it.
         Ok(Some(f)) => format!(
-            "hook ingest failed to write the ledger {} time(s), last at {}: {}",
+            "hook ingest failed to write the ledger {} time(s), last at {} ({} ago{}): {}",
             f.failures,
             f.ts.to_rfc3339(),
+            age(chrono::Utc::now() - f.ts),
+            if f.sticky {
+                "; only a clean `tm worktrees` backfill clears it"
+            } else {
+                "; the next clean record clears it"
+            },
             f.error
         ),
         Err(e) => format!("hook-ingest failure record unreadable: {e}"),
@@ -56,6 +64,18 @@ pub(crate) fn check_worktree_registry(home: &Path) -> DoctorCheck {
         row.message
     );
     DoctorCheck::new(CHECK_NAME, status, message)
+}
+
+/// A record's age as `Nd Nh`, `Nh Nm` or `Nm` (#12664). A future stamp is `0m`.
+/// Test: `worktree_registry_row_names_the_failure_age_12664`.
+fn age(elapsed: chrono::TimeDelta) -> String {
+    let mins = elapsed.num_minutes().max(0);
+    let (d, h, m) = (mins / 1440, mins / 60 % 24, mins % 60);
+    match (d, h) {
+        (0, 0) => format!("{m}m"),
+        (0, _) => format!("{h}h {m}m"),
+        _ => format!("{d}d {h}h"),
+    }
 }
 
 /// The row from the ledger alone, before the hook-ingest failure record.

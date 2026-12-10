@@ -48,8 +48,8 @@ fn opens_read_only(path: &Path) -> bool {
 /// Why: the close runs before `process::exit(0)`. A wait with no deadline
 /// would turn a stop into a hang (the fix bar's BLOCK).
 /// What: three indexes — one free, one whose corpus the test still clones,
-/// one whose indexer write lock the test holds — closed with a 200 ms budget
-/// inside a 5 s outer timeout. Without the deadline the outer timeout fires.
+/// one whose indexer write lock the test holds — closed with a 2 s budget
+/// inside a 10 s outer timeout. Without the deadline the outer timeout fires.
 /// Test: this function IS the test.
 #[tokio::test(flavor = "multi_thread")]
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
@@ -65,10 +65,11 @@ async fn a_held_corpus_or_lock_cannot_stall_the_close() {
     let held_lock = Arc::clone(&locked_indexer).write_owned().await;
     let state = SearchAppState::new(registry);
 
-    let budget = Duration::from_millis(200);
+    // #12963: the free corpus's real fsync shares this deadline; 200 ms lost it.
+    let budget = Duration::from_secs(2);
     let started = Instant::now();
     let report = tokio::time::timeout(
-        Duration::from_secs(5),
+        budget + Duration::from_secs(8),
         close_corpora_on_shutdown(&state, budget),
     )
     .await
@@ -76,7 +77,7 @@ async fn a_held_corpus_or_lock_cannot_stall_the_close() {
     let elapsed = started.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < budget + Duration::from_secs(2),
         "the close took {elapsed:?} on a {budget:?} budget"
     );
     assert_eq!(report.closed, 1, "the free corpus closes: {report:?}");

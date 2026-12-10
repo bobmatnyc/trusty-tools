@@ -179,6 +179,12 @@ pub(crate) async fn launch_and_wait(
     task: Option<&str>,
     timeout: Duration,
 ) -> Result<LaunchReport> {
+    // #12077 AC3: the tmux session below precedes the payload; refuse first.
+    trusty_mpm::core::claude_sandbox::require_workspace_tmux(
+        trusty_mpm::core::claude_sandbox::sandbox_opted_in(),
+        trusty_mpm::core::session_launch::SandboxRole::Pm,
+        project_dir,
+    )?;
     // (1) Deploy the custom instructions. Non-fatal: a missing framework only
     // means the session launches without trusty-mpm agents/skills.
     // #4203: deploy through the isolated seam — the pane created at (2) is

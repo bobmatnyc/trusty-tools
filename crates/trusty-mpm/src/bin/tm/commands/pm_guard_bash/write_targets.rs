@@ -24,10 +24,12 @@
 //! boundary's module doc lists the writers no rule here detects.
 //! #12419: the write readers ([`write_segments_map`]) blank each quoted
 //! here-document data body and its terminator, and join `\`-newline
-//! continuations, before reading. An UNQUOTED-delimiter body keeps its text,
-//! so its prose apostrophe inside `$( … )` is still refused; and with a quoted
-//! body's terminator blanked, an unquoted body in the same command is cut into
-//! segments, which can only read more writes.
+//! continuations, before reading. #13057: an UNQUOTED-delimiter data body is
+//! blanked too, once its `$( … )` and backticks are lifted from the original
+//! text, so its prose apostrophe no longer reads as a quote.
+//! #13057: the write readers keep a `\`-escaped `;`, `&` or `|` inside its
+//! word ([`segments_past_escapes`]) and join a segment's trailing
+//! `\`-newline before trimming it.
 //! Test: `write_targets_*` below; end to end in `pm_guard_write_boundary`'s
 //! `denies_a_tee_write_in_a_main_checkout` and its siblings.
 
@@ -36,8 +38,10 @@ use std::collections::HashSet;
 
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
 use super::continuation;
+use super::credential_print::heredoc_operators;
 use super::heredoc::scan_work::{Site, charge};
-use super::heredoc::{HeredocBodies, blank_spans, split_heredoc_bodies};
+use super::heredoc::{DataBody, HeredocBodies, blank_spans, split_heredoc_bodies};
+use super::heredoc_line::line_runs_a_shell;
 use super::substitutions::{Substitution, expanding_heredoc_substitutions};
 use super::write_verbs;
 use super::{
@@ -104,9 +108,9 @@ pub(crate) fn shell_segments_map<T>(
     targets_at(command, 0, per_segment, false, &mut HashSet::new())
 }
 
-/// [`shell_segments_map`] for a reader of WRITES (#12419): each quoted
+/// [`shell_segments_map`] for a reader of WRITES (#12419): each
 /// here-document data body and its terminator line are blanked first
-/// ([`blank_quoted_data_bodies`]), and each segment is read with its live
+/// ([`blank_data_bodies`], #13057: unquoted ones too), and each segment is read with its live
 /// `\`-newline continuations removed, as bash removes them. #12431: each
 /// `$( … )` and backtick of an unquoted-delimiter body is read as a body.
 ///
@@ -138,10 +142,11 @@ fn targets_at<T>(
         return Err(TOO_DEEP);
     }
     let heredocs = HeredocBodies::scan(command);
-    // #12419: quoted here-document prose is blanked before quotes are read;
+    // #12419: here-document prose is blanked before quotes are read;
     // offsets are kept, so the original's scan still frames the shell bodies.
+    // #13057: an unquoted body's substitutions are read from `command` below.
     let text = if writes {
-        blank_quoted_data_bodies(command, &heredocs)
+        blank_data_bodies(command, &heredocs)
     } else {
         Cow::Borrowed(command)
     };
@@ -161,10 +166,20 @@ fn targets_at<T>(
         }
     }
     let mut out = Vec::new();
-    for raw in split_shell_segments_raw(&outer) {
+    // #13057: the write readers keep a `\`-escaped `;`, `&` or `|` in its word.
+    let segments = if writes {
+        segments_past_escapes(&outer)
+    } else {
+        split_shell_segments_raw(&outer)
+    };
+    for raw in segments {
         // #12419: bash removes a `\`-newline before it splits words.
-        let joined = writes.then(|| continuation::joined(raw.trim())).flatten();
-        let segment = joined.as_deref().unwrap_or(raw.trim());
+        // #13057: join before trimming, so a segment that ends in `\`-newline
+        // (`cp a b \`, newline, `&& …`) loses the pair rather than keeping a
+        // lone `\` no tokenizer reads.
+        let joined = writes.then(|| continuation::joined(raw)).flatten();
+        let joined = joined.as_deref().map(str::trim);
+        let segment = joined.unwrap_or(raw.trim());
         out.extend(per_segment(segment)?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(inner) => {
@@ -185,39 +200,163 @@ fn targets_at<T>(
     Ok(out)
 }
 
-/// `command` with each quoted-delimiter here-document data body blanked.
+/// `command`'s segments, each one cut at a `\`-escaped `;`, `&` or `|` joined
+/// to the segment after it (#13057).
+///
+/// Why: bash reads `sed -n 1p\;5p` as one `sed` word `1p;5p`. The segment
+/// splitter cut it at the `;`, and the `sed -n 1p\` it left would not lex, so
+/// the write readers refused the command as an unlexable verb.
+/// What: when the quotes balance, a segment that ends in an odd run of `\`
+/// and was cut at a one-byte `;`, `&` or `|` runs on through the next
+/// segment. A two-byte cut (`\&&`, `\||`) is left alone: bash ends the word
+/// at the escaped byte and reads the second as an operator. Only the write
+/// readers join; every other rule keeps the splitter's reading.
+/// Test: `an_escaped_separator_is_one_word_13057`,
+/// `an_escaped_separator_and_a_continued_chain_are_allowed_13057`.
+fn segments_past_escapes(command: &str) -> Vec<&str> {
+    let raw = split_shell_segments_raw(command);
+    if !command.contains('\\') || !shell_lex::QuoteScan::new(command).balanced {
+        return raw;
+    }
+    let bytes = command.as_bytes();
+    let base = command.as_ptr() as usize;
+    let span = |s: &str| {
+        let at = s.as_ptr() as usize - base;
+        (at, at + s.len())
+    };
+    let mut out: Vec<&str> = Vec::with_capacity(raw.len());
+    let mut open: Option<usize> = None;
+    for (n, seg) in raw.iter().enumerate() {
+        let (start, end) = span(seg);
+        let from = open.take().unwrap_or(start);
+        let escaped = seg.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+        let one_byte_cut = raw.get(n + 1).is_some_and(|next| span(next).0 == end + 1);
+        if escaped && one_byte_cut && bytes.get(end).is_some_and(|b| b";&|".contains(b)) {
+            open = Some(from);
+            continue;
+        }
+        out.push(&command[from..end]);
+    }
+    out
+}
+
+/// `command` with each here-document data body blanked.
 ///
 /// Why (#12419): [`close_of`] and each segment's tokenizer read quotes, and a
 /// body is not shell text. An apostrophe in the prose of `$(cat <<'EOF' …)`
 /// read as an unclosed quote, so the lifter refused the command; a body after
 /// a pipe (`cmd <<'EOF' | sed -n 1p`) sat in the `sed` segment, which then
 /// failed to tokenize and was refused as an unlexable verb.
-/// What: every body [`HeredocBodies::data`] lists whose delimiter was quoted,
-/// and its terminator line, is replaced by spaces, newlines and offsets kept
+/// What: every body [`HeredocBodies::data`] lists, and its terminator line,
+/// is replaced by spaces, newlines and offsets kept
 /// ([`blank_spans`]). The terminator goes too: left in place it reads as one
 /// more operand of a later pipe stage (`cmd <<'EOF' | cp a X` read `EOF` as
-/// the destination). A shell-run body is shell source and stays. An
-/// unquoted-delimiter body stays too, as its `$( … )` runs. A command the
-/// scan cannot frame is returned unchanged.
+/// the destination). A shell-run body is shell source and stays. #13057: an
+/// unquoted-delimiter body goes too: [`targets_at`] reads its `$( … )` and
+/// backticks from the original text, and the rest of it is data, so `Bob's`
+/// there no longer opens a quote. #13057: so does a claimed body the scan
+/// gave a shell only because an EARLIER command on its operator line names
+/// one ([`owner_runs_a_shell`]: `$D a; cat >> f <<E`). A command the scan
+/// cannot frame is returned unchanged.
 /// Test: `heredoc_prose_with_an_apostrophe_is_allowed_12419`,
 /// `a_heredoc_beside_an_anchor_write_is_still_denied_12419`,
-/// `write_targets_read_past_a_quoted_heredoc_body_12419`.
-fn blank_quoted_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
-    let spans: Vec<(usize, usize)> = heredocs
-        .data()
+/// `write_targets_read_past_a_quoted_heredoc_body_12419`,
+/// `an_unquoted_heredoc_body_with_an_apostrophe_is_allowed_13057`.
+fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
+    let data = heredocs.data();
+    let ops = (heredocs.bodies().len() > data.len()).then(|| heredoc_operators(command));
+    let misread = |body: &&DataBody| {
+        let ((start, end), Some(ops)) = (body.operator_line, &ops) else {
+            return false;
+        };
+        heredocs.contains(body.span.0)
+            && !data.iter().any(|d| d.span == body.span)
+            && ops
+                .iter()
+                .find(|(at, _)| (start..end).contains(at))
+                .is_some_and(|&(at, _)| !owner_runs_a_shell(&command[start..end], at - start))
+    };
+    let mut spans: Vec<(usize, usize)> = data
         .iter()
-        .filter(|body| !body.expands)
+        .chain(heredocs.bodies().iter().filter(misread))
         .map(|body| {
             let (start, end) = body.span;
             let line = command[end..].find('\n').map_or(command.len(), |n| end + n);
             (start, line)
         })
         .collect();
+    spans.sort_unstable();
     if spans.is_empty() {
         Cow::Borrowed(command)
     } else {
         Cow::Owned(blank_spans(command, &spans))
     }
+}
+
+/// Whether a shell can read the body of the `<<` at byte `op_at` of operator
+/// `line`, judging only the command that owns it and what it pipes to (#13057).
+///
+/// Why: [`line_runs_a_shell`] reads every word of the line, so in
+/// `bash x.sh "a (b)"; cat > f <<'E'` or `$D a; cat >> f <<E` the `cat` body
+/// was taken for shell source, lifted as a command by the write readers, and
+/// its prose (`Bob's`, a backtick) refused as a body that never closes.
+/// What: [`line_runs_a_shell`] on `line` from just past the last `;`, `&`,
+/// `|`, `&&` or `||` before `op_at` that sits outside quotes, parentheses and
+/// backticks. On the whole `line` when the quotes, parentheses or backticks
+/// before `op_at` do not close, when the text up to it defines a function
+/// (`()`, `function`), or when a word between it and `op_at` ends a compound
+/// command (`}`, `done`, `fi`, `esac`), whose body may run a shell on this
+/// stdin, or when a `$(` or backtick sits inside `"…"` before it. Only the
+/// write readers ask this; [`HeredocBodies`] keeps the line.
+/// Test: `an_earlier_command_on_the_operator_line_runs_no_body_13057`,
+/// `a_separator_in_a_quoted_substitution_keeps_the_body_live_13057`.
+fn owner_runs_a_shell(line: &str, op_at: usize) -> bool {
+    line_runs_a_shell(owner_part(line, op_at))
+}
+
+/// The tail of `line` [`owner_runs_a_shell`] reads.
+fn owner_part(line: &str, op_at: usize) -> &str {
+    let bytes = line.as_bytes();
+    let (mut quote, mut depth, mut tick, mut cut, mut i) = (0u8, 0usize, false, 0, 0);
+    while i < op_at.min(bytes.len()) {
+        let b = bytes[i];
+        match (quote, b) {
+            (b'\'', b'\'') | (b'"', b'"') => quote = 0,
+            (b'\'', _) => {}
+            (_, b'\\') => i += 1,
+            // #13057 (critic): a substitution in `"…"` opens its own quotes,
+            // which this flat scan cannot follow; keep the whole line.
+            (b'"', b'`') => return line,
+            (b'"', b'$') if bytes.get(i + 1) == Some(&b'(') => return line,
+            (b'"', _) => {}
+            (_, b'\'' | b'"') => quote = b,
+            (_, b'`') => tick = !tick,
+            (_, b'(') => depth += 1,
+            (_, b')') if depth == 0 => return line,
+            (_, b')') => depth -= 1,
+            (_, b';' | b'&' | b'|') if depth == 0 && !tick => {
+                let redirect = i > 0 && matches!(bytes[i - 1], b'>' | b'<')
+                    || b == b'&' && bytes.get(i + 1) == Some(&b'>');
+                if !redirect {
+                    cut = i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let (before, owner) = (&line[..cut], &line[cut..op_at.min(line.len())]);
+    let defines = before.contains("function")
+        || before
+            .match_indices('(')
+            .any(|(at, _)| before[at + 1..].trim_start().starts_with(')'));
+    let closes = owner
+        .split(|c: char| c.is_whitespace() || ";&|".contains(c))
+        .any(|word| matches!(word, "}" | "done" | "fi" | "esac"));
+    if quote != 0 || depth != 0 || tick || defines || closes {
+        return line;
+    }
+    &line[cut..]
 }
 
 /// The files ONE command segment names as writes.
@@ -471,25 +610,58 @@ fn starts_a_word(bytes: &[u8], i: usize) -> bool {
 fn opener_at(bytes: &[u8], i: usize, quote: Quote) -> Option<usize> {
     let next_is_paren = bytes.get(i + 1) == Some(&b'(');
     match bytes[i] {
-        b'$' if next_is_paren => Some(2),
-        b'`' => Some(1),
+        b'$' if next_is_paren && substitutes_in(quote) => Some(2),
+        b'`' if substitutes_in(quote) => Some(1),
         b'<' | b'>' if next_is_paren && quote == Quote::None => Some(2),
         b'(' if quote == Quote::None => Some(1),
         _ => None,
     }
 }
 
+/// Whether a `$(` or backtick opens a substitution in quote state `quote`:
+/// everywhere but inside `'…'` (#13057: the one place [`lift`] and
+/// [`close_of`] decide it).
+fn substitutes_in(quote: Quote) -> bool {
+    quote != Quote::Single
+}
+
+/// How deep [`close_of`] follows substitutions nested in a body before it
+/// gives up and the body counts as unclosed (#13057).
+const MAX_CLOSE_NESTING: usize = 64;
+
 /// The index of the byte closing a body that starts at `start`: the matching
 /// backtick, or the `)` that returns the paren depth to zero outside quotes.
+/// #13057: with `quotes`, a `$(` or backtick inside the body opens a fresh
+/// quoting context whose own close is found first, as bash reads it, so
+/// `$(grep "x$(cut -d'"' -f2)" f)` closes at its last `)`.
 fn close_of(bytes: &[u8], start: usize, backtick: bool, quotes: bool) -> Option<usize> {
+    close_nested(bytes, start, backtick, quotes, 0)
+}
+
+/// [`close_of`] at substitution nesting `level`.
+fn close_nested(
+    bytes: &[u8],
+    start: usize,
+    backtick: bool,
+    quotes: bool,
+    level: usize,
+) -> Option<usize> {
+    if level > MAX_CLOSE_NESTING {
+        return None;
+    }
     let (mut depth, mut quote, mut j) = (1usize, Quote::None, start);
     while j < bytes.len() {
         let b = bytes[j];
+        let nests = quotes && substitutes_in(quote);
         match (quote, b) {
             (Quote::Single, b'\'') => quote = Quote::None,
             (Quote::Single, _) => {}
             (_, b'\\') => j += 1,
             (_, b'`') if backtick => return Some(j),
+            (_, b'$') if nests && bytes.get(j + 1) == Some(&b'(') => {
+                j = close_nested(bytes, j + 2, false, quotes, level + 1)?;
+            }
+            (_, b'`') if nests => j = close_nested(bytes, j + 1, true, quotes, level + 1)?,
             (Quote::None, b'\'') if quotes => quote = Quote::Single,
             (Quote::None, b'"') if quotes => quote = Quote::Double,
             (Quote::Double, b'"') => quote = Quote::None,
@@ -1004,5 +1176,65 @@ mod tests {
         assert!(found.contains(&"src/lib.rs".to_string()), "{found:?}");
         println!("n={n} nest judged {judged} texts");
         assert!(judged <= 8 * n, "n={n} nest judged {judged} texts");
+    }
+
+    /// #13057: a `\`-escaped one-byte `;`, `&` or `|` stays in its word; an
+    /// even `\` run, a two-byte operator and a quoted `\` still cut.
+    #[test]
+    fn an_escaped_separator_is_one_word_13057() {
+        for whole in [
+            "sed -n 95,125p\\;225,330p f.ts",
+            "echo a \\& b \\| c",
+            "find . -exec cp a b \\;",
+        ] {
+            assert_eq!(segments_past_escapes(whole), [whole], "{whole:?}");
+        }
+        for (command, cut) in [
+            ("echo a\\\\; b", vec!["echo a\\\\", " b"]),
+            ("echo 'a\\'; b", vec!["echo 'a\\'", " b"]),
+            ("echo x\\&& cp a b", vec!["echo x\\", " cp a b"]),
+        ] {
+            assert_eq!(segments_past_escapes(command), cut, "{command:?}");
+        }
+    }
+
+    /// #13057: a shell or parameter word in an EARLIER command on the
+    /// operator line cannot read the body; the owner, a later pipe stage, and
+    /// a group, loop or function around the owner can.
+    #[test]
+    fn an_earlier_command_on_the_operator_line_runs_no_body_13057() {
+        let runs = |line: &str| owner_runs_a_shell(line, line.find("<<").expect("op"));
+        for line in [
+            "bash x.sh \"a (b)\"; cat > f <<'E'",
+            "$D a 2>&1 | tail -1; T=$(date); cat >> f <<E",
+            "bash x.sh | cat <<'E'",
+            "bash x.sh && cat 2>&1 <<'E'",
+            "S=\"/tmp/$USER\"; cat > \"$S/a.py\" <<'E'",
+        ] {
+            assert!(!runs(line), "{line:?}");
+        }
+        for line in [
+            "cat <<'E' | bash",
+            "{ bash; } <<'E'",
+            "x; { bash; } <<'E'",
+            "while read l; do bash; done <<'E'",
+            "f() { bash; }; f <<'E'",
+            "function f { bash; }; f <<'E'",
+            "( x; bash ) <<'E'",
+            "D=bash; $D <<'E'",
+            "echo \"a; b\" && bash <<'E'",
+            "x=$(bash; cat <<'E'",
+            "bash -c \"x; cat\" <<'E'",
+            // #13057 (critic): a cut byte inside `"$( … )"` or a backtick
+            // in `"…"` is no top-level separator.
+            "bash -s \"$(echo \"a;b\")\" <<'E'",
+            "bash -s \"$(echo \"a&b\")\" <<'E'",
+            "bash -s \"$(echo \"a|b\")\" <<'E'",
+            "bash -s \"`echo \"a;b\"`\" <<'E'",
+        ] {
+            assert!(runs(line), "{line:?}");
+        }
+        assert_eq!(owner_part("a; b | cat <<E", 11), " cat <<E");
+        assert_eq!(owner_part("a 2>&1 <<E", 7), "a 2>&1 <<E");
     }
 }

@@ -21,7 +21,9 @@
 #     until it completes (WAIT_MAX seconds in total for the whole job, default
 #     180, every WAIT_POLL seconds, default 15), then re-run it.
 #   A refused re-run, or a run still not completed at the bound, is a
-#   ::warning:: line and fails the job.
+#   ::warning:: line and fails the job. One exception: a run still `queued`
+#   at the bound whose jobs list is empty never started (GitHub left it there,
+#   and cancel returns 409); it judged nothing, so it is warned, not counted.
 # Exit: 0 when every counted PR is re-run or current (or none is counted);
 #   1 when any counted PR could not be re-run, so a stale green is never
 #   silent; 2 on missing input or when the open PRs cannot be listed.
@@ -53,15 +55,25 @@ prs="$(gh api --paginate "repos/${REPO}/pulls?state=open&base=${BASE}&per_page=1
   --jq '.[] | "\(.number) \(.head.sha)"')" \
   || { echo "ERROR: cannot list open PRs targeting ${BASE}" >&2; exit 2; }
 
-# wait_done <run>: 0 once <run> is completed, 1 at the deadline.
+# wait_done <run>: 0 once <run> is completed, 1 at the deadline. Leaves the
+# last polled status in last_status.
+last_status=""
 wait_done() {
-  local st
   while :; do
-    st="$(gh api "repos/${REPO}/actions/runs/$1" --jq '.status' 2>/dev/null)" || st=""
-    [ "${st}" = "completed" ] && return 0
+    last_status="$(gh api "repos/${REPO}/actions/runs/$1" --jq '.status' 2>/dev/null)" || last_status=""
+    [ "${last_status}" = "completed" ] && return 0
     [ "$(date +%s)" -lt "${deadline}" ] || return 1
     sleep "${WAIT_POLL}"
   done
+}
+
+# never_started <run>: 0 when <run> is still `queued` at the bound and the
+# "List jobs for a workflow run" API (GET /actions/runs/{id}/jobs) reports
+# total_count 0. Any other status, a job, or an API error is 1 (fail closed).
+# #12543: run 46088504654 sat queued with no jobs after the 12-02 outage.
+never_started() {
+  [ "${last_status}" = "queued" ] || return 1
+  [ "$(gh api "repos/${REPO}/actions/runs/$1/jobs?per_page=1" --jq '.total_count' 2>/dev/null)" = "0" ]
 }
 
 total=0
@@ -93,6 +105,11 @@ EOF
     fi
     echo "PR #${num}: run ${id} is ${status} and started before the push; waiting for it to complete"
     if ! wait_done "${id}"; then
+      if never_started "${id}"; then
+        total=$((total - 1))
+        echo "::warning::PR #${num}: run ${id} is still queued with no jobs after ${WAIT_MAX}s; it never started, so it judged nothing. Not counted."
+        continue
+      fi
       echo "::warning::PR #${num}: run ${id} still not completed after ${WAIT_MAX}s; it may have judged the old ${BASE}, re-run it by hand"
       continue
     fi

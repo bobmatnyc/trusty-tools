@@ -12,6 +12,7 @@
 //! the script skips the file, a skip; it never reads as an empty input.
 //! Test: `tests/replay_tasks.rs`, `tests/tasks_smoke.rs`.
 
+pub mod run_window; // #12299: pure factory-run readers the Tasks view may name
 pub mod stale;
 pub mod stalled;
 pub(crate) mod store_read; // #12087: gh-session-track reads the store the same way
@@ -21,7 +22,7 @@ pub mod wait_check;
 
 use std::path::Path;
 
-use crate::il::store::{Where, resolve};
+use crate::il::store::{Where, resolve_with};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::{get, is_int, py_str};
 use crate::spec_drift::py::read;
@@ -86,6 +87,19 @@ impl Ledger {
     /// # Errors
     /// [`TaskError`] with the script's text.
     pub fn load(project: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, TaskError> {
+        Self::load_with(project, env, &crate::il::store::tmux_session)
+    }
+
+    /// [`Ledger::load`] with the tmux pane lookup given (#12291 W3c-5: the
+    /// hooks binary passes its bounded lookup, a test passes none).
+    ///
+    /// # Errors
+    /// [`TaskError`] with the script's text.
+    pub fn load_with(
+        project: &Path,
+        env: &dyn Fn(&str) -> Option<String>,
+        pane_session: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, TaskError> {
         let w = Where {
             project: project.to_path_buf(),
             session: None,
@@ -93,7 +107,8 @@ impl Ledger {
             env_session: env("DATG_SESSION"),
             tmux_pane: env("TMUX_PANE"),
         };
-        let paths = resolve(&w).map_err(|e| TaskError::Resolve(e.to_string()))?;
+        let paths =
+            resolve_with(&w, pane_session).map_err(|e| TaskError::Resolve(e.to_string()))?;
         let st = match read_json(&paths.state) {
             Ok(v) => v,
             Err(JsonFail::NotFound) => return Err(TaskError::Missing),

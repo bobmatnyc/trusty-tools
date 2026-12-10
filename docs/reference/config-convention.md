@@ -248,6 +248,48 @@ to guarded. The `tm doctor` `pm_guard` row reports the state, and warns
 A running Claude Code session keeps the hooks it loaded at startup, so the
 change takes effect at the session's next launch.
 
+#### `[pm_guard.rules]`: switch off one rule key (#13183)
+
+```toml
+[pm_guard.rules]
+secrets = false   # default: true
+```
+
+A key switches off only the checks of the policy entries that declare it; the
+rest of the guard stays on. `secrets = false` switches off only the checks
+the cited false positives (#10567, #12361) hit: in a script a Bash command
+runs, a secret-file name in its body, a body the guard cannot read or parse,
+and a script path computed at run time (GP-007 `secret-file-read`); and all
+of GP-056 (`computed-command`). These stay on: the credential-print,
+nested-read/env-dump and launchd-plist checks, inline and in a script body; a
+secret file the command itself names (`cat .env`); a `Read`-tool open of a
+secret file; and GP-016, GP-008, GP-009, GP-006 and GP-005. The
+[guard policy table](guard-policies.md#rule-keys) lists every key and what it
+lifts.
+
+- Only `~/.trusty-mpm/config.toml` is read for it; a project's
+  `.trusty-mpm.toml` grants nothing.
+- Only an explicit `false` switches a key off. A missing table, a missing key,
+  or a file that cannot be parsed (a non-boolean value included) leaves every
+  check on.
+- The hook reads the file on every tool call, so a key takes effect on the
+  next tool call, under the bypass variables too. A switched-off check runs no
+  code and writes no record.
+- `tm doctor`'s `pm_guard` row warns for each key that is off, naming the
+  checks it lifts, and names any key under `[pm_guard.rules]` that no policy
+  entry declares.
+
+**Adding a key.** Declare it once, with `.lifted_by("<key>", "<checks it
+switches off>")` on each entry in
+`crates/trusty-mpm/src/core/guard_policy_entries.rs`. The unknown-key check,
+the `tm doctor` row and `guard-policies.md` derive from that declaration; do
+not name the key anywhere else. Then gate each check site on
+`guard_policy::is_lifted` (or `all_lifted` for a site that records more than
+one entry), add a test that the key lifts the check and one that it lifts
+nothing else, and refresh `guard-policies.md` with
+`TM_UPDATE_GUARD_POLICY_DOC=1 cargo test -p trusty-mpm --lib policy_doc_matches_table`.
+Each new key is decided per issue, backed by a cited false positive.
+
 #### `runtime_checkouts` and `documents_repos` (#8524, #7905)
 
 ```toml

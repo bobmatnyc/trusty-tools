@@ -291,6 +291,8 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
             exclude: vec![],
             extensions: vec![],
             skip_kg: false,
+            // #13137: trusty-search added fields; their defaults keep this entry unchanged.
+            ..Default::default()
         },
         Some(&config),
     )
@@ -568,6 +570,7 @@ mod tests {
             exclude: vec!["private/**".into()],
             extensions: vec!["md".into()],
             skip_kg: true,
+            ..Default::default()
         };
         let original = AllowlistConfig {
             entries: vec![entry],

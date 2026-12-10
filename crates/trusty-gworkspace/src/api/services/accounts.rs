@@ -484,6 +484,10 @@ mod tests {
             scope_preset_of(&json!({ "scopes": "readonly" })).unwrap(),
             ScopePreset::ReadOnly
         );
+        assert_eq!(
+            scope_preset_of(&json!({ "scopes": "readonly-calendar" })).unwrap(),
+            ScopePreset::ReadOnlyCalendar
+        );
     }
 
     // #10873: read-only consent without a profile must not touch the default.

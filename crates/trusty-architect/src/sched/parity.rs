@@ -20,9 +20,10 @@
 //! alerts and wakes only in `ctxwatch_excluded` (the two pollers share one
 //! debounce file, so whichever runs first raises it); the [`UNRAISED`] kinds
 //! only in `unraised_excluded` (#11826). The window-8 owner kinds join like
-//! any other since the scheduler raises them (#11881). Unmatched `pm_message` alerts
-//! the live triage held as already answered, acked soon after the shadow
-//! cycle, are counted in `ack_raced`, information only (#11826). `idle` pairs on the
+//! any other since the scheduler raises them (#11881). Unmatched `pm_message`
+//! alerts and wakes an MCP ack raced leave the comparison, each on its own
+//! evidence, and are kept in `ack_races` as the proof record
+//! ([`super::parity_ack`], #11826 Dfp ruling). `idle` pairs on the
 //! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
@@ -41,17 +42,18 @@
 //! `window6_excludes_kinds_a_dry_run_poll_never_raises`,
 //! `window6_fixture_moves_toward_the_projection`,
 //! `window8_owner_kinds_join_as_matched_or_one_sided_rows`,
-//! `window8_ack_raced_pm_messages_are_counted_but_not_discounted`.
+//! `window8_ack_raced_pm_messages_are_excluded_with_a_proof_record`.
 
 use std::collections::HashMap;
 
 use serde_json::Value;
 
 use super::cutover::Thresholds;
+use super::parity_ack::{self, AckRace};
 use super::parity_join::{
     CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join,
 };
-use super::parity_kind::{self, ACK_RACE_S, ByKind};
+use super::parity_kind::{self, ByKind};
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
 use super::{Layout, SchedError};
@@ -109,10 +111,10 @@ pub struct Report {
     pub alerts_by_kind: ByKind,
     /// Wakes per kind, identity plus fallback (#11826).
     pub wakes_by_kind: ByKind,
-    /// Unmatched `pm_message` alerts the live triage held as [`ANSWERED`]
-    /// and an ack raced, per [`parity_kind::ack_raced`]: (scheduler-only,
-    /// poller-only). Information only; the verdict counts them (#11826).
-    pub ack_raced: (u64, u64),
+    /// Unmatched `pm_message` alert and wake rows an ack raced, per
+    /// [`parity_ack::classify`], left out of every count above: the proof
+    /// record (#11826 Dfp ruling).
+    pub ack_races: Vec<AckRace>,
 }
 
 /// Kinds a dry-run poll never raises, left out of parity (#11826):
@@ -431,9 +433,11 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     // #11826 fix round: the ack time is the earliest ack or reply row.
     let inbox = layout.root.join("inbox");
     let acked =
-        parity_kind::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
-    let unmatched = &rep.alerts_by_kind.unmatched;
-    rep.ack_raced = parity_kind::ack_raced(unmatched, &answered, &acked, &windows);
+        parity_ack::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
+    // #13234: the poller-only arm needs each message's arrival.
+    let arrived = parity_ack::arrivals(&inbox);
+    // #11826: Dfp ruling: ack-raced rows leave the comparison, with proof.
+    parity_ack::apply(&mut rep, &answered, &acked, &arrived, &windows);
     Ok(rep)
 }
 
@@ -507,10 +511,8 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         UNRAISED[1],
         UNRAISED[2],
     );
-    s += &format!(
-        "pm_message ack-raced, not discounted: scheduler-only {}, poller-only {} (held by the live triage as `{ANSWERED}`; scheduler-only: earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only: the held row 0-{ACK_RACE_S} s after its shadow window start)\n",
-        r.ack_raced.0, r.ack_raced.1,
-    );
+    // #11826: Dfp ruling: the excluded count, always printed.
+    s += &parity_ack::summary(&r.ack_races);
     s += &format!(
         "alert match: {:.1}% (identity only {:.1}%)\nwake match: {:.1}% (identity only {:.1}%)\n",
         r.alert_pct(),
@@ -530,12 +532,16 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
 ///
 /// Why: `parity --by-kind` / `--examples N` (#11826); without the flags the
 /// output is exactly [`render_with`]'s.
-/// What: `None` adds nothing; `Some(n)` appends [`parity_kind::render`] for
+/// What: `None` adds nothing; `Some(n)` appends the ack-race proof record
+/// (every excluded row, #11826 Dfp ruling), then [`parity_kind::render`] for
 /// alerts then wakes, listing up to `n` unmatched rows per kind.
-/// Test: `parity_by_kind_flag_prints_per_kind_rows_and_examples`.
+/// Test: `parity_by_kind_flag_prints_per_kind_rows_and_examples`,
+/// `dfp_proof_record_lists_each_excluded_row_with_its_evidence`.
 pub fn render_by_kind(r: &Report, th: &Thresholds, by_kind: Option<usize>) -> String {
     let mut s = render_with(r, th);
     if let Some(n) = by_kind {
+        // #11826: Dfp ruling: the proof record, every excluded row.
+        s += &parity_ack::render_record(&r.ack_races);
         s += &parity_kind::render("alerts", &r.alerts_by_kind, n);
         s += &parity_kind::render("wakes", &r.wakes_by_kind, n);
     }

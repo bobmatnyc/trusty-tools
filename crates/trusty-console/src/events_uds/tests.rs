@@ -593,6 +593,50 @@ async fn an_unresolvable_socket_is_reported_unavailable() {
     assert_eq!(status.last_error, Some(FailureKind::Unavailable));
 }
 
+/// #12453: `start` resolves the bus socket through `events_socket_path`, so
+/// `TRUSTY_EVENTS_SOCKET` moves where the console subscribes while its own
+/// data directory stays where it is.
+#[tokio::test]
+async fn start_subscribes_on_the_socket_trusty_events_socket_names() {
+    use trusty_common::DATA_DIR_OVERRIDE_ENV;
+    use trusty_common::control_bus::TRUSTY_EVENTS_SOCKET_ENV;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // A data dir of its own: with broken override handling the default path
+    // lands here, never in the real data dir or on the live bus.
+    let data = tempfile::tempdir().expect("data tempdir");
+    let mut stub = stub_in(tmp.path());
+    let spawned = {
+        let _guard = crate::detect::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prior_socket = std::env::var_os(TRUSTY_EVENTS_SOCKET_ENV);
+        let prior_data = std::env::var_os(DATA_DIR_OVERRIDE_ENV);
+        // SAFETY: serialised by `detect::ENV_LOCK`; restored before it drops.
+        unsafe {
+            std::env::set_var(DATA_DIR_OVERRIDE_ENV, data.path());
+            std::env::set_var(TRUSTY_EVENTS_SOCKET_ENV, &stub.socket);
+        }
+        let spawned = super::start(Arc::new(EventsRelay::new()));
+        // SAFETY: as above; the lock is still held.
+        unsafe {
+            for (name, prior) in [
+                (TRUSTY_EVENTS_SOCKET_ENV, prior_socket),
+                (DATA_DIR_OVERRIDE_ENV, prior_data),
+            ] {
+                match prior {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+        spawned
+    };
+    let _client = Running(spawned.expect("the named socket resolves"));
+    let conn = stub.next_conn().await;
+    assert_eq!(conn.since(), (None, None), "a new client starts live");
+}
+
 #[test]
 fn backoff_doubles_and_stops_at_its_ceiling() {
     let (initial, max) = (Duration::from_millis(100), Duration::from_secs(2));

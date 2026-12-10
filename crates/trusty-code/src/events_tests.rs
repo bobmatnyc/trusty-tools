@@ -629,6 +629,44 @@ fn session_event_envelope_round_trips_through_json() {
     assert_eq!(back.seq, 7);
 }
 
+/// #12453 (I1): an envelope's turn stamp round-trips with its id and start.
+#[test]
+fn envelope_turn_stamp_round_trips_through_json() {
+    let started_at = Utc::now();
+    let mut envelope = SessionEventEnvelope::new("s1".into(), 3, started_at, Event::Ping);
+    envelope.turn = Some(TurnStamp {
+        turn_id: "turn-1".into(),
+        started_at,
+    });
+
+    let value = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(value["turn"]["turn_id"], "turn-1");
+    assert!(value["turn"]["started_at"].is_string());
+
+    let back: SessionEventEnvelope = serde_json::from_value(value).unwrap();
+    assert_eq!(back.turn, envelope.turn);
+}
+
+/// #12453 (I1): an older daemon's envelope (no `turn` key) still parses, and
+/// an unstamped envelope serializes without the key, so an older client sees
+/// the shape it always saw.
+#[test]
+fn envelope_without_turn_parses_and_serializes_without_the_key() {
+    let old = serde_json::json!({
+        "session_id": "s1",
+        "seq": 1,
+        "at": "2026-01-01T00:00:00Z",
+        "kind": "session_input",
+        "event": {"type": "session_input", "session_id": "s1", "input": "hi"},
+    });
+    let parsed: SessionEventEnvelope = serde_json::from_value(old).unwrap();
+    assert_eq!(parsed.turn, None);
+    assert_eq!(parsed.seq, 1);
+
+    let value = serde_json::to_value(&parsed).unwrap();
+    assert!(value.get("turn").is_none(), "{value}");
+}
+
 /// `AgentMessageDelta` (tcode streaming epic #3696 Slice 0) must round-trip
 /// through JSON with every field intact, and `kind()`/`session_id()` must
 /// agree with the serde tag and the carried `session_id`.

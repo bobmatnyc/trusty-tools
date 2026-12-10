@@ -33,6 +33,8 @@ mod graceful_bootstrap;
 mod isolation;
 // #9970: the python intent behind the installed embedder, for the agent note.
 mod python_intent;
+// #12582: bootstrap, watch and re-arm the graceful python embedder.
+mod python_rearm;
 // #4395: ownership-aware orphan reaping — the reaper `daemon` calls before it
 // starts, which used to match by process name alone.
 // #8686: `service restart` scopes its kill set with the same plan.
@@ -66,6 +68,10 @@ mod tests_9169;
 // #12365: a probe-stalled warm-boot entry is parked cold, not dropped.
 #[cfg(test)]
 mod tests_12365;
+
+// #13137: a flagged sensitive-path approval survives warm-boot restore.
+#[cfg(test)]
+mod tests_13137;
 
 // #9949: the python bootstrap keeps retrying in the background past a slow start.
 #[cfg(test)]

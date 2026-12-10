@@ -3,7 +3,7 @@
 //! Why: each factory session carries a task of its standing actions, and
 //! the Architect checks it runs on its cadence (IN0035).
 //! What: the rules ([`parse_cadence`], [`summarize`], [`is_factory_report`],
-//! [`run_state`], [`run_progress`], [`session_active`]), the run detection
+//! [`run_state`], [`window_pct`], [`run_progress`], [`session_active`]), the run detection
 //! [`last_done_msg`], [`check`] (advance each factory item from its newest
 //! `done` report, list the overdue ones) and [`seed`] (one task per factory
 //! session that has none). Both return the store writes they would make as
@@ -26,7 +26,8 @@ use super::drive_io::{gm_iso, num};
 use super::steer::Item;
 use crate::il::json::{Json, obj};
 use crate::pystr::{is_space, is_word, splitlines, strip};
-use crate::pystrptime::strptime;
+// #12299: the pure readers live outside the guarded module.
+pub use crate::tasks::run_window::{epoch, run_state, window_pct};
 
 /// One factory cycle (seconds).
 pub const CYCLE_S: f64 = 3600.0;
@@ -104,14 +105,6 @@ pub fn parse_cadence(c: &Json) -> Result<i64, String> {
     n.ok_or_else(bad)
 }
 
-/// `epoch(s)`: `%Y-%m-%dT%H:%M:%SZ`, else with `.%f`; `None` otherwise.
-pub fn epoch(s: Option<&Json>) -> Option<f64> {
-    let s = s?.as_str()?;
-    strptime(s, "%Y-%m-%dT%H:%M:%SZ")
-        .or_else(|| strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ"))
-        .map(|(us, _)| us as f64 / 1e6)
-}
-
 /// `(?i)\bfactory\b` over `str(text or "")`.
 pub fn is_factory_report(text: Option<&Json>) -> bool {
     let t = text
@@ -183,17 +176,6 @@ pub fn summarize(text: &str) -> String {
         "{}\u{2026}",
         word.trim_end_matches([',', ';', ':', '-', ' '])
     )
-}
-
-/// `run_state(f, now)`: `waiting`, `overdue` or `moving`.
-pub fn run_state(f: &Json, now: f64) -> &'static str {
-    if !f.get("last_run_at").is_some_and(Json::truthy) {
-        return "waiting";
-    }
-    match epoch(f.get("next_due")) {
-        Some(due) if now > due => "overdue",
-        _ => "moving",
-    }
 }
 
 /// `run_progress(state, now)`.

@@ -1,0 +1,3 @@
+Changed
+- `datg fresh` and the digest's `IL=` word (also in the wired SessionStart hook's digest) follow `datg.py` at Architect `78fc1e2888` (#12298): an act log that exists but cannot be read is stale, a SESSION block more than `config.fresh_gap_s` (default 3600 s) older than the newest act is stale, a missing or unreadable time with acts present is stale, and each such verdict (and a `config.fresh_gap_s` that is not a positive int) prints one `datg fresh:` line on stderr. `datg_ready` keeps the older rule, as `datg_read.py` does.
+- The `check-dispatch`, `stamp` and `hook` goldens are re-recorded at Architect `78fc1e2888`; their output did not change (#12298).

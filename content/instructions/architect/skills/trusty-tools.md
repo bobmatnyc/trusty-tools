@@ -69,8 +69,12 @@ Crates (34 workspace packages):
 
 - First install: the user runs the installer one-liner from the repository
   README. It installs `trusty-installer` (alias `tctl`) and runs
-  `trusty-installer install`, which installs the stable set. Then
-  `tm architect` creates the Architect project when none exists and attaches.
+  `trusty-installer install`, which installs the stable set. The order:
+  1. Once trusty-mpm is in place, the installer runs `tm content update`,
+     then `tm install`, then `tm fleet init --no-launch`. That creates the
+     Architect project and starts no session.
+  2. The installer prints the next-steps box, which names `tm architect`.
+  3. The user runs `tm architect`, which starts the Architect and attaches.
 - The stable set: trusty-search, trusty-memory, trusty-analyze, trusty-review,
   tga, trusty-events, trusty-console, trusty-architect, trusty-summarizer,
   trusty-mpm and trusty-installer. `tctl install` skips trusty-events, which is
@@ -420,7 +424,7 @@ the same two.
 
 | Setting | Where | Default | Read | Change | Restart | Class |
 |---|---|---|---|---|---|---|
-| memory-limit (daemon RSS ceiling, MB) | daemon runtime state | scaled to the machine | `trusty-search config get memory-limit` | `trusty-search config set memory-limit <MB or off>` | no, live | Architect choice |
+| memory-limit (daemon RSS ceiling, MB) | daemon runtime state | 8192 MB compiled in; `TRUSTY_MEMORY_LIMIT_MB` (or `daemon.env`) overrides it, 0 disables | `trusty-search config get memory-limit` | `trusty-search config set memory-limit <MB or off>` | no, live | Architect choice |
 | index-memory-limit (indexing RSS ceiling, MB) | daemon runtime state | memory-limit | `trusty-search config get index-memory-limit` | `trusty-search config set index-memory-limit <MB or off>` | no, live | Architect choice |
 | Index name, excludes, lexical-only, no-KG | `indexes.toml` in the trusty-search data dir | gitignore respected | `trusty-search list`; `trusty-search index-status` | `trusty-search index --name --exclude --lexical-only --no-kg --force`; MCP `create_index`, `add_root` | no, reindex | Architect choice |
 | Other index keys (include_paths, extensions, domain_terms, path_filter, size caps, follow_links, profile and more) | the same file | see source | `trusty-search index-status` | none (GAP) | no, reindex | Architect choice |

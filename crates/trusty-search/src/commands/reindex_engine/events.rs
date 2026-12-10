@@ -93,7 +93,8 @@ impl LoopState {
 /// to pump bytes; each arm mirrors a documented SSE event (see the daemon's
 /// `spawn_reindex`). Unknown events are ignored for forward compatibility.
 /// What: matches on `evt["event"]` and applies the corresponding bar/header/
-/// counter transition; sets `state.done` on `complete`.
+/// counter transition; sets `state.done` on `complete`. One-off notes go to
+/// `notes` when the bars are hidden (see `ReindexUi::print_note`).
 /// Test: live-daemon path (`--include-ignored`); UI transitions covered by the
 /// `tests` module (`embed_bar_total_is_set_before_first_batch`, etc.).
 pub(super) fn handle_event(
@@ -102,6 +103,7 @@ pub(super) fn handle_event(
     progress: &SharedProgress,
     evt: &serde_json::Value,
     index_id: &str,
+    notes: &mut dyn std::io::Write,
 ) {
     let started = progress.started;
     match evt.get("event").and_then(|v| v.as_str()) {
@@ -126,6 +128,17 @@ pub(super) fn handle_event(
             // elapsed time (walk is a fast synchronous scan on the daemon).
             ui.set_position(total);
             ui.mark_stage_done(0, 0);
+            // #13137: say why an index of a cloud-storage folder is small or empty.
+            // #13137: print through `print_note` so a non-TTY run sees it too.
+            if let Some(line) = cloud_only_note(evt) {
+                if let Err(e) = ui.print_note(&line, notes) {
+                    eprintln!("warning: could not print the cloud-only note: {e}");
+                }
+            }
+            // #13170: one line naming every skip reason and its count.
+            if let Some(line) = skip_summary_note(evt) {
+                ui.stats_bar().println(line);
+            }
             // Issue #823 Bug 2: prime the Embed bar (slot 2) with the correct
             // total_files denominator NOW, before any batch event arrives.
             // Without this, slot 2 starts at new(1) and shows "0/1" throughout
@@ -355,5 +368,103 @@ pub(super) fn handle_event(
         // Unknown events (future daemon-side additions) are silently ignored
         // so older CLIs stay backward-compatible.
         _ => {}
+    }
+}
+
+/// The line the CLI prints when the walk skipped cloud-only files (#13137).
+///
+/// Why: a cloud-storage folder whose files are not downloaded indexes as
+/// empty; the count tells the user why.
+/// What: `Some(text)` when `walk_complete.skipped_cloud_only` is above zero.
+/// Test: `cloud_only_note_reports_the_count`.
+fn cloud_only_note(evt: &serde_json::Value) -> Option<String> {
+    // #13170: a newer daemon reports only the files it did NOT download; an
+    // opted-in root has no `cloud_only` reason, and its evicted files stay indexed.
+    let n = match evt.get("skipped_by_reason") {
+        Some(map) => map.pointer("/cloud_only/files").and_then(|v| v.as_u64())?,
+        None => evt.get("skipped_cloud_only").and_then(|v| v.as_u64())?,
+    };
+    (n > 0).then(|| {
+        format!(
+            "{}  skipped {n} cloud-only file(s) that are not downloaded to this Mac; \
+             they were not read. Download them in Finder to index them.",
+            "\u{2139}".cyan()
+        )
+    })
+}
+
+/// The one-line skip summary the CLI prints after the walk (#13170).
+///
+/// What: `Some(text)` when `walk_complete.skipped_by_reason` names a reason.
+/// Test: `skip_summary_note_lists_each_reason`.
+fn skip_summary_note(evt: &serde_json::Value) -> Option<String> {
+    let map: std::collections::BTreeMap<String, crate::core::registry::ReasonTally> =
+        serde_json::from_value(evt.get("skipped_by_reason")?.clone()).ok()?;
+    (!map.is_empty()).then(|| {
+        format!(
+            "{}  skipped by reason: {}",
+            "\u{2139}".cyan(),
+            crate::core::registry::summarize_skips(&map)
+        )
+    })
+}
+
+#[cfg(test)]
+mod cloud_only_tests {
+    use super::{cloud_only_note, skip_summary_note};
+
+    #[test]
+    fn skip_summary_note_lists_each_reason() {
+        let evt = serde_json::json!({"event": "walk_complete", "skipped_by_reason": {
+            "budget": {"files": 3, "bytes": 3145728},
+            "unsupported_extension": {"files": 5, "bytes": 0},
+        }});
+        let line = skip_summary_note(&evt).expect("a note");
+        assert!(
+            line.contains("unsupported_extension 5, budget 3 (3.0 MB)"),
+            "{line}"
+        );
+        // An opted-in root (no `cloud_only` reason) prints no cloud-only note.
+        assert!(cloud_only_note(&evt).is_none());
+        let empty = serde_json::json!({"event": "walk_complete", "skipped_by_reason": {}});
+        assert!(skip_summary_note(&empty).is_none());
+    }
+
+    #[test]
+    fn cloud_only_note_reports_the_count() {
+        let evt = serde_json::json!({"event": "walk_complete", "skipped_cloud_only": 3});
+        let line = cloud_only_note(&evt).expect("a note");
+        assert!(line.contains("skipped 3 cloud-only file(s)"), "{line}");
+        let none = serde_json::json!({"event": "walk_complete", "skipped_cloud_only": 0});
+        assert!(cloud_only_note(&none).is_none());
+        assert!(cloud_only_note(&serde_json::json!({"event": "walk_complete"})).is_none());
+    }
+
+    /// Why: #13137 criterion 4 — a non-TTY `index` run printed no cloud-only
+    /// note because hidden bars drop `println`.
+    /// What: drives `handle_event` with a hidden UI and asserts the note lands
+    /// in the captured writer exactly once.
+    /// Test: this test.
+    #[test]
+    fn cloud_only_note_reaches_output_when_bars_hidden() {
+        use super::super::progress_state::SharedProgress;
+        use super::{handle_event, LoopState};
+        use crate::commands::reindex_ui::ReindexUi;
+        let started = std::time::Instant::now();
+        let mut state = LoopState::new(started);
+        let mut ui = ReindexUi::new("idx", false);
+        let progress = SharedProgress::new(started);
+        let evt = serde_json::json!({
+            "event": "walk_complete", "total_files": 10, "skipped_cloud_only": 184
+        });
+        let mut out: Vec<u8> = Vec::new();
+        handle_event(&mut state, &mut ui, &progress, &evt, "idx", &mut out);
+        ui.finish("done".to_string());
+        let text = String::from_utf8(out).expect("utf-8 output");
+        assert_eq!(
+            text.matches("skipped 184 cloud-only file(s)").count(),
+            1,
+            "note must appear once in non-interactive output: {text:?}"
+        );
     }
 }

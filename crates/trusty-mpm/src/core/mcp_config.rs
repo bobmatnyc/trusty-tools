@@ -66,22 +66,32 @@ pub const MCP_JSON: &str = ".mcp.json";
 /// unchanged) — do NOT use it to derive an approval/trust list.** For that,
 /// see [`UNCONDITIONAL_BUILTIN_MCP_SERVERS`] / [`CONDITIONAL_BUILTIN_MCP_SERVERS`]
 /// and [`managed_mcp_server_names`].
-/// What: the sorted list `["trusty-memory","trusty-mpm","trusty-review","trusty-search"]`,
-/// matching the keys `standalone::global_config::ensure_mcp_config` writes into
-/// the managed `.mcp.json`.
-/// Test: `managed_mcp_server_names_unions_builtin_with_configured`,
+/// What: the sorted list `["trusty-memory","trusty-mpm","trusty-search"]` — the
+/// default session set [`seed_builtin_servers`] declares and
+/// `session_mcp_scope::resolve_scope` composes. `trusty-review` is opt-in; see
+/// [`OPT_IN_BUILTIN_TRUSTY_REVIEW`].
+/// Test: `default_session_mcp_set_is_exactly_memory_search_mpm_11795`,
+/// `managed_mcp_server_names_unions_builtin_with_configured`,
 /// `builtin_mcp_server_split_unions_to_full_set` (drift guard).
-pub const BUILTIN_MANAGED_MCP_SERVERS: &[&str] = &[
-    "trusty-memory",
-    "trusty-mpm",
-    "trusty-review",
-    "trusty-search",
-];
+// #11795: the default is three servers; review left this list.
+pub const BUILTIN_MANAGED_MCP_SERVERS: &[&str] = &["trusty-memory", "trusty-mpm", "trusty-search"];
+
+/// The `trusty-review` builtin, which a session loads only on opt-in.
+///
+/// Why (#11795): each stdio MCP server is one process per
+/// session, and review is the one builtin most sessions never call. It keeps a
+/// canonical [`builtin_server_entry`] so the opt-in and `tm mcp test
+/// trusty-review` launch the same command as before.
+/// What: the name. The opt-in is the standard user-scope declaration,
+/// `tm mcp add trusty-review -- trusty-review serve --stdio` (add `--project`
+/// for one project's `.mcp.json`); see `docs/reference/session-mcp-plugin-scope.md`.
+/// Test: `review_opt_in_declares_the_canonical_entry_and_survives_seeding_11795`.
+pub const OPT_IN_BUILTIN_TRUSTY_REVIEW: &str = "trusty-review";
 
 /// The builtins whose `.mcp.json` entry is force-overwritten to the canonical
 /// framework command UNCONDITIONALLY, on every `prepare_session` run — no
-/// manifest toggle can disable them (`inject_trusty_mpm_mcp` /
-/// `inject_trusty_review_mcp`).
+/// manifest toggle can disable them (`inject_trusty_mpm_mcp`). #11795 removed
+/// `trusty-review`, which is now opt-in ([`OPT_IN_BUILTIN_TRUSTY_REVIEW`]).
 ///
 /// Why (issue #3934): [`managed_mcp_server_names`]'s content-blind
 /// `enabledMcpjsonServers` approval is safe for a builtin name ONLY when
@@ -95,16 +105,11 @@ pub const BUILTIN_MANAGED_MCP_SERVERS: &[&str] = &[
 /// caller-supplied bool (`trusty_mpm_pinned` / `trusty_review_pinned`)
 /// rather than assuming success unconditionally.
 /// Test: `builtin_mcp_server_split_unions_to_full_set`.
-pub const UNCONDITIONAL_BUILTIN_MCP_SERVERS: &[&str] = &[
-    UNCONDITIONAL_BUILTIN_TRUSTY_MPM,
-    UNCONDITIONAL_BUILTIN_TRUSTY_REVIEW,
-];
+// #11795: review is opt-in, so it is no longer an unconditional builtin.
+pub const UNCONDITIONAL_BUILTIN_MCP_SERVERS: &[&str] = &[UNCONDITIONAL_BUILTIN_TRUSTY_MPM];
 
 /// The `trusty-mpm` builtin name — see [`UNCONDITIONAL_BUILTIN_MCP_SERVERS`].
 pub const UNCONDITIONAL_BUILTIN_TRUSTY_MPM: &str = "trusty-mpm";
-
-/// The `trusty-review` builtin name — see [`UNCONDITIONAL_BUILTIN_MCP_SERVERS`].
-pub const UNCONDITIONAL_BUILTIN_TRUSTY_REVIEW: &str = "trusty-review";
 
 /// The `trusty-memory` builtin name — see [`CONDITIONAL_BUILTIN_MCP_SERVERS`].
 pub const CONDITIONAL_BUILTIN_TRUSTY_MEMORY: &str = "trusty-memory";
@@ -284,17 +289,28 @@ pub fn build_remote_entry(
 /// `mcpServers[name] = entry`. When the key already maps to a value equal to
 /// `entry`, nothing is written and `Ok(false)` is returned; otherwise the merged
 /// config is written atomically and `Ok(true)` is returned. Creates the config
-/// dir and a fresh `{}` when absent.
-/// Test: `add_then_get_roundtrips`, `add_is_idempotent`, `add_preserves_other_keys`.
+/// dir and a fresh `{}` when absent. Adding `trusty-review` first writes
+/// [`REVIEW_UNSEED_MARKER`], on the unchanged path too, so the one-time
+/// removal in [`seed_builtin_servers`] never takes back an explicit opt-in;
+/// a marker that cannot be written fails the add before the entry is written.
+/// Test: `add_then_get_roundtrips`, `add_is_idempotent`, `add_preserves_other_keys`,
+/// `add_review_before_the_first_seed_survives_the_seed_11795`,
+/// `add_review_errors_when_the_marker_is_unwritable_11795`.
 pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
+    // #11795: an explicit review opt-in ends the one-time unseed for this dir,
+    // even when the entry is already present. Marker first: an entry written
+    // without it would be removed by the next seed.
+    if name == OPT_IN_BUILTIN_TRUSTY_REVIEW {
+        mark_review_unseeded(config_dir)?;
+    }
     let (path, mut config) = read_config(config_dir)?;
     let servers = mcp_servers_mut(&mut config);
-    if servers.get(name) == Some(&entry) {
-        return Ok(false);
+    let changed = servers.get(name) != Some(&entry);
+    if changed {
+        servers.insert(name.to_string(), entry);
+        write(&path, &config)?;
     }
-    servers.insert(name.to_string(), entry);
-    write(&path, &config)?;
-    Ok(true)
+    Ok(changed)
 }
 
 /// Seed the framework builtin MCP servers into the user-scope `mcpServers`
@@ -320,7 +336,12 @@ pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
 /// **Insert-if-absent is the contract, not an optimisation.** An entry already
 /// under a builtin name is the operator's — `tm mcp add` is the supported edit
 /// path (ADR-0042 decision item 3) and must win. This function never
-/// overwrites, never reorders, and never removes.
+/// overwrites, never reorders, and never removes — with one exception (#11795):
+/// once per config dir it removes a `trusty-review` entry that exactly equals
+/// the entry an older tm seeded and logs one line. It writes
+/// [`REVIEW_UNSEED_MARKER`] before that removal so a later opt-in is never
+/// removed: a marker it cannot write returns an error with nothing removed,
+/// and a marker it cannot stat skips the removal.
 ///
 /// **It also never quarantines.** Unlike [`read_config`], a `.claude.json`
 /// that is malformed, or whose `mcpServers` is not an object, makes this
@@ -341,7 +362,11 @@ pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
 /// `seed_builtin_servers_declines_a_malformed_config_without_quarantining`,
 /// `seed_builtin_servers_declines_a_non_object_mcp_servers_map`,
 /// `seed_builtin_servers_creates_the_config_when_the_dir_is_absent`,
-/// `seed_builtin_servers_errors_when_claude_json_is_unreadable`.
+/// `seed_builtin_servers_errors_when_claude_json_is_unreadable`,
+/// `seed_removes_the_old_seeded_review_entry_once_11795`,
+/// `seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795`,
+/// `seed_errors_and_keeps_review_when_the_marker_is_unwritable_11795`,
+/// `seed_skips_the_unseed_when_the_marker_is_unstatable_11795`.
 pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
     // #4181: the guard spans read → mutate → write, not just the write.
     let _guard = crate::core::claude_json_guard::lock();
@@ -373,7 +398,17 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
         .as_object_mut()
         .expect("mcpServers is an object — checked immediately above");
 
+    // #11795: drop the review entry an older tm seeded, once per config dir.
+    // The marker is written before the removal, so a marker failure leaves the
+    // entry in place and the removal can never run a second time.
+    let unseed_due = review_unseed_due(config_dir);
+    if unseed_due {
+        mark_review_unseeded(config_dir)?;
+    }
+    let unseeded = unseed_due && remove_seeded_review(servers);
+
     let mut seeded: Vec<String> = Vec::new();
+    // #11795: trusty-review is not seeded; an entry the operator added stays.
     for name in BUILTIN_MANAGED_MCP_SERVERS {
         if servers.contains_key(*name) {
             continue;
@@ -385,11 +420,89 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
         seeded.push((*name).to_string());
     }
 
-    if seeded.is_empty() {
-        return Ok(Vec::new());
+    if !seeded.is_empty() || unseeded {
+        write(&path, &config)?;
     }
-    write(&path, &config)?;
+    if unseeded {
+        tracing::info!(
+            "removed the trusty-review MCP entry an earlier tm seeded into {}; \
+             opt back in with `tm mcp add trusty-review -- trusty-review serve --stdio` (#11795)",
+            path.display()
+        );
+    }
     Ok(seeded)
+}
+
+/// Marker file recording that the #11795 review unseed ran for a config dir.
+///
+/// Why: an opt-in written after the upgrade is byte-identical to the entry an
+/// older tm seeded, so the removal may run only once or it would undo the
+/// opt-in on the next launch.
+/// It lives in the config dir, not tm's state dir, because the config dir is
+/// the only path that identifies the one `.claude.json` it describes: the
+/// seeder's callers pair config dirs and state roots from separate resolvers.
+/// What: a basename inside the `CLAUDE_CONFIG_DIR`; its presence means "done".
+/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`,
+/// `add_review_before_the_first_seed_survives_the_seed_11795`.
+pub const REVIEW_UNSEED_MARKER: &str = ".tm-11795-review-unseeded";
+
+/// Remove `trusty-review` from `servers` when it is exactly the old seed.
+///
+/// Why (#11795): tm seeded review into the user scope before it became
+/// opt-in, and that copy keeps starting a review process in every session.
+/// An entry the operator edited or added with other content is theirs.
+/// What: removes the key only when its value equals
+/// [`builtin_server_entry`]`("trusty-review")`; returns whether it removed.
+/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`,
+/// `seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795`.
+fn remove_seeded_review(servers: &mut Map<String, Value>) -> bool {
+    let canonical = builtin_server_entry(OPT_IN_BUILTIN_TRUSTY_REVIEW);
+    if canonical.is_none() || servers.get(OPT_IN_BUILTIN_TRUSTY_REVIEW) != canonical.as_ref() {
+        return false;
+    }
+    servers.remove(OPT_IN_BUILTIN_TRUSTY_REVIEW).is_some()
+}
+
+/// Whether the #11795 review unseed is still due for `config_dir`.
+///
+/// Why: an unknown marker state must never delete an operator's entry.
+/// What: `true` only when [`REVIEW_UNSEED_MARKER`] is definitely absent; a
+/// stat error (permission denied, a symlink loop) logs one warning and
+/// answers `false`, so the removal is skipped.
+/// Test: `seed_skips_the_unseed_when_the_marker_is_unstatable_11795`.
+fn review_unseed_due(config_dir: &Path) -> bool {
+    let marker = config_dir.join(REVIEW_UNSEED_MARKER);
+    match marker.try_exists() {
+        Ok(present) => !present,
+        Err(e) => {
+            tracing::warn!(
+                "skipping the #11795 trusty-review unseed: cannot read {}: {e}",
+                marker.display()
+            );
+            false
+        }
+    }
+}
+
+/// Record that the #11795 review unseed has run for `config_dir`.
+///
+/// Why: see [`REVIEW_UNSEED_MARKER`]. A failed write is an error: callers
+/// write the marker before the removal or the opt-in, so a removal with no
+/// marker cannot happen and later repeat against a re-added entry.
+/// What: creates `config_dir` if needed and writes the empty marker file.
+/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`,
+/// `seed_errors_and_keeps_review_when_the_marker_is_unwritable_11795`.
+fn mark_review_unseeded(config_dir: &Path) -> Result<()> {
+    let marker = config_dir.join(REVIEW_UNSEED_MARKER);
+    crate::core::home_write_fence::check(&marker); // #8545
+    std::fs::create_dir_all(config_dir)
+        .and_then(|()| std::fs::write(&marker, b""))
+        .with_context(|| {
+            format!(
+                "could not record the #11795 review unseed at {}",
+                marker.display()
+            )
+        })
 }
 
 /// Declare an MCP server in a PROJECT's own `.mcp.json` (#7422).

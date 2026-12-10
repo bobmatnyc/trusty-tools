@@ -215,7 +215,7 @@ fn carrier(program: &str) -> &str {
 /// The command string word `program` runs from its arguments `rest`, if it
 /// is a carrier: a shell's `-c`, `env`/`genv` `-S`, `flock -c`, `xargs`' argv
 /// or `eval`'s operands.
-fn carried_string(program: &str, rest: &[String]) -> Option<String> {
+pub(crate) fn carried_string(program: &str, rest: &[String]) -> Option<String> {
     let base = carrier(program);
     match base {
         _ if DASH_C_SHELLS.contains(&base) => dash_c_argument(rest),
@@ -271,7 +271,7 @@ const SHELL_LONG_OPTS_WITH_ARG: &[&str] = &["--rcfile", "--init-file"];
 /// no operand follows.
 /// Test: `wrappers_do_not_hide_the_inner_command_from_the_git_verb_rules`,
 /// `refuses_a_dump_through_every_dash_c_spelling`.
-fn dash_c_argument(rest: &[String]) -> Option<String> {
+pub(crate) fn dash_c_argument(rest: &[String]) -> Option<String> {
     let mut saw_c = false;
     let mut i = 0;
     while let Some(tok) = rest.get(i) {
@@ -425,6 +425,11 @@ pub(super) fn xargs_utility_index(rest: &[String]) -> usize {
     i.min(rest.len())
 }
 
+// #13057: a quote map with a fresh context per `$( … )` and backtick.
+#[path = "quote_nest.rs"]
+mod quote_nest;
+pub(super) use quote_nest::Nest;
+
 /// Quote context of a single byte of a shell command.
 ///
 /// Why: the guard's operator/redirection/substitution scanners must treat a
@@ -458,8 +463,6 @@ pub(super) struct QuoteScan {
     states: Vec<Quote>,
     /// `true` when the command's quotes are all closed.
     pub(super) balanced: bool,
-    /// #12429: the quote state after the last byte.
-    pub(super) end: Quote,
 }
 
 impl QuoteScan {
@@ -535,7 +538,6 @@ impl QuoteScan {
         QuoteScan {
             states,
             balanced: cur == Quote::None,
-            end: cur,
         }
     }
 

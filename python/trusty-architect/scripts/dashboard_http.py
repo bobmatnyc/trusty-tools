@@ -267,8 +267,14 @@ class Handler(BaseHTTPRequestHandler):
         cwds = {x.get("name"): roots[x.get("project")] for x in sdocs if x.get("name") and x.get("project") in roots}
         settings = next((d["data"] for d in snap["meta"] if d["id"] == "settings"), None)
         ustate = settings.get("user_state") if isinstance(settings, dict) else None   # settings absent: unknown, never sleeping
+        pane = dashboard_harness.pane_cwds()   # one git call per distinct cwd, read-only; the 15 s harness cache bounds the rate
+        read = lambda f: dashboard_harness.read_json(os.path.join(sv.inbox, f))
+        shown = dashboard_harness.shown_names(read("dashboard-live.json"), read("dashboard-feed.json"))   # only the sessions build() serves spend the git budget
+        wt = dashboard_harness.collect_worktrees(shown, pane, cwds)
         return dashboard_harness.build(sv.inbox, sv.claude_projects, sdocs, idocs, project_cwds=cwds, roots=roots, goal_docs=gdocs,
-                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions())
+                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions(), worktrees=wt, worktrees_partial=wt.partial,
+                                       daemon_sessions=dashboard_harness.daemon_sessions_path(),   # the tm daemon's records: orphan reason, current vs earlier session
+                                       sizes=dashboard_harness.worktree_sizes())   # size bars: the daemon's cached disk survey, re-read at most every 300 s
 
     def _file(self, path):
         """Serve /files/local/briefs/<rel>. Anything that does not resolve to a regular file
@@ -380,10 +386,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 1:
             coll = parts[0]
             if m == "GET":
-                rows = store.list_docs(
+                rows = store.list_docs(   # #12717: shared = the cached doc objects, never mutated below (with_projects copies)
                     coll, status=(q.get("status") or [None])[0], order_by=(q.get("order_by") or [None])[0],
                     desc=(q.get("dir") or ["asc"])[0] == "desc",
-                    limit=int(q["limit"][0]) if q.get("limit") and q["limit"][0].isdigit() else None)
+                    limit=int(q["limit"][0]) if q.get("limit") and q["limit"][0].isdigit() else None, shared=True)
                 rev = page.rev_of(rows)
                 if coll == "items":   # #11047: computed data.project (never stored); a change in it re-renders the page
                     rows = dashboard_viz.with_projects(rows)

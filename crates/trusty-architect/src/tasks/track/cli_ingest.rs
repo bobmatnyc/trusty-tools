@@ -10,8 +10,12 @@
 //! `task_ingest: <error>` and exits 0 for `--hook`, `--path` and `--sweep`
 //! (background callers), else 1. A sweep goes past a file that fails,
 //! prints `task_ingest: <path>: <error>` for it and exits 1 (#12292).
+//! `--sweep` and `--backfill` write progress to stderr as they read: the
+//! fresh file count, then `task_ingest: sweep N/M files, K rows, Xs` every
+//! 50 files or 5 s (#12497); stdout does not change.
 //! Test: `cli_writes_only_under_the_shadow_dir`, `cli_refuses_a_live_db`,
-//! `cli_sweep_reports_a_failing_file_and_ingests_the_rest`.
+//! `cli_sweep_reports_a_failing_file_and_ingests_the_rest`,
+//! `cli_sweep_prints_progress_on_stderr_only`.
 // #12292: W3d1, the task_ingest entry point.
 
 use std::collections::BTreeMap;
@@ -220,12 +224,13 @@ fn main(a: &Args, checkout: &Path, shadow: &ShadowRoot, deps: &Deps<'_>) -> Resu
             }
         }
     } else if let Some(days) = a.backfill {
-        let swept = ing.sweep(&projects, days, true);
+        // #12497: progress on stderr; stdout stays the script's.
+        let swept = ing.sweep(&projects, days, true, &mut std::io::stderr());
         (n, failed) = (swept.rows, swept.failed);
     } else if let Some(days) = a.backfill_usage {
         n = ing.backfill_usage(days)?;
     } else if a.sweep {
-        let swept = ing.sweep(&projects, a.days, false);
+        let swept = ing.sweep(&projects, a.days, false, &mut std::io::stderr());
         (n, failed) = (swept.rows, swept.failed);
     }
     if let Some(days) = a.reattribute {

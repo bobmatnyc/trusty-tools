@@ -1338,7 +1338,11 @@ async fn pair_reset_clears_pairing() {
 }
 
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn doctor_endpoint_returns_report() {
+    let _env = crate::daemon::doctor::hang_tests::HermeticDoctorEnv::enter();
     // `GET /api/v1/doctor` returns a twenty-two-check report (#1840 added the
     // worktrees check; DOC-28 R4(a) added the output_style check; A2
     // (tm-skills-portfolio epic) added the skill_source check;
@@ -1383,6 +1387,8 @@ async fn doctor_endpoint_returns_report() {
         "skill_unmanaged",
         // #6586: a bundled skill an older binary left at a project's own tier.
         "skill_project_tier",
+        // #10184: git skill sources and their freshness.
+        "skill_sources",
         "legacy_sources",
         "legacy_overrides",
         // #8453: the resolved session profile, or why it fell back to PM.
@@ -1483,6 +1489,8 @@ async fn doctor_endpoint_returns_report() {
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.
         "tcp_listeners",
+        // #12849: the trusty-console launchd job.
+        "console_launchd",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",
@@ -2054,12 +2062,13 @@ async fn session_start_hook_correlates_claude_id() {
     );
 }
 
-/// #9879: a `tm prompt` run's `SessionStart` registers no session, links its
-/// id to no managed record sharing its cwd, and is still ingested; its
-/// `SessionEnd` leaves that record Active.
+/// #9879 AC4: a `tm prompt` run's `SessionStart` registers its session like
+/// any other, links its id to no managed record sharing its cwd, and both
+/// events are ingested; its `SessionEnd` marks its own record Stopped and
+/// leaves the managed record Active.
 /// Test: this function IS the test.
 #[tokio::test]
-async fn a_headless_session_start_registers_no_session_9879() {
+async fn a_headless_run_is_recorded_and_ends_stopped_9879() {
     let ws = std::path::PathBuf::from("/tmp/test-ws-headless-9879");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
     let claude_id = "550e8400-e29b-41d4-a716-446655449879";
@@ -2076,9 +2085,13 @@ async fn a_headless_session_start_registers_no_session_9879() {
         let result = ingest_hook(State(Arc::clone(&state)), Json(post)).await;
         assert!(result.is_ok(), "{event:?}: {result:?}");
     }
-    assert!(
-        state.session(session).is_none(),
-        "a headless run registered a session"
+    let record = state
+        .session(session)
+        .expect("the headless run is recorded");
+    assert_eq!(
+        record.status,
+        crate::core::session::SessionStatus::Stopped,
+        "the ended run reads live"
     );
     assert_eq!(
         state.recent_hook_events().len(),

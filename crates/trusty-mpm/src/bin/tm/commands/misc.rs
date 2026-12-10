@@ -126,7 +126,38 @@ pub(crate) async fn events(client: &reqwest::Client, url: &str) -> anyhow::Resul
     for e in &body.events {
         println!("{} {} {}", e.at, short_id(&e.session), e.event);
     }
+    // #12049: then the daemon's own events (the PR watch's `ci_transition`),
+    // which the hook ring above never holds.
+    let resp = trusty_mpm::client::DaemonClient::with_client(client.clone(), url)
+        .get("/events/daemon/poll")
+        .send()
+        .await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        eprintln!("tm events: this daemon serves no daemon-event feed; upgrade it");
+        return Ok(());
+    }
+    let own: trusty_mpm::daemon::api::types::DaemonEventsResponse =
+        resp.error_for_status()?.json().await?;
+    for e in &own.events {
+        println!("{}", daemon_event_line(e));
+    }
     Ok(())
+}
+
+/// One `tm events` line for a daemon-emitted event (#12049):
+/// `{at} daemon {kind} {key}`, the key only when the event carries one.
+///
+/// Test: `daemon_event_line_names_kind_and_key_12049`.
+pub(crate) fn daemon_event_line(e: &trusty_common::control_bus::HarnessEvent) -> String {
+    use trusty_common::control_bus::HarnessPayload;
+    let at = e.at.to_rfc3339();
+    match &e.payload {
+        HarnessPayload::Hook { kind, data } => match data.get("key").and_then(|k| k.as_str()) {
+            Some(key) => format!("{at} daemon {kind} {key}"),
+            None => format!("{at} daemon {kind}"),
+        },
+        other => format!("{at} daemon {other:?}"),
+    }
 }
 
 /// `validate` subcommand — diff a workspace's deployed `.claude/{agents,skills}`
@@ -177,7 +208,7 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
     let complete = if repair && dry_run {
         let report = validate_workspace(&fw);
         println!("repair dry run — nothing will be written");
-        print_gaps(&report.gaps);
+        print_gaps(&report);
         println!("  would {}", report.repair_plan().describe());
         report.is_complete()
     } else if repair {
@@ -197,11 +228,11 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
                 eprintln!("auto-repair did NOT restore the workspace");
             }
         }
-        print_gaps(&outcome.after.gaps);
+        print_gaps(&outcome.after);
         outcome.is_complete()
     } else {
         let report = validate_workspace(&fw);
-        print_gaps(&report.gaps);
+        print_gaps(&report);
         report.is_complete()
     };
 
@@ -219,19 +250,22 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
 }
 
 /// Print each deployment gap as one `  - <description>` line, or a
-/// "no gaps" line when the slice is empty.
+/// "no gaps" line when there is none; #12488: each note first, as `  info:`.
 ///
 /// Why: shared by both branches of [`validate`] so the report formatting
 /// cannot drift between the plain and `--repair` paths.
 /// What: thin formatting loop over [`trusty_mpm::core::deploy_validate::DeploymentGap::describe`].
 /// Test: covered indirectly via `validate`'s own behaviour; the gap
 /// descriptions themselves are unit-tested in `core::deploy_validate`.
-fn print_gaps(gaps: &[trusty_mpm::core::deploy_validate::DeploymentGap]) {
-    if gaps.is_empty() {
-        println!("  no gaps found");
-        return;
+fn print_gaps(report: &trusty_mpm::core::deploy_validate::ValidationReport) {
+    // #12488: a note (no launch record yet) is an info line; it never fails.
+    for note in &report.notes {
+        println!("  info: {note}");
     }
-    for gap in gaps {
+    if report.gaps.is_empty() {
+        println!("  no gaps found");
+    }
+    for gap in &report.gaps {
         println!("  - {}", gap.describe());
     }
 }
@@ -579,6 +613,11 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     // fires once per session and the claim resolves a git-owned project root.
     if event == "SessionStart" && !session_id.is_empty() {
         trusty_mpm::core::savings_sidecar::emit_staged_row_for_session(&session_id);
+        // #12715: record the versions this session's MCP servers launch with.
+        super::mcp_drift_hook::on_session_start(&session_id, stdin_payload.as_ref());
+    }
+    if event == "SessionEnd" && !session_id.is_empty() {
+        super::mcp_drift_hook::on_session_end(&session_id, stdin_payload.as_ref()); // #12715
     }
 
     let tool_name = stdin_payload
@@ -607,6 +646,16 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         return Ok(());
     }
 
+    // #13110: advisory banner for issue text read through Bash. No early
+    // return, unlike PreToolUse: the observer and POST below still run, and
+    // none of them writes stdout (`tests/tm_hook_issue_scan.rs`).
+    if event == "PostToolUse"
+        && let Some(response) =
+            super::hook_issue_scan::post_tool_use_response(stdin_payload.as_ref(), &session_id)
+    {
+        println!("{response}");
+    }
+
     // #10973: measure every tool result and subagent result for compression
     // opportunity. Bounded and fail-open; prints nothing to stdout.
     if event == "PostToolUse" || event == SUBAGENT_STOP_EVENT {
@@ -614,6 +663,10 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     }
     // See G0b IL auto-apply: an IL block in this turn updates this session's ledger.
     super::il_auto_apply::on_hook(&event, stdin_payload.as_ref(), &session_id);
+    // #12897: one PM turn row per main-agent Stop; fail-open, no stdout.
+    if event == "Stop" {
+        super::turn_ledger_hook::on_pm_stop(stdin_payload.as_ref(), &session_id);
+    }
 
     // #2610: on turn-end events (main agent Stop / delegated SubagentStop),
     // flag a final message that "parks" the agent — one that ends the turn to
@@ -899,6 +952,11 @@ pub(crate) async fn attach_cmd(
         }
     }
 }
+
+// #12049: `tm events` daemon-event lines, kept out of the capped `tests.rs`.
+#[cfg(test)]
+#[path = "misc_events_tests.rs"]
+mod events_tests;
 
 // #7278: the parking detector opens a path the hook payload chose, so these
 // cover the screen that decides whether it opens anything at all. Temp dirs

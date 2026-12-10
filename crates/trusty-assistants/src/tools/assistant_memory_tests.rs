@@ -1,0 +1,572 @@
+//! #12453 M47: fact_key corrections, own-palace forget, and the restart proof.
+//!
+//! Why: an assistant must be able to correct a fact (the new value replaces
+//! the old one in recall), forget only its own drawers, and keep a fact
+//! across a trusty-memory restart.
+//! What: the first two tests run `arguments` and `call` against a
+//! `uds_mock` daemon that applies the slot and per-palace rules the real
+//! daemon applies; the third runs against a sandbox daemon started by
+//! `scripts/sandbox_memory_daemon.sh` and is ignored by default.
+//! Test: this module IS the test surface.
+
+use super::*;
+use crate::uds_mock::{self, RpcError};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+/// `(palace, drawer id, fact_key, text)` rows of the mock daemon.
+pub(crate) type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
+
+fn policy(assistant: &str) -> MemoryPolicy {
+    MemoryPolicy {
+        assistant_id: assistant.into(),
+        namespace: crate::assistants::derived_palace(assistant),
+        revision: "r".into(),
+        cross_palace_query: false,
+    }
+}
+
+/// A mock daemon with the real slot and palace rules: a `fact_key` write
+/// replaces the slot's drawer, a forget deletes only within the named palace.
+pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    uds_mock::spawn(move |method: &str, params: Value| {
+        let drawers = drawers.clone();
+        let method = method.to_string();
+        Box::pin(async move {
+            let palace = params["palace"].as_str().unwrap_or_default().to_string();
+            let mut rows = drawers.lock().map_err(|_| RpcError::internal("poisoned"))?;
+            match method.as_str() {
+                "palace_list" => {
+                    let mut palaces: Vec<_> = rows.iter().map(|r| r.0.clone()).collect();
+                    palaces.dedup();
+                    Ok(json!({ "palaces": palaces }))
+                }
+                "palace_create" => Ok(json!({"status":"created"})),
+                "memory_remember" => {
+                    let key = params["fact_key"].as_str().map(str::to_string);
+                    if key.is_some() {
+                        rows.retain(|r| !(r.0 == palace && r.2 == key));
+                    }
+                    let id = format!("d{}", rows.len() + 100);
+                    let text = params["text"].as_str().unwrap_or_default().to_string();
+                    rows.push((palace, id.clone(), key.clone(), text));
+                    let tier = if key.is_some() { "C" } else { "E" };
+                    Ok(json!({"status":"stored","id":id,"tier":tier}))
+                }
+                "memory_recall" | "memory_list" => {
+                    let hits: Vec<_> = rows
+                        .iter()
+                        .filter(|r| r.0 == palace)
+                        .map(|r| json!({"drawer_id": r.1, "content": r.3}))
+                        .collect();
+                    Ok(json!({ "results": hits }))
+                }
+                "memory_forget" => {
+                    let id = params["drawer_id"].as_str().unwrap_or_default();
+                    let before = rows.len();
+                    rows.retain(|r| !(r.0 == palace && r.1 == id));
+                    let status = if rows.len() < before {
+                        "deleted"
+                    } else {
+                        "not_found"
+                    };
+                    Ok(json!({ "status": status, "drawer_id": id, "palace": palace }))
+                }
+                _ => Err(RpcError::method_not_found(&method, &[])),
+            }
+        })
+    })
+    .await
+}
+
+/// Why: #12453 M47 — a `fact_key` write the daemon stores but does not
+/// answer as tier C left the slot's old fact current; the call is an error
+/// that names the stray drawer, so the model can forget it.
+#[tokio::test]
+async fn a_slot_write_the_daemon_did_not_replace_is_an_error() {
+    let one = policy("one");
+    let palace = one.namespace.clone();
+    let daemon = uds_mock::spawn(move |method: &str, _params: Value| {
+        let (method, palace) = (method.to_string(), palace.clone());
+        Box::pin(async move {
+            match method.as_str() {
+                "palace_list" => Ok(json!({ "palaces": [palace] })),
+                "memory_remember" => {
+                    Ok(json!({"status": "stored", "drawer_id": "d-stray", "tier": "E"}))
+                }
+                _ => Err(RpcError::method_not_found(&method, &[])),
+            }
+        })
+    })
+    .await;
+    let error = run(
+        &daemon,
+        &one,
+        "memory_remember",
+        json!({"text": "Favourite colour is teal", "fact_key": "pref:colour/favourite"}),
+    )
+    .await
+    .expect_err("an unreplaced slot is an error")
+    .to_string();
+    assert!(error.contains("did not replace"), "{error}");
+    assert!(error.contains("as drawer d-stray"), "{error}");
+}
+
+/// Run one tool operation for `policy` through the bound argument rules.
+async fn run(
+    daemon: &uds_mock::MockMemoryDaemon,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> anyhow::Result<Value> {
+    let (method, args) = arguments(policy, tool, args).map_err(|e| anyhow::anyhow!(e))?;
+    call(daemon.socket(), policy, &method, args).await
+}
+
+/// One plain `text` write for `policy`, returning the stored drawer id.
+async fn stored_id(
+    daemon: &uds_mock::MockMemoryDaemon,
+    policy: &MemoryPolicy,
+    text: &str,
+) -> String {
+    let stored = run(daemon, policy, "memory_remember", json!({ "text": text }))
+        .await
+        .expect("stored");
+    stored["result"]["id"].as_str().expect("an id").to_string()
+}
+
+/// `(palace, text)` of every drawer the mock holds.
+fn texts(drawers: &Drawers) -> Vec<(String, String)> {
+    drawers
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|r| (r.0.clone(), r.3.clone()))
+        .collect()
+}
+
+/// Why: #13138 review (HIGH) — `replaces` deletes drawers, so a caller
+/// granted `memory_remember` but not `memory_forget` is refused before any
+/// write and the old drawer survives; with forget granted it replaces.
+#[tokio::test]
+async fn replaces_needs_the_forget_grant_and_is_refused_before_any_write() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let one = policy("one");
+    let old = stored_id(&daemon, &one, "Marker is A").await;
+    let correction = json!({"text": "Marker is B", "replaces": [old]});
+
+    let refused = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        correction.clone(),
+        Replaces::Refused,
+    )
+    .await;
+    assert!(refused.is_error(), "{}", refused.content());
+    assert!(
+        refused.content().contains("memory_forget"),
+        "{}",
+        refused.content()
+    );
+    assert!(
+        refused.content().contains("nothing was saved"),
+        "{}",
+        refused.content()
+    );
+    assert_eq!(
+        texts(&drawers),
+        [(one.namespace.clone(), "Marker is A".to_string())]
+    );
+
+    let replaced = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        correction,
+        Replaces::Now,
+    )
+    .await;
+    assert!(!replaced.is_error(), "{}", replaced.content());
+    assert_eq!(
+        texts(&drawers),
+        [(one.namespace.clone(), "Marker is B".to_string())]
+    );
+}
+
+/// Why: #13138 review — a remember-only grant (the built-in `memory-write`
+/// skill) does not grant `memory_forget`; adding it does. This is the grant
+/// [`BoundMemory`] checks before a `replaces`.
+#[test]
+fn a_remember_only_grant_does_not_grant_forget() {
+    let config = |allow: &str| {
+        let raw = format!(
+            "[agent]\nname='fixture'\nrole='assistant'\nmodel='fixture'\ndescription='Synthetic'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='Synthetic'\n[tools]\nallow={allow}\nscopes=['memory.write']\n"
+        );
+        toml::from_str::<crate::agents::AgentConfig>(&raw).expect("config")
+    };
+    let only = config("['memory_remember']");
+    assert!(operation_granted(&only, "memory_remember"));
+    assert!(!forget_granted(&only, "memory_remember"));
+    assert!(!forget_granted(&only, "mcp__ta__memory_remember"));
+    let both = config("['memory_remember', 'memory_forget']");
+    assert!(forget_granted(&both, "memory_remember"));
+}
+
+/// Why: #13138 review (MEDIUM) — a drawer id in `replaces` that is not in the
+/// own palace cannot be removed: the call is an error saying both facts are
+/// stored, the new fact is stored, and the other palace's drawer survives.
+#[tokio::test]
+async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let (one, two) = (policy("one"), policy("two"));
+    let foreign = stored_id(&daemon, &two, "Two's fact").await;
+    let result = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        json!({"text": "One's fact", "replaces": [foreign]}),
+        Replaces::Now,
+    )
+    .await;
+    assert!(result.is_error(), "{}", result.content());
+    assert!(
+        result.content().contains("both are stored"),
+        "{}",
+        result.content()
+    );
+    assert_eq!(
+        texts(&drawers),
+        [
+            (two.namespace.clone(), "Two's fact".to_string()),
+            (one.namespace.clone(), "One's fact".to_string())
+        ]
+    );
+}
+
+/// Why: #13138 review (MEDIUM) — a `replaces` of more than 10 ids, or of a
+/// blank id, is refused before any write; the stored drawers are unchanged.
+#[tokio::test]
+async fn an_oversized_or_blank_replaces_is_refused_before_any_write() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let one = policy("one");
+    let old = stored_id(&daemon, &one, "Marker is A").await;
+    let eleven: Vec<String> = (0..11).map(|n| format!("d{n}")).collect();
+    for replaces in [json!(eleven), json!([" "])] {
+        let result = run_in_policy(
+            daemon.socket(),
+            &one,
+            "memory_remember",
+            json!({"text": "Marker is B", "replaces": replaces}),
+            Replaces::Now,
+        )
+        .await;
+        assert!(result.is_error(), "{replaces}: {}", result.content());
+        assert!(
+            result.content().contains("nothing was saved"),
+            "{}",
+            result.content()
+        );
+        assert_eq!(
+            texts(&drawers),
+            [(one.namespace.clone(), "Marker is A".to_string())]
+        );
+    }
+    assert!(!old.is_empty());
+}
+
+fn contents(recalled: &Value) -> Vec<String> {
+    recalled["result"]["results"]
+        .as_array()
+        .map(|hits| {
+            hits.iter()
+                .filter_map(|h| h["content"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Why: P1 — a correction under the same `fact_key` replaces the prior fact,
+/// so recall returns only the new value; a write with no `fact_key` behaves as
+/// before (every write is a new drawer); a malformed key is refused before
+/// the daemon, which would otherwise store it as an ordinary drawer.
+#[tokio::test]
+async fn fact_key_writes_replace_and_plain_writes_accumulate() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let one = policy("one");
+    for colour in ["teal", "amber"] {
+        run(
+            &daemon,
+            &one,
+            "memory_remember",
+            json!({"text": format!("Favourite colour is {colour}"), "fact_key": "pref:colour/favourite"}),
+        )
+        .await
+        .expect("slot write stored");
+    }
+    let recalled = run(&daemon, &one, "memory_recall", json!({"query": "colour"}))
+        .await
+        .expect("recall");
+    assert_eq!(contents(&recalled), ["Favourite colour is amber"]);
+
+    for _ in 0..2 {
+        run(
+            &daemon,
+            &one,
+            "memory_write",
+            json!({"text": "Walks at noon daily"}),
+        )
+        .await
+        .expect("plain write stored");
+    }
+    let recalled = run(&daemon, &one, "memory_recall", json!({"query": "noon"}))
+        .await
+        .expect("recall");
+    assert_eq!(contents(&recalled).len(), 3, "{recalled}");
+
+    assert!(
+        arguments(
+            &one,
+            "memory_write",
+            json!({"text": "x y z w", "fact_key": "k"})
+        )
+        .is_err(),
+        "a malformed fact_key would reach the daemon"
+    );
+    let (_, args) = arguments(
+        &one,
+        "memory_write",
+        json!({"text": "x y z w", "fact_key": "pref:colour/favourite"}),
+    )
+    .expect("well-formed key");
+    assert!(
+        args["expires_at"].is_string(),
+        "a slot fact needs a lifetime"
+    );
+}
+
+/// Why: P1 — an assistant lists and forgets its own drawers, the palace forced
+/// to its own namespace; another assistant's drawer is refused and survives.
+#[tokio::test]
+async fn forget_removes_own_drawers_and_refuses_another_assistants() {
+    let mut registry = ToolRegistry::new();
+    bind(&mut registry, "one");
+    assert!(registry.contains("memory_forget") && registry.contains("memory_list"));
+
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let (one, two) = (policy("one"), policy("two"));
+    for (who, text) in [(&one, "One keeps this fact"), (&two, "Two keeps this fact")] {
+        run(&daemon, who, "memory_write", json!({ "text": text }))
+            .await
+            .expect("stored");
+    }
+    let id_of = |palace: &str| {
+        drawers
+            .lock()
+            .map(|rows| rows.iter().find(|r| r.0 == palace).map(|r| r.1.clone()))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let (own_id, their_id) = (id_of(&one.namespace), id_of(&two.namespace));
+
+    let listed = run(&daemon, &one, "memory_list", json!({}))
+        .await
+        .expect("list");
+    assert_eq!(contents(&listed), ["One keeps this fact"]);
+
+    assert!(
+        run(
+            &daemon,
+            &one,
+            "memory_forget",
+            json!({ "drawer_id": their_id })
+        )
+        .await
+        .is_err(),
+        "a foreign drawer was forgotten"
+    );
+    assert!(
+        arguments(
+            &one,
+            "memory_forget",
+            json!({"drawer_id": their_id, "palace": two.namespace})
+        )
+        .is_err(),
+        "a foreign palace was accepted"
+    );
+    run(
+        &daemon,
+        &one,
+        "memory_forget",
+        json!({ "drawer_id": own_id }),
+    )
+    .await
+    .expect("own drawer forgotten");
+
+    let left: BTreeMap<String, String> = drawers
+        .lock()
+        .map(|rows| rows.iter().map(|r| (r.0.clone(), r.3.clone())).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        left,
+        BTreeMap::from([(two.namespace.clone(), "Two keeps this fact".to_string())])
+    );
+}
+
+/// Why: #12453 — the launcher's own PATH search found no binary on the remote
+/// gate host, whose wrapper cannot pass `TA_M47_TRUSTY_MEMORY_BIN`, and the test then polled
+/// for minutes before it failed.
+/// What: returns `TA_M47_TRUSTY_MEMORY_BIN` as given; else the first
+/// executable of `$CARGO_TARGET_DIR/debug/trusty-memory` (the workspace
+/// `target/debug/trusty-memory` when unset), then `trusty-memory` on PATH
+/// outside a `shims` dir; panics at once, naming all three, when none exists.
+/// Test: `a_fact_survives_a_daemon_restart`.
+fn trusty_memory_bin() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(bin) = std::env::var_os("TA_M47_TRUSTY_MEMORY_BIN") {
+        return std::path::PathBuf::from(bin);
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let mut candidates = vec![target.join("debug/trusty-memory")];
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("trusty-memory"))
+                .filter(|bin| !bin.components().any(|c| c.as_os_str() == "shims")),
+        );
+    }
+    let executable = |bin: &std::path::Path| {
+        std::fs::metadata(bin)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    match candidates.iter().find(|bin| executable(bin.as_path())) {
+        Some(bin) => bin.clone(),
+        None => panic!(
+            "no trusty-memory binary: TA_M47_TRUSTY_MEMORY_BIN is unset, {} is not an \
+             executable file, and PATH has none outside a shims dir. Supply one: set \
+             TA_M47_TRUSTY_MEMORY_BIN=<path>, or `cargo build -p trusty-memory` into that \
+             target dir, or put trusty-memory on PATH",
+            candidates[0].display()
+        ),
+    }
+}
+
+/// Start the sandbox daemon in `dir` through the repo launcher; wait for RPC.
+async fn start_sandbox(launcher: &std::path::Path, dir: &std::path::Path) -> tokio::process::Child {
+    let mut command = tokio::process::Command::new(launcher);
+    // #12453: resolve the binary here, so a miss fails before the launcher spawns.
+    command.arg("--bin").arg(trusty_memory_bin());
+    let child = command
+        .arg("--dir")
+        .arg(dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("the sandbox launcher starts");
+    let socket = dir.join("data/trusty-memory/trusty-memory.sock");
+    let timeout = std::time::Duration::from_secs(5);
+    for _ in 0..240 {
+        let up = crate::memory::checked_rpc::call_with_timeout(
+            &socket,
+            "palace_list",
+            json!({}),
+            timeout,
+        )
+        .await;
+        if up.is_ok() {
+            return child;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    panic!(
+        "the sandbox trusty-memory daemon never answered at {}",
+        socket.display()
+    );
+}
+
+/// Stop the sandbox daemon through the launcher's `--stop`, by its pidfile.
+async fn stop_sandbox(
+    launcher: &std::path::Path,
+    dir: &std::path::Path,
+    mut child: tokio::process::Child,
+) {
+    let status = tokio::process::Command::new(launcher)
+        .arg("--stop")
+        .arg(dir)
+        .status()
+        .await
+        .expect("the launcher runs --stop");
+    assert!(status.success(), "sandbox --stop failed: {status}");
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait()).await;
+}
+
+/// Why: P3 — a fact saved by an assistant survives a trusty-memory restart and
+/// is recalled from the same assistant palace; its correction stays the
+/// current value after the restart too.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_fact_survives_a_daemon_restart; the test starts and stops the daemon only via \
+            scripts/sandbox_memory_daemon.sh"]
+async fn a_fact_survives_a_daemon_restart() {
+    let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/sandbox_memory_daemon.sh");
+    // Under /tmp: the launcher refuses a socket path longer than 100 bytes.
+    let dir = tempfile::Builder::new()
+        .prefix("m47-")
+        .tempdir_in("/tmp")
+        .expect("sandbox dir");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let one = policy("m47-proof");
+    let write = |colour: &str| {
+        arguments(
+            &one,
+            "memory_remember",
+            json!({"text": format!("The favourite colour of the owner is {colour}"),
+                   "fact_key": "pref:colour/favourite"}),
+        )
+        .expect("write arguments")
+    };
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    for colour in ["teal", "amber"] {
+        let (method, args) = write(colour);
+        call(&socket, &one, &method, args)
+            .await
+            .expect("stored before restart");
+    }
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let (method, args) = arguments(&one, "memory_recall", json!({"query": "favourite colour"}))
+        .expect("recall arguments");
+    let mut recalled = Value::Null;
+    for _ in 0..60 {
+        recalled = call(&socket, &one, &method, args.clone())
+            .await
+            .expect("recall");
+        if recalled.to_string().contains("amber") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+    let text = recalled.to_string();
+    assert!(
+        text.contains("amber"),
+        "the fact did not survive the restart: {text}"
+    );
+    assert!(
+        !text.contains("teal"),
+        "the corrected fact is still current: {text}"
+    );
+    assert_eq!(recalled["namespace"], one.namespace);
+}

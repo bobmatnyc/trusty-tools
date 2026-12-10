@@ -171,6 +171,7 @@ fn ctx<'a>(
         reviewer_model: "openai/gpt-5.4-mini-20260317",
         voice_config: voice,
         coverage_enabled: false,
+        reviewer_max_tokens: None,
     }
 }
 

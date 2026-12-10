@@ -137,8 +137,7 @@ pub(crate) fn bar_style(slot: usize, state: BarState, elapsed_ms: Option<u64>) -
 /// `tests::*` in the sibling `tests.rs`; construction exercises all bars in
 /// hidden mode.
 pub(crate) struct ReindexUi {
-    /// Held to keep the `MultiProgress` draw target alive for the bars' lifetime.
-    #[allow(dead_code)]
+    /// Keeps the draw target alive; `print_note` reads whether it is hidden.
     multi: MultiProgress,
     /// Spinner line at the top: "⟳ <phase> — <index>".
     header: ProgressBar,
@@ -450,6 +449,28 @@ impl ReindexUi {
     /// Test: tested indirectly by the ticker path in `run_reindex_with`.
     pub(crate) fn stats_bar(&self) -> ProgressBar {
         self.stats.clone()
+    }
+
+    /// Print a one-off note line, once, whether or not the bars are drawn.
+    ///
+    /// Why: `ProgressBar::println` drops the line when the draw target is
+    /// hidden (stdout not a TTY), so a note sent only there never reaches a
+    /// piped or scripted run (#13137).
+    /// What: visible bars print the line above them; hidden bars write it to
+    /// `out` (stdout in the driver) instead, never both.
+    /// Test: `cloud_only_note_reaches_output_when_bars_hidden`.
+    pub(crate) fn print_note(
+        &self,
+        line: &str,
+        out: &mut dyn std::io::Write,
+    ) -> std::io::Result<()> {
+        // #13137: a hidden draw target discards println, so write the line directly.
+        if self.multi.is_hidden() {
+            writeln!(out, "{line}")
+        } else {
+            self.stats.println(line);
+            Ok(())
+        }
     }
 
     /// Return a clone of the Embed stage bar (slot 2).

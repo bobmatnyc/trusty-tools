@@ -392,6 +392,22 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
     }
 }
 
+/// The release of the stable set as a whole, reported by `tctl version`.
+///
+/// Why: `tctl version` printed a Phase-0 placeholder, `0.0.0-scaffold`, on a
+/// build bound for the 2.0.0 stack release (#12477). The set [`stable_set`]
+/// lists ships as one release, so its version belongs beside the list.
+///
+/// What: The stack release this build of the set belongs to. It is a release
+/// decision: bump it here, in the same change that cuts a new stack release.
+/// trusty-mpm 2.0.0 is that release (docs/reference/semver-gate.md).
+///
+/// Test: `tests::stack_version_is_strict_semver_release`;
+/// `version_human_line_names_tool_and_stack_version`,
+/// `version_json_is_the_capability_discovery_object` (tests/version_output.rs).
+// #12477: one named source; no manifest exists yet to carry the value.
+pub const STACK_VERSION: &str = "2.0.0";
+
 /// The ordered, agreed STABLE trusty tool set (#1316).
 ///
 /// Why: This is the single source of truth for what `tctl install` brings up and
@@ -480,7 +496,8 @@ pub fn stable_set() -> Vec<StableMember> {
         // Its sched CLI rejects `config`, so no contract verb is forwarded.
         StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
             .without_contract_verbs(),
-        // #12262: 2.0.0 ships the summarizer the agents call. A CLI, not a
+        // #12262: the trusty-mpm 2.0.0 release ships the summarizer the agents
+        // call (crate 0.2.0, tag `trusty-summarizer-v0.2.0`). A CLI, not a
         // daemon; OPTIONAL like tga; before trusty-mpm, whose agents use it.
         // #12262: its CLI has no `config` verb, so no contract verb is forwarded.
         StableMember::new("trusty-summarizer", "trusty-summarizer", false, false)
@@ -736,6 +753,20 @@ pub(crate) fn stable_set_with_published_bus() -> Vec<StableMember> {
 mod tests {
     use super::*;
 
+    /// Why: #12477 — `STACK_VERSION` is hand-bumped at a stack release, so a
+    /// typo or a placeholder must fail here, not reach `tctl version`.
+    /// What: parses it as strict semver with no pre-release and rejects the
+    /// old `0.0.0-scaffold` placeholder.
+    /// Test: This is the test.
+    #[test]
+    fn stack_version_is_strict_semver_release() {
+        assert_ne!(STACK_VERSION, "0.0.0-scaffold");
+        let v = semver::Version::parse(STACK_VERSION)
+            .unwrap_or_else(|e| panic!("STACK_VERSION {STACK_VERSION:?} is not semver: {e}"));
+        assert!(v.pre.is_empty(), "STACK_VERSION has a pre-release: {v}");
+        assert!(v.build.is_empty(), "STACK_VERSION has build metadata: {v}");
+    }
+
     /// Why: The set + its order is the load-bearing contract for install; pin it.
     /// What: Asserts the exact ordered crate-name sequence.
     /// Test: This is the test.
@@ -763,7 +794,7 @@ mod tests {
         );
     }
 
-    /// Why (#12262): a fresh 2.0.0 install placed no `trusty-summarizer`,
+    /// Why (#12262): a fresh trusty-mpm 2.0.0 install placed no `trusty-summarizer`,
     /// though the shipped agent instructions call it. A bare `tctl install`
     /// installs exactly [`stable_set`] minus internal members, so the
     /// summarizer must be a published, non-internal row.

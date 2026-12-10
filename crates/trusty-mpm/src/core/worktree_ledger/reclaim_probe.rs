@@ -103,6 +103,10 @@ impl ReclaimProbe for GitReclaimProbe {
             return Err(OFFLINE_REASON.into());
         }
         let slug = repo_slug_for(repo)?;
+        // #12640: no lookup while a GitHub refusal pause holds in this process.
+        if let Some(reason) = crate::session_manager::worktree_pr_rest::github_refusal() {
+            return Err(reason);
+        }
         let number = pr.to_string();
         let json = worktree_reclaim_gh_gate::shared()
             .poll(repo, &format!("pr-head:{pr}"), || {
@@ -113,7 +117,11 @@ impl ReclaimProbe for GitReclaimProbe {
                     .arg("headRefOid,state,isCrossRepository");
                 run_with_timeout(cmd, GH_TIMEOUT).map_err(|f| f.with_identity(identity))
             })
-            .map_err(|f| format!("`gh pr view {pr}` failed: {f}"))?;
+            .map_err(|f| {
+                // #12640: a refusal pauses every later survey lookup.
+                crate::session_manager::worktree_pr_rest::note_github_failure(&f.to_string());
+                format!("`gh pr view {pr}` failed: {f}")
+            })?;
         parse_merged_head(&json)
     }
 

@@ -118,8 +118,9 @@ impl BoundedRestoreOutcome {
 /// produces the async restore work (typically a closure over `state` + `embedder`
 /// calling `restore_one_index`). Wraps the blocking execution in
 /// `tokio::time::timeout(warmboot_index_timeout())`. On timeout logs the
-/// actionable TCC hint and drops the `JoinHandle` (the blocking thread is
-/// abandoned — accepted). On join-error (panic) logs and skips.
+/// actionable TCC hint and drops the `JoinHandle`; the blocking task keeps
+/// running detached and is not cancelled (#12810). On join-error (panic)
+/// logs and skips.
 ///
 /// Returns a [`BoundedRestoreOutcome`] rather than a `bool` (#4087 review
 /// follow-up): timeout and panic are different failures and callers must be
@@ -176,7 +177,10 @@ where
         }
         Err(_elapsed) => {
             // Timeout: the restore did not complete within the deadline.
-            // The JoinHandle is dropped here, which aborts the spawned task.
+            // #12810: dropping the JoinHandle does NOT abort a `spawn_blocking`
+            // task — the restore keeps running detached and may still register
+            // the index. Callers hold a `RestoreInFlight` guard inside the
+            // closure so no second restore starts meanwhile.
             let is_external = is_likely_external_volume(&root_path);
             if is_external {
                 tracing::warn!(

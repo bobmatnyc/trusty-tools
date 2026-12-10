@@ -1,0 +1,203 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "id_headroom.py": "d5b980803d64603afeac042a593bcc4fe9e8444d",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b"
+  }
+ },
+ "now": 1791600000.0,
+ "cases": [
+  {
+   "name": "empty-store",
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ]
+  },
+  {
+   "name": "missing-root",
+   "root": "missing",
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ]
+  },
+  {
+   "name": "margin-boundary-100-free",
+   "fill": [
+    [
+     "D",
+     1,
+     1055,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "D: 100 free now (100 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ]
+  },
+  {
+   "name": "margin-99-free",
+   "fill": [
+    [
+     "D",
+     1,
+     1056,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "D: 99 free now (under the hard margin 100; 99 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ]
+  },
+  {
+   "name": "floor-boundary-289-free",
+   "fill": [
+    [
+     "A",
+     1,
+     866,
+     "open"
+    ]
+   ],
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ]
+  },
+  {
+   "name": "floor-288-free",
+   "fill": [
+    [
+     "A",
+     1,
+     867,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "A: 288 free now (288 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ]
+  },
+  {
+   "name": "retire-lifts-the-floor-not-the-margin",
+   "fill": [
+    [
+     "T",
+     1,
+     900,
+     "done"
+    ],
+    [
+     "T",
+     901,
+     1100,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "T: 55 free now (under the hard margin 100). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ]
+  },
+  {
+   "name": "retire-clears-the-floor",
+   "fill": [
+    [
+     "G",
+     1,
+     300,
+     "done"
+    ],
+    [
+     "G",
+     301,
+     1000,
+     "open"
+    ]
+   ],
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ]
+  },
+  {
+   "name": "two-prefixes-fail",
+   "fill": [
+    [
+     "D",
+     1,
+     1155,
+     "open"
+    ],
+    [
+     "Q",
+     1,
+     1000,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "D: 0 free now (under the hard margin 100; 0 free after retire, under the 289 floor); Q: 155 free now (155 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ]
+  },
+  {
+   "name": "unknown-prefix-ignored",
+   "fill": [
+    [
+     "Z",
+     1,
+     1155,
+     "open"
+    ]
+   ],
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ]
+  },
+  {
+   "name": "unreadable-collection",
+   "files": {
+    "items": {
+     "mode": 0
+    }
+   },
+   "expect": [
+    false,
+    "id headroom unreadable: PermissionError: [Errno 13] Permission denied: '$ROOT/items'"
+   ]
+  },
+  {
+   "name": "doc-not-json",
+   "files": {
+    "items/D01.json": "{not json"
+   },
+   "expect": [
+    false,
+    "id headroom unreadable: StoreError: unreadable document $ROOT/items/D01.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+   ]
+  },
+  {
+   "name": "root-is-a-file",
+   "root": "file",
+   "expect": [
+    false,
+    "id headroom unreadable: NotADirectoryError: [Errno 20] Not a directory: '$ROOT/items'"
+   ]
+  }
+ ]
+}

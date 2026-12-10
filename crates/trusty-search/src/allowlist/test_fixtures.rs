@@ -78,6 +78,24 @@ pub(crate) fn approve(path: &Path) {
         exclude: Vec::new(),
         extensions: Vec::new(),
         skip_kg: false,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
+    });
+    cfg.save_to(&file).expect("write test allowlist");
+}
+
+/// #13170: approve `path` with a cloud-download budget of `bytes`.
+pub(crate) fn approve_with_download(path: &Path, bytes: u64) {
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let file = allowlist_file();
+    let mut cfg = AllowlistConfig::load_from(&file).expect("load test allowlist");
+    cfg.upsert(AllowlistEntry {
+        path: path.to_path_buf(),
+        download_cloud_docs: Some(bytes),
+        ..AllowlistEntry::default()
     });
     cfg.save_to(&file).expect("write test allowlist");
 }
@@ -106,4 +124,62 @@ pub(crate) fn denylisted_root(prefix: &str) -> (tempfile::TempDir, PathBuf) {
         canonical.display()
     );
     (dir, canonical)
+}
+
+/// A fake `$HOME` under a tempdir, active for the current thread only.
+///
+/// Why (#13137): tests need a `~/Library/CloudStorage/...` folder without
+/// touching a real home and without changing the process-wide `HOME`, which
+/// other tests read concurrently.
+/// What: sets `sensitive::TEST_HOME` for this thread to the canonical tempdir;
+/// `Drop` clears it. [`FakeHome::library_folder`] creates a cloud-storage
+/// folder under the fake `Library` and returns its canonical path.
+/// Test: used by `sensitive_tests.rs` and `tests_sensitive_optin_13137.rs`.
+pub(crate) struct FakeHome {
+    _dir: tempfile::TempDir,
+    pub(crate) home: PathBuf,
+}
+
+impl FakeHome {
+    pub(crate) fn new() -> Self {
+        let dir = tempfile::tempdir().expect("fake home tempdir");
+        let home = std::fs::canonicalize(dir.path()).expect("canonical fake home");
+        super::sensitive::TEST_HOME.with(|h| *h.borrow_mut() = Some(home.clone()));
+        Self { _dir: dir, home }
+    }
+
+    /// `<fake home>/Library/CloudStorage/Provider-account/<name>`, created.
+    pub(crate) fn library_folder(&self, name: &str) -> PathBuf {
+        let p = self
+            .home
+            .join("Library/CloudStorage/Provider-account")
+            .join(name);
+        std::fs::create_dir_all(&p).expect("create fake library folder");
+        std::fs::canonicalize(&p).expect("canonical library folder")
+    }
+}
+
+impl Drop for FakeHome {
+    fn drop(&mut self) {
+        super::sensitive::TEST_HOME.with(|h| *h.borrow_mut() = None);
+    }
+}
+
+/// An [`AllowlistPaths`] under `dir` whose allowlist holds one entry for
+/// `root`, flagged or not (#13137).
+pub(crate) fn single_entry_paths(dir: &Path, root: &Path, flagged: bool) -> AllowlistPaths {
+    let paths = AllowlistPaths::default()
+        .with_allowlist(dir.join("allowlist-13137.toml"))
+        .with_project_paths(dir.join("no-projects.json"));
+    let cfg = AllowlistConfig {
+        entries: vec![AllowlistEntry {
+            path: root.to_path_buf(),
+            allow_sensitive_path: flagged,
+            sensitive_classes: super::sensitive_classes(root),
+            ..AllowlistEntry::default()
+        }],
+    };
+    cfg.save_to(&paths.allowlist_file())
+        .expect("write allowlist");
+    paths
 }

@@ -23,12 +23,13 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 
+use crate::action_cap::DEFAULT_MAX_ACTIONS;
 use crate::app_identity::check_same;
 use crate::broker::{Broker, Ctx, Inner, base, refusal};
 use crate::consent::{
     self, DIALOG_CODE_TTL, DialogOutcome, GRANT_CODE_TTL, Prompt, PromptKind, STRIKE_LIMIT, Strikes,
 };
-use crate::grants::{DEFAULT_IDLE_TTL, DEFAULT_TTL, Grant, Grants, OperatorMint};
+use crate::grants::{DEFAULT_IDLE_TTL, DEFAULT_TTL, Grant, GrantError, Grants, OperatorMint};
 use crate::launcher::Launcher;
 use crate::manifest::LeaseScope;
 
@@ -43,6 +44,8 @@ pub struct GrantRequest {
     pub allow_sensitive: bool,
     /// Start time of the resolved process; set from the resolver, never the wire.
     pub started_us: u64,
+    /// Counted actions the grant allows (#12941); 0 is refused when the request is checked.
+    pub max_actions: u32,
 }
 
 impl GrantRequest {
@@ -73,6 +76,14 @@ impl GrantRequest {
                 .ok_or_else(|| bad("tools must be a list of names"))?,
         };
         let secs = |k: &str, d: f64| req.get(k).map_or(Some(d), Value::as_f64);
+        // #12941: absent means the default cap; a non-number or one past u32 is a bad request.
+        let max_actions = match req.get("max_actions") {
+            None => DEFAULT_MAX_ACTIONS,
+            Some(v) => v
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| bad("max_actions must be a whole number"))?,
+        };
         Ok(GrantRequest {
             bundle_id: bundle_id.to_owned(),
             scope: LeaseScope { pid, window_id },
@@ -82,6 +93,7 @@ impl GrantRequest {
                 .ok_or_else(|| bad("idle_ttl must be seconds"))?,
             allow_sensitive: req.get("allow_sensitive") == Some(&json!(true)),
             started_us: 0,
+            max_actions,
         })
     }
 }
@@ -139,7 +151,9 @@ impl ConsentState {
 pub fn grant_view(g: &Grant, now: f64) -> Value {
     json!({"id": g.id, "bundle_id": g.bundle_id, "pid": g.scope.pid, "window_id": g.scope.window_id,
         "tools": g.tools, "expires_in": (g.expires_at - now).max(0.0).round(),
-        "state": g.dead_reason(now).unwrap_or("live"), "sensitive": g.sensitive})
+        "state": g.dead_reason(now).unwrap_or("live"), "sensitive": g.sensitive,
+        "max_actions": g.max_actions, "actions_used": g.actions_used,
+        "actions_remaining": g.actions_remaining()})
 }
 
 impl<L: Launcher> Broker<L> {
@@ -218,7 +232,9 @@ impl<L: Launcher> Broker<L> {
             Err(e) => return inner.refuse(rec, "random_failed", &e.to_string()),
         };
         rec.insert("dialog".into(), json!("confirmed"));
-        let reply = inner.audited(rec, json!({"ok": true, "result": {"challenge": challenge}}));
+        // #12942: the CLI stops waiting for the code when it expires.
+        let result = json!({"challenge": challenge, "code_expires_in": DIALOG_CODE_TTL});
+        let reply = inner.audited(rec, json!({"ok": true, "result": result}));
         if reply["ok"] == json!(true) {
             let pending = Pending {
                 req: parsed,
@@ -401,11 +417,67 @@ impl<L: Launcher> Inner<L> {
     pub(crate) fn revoke(
         &mut self,
         id: &str,
-        mut rec: Map<String, Value>,
+        rec: Map<String, Value>,
         ctx: &Ctx,
         now: f64,
     ) -> Value {
         let result = self.grants.revoke(id);
+        self.end_grant(id, result, rec, ctx, now)
+    }
+
+    /// Operator op `abort [grant_id]` (#12940): end one grant, or every grant not yet revoked.
+    ///
+    /// Why: one deliberate stop that the agent reads as `operator_abort`, never
+    /// as an expiry it might retry its way around.
+    /// What: runs the revoke path on each grant with the abort reason (persisted
+    /// before the audit line, so a failed audit write still leaves it revoked)
+    /// and audits each under op `abort` with the session (the audit adds `ts`). Answers the
+    /// first failure, else the list of aborted ids. No un-abort exists: a new
+    /// grant with a new dialog code is the only way back.
+    /// Test: `abort_refuses_later_calls_with_operator_abort`,
+    /// `abort_audit_failure_still_blocks`, `abort_without_an_id_ends_every_live_grant_and_a_new_grant_re_enables`.
+    pub(crate) fn abort(
+        &mut self,
+        id: &str,
+        rec: Map<String, Value>,
+        ctx: &Ctx,
+        now: f64,
+    ) -> Value {
+        let ids: Vec<String> = if id.is_empty() {
+            self.grants
+                .iter()
+                .filter(|g| !g.aborted && g.dead_reason(now).is_none())
+                .map(|g| g.id.clone())
+                .collect()
+        } else {
+            vec![id.to_owned()]
+        };
+        let mut failed = None;
+        for grant in &ids {
+            let result = self.grants.abort(grant);
+            let reply = self.end_grant(grant, result, rec.clone(), ctx, now);
+            if reply["ok"] != json!(true) && failed.is_none() {
+                failed = Some(reply);
+            }
+        }
+        if let Some(reply) = failed {
+            return reply;
+        }
+        if ids.is_empty() {
+            return self.audited(rec, json!({"ok": true, "result": {"aborted": ids}}));
+        }
+        json!({"ok": true, "result": {"aborted": ids}})
+    }
+
+    /// The part of revoke and abort after the table changed: drop codes, claims, journal; audit.
+    fn end_grant(
+        &mut self,
+        id: &str,
+        result: Result<(), GrantError>,
+        mut rec: Map<String, Value>,
+        ctx: &Ctx,
+        now: f64,
+    ) -> Value {
         self.journals.remove(id);
         self.consent.drop_codes(id);
         let moved = self.lease.drop_grant(id, now);

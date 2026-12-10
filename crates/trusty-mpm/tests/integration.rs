@@ -19,6 +19,8 @@
 // #8545: `common` arms the home-write fence before `main`.
 mod common;
 
+// #12308 AC2: a binder killed between spawn and bind leaves no unbound Architect.
+mod architect_binder_killed_12308;
 // #10571 Phase 2: the Architect's clear chain on a fresh install.
 mod architect_turn_active_chain_10571;
 mod catalog_sync_idempotent;
@@ -108,6 +110,8 @@ mod tm_hook_egress_pm_dm_11194;
 // #9923: the egress guard taints a hook-less id under a live mark.
 mod tm_hook_egress_lazy_taint_9923;
 mod tm_hook_idle_parking;
+// #13110: the PostToolUse issue-injection banner owns stdout alone.
+mod tm_hook_issue_scan;
 // #9167: relays through `tm hook` reach the bus as `message` events.
 mod tm_hook_message_events_9167;
 mod tm_hook_notification_8392;
@@ -125,6 +129,8 @@ mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;
 // #11353: GP-051 on the live `Agent` dispatch path.
 mod tm_hook_pm_guard_fable_11353;
+// #12897: GP-057, the PM dispatch's `Task:` line, in both modes.
+mod tm_hook_pm_guard_task_ref_12897;
 // #10033: `tm fleet relaunch` denied for every hooked session, under each bypass.
 mod tm_hook_pm_guard_fleet_relaunch_10033;
 mod tm_hook_pm_guard_head_switch;
@@ -144,6 +150,8 @@ mod tm_hook_pm_guard_pem_consumers;
 // #8928 step 7: the Write/Edit protected-path check.
 mod tm_hook_pm_guard_protected_paths_8928;
 mod tm_hook_pm_guard_refusing_daemon_9526;
+// #13183: `[pm_guard.rules] secrets = false` through the real hook.
+mod tm_hook_pm_guard_rule_keys_13183;
 mod tm_hook_pm_guard_secret_batch;
 // #9791: `file -f`/`-m` on a secret file under each bypass and for the Architect.
 mod tm_hook_pm_guard_secret_file_list_9791;
@@ -170,6 +178,12 @@ mod tm_hook_session_start_taint_8433;
 mod tm_hook_standing_rules_10960;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg.
 mod tm_hook_turn_task_11398;
+// #12897: per-turn rows written by the hooks, read back by `tm turns`.
+mod tm_turn_ledger_12897;
+// #12715: a trusty-* MCP server older than its installed binary gets a notice.
+mod tm_hook_mcp_drift_12715;
+// #9389: the human-prompt capture exits 0 with the daemon down.
+mod tm_hook_capture_prompt_9389;
 // #10575: the warn-only completion-evidence Stop check.
 mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.

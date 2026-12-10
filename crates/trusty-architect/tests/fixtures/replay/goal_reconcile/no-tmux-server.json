@@ -1,0 +1,67 @@
+{
+  "version": 3,
+  "argv": [
+    "--root",
+    "local/owner-queue",
+    "--il",
+    "local/il",
+    "--improvements",
+    "local/improvements"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/il/.trusty-mpm/datg/state.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"G\": \"03\",\n  \"D\": \"01\",\n  \"A\": \"01\",\n  \"T\": \"3a\"\n },\n \"goals\": [\n  {\n   \"id\": \"aq-G01\",\n   \"maps\": \"G01\"\n  }\n ],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T0b\",\n   \"status\": \"open\",\n   \"maps\": \"G02\",\n   \"progress_at\": \"2026-11-27T09:30Z\"\n  },\n  {\n   \"id\": \"aq-T1c\",\n   \"status\": \"parked\",\n   \"goal\": \"aq-G01\",\n   \"progress_at\": \"2026-11-27T10:00:00Z\"\n  },\n  {\n   \"id\": \"aq-T2d\",\n   \"status\": \"done\",\n   \"maps\": \"G03\"\n  }\n ],\n \"session\": {}\n}\n",
+    "local/improvements/ledger.jsonl": "{\"ts\": \"2026-11-20T00:00:00Z\", \"event\": \"filed\"}\n{\"ts\": \"2026-11-25T12:00:00Z\", \"event\": \"added\"}\n{\"ts\": \"2026-11-26T12:00Z\", \"event\": \"added\"}\n{\"ts\": \"2026-11-24T12:00:00Z\", \"event\": \"added\"}\nnot json\n[1]\n",
+    "local/improvements/runs/2026-11-24-curator.md": "# run\n",
+    "local/improvements/runs/notes.md": "# not a run\n",
+    "local/owner-queue/goals/G01.json": "{\n \"lifecycle\": \"active\",\n \"rank\": 1,\n \"kind\": \"directed\",\n \"title\": \"parse\",\n \"finish_line\": \"\",\n \"sessions\": [\n  \"pm-alpha\",\n  \"pm-beta\"\n ],\n \"version\": 2\n}\n",
+    "local/owner-queue/goals/G02.json": "{\n \"lifecycle\": \"active\",\n \"rank\": \"2\",\n \"kind\": \"factory\",\n \"title\": \"ship\",\n \"sessions\": [\n  \"pm-gamma\"\n ],\n \"version\": 1\n}\n",
+    "local/owner-queue/goals/G03.json": "{\n \"lifecycle\": \"active\",\n \"kind\": \"directed\",\n \"finish_line\": \"all green\",\n \"sessions\": [],\n \"version\": 1\n}\n",
+    "local/owner-queue/goals/G04.json": "{\n \"lifecycle\": \"done\",\n \"rank\": 0,\n \"kind\": \"directed\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/D1d.json": "{\n \"kind\": \"decision\",\n \"status\": \"open\",\n \"goal\": \"G01\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1a.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"goal\": \"G01\",\n \"session\": \"pm-alpha\",\n \"progress_at\": \"2026-11-27T08:00:00Z\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1b.json": "{\n \"kind\": \"task\",\n \"status\": \"done\",\n \"goal\": \"G02\",\n \"updated\": \"2026-11-27T01:00Z\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1c.json": "{\n \"kind\": \"task\",\n \"status\": \"done\",\n \"goal\": \"G02\",\n \"updated\": \"2026-11-20T01:00:00Z\",\n \"version\": 1\n}\n"
+  },
+  "reads": [
+    "local/il/.trusty-mpm/datg/state.json",
+    "local/improvements/ledger.jsonl",
+    "local/improvements/runs/2026-11-24-curator.md",
+    "local/improvements/runs/notes.md",
+    "local/owner-queue/goals/G01.json",
+    "local/owner-queue/goals/G02.json",
+    "local/owner-queue/goals/G03.json",
+    "local/owner-queue/goals/G04.json",
+    "local/owner-queue/items/D1d.json",
+    "local/owner-queue/items/T1a.json",
+    "local/owner-queue/items/T1b.json",
+    "local/owner-queue/items/T1c.json"
+  ],
+  "stdout": "{\"goal\":\"G01\",\"rank\":1,\"kind\":\"directed\",\"open\":1,\"done_24h\":0,\"last_progress_at\":\"2026-11-27T10:00:00Z\",\"live_sessions\":[],\"idle_sessions\":[],\"flags\":[\"finish_line_missing\",\"session_not_live\"]}\n{\"goal\":\"G02\",\"rank\":\"2\",\"kind\":\"factory\",\"open\":1,\"done_24h\":1,\"last_progress_at\":\"2026-11-27T09:30:00Z\",\"live_sessions\":[],\"idle_sessions\":[],\"flags\":[\"session_not_live\"]}\n{\"goal\":\"G03\",\"rank\":null,\"kind\":\"directed\",\"open\":0,\"done_24h\":0,\"last_progress_at\":null,\"live_sessions\":[],\"idle_sessions\":[],\"flags\":[\"no_work\",\"no_progress_72h\"]}\n{\"improvements\":{\"last_consolidation\":\"2026-11-24T00:00:00Z\",\"last_filed\":\"2026-11-20T00:00:00Z\",\"new_since\":2,\"flags\":[\"curator_consolidation_stale\",\"no_filing_7d\"]}}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "tmux": [
+        {
+          "stdout": "",
+          "stderr": "no server running\n",
+          "exit": 1
+        }
+      ]
+    },
+    "calls": [
+      [
+        "tmux",
+        "ls",
+        "-F",
+        "#{session_name}"
+      ]
+    ]
+  },
+  "clock": 1795784400
+}

@@ -18,8 +18,9 @@
 //! checks the peer's uid, reads the first line under the ingest cap and idle
 //! timeout, and hands the connection to `ingest` or to the JSON-RPC router
 //! that serves `events.subscribe` (`crate::subscribe`), `events.health`
-//! (`crate::health`, #10901) and `events.console_metrics`
-//! (`crate::console_metrics`, #10906).
+//! (`crate::health`, #10901), `events.console_metrics`
+//! (`crate::console_metrics`, #10906) and, when the daemon opened its queue,
+//! `events.queue.*` (`crate::queue`, #13151).
 //! Test: `super::serve_tests`, `super::tests` (the moved ingest tests), and
 //! `tests/daemon_wire.rs`, `tests/daemon_exit.rs` over the real binary.
 
@@ -41,6 +42,7 @@ use trusty_common::uds::{
 
 use crate::bus::EventBus;
 use crate::ingest::{self, LineRead, READ_IDLE_TIMEOUT};
+use crate::queue::{self, Queue};
 use crate::subscribe;
 use crate::{console_metrics, health};
 
@@ -169,8 +171,20 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    /// The shared state for connections on `bus` under `limits`.
+    /// The shared state for connections on `bus` under `limits`, with no
+    /// queue methods. The daemon always passes its queue (#13151).
+    #[cfg(test)]
     pub(crate) fn new(bus: Arc<EventBus>, limits: ServeLimits) -> Self {
+        Self::with_queue(bus, limits, None)
+    }
+
+    /// [`Connection::new`], also serving the `events.queue.*` methods over
+    /// `queue` when one is given (#13151).
+    pub(crate) fn with_queue(
+        bus: Arc<EventBus>,
+        limits: ServeLimits,
+        queue: Option<Arc<Queue>>,
+    ) -> Self {
         // See #10901: `events.health` shares the router and the peer check;
         // uptime counts from here, when the daemon begins serving.
         // #10906: `events.console_metrics` too.
@@ -181,6 +195,11 @@ impl Connection {
             started_at,
         );
         let router = console_metrics::register(router, Arc::clone(&bus), started_at);
+        // See #13151.
+        let router = match queue {
+            Some(queue) => queue::register(router, queue),
+            None => router,
+        };
         Self {
             router,
             bus,
@@ -189,7 +208,20 @@ impl Connection {
     }
 }
 
-/// Accept and serve connections until `shutdown` resolves.
+/// [`serve_with_queue`] with no queue methods.
+// #13151: the daemon calls `serve_with_queue`; this form serves the tests.
+#[cfg(test)]
+pub(crate) async fn serve_with<A: Accept>(
+    acceptor: &A,
+    bus: Arc<EventBus>,
+    limits: ServeLimits,
+    shutdown: impl Future<Output = ()> + Send,
+) -> Result<(), ServeError> {
+    serve_with_queue(acceptor, bus, None, limits, shutdown).await
+}
+
+/// Accept and serve connections until `shutdown` resolves, serving the
+/// `events.queue.*` methods over `queue` when one is given (#13151).
 ///
 /// Why: one task per connection, so a slow producer or a long subscription
 /// never delays another connection's accept. The permit is taken before the
@@ -205,14 +237,16 @@ impl Connection {
 /// Test: `super::serve_tests::the_accept_loop_gives_up_after_its_error_budget`,
 /// `super::serve_tests::accept_errors_below_the_budget_do_not_stop_the_loop`,
 /// `super::tests::connections_beyond_the_limit_wait_for_a_free_slot`,
-/// `super::tests::shutdown_is_observed_while_the_connection_pool_is_saturated`.
-pub(crate) async fn serve_with<A: Accept>(
+/// `super::tests::shutdown_is_observed_while_the_connection_pool_is_saturated`,
+/// `tests/daemon_queue.rs::a_queued_message_survives_a_restart_until_its_ack`.
+pub(crate) async fn serve_with_queue<A: Accept>(
     acceptor: &A,
     bus: Arc<EventBus>,
+    queue: Option<Arc<Queue>>,
     limits: ServeLimits,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<(), ServeError> {
-    let shared = Arc::new(Connection::new(bus, limits));
+    let shared = Arc::new(Connection::with_queue(bus, limits, queue));
     let semaphore = Arc::new(Semaphore::new(limits.max_connections.max(1)));
     let budget = limits.accept_error_budget.max(1);
     let mut failures = 0u32;

@@ -221,7 +221,7 @@ needs `python3`. It reads the hook input on stdin (`tool_name`,
 | `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` | deny: the reason lists the `size`, `summarize`, `find` and `read` commands for that file |
 | `.txt`, `.text`, `.md`, `.markdown` at 15,000 tokens or more (characters / 4, rounded up) | deny, same reason |
 | `.xlsx`, source code, smaller text, anything else | allow |
-| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` when `trusty-summarizer worker` reports `worker_missing`, `worker_protocol` or `worker_spawn_failed` (no worker, one of another build, or one that cannot start) | allow, with a note on stderr: the agent reads the file directly (#12470). Any other outcome (a CLI without `worker`, a timeout, unparseable output) keeps the deny |
+| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` when `trusty-summarizer worker` reports `worker_missing`, `worker_protocol` or `worker_spawn_failed` (no worker, one of another build, or one that cannot start) | allow, with a note on stderr: the agent reads the file directly. Any other outcome (a CLI without `worker`, a timeout, unparseable output) keeps the deny |
 | `trusty-summarizer` not on `PATH`, file missing, bad input, any error | allow, with a note on stderr |
 
 Allow is exit 0 with no output, so the session's own permission rules
@@ -463,7 +463,7 @@ directory, work), then `PATH`. When none is found, each document gets a
 `worker_missing` error record and text files still work. The record's
 message ends with the fallback, "read the document directly": the agent
 instructions (BASE-AGENT, "Read Long Documents") send the agent to read the
-file itself, and the Read hook lets that Read through (#12470).
+file itself, and the Read hook lets that Read through.
 
 Per-file failures and their record `kind`:
 
@@ -533,8 +533,7 @@ cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-f
 ```
 
 The release archive must carry both binaries side by side, so a release
-install converts PDF and Office files with no further step (#12470;
-`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
+install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
 From source, install both binaries into one directory, so the CLI finds the
 worker beside itself:
 

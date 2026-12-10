@@ -193,6 +193,12 @@ fn architect_hook_settings_golden() {
             turn_task.to_string().contains(" hook --turn-task"),
             "{turn_task}"
         );
+        // #9389: and the PM's prompt-capture group, right before it.
+        let capture = pm_submit.pop().expect("the PM prompt-capture group");
+        assert!(
+            capture.to_string().contains(" hook --capture-prompt"),
+            "{capture}"
+        );
         // #10575: likewise the PM's completion-evidence group, its last `Stop` group.
         let evidence = expected["hooks"]["Stop"]
             .as_array_mut()

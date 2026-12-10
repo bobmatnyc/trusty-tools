@@ -217,3 +217,32 @@ async fn handoff_to_tc_prints_the_handle_once_per_key() {
     let _ = stop.send(());
     server.await.expect("server");
 }
+
+/// Why: #13006 — `ta handoff verify` answers bad stdin with exit 2 and the
+/// single line `fail malformed`, before any Keychain read or store access,
+/// so this runs on every host without the login Keychain.
+/// Test: itself.
+#[test]
+fn handoff_verify_refuses_bad_stdin_with_exit_2_and_one_line() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let env = Env::new();
+    let inputs: [&[u8]; 4] = [b"", b"[]", b"{\"contract\":2}", b"not json"];
+    for input in inputs {
+        let mut child = common::ta(&env.home)
+            .env("TRUSTY_DATA_DIR_OVERRIDE", env.data.path())
+            .args(["handoff", "verify"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn ta");
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(input).expect("write stdin");
+        drop(stdin);
+        let out = child.wait_with_output().expect("wait");
+        assert_eq!(out.status.code(), Some(2), "{input:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "fail malformed\n");
+        assert!(!env.data.path().join("approval-proof-nonces.v1").exists());
+    }
+}

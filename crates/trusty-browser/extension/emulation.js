@@ -63,12 +63,13 @@ globalThis.TrustyEmulation = (() => {
     return named("unknown", "Chrome refused the debugger for this page (see cause); reload the tab and retry");
   }
   // #12438: an attach Chrome has not answered within ATTACH_WAIT; no click was sent.
+  // #12446: `hung` (never relayed) keeps this refusal from act()'s script-click fallback.
   function hung(tabId) {
-    return refuse("DebuggerBusy", {tab:tabId, holder:"unknown",
+    return Object.assign(refuse("DebuggerBusy", {tab:tabId, holder:"unknown",
       cause:`chrome.debugger.attach did not answer within ${ATTACH_WAIT} ms`,
       next:"Chrome did not answer the debugger for this page; another extension's in-page menu or popup, often a " +
         "password manager's, can hold it: close it, or turn off that extension's site access for this site, then " +
-        "retry; if it persists, reload the tab"});
+        "retry; if it persists, reload the tab"}), {hung:true});
   }
   // Attaches, or detaches our own leftover once (`clear`: no command of ours runs) and attaches again; every
   //   other refusal is `busy`'s named DebuggerBusy.

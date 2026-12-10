@@ -11,7 +11,7 @@
 # How it is gated: docs/reference/content-release.md
 
 [bundle]
-version = "2.7.3"
+version = "2.7.4"
 schema_major = 1
 
 [[member]]
@@ -187,6 +187,10 @@ path = "agents/trusty-agents/agents/izzie/persona.md"
 version = "1.0.0"
 
 [[member]]
+path = "agents/trusty-agents/agents/izzie/skills/metro-north/instructions.md"
+version = "0.1.0"
+
+[[member]]
 path = "agents/trusty-agents/agents/writing-assistant/persona.md"
 version = "1.0.0"
 
@@ -220,7 +224,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/trusty-code/pm.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/trusty-code/qa-agent.md"
@@ -229,6 +233,10 @@ version = "0.1.0"
 [[member]]
 path = "agents/trusty-code/qa.md"
 version = "0.1.0"
+
+[[member]]
+path = "agents/trusty-code/research.md"
+version = "0.3.0"
 
 [[member]]
 path = "agents/trusty-code/ticketing.md"
@@ -312,7 +320,7 @@ version = "0.1.0"
 
 [[member]]
 path = "instructions/architect/skills/architect-operating-rules.md"
-version = "0.3.0"
+version = "0.3.1"
 
 [[member]]
 path = "instructions/architect/skills/architect-owner-model.md"
@@ -336,7 +344,7 @@ version = "0.4.0"
 
 [[member]]
 path = "instructions/architect/skills/architect-tmux-ops.md"
-version = "0.2.0"
+version = "0.2.1"
 
 [[member]]
 path = "instructions/architect/skills/architect-workflow.md"
@@ -348,7 +356,7 @@ version = "0.1.0"
 
 [[member]]
 path = "instructions/architect/skills/tm-fleet-check.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "instructions/architect/skills/trusty-tools.md"
@@ -616,11 +624,11 @@ version = "1.0.3"
 
 [[member]]
 path = "skills/tm-cli-operations.md"
-version = "1.1.1"
+version = "1.1.2"
 
 [[member]]
 path = "skills/tm-delegation-patterns.md"
-version = "1.3.1"
+version = "1.3.2"
 
 [[member]]
 path = "skills/tm-doctor.md"
@@ -637,6 +645,10 @@ version = "0.1.0"
 [[member]]
 path = "skills/tm-git-file-tracking.md"
 version = "1.0.0"
+
+[[member]]
+path = "skills/tm-guards.md"
+version = "0.1.0"
 
 [[member]]
 path = "skills/tm-init.md"
@@ -688,11 +700,11 @@ version = "1.0.0"
 
 [[member]]
 path = "skills/tm-ticketing.md"
-version = "2.3.1"
+version = "2.4.0"
 
 [[member]]
 path = "skills/tm-tool-usage-guide.md"
-version = "1.0.4"
+version = "1.0.5"
 
 [[member]]
 path = "skills/tm-verification-protocols.md"
@@ -700,7 +712,7 @@ version = "1.1.1"
 
 [[member]]
 path = "skills/tm-workflow.md"
-version = "2.5.0"
+version = "2.5.1"
 
 [[member]]
 path = "skills/tm.md"

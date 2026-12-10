@@ -10,6 +10,7 @@
 //! of `crate::core::architect_core::ARCHITECT_CORE`).
 //! Test: `guard_policy_tests.rs`.
 
+use super::dispatch::*;
 use super::egress::*;
 use super::{GuardPolicy, Role, policy};
 
@@ -27,6 +28,9 @@ const SECRET_LOCATIONS: Option<&str> = Some("secret locations only");
 const EXACT_PANE_TARGETS: Option<&str> = Some("exact pane targets");
 const CHECKPOINT_FIRST: Option<&str> = Some("checkpoint first");
 const SHARED_TARGETS: Option<&str> = Some("shared target directories");
+// #13183: the one declaration of the `[pm_guard.rules]` key GP-007 and GP-056 share;
+// it lifts only the arms the cited false positives (#10567, #12361) hit.
+const SECRETS_KEY: &str = "secrets";
 
 /// A refusal whose audit label has no entry; still a refusal (#10641).
 pub static POLICY_LOOKUP_MISS: GuardPolicy = policy(
@@ -108,6 +112,10 @@ pub static SECRET_FILE_READ: GuardPolicy = policy(
     ALL,
     true,
     SECRET_LOCATIONS,
+)
+.lifted_by(
+    SECRETS_KEY,
+    "in a script the Bash command runs, only: a secret-file name in its body, a body the guard cannot read or parse, a script path computed at run time. Still on: credential print, nested read and env dump, launchd plist (inline and in a script body), a secret file the command itself names, and the Read-tool check",
 );
 
 pub static KUZU_STORE_READ: GuardPolicy = policy(
@@ -445,18 +453,6 @@ pub static TMUX_KILL_SERVER: GuardPolicy = policy(
     CHECKPOINT_FIRST,
 );
 
-/// #11353 (owner ruling Dq7): the Fable cap, applied where a live subagent's
-/// model is decided — the PM's `Agent`/`Task` dispatch.
-pub static FABLE_CAP: GuardPolicy = policy(
-    "GP-051",
-    "fable-cap",
-    "Only PM, engineer (incl. any *-engineer) and research agents run on a Fable model; any other dispatch that would is refused.",
-    "#11353 (owner ruling Dq7)",
-    PM_ARCHITECT,
-    false,
-    GUARD_STAYS_ON,
-);
-
 /// #10574: a replacing write to a registered artifact (`[stale_copy] paths`)
 /// starts from the version last observed, or is refused (owner ruling Dr8 B).
 pub static STALE_INPUT_HASH: GuardPolicy = policy(
@@ -500,6 +496,21 @@ pub static PROCESS_NAME_KILL: GuardPolicy = policy(
     AGENT,
     true,
     None,
+);
+
+// #10567 phase 2: a computed command word is not a secret read; its own label.
+pub static COMPUTED_COMMAND: GuardPolicy = policy(
+    "GP-056",
+    "computed-command",
+    "No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal.",
+    "#10567",
+    ALL,
+    true,
+    SECRET_LOCATIONS,
+)
+.lifted_by(
+    SECRETS_KEY,
+    "the whole check: a computed command word in an sh -c, bash -c or eval string. GP-007's credential-print and launchd-plist checks stay on",
 );
 
 /// Every entry once, in id order.
@@ -560,4 +571,6 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &LOCKED_PATH_WRITE,
     &LIVE_ROOT_REMOVAL,
     &PROCESS_NAME_KILL,
+    &COMPUTED_COMMAND,
+    &TASK_REF,
 ];

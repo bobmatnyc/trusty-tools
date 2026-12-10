@@ -25,8 +25,10 @@ pub mod dream;
 // name `trusty_common::embedder`.
 pub(crate) mod embed;
 mod error;
+// #9389: the write-only `prompts` room.
 #[cfg(test)]
 mod error_tests;
+pub(crate) mod excluded_rooms;
 pub mod filter;
 // #9278 T3d: test-only, crate-private (owner ruling: narrow, not delete).
 #[cfg(test)]

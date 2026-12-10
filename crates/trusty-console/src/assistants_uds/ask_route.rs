@@ -5,10 +5,10 @@
 //! route that makes a model run. Three of them apply here, on top of the
 //! router-wide ones: the routes refuse a request no gated listener admitted,
 //! the POST needs a same-origin `Origin`, and each ask is logged with its peer.
-//! What: [`router`] mounts the three assistants routes behind
+//! What: [`router`] mounts the assistants routes behind
 //! [`require_gated_listener`], and the POST behind [`require_same_origin`] and
 //! a body cap. [`ask_handler`] validates, dials the instance's running daemon
-//! through [`ask_socket`], maps the outcome to a status, and logs one line.
+//! through [`ask_socket_with_surface`], maps the outcome to a status, and logs one line.
 //! Test: `tests/assistants_ask.rs`, `gate_tests.rs`.
 
 use std::path::PathBuf;
@@ -17,20 +17,21 @@ use std::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
-use axum::http::{StatusCode, header::ORIGIN};
+use axum::http::{HeaderMap, StatusCode, header::ORIGIN};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use super::ask::{AskFailure, AskLimits, ask_socket};
+use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
 use super::routes::{
-    blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
+    blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
+    unknown_instance,
 };
-use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, socket_path_in};
+use super::{AGENTS_APP_NAME, FilesSession, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -52,24 +53,64 @@ pub const MAX_CONCURRENT_ASKS: usize = 4;
 /// Four times the question cap leaves room for JSON escaping.
 pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 
-/// The three assistants routes, each refused on an ungated listener.
+/// The assistants routes, each refused on an ungated listener.
 ///
 /// Why: #11748 item 5 — the assistants routes may be served only where the
 /// loopback guard or the tailnet peer gate ran. The router-level guards are
 /// per listener, so a router served any other way (a plain `axum::serve` on a
 /// public address) would otherwise answer.
-/// What: the two PR1 GETs and the POST, with [`require_gated_listener`] as a
-/// route layer over all three; the POST also carries [`require_same_origin`]
-/// and a [`MAX_ASK_BODY_BYTES`] body limit.
+/// What: the GETs (#12453 adds `handoffs`, #12865 `plans`) and the writes,
+/// with [`require_gated_listener`] as a route layer over all of them. The ask
+/// POST and the #12865 plan writes (create, delete, pause, resume) also
+/// carry [`require_same_origin`]; the ask and the create carry a body limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`).
 pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
     Router::new()
         .route("/api/console/assistants", get(list_handler))
         .route("/api/console/assistants/{id}/turns", get(turns_handler))
+        // #12453: read-only, behind the same gated-listener layer as `/turns`.
+        .route(
+            "/api/console/assistants/{id}/handoffs",
+            get(super::handoffs::handoffs_handler),
+        )
         .route(
             "/api/console/assistants/{id}/ask",
             post(ask_handler)
                 .layer(DefaultBodyLimit::max(MAX_ASK_BODY_BYTES))
+                .route_layer(from_fn_with_state(
+                    self_origins.clone(),
+                    require_same_origin,
+                )),
+        )
+        // #12865: the plan routes; every write needs the same-origin guard.
+        .route(
+            "/api/console/assistants/{id}/plans",
+            get(plans::list_handler).merge(
+                post(plans::create_handler)
+                    .layer(DefaultBodyLimit::max(plans::MAX_PLAN_BODY_BYTES))
+                    .route_layer(from_fn_with_state(
+                        self_origins.clone(),
+                        require_same_origin,
+                    )),
+            ),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}",
+            delete(plans::delete_handler).route_layer(from_fn_with_state(
+                self_origins.clone(),
+                require_same_origin,
+            )),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/pause",
+            post(plans::pause_handler).route_layer(from_fn_with_state(
+                self_origins.clone(),
+                require_same_origin,
+            )),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/resume",
+            post(plans::resume_handler)
                 .route_layer(from_fn_with_state(self_origins, require_same_origin)),
         )
         .route_layer(from_fn(require_gated_listener))
@@ -96,7 +137,7 @@ async fn require_gated_listener(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Refuse with `403` a POST whose `Origin` is missing or not the console's own.
+/// Refuse with `403` a write whose `Origin` is missing or not the console's own.
 ///
 /// Why: #11748 item 6. The router-wide write guard admits a POST with no
 /// `Origin` (for `curl` and `tm`); a model run from the browser page must
@@ -121,11 +162,12 @@ async fn require_same_origin(
     if let Err(reason) = verdict {
         warn!(
             reason,
-            "assistants: refused an ask whose Origin is {reason}"
+            path = req.uri().path(),
+            "assistants: refused a write whose Origin is {reason}"
         );
         return error(
             StatusCode::FORBIDDEN,
-            "an ask needs the console's own Origin header",
+            "a write needs the console's own Origin header",
         );
     }
     next.run(req).await
@@ -136,6 +178,48 @@ async fn require_same_origin(
 #[serde(deny_unknown_fields)]
 struct AskBody {
     question: String,
+    /// #12832 Dc4: the chat thread whose file store the ask saves into.
+    #[serde(default)]
+    thread_id: Option<String>,
+    /// #12453: the window-thread key, forwarded to the daemon; absent is the
+    /// instance's one plain-ask thread.
+    #[serde(default)]
+    thread_key: Option<String>,
+    /// #12945: the UI family the client reports; display only. Checked by
+    /// [`valid_client_surface`] and refused, never forwarded, when it fails.
+    #[serde(default)]
+    client_surface: Option<String>,
+}
+
+/// Longest `client_surface` accepted; the longest known value is 6 bytes.
+pub(crate) const MAX_CLIENT_SURFACE_LEN: usize = 32;
+
+/// Whether `surface` is 1 to [`MAX_CLIENT_SURFACE_LEN`] lower-case ASCII
+/// letters, digits, `_` or `-` (#12945). A token outside trusty-assistants'
+/// list is forwarded and printed there as `unknown`.
+/// Test: `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+fn valid_client_surface(surface: &str) -> bool {
+    !surface.is_empty()
+        && surface.len() <= MAX_CLIENT_SURFACE_LEN
+        && surface
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Longest window-thread key; a mirror of trusty-assistants'
+/// `ask/owner_turns.rs` `MAX_THREAD_KEY_LEN`.
+/// Test: `assistants_uds::tests::the_mirrored_constants_match_the_source`.
+pub(crate) const MAX_THREAD_KEY_LEN: usize = 64;
+
+/// Whether `key` is 1 to [`MAX_THREAD_KEY_LEN`] ASCII letters, digits, `_`
+/// or `-`: trusty-assistants' `valid_thread_key`, checked here for a `400`.
+/// Test: `ask_with_a_bad_thread_key_is_400` (`tests/assistants_ask.rs`).
+fn valid_thread_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_THREAD_KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// What the per-ask log line records; filled in as the ask proceeds.
@@ -147,11 +231,20 @@ struct AskLog {
 
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
-/// What: `{"question":"…"}` in; `200 {"instance","answer"}` out. Refusals, in
+/// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
+/// "client_surface"?:"…"}` in; `200 {"instance","answer","files"}` out,
+/// `files` naming what the ask saved into that thread's store (#12832 Dc4).
+/// `thread_key` (#12453) names the window
+/// thread; it is forwarded to the daemon. `client_surface` (#12945) is
+/// display-only metadata: an oversized or non-token value is refused with
+/// `400` `bad_client_surface` before any dial, never normalised or forwarded.
+/// Refusals, in
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
-/// `400` malformed body or blank question; `404` an id `ta list` does not
-/// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
+/// `400` malformed body, blank question, a `thread_id` that is not a thread
+/// id, bad `thread_key` or bad `client_surface` (before any dial); `404` an id `ta list` does not
+/// name, with `available`; `409` `{"error","kind":"stopped","reason"}` when the
+/// instance was stopped with `ta stop` (#12453), before any dial; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
 /// the root or data directory cannot be resolved. No body names a path. One
@@ -169,6 +262,7 @@ pub(crate) async fn ask_handler(
     State(state): State<AppState>,
     AxumPath(raw_id): AxumPath<String>,
     admitted: Option<Extension<AdmittedBy>>,
+    headers: HeaderMap,
     // #11754: the raw body, read only after the admission check below.
     body: Body,
 ) -> Response {
@@ -178,8 +272,14 @@ pub(crate) async fn ask_handler(
         question_bytes: None,
         outcome: "unknown",
     };
+    // #12453, #13070: the listener mark, the whois login and the owner token header.
+    let (origin, owner_token) = super::owner_origin::ask_origin(
+        admitted.as_ref().map(|e| &e.0),
+        state.assistants_owner(),
+        &headers,
+    );
     let response = if admitted.is_some() {
-        ask(&state, &raw_id, body, &mut log).await
+        ask(&state, &raw_id, body, origin, &mut log).await
     } else {
         // #11748 review: fail closed even if the route layer is ever lost.
         log.outcome = "ungated";
@@ -196,6 +296,9 @@ pub(crate) async fn ask_handler(
         peer_addr = %peer_addr,
         peer_login = %login,
         peer_node = %node,
+        // #12453: whether this ask went to the daemon as the owner's.
+        owner = origin.is_some(),
+        owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
         status = response.status().as_u16(),
@@ -206,7 +309,19 @@ pub(crate) async fn ask_handler(
 }
 
 /// The ask itself; records its outcome in `log`.
-async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Response {
+///
+/// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
+/// is `true` only when `origin` was set, i.e. the daemon ran the ask as the
+/// owner's, with its write tools (#13193).
+/// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
+async fn ask(
+    state: &AppState,
+    raw_id: &str,
+    body: Body,
+    origin: Option<super::AskOrigin>,
+    log: &mut AskLog,
+) -> Response {
     // #11748: validate before any filesystem or socket access.
     let id = match InstanceId::parse(raw_id) {
         Ok(id) => id,
@@ -229,14 +344,14 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         )
             .into_response();
     };
-    let question = match parse_question(body) {
-        Ok(q) => q,
+    let (parsed, files_session) = match parse_question(body) {
+        Ok(parsed) => parsed,
         Err((status, outcome, message)) => {
             log.outcome = outcome;
             return error(status, message);
         }
     };
-    log.question_bytes = Some(question.len());
+    log.question_bytes = Some(parsed.question.len());
     let root = match state.assistants_root() {
         Ok(root) => root,
         Err(e) => {
@@ -244,6 +359,7 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
             return error(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     };
+    let home = root.join(id.as_str());
     let work_id = id.clone();
     let listed = blocking(move || {
         let available = instances_or_500(&root)?;
@@ -262,6 +378,11 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         };
         return resp;
     }
+    // #12453: a stopped instance is refused before its socket is dialed.
+    if let Some(resp) = stopped_refusal(home, &id).await {
+        log.outcome = "stopped";
+        return resp;
+    }
     let data_dir = match state.assistants_data_dir() {
         Ok(dir) => dir,
         Err(e) => {
@@ -274,10 +395,26 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         }
     };
     let socket = socket_path_in(&data_dir, &id);
-    match ask_socket(&socket, &question, state.assistants_ask_limits).await {
-        Ok(answer) => {
+    let limits = state.assistants_ask_limits;
+    // #13193: read before `origin` moves into the dial; the reply names it.
+    let owner = origin.is_some();
+    let pending = ask_socket_with_surface(
+        &socket,
+        &parsed.question,
+        files_session.as_ref(),
+        parsed.thread_key.as_deref(),
+        parsed.client_surface.as_deref(),
+        origin,
+        limits,
+    );
+    match pending.await {
+        Ok(answered) => {
             log.outcome = "answer";
-            Json(json!({ "instance": id, "answer": answer })).into_response()
+            // #13193: additive `owner` says whether the ask ran with the owner's write tools.
+            let body = json!({
+                "instance": id, "answer": answered.answer, "files": answered.files, "owner": owner
+            });
+            Json(body).into_response()
         }
         Err(failure) => {
             let (status, outcome, body) = failure_response(&id, &failure);
@@ -322,16 +459,20 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
         })
 }
 
-/// The question in `body`, or why it is refused.
-/// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`
-/// (`tests/assistants_ask.rs`).
-fn parse_question(body: Result<Bytes, Refusal>) -> Result<String, Refusal> {
+/// The checked body and its files session, or why it is refused.
+/// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
+/// `ask_with_a_bad_thread_id_is_400_before_the_daemon`,
+/// `ask_with_a_bad_thread_key_is_400`,
+/// `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+fn parse_question(
+    body: Result<Bytes, Refusal>,
+) -> Result<(AskBody, Option<FilesSession>), Refusal> {
     let bytes = body?;
     let parsed: AskBody = serde_json::from_slice(&bytes).map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
             "bad_body",
-            format!("the body must be {{\"question\": \"…\"}}: {e}"),
+            format!("the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\"}}: {e}"),
         )
     })?;
     if parsed.question.trim().is_empty() {
@@ -348,7 +489,42 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<String, Refusal> {
             format!("a question is at most {MAX_QUESTION_BYTES} bytes"),
         ));
     }
-    Ok(parsed.question)
+    // #12832 Dc4: refused here, never sent, so a bad id saves nothing anywhere.
+    let files_session = parsed
+        .thread_id
+        .as_deref()
+        .map(FilesSession::parse)
+        .transpose()
+        .map_err(|reason| (StatusCode::BAD_REQUEST, "bad_thread_id", reason))?;
+    if parsed
+        .thread_key
+        .as_deref()
+        .is_some_and(|k| !valid_thread_key(k))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_thread_key",
+            format!(
+                "thread_key must be 1 to {MAX_THREAD_KEY_LEN} ASCII letters, digits, `_` or `-`"
+            ),
+        ));
+    }
+    // #12945: refused, never forwarded; the caller's text reaches no daemon.
+    if parsed
+        .client_surface
+        .as_deref()
+        .is_some_and(|s| !valid_client_surface(s))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_client_surface",
+            format!(
+                "client_surface must be 1 to {MAX_CLIENT_SURFACE_LEN} lower-case ASCII letters, \
+                 digits, `_` or `-`"
+            ),
+        ));
+    }
+    Ok((parsed, files_session))
 }
 
 /// Map an [`AskFailure`] to a status, a log outcome and a body naming no path.

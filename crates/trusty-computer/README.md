@@ -8,14 +8,19 @@ A broker that lets local AI agents drive one operator-granted macOS app
 through a bounded [Cua Driver](https://github.com/trycua/cua) 0.23.2 daemon.
 An agent reads the app's Accessibility (AX) tree with the menu bar removed and
 acts on elements by token. The broker checks, audits and journals every call.
-It never returns a screenshot or pixels, except the bounded window screenshot.
+It returns pixels only through `computer_screenshot`: one image of the granted
+window, when the grant names `screenshot_window`. The image carries no menu bar
+and no AX tree. The broker refuses it while the window shows a password field
+or when it cannot rule one out (see "MCP tools"). The read tools never attach
+an image.
 The clipboard is read only under the `clipboard_read` grant flag, capped at
-100 KiB and with passwords, API keys and tokens replaced by `[REDACTED]`.
+100 KiB and with passwords, API keys, tokens and private keys replaced by
+`[REDACTED]`.
 
 macOS only. Two binaries:
 
 - `trusty-computer` runs the broker and the operator verbs.
-- `trusty-computer-mcp` is a stdio MCP server with 20 `computer_*` tools. It
+- `trusty-computer-mcp` is a stdio MCP server with 30 `computer_*` tools. It
   talks only to the broker.
 
 ## What it does: Option B
@@ -31,11 +36,14 @@ driver, with the driver's bounded mode as its daemon-side limit. In detail:
   `agent.sock`, the operator to `operator.sock`. Both are 0600 in a 0700 state
   directory, and a peer with another uid is refused.
 - Each call passes the pipeline: `request_id` journal replay, the policy for
-  all 56 driver tools (unscoped screenshots, desktop state and the clipboard
-  are denied; `invoke_menu` needs a grant that names it and takes only a path the
+  all 56 driver tools (the driver's own full-display screenshot, zoom, clipboard,
+  window-frame, bring-to-front and kill tools are denied; the broker offers a
+  bounded form of most of them as a broker tool behind its own grant flag;
+  `invoke_menu` needs a grant that names it and takes only a path the
   window's last read listed: never the Apple or app menu, nor Quit, Close,
-  Log Out, Shut Down, Restart, Force Quit, Move to Trash, Print, Export,
-  Save As, Services, Open With, Share or System Settings; a menu call activates the
+  Log Out, Shut Down, Restart, Force Quit, Move to Trash, Hide Others,
+  Show All, Print, Export, Save As, Services, Open With, Recent Items, Share,
+  System Settings or System Preferences; a menu call activates the
   target app, so granting `invoke_menu` lets the agent bring it to the front),
   the grant's scope, the one desktop lease, the element
   token gate, an audit line, the driver call, menu-bar removal, and a
@@ -108,7 +116,7 @@ trusty-computer grant <bundle-id> --pid N --window N [--ttl 30m] [--idle-ttl 5m]
 A grant is scoped to one process: the bounded daemon's manifest names the
 exact pid and window, never the bundle id. cua-driver 0.23.2 admits a
 `bundle_id` entry by the claimed id alone, so any local build reusing the id
-would pass (#11697). At mint the broker reads the pid's claimed bundle id from
+would pass. At mint the broker reads the pid's claimed bundle id from
 LaunchServices (`lsappinfo`) and refuses a mismatch; it does not verify the
 code signature. The operator's choice of pid is the only identity control.
 A relaunched app has a new pid and needs a rescope.
@@ -125,12 +133,48 @@ A relaunched app has a new pid and needs a rescope.
    grants it redeemed.
 4. Five bad codes in 60 s lock out minting and redeeming.
 
+A grant covers the default tools only. Every other tool needs its name in
+`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
+scroll at a coordinate), `window_management` (focus, move, resize),
+`clipboard_read`, `clipboard_write`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
+`type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
+`get_session`, `list_sessions`, `start_session`, `end_session` and
+`check_permissions`. The broker refuses a
+grant that names `click_at`, `drag_at`, `scroll_at`, `focus_window`, `move_window`,
+`resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
+
 Browsers, terminals, Finder, System Settings and password managers need
 `--allow-sensitive`. Grants persist in `grants.json` (0600) until they expire
 or are revoked. Default TTL 30 min, idle TTL 5 min.
 
-Operator verbs: `grants`, `revoke <grant-id>`, `status`, `lease`, and
-`lockout`. `lockout` revokes every grant, drops every code and the lease,
+Operator verbs: `grants`, `revoke <grant-id>`, `abort [grant-id]`, `status`,
+`lease`, and `lockout`.
+
+`abort` is the stop signal (#12940). It ends one grant, or every live grant
+when no id is given, through the revoke path. Every later call on an aborted
+grant is refused `operator_abort` (not `grant_expired`) and reaches no driver
+call. The abort is audited under op `abort` with the session and time, and it
+holds even when the audit write fails. The reason is stored in `grants.json`,
+so the code survives a broker restart. There is no un-abort: a new grant with
+a new dialog code re-enables. No MCP tool reaches `abort`; it exists only on
+`operator.sock`.
+
+Action cap (#12941): each grant allows a maximum number of counted actions.
+The default is 200, set by `DEFAULT_MAX_ACTIONS`; it is provisional, a
+judgement of about one action per 9 s over the default TTL, not derived from
+audit data. The operator sets another value at grant time with
+`--max-actions N` (N of 0 is refused `bad_max_actions`). Counted tools are
+every tool except the read-only ones (`list_apps`, `list_windows`,
+`get_window_state`, `verify_state`, `get_screen_size`, `get_session`,
+`list_sessions`, `check_permissions`, `screenshot_window`, `read_clipboard`,
+`list_displays`, `zoom_window`),
+which stay usable at the cap. A counted call past the cap is refused
+`action_cap_reached`, audited, and reaches no driver call. A replay from the
+journal does not count again. The count is written to `grants.json` before the
+call runs; if that write fails the call is refused. `computer_status` and
+`computer_grants` report `max_actions`, `actions_used` and `actions_remaining`.
+
+`lockout` revokes every grant, drops every code and the lease,
 stops the daemon and exits the broker.
 
 ## MCP tools
@@ -138,25 +182,96 @@ stops the daemon and exits the broker.
 | Tool | What it does |
 |---|---|
 | `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued). |
-| `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state. |
-| `computer_release` | Give up the lease to the next grant. |
+| `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state, and per grant the action cap and actions remaining. |
+| `computer_release` | Give up the lease for the next grant. |
 | `computer_disconnect` | End the session and drop its grant bindings. |
-| `computer_grants` | This session's grants (app, tools, expiry), never other grants. |
+| `computer_grants` | This session's grants (app, tools, expiry, action cap and actions remaining), never other sessions' grants. |
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
-| `computer_read` | AX tree of a granted window, menu bar removed, element tokens included. |
-| `computer_verify` | Check a predicate on window state. |
+| `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
+| `computer_verify` | Check 1 to 8 predicates on the granted window with the driver's `verify_state`; `satisfied`, `unsatisfied` or `unknown`, with a reason per predicate. Uncounted. See "computer_verify" below. |
+| `computer_screenshot` | Image of the granted window only (PNG or JPEG, at most 8 MiB base64), when the grant names `screenshot_window`. Returns `window_id`, `pid`, `mime_type`, `width`, `height` and `image`, with no element, token or markdown. Refused when the AX tree is incomplete, a secure text field or a text field with a `value_description` shows, the capture is not proven to be the granted window, or the image is too large. A replay from the journal returns a note, not the image. |
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
 | `computer_right_click` | As click, secondary button. |
-| `computer_scroll` | Scroll an element by token. |
+| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point (the drag's gate and codes). An element scroll is refused with the same codes unless no window in front of the granted window overlaps its frame. Counted. |
 | `computer_type` | Insert up to 2000 characters into an element by token. |
 | `computer_set_value` | Set an AX value on an element by token. |
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
 | `computer_hotkey` | A chord to the granted app, same refusals. |
 | `computer_launch` | Launch the granted bundle id in the background. |
+| `computer_invoke_menu` | Invoke a menu item by its label path (2 to 16 labels, a menu and an item, each up to 200 characters), when the grant names `invoke_menu`. The path must be one `computer_read` listed; the Apple and app menus and the denied labels are never listed. Activates the target app. |
+| `computer_click_at` | Left click at a window-local point (top-left origin), when the grant names `coordinate_input`. Refused unless the point lies inside the window's frame, read just before the click. |
+| `computer_drag` | Left-button drag between two window-local points, when the grant names `coordinate_input`. Both points must lie inside the window's frame. Refused `drag_blocked_window_not_on_top` unless the granted window is on screen and nothing is in front of it on the drag path; activates the target app and restores the prior app. See "Known gaps" for notifications. |
+| `computer_focus` | Bring the granted window to the front, when the grant names `window_management`. Refused unless the window is the granted one and the daemon lists it under the granted pid. Takes the foreground from the user's current app. |
+| `computer_move_window` | Move the granted window's top-left corner to x, y in desktop points (-16384 to 16384), size kept; same grant flag and refusals as `computer_focus`. |
+| `computer_resize_window` | Resize the granted window to width x height desktop points (1 to 16384), origin kept; same grant flag and refusals as `computer_focus`. |
+| `computer_clipboard_read` | Plain text of the clipboard, when the grant names `clipboard_read`. Refused above 102400 bytes; passwords, API keys, tokens and private keys are replaced with `[REDACTED]`. Text only. |
+| `computer_clipboard_write` | Replace the clipboard with plain text, when the grant names `clipboard_write`. Refused above 102400 bytes; never an image or a file. |
+| `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
+| `computer_zoom` | JPEG crop of the region `x1,y1`-`x2,y2` of the granted window (window-local, top-left origin, the coordinate space of `computer_screenshot`; the driver pads 20% per side and returns at most 500 wide), when the grant names `zoom_window`. The broker reads the window before the crop and again after it; each read must pass the `computer_screenshot` refusals (incomplete tree, password field, unproven capture), and the region must lie inside the first read's frame (`region_out_of_bounds`, no crop). Returns `window_id`, `pid`, `mime_type`, `region` and `image`; uncounted; a replay returns a note, not the image. The driver's own `zoom` stays denied. |
+| `computer_displays` | Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names `list_displays`. Read by the broker from CoreGraphics (the driver's `get_screen_size` reports the main display only); no argument, no image, uncounted. |
+| `computer_permissions` | Accessibility and Screen Recording as the driver holds them, and Event Synthesizing as the broker holds it (`CGPreflightPostEventAccess`; macOS has no public preflight of another process). The broker posts no input, so its Event Synthesizing value does not gate or predict the driver's input; the reply says so in `notes.event_synthesizing`. Each is `granted`, `denied` or `unknown`, when the grant names `check_permissions`. The broker sends the driver `prompt: false` and `probe_direct_capture: false` whatever the agent asks; a prompt flag is refused `tcc_prompt`, any other key `bad_args`. Never shows a prompt; uncounted. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
+
+### computer_verify
+
+`computer_verify` calls the driver's `verify_state` for the granted window. It
+takes `pid`, `window_id`, `expect`, and optionally `timeout_ms` and
+`stable_samples`. `pid` and `window_id` must be the grant's.
+
+`expect` holds 1 to 8 predicates, combined with AND. Each names exactly one of:
+
+- `window`: `exists` (boolean) and/or `bounds` (`x`, `y`, `width`,
+  `height`, optional `tolerance_px` 0 to 100, default 1).
+- `element`: a `selector` with a required `role` and an optional
+  `label_contains` (non-blank, at most 200 characters; `label_contains` is a
+  case-insensitive substring of the element's label), plus optional `exists` (`true` only: the driver's
+  element walk is not exhaustive, so absence cannot be proven),
+  `value_equals` (exact match, at most 2000 characters), `enabled` and
+  `selected` (booleans).
+
+The driver samples the window every 100 ms until `stable_samples` (1 to 5,
+default 2) consecutive samples are satisfied or `timeout_ms` (0 to 10000,
+default 5000) runs out; `timeout_ms` 0 takes one sample and needs
+`stable_samples` 1.
+
+The broker checks every key, type and range itself before the driver is
+called, because the driver runs a call its own schema forbids. Any other key,
+`include_screenshot` and `session` included, an empty selector, a count out of
+range or `exists: false` is refused `bad_args`.
+
+The reply carries `status` (`satisfied`, `unsatisfied` or `unknown`),
+`stable`, `samples`, `elapsed_ms` and, per predicate, `index`, `status` and
+`unknown_reason` (`untrusted_source`, `multi_match`, `target_missing`,
+`observation_unavailable`, `stability_unproven`, `invalid_predicate` or
+`unsupported_predicate`). `unknown` is never success. The driver's
+`observed_json` is dropped: it carries element labels and values the read
+redaction would remove. A driver reply that is not a well-formed outcome for
+the call's predicates is refused `verify_reply_malformed`, never passed as
+satisfied. No image is returned. The call is read-only, uncounted by the
+action cap, and audited with its argument keys only.
+
+The driver matches a selector against every element of the app, the menu
+bar included, although `computer_read` removes the menu bar. So a selector
+must name a `role`, and a menu role (`AXMenuBar`, `AXMenuBarItem`, `AXMenu`,
+`AXMenuItem`, compared as the driver compares roles: case, punctuation and an
+`AX` prefix ignored) is refused `bad_args` unless the grant names
+`invoke_menu`, which already lists the menu paths.
+
+Two limits apply to a recipient check, such as "is the chat open on Alice":
+
+- **Web content is never satisfied.** A match inside a web area, a document
+  or embedded content returns `unknown` with `untrusted_source`. A chat app
+  whose header is web content (a web or Electron client) cannot be verified
+  this way; read the window with `computer_read`.
+- **A bare `exists` proves presence, not position.** `label_contains: "Alice"`
+  with `exists: true` is satisfied when the name appears anywhere in the
+  window, a sidebar row included; it does not prove the name is the chat
+  header. Narrow it with `value_equals`, `selected` or a specific `role`.
+  Several matches with `value_equals`, `enabled` or `selected` set return
+  `unknown` with `multi_match`.
 
 Every action tool takes a `request_id`; the MCP server fills a uuid4 when it
 is omitted. A repeated id is answered from the journal and not run again.
@@ -171,19 +286,35 @@ is omitted. A repeated id is answered from the journal and not run again.
   checks only the peer uid. The operator accepted this gap.
 - **AX returns no windows while the screen is locked.** Reads and actions
   fail until the operator unlocks the Mac.
+- **A notification that stays on screen blocks drags.** A drag is posted as
+  screen input, so the broker refuses it while any window covers the drag
+  path. When the cover is a macOS notification, the broker re-checks for up to
+  8 s and sends the drag once the banner clears. An alert-style notification
+  stays until dismissed; the drag is then refused
+  `drag_blocked_by_notification`, and an operator must dismiss the
+  notification. The agent cannot: the notification belongs to another process.
 - **Cua Driver telemetry is on by default.** The broker starts every daemon
   and every `cua-driver` client with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false`,
   `CUA_TELEMETRY_ENABLED=false` and `CUA_DRIVER_RS_UPDATE_CHECK=false`. A
   daemon you start yourself does not get these; run
   `cua-driver telemetry disable` once to persist the setting in
   `~/.cua-driver/config.json`.
+- **An agent cannot read text from the screen image.** When the accessibility
+  tree misses visible text, the broker has no OCR or Apple Vision fallback.
+  Read the accessibility tree with `computer_read`; `computer_screenshot` and
+  `computer_zoom` return an image for a human to view. Not planned (owner
+  decision, 2026-12-10).
+- **An agent cannot select text or perform a secondary accessibility
+  action.** `select_text` and `perform_secondary_action` are not in Cua Driver
+  0.23.2. Use `computer_set_value` for text entry. Not planned (owner decision,
+  2026-12-10).
 
 ## Development
 
 Live checks run only through `scripts/sandbox_computer_daemon.sh`, which gives
 the broker a temporary HOME, so it never reaches the live `~/.cua-driver`.
 Tests drive fakes of `launchctl`, `codesign` and the driver. The build plan is
-`docs/plans/trusty-computer-phase2.md` (issue #11460).
+`docs/plans/trusty-computer-phase2.md`.
 
 ## License
 

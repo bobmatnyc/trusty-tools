@@ -8,9 +8,9 @@
 //! `self_check_probe`: a `contract` member runs `<binary> version --json`
 //! through `probe::validate_version_envelope`; a `version-only` member runs
 //! `<binary> --version`. Reports the result labelled with its mode (human or
-//! `--json`). Per-member `doctor` (raw envelope) is reached via the generic
-//! passthrough (`tctl <tool> doctor`), not this command — this is exclusively the
-//! controller's own conformance audit (DOC-5 §1.4).
+//! `--json`). A member's own `doctor` is run as `<member> doctor`; tctl does
+//! not forward it (#12476). This is exclusively the controller's own
+//! conformance audit (DOC-5 §1.4).
 //!
 //! Test: `tests::missing_member_is_usage_error`; the probes and the exit fold
 //! are tested in `self_check_probe`, and the CLI path by
@@ -38,9 +38,10 @@ pub fn run(self_check: bool, member: Option<&str>, json: bool) -> i32 {
         if self_check {
             eprintln!("tctl doctor --self-check: a member name is required");
         } else {
+            // #12476: `tctl <member> doctor` forwards nothing; name the binary.
             eprintln!(
                 "tctl doctor: use `--self-check <member>` for the controller's \
-                 conformance audit, or `tctl <member> doctor` for a member's own doctor"
+                 conformance audit, or `<member> doctor` for a member's own doctor"
             );
         }
         return 3;

@@ -148,7 +148,11 @@ impl SessionRegistry {
         let entry = sessions.get_mut(id)?;
         if entry.memory_sink.is_none() {
             // #9139: a test process never binds the operator's live daemon.
-            let socket = resolve_recorder_socket();
+            // #12518: one daemon for turns and durable state slots.
+            let socket = self
+                .durable
+                .as_ref()
+                .map_or_else(resolve_recorder_socket, |d| d.socket().to_path_buf());
             // #4638: only a durable project root entitles the recorder to bring
             // a new palace into being — a temp root's id is unique per run.
             let creation = if trusty_common::bin_resolve::is_under_system_temp(project_dir) {

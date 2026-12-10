@@ -1,0 +1,2 @@
+Added
+- Dashboard server: every completed harness rebuild logs one `info` line, `harness rebuild kind=<harness|harness_fast|fleet> total_ms=N store_ms=N tmux_ms=N inbox_ms=N name_dirs_ms=N agents_ms=N docs_ms=N archctx_ms=N il_ms=N rest_ms=N`, with the stages in a fixed order (#12718). A stage that did not run reads `skip`; the stage values plus `rest_ms` equal `total_ms`. A cache hit and a failed or panicking build log no such line. The served snapshot is unchanged.

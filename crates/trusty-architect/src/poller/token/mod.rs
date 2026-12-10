@@ -44,7 +44,10 @@ pub use state::{StateError, Thresholds, TokenState};
 
 use super::config::Config;
 use crate::classify::{Alert, alert};
-use discover::{agent_type, discover, session_names};
+use discover::{agent_type, discover};
+// #12299: the dashboard feed maps session ids to tmux names the same way;
+// crate-internal, no test crate reads it.
+pub(crate) use discover::session_names;
 use fleet::{degraded, fleet_rules, strip_user_prefix};
 use scan::Scan;
 use state::FileState;

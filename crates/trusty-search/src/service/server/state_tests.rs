@@ -52,6 +52,7 @@ async fn create_index_returns_503_with_error_when_embedder_failed() {
             exclude_globs: None,
             profile: None,
             extensions: None,
+            extra_extensions: None,
             domain_terms: None,
             path_filter: None,
             include_docs: None,

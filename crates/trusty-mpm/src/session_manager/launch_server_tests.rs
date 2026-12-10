@@ -252,3 +252,63 @@ fn the_cli_needs_the_opt_in_for_the_workspace_server() {
     assert!(cli_launch_server_with(dir.path(), Some("0"), dir.path()).is_none());
     assert!(cli_launch_server_with(dir.path(), Some("1"), dir.path()).is_some());
 }
+
+/// A driver with a socket directory that reaches no named server.
+struct NoNamedServer(PathBuf);
+
+impl ManagedTmuxDriver for NoNamedServer {
+    fn create_session(&self, _n: &str, _w: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn kill_session(&self, _n: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn send_line(&self, _n: &str, _t: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn capture(&self, _n: &str, _l: usize) -> Result<String, ManagedError> {
+        Ok(String::new())
+    }
+    fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
+        Ok(Vec::new())
+    }
+    fn socket_dir(&self) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+}
+
+/// #12077 AC3: an opted-in launch whose driver has no socket directory, or
+/// cannot reach the named server, is refused naming the workspace server and
+/// the reason; a launch that did not opt in keeps the default-server
+/// fallback, and a reachable server is still chosen.
+#[serial_test::serial]
+#[test]
+fn an_opted_in_launch_off_a_reachable_workspace_server_is_refused_12077() {
+    let (dir, log, tmux) = real_driver();
+    let server = server_name_for(dir.path());
+    let cases: [(&dyn ManagedTmuxDriver, &str); 2] = [
+        (&FakeNoopTmuxDriver, "no socket directory"),
+        (
+            &NoNamedServer(dir.path().into()),
+            "cannot reach that server",
+        ),
+    ];
+    for (driver, why) in cases {
+        let err = sandboxed_launch_target(driver, dir.path(), Some("1"))
+            .err()
+            .expect("refused");
+        let text = err.to_string();
+        assert!(text.contains(&server) && text.contains(why), "{text}");
+        // Not opted in to the sandbox: today's fallback to the default server.
+        assert!(launch_target_with(driver, dir.path(), Some("1")).is_none());
+    }
+    let off = sandboxed_launch_target(&tmux, dir.path(), None)
+        .err()
+        .expect("no TM_WORKSPACE_TMUX");
+    assert!(off.to_string().contains("TM_WORKSPACE_TMUX"), "{off}");
+    let (_, socket) = sandboxed_launch_target(&tmux, dir.path(), Some("1"))
+        .expect("reachable")
+        .expect("workspace server");
+    assert_eq!(socket, dir.path().join(&server));
+    assert!(!log.exists(), "the check started or created something");
+}

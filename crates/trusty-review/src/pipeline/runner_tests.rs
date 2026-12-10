@@ -823,13 +823,19 @@ async fn run_review_truncated_output_is_unknown() {
         Verdict::Unknown,
         "output at the token ceiling must fail CLOSED to UNKNOWN (#1241)"
     );
-    let err = result
-        .error
-        .expect("truncation must set an actionable error");
-    assert!(
-        err.contains("truncat"),
-        "error must explain the truncation: {err}"
+    // #13226: a named partial result, Degraded, never `no_reviewer_output`.
+    assert_eq!(result.status, crate::models::ReviewStatus::Degraded);
+    assert_eq!(
+        result.verdict_status,
+        Some(crate::models::VerdictStatus::ParseFailed),
+        "a truncated reply must not read as no_reviewer_output (#13226)"
     );
+    assert_eq!(
+        result.error.as_deref(),
+        Some("partial: truncated at token ceiling (4096/4096), 0 findings parsed")
+    );
+    // #13226 fail-open check: the CLI exits non-zero on this result.
+    assert!(crate::run_output::run_is_failure(&result));
 }
 
 /// A findings-parse failure reaches the rendered result as an error (#4491).

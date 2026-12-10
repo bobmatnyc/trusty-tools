@@ -50,12 +50,16 @@ function debuggerMock({attached = [], slow = false, refusals = {}, hangs = {}, s
   }};
 }
 
-function pages() {
-  const dbg = debuggerMock();
-  const chrome = {debugger:dbg.api, tabs:{get:async id => ({id})},
-    scripting:{async executeScript({target, func}) {
+// #12446: `script` answers the script-click injection (pageScriptClick); `scripted` records its points.
+const VIEWED = {css_width:800, css_height:600, device_pixel_ratio:1, scroll_x:0, scroll_y:0};
+function pages({script = async () => [{documentId:"D1", result:{ok:true}}]} = {}) {
+  const dbg = debuggerMock(), scripted = [];
+  const chrome = {debugger:dbg.api, tabs:{get:async id => ({id}), getZoom:async () => 1},
+    scripting:{async executeScript({target, func, args}) {
       if (func.name === "pageProbe") return [{documentId:"D1", result:["https://a.test", "T", "https://a.test/"]}];
       if (func.name === "pageTarget") return [{documentId:"D1", result:{ok:true, x:5, y:5}}];
+      if (func.name === "pageView") return [{documentId:"D1", result:{ok:true, metrics:VIEWED}}];
+      if (func.name === "pageScriptClick") { scripted.push(args[0]); return script(target); }
       throw new Error("unexpected " + func.name);
     }}};
   const ctx = vm.createContext({chrome, TextEncoder, URL, setTimeout, clearTimeout});
@@ -63,7 +67,7 @@ function pages() {
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const ask = (op, fields, grant = "g") => cmds.command({id:1, op, email, grant, ...fields});
-  return {ctx, dbg, ask, cmds};
+  return {ctx, dbg, ask, cmds, scripted};
 }
 const methods = (dbg, tab) => dbg.log.filter(e => e[1] === tab).map(e => e[0]);
 
@@ -124,6 +128,14 @@ const CLICK = {tab:1, document:"D1", ref:"1.0", dialog:"dismiss"};
 const refusal = async (p, op, fields) => {
   try { return await p.ask(op, fields); } catch (error) { return p.cmds.failure({id:1, op}, error); }
 };
+// #12438: the broker's bound on one worker command.
+const PAGE_WAIT = 8000;
+const within = async (promise, ms) => {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise(done => { timer = setTimeout(() => done({timedOut:ms}), ms); })]);
+  } finally { clearTimeout(timer); }
+};
 
 test("a leftover attachment of ours is detached and the click lands", async () => {
   const p = pages();
@@ -154,28 +166,124 @@ test("a click behind a command still running is named and never detaches it", as
   assert.equal((await refusal(p, "page_click", CLICK)).ok, true);
 });
 
+// #12446: the script click is told it found nothing at the point, so the trusted refusal reaches the caller.
+const OBSCURED = async () => [{documentId:"D1", result:{error:"Obscured"}}];
+const FRAME_TEXT = "Cannot access a chrome-extension:// URL of different extension";
+
 test("an extension frame in the page names its holder and a next step", async () => {
-  const p = pages();
-  p.dbg.refusals[1] = "Cannot access a chrome-extension:// URL of different extension";
+  const p = pages({script:OBSCURED});
+  p.dbg.refusals[1] = FRAME_TEXT;
   const reply = await refusal(p, "page_click", CLICK);
   assert.equal(reply.error, "DebuggerBusy");
   assert.equal(reply.holder, "extension-frame");
-  assert.equal(reply.cause, "Cannot access a chrome-extension:// URL of different extension");
+  assert.equal(reply.cause, FRAME_TEXT);
   assert.match(reply.next, /password manager.*then retry/);
   // #12438: the remedy names both ways out.
   assert.match(reply.next, /in-page menu or popup.*turn off its site access/);
   assert.deepEqual(methods(p.dbg, 1), [], "no input was sent and nothing was detached");
 });
 
+// #12446 (owner decision Duv): the script click runs only after the trusted click's attach was refused with
+//   holder "extension-frame" or "unknown". Each test below failed before the change: no reply named a path,
+//   and a refused attach always answered DebuggerBusy.
+test("a trusted click names its path and never runs the script click", async () => {
+  const p = pages();
+  const reply = await refusal(p, "page_click", CLICK);
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.deepEqual({...reply.result}, {document:"D1", path:"trusted"}, JSON.stringify(reply));
+  assert.deepEqual(p.scripted, [], "no script click after a trusted one");
+  assert.ok(methods(p.dbg, 1).includes("Input.dispatchMouseEvent"), "the trusted click ran first");
+});
+
+test("an extension-frame refusal falls back to a script click", async () => {
+  const p = pages();
+  p.dbg.refusals[1] = FRAME_TEXT;
+  const reply = await refusal(p, "page_click", CLICK);
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.deepEqual({...reply.result}, {document:"D1", path:"script", holder:"extension-frame"});
+  assert.deepEqual(p.scripted.map(a => ({...a})), [{x:5, y:5}], "one script click at the ref's centre");
+  assert.deepEqual(methods(p.dbg, 1), [], "no debugger command ran");
+});
+
+test("page_click_at falls back at its point after an unknown refusal", async () => {
+  const p = pages();
+  p.dbg.refusals[1] = "Cannot attach to this target.";
+  const reply = await refusal(p, "page_click_at", {tab:1, document:"D1", x:40, y:30, dialog:"dismiss",
+    metrics:{...VIEWED, zoom:1}});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.deepEqual({...reply.result}, {document:"D1", path:"script", holder:"unknown"});
+  assert.deepEqual(p.scripted.map(a => ({...a})), [{x:40, y:30}]);
+});
+
+test("a script click that cannot find its point answers the refusal", async () => {
+  for (const [script, why] of [[OBSCURED, "obscured"],
+    [async () => [{documentId:"D1", result:{error:"FrameUnreachable"}}], "frame_unreachable"]]) {
+    const p = pages({script});
+    p.dbg.refusals[1] = FRAME_TEXT;
+    const reply = await refusal(p, "page_click", CLICK);
+    assert.equal(reply.ok, false, JSON.stringify(reply));
+    assert.equal(reply.error, "DebuggerBusy");
+    assert.equal(reply.holder, "extension-frame");
+    assert.equal(reply.stage, "attach");
+    assert.equal(reply.fallback, why, JSON.stringify(reply));
+  }
+  // A ref the page no longer holds: nothing was clicked, and no script click was sent.
+  const p = pages();
+  p.dbg.refusals[1] = FRAME_TEXT;
+  const stale = await refusal(p, "page_click_at", {tab:1, document:"D1", x:900, y:30, dialog:"dismiss",
+    metrics:{...VIEWED, zoom:1}});
+  assert.equal(stale.error, "DebuggerBusy", JSON.stringify(stale));
+  assert.equal(stale.fallback, "out_of_viewport");
+  assert.deepEqual(p.scripted, []);
+});
+
+test("a script click whose injection fails is OutcomeUnknown, never success", async () => {
+  const cases = [
+    [async () => { throw new Error("Frame with ID 0 was removed."); }, "script_injection_failed"],
+    [() => new Promise(() => {}), "script_unanswered"],
+    [async () => [{documentId:"D2", result:{ok:true}}], "script_unconfirmed"],
+    [async () => [{documentId:"D1", result:null}], "script_unconfirmed"],
+  ];
+  for (const [script, reason] of cases) {
+    const p = pages({script});
+    p.dbg.refusals[1] = FRAME_TEXT;
+    const reply = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+    assert.equal(reply.ok, false, JSON.stringify(reply));
+    assert.equal(reply.error, "OutcomeUnknown", JSON.stringify(reply));
+    assert.equal(reply.reason, reason);
+    assert.equal(reply.stage, "script");
+  }
+});
+
+test("only an extension-frame or unknown attach refusal falls back", async () => {
+  // Our own command still holds the tab: holder "trusty-browser" stays a refusal.
+  const own = pages();
+  const running = await own.ctx.TrustyEmulation.claim(1);
+  const busy = await refusal(own, "page_click", CLICK);
+  assert.equal(busy.holder, "trusty-browser", JSON.stringify(busy));
+  assert.equal(busy.fallback, undefined);
+  await running.release(true);
+  // An attach Chrome never answered (`hung`, holder "unknown") stays a refusal.
+  const hung = pages();
+  hung.dbg.hangs[1] = new Promise(() => {});
+  const late = await within(refusal(hung, "page_click", CLICK), PAGE_WAIT);
+  assert.equal(late.error, "DebuggerBusy", JSON.stringify(late));
+  assert.match(late.cause, /did not answer/);
+  // page_type_at is not a click: its refusal stays a refusal.
+  const typed = pages();
+  typed.dbg.refusals[1] = FRAME_TEXT;
+  const text = await refusal(typed, "page_type_at", {tab:1, document:"D1", x:4, y:4, dialog:"dismiss",
+    metrics:{...VIEWED, zoom:1}, text:"hi"});
+  assert.equal(text.error, "DebuggerBusy", JSON.stringify(text));
+  assert.deepEqual([...own.scripted, ...hung.scripted, ...typed.scripted], [], "no script click ran");
+  // The control: an answered unknown refusal on the same harness does fall back.
+  const control = pages();
+  control.dbg.refusals[1] = "Cannot attach to this target.";
+  assert.equal((await refusal(control, "page_click", CLICK)).result?.path, "script");
+});
+
 // #12438: an attach Chrome never answers. Before the change the click waited out the broker's 8 s PAGE_WAIT
 //   (OutcomeUnknown) and kept the tab's turn, so every later click read DebuggerBusy holder "trusty-browser".
-const PAGE_WAIT = 8000;
-const within = async (promise, ms) => {
-  let timer;
-  try {
-    return await Promise.race([promise, new Promise(done => { timer = setTimeout(() => done({timedOut:ms}), ms); })]);
-  } finally { clearTimeout(timer); }
-};
 
 test("an attach that never answers is refused by name and frees the tab's turn", async () => {
   const p = pages();
@@ -250,12 +358,13 @@ test("a click that stalls in a mouse event is OutcomeUnknown at stage dispatch",
 });
 
 test("an unknown attach refusal passes Chrome's text through without its URL", async () => {
-  const p = pages();
+  const p = pages({script:OBSCURED});
   p.dbg.refusals[1] = 'Cannot access contents of url "https://a.test/secret?token=1". Extension manifest must request permission.';
   const reply = await refusal(p, "page_click", CLICK);
   assert.deepEqual({...reply}, {id:1, ok:false, error:"DebuggerBusy", tab:1, holder:"unknown",
     cause:'Cannot access contents of url "<url>". Extension manifest must request permission.',
-    next:"Chrome refused the debugger for this page (see cause); reload the tab and retry", stage:"attach"});
+    next:"Chrome refused the debugger for this page (see cause); reload the tab and retry", stage:"attach",
+    fallback:"obscured"});
   const emulate = await refusal(p, "page_emulate", {tab:1, ...DARK});
   assert.equal(emulate.holder, "unknown", "page_emulate names the holder the same way");
 });

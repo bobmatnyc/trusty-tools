@@ -307,7 +307,14 @@ pub(super) async fn run_reindex_on(
                 break;
             }
         };
-        handle_event(&mut state, &mut ui, &progress, &evt, index_id);
+        handle_event(
+            &mut state,
+            &mut ui,
+            &progress,
+            &evt,
+            index_id,
+            &mut std::io::stdout(),
+        );
     }
 
     // Stop the ticker before finishing the UI.

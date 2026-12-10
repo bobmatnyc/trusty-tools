@@ -69,6 +69,15 @@ MISSING = "x\n```il\ntask: aq-T01\ndone: ported\n```"
 BADFIELD = "x\n```il\ntask: aq-T01\ndone: ported\npct: 20\nnext: more\nbogus: 1\n```"
 PROSE = "All done, here is the summary."
 POLL = "[poll 10:00Z] wake"
+FOOTER = "Dashboard: [local](http://127.0.0.1:7890/) — 1 decisions, 0 blockers"
+
+
+def long_block(n, done=None):
+    """#12502: a valid block whose `next:` line is `n` characters long (and its `done:` line `done` long, when given)."""
+    d = "done: " + ("d" * (done - 6) if done else "ported the reader")
+    return f"Ported.\n```il\ntask: aq-T01\n{d}\npct: 20\nnext: {'n' * (n - 6)}\n```"
+
+
 QUEUED = json.dumps({"type": "attachment", "attachment": {"type": "queued_command", "prompt": "[relay from pm] hi"}})
 
 
@@ -198,6 +207,17 @@ def stop_cases():
         stop_case("ilio-session-env", [U, asst(VALID)], env={"ILIO_SESSION": "tm-other"}),
         stop_case("unicode-len", [U, asst("café ✓ " + VALID)]),
         stop_case("free-done", [U, asst(VALID.replace("done: ported the reader", "done: free: idle"))]),
+        # #12502: a 241-400 character line is accepted with a `warn` metrics row; over 400 it is refused.
+        stop_case("long-241-owner", [U, asst(long_block(241))]),
+        stop_case("long-300-poll", [user(POLL), asst(long_block(300))]),
+        stop_case("long-400-owner", [U, asst(long_block(400))]),
+        stop_case("long-240-owner", [U, asst(long_block(240))]),
+        stop_case("long-401-owner", [U, asst(long_block(401))]),
+        stop_case("long-401-poll", [user(POLL), asst(long_block(401))]),
+        stop_case("long-two-warns", [U, asst(long_block(300, done=260))]),
+        stop_case("long-warn-mode", [user(POLL), asst(long_block(500))], env={"ILIO_MODE": "warn"}),
+        # #12502: a poll-prompted reply that carries the dashboard footer is owner-facing (baseline 57cb71a473).
+        stop_case("prose-poll-footer", [user(POLL), asst(PROSE + "\n" + FOOTER)]),
     ]
     return c
 

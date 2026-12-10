@@ -99,25 +99,21 @@ fn tree_complete(sc: &serde_json::Map<String, Value>) -> bool {
     !degraded && returned.is_some() && returned == total && walked == returned
 }
 
-/// Reduce a daemon `get_window_state` result to one image of `window_id`.
+/// Refuse a daemon capture of `window_id` the broker cannot vouch for.
 ///
-/// Why: the agent gets pixels only when the broker can vouch for what they
-/// hold (#11694).
+/// Why: the image of a window is safe to forward only when the walked tree
+/// covers the whole window and shows no password field (#11694); a region
+/// zoom passes the same refusals (#13164).
 /// What: refuses, in order: no structured part (`redaction_failed`); another
 /// window (`window_mismatch`); a tree `tree_complete` does not vouch for
-/// (`screenshot_unverified`), since a password field
-/// could hide in the part not walked; a secure text field
-/// (`sensitive_content`); a capture error or `screenshot_frame_valid` not
-/// true (`screenshot_unavailable`); not exactly one PNG or JPEG image part
-/// (`screenshot_unavailable`); one over [`MAX_IMAGE_BASE64`]
-/// (`screenshot_too_large`).
-/// Postcondition: an `Ok` value holds `window_id`, `pid`, `mime_type`,
-/// `width`, `height` and `image`, and no element, token or markdown.
-/// Test: `bound_returns_image_only`, `bound_refuses_secure_field`,
-/// `bound_admits_equal_counts_without_flag`,
-/// `bound_refuses_incomplete_tree`, `bound_refuses_unproven_capture`,
-/// `bound_refuses_other_window`, `bound_refuses_oversized_image`.
-pub fn bound(result: &Value, window_id: u64) -> Result<Value, Refusal> {
+/// (`screenshot_unverified`), since a password field could hide in the part
+/// not walked; a secure text field (`sensitive_content`); a capture error or
+/// `screenshot_frame_valid` not true (`screenshot_unavailable`).
+/// Postcondition: `Ok` means the capture is of `window_id`, its tree is
+/// complete and holds no field [`sensitive`] matches.
+/// Test: `bound_refuses_secure_field`, `bound_refuses_incomplete_tree`,
+/// `bound_refuses_unproven_capture`, `bound_refuses_other_window`.
+pub fn vouch(result: &Value, window_id: u64) -> Result<(), Refusal> {
     let Some(sc) = result.get("structuredContent").and_then(Value::as_object) else {
         return Err(refuse(
             "redaction_failed",
@@ -154,6 +150,41 @@ pub fn bound(result: &Value, window_id: u64) -> Result<Value, Refusal> {
             "the daemon could not prove the capture is this window",
         ));
     }
+    Ok(())
+}
+
+/// Reduce a daemon `get_window_state` result to one image of `window_id`.
+///
+/// Why: the agent gets pixels only when the broker can vouch for what they
+/// hold (#11694).
+/// What: [`vouch`]'s refusals, then: not exactly one PNG or JPEG image part
+/// (`screenshot_unavailable`); one over [`MAX_IMAGE_BASE64`]
+/// (`screenshot_too_large`).
+/// Postcondition: an `Ok` value holds `window_id`, `pid`, `mime_type`,
+/// `width`, `height` and `image`, and no element, token or markdown.
+/// Test: `bound_returns_image_only`, `bound_refuses_secure_field`,
+/// `bound_admits_equal_counts_without_flag`,
+/// `bound_refuses_incomplete_tree`, `bound_refuses_unproven_capture`,
+/// `bound_refuses_other_window`, `bound_refuses_oversized_image`.
+pub fn bound(result: &Value, window_id: u64) -> Result<Value, Refusal> {
+    vouch(result, window_id)?;
+    let sc = &result["structuredContent"];
+    let (mime, data) = one_image(result)?;
+    Ok(
+        json!({"window_id": window_id, "pid": sc.get("pid"), "mime_type": mime,
+        "width": sc.get("screenshot_width"), "height": sc.get("screenshot_height"),
+        "image": data}),
+    )
+}
+
+/// The one image part of a daemon reply: its MIME type and base64 data.
+///
+/// What: refuses `screenshot_unavailable` unless the reply holds exactly one
+/// non-text part, an `image` of an [`IMAGE_TYPES`] type with string data, and
+/// `screenshot_too_large` over [`MAX_IMAGE_BASE64`].
+/// Test: `bound_returns_image_only`, `bound_refuses_oversized_image`,
+/// `zoom_image_keeps_one_image_only`.
+pub fn one_image(result: &Value) -> Result<(&str, &str), Refusal> {
     let images: Vec<&Value> = result
         .get("content")
         .and_then(Value::as_array)
@@ -189,11 +220,7 @@ pub fn bound(result: &Value, window_id: u64) -> Result<Value, Refusal> {
             format!("{} bytes over {MAX_IMAGE_BASE64}", data.len()),
         ));
     }
-    Ok(
-        json!({"window_id": window_id, "pid": sc.get("pid"), "mime_type": mime,
-        "width": sc.get("screenshot_width"), "height": sc.get("screenshot_height"),
-        "image": data}),
-    )
+    Ok((mime, data))
 }
 
 /// Drop every non-text content part of a read-tool result.

@@ -59,6 +59,13 @@
 #                   with its cwd under <dir>; teardown stops it, exit 0
 #     teardown-foreign  (#10922, #12423) a holder of <dir> the daemon did not
 #                   spawn is named, left running, exit 1
+#     stop-after-launcher-kill  (#12519) the launcher is SIGKILLed while a
+#                   stub daemon runs beside a setsid-style orphan holding
+#                   <dir>/data; `--stop --dir` stops both, exit 0
+#     stop-unmarked (#12519) `--stop` on a dir with no marker refuses, exit 1
+#     stop-live-launcher  (#12519) while the launcher runs, `--stop` refuses
+#                   (exit 1, naming the launcher pid) with daemon.pid present
+#                   and with it removed; launcher and daemon stay alive
 #     dir-broad     (#12423) --dir / or the real home's parent refuses (dry
 #                   run), so teardown never sweeps a broad dir
 #     teardown-symlink-entry  (#10922) a socket entry symlinked to a scratch
@@ -95,6 +102,11 @@
 #                   no daemon; without --credential a provider key in the
 #                   caller env never arrives; the wrapper refuses a bad or
 #                   unset NAME and a malformed or stdio token fd; and its FORWARDED list matches the launcher's
+#     mise-*        (#11804) no --bin, on a PATH with no real tm: a fake mise
+#                   shim first on PATH (it adds __MISE_* names when run as tm)
+#                   is replaced by `mise which tm`, else by the next non-shim
+#                   tm on PATH, and the daemon sees no __MISE_* name; a plain
+#                   tm on PATH runs unchanged; with neither route it refuses
 #   The two mode-000 cases skip as root, which enters any directory.
 #
 # Usage: ./scripts/sandbox_daemon_selftest.sh
@@ -540,6 +552,104 @@ fi
 kill -KILL "$FOPID" 2>/dev/null || true
 wait "$FOPID" 2>/dev/null || true
 
+# 10c''. stop-after-launcher-kill (#12519): a SIGKILLed launcher runs no
+# teardown; its daemon and the daemon's orphaned helper holding <dir>/data
+# (as trusty-memory's setsid daemon does) survive until `--stop --dir`.
+DIRST="$TMP_ROOT/casest"
+mkdir -p "$DIRST"
+ST_STUB="$TMP_ROOT/stub-st-tm"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' \
+  '( (cd "$TRUSTY_DATA_DIR_OVERRIDE" && exec sleep 619) > /dev/null 2>&1 & echo $! > "$HOME/mem-pid" )' \
+  'echo $$ > "$HOME/tm-pid"' 'exec sleep 621 > /dev/null 2>&1' > "$ST_STUB"
+chmod +x "$ST_STUB"
+env -i PATH="$PATH" bash "$LAUNCHER" --bin "$ST_STUB" --dir "$DIRST" > "$TMP_ROOT/st-launch.log" 2>&1 &
+STLAUNCH=$!
+STTM=""; STMEM=""
+# 60 s: a loaded host took 18 s to run the stub once.
+for _ in $(seq 1 600); do
+  STTM="$(cat "$DIRST/home/tm-pid" 2>/dev/null || true)"
+  STMEM="$(cat "$DIRST/home/mem-pid" 2>/dev/null || true)"
+  [ -z "$STTM" ] || [ -z "$STMEM" ] || break
+  sleep 0.1
+done
+kill -KILL "$STLAUNCH" 2>/dev/null || true
+wait "$STLAUNCH" 2>/dev/null || true
+if [ -z "$STTM" ] || [ -z "$STMEM" ] || ! kill -0 "$STTM" 2>/dev/null || ! kill -0 "$STMEM" 2>/dev/null; then
+  fail stop-after-launcher-kill "the stub daemon or its helper was not running after the launcher died"
+else
+  set +e
+  OUTST="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRST" 2>&1)"
+  STATUSST=$?
+  set -e
+  sleep 0.5
+  if [ "$STATUSST" -ne 0 ] || kill -0 "$STTM" 2>/dev/null || kill -0 "$STMEM" 2>/dev/null; then
+    fail stop-after-launcher-kill "exit $STATUSST (want 0), daemon $STTM or helper $STMEM still alive"
+    printf '%s\n' "$OUTST" | sed 's/^/    /'
+  else
+    pass stop-after-launcher-kill
+  fi
+fi
+[ -z "$STTM" ] || kill -KILL "$STTM" 2>/dev/null || true
+[ -z "$STMEM" ] || kill -KILL "$STMEM" 2>/dev/null || true
+
+# stop-unmarked (#12519): no marker, no teardown.
+DIRSU="$TMP_ROOT/casesu"
+mkdir -p "$DIRSU"
+set +e
+OUTSU="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRSU" 2>&1)"
+STATUSSU=$?
+set -e
+if [ "$STATUSSU" -eq 1 ] && printf '%s' "$OUTSU" | grep -q "has no sandbox marker"; then
+  pass stop-unmarked
+else
+  fail stop-unmarked "exit $STATUSSU (want 1): $OUTSU"
+fi
+
+# stop-live-launcher (#12519): --stop keys on the launcher's own pid@start,
+# so it refuses with daemon.pid present and with daemon.pid gone.
+DIRLL="$TMP_ROOT/casell"
+mkdir -p "$DIRLL"
+LL_STUB="$TMP_ROOT/stub-ll-tm"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' 'echo $$ > "$HOME/ll-pid"' 'exec sleep 623 > /dev/null 2>&1' > "$LL_STUB"
+chmod +x "$LL_STUB"
+env -i PATH="$PATH" bash "$LAUNCHER" --bin "$LL_STUB" --dir "$DIRLL" > "$TMP_ROOT/ll-launch.log" 2>&1 &
+LLLAUNCH=$!
+LLTM=""
+# 60 s: a loaded host took 18 s to run a stub once.
+for _ in $(seq 1 600); do
+  LLTM="$(cat "$DIRLL/home/ll-pid" 2>/dev/null || true)"
+  [ -z "$LLTM" ] || [ ! -s "$DIRLL/daemon.pid" ] || break
+  sleep 0.1
+done
+ll_refuses() {
+  local out status
+  set +e
+  out="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRLL" 2>&1)"
+  status=$?
+  set -e
+  if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "launcher pid $LLLAUNCH still runs" \
+    && kill -0 "$LLLAUNCH" 2>/dev/null && kill -0 "$LLTM" 2>/dev/null; then
+    return 0
+  fi
+  printf '%s\n' "exit $status: $out" | sed 's/^/    /'
+  return 1
+}
+if [ -z "$LLTM" ] || ! kill -0 "$LLTM" 2>/dev/null; then
+  fail stop-live-launcher "the stub daemon never started"
+elif ! ll_refuses; then
+  fail stop-live-launcher "--stop did not refuse with daemon.pid present"
+elif ! rm -f "$DIRLL/daemon.pid" || ! ll_refuses; then
+  fail stop-live-launcher "--stop did not refuse with daemon.pid absent"
+else
+  pass stop-live-launcher
+fi
+# The launcher's own TERM path stops its daemon and tears down.
+kill -TERM "$LLLAUNCH" 2>/dev/null || true
+wait "$LLLAUNCH" 2>/dev/null || true
+[ -z "$LLTM" ] || kill -KILL "$LLTM" 2>/dev/null || true
+
 # 10d-10f use a fake tmux that logs every call and answers no list-sessions;
 # $TMP_ROOT/fake-panes, when present, answers list-panes. The paths are baked
 # in: the launcher runs tmux under `env -i`.
@@ -982,6 +1092,86 @@ run_wrapper cred-wrapper-bad-fd "TRUSTY_SECRETS_TOKEN_FD is not an fd number" \
   ANTHROPIC_API_KEY="$FAKE_KEY" TRUSTY_SECRETS_TOKEN_FD='3;x' bash "$WRAPPER" "$DIRCR" "$CRED_STUB" ANTHROPIC_API_KEY
 run_wrapper cred-wrapper-stdio-fd "TRUSTY_SECRETS_TOKEN_FD names stdio" \
   ANTHROPIC_API_KEY="$FAKE_KEY" TRUSTY_SECRETS_TOKEN_FD=2 bash "$WRAPPER" "$DIRCR" "$CRED_STUB" ANTHROPIC_API_KEY
+
+# mise-* (#11804): no --bin, `tm` on PATH found by `command -v`. A fake mise
+# answers `mise which tm` from <case>/which-answer; run through its shim link
+# shims/tm it adds __MISE_SHIM and __MISE_DIFF and execs the stub, as mise does.
+mise_case() {
+  local case_dir="$TMP_ROOT/$1"
+  mkdir -p "$case_dir/bin" "$case_dir/shims" "$case_dir/real" "$case_dir/sbx"
+  cat > "$case_dir/bin/mise" <<MISE_EOF
+#!/bin/sh
+case "\${0##*/}" in
+  tm) __MISE_SHIM=1 __MISE_DIFF=selftest; export __MISE_SHIM __MISE_DIFF; exec "$STUB" "\$@" ;;
+esac
+if [ "\$1 \$2" = "which tm" ] && [ -f "$case_dir/which-answer" ]; then cat "$case_dir/which-answer"; exit 0; fi
+echo "mise ERROR tm is not active" >&2
+exit 1
+MISE_EOF
+  chmod +x "$case_dir/bin/mise"
+  ln -s ../bin/mise "$case_dir/shims/tm"
+  cp "$STUB" "$case_dir/real/tm"
+  echo "$case_dir"
+}
+
+# NO_TM_PATH: $PATH without any entry holding a `tm`, so no mise case can
+# reach a real tm (or a real mise shim) and start a real daemon.
+NO_TM_PATH=""
+IFS=: read -r -a PATH_DIRS <<< "$PATH"
+for d in ${PATH_DIRS[@]+"${PATH_DIRS[@]}"}; do
+  [ -n "$d" ] && [ ! -e "$d/tm" ] && [ ! -L "$d/tm" ] || continue
+  NO_TM_PATH="${NO_TM_PATH:+$NO_TM_PATH:}$d"
+done
+
+# expect_mise_run <name> <case dir> <want bin> <PATH prefix>: the launcher
+# starts <want bin>, and the daemon sees no __MISE_* name.
+expect_mise_run() {
+  local name="$1" dir="$2" want="$3" out status
+  # The sandbox home by variable: a literal <dir>/home path trips OPERATOR_PATH.
+  local sbx_home="$dir/sbx/home"
+  set +e
+  out="$(PATH="$4:$NO_TM_PATH" run_launcher --dir "$dir/sbx" 2>&1)"
+  status=$?
+  set -e
+  if [ "$status" -ne 0 ]; then
+    fail "$name" "launcher exit $status"
+    printf '%s\n' "$out" | sed 's/^/    /'
+  elif [ ! -f "$sbx_home/stub-env-names" ]; then
+    fail "$name" "the stub never ran"
+  elif grep -q '^__MISE' "$sbx_home/stub-env-names"; then
+    fail "$name" "the daemon saw $(grep '^__MISE' "$sbx_home/stub-env-names" | tr '\n' ' ')"
+  elif ! printf '%s' "$out" | grep -qF "command: env -i HOME PATH TRUSTY_DATA_DIR_OVERRIDE TRUSTY_SANDBOX TMUX_TMPDIR LANG RUST_LOG $want daemon --sandbox"; then
+    fail "$name" "the launcher did not start $want"
+    printf '%s\n' "$out" | sed 's/^/    /'
+  else
+    pass "$name"
+  fi
+}
+
+# mise-shim-which: the shim is first on PATH; `mise which tm` names the binary.
+MC="$(mise_case mise-which)"
+printf '%s\n' "$MC/real/tm" > "$MC/which-answer"
+expect_mise_run mise-shim-which "$MC" "$MC/real/tm" "$MC/shims:$MC/bin"
+# mise-shim-path: `mise which tm` fails; the next non-shim tm on PATH runs.
+MC="$(mise_case mise-path)"
+expect_mise_run mise-shim-path "$MC" "$MC/real/tm" "$MC/shims:$MC/bin:$MC/real"
+# mise-plain-tm: a tm on PATH that is no shim runs as before.
+MC="$(mise_case mise-plain)"
+expect_mise_run mise-plain-tm "$MC" "$MC/real/tm" "$MC/real:$MC/shims:$MC/bin"
+# mise-shim-none: neither route names a real tm; refuse, start nothing.
+MC="$(mise_case mise-none)"
+MC_HOME="$MC/sbx/home"
+set +e
+OUTMN="$(PATH="$MC/shims:$MC/bin:$NO_TM_PATH" run_launcher --dir "$MC/sbx" 2>&1)"
+STATUSMN=$?
+set -e
+if [ "$STATUSMN" -ne 1 ] || ! printf '%s' "$OUTMN" | grep -qF "is a mise shim and neither"; then
+  fail mise-shim-none "exit $STATUSMN, output: $OUTMN"
+elif [ -e "$MC_HOME/stub-env-names" ]; then
+  fail mise-shim-none "the stub ran"
+else
+  pass mise-shim-none
+fi
 
 echo "sandbox_daemon selftest: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

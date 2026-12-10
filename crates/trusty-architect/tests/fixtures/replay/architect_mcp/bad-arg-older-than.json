@@ -1,0 +1,19 @@
+{
+  "version": 3,
+  "argv": [
+    "list",
+    "--older-than",
+    "soon"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: architect-mcp.py list [-h] [--unread] [--kind KIND] [--older-than MIN]\narchitect-mcp.py list: error: argument --older-than: invalid float value: 'soon'\n",
+  "exit": 2,
+  "writes": {},
+  "clock": 1795784400
+}

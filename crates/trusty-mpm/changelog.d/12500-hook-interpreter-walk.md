@@ -1,0 +1,2 @@
+Fixed
+- `tm doctor`'s `hook-interpreter` row no longer times out on a host with hundreds of worktrees: its settings walk enters no linked worktree and stops entering directories inside the row deadline, and the row names the worktrees and directories it left out (`Warn` when the walk was cut short). `tm doctor --fix` still walks the full list ([#12500](https://github.com/bobmatnyc/trusty-tools/issues/12500))

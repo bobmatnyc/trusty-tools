@@ -1156,6 +1156,37 @@ async fn begin_execution_resumes_a_finished_session() {
     );
 }
 
+/// #12453 (I1): every envelope recorded during a run carries that run's turn
+/// stamp, envelopes outside a run carry none, and each run mints a new id.
+#[tokio::test]
+async fn envelopes_inside_a_run_carry_its_turn_stamp() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+
+    registry.begin_execution(&session.id).unwrap();
+    registry.send(&session.id, "during").unwrap();
+    registry.finish_execution(&session.id);
+    registry.send(&session.id, "after").unwrap();
+    registry.begin_execution(&session.id).unwrap();
+    registry.send(&session.id, "second").unwrap();
+
+    let replay = registry.replay(&session.id).unwrap();
+    let turn_of = |wanted: &str| {
+        replay
+            .iter()
+            .find(|e| matches!(&e.event, Event::SessionInput { input, .. } if input == wanted))
+            .expect("input recorded")
+            .turn
+            .clone()
+    };
+    assert_eq!(replay[0].turn, None, "SessionStarted precedes any run");
+    let first = turn_of("during").expect("in-run envelope is stamped");
+    assert_eq!(turn_of("after"), None, "no run, no stamp");
+    let second = turn_of("second").expect("in-run envelope is stamped");
+    assert_ne!(first.turn_id, second.turn_id);
+    assert!(second.started_at >= first.started_at);
+}
+
 /// (#3888) A session whose call landed in `TurnCapExceeded` (this call's
 /// `AgentLoopConfig::max_turns` budget ran out, not a real failure) must be
 /// resumable via `begin_execution` exactly like a `Finished` session —
@@ -3001,4 +3032,46 @@ fn set_task_result_on_unknown_session_is_a_no_op() {
         crate::session::TaskResult::new(crate::session::TaskResultStatus::Failed),
     );
     assert!(registry.status("no-such-session").is_err());
+}
+
+/// #12518: `create_with_id` mints under the given id, with the same
+/// `SessionStarted` + `Running` lifecycle as `create`.
+/// Test: this test.
+#[test]
+fn create_with_id_mints_under_the_given_id() {
+    let reg = SessionRegistry::new();
+    let id = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+    let session = reg
+        .create_with_id(
+            id.to_string(),
+            "t".to_string(),
+            None,
+            ProjectBinding::None,
+            true,
+        )
+        .expect("a vacant id must mint");
+    assert_eq!(session.id, id);
+    assert_eq!(session.status, SessionStatus::Running);
+    assert!(session.no_delegate);
+    assert_eq!(reg.status(id).expect("registered").id, id);
+}
+
+/// #12518: a known id is refused, never overwritten.
+/// Test: this test.
+#[test]
+fn create_with_id_refuses_a_known_id() {
+    let reg = SessionRegistry::new();
+    let first = reg.create("t".to_string(), None, ProjectBinding::None);
+    let err = reg
+        .create_with_id(
+            first.id.clone(),
+            "other".to_string(),
+            None,
+            ProjectBinding::None,
+            true,
+        )
+        .expect_err("a known id must be refused");
+    assert_eq!(err.code, RpcError::already_exists("x").code);
+    assert_eq!(reg.status(&first.id).expect("kept").task, "t");
+    assert_eq!(reg.list().len(), 1);
 }

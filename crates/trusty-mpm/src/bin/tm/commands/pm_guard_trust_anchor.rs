@@ -67,7 +67,7 @@ use crate::commands::env_file_grant::GRANT_DIR;
 use crate::commands::misc::SUB_AGENT_ENV;
 use crate::commands::pm_guard::{EDIT_TOOLS, edit_tool_target_path};
 use crate::commands::pm_guard_architect_reason::{architect_main_thread, with_identity};
-use crate::commands::pm_guard_bash::{AnchorWrite, UnplaceableWrite, anchor_writes};
+use crate::commands::pm_guard_bash::{AnchorWrite, UnplaceableWrite, anchor_writes, opaque_dest};
 use crate::commands::pm_guard_deny_log::DenyContext;
 use crate::commands::pm_guard_presence::{BRIDGE_ENV, KeyLookup, presence_gate};
 use crate::commands::pm_guard_refusal::refuse;
@@ -228,7 +228,10 @@ pub(crate) fn evaluate(
         // #9815: the question table binds the Architect too, taint or none.
         return questions::questions_verdict(&writes, cwd, env.home.as_deref());
     };
-    decide(writes, cwd, env.home.as_deref(), command).map(|reason| with_identity(reason, why))
+    decide(writes, cwd, env.home.as_deref(), command)
+        // #12322 (ruling A): a destination the guard cannot resolve is refused.
+        .or_else(|| command.and_then(opaque_dest))
+        .map(|reason| with_identity(reason, why))
 }
 
 /// Whether the call comes from the Architect session's main thread.
@@ -501,6 +504,7 @@ impl Anchors {
                 dest,
                 names,
                 dest_too,
+                .. // #13016: `parents` is unused here; names arrive pre-read
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
@@ -539,11 +543,7 @@ impl Anchors {
             Placed::At(path) => path,
             // #12419: a pattern destination, and each entry under it.
             Placed::Unknown if self.table_names.is_none() && has_shell_pattern(dest) => {
-                return self.judge_word(dest, base, home).or_else(|| {
-                    names
-                        .iter()
-                        .find_map(|name| self.judge_word(&entry(name), base, home))
-                });
+                return self.judge_pattern_into(dest, names, base, home);
             }
             Placed::Unknown => {
                 if self.could_be_dest(dest, dest_too) {
@@ -770,3 +770,21 @@ mod pattern_tests;
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_lift_tests.rs"]
 mod lift_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_assigned_dest_tests.rs"]
+mod assigned_dest_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_differential_13020_tests.rs"]
+mod differential_13020_tests;
+
+// #13068: a `~` destination after a `HOME` binding is refused.
+#[cfg(test)]
+#[path = "pm_guard_home_rebind_13068_tests.rs"]
+mod home_rebind_13068_tests;
+
+// #13068: the differential gate; a `HOME` binding only tightens `~` writes.
+#[cfg(test)]
+#[path = "pm_guard_differential_13068_tests.rs"]
+mod differential_13068_tests;

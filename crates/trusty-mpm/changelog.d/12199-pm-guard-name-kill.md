@@ -1,2 +1,0 @@
-Security
-- `tm hook --pm-guard` refuses a subagent's kill by process name: `pkill -x <name>`, a plain `pkill <name>`, a bare-pattern `pkill -f`, and `killall <name>`. A kill by pid or process group (`kill <pid>`, `kill -- -<pgid>`, `pkill -g`, `pkill -P`, `pkill -F`) and `pkill -f` on an absolute path under the session's own temp dir still run. The refusal names the recorded-pid form; the policy is GP-055 `process-name-kill` (#12199).

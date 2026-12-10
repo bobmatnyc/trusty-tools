@@ -200,3 +200,98 @@ async fn drive(root: &std::path::Path, socket: &std::path::Path) {
         .expect("the serve task must not panic")
         .expect("a requested drain is not an error");
 }
+
+/// #13194 review: daemon start on a scratch root calls the warm seam, which
+/// skips the `disk_survey` warm pass and leaves the dashboard key untouched.
+///
+/// Fails if `serve_with_shutdown` stops calling `warm_at_start` (no skip
+/// line) or warms despite the refusal (no skip line, and the key answers
+/// `cached` or with `background_pass: running`). The allowed arm is covered by
+/// `warm_at_start_warms_an_allowed_root_and_skips_a_refused_one`: an allowed
+/// serve-level root needs the real home or `TRUSTY_MPM_ALLOW_HOST_STATE`,
+/// which lifts the gate for tmux adoption and orphan-GC too.
+/// Test: this function IS the test.
+#[test]
+fn serve_on_a_scratch_root_skips_the_disk_survey_warm_pass() {
+    let scratch_home = TempDir::new().expect("scratch home");
+    let workspace = TempDir::new().expect("empty workspace root");
+    // Same scratch arm and sweep switches as the drain test; the workspace
+    // root keeps the survey below off the operator's fleet.
+    let _env = EnvRestore::set(&[
+        ("HOME", scratch_home.path().as_os_str()),
+        ("TRUSTY_MPM_ORPHAN_GC", "0".as_ref()),
+        ("TRUSTY_MPM_INPROJECT_HYGIENE", "0".as_ref()),
+        ("TRUSTY_MPM_WORKSPACE_ROOT", workspace.path().as_os_str()),
+    ]);
+
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(move || writer.clone())
+        .finish();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    let tmp = TempDir::new().expect("tempdir");
+    let socket = tmp.path().join("sockets").join("trusty-mpm.sock");
+    tracing::subscriber::with_default(subscriber, || {
+        runtime.block_on(drive_warm_skip(tmp.path(), &socket));
+    });
+
+    let logs = captured.text();
+    assert!(
+        logs.contains("disk_survey warm pass skipped"),
+        "daemon start must call the warm seam and skip on a scratch root:\n{logs}"
+    );
+}
+
+/// Serve on a scratch root, read the dashboard key once, then shut down.
+async fn drive_warm_skip(root: &std::path::Path, socket: &std::path::Path) {
+    let paths = FrameworkPaths::under(root);
+    std::fs::create_dir_all(&paths.hooks).expect("hooks dir");
+    std::fs::create_dir_all(&paths.instructions).expect("instructions dir");
+    std::fs::create_dir_all(&paths.agents).expect("agents dir");
+    let state = Arc::new(DaemonState::with_paths(&paths));
+
+    let rpc = trusty_mpm::daemon::socket::bind(socket)
+        .await
+        .expect("bind the rpc socket");
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let served = tokio::spawn(trusty_mpm::daemon::serve_with_shutdown(
+        Arc::clone(&state),
+        rpc,
+        async move {
+            let _ = stop_rx.await;
+        },
+    ));
+    // The socket answers only once `serve_with_shutdown` has spawned its
+    // accept loop, and the warm seam runs right after that spawn.
+    call_over_socket(socket, "mpm.health")
+        .await
+        .expect("the rpc listener must answer");
+
+    let survey = trusty_mpm::daemon::mcp_disk::disk_survey(&state, None, Some(1), None)
+        .await
+        .expect("a budgeted survey");
+    assert_ne!(
+        survey["freshness"], "cached",
+        "no warm pass landed: {survey}"
+    );
+    assert_eq!(
+        survey["background_pass"], "idle",
+        "no warm pass runs: {survey}"
+    );
+
+    stop_tx
+        .send(())
+        .expect("the serve task must still be running");
+    tokio::time::timeout(DRAIN_BUDGET, served)
+        .await
+        .expect("the socket must drain on the one shutdown")
+        .expect("the serve task must not panic")
+        .expect("a requested drain is not an error");
+}

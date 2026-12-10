@@ -121,10 +121,11 @@ fn every_9801_slice1_python_test_is_ported_by_name() -> TestResult {
     check("9801/python_tests_9801.txt", 27)
 }
 
-/// df-T7i P1b: the tests added with the drift P1b ports.
+/// df-T7i P1b: the tests added with the drift P1b ports; #11826 swapped one
+/// band test for the four D0w swap-memory tests.
 #[test]
 fn every_p1b_python_test_is_ported_by_name() -> TestResult {
-    check("p1b/python_tests_p1b.txt", 20)
+    check("p1b/python_tests_p1b.txt", 23)
 }
 
 #[test]

@@ -128,3 +128,112 @@ fn mid_file_corruption_is_not_recovered() {
         assert_eq!(std::fs::read_to_string(log.path()).unwrap(), body);
     }
 }
+
+/// #13112: `asked_at` is written and read back unchanged.
+#[test]
+fn a_record_with_asked_at_round_trips() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = TurnLog::for_home(&instance(&tmp));
+    let record = TurnRecord::now("q1", "a1").with_asked_at("2026-12-09T04:59:00+00:00".into());
+    log.append(&record).unwrap();
+    let line = std::fs::read_to_string(log.path()).unwrap();
+    assert!(
+        line.contains(r#""asked_at":"2026-12-09T04:59:00+00:00""#),
+        "{line}"
+    );
+    let read = log.read().unwrap();
+    assert_eq!(read, vec![record]);
+    assert_eq!(
+        read[0].asked_at.as_deref(),
+        Some("2026-12-09T04:59:00+00:00")
+    );
+}
+
+/// #13112: a line written before `asked_at` existed still reads, without one.
+#[test]
+fn a_line_without_asked_at_still_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let log = TurnLog::for_home(&home);
+    std::fs::create_dir_all(home.stores_dir()).unwrap();
+    std::fs::write(
+        log.path(),
+        "{\"v\":1,\"at\":\"2026-12-01T10:00:00+00:00\",\"question\":\"q\",\"answer\":\"a\"}\n",
+    )
+    .unwrap();
+    let turns = log.load().unwrap().turns;
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].at, "2026-12-01T10:00:00+00:00");
+    assert_eq!(turns[0].asked_at, None);
+}
+
+/// #13138: a line written before `origin` existed still reads (no origin), a
+/// record with one round-trips as its wire name, and an origin this build
+/// does not know reads as `unknown` rather than failing the log.
+#[test]
+fn a_line_without_origin_still_reads_and_one_with_it_round_trips() {
+    use crate::ask::AskOrigin;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let log = TurnLog::for_home(&home);
+    std::fs::create_dir_all(home.stores_dir()).unwrap();
+    std::fs::write(
+        log.path(),
+        "{\"v\":1,\"at\":\"2026-12-01T10:00:00+00:00\",\"question\":\"q\",\"answer\":\"a\"}\n\
+         {\"v\":1,\"at\":\"2026-12-01T10:01:00+00:00\",\"question\":\"q\",\"answer\":\"a\",\"origin\":\"satellite\"}\n",
+    )
+    .unwrap();
+    let old = log.load().unwrap().turns;
+    assert_eq!(old.len(), 2);
+    assert_eq!(old[0].origin, None);
+    assert_eq!(old[1].origin, Some(AskOrigin::Unknown));
+
+    let record = TurnRecord::now("q", "a").with_origin(Some(AskOrigin::Cli));
+    log.append(&record).unwrap();
+    let text = std::fs::read_to_string(log.path()).unwrap();
+    assert!(text.ends_with(",\"origin\":\"cli\"}\n"), "{text}");
+    let turns = log.load().unwrap().turns;
+    assert_eq!(turns.last(), Some(&record));
+}
+
+/// #13225: stored turns replay without the window's naming request and
+/// without their closing `thread-name:` line, including lines logged before
+/// the fix; the new question keeps its naming request, so a window turn is
+/// still asked for its name.
+#[test]
+fn replay_drops_the_naming_request_and_name_line() {
+    use crate::ask::owner_turns::WINDOW_NAME_REQUEST;
+    use crate::ask::turn_log::replay;
+    // Two old-format window turns: the first seeds the transcript, the
+    // second goes through the loop over the rest.
+    let turns = [
+        TurnRecord::now(
+            &format!("Plan the review{WINDOW_NAME_REQUEST}"),
+            "Here is a plan.\n\nthread-name: Review plan",
+        ),
+        TurnRecord::now(
+            &format!("Move it to Friday{WINDOW_NAME_REQUEST}"),
+            "Moved.\n\n**thread-name:** Review plan\n",
+        ),
+        TurnRecord::now("A plain question", "A plain answer."),
+    ];
+    let current = format!("And the agenda?{WINDOW_NAME_REQUEST}");
+    let messages = replay("system", &turns, &current).messages();
+    let texts: Vec<String> = messages
+        .iter()
+        .map(|m| m.content.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "system",
+            "Plan the review",
+            "Here is a plan.",
+            "Move it to Friday",
+            "Moved.",
+            "A plain question",
+            "A plain answer.",
+            current.as_str(),
+        ]
+    );
+}

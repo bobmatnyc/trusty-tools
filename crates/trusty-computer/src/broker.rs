@@ -87,6 +87,10 @@ pub struct Inner<L: Launcher> {
     pub(crate) quitter: Arc<dyn crate::app_quit::Quitter>,
     /// #11756: the on-screen window order a drag is checked against.
     pub(crate) windows: Arc<dyn crate::window_order::WindowLister>,
+    /// #11813: how long a drag a notification covers is re-checked.
+    pub(crate) notification_wait: crate::window_order::NotificationWait,
+    /// #13161: host facts the broker reads itself (the display list).
+    pub(crate) host: Arc<dyn crate::host::HostProbe>,
 }
 
 /// The broker.
@@ -132,6 +136,8 @@ impl<L: Launcher> Broker<L> {
                 pasteboard: Arc::new(crate::clipboard::SystemPasteboard::default()),
                 quitter: Arc::new(crate::app_quit::SystemQuitter::default()),
                 windows: Arc::new(crate::window_order::SystemWindowLister),
+                notification_wait: crate::window_order::NOTIFICATION_WAIT,
+                host: Arc::new(crate::host::SystemHost),
             }),
             clock,
             sessions: AtomicU64::new(0),
@@ -183,6 +189,12 @@ impl<L: Launcher> Broker<L> {
             .get_mut()
             .unwrap_or_else(|p| p.into_inner())
             .windows = windows;
+        self
+    }
+
+    /// The same broker reading host facts from `host` (tests pass a fake).
+    pub fn with_host(mut self, host: Arc<dyn crate::host::HostProbe>) -> Self {
+        self.inner.get_mut().unwrap_or_else(|p| p.into_inner()).host = host;
         self
     }
 
@@ -301,6 +313,7 @@ impl<L: Launcher> Broker<L> {
             (true, "grants") => inner.list_grants(rec, now),
             (true, "lease") => inner.lease_view(rec),
             (true, "revoke") => inner.revoke(id, rec, ctx, now),
+            (true, "abort") => inner.abort(id, rec, ctx, now),
             (false, "grants") => inner.session_grants(rec, ctx, now),
             (false, "disconnect") => {
                 let moved = inner.lease.release(&ctx.session, now);
@@ -317,7 +330,8 @@ impl<L: Launcher> Broker<L> {
                 inner.moved(moved, ctx);
                 reply
             }
-            (false, "call") => inner.call(req, rec, ctx, now, started),
+            // #11813: a drag a notification covers is re-checked without the lock.
+            (false, "call") => self.call_waiting(inner, req, rec, ctx, now, started),
             (true, "start" | "stop" | "restart") => inner.operator(op, rec),
             _ => inner.refuse(rec, "unknown_op", op),
         }
@@ -363,7 +377,7 @@ impl<L: Launcher> Inner<L> {
         self.audited(record, refusal(code, detail))
     }
 
-    fn tick(&mut self, now: f64, ctx: &Ctx) {
+    pub(crate) fn tick(&mut self, now: f64, ctx: &Ctx) {
         if let Some((gone, moved)) = self.lease.expire(now) {
             let mut rec = base(ctx, "lease_expired");
             rec.insert("expired_session".into(), json!(gone));
@@ -506,9 +520,21 @@ impl<L: Launcher> Inner<L> {
             Some(n) => json!({"lease": "queued", "position": n}),
             None => json!({"lease": "none"}),
         };
+        // #12941: each grant this session redeemed, with its cap and what is left.
+        let actions: Vec<Value> = self
+            .consent
+            .grants_of(&ctx.session)
+            .iter()
+            .filter_map(|id| self.grants.get(id))
+            .map(|g| {
+                json!({"grant": g.id, "max_actions": g.max_actions,
+                    "actions_used": g.actions_used, "actions_remaining": g.actions_remaining()})
+            })
+            .collect();
         self.audited(
             rec,
-            json!({"ok": true, "result": {"driver_version": version, "lease": lease}}),
+            json!({"ok": true, "result": {"driver_version": version, "lease": lease,
+                "actions": actions}}),
         )
     }
 

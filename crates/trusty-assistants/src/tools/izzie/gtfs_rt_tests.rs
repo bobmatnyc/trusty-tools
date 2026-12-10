@@ -187,3 +187,50 @@ fn decode_feed_rejects_truncated_varint() {
     let bytes = vec![0x08, 0x80]; // field 1, varint, continuation bit set, no more
     assert!(decode_feed(&bytes).is_err());
 }
+
+/// #12981: the decoder keeps `StopTimeEvent.delay` (a negative one too) and
+/// `StopTimeUpdate.schedule_relationship`; a stop with neither reads `None`.
+#[test]
+fn decode_feed_reads_delay_and_schedule_relationship() {
+    let delayed = Pb::default()
+        .string(F_STU_STOP_ID, "1")
+        .message(
+            F_STU_ARRIVAL,
+            stop_time_event(1_753_224_000).varint(F_STE_DELAY, (-60i64) as u64),
+        )
+        .message(
+            F_STU_DEPARTURE,
+            stop_time_event(1_753_224_120).varint(F_STE_DELAY, 120),
+        );
+    let no_data = Pb::default()
+        .string(F_STU_STOP_ID, "124")
+        .varint(F_STU_SCHEDULE_RELATIONSHIP, 2);
+    let bare = Pb::default()
+        .string(F_STU_STOP_ID, "74")
+        .message(F_STU_DEPARTURE, stop_time_event(1_753_225_000));
+    let skipped = Pb::default()
+        .string(F_STU_STOP_ID, "9")
+        .varint(F_STU_SCHEDULE_RELATIONSHIP, 1);
+    let trip_update = Pb::default()
+        .message(F_TU_TRIP, Pb::default().string(F_TD_TRIP_ID, "8501"))
+        .message(F_TU_STOP_TIME_UPDATE, delayed)
+        .message(F_TU_STOP_TIME_UPDATE, no_data)
+        .message(F_TU_STOP_TIME_UPDATE, bare)
+        .message(F_TU_STOP_TIME_UPDATE, skipped);
+    let entity = Pb::default().message(F_ENTITY_TRIP_UPDATE, trip_update);
+    let feed = decode_feed(&Pb::default().message(F_FEED_ENTITY, entity).done()).unwrap();
+
+    let stops = &feed.trip_updates[0].stops;
+    assert_eq!(stops.len(), 4);
+    assert_eq!(stops[0].arrival, Some(1_753_224_000));
+    assert_eq!(stops[0].arrival_delay, Some(-60));
+    assert_eq!(stops[0].departure, Some(1_753_224_120));
+    assert_eq!(stops[0].departure_delay, Some(120));
+    assert_eq!(stops[0].relationship, None);
+    assert_eq!(stops[1].relationship, Some(StopRelationship::NoData));
+    assert_eq!(stops[1].departure, None);
+    assert_eq!(stops[2].departure, Some(1_753_225_000));
+    assert_eq!(stops[2].departure_delay, None);
+    assert_eq!(stops[2].relationship, None);
+    assert_eq!(stops[3].relationship, Some(StopRelationship::Skipped));
+}

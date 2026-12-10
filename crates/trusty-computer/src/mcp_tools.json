@@ -133,7 +133,7 @@
  },
  {
   "name": "computer_verify",
-  "description": "Check a predicate on window state.",
+  "description": "Check 1 to 8 predicates, combined with AND, on the granted window: a window (exists, bounds) or an element (selector: role required, label_contains optional; exists true, value_equals, enabled, selected). status is satisfied, unsatisfied or unknown, with a reason per predicate; unknown is never success. Web content is never satisfied (untrusted_source). A bare exists proves presence somewhere in the window, not that a name is the chat header: narrow with value_equals, selected or a role. Any other key is bad_args.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -143,6 +143,114 @@
     "window_id": {
      "type": "integer"
     },
+    "expect": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 8,
+     "description": "Predicates, combined with AND; each names exactly one of window or element.",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "window": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "exists": {
+          "type": "boolean"
+         },
+         "bounds": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "x": {
+            "type": "number"
+           },
+           "y": {
+            "type": "number"
+           },
+           "width": {
+            "type": "number"
+           },
+           "height": {
+            "type": "number"
+           },
+           "tolerance_px": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+           }
+          },
+          "required": [
+           "x",
+           "y",
+           "width",
+           "height"
+          ]
+         }
+        }
+       },
+       "element": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "selector": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "AX role, as AXStaticText; a menu role is refused unless the grant names the menu tool."
+           },
+           "label_contains": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Case-insensitive substring of the element's label."
+           }
+          },
+          "required": [
+           "role"
+          ]
+         },
+         "exists": {
+          "type": "boolean",
+          "enum": [
+           true
+          ]
+         },
+         "value_equals": {
+          "type": "string",
+          "maxLength": 2000
+         },
+         "enabled": {
+          "type": "boolean"
+         },
+         "selected": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "selector"
+        ]
+       }
+      }
+     }
+    },
+    "timeout_ms": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 10000,
+     "description": "Bounded wait; default 5000; 0 takes one sample."
+    },
+    "stable_samples": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 5,
+     "description": "Consecutive satisfied samples needed; default 2; must be 1 when timeout_ms is 0."
+    },
     "request_id": {
      "type": "string",
      "description": "Idempotency key; a uuid4 is filled when omitted."
@@ -150,7 +258,8 @@
    },
    "required": [
     "pid",
-    "window_id"
+    "window_id",
+    "expect"
    ]
   }
  },
@@ -263,7 +372,7 @@
  },
  {
   "name": "computer_scroll",
-  "description": "Scroll an element by token.",
+  "description": "Scroll by element token, or at a window-local x, y (top-left origin, the coordinate space of the granted window image) when the grant names coordinate_input; by is line (wheel notches) or page, amount 1 to 25. A coordinate scroll is refused unless the point lies inside the window's frame as the broker reads it just before, and unless the granted window is on top at that point.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -278,10 +387,36 @@
      "description": "Token from the last computer_read of this window."
     },
     "direction": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "up",
+      "down",
+      "left",
+      "right"
+     ]
+    },
+    "by": {
+     "type": "string",
+     "enum": [
+      "line",
+      "page"
+     ],
+     "description": "line scrolls wheel notches; page scrolls larger steps."
     },
     "amount": {
-     "type": "integer"
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 25
+    },
+    "x": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Window-local X, top-left origin; with y, instead of element_token."
+    },
+    "y": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Window-local Y, top-left origin."
     },
     "request_id": {
      "type": "string",
@@ -291,7 +426,7 @@
    "required": [
     "pid",
     "window_id",
-    "element_token"
+    "direction"
    ]
   }
  },
@@ -507,7 +642,7 @@
  },
  {
   "name": "computer_drag",
-  "description": "Left-button drag between two window coordinates of the granted window, when the grant names coordinate_input; activates the target app for the drag (brings it to the front, then restores the prior app); both points are window-local with a top-left origin, in the coordinate space of the granted window image; refused unless both lie inside the window's frame as the broker reads it just before the drag, and refused drag_blocked_window_not_on_top when the granted window is not on screen or any other window (of any app, or the Dock edge) is in front of it on the drag path; call computer_focus first.",
+  "description": "Left-button drag between two window coordinates of the granted window, when the grant names coordinate_input; activates the target app for the drag (brings it to the front, then restores the prior app); both points are window-local with a top-left origin, in the coordinate space of the granted window image; refused unless both lie inside the window's frame as the broker reads it just before the drag, and refused drag_blocked_window_not_on_top when the granted window is not on screen or any other window (of any app, or the Dock edge) is in front of it on the drag path; call computer_focus first. When only a macOS notification covers the path, the broker re-checks for up to 8 s and sends the same drag once it clears; if it stays, the drag is refused drag_blocked_by_notification: focusing does not help and you cannot dismiss it, so report that an operator must dismiss the notification.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -704,6 +839,81 @@
    "required": [
     "pid",
     "bundle_id"
+   ]
+  }
+ },
+ {
+  "name": "computer_displays",
+  "description": "Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names list_displays; display geometry only, never an image or window content. Read by the broker; takes no argument.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "computer_permissions",
+  "description": "Status of the three macOS permissions computer use needs: accessibility and screen_recording as the driver holds them, and event_synthesizing as the broker holds it; each is granted, denied or unknown. The broker posts no input, so event_synthesizing does not gate or predict whether the driver's input works. Read-only, when the grant names check_permissions; never shows a permission prompt and takes no argument.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "computer_zoom",
+  "description": "Zoomed JPEG of the region x1,y1 to x2,y2 of the granted window, when the grant names zoom_window; corners are window-local with a top-left origin, in the coordinate space of the granted window image, with x2 > x1 and y2 > y1; the driver adds 20% padding on each side and returns at most 500 wide. Refused unless the region lies inside the window as the broker reads it just before, and refused like the window image tool when the AX tree is incomplete or a password field shows, before or after the crop.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pid": {
+     "type": "integer"
+    },
+    "window_id": {
+     "type": "integer"
+    },
+    "x1": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Left edge, window-local."
+    },
+    "y1": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Top edge, window-local."
+    },
+    "x2": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Right edge, window-local; greater than x1."
+    },
+    "y2": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Bottom edge, window-local; greater than y1."
+    },
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": [
+    "pid",
+    "window_id",
+    "x1",
+    "y1",
+    "x2",
+    "y2"
    ]
   }
  },

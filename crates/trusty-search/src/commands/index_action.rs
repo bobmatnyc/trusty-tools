@@ -75,8 +75,8 @@ pub(crate) enum IndexAction {
     /// approve a new path under the default-deny model — the daemon will
     /// refuse `POST /indexes` for any path not in the allowlist.
     ///
-    /// Paths matching the hard sensitive-path denylist (e.g. ~/.ssh, /tmp,
-    /// ~/.aws) are refused with a clear error even when this command is used.
+    /// Paths matching the sensitive-path denylist (e.g. ~/.ssh, /tmp,
+    /// ~/Library) are refused unless `--allow-sensitive-path` is passed.
     ///
     /// Examples:
     ///   trusty-search index add ~/Projects/my-repo
@@ -90,20 +90,37 @@ pub(crate) enum IndexAction {
         #[arg(short, long)]
         name: Option<String>,
 
-        /// Approve a path under an OS-temp or app-support prefix (issue #767)
+        /// Approve this exact folder even though it matches the sensitive-path
+        /// denylist (issues #767, #13137)
         ///
-        /// Relaxes ONLY the ephemeral-prefix denylist rows (`/tmp`,
-        /// `/private/tmp`, `/var/folders`, `Library/Application Support`) — the
-        /// rows for credential directories (`~/.ssh`, `~/.aws`), secret file
-        /// names (`.env`), and top-level home directories (`~/Desktop`) are
-        /// never relaxed and still refuse the path.
-        ///
-        /// Use this for a scratch or bake-off project that genuinely lives
-        /// under a temp prefix. Without it there is no way to approve such a
-        /// root, which is what made the daemon's own `allow_sensitive_path`
-        /// opt-in unreachable.
+        /// Overrides every denylist class for this one root: OS-temp and
+        /// app-support prefixes, credential-style folder names (`.ssh`,
+        /// `secrets`), the `.env` file name, and home folders such as
+        /// `~/Library` or `~/Documents`. The approval is stored on the
+        /// allowlist entry and applies to this exact path only; folders inside
+        /// it and worktrees under it do not inherit it. A credential-style
+        /// name prints a warning: search results from that folder can leave
+        /// this machine through the model provider.
         #[arg(long)]
         allow_sensitive_path: bool,
+
+        /// Download cloud-only documents in this folder, up to BYTES (#13170)
+        ///
+        /// For a cloud-storage folder whose files are not on this disk. A
+        /// reindex then downloads readable documents (the indexed extensions)
+        /// up to BYTES in total, bare flag = 4 GiB, and indexes them. Media,
+        /// archives and other unsupported files are never downloaded; every
+        /// skip is counted by reason in index status. BYTES is also this
+        /// folder's index byte budget. Applies to this exact folder only.
+        #[arg(
+            long,
+            value_name = "BYTES",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "4294967296",
+            value_parser = clap::value_parser!(u64).range(1..)
+        )]
+        download_cloud_docs: Option<u64>,
     },
 
     /// List all paths currently in the allowlist (issue #767)
@@ -201,8 +218,15 @@ impl IndexAction {
                 path,
                 name,
                 allow_sensitive_path,
+                download_cloud_docs,
             } => {
-                super::index_allowlist::handle_allowlist_add(path, name, allow_sensitive_path).await
+                super::index_allowlist::handle_allowlist_add(
+                    path,
+                    name,
+                    allow_sensitive_path,
+                    download_cloud_docs,
+                )
+                .await
             }
             Self::List { json } => super::index_allowlist::handle_allowlist_list(json).await,
             Self::Relocate { to } => {
@@ -230,6 +254,30 @@ mod tests {
     struct Harness {
         #[command(subcommand)]
         action: IndexAction,
+    }
+
+    /// #13170: `--download-cloud-docs` is optional; bare means 4 GiB, `=N`
+    /// means N bytes, and 0 is refused.
+    #[test]
+    fn download_cloud_docs_parses_bare_and_with_bytes() {
+        let budget = |args: &[&str]| match Harness::try_parse_from(args).map(|h| h.action) {
+            Ok(IndexAction::Add {
+                download_cloud_docs,
+                ..
+            }) => Ok(download_cloud_docs),
+            Ok(_) => panic!("not an add"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(budget(&["t", "add", "/srv/x"]).expect("parse"), None);
+        assert_eq!(
+            budget(&["t", "add", "/srv/x", "--download-cloud-docs"]).expect("parse"),
+            Some(4 * 1024 * 1024 * 1024)
+        );
+        assert_eq!(
+            budget(&["t", "add", "--download-cloud-docs=1000", "/srv/x"]).expect("parse"),
+            Some(1000)
+        );
+        assert!(budget(&["t", "add", "/srv/x", "--download-cloud-docs=0"]).is_err());
     }
 
     /// `index embed-missing [--dry-run]` parses to `EmbedMissing` (#10551).

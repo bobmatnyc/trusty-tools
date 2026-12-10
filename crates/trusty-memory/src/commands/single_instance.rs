@@ -249,7 +249,8 @@ mod tests {
     /// socket must produce `ExitAlreadyRunning` so the second instance exits 0
     /// rather than failing its bind and being respawned.
     /// Test: itself.
-    #[tokio::test(flavor = "multi_thread")]
+    // #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn single_instance_check_exits_when_something_is_serving() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let socket = tmp.path().join("sockets").join("trusty-memory.sock");

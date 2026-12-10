@@ -2,8 +2,10 @@
 //! (#11650, slice 3c).
 //!
 //! Why: slice 3 of the Trusty Assistants plan. An instance can pass work to
-//! trusty-mpm (`tm`) or trusty-code (`tc`). These are stubs: no approval
-//! flow, no result polling, no callbacks. The command returns the handle.
+//! trusty-mpm (`tm`) or trusty-code (`tc`). No result polling, no callbacks.
+//! The command returns the handle. #12453: the ask path never calls
+//! [`handoff`] itself; it writes a proposal that `ta approve` dispatches
+//! (`approvals`).
 //! What:
 //! - [`parse_args`] — `<instance> --to tm|tc [--key <key>] [--] <task…>`;
 //!   the target is always explicit, the task text is passed through.
@@ -17,22 +19,47 @@
 //!   orphan it.
 //! - tc: `task.run`; the returned `session_id` is the handle.
 //! - `ledger` — the jsonl ledger; `clients` — the client boundary.
+//! - `approvals` — pending proposals and `ta approve` (#12453).
+//! - `architect` — the Architect target, reached only through `ta approve`
+//!   (#12453 M22).
+//! - `approval_gate`, `proof` — the presence check and the sealed proof
+//!   `ta approve --yes` needs before it dispatches (#13004).
 //!
 //! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`.
 
+// #13004: the presence check and Keychain key in front of `ta approve --yes`.
+pub mod approval_gate;
+// #12453: the approval gate between the ask tool and a dispatch.
+pub mod approvals;
+// #12453 M22: the Architect as a proposal-only handoff target.
+pub mod architect;
 pub mod clients;
 pub mod ledger;
+// #12453: `ta handoff <instance> --resolve <key>`.
+pub mod resolve;
+// #13006: the nonces `ta handoff verify` has accepted.
+pub mod nonce_store;
+// #13004: the sealed approval proof, platform-neutral.
+pub mod proof;
+// #13006: `ta handoff verify`, the Architect's proof check.
+pub mod verify_cmd;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use approvals::{report_json, shown_result};
+pub use architect::{ArchitectClient, StdioArchitect};
 pub use clients::{CallError, StdioTm, TcClient, TmClient, TmSessionState, UdsTc};
-pub use ledger::{LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, Outcome, TmSessionUse};
+pub use ledger::{
+    DelegationStatus, LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, LedgerSnapshot,
+    OpenDelegation, Outcome, TmSessionUse,
+};
+pub use resolve::{ResolveReport, resolve};
 
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
@@ -48,24 +75,30 @@ pub enum Target {
     Tm,
     /// trusty-code, through `task.run`.
     Tc,
+    /// The Architect, through `architect_send`; only `ta approve` sends to it.
+    // #12453 M22
+    Architect,
 }
 
 impl Target {
-    /// Parse `tm` or `tc`; anything else is [`HandoffError::UnknownTarget`].
+    /// Parse `tm`, `tc` or `architect`; anything else is
+    /// [`HandoffError::UnknownTarget`].
     /// Test: `tests::args_tests::the_target_is_required_and_checked`.
     pub fn parse(raw: &str) -> Result<Self, HandoffError> {
         match raw {
             "tm" => Ok(Self::Tm),
             "tc" => Ok(Self::Tc),
+            "architect" => Ok(Self::Architect),
             other => Err(HandoffError::UnknownTarget(other.to_string())),
         }
     }
 
-    /// `tm` or `tc`.
+    /// `tm`, `tc` or `architect`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Tm => "tm",
             Self::Tc => "tc",
+            Self::Architect => "architect",
         }
     }
 }
@@ -119,6 +152,11 @@ pub fn parse_args(rest: &[String]) -> Result<HandoffArgs, HandoffError> {
         words = &words[used..];
     }
     let target = target.ok_or(HandoffError::NoTarget)?;
+    // #12453 M22: an Architect message carries the assistant's envelope,
+    // which only a proposal records.
+    if target == Target::Architect {
+        return Err(HandoffError::ArchitectNeedsProposal);
+    }
     Ok(HandoffArgs {
         instance: instance.clone(),
         target,
@@ -154,14 +192,28 @@ pub struct HandoffReport {
 #[derive(Debug, Error)]
 pub enum HandoffError {
     /// The command line had no instance.
-    #[error("usage: ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>")]
+    #[error(
+        "usage: ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n   \
+         or: ta handoff <instance> --resolve <key> [--note <text>]"
+    )]
     Usage,
+    /// #12453: the instance is stopped; nothing was read, written or sent.
+    #[error("{0}")]
+    Stopped(String),
+    /// #12453: `--resolve` named a key the ledger has never seen.
+    #[error("no handoff with key `{key}` is in the ledger")]
+    UnknownKey { key: String },
     /// `--to` was not given. There is no default target.
     #[error("ta handoff needs `--to tm` or `--to tc`; there is no default target")]
     NoTarget,
     /// `--to` named something other than `tm` or `tc`.
-    #[error("unknown handoff target `{0}`; expected `tm` or `tc`")]
+    #[error("unknown handoff target `{0}`; expected `tm`, `tc` or `architect`")]
     UnknownTarget(String),
+    /// `ta handoff --to architect`: the Architect takes only approved proposals.
+    #[error(
+        "the Architect takes only an assistant's proposal: use propose_handoff, then `ta approve`"
+    )]
+    ArchitectNeedsProposal,
     /// A flag was the last word.
     #[error("`{0}` needs a value")]
     MissingValue(&'static str),
@@ -178,14 +230,15 @@ pub enum HandoffError {
     #[error("cannot read the instance's config: {0}")]
     Config(#[source] crate::assistants::AssistantError),
     /// A ledger line is not a valid record.
-    #[error("handoff ledger `{}` line {line} is corrupt: {reason}", path.display())]
+    // #12453: "ledger", not "handoff ledger" — the approvals file shares it.
+    #[error("ledger `{}` line {line} is corrupt: {reason}", path.display())]
     CorruptLedger {
         path: PathBuf,
         line: usize,
         reason: String,
     },
     /// The ledger could not be opened, locked, read or written.
-    #[error("handoff ledger `{}` could not be used: {source}", path.display())]
+    #[error("ledger `{}` could not be used: {source}", path.display())]
     LedgerIo {
         path: PathBuf,
         #[source]
@@ -224,15 +277,18 @@ pub enum HandoffError {
     },
 }
 
-/// The two clients a handoff may use.
+/// The clients a handoff may use.
 pub struct Clients<'a> {
     pub tm: &'a dyn TmClient,
     pub tc: &'a dyn TcClient,
+    // #12453 M22
+    pub architect: &'a dyn ArchitectClient,
 }
 
 /// Run one handoff for the instance at `home`.
 ///
-/// What, in order, under the ledger lock: refuse an empty task or bad key;
+/// What, in order: refuse a stopped instance (#12453) before touching the
+/// ledger; then, under the ledger lock: refuse an empty task or bad key;
 /// if the key is known, refuse a different target or task, return a
 /// dispatched key's handle without dispatching (`replayed`), refuse an open
 /// or unknown key as [`HandoffError::OutcomeUnknown`], and retry a failed
@@ -245,6 +301,28 @@ pub async fn handoff(
     args: &HandoffArgs,
     clients: Clients<'_>,
 ) -> Result<HandoffReport, HandoffError> {
+    handoff_with_proof(home, args, None, clients).await
+}
+
+/// [`handoff`], with the sealed approval proof `ta approve` hands the
+/// Architect (#13006).
+///
+/// What: as [`handoff`], including the stopped-instance refusal (#12453);
+/// an Architect dispatch passes `proof` (compact JSON)
+/// to [`ArchitectClient::send`] as its own argument. `proof` is never part of
+/// `args.task`, so the ledger's key-conflict check compares the text alone
+/// and a retry with a fresh proof is no conflict. tm and tc take no proof.
+/// Test: `tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`.
+pub async fn handoff_with_proof(
+    home: &AssistantHome,
+    args: &HandoffArgs,
+    proof: Option<&str>,
+    clients: Clients<'_>,
+) -> Result<HandoffReport, HandoffError> {
+    // #12453: a stopped instance hands nothing off, before any ledger access.
+    if let Some(reason) = crate::lifecycle::refusal(home) {
+        return Err(HandoffError::Stopped(reason));
+    }
     if args.task.trim().is_empty() {
         return Err(HandoffError::EmptyTask);
     }
@@ -298,6 +376,13 @@ pub async fn handoff(
                 Err(e) => Err(CallError::NotSent(e.to_string())),
             }
         }
+        // #12453 M22: `args.task` is the full message `approve` composed.
+        // #13006: the proof sealed over exactly that text rides beside it.
+        Target::Architect => clients
+            .architect
+            .send(&architect::sender(home.id()), &args.task, proof)
+            .await
+            .map(|handle| (handle, None)),
     };
     let outcome = match result {
         Ok((handle, tm_session)) => Outcome::Dispatched { handle, tm_session },
@@ -376,7 +461,8 @@ async fn dispatch_tm(
 }
 
 /// The instance's configured project directory, if any.
-fn project_dir(home: &AssistantHome) -> Result<Option<PathBuf>, HandoffError> {
+// #12453: crate-visible so approvals read the same value the dispatch uses.
+pub(crate) fn project_dir(home: &AssistantHome) -> Result<Option<PathBuf>, HandoffError> {
     Ok(read_home_config(home)
         .map_err(HandoffError::Config)?
         .and_then(|c| c.project_dir))
@@ -384,7 +470,8 @@ fn project_dir(home: &AssistantHome) -> Result<Option<PathBuf>, HandoffError> {
 
 /// A key must be 1..=[`MAX_KEY_CHARS`] characters with no control character.
 /// Test: `tests::flow_tests::keys_are_validated`.
-fn validate_key(key: &str) -> Result<String, HandoffError> {
+// #12453: crate-visible so a proposal key is checked the same way.
+pub(crate) fn validate_key(key: &str) -> Result<String, HandoffError> {
     let chars = key.chars().count();
     if chars == 0 || chars > MAX_KEY_CHARS || key.chars().any(char::is_control) {
         return Err(HandoffError::InvalidKey(format!(

@@ -8,7 +8,7 @@
 //! frame the agent saw earlier (delegation-authority refusal).
 //! What: [`CLICK_AT_TOOL`] and [`DRAG_TOOL`] are broker tools with FILTER rows
 //! ([`crate::policy::BROKER_RULES`]) checked by [`click_args`] and
-//! [`drag_args`]. Both need the one grant flag [`GRANT_FLAG`]; neither is a
+//! [`drag_args`]. Each coordinate tool needs the one grant flag [`GRANT_FLAG`]; none is a
 //! [`crate::grants::DEFAULT_TOOLS`] entry. The broker reads the frame with
 //! [`frame_args`], reduces the reply with [`frame`], refuses any point
 //! [`within`] rejects, and only then drives the daemon with [`driver_args`].
@@ -18,6 +18,9 @@
 //! between the agent's view and the call is caught by the fresh read.
 //! A [`DRAG_TOOL`] call also needs the granted window on top along its path
 //! ([`crate::window_order::on_top`], #11756); [`DRAG_ENABLED`] is the switch.
+//! #13163: [`SCROLL_AT_TOOL`] is a wheel scroll at a window coordinate, by line
+//! or page ([`scroll_opts`]); it needs the window-on-top gate at its point
+//! ([`needs_on_top`]), with the drag's refusal codes.
 //! Test: `tests/pointer.rs`; live: `tests/live_pointer.rs`.
 
 use serde_json::{Map, Value, json};
@@ -28,9 +31,17 @@ use crate::policy::{PolicyError, Scope};
 pub const CLICK_AT_TOOL: &str = "click_at";
 /// The broker tool for one left-button drag between two window coordinates.
 pub const DRAG_TOOL: &str = "drag_at";
-/// Both coordinate tools, as an operator never names them in a grant.
-pub const TOOLS: [&str; 2] = [CLICK_AT_TOOL, DRAG_TOOL];
-/// The one grant name that admits both coordinate tools.
+/// The broker tool for a wheel scroll at a window coordinate (#13163).
+pub const SCROLL_AT_TOOL: &str = "scroll_at";
+/// The coordinate tools, as an operator never names them in a grant.
+pub const TOOLS: [&str; 3] = [CLICK_AT_TOOL, DRAG_TOOL, SCROLL_AT_TOOL];
+/// Scroll directions the driver takes.
+pub const SCROLL_DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
+/// Scroll units: wheel notches (`line`) or larger steps (`page`).
+pub const SCROLL_UNITS: [&str; 2] = ["line", "page"];
+/// The most notches or pages one scroll may name.
+pub const MAX_SCROLL_AMOUNT: u64 = 25;
+/// The one grant name that admits the coordinate tools.
 pub const GRANT_FLAG: &str = "coordinate_input";
 /// The switch of `drag_at`; while false every drag is refused [`DRAG_REFUSAL`].
 ///
@@ -79,7 +90,7 @@ pub fn grant_name(tool: &str) -> &str {
 /// The coordinate argument names of `tool`, in (x, y) pairs.
 fn coord_keys(tool: &str) -> &'static [(&'static str, &'static str)] {
     match tool {
-        CLICK_AT_TOOL => &[("x", "y")],
+        CLICK_AT_TOOL | SCROLL_AT_TOOL => &[("x", "y")],
         DRAG_TOOL => &[("from_x", "from_y"), ("to_x", "to_y")],
         _ => &[],
     }
@@ -92,6 +103,47 @@ fn bad(code: &'static str, detail: impl Into<String>) -> PolicyError {
     }
 }
 
+/// The non-coordinate arguments `tool` takes besides `pid` and `window_id`.
+fn option_keys(tool: &str) -> &'static [&'static str] {
+    match tool {
+        SCROLL_AT_TOOL => &["direction", "by", "amount"],
+        _ => &[],
+    }
+}
+
+/// FILTER check of a scroll's options: `direction` one of [`SCROLL_DIRECTIONS`],
+/// optional `by` one of [`SCROLL_UNITS`] and `amount` an integer 1 to
+/// [`MAX_SCROLL_AMOUNT`]; anything else is `bad_scroll` (#13163).
+///
+/// Runs on the driver's element `scroll` row and inside [`scroll_args`].
+/// Test: `scroll_options_are_checked`.
+pub fn scroll_opts(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyError> {
+    let one_of = |key: &str, set: &[&str], required: bool| match args.get(key) {
+        None => !required,
+        Some(v) => v.as_str().is_some_and(|s| set.contains(&s)),
+    };
+    if !one_of("direction", &SCROLL_DIRECTIONS, true) {
+        return Err(bad(
+            "bad_scroll",
+            "direction must be up, down, left or right",
+        ));
+    }
+    if !one_of("by", &SCROLL_UNITS, false) {
+        return Err(bad("bad_scroll", "by must be line or page"));
+    }
+    let amount_ok = args.get("amount").is_none_or(|v| {
+        v.as_u64()
+            .is_some_and(|n| (1..=MAX_SCROLL_AMOUNT).contains(&n))
+    });
+    if !amount_ok {
+        return Err(bad(
+            "bad_scroll",
+            format!("amount must be an integer from 1 to {MAX_SCROLL_AMOUNT}"),
+        ));
+    }
+    Ok(())
+}
+
 /// `args` names an integer `pid` and `window_id` and `pairs`, each a number >= 0.
 fn shape(args: &Map<String, Value>, tool: &str) -> Result<(), PolicyError> {
     if !args.get("window_id").is_some_and(Value::is_u64) {
@@ -101,8 +153,11 @@ fn shape(args: &Map<String, Value>, tool: &str) -> Result<(), PolicyError> {
         ));
     }
     let pairs = coord_keys(tool);
-    let known =
-        |k: &str| matches!(k, "pid" | "window_id") || pairs.iter().any(|(x, y)| k == *x || k == *y);
+    let known = |k: &str| {
+        matches!(k, "pid" | "window_id")
+            || pairs.iter().any(|(x, y)| k == *x || k == *y)
+            || option_keys(tool).contains(&k)
+    };
     if let Some(extra) = args.keys().find(|k| !known(k)) {
         return Err(bad("coordinate_arg", format!("{extra} is not allowed")));
     }
@@ -128,6 +183,15 @@ fn shape(args: &Map<String, Value>, tool: &str) -> Result<(), PolicyError> {
 /// Test: `coordinate_args_are_checked`.
 pub fn click_args(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyError> {
     shape(args, CLICK_AT_TOOL)
+}
+
+/// FILTER check of [`SCROLL_AT_TOOL`]: `pid`, `window_id`, `x`, `y` and the
+/// [`scroll_opts`] options, nothing else (#13163).
+///
+/// Test: `scroll_options_are_checked`.
+pub fn scroll_args(args: &Map<String, Value>, scope: &Scope) -> Result<(), PolicyError> {
+    shape(args, SCROLL_AT_TOOL)?;
+    scroll_opts(args, scope)
 }
 
 /// FILTER check of [`DRAG_TOOL`]: exactly `pid`, `window_id` and both endpoints.
@@ -222,11 +286,12 @@ pub fn within(frame: Frame, points: &[(f64, f64)]) -> Result<(), Refusal> {
 
 /// The daemon tool and arguments of a checked coordinate call.
 ///
-/// What: `click_at` becomes a left `click` at `x`, `y`; `drag_at` a left
-/// `drag` from `from_x`, `from_y` to `to_x`, `to_y`. Both name the pid and
-/// window and a `delivery_mode` from [`activates_app`]; no other daemon
-/// argument is set.
-/// Test: `click_at_reaches_driver_inside_the_frame`, `drag_at_reaches_driver_when_on_top`.
+/// What: `click_at` becomes a left `click` at `x`, `y`; `drag_at` a left `drag` from
+/// `from_x`, `from_y` to `to_x`, `to_y`; `scroll_at` a `scroll` at `x`, `y`
+/// with its named options. Each names the pid and window and a
+/// `delivery_mode` from [`activates_app`]; no other daemon argument is set.
+/// Test: `click_at_reaches_driver_inside_the_frame`, `drag_at_reaches_driver_when_on_top`,
+/// `scroll_at_reaches_the_driver_when_on_top`.
 pub fn driver_args(tool: &str, args: &Map<String, Value>) -> (&'static str, Value) {
     let mut out = Map::new();
     for key in ["pid", "window_id"]
@@ -235,14 +300,35 @@ pub fn driver_args(tool: &str, args: &Map<String, Value>) -> (&'static str, Valu
     {
         out.insert(key.into(), args.get(key).cloned().unwrap_or(Value::Null));
     }
+    if tool == SCROLL_AT_TOOL {
+        for key in option_keys(tool) {
+            if let Some(v) = args.get(*key) {
+                out.insert((*key).into(), v.clone());
+            }
+        }
+    }
     let mode = if activates_app(tool) {
         "foreground"
     } else {
         "background"
     };
     out.insert("delivery_mode".into(), json!(mode));
-    let name = if tool == DRAG_TOOL { "drag" } else { "click" };
+    let name = match tool {
+        DRAG_TOOL => "drag",
+        SCROLL_AT_TOOL => "scroll",
+        _ => "click",
+    };
     (name, Value::Object(out))
+}
+
+/// True when the call is checked against the window order at its points.
+///
+/// #13163: a foreground event lands on whatever window is on top at the
+/// point, and a wheel event is hit-tested at its screen point, so a covered
+/// granted window could pass the input to another app.
+/// Test: `covered_scroll_at_is_refused_before_the_driver`.
+pub fn needs_on_top(tool: &str) -> bool {
+    activates_app(tool) || tool == SCROLL_AT_TOOL
 }
 
 /// True when `tool` brings the target app to the front for the event.

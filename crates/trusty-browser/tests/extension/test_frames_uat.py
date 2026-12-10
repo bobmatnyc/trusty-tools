@@ -34,10 +34,15 @@ from pathlib import Path
 
 import pytest
 
+# #12446: every launch carries the keychain flags.
+from chromium_args import with_keychain
+
 sync_api = pytest.importorskip("playwright.sync_api")
 
 EXTENSION = Path(__file__).resolve().parents[2] / "extension"
 LABEL = "CHILD-LABEL-7"
+# #12639: pages.js `ACCESS_NEXT`, the remedy a PermissionNeeded refusal names.
+ACCESS_NEXT = "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup"
 
 
 def pages(port):
@@ -168,8 +173,8 @@ def browse(tmp_path, port, granted, body, path="/", ask_script=ASK):
     with sync_api.sync_playwright() as driver:
         context = driver.chromium.launch_persistent_context(
             str(tmp_path / "profile"), channel="chromium", headless=True, ignore_https_errors=True,
-            args=[f"--disable-extensions-except={copy}", f"--load-extension={copy}",
-                  "--host-resolver-rules=MAP a.test 127.0.0.1, MAP b.test 127.0.0.1"])
+            args=with_keychain(f"--disable-extensions-except={copy}", f"--load-extension={copy}",
+                               "--host-resolver-rules=MAP a.test 127.0.0.1, MAP b.test 127.0.0.1"))
         try:
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             tab = context.pages[0] if context.pages else context.new_page()
@@ -287,8 +292,9 @@ def test_action_on_an_ungranted_child_origin_is_refused(site, tmp_path):
         reply = ask("revoke", {"pattern": "https://b.test/"})
         assert reply == {"revoked": True}
         refused = ask("page_type", {"document": top, "ref": box["ref"], "text": "x"})
+        # #12639: the refusal names the reload-and-Connect remedy.
         assert refused == {"error": "PermissionNeeded", "tab": refused.get("tab"),
-                           "origin": f"https://b.test:{site}",
+                           "origin": f"https://b.test:{site}", "next": ACCESS_NEXT,
                            "frame": {"id": box["frame"], "origin": f"https://b.test:{site}"}}, refused
         assert child.evaluate("document.querySelector('input').value") == ""
     browse(tmp_path, site, ["a.test", "b.test"], revoked, "/form", ask_script=ASK_FIELDS)

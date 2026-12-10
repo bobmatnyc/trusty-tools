@@ -12,11 +12,28 @@
    * (or shows it in a notice when no history is loaded, and reloads the
    * history after a reselection mid-ask); a failure shows `errorLines` (the 503 hint verbatim, the busy text on 429).
    * Every model and console string renders as text, never as HTML. A turns or
-   * ask answer for an instance no longer selected is dropped.
-   * Test: `src/App.test.js`.
+   * ask answer for an instance no longer selected is dropped. #12866: a view
+   * menu switches the pane between Ask and Scheduled Tasks (`Plans.svelte`),
+   * which acts on the selected instance. #13112: a date separator opens each
+   * local day and each turn shows its local time of day (`lib/day.js`): when
+   * it was asked, with the answer time in the tooltip labelled "answered".
+   * A finished scheduled run (`origin: "scheduled"`) carries the text label
+   * "Sent by scheduled task". Slice 4: an owner turn whose answer carries
+   * one ```schedule block shows a confirm card under it (`ScheduleCard`);
+   * a scheduled or plan-thread turn never does (`scheduleAllowed`).
+   * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
+  import Plans from './Plans.svelte';
+  import ScheduleCard from './ScheduleCard.svelte';
   import { createApi, errorLines } from './lib/api.js';
+  import { dayRows } from './lib/day.js';
+  import { parseSchedule, scheduleAllowed } from './lib/scheduleBlock.js';
+
+  const VIEWS = [
+    ['ask', 'Ask'],
+    ['plans', 'Scheduled Tasks'],
+  ];
 
   /** Turns asked for per instance; the console caps it at 200. */
   const TURN_LIMIT = 50;
@@ -27,6 +44,7 @@
   let listed = $state(false);
   let listError = $state(null);
   let selected = $state('');
+  let view = $state('ask');
   let history = $state(null);
   let historyError = $state(null);
   let question = $state('');
@@ -39,6 +57,15 @@
   let ticket = 0;
 
   const canAsk = $derived(selected !== '' && pending === '' && question.trim() !== '');
+  // #13112: a row's time is `asked_at` (when ta received the ask), else `at`
+  // (when it recorded the answer) for a turn logged before `asked_at` existed.
+  const rows = $derived(history ? dayRows(history.turns) : []);
+  /** The tooltip: the shown time, plus the answer time labelled when both exist. */
+  const timeTitle = (row) => (row.when === row.turn.at ? row.turn.at : `asked ${row.when}, answered ${row.turn.at}`);
+  // See #13112: only an owner turn's final answer is read; the exclusion runs first.
+  const scheduleOf = (turn) => (scheduleAllowed(turn) ? parseSchedule(turn.answer) : null);
+  // The answer of this page's own ask is an owner turn.
+  const askSchedule = $derived(askAnswer ? parseSchedule(askAnswer.answer) : null);
 
   onMount(async () => {
     try {
@@ -84,6 +111,8 @@
     // #11749 review: a reselection while the ask runs reloads the history,
     // which may already hold this turn; appending it too would show it twice.
     const mine = ticket;
+    // #13112: the local turn shows when it was asked, as the logged one will.
+    const askedAt = new Date().toISOString();
     pending = id;
     askError = null;
     askAnswer = null;
@@ -95,7 +124,7 @@
       if (mine !== ticket) {
         choose(id);
       } else if (history && history.id === id) {
-        const turn = { at: new Date().toISOString(), question: text, answer: reply };
+        const turn = { at: new Date().toISOString(), asked_at: askedAt, question: text, answer: reply };
         history = { ...history, turns: [...history.turns, turn], total: history.total + 1 };
       } else {
         // #11749 review: no history to append to; never drop the answer.
@@ -115,6 +144,17 @@
   <header class="topbar">
     <h1 class="display">Trusty Assistants</h1>
     <p class="text-muted text-sm">Read an assistant's history and ask it a question. Answers come from the assistant's running ask daemon.</p>
+    <nav class="views" aria-label="Views">
+      {#each VIEWS as [key, label] (key)}
+        <button
+          class="btn btn-sm"
+          class:btn-primary={view === key}
+          aria-current={view === key ? 'page' : undefined}
+          data-testid="view-{key}"
+          onclick={() => (view = key)}>{label}</button
+        >
+      {/each}
+    </nav>
   </header>
 
   <div class="body">
@@ -147,7 +187,9 @@
     </nav>
 
     <main class="pane">
-      {#if selected}
+      {#if view === 'plans'}
+        <Plans {api} instance={selected} />
+      {:else if selected}
         <section class="card" aria-label="History">
           <div class="card-header">
             <span class="text-mono">History · {selected}</span>
@@ -178,12 +220,22 @@
                 <p class="empty" data-testid="no-turns">No turns yet. Ask a question below.</p>
               {:else}
                 <ol class="turns" data-testid="turns">
-                  {#each history.turns as turn, i (i)}
+                  {#each rows as row, i (i)}
+                    {#if row.sep}
+                      <li class="day-sep text-xs text-muted" role="separator" data-testid="day-sep">{row.sep}</li>
+                    {:else}
+                    {@const turn = row.turn}
+                    {@const schedule = scheduleOf(turn)}
                     <li class="turn" data-testid="turn">
-                      <div class="turn-at text-mono text-xs text-muted">{turn.at}</div>
+                      <time class="turn-at text-mono text-xs text-muted" datetime={row.when} title={timeTitle(row)} data-testid="turn-time">{row.time}</time>
+                      {#if turn.origin === 'scheduled'}
+                        <p class="turn-origin text-xs text-muted" data-testid="turn-origin">Sent by scheduled task</p>
+                      {/if}
                       <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{turn.answer}</p></div>
+                      {#if schedule}<ScheduleCard {api} instance={history.id} {schedule} />{/if}
                     </li>
+                    {/if}
                   {/each}
                 </ol>
               {/if}
@@ -216,6 +268,7 @@
                 <p class="text">{askAnswer.question}</p>
                 <p class="text-mono text-xs mt-3">A</p>
                 <p class="text">{askAnswer.answer}</p>
+                {#if askSchedule}<ScheduleCard {api} instance={selected} schedule={askSchedule} />{/if}
               </div>
             {/if}
             {#if askError}
@@ -248,6 +301,11 @@
   }
   .topbar p {
     margin: 0;
+  }
+  .views {
+    display: flex;
+    gap: var(--trusty-space-2);
+    margin-top: var(--trusty-space-3);
   }
   .body {
     display: flex;
@@ -299,6 +357,27 @@
   }
   .turn:last-child {
     border-bottom: none;
+  }
+  /* #13112: a centred day label between two rules; it wraps on a narrow phone. */
+  .day-sep {
+    display: flex;
+    align-items: center;
+    gap: var(--trusty-space-3);
+    padding: var(--trusty-space-3) 0 var(--trusty-space-1);
+    text-align: center;
+  }
+  .day-sep::before,
+  .day-sep::after {
+    content: '';
+    flex: 1 1 0;
+    border-top: 1px solid var(--trusty-border);
+  }
+  .turn-at {
+    display: block;
+  }
+  .turn-origin {
+    margin: 0;
+    font-style: italic;
   }
   .turn-q,
   .turn-a {

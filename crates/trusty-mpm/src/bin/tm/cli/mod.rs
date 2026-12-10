@@ -656,6 +656,11 @@ pub(crate) enum Command {
         /// invented size target. Warn-only; always exits 0.
         #[arg(long)]
         completion_evidence: bool,
+        /// Run in prompt-capture mode (#9389): on `UserPromptSubmit`, store a
+        /// human prompt in the `owner-profile` palace's `prompts` room. PM
+        /// sessions only. Always exits 0.
+        #[arg(long)]
+        capture_prompt: bool,
     },
     /// Read back the prompt critiques `tm hook --prompt-feedback` captured
     /// (#7688).
@@ -697,6 +702,14 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: SavingsAction,
     },
+    /// Per-turn records: session, turn, task and tokens (#12897).
+    ///
+    /// Why: each PM turn and agent dispatch writes a row to
+    /// `usage/turns/<day>.jsonl`; this is its reader.
+    /// What: `tm turns [--session <id>] [--json] [--limit <n>]`, oldest first;
+    /// a day whose rows were dropped at the cap is flagged UNDERCOUNTED.
+    /// Test: `cli_parses_turns`.
+    Turns(TurnsArgs),
     /// Native palace access and maintenance (#4837, #8352).
     ///
     /// USE `recall`, `remember` and `note` in every mpm session; MCP adapters
@@ -1033,6 +1046,16 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: ContentAction,
     },
+    /// Copy closed Claude transcripts and prompt logs to the S3 archive.
+    ///
+    /// `run` uploads text only, with credentials removed; `run --dry-run`
+    /// prints what it would upload.
+    // #12739. Test: `cli_parses_archive_run_and_dry_run`.
+    Archive {
+        /// Archive action to perform.
+        #[command(subcommand)]
+        action: ArchiveAction,
+    },
     /// Inspect the session overseer.
     Overseer {
         /// Overseer action to perform.
@@ -1142,6 +1165,18 @@ pub(crate) enum Command {
         /// Catalog action to perform.
         #[command(subcommand)]
         action: CatalogAction,
+    },
+
+    /// Pull skills from external git repositories into the user tier (#10184).
+    ///
+    /// What: `source add|list|remove` edits `[skills.sources.<name>]` in
+    /// `~/.trusty-mpm/config.toml`; `sync` clones or refreshes every source
+    /// into `~/.trusty-mpm/skills/`. Session prep also refreshes due sources.
+    /// Test: `cli_parses_skills_source_add`, `cli_parses_skills_sync`.
+    Skills {
+        /// Skills action to perform.
+        #[command(subcommand)]
+        action: SkillsAction,
     },
 
     /// One-shot issue → branch → PR → close workflow (#1237).
@@ -2075,27 +2110,7 @@ pub struct DoctorFlags {
 /// What: the three `tm reinstall` flags, flattened by clap so the parsed CLI
 /// surface is identical to the inline struct-variant form it replaces.
 /// Test: `cli_parses_reinstall`, `cli_parses_reinstall_binary`.
-/// Flags for [`Command::CommitTrailers`] (`tm commit-trailers`, #7074).
-///
-/// Why: the same one-line-dispatch-arm reason as [`ReinstallArgs`] — `main.rs`
-/// sits against the 500-SLOC production cap.
-/// What: the one optional path the `prepare-commit-msg` hook passes.
-/// Test: `cli_parses_commit_trailers`.
-#[derive(Debug, Clone, clap::Args)]
-pub(crate) struct CommitTrailersArgs {
-    /// Commit message file to splice the trailers into, as git hands one to a
-    /// `prepare-commit-msg` hook. Omitted, the trailers go to stdout.
-    #[arg(long, value_name = "PATH")]
-    pub(crate) message_file: Option<std::path::PathBuf>,
-    /// Git's commit source — its second `prepare-commit-msg` argument (#7249).
-    ///
-    /// `merge` and `squash` write nothing; `commit` (cherry-pick, revert,
-    /// amend, `-c`/`-C`) strips any inherited block before stamping; anything
-    /// else, the empty string included, stamps as usual.
-    #[arg(long, value_name = "SOURCE")]
-    pub(crate) commit_source: Option<String>,
-}
-
+// #12897: `CommitTrailersArgs` moved to `cli/actions/commit_trailers.rs` (cap).
 #[derive(Debug, Clone, clap::Args)]
 pub(crate) struct ReinstallArgs {
     /// Overwrite files you own or edited, backing each one up first.

@@ -103,7 +103,11 @@ pub struct ModelsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SkillsConfig {
     /// Ordered list of skill sources (e.g. `["bundled", "user"]`).
-    #[serde(default)]
+    // #10184: a `[skills.sources.<name>]` git-source table shares this key.
+    #[serde(
+        default,
+        deserialize_with = "crate::core::skill_sources::list_or_table"
+    )]
     pub sources: Vec<String>,
 }
 
@@ -285,6 +289,14 @@ pub struct PmConfig {
     /// Test: `config_prompt_self_improvement_defaults_to_none`,
     /// `config_prompt_self_improvement_parses`.
     pub prompt_self_improvement: Option<bool>,
+
+    /// #12897: what a relay or PM dispatch with no `Task: <id>` gets.
+    ///
+    /// `warn` (the compiled default) delivers it with a warning; `refuse`
+    /// refuses it. See [`crate::core::task_ref::TaskRefMode`]. The task-id
+    /// checks read the key through `task_ref::resolve_mode`, not this field.
+    #[serde(default)]
+    pub task_ref_mode: crate::core::task_ref::TaskRefMode,
 }
 
 /// `[hooks]` section — per-hook opt-outs for the project-tier hook block
@@ -353,6 +365,10 @@ pub struct PmGuardConfig {
     /// path, source extensions included (#7905). Default empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub documents_repos: Vec<PathBuf>,
+    /// #13183: `[pm_guard.rules] <key> = false` switches one rule key's checks
+    /// off; keys are declared on `guard_policy` entries (`rule_keys`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rules: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for PmGuardConfig {
@@ -361,6 +377,7 @@ impl Default for PmGuardConfig {
             enabled: true,
             runtime_checkouts: Vec::new(),
             documents_repos: Vec::new(),
+            rules: Default::default(),
         }
     }
 }

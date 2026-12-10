@@ -86,6 +86,8 @@ pub const FLEET_CHECK: ShippedSkill = ShippedSkill {
         "b465a8a024783fa5bc33737b3efa3fc8f5bd9dc8e387b9781ab820de73220918",
         // #11433: the text before the throwaway-credential exception.
         "b9de2a3d6218fb68e8a99b0c632902d776505d46e4fc4756da45c8929fc9c425",
+        // #12897: the text before the relay's `Task: <id>`.
+        "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
     ],
 };
 
@@ -124,11 +126,15 @@ const OPERATING_RULES: ShippedSkill = ShippedSkill {
         "3e4c9ab8d8325d3a052c91e571533c7643508fda3f41a4449137d1eb3b86461e",
         // #11433: the text before the throwaway-credential exception.
         "14d0bae65aeda88741b2ea27e57afc82fa62a227dd8519a24fc3aacfda842342",
+        // #12897: the text before the relay template's `Task: <id>`.
+        "c81035dbe4fdf7e139300b901d34c3eeeb047ab016eb01bcc5ba246c92cb6e47",
         // MB159a: the text before the mandate, evidence labels, question ids
         // and r-081's evidence clause moved in.
         "630dd0dbd1927963fb7e1a54167a90c230930c967744c1b9678e808fc962ff1c",
         // IN0055: the text that named the MCP `search` tool.
         "5bf15512eb4244c6ab7f3199b6a4829a35b26675faa8fb9a10a229ca97f52427",
+        // #11135: the text with hex question ids.
+        "cd4130f466da33d8b63baa6a5948d2474b2677862f4b1df4a89d62b5b91dd249",
     ],
 };
 
@@ -198,7 +204,11 @@ const PROJECT_PROVISION: ShippedSkill = ShippedSkill {
 /// `architect-tmux-ops`, edited since its first release (MB159a: r-079).
 const TMUX_OPS: ShippedSkill = ShippedSkill {
     stem: "architect-tmux-ops",
-    previous: &["e38c80da0581139ce727e1650cf6404594b2172de0e32077a7cea17956b02382"],
+    previous: &[
+        "e38c80da0581139ce727e1650cf6404594b2172de0e32077a7cea17956b02382",
+        // #12897: the text before the relay's `Task: <id>` and its two flags.
+        "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
+    ],
 };
 
 /// `architect-host-admin`, edited since its first release (MB159a: builder
@@ -278,6 +288,12 @@ const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
     previous: &[
         "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
         "928d3e1d281704467c841b5be3a419a804edb5ff5acd04f363d47a78fad44add",
+        // #12441: the text that called the trusty-search memory-limit default
+        // "scaled to the machine"; the compiled-in default is 8192 MB.
+        "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
+        // #12441: the text that said `tm architect` creates the Architect
+        // project; the installer's `tm fleet init --no-launch` does.
+        "fdaf584c7c3e036200cf777944af2cb0850ef30954ea05e23ee865435e803ad6",
     ],
 };
 

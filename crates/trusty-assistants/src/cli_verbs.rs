@@ -8,7 +8,7 @@
 //! prints the instance homes.
 //! Test: `subcommand_help_exits_zero_and_prints_usage`
 //! (`tests/help_exit_code.rs`), `list_names_only_instance_homes`
-//! (`tests/instance_list.rs`).
+//! (`tests/instance_list.rs`), `stopped_stays_stopped` (`tests/ask_daemon.rs`).
 
 use anyhow::{Context, Result};
 
@@ -27,7 +27,9 @@ Options:\n  \
 -h, --help  Print this help. Only `ask --help` or `ask <instance> --help`\n              \
 with nothing after it; anywhere else it is question text\n  \
 --          Before the question: every later word is question text, so\n              \
-`ask <instance> -- --help` asks \"--help\"\n",
+`ask <instance> -- --help` asks \"--help\"\n  \
+--kind brief  Right after <instance>: ask for a brief, run on the\n              \
+instance's `[ask] brief_model` (else `[ask] model`)\n",
 );
 
 /// `ta handoff`'s usage text.
@@ -43,8 +45,29 @@ durable `tm serve --stdio` session; tc runs `task.run` on the\n               \
 shared tcode socket\n  \
 --key <key>  Idempotency key; the same key again replays the first handoff.\n               \
 Omitted, a new key is minted and printed\n  \
+--resolve <key> [--note <text…>]\n               \
+Instead of a handoff: mark the key's delegation dealt with, so it\n               \
+is no longer listed as open. Nothing is sent or undone\n  \
 --           End of options; every later word is task text\n  \
 -h, --help   Print this help\n",
+);
+
+/// `ta approve`'s usage text (#12453).
+const APPROVE_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " approve <instance> <key> [--yes]\n\n\
+Review, then dispatch, a handoff an assistant proposed with its\n\
+`propose_handoff` tool. Without --yes it prints the proposal (key, target,\n\
+project_dir, task) and dispatches nothing. With --yes the proposal's task,\n\
+target and key are used as recorded; a proposal whose task does not match\n\
+its hash, one whose earlier dispatch has an unknown outcome, or an instance\n\
+with no project_dir is refused; an already dispatched one replays its first\n\
+handle without a second dispatch. Prints one JSON line: the key, the target\n\
+and the target's handle.\n\
+Target `architect` needs no project_dir: it sends the request, with the\n\
+assistant, thread, channel and [architect] authority, to the Architect once.\n\n\
+Options:\n  --yes       Dispatch the proposal\n  -h, --help  Print this help\n",
 );
 
 /// `ta list`'s usage text.
@@ -53,7 +76,8 @@ const LIST_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " list\n\n\
 Print the assistant instances, one id per line. An instance is a directory\n\
-under ~/trusty-agents/ (or $TA_ASSISTANTS_DIR) that holds instructions.md.\n\n\
+under ~/trusty-agents/ (or $TA_ASSISTANTS_DIR) that holds instructions.md.\n\
+A stopped instance's line reads `<id> (stopped)`.\n\n\
 Options:\n  -h, --help  Print this help\n",
 );
 
@@ -77,14 +101,38 @@ Run one instance's ask daemon. `",
 Options:\n  -h, --help  Print this help\n",
 );
 
+/// `ta tui`'s usage text (#12453 I6).
+const TUI_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " tui [--url <server>]\n\n\
+The Trusty Assistants chat in the terminal: the threads view (Projects or\n\
+Threads), a thread's transcript with its work folded, and the message box.\n\
+It is a client of the chat server the web page uses and opens no port.\n\n\
+Options:\n  \
+--url <server>  The chat server (default http://127.0.0.1:47617)\n  \
+-h, --help      Print this help\n\n\
+Keys: Tab toggles Projects/Threads, f filters by assistant, n starts a\n\
+thread, Enter opens; in a thread Enter sends, Tab moves to the transcript\n\
+(Enter opens a fold, o opens an image), Ctrl-P re-selects the project,\n\
+Ctrl-T or Esc returns to the threads, Ctrl-C quits.\n",
+);
+
 /// A verb whose argv `ta` parses by hand and so owns its help text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verb {
     Ask,
     AskDaemon,
     Handoff,
+    // #12453
+    Approve,
     List,
     McpServe,
+    /// #12453.
+    Stop,
+    /// #12453.
+    Agenda,
+    Tui,
 }
 
 /// The usage text `<verb> --help` prints.
@@ -94,8 +142,12 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Ask => ASK_USAGE,
         Verb::AskDaemon => ASK_DAEMON_USAGE,
         Verb::Handoff => HANDOFF_USAGE,
+        Verb::Approve => APPROVE_USAGE,
         Verb::List => LIST_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
+        Verb::Stop => crate::cli_lifecycle::STOP_USAGE,
+        Verb::Agenda => crate::cli_lifecycle::AGENDA_USAGE,
+        Verb::Tui => TUI_USAGE,
     }
 }
 
@@ -103,15 +155,17 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
 ///
 /// Why (#11742): a help word inside a question or task text is that text,
 /// not a request for usage; only the flag region may ask for help.
-/// What: `ask` — the first word, or the word after the instance when it is
-/// the last word. `handoff` — the instance slot or a word in the flag
+/// What: `ask`, `stop`, `agenda` — the first word, or the word after the
+/// instance when it is the last word. `handoff` — the instance slot or a word in the flag
 /// region, which ends at `--` or the first word that is not `--to`/`--key`
 /// (with their values). Other verbs take no free text: any word before `--`.
 /// Test: `cli::tests::help_words_before_the_terminator_ask_for_help`.
 pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
     let is_help = |w: &String| w == "--help" || w == "-h";
     match verb {
-        Verb::Ask => match tail {
+        // #12453: agenda text may hold a help word; only the first word, or
+        // the word after the instance when it is the last word, asks for help.
+        Verb::Ask | Verb::Stop | Verb::Agenda => match tail {
             [first, ..] if is_help(first) => true,
             [_, second] => is_help(second),
             _ => false,
@@ -134,7 +188,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
                 }
             }
         }
-        Verb::AskDaemon | Verb::List | Verb::McpServe => {
+        Verb::AskDaemon | Verb::Approve | Verb::List | Verb::McpServe | Verb::Tui => {
             tail.iter().take_while(|w| w.as_str() != "--").any(is_help)
         }
     }
@@ -145,7 +199,8 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
 /// Why (#11742): the names `ta ask` accepts were visible nowhere.
 /// What: lists [`crate::assistants::list_instances`] under
 /// [`crate::assistants::assistants_root`]. With none, prints one line on
-/// stderr naming the root and exits 0, so stdout stays a plain list.
+/// stderr naming the root and exits 0, so stdout stays a plain list. A
+/// stopped instance prints as `<id> (stopped)` (#12453).
 /// Test: `list_names_only_instance_homes`, `list_on_an_empty_root_says_so`
 /// (`tests/instance_list.rs`).
 pub(crate) fn run_list() -> Result<()> {
@@ -160,7 +215,11 @@ pub(crate) fn run_list() -> Result<()> {
         );
     }
     for id in ids {
-        println!("{id}");
+        let home = crate::assistants::AssistantHome::under(&root, id.clone());
+        match crate::lifecycle::stop_state(&home) {
+            crate::lifecycle::StopState::Running => println!("{id}"),
+            crate::lifecycle::StopState::Stopped { .. } => println!("{id} (stopped)"),
+        }
     }
     Ok(())
 }

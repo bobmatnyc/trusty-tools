@@ -83,21 +83,26 @@ fn no_blob_default_paths_use_per_item_layout() {
 
     let blob = ItemId::blob();
     let probe = ("read", blob.clone());
+    // #12479: a read finding no blob probes once more under the write lock.
     let expected = vec![
         probe.clone(),
         ("write", value_id.clone()),
+        probe.clone(),
         probe.clone(),
         ("read", value_id.clone()),
         probe.clone(),
         ("write", deny_key.clone()),
         probe.clone(),
+        probe.clone(),
         ("read", deny_key.clone()),
+        probe.clone(),
         probe.clone(),
         ("read", deny_vault),
         probe.clone(),
         ("delete", value_id.clone()),
         probe.clone(),
         ("delete", value_id.clone()),
+        probe.clone(),
         probe.clone(),
         ("read", value_id),
         probe,

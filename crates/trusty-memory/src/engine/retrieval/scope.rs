@@ -22,6 +22,7 @@
 //! `wing_scope_returns_only_that_wings_drawers`,
 //! `same_named_rooms_in_two_wings_stay_distinct`.
 
+use crate::engine::excluded_rooms::ExcludedRoomIds;
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::store::kg::KnowledgeGraph;
 use crate::engine::store::rooms::resolve_room_filter_id;
@@ -82,6 +83,56 @@ impl RecallScope {
                 HashSet::new()
             })),
         }
+    }
+
+    /// This scope's room set, minus the write-only rooms (#9389).
+    ///
+    /// A redb read, like [`Self::allowed_room_ids`]; call it before taking a
+    /// drawer or closet guard.
+    pub(crate) fn gate(&self, kg: &KnowledgeGraph) -> RoomGate {
+        RoomGate::new(self.allowed_room_ids(kg), kg)
+    }
+}
+
+/// Which rooms a recall may serve a drawer from.
+///
+/// Why (#9389): a scope says which rooms a read asked for; the write-only rooms
+/// in [`crate::engine::excluded_rooms::EXCLUDED_ROOMS`] are left out whatever
+/// the scope, including a scope that names one of them.
+/// What: the scope's resolved room set (`None` admits every room) and the
+/// palace's excluded room ids. A drawer is served when the scope admits its
+/// room and the room is not excluded.
+/// Test: `prompts_room_tests` in `tools::tests` (every recall surface),
+/// `an_unreadable_room_registry_excludes_every_room`.
+#[derive(Debug, Clone)]
+pub(crate) struct RoomGate {
+    allowed: Option<HashSet<Uuid>>,
+    excluded: ExcludedRoomIds,
+}
+
+impl RoomGate {
+    /// Gate `allowed` with the excluded rooms of the palace that owns `kg`.
+    pub(crate) fn new(allowed: Option<HashSet<Uuid>>, kg: &KnowledgeGraph) -> Self {
+        Self {
+            allowed,
+            excluded: ExcludedRoomIds::resolve(kg),
+        }
+    }
+
+    /// Whether a drawer in `room_id` may be served.
+    pub(crate) fn admits(&self, room_id: Uuid) -> bool {
+        // #9389: the write-only rooms are never served.
+        !self.excluded.contains(room_id) && scope_admits(&self.allowed, room_id)
+    }
+
+    /// Whether `room_id` is in scope but held back as write-only (#9389).
+    pub(crate) fn withholds(&self, room_id: Uuid) -> bool {
+        scope_admits(&self.allowed, room_id) && self.excluded.contains(room_id)
+    }
+
+    /// Whether the scope narrows the read to a room set.
+    pub(crate) fn is_scoped(&self) -> bool {
+        self.allowed.is_some()
     }
 }
 

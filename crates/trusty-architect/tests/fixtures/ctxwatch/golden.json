@@ -1,12 +1,11 @@
 {
- "source": {
-  "repo": "architect",
-  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
-  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+  "scripts_tree": "e2d959fd99d548a45f51efcb777ad935fafc7a49",
   "scripts": {
-   "ctx-watch.py": "f98892894a3913cce8227c030aca7fb37f130300",
-   "ctx_bar.py": "4eb5dc33567f45b2aacb7dd827730d48a6649ab1",
-   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06"
+   "ctx-watch.py": "69a2d4689ba35653cca3015f3d1ac49e7653a8c4",
+   "self-ctx.py": "4e29e642dcbbe7cf2e5c93d35a08b0262c99c8d1"
   }
  },
  "now": "2026-10-17T06:00:00Z",
@@ -287,7 +286,7 @@
    "name": "s2-bar-at-boundary-clears",
    "files": {
     "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
-    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 330000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 230000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
     "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-10-17T05:59:10Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:59:15Z\", \"active\": 90, \"stale\": 10, \"ctx\": 160000, \"keep\": \"x\"}}}",
     "local/il-schedule.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"signals\": [\"S2\"]}]}"
    },
@@ -300,12 +299,38 @@
       "--now",
       "2026-10-17T06:00:00Z"
      ],
-     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"clear\", \"ctx\": 350000, \"fingerprint\": \"S2|tm-x|1991352\", \"detail\": \"context bar: ctx 350k at boundary 2026-10-17T05:59:10Z\"}\n",
+     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"clear\", \"ctx\": 250000, \"fingerprint\": \"S2|tm-x|1991352\", \"detail\": \"context bar: ctx 250k at boundary 2026-10-17T05:59:10Z\"}\n",
      "stderr": "",
      "code": 0,
      "state": "{\"s2_last\": {\"tm-x\": 1792216800.0}}",
      "state_tmp": false,
-     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 350000, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 250000, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
+    }
+   ]
+  },
+  {
+   "name": "s2-260k-clears-under-the-default-bar",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 240000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-10-17T05:59:10Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:59:15Z\", \"active\": 90, \"stale\": 10, \"ctx\": 160000, \"keep\": \"x\"}}}",
+    "local/il-schedule.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"signals\": [\"S2\"]}]}"
+   },
+   "mtimes": {},
+   "dirs": [],
+   "env": {},
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"clear\", \"ctx\": 260000, \"fingerprint\": \"S2|tm-x|1991352\", \"detail\": \"context bar: ctx 260k at boundary 2026-10-17T05:59:10Z\"}\n",
+     "stderr": "",
+     "code": 0,
+     "state": "{\"s2_last\": {\"tm-x\": 1792216800.0}}",
+     "state_tmp": false,
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 260000, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
     }
    ]
   },
@@ -313,7 +338,7 @@
    "name": "s2-approach-asks-boundary",
    "files": {
     "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
-    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 295000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 200000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
     "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-10-17T05:59:10Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:59:15Z\", \"active\": 90, \"stale\": 10, \"ctx\": 160000, \"keep\": \"x\"}}}",
     "local/il-schedule.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"signals\": [\"S2\"]}]}"
    },
@@ -326,12 +351,12 @@
       "--now",
       "2026-10-17T06:00:00Z"
      ],
-     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 315000, \"fingerprint\": \"S2a|tm-x|1991352\", \"detail\": \"approaching: ctx 315k, reach a task boundary\"}\n",
+     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 220000, \"fingerprint\": \"S2a|tm-x|1991352\", \"detail\": \"approaching: ctx 220k, reach a task boundary\"}\n",
      "stderr": "",
      "code": 0,
      "state": "{\"s2_last\": {\"tm-x\": 1792216800.0}}",
      "state_tmp": false,
-     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 315000, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 220000, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
     }
    ]
   },
@@ -339,7 +364,7 @@
    "name": "s2-below-approach",
    "files": {
     "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
-    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 294999, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 199999, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
     "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-10-17T05:59:10Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:59:15Z\", \"active\": 90, \"stale\": 10, \"ctx\": 160000, \"keep\": \"x\"}}}",
     "local/il-schedule.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"signals\": [\"S2\"]}]}"
    },
@@ -357,7 +382,33 @@
      "code": 0,
      "state": "{}",
      "state_tmp": false,
-     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 314999, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": []}\n"
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 219999, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": []}\n"
+    }
+   ]
+  },
+  {
+   "name": "s2-schedule-thresholds-win",
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:09:30Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-10-17T05:59:30Z\", \"message\": {\"usage\": {\"input_tokens\": 295000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-10-17T05:59:10Z\", \"ctx_use\": {\"at\": \"2026-10-17T05:59:15Z\", \"active\": 90, \"stale\": 10, \"ctx\": 160000, \"keep\": \"x\"}}}",
+    "local/il-schedule.json": "{\"thresholds\": {\"bar_ctx\": 350000, \"approach_ctx\": 315000}, \"sessions\": [{\"name\": \"tm-x\", \"project\": \"<W>/proj\", \"signals\": [\"S2\"]}]}"
+   },
+   "mtimes": {},
+   "dirs": [],
+   "env": {},
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 315000, \"fingerprint\": \"S2a|tm-x|1991352\", \"detail\": \"approaching: ctx 315k, reach a task boundary\"}\n",
+     "stderr": "",
+     "code": 0,
+     "state": "{\"s2_last\": {\"tm-x\": 1792216800.0}}",
+     "state_tmp": false,
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 315000, \"boundary_at\": \"2026-10-17T05:59:10Z\", \"reported_stale\": 10, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
     }
    ]
   },
@@ -832,12 +883,12 @@
       "--now",
       "2026-10-17T06:00:00Z"
      ],
-     "stdout": "",
+     "stdout": "{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 300000, \"fingerprint\": \"S2a|tm-x|1991352\", \"detail\": \"approaching: ctx 300k, reach a task boundary\"}\n",
      "stderr": "",
      "code": 0,
-     "state": "{\"s4\": {\"sid1\": 1792216800.0}}",
+     "state": "{\"s2_last\": {\"tm-x\": 1792216800.0}, \"s4\": {\"sid1\": 1792216800.0}}",
      "state_tmp": false,
-     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 300000, \"boundary_at\": \"2026-10-17T05:10:00Z\", \"reported_stale\": null, \"proxy_stale\": 40, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": []}\n"
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 300000, \"boundary_at\": \"2026-10-17T05:10:00Z\", \"reported_stale\": null, \"proxy_stale\": 40, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n"
     }
    ]
   },
@@ -917,12 +968,12 @@
       "--now",
       "2026-10-17T06:00:00Z"
      ],
-     "stdout": "{\"session\": \"tm-architect\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 410000, \"fingerprint\": \"S2a|tm-architect|1991352\", \"detail\": \"approaching: ctx 410k, reach a task boundary\"}\n{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 410000, \"fingerprint\": \"S2a|tm-x|1991352\", \"detail\": \"approaching: ctx 410k, reach a task boundary\"}\n{\"session\": \"tm-x\", \"signal\": \"S5\", \"action\": \"clear\", \"ctx\": 410000, \"fingerprint\": \"S5|tm-x|497838\", \"detail\": \"compaction guard: ctx 410k\"}\n",
+     "stdout": "{\"session\": \"tm-architect\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 410000, \"fingerprint\": \"S2a|tm-architect|1991352\", \"detail\": \"approaching: ctx 410k, reach a task boundary\"}\n{\"session\": \"tm-architect\", \"signal\": \"S5\", \"action\": \"clear\", \"ctx\": 410000, \"fingerprint\": \"S5|tm-architect|497838\", \"detail\": \"compaction guard: ctx 410k\"}\n{\"session\": \"tm-x\", \"signal\": \"S2\", \"action\": \"ask-boundary\", \"ctx\": 410000, \"fingerprint\": \"S2a|tm-x|1991352\", \"detail\": \"approaching: ctx 410k, reach a task boundary\"}\n{\"session\": \"tm-x\", \"signal\": \"S5\", \"action\": \"clear\", \"ctx\": 410000, \"fingerprint\": \"S5|tm-x|497838\", \"detail\": \"compaction guard: ctx 410k\"}\n",
      "stderr": "",
      "code": 0,
      "state": "{\"s2_last\": {\"tm-architect\": 1792216800.0, \"tm-x\": 1792216800.0}, \"s4\": {\"sid2\": 1792216800.0, \"sid1\": 1792216800.0}}",
      "state_tmp": false,
-     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-architect\", \"ctx\": 410000, \"boundary_at\": null, \"reported_stale\": null, \"proxy_stale\": null, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\"]}\n{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 410000, \"boundary_at\": null, \"reported_stale\": null, \"proxy_stale\": null, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\", \"S5\"]}\n"
+     "proxy": "{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-architect\", \"ctx\": 410000, \"boundary_at\": null, \"reported_stale\": null, \"proxy_stale\": null, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\", \"S5\"]}\n{\"ts\": \"2026-10-17T06:00:00Z\", \"session\": \"tm-x\", \"ctx\": 410000, \"boundary_at\": null, \"reported_stale\": null, \"proxy_stale\": null, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S2\", \"S5\"]}\n"
     }
    ]
   },
@@ -1331,7 +1382,7 @@
       "2026-10-17T06:00:00Z"
      ],
      "stdout": "",
-     "stderr": "Traceback (most recent call last):\n  File \"<SRC>/ctx-watch.py\", line 413, in <module>\n    sys.exit(main())\n             ~~~~^^\n  File \"<SRC>/ctx-watch.py\", line 403, in main\n    cands = step(now=now, only=a.session, write=not a.no_state)\n  File \"<SRC>/ctx-watch.py\", line 381, in step\n    cands, rows = evaluate(sched, now, wstate, pane_idle, only, p)\n                  ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SRC>/ctx-watch.py\", line 357, in evaluate\n    c, row = evaluate_session(entry, sched, now, wstate, pane_idle, p)\n             ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SRC>/ctx-watch.py\", line 340, in evaluate_session\n    if \"S5\" in signals and ctx >= th[\"guard_ctx\"] and not consumed:\n                           ^^^^^^^^^^^^^^^^^^^^^^\nTypeError: '>=' not supported between instances of 'int' and 'str'\n",
+     "stderr": "Traceback (most recent call last):\n  File \"<SRC>/ctx-watch.py\", line 386, in <module>\n    sys.exit(main())\n             ~~~~^^\n  File \"<SRC>/ctx-watch.py\", line 376, in main\n    cands = step(now=now, only=a.session, write=not a.no_state)\n  File \"<SRC>/ctx-watch.py\", line 354, in step\n    cands, rows = evaluate(sched, now, wstate, pane_idle, only, p)\n                  ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SRC>/ctx-watch.py\", line 330, in evaluate\n    c, row = evaluate_session(entry, sched, now, wstate, pane_idle, p)\n             ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<SRC>/ctx-watch.py\", line 313, in evaluate_session\n    if \"S5\" in signals and ctx >= th[\"guard_ctx\"] and not consumed:\n                           ^^^^^^^^^^^^^^^^^^^^^^\nTypeError: '>=' not supported between instances of 'int' and 'str'\n",
      "code": 1,
      "state": null,
      "state_tmp": false,
