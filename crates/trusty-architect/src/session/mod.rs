@@ -27,7 +27,7 @@
 pub mod cli;
 pub mod control;
 pub mod ctx_cycle;
-mod effort;
+pub(crate) mod effort; // #11826: the poll cycle's effort step reads it
 mod fleet;
 pub mod host;
 mod idle;

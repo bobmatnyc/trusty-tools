@@ -124,6 +124,9 @@ pub struct Config {
     pub poll_session: String,
     /// The usage step's ledger, cache, account file and probe (#9801).
     pub usage: UsagePaths,
+    /// `EFFORT_STATE`, else `<root>/inbox/effort-state.json`: the effort
+    /// governor's state, read (never written) by the effort step (#11826).
+    pub effort_state: PathBuf,
     /// The Architect project directory: a relaunched session starts there.
     pub root: PathBuf,
     /// `<root>/scripts/session-relaunch.sh`: the watchdog's relaunch (#9779).
@@ -281,6 +284,7 @@ impl Config {
             supervisor,
             poll_session,
             usage,
+            effort_state: path("EFFORT_STATE", root.join("inbox/effort-state.json")),
             root: root.to_owned(),
             relaunch_script: root.join("scripts/session-relaunch.sh"),
             silent_minutes: lenient("SILENT_MINUTES", SILENT_MINUTES_DEFAULT),
