@@ -101,6 +101,7 @@ pub(crate) struct Scripted {
     replies: Mutex<VecDeque<ChatResponse>>,
     seen: Mutex<Vec<ChatRequest>>,
     on_call: Option<Box<dyn Fn() + Send + Sync>>,
+    on_reply: Option<Box<dyn Fn() + Send + Sync>>,
     delay: Option<std::time::Duration>,
 }
 
@@ -110,6 +111,7 @@ impl Scripted {
             replies: Mutex::new(replies.into()),
             seen: Mutex::new(Vec::new()),
             on_call: None,
+            on_reply: None,
             delay: None,
         }
     }
@@ -123,6 +125,16 @@ impl Scripted {
     /// Run `hook` inside every `chat` call, after the request is recorded.
     pub(crate) fn on_call(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_call = Some(Box::new(hook));
+        self
+    }
+
+    /// Why: #13276, a test can time the model call alone, without the
+    /// turn-log write and fsync that follow it.
+    /// What: runs `hook` inside every `chat` call, after the delay and
+    /// before the reply is returned.
+    /// Test: `asks_to_two_instances_overlap`.
+    pub(crate) fn on_reply(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_reply = Some(Box::new(hook));
         self
     }
 
@@ -148,6 +160,9 @@ impl InferenceAdapter for Scripted {
         }
         if let Some(delay) = self.delay {
             tokio::time::sleep(delay).await;
+        }
+        if let Some(hook) = &self.on_reply {
+            hook();
         }
         self.replies
             .lock()
