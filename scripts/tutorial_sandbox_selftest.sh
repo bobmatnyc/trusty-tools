@@ -52,6 +52,14 @@
 #                          reason or above no ```bash fence
 #     skip-not-run         a skipped fence's file, variable and `exit 7` never
 #                          happen; the run passes, skipped steps uncounted
+#     plan-setup           --plan labels a `<!-- tutorial-setup: <reason> -->` fence
+#                          setup, with its reason; one that also carries
+#                          tutorial-exit shows the declared exit
+#     setup-skip-refused   a fence with both tutorial-setup and tutorial-skip is
+#                          refused (exit 2), in either order
+#     setup-runs           setup fences run and count; the transcript labels them
+#                          kind "setup" with setup_reason; their file and variable
+#                          carry to the next step; setup+exit 1 passes
 #     step-timeout         a hung step is status "timeout", not a wrong exit
 #     fence-indented-run   fences indented 2-3 spaces run, body de-indented
 #     fence-*-refused      ```bash{1}, ```bash title=x and a 4-space ```bash
@@ -288,6 +296,39 @@ else
   bad skip-exit-both-refused "$WORK/skip-parse.out"
 fi
 
+# ------------------------------------------------------------------ tutorial-setup: markup (any host)
+python3 "$RUNNER" "$FIX/setup.md" --platform linux --plan >"$WORK/plan-setup.out" 2>&1
+if grep -q '^skip step 1 line 13 \[all\] skipped (live session) 1\. Hand-Run Step$' "$WORK/plan-setup.out" \
+  && grep -q '^setup step 2 line 18 \[all\] exit 0 (stand-in for step 1) 1\. Hand-Run Step$' "$WORK/plan-setup.out" \
+  && grep -q '^setup step 3 line 25 \[all\] exit 1 (stand-in that exits 1) ' "$WORK/plan-setup.out" \
+  && grep -q '^run step 4 line 31 \[all\] exit 0 2\. Uses the Setup$' "$WORK/plan-setup.out" \
+  && [ "$(wc -l <"$WORK/plan-setup.out" | tr -d ' ')" = 4 ]; then
+  ok plan-setup
+else
+  bad plan-setup "$WORK/plan-setup.out"
+fi
+# A setup step runs and a skipped step never does: one fence cannot be both.
+setup_ok=1
+: >"$WORK/setup-skip.all"
+for order in setup-skip skip-setup; do
+  if [ "$order" = setup-skip ]; then
+    printf '%s\n' '<!-- tutorial-setup: stand-in -->' '<!-- tutorial-skip: by hand -->' '```bash' 'true' '```' >"$WORK/$order.md"
+  else
+    printf '%s\n' '<!-- tutorial-skip: by hand -->' '' '<!-- tutorial-setup: stand-in -->' '```bash' 'true' '```' >"$WORK/$order.md"
+  fi
+  python3 "$RUNNER" "$WORK/$order.md" --platform linux --plan >"$WORK/$order.out" 2>&1
+  r=$?
+  { echo "[$order] rc $r"; cat "$WORK/$order.out"; } >>"$WORK/setup-skip.all"
+  if [ "$r" -ne 2 ] || ! grep -q 'refused: .*a fence carries both tutorial-setup and tutorial-skip' "$WORK/$order.out"; then
+    setup_ok=0
+  fi
+done
+if [ "$setup_ok" = 1 ]; then
+  ok setup-skip-refused
+else
+  bad setup-skip-refused "$WORK/setup-skip.all"
+fi
+
 if [ "$(uname -s)" != Darwin ]; then
   echo "  skip mac-mode cases: not macOS"
   echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
@@ -423,6 +464,20 @@ if [ "$(rc skip)" = 0 ] && grep -Eq '^Checked on tm n/a, macOS ' "$WORK/skip.std
   ok skip-not-run
 else
   bad skip-not-run "$WORK/skip.stderr"
+fi
+# tutorial-setup: the stand-ins run and count, are labelled setup, and their state carries.
+runit setup "$FIX/setup.md" --platform mac --out "$WORK/setup" --watch "$WORK/watched"
+T="$WORK/setup/transcript.json"
+if [ "$(rc setup)" = 0 ] && grep -Eq '^Checked on tm n/a, macOS ' "$WORK/setup.stdout" \
+  && tj "$T" '(t["steps_expected"] == 3 and t["steps_passed"] == 3
+    and (lambda s: [x["status"] for x in s] == ["skipped-marker", "pass", "pass", "pass"]
+    and [x["kind"] for x in s] == ["step", "setup", "setup", "step"]
+    and s[1]["setup_reason"] == "stand-in for step 1" and s[3]["setup_reason"] is None
+    and s[2]["expected_exit"] == [1] and s[2]["exit_code"] == 1
+    and s[3]["output"] == "setup-state-carried\n")(t["steps"]))'; then
+  ok setup-runs
+else
+  bad setup-runs "$WORK/setup.stderr"
 fi
 runit hang "$FIX/hang.md" --platform mac --out "$WORK/hang" --watch "$WORK/watched" --step-timeout 2
 T="$WORK/hang/transcript.json"

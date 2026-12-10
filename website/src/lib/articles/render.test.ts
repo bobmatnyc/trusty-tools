@@ -130,6 +130,45 @@ describe('body hardening', () => {
 		]);
 	});
 
+	it('drops a tutorial-setup marker with its whole fence', () => {
+		const html = render(
+			[
+				'Before',
+				'',
+				'<!-- tutorial-setup: sandbox stand-in -->',
+				'```bash',
+				'gh repo clone "$TUTORIAL_REPO" setup-only-command',
+				'```',
+				'',
+				'On macOS:',
+				'',
+				'<!-- tutorial-exit: 1 -->',
+				'<!-- tutorial-setup: stand-in with an exit -->',
+				'```bash',
+				'setup-with-exit-command',
+				'```',
+				'',
+				'After',
+				'',
+				'```bash',
+				'reader-command',
+				'```'
+			].join('\n')
+		);
+		expect(html).not.toContain('tutorial-setup');
+		expect(html).not.toContain('sandbox stand-in');
+		expect(html).not.toContain('setup-only-command');
+		expect(html).not.toContain('setup-with-exit-command');
+		expect(html).not.toContain('On macOS:');
+		expect(html).toContain('Before');
+		expect(html).toContain('After');
+		expect(html).toContain('reader-command');
+		expect(problemsOf(() => render('<!-- tutorial-setup: x -->\n\nprose'))).toEqual([
+			'a `tutorial-setup` marker is not directly above a ```bash fence',
+			'raw HTML is not allowed: `<!-- tutorial-setup: x -->`'
+		]);
+	});
+
 	it('gives headings ids and renders GFM tables', () => {
 		const html = render('## Why It Matters\n\n| a | b |\n| - | - |\n| 1 | 2 |');
 		expect(html).toContain('<h2 id="why-it-matters">Why It Matters</h2>');

@@ -94,6 +94,27 @@ Pull request #2 is open against main from feat/1-notes-search. It references
 #1 with no auto-closing keyword, so #1 stays open. Nothing is merged.
 ```
 
+<!-- tutorial-setup: stand-in for the clone, branch and commit the PM makes in steps 2-3 -->
+```bash
+gh auth setup-git
+gh repo clone "$TUTORIAL_REPO" ~/projects/notes-app
+cd ~/projects/notes-app
+git config user.name "Tutorial Sandbox"
+git config user.email "tutorial-sandbox@users.noreply.github.com"
+git switch -c "feat/$ISSUE-notes-search"
+printf 'Search box stand-in for issue #%s.\n' "$ISSUE" > "notes-search-$ISSUE.md"
+git add "notes-search-$ISSUE.md"
+git commit -m "feat: add a search box to the notes list"
+git push -u origin "feat/$ISSUE-notes-search"
+```
+
+<!-- tutorial-setup: stand-in for the pull request the PM opens in step 3 -->
+```bash
+gh label create trusty-mpm --repo "$TUTORIAL_REPO" --force
+printf 'Sandbox stand-in for the pull request the PM opens in step 3.\n\n%s\n' "🤖🤖🤖 Generated with trusty-mpm — https://github.com/bobmatnyc/trusty-tools" > "$TMPDIR/pr-body.md"
+tm pr open --repo "$TUTORIAL_REPO" --title "feat: add a search box to the notes list" --body-file "$TMPDIR/pr-body.md" --issue "$ISSUE" --minimal --session tutorial
+```
+
 The PM opened the pull request from the clone, which still has the pull request branch checked out. Go to the clone and keep the number of that branch's pull request in `PR`. Use the path that `tm run` printed in step 2. The remaining steps run in the clone:
 
 ```bash
@@ -223,6 +244,7 @@ Tests: `node --test`, 6 of 6 pass. The page itself was not exercised in a browse
 
 For a second opinion, ask the PM for a review by the `code-critic` agent. This is a prompt. Send it with `tm sessions run`:
 
+<!-- tutorial-skip: needs the live PM session -->
 ```bash
 tm sessions run tm-notes-app "Have the code-critic agent review pull request #$PR and post its verdict as a comment."
 ```
@@ -356,6 +378,7 @@ prune: ok — pruned worktree records and fetched with --prune
 
 When you finish, stop the session by name. The short id is not accepted:
 
+<!-- tutorial-skip: needs the live PM session -->
 ```bash
 tm sessions stop tm-notes-app
 ```

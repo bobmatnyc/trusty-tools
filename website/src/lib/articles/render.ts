@@ -18,6 +18,10 @@
  *     placeholder;
  *   - wraps each `[CONFIRM ...]` note in `<mark class="article-confirm">` in a
  *     preview, and fails the build if one reaches a production render;
+ *   - drops a tutorial-exit or tutorial-skip marker comment, and drops a
+ *     tutorial-setup marker together with the ```bash fence it marks (and an
+ *     `On macOS:`/`On Linux:` line just above it): a sandbox stand-in the reader
+ *     never runs (#13251);
  *   - fails on raw HTML, an `# h1` in the body, or a relative link that names
  *     no article.
  *
@@ -136,9 +140,33 @@ function screenshot(file: string, caption: string, ctx: RenderContext): MdNode {
 	};
 }
 
-/** The HTML comments an article may carry: tutorial-runner expected-exit and skip markers. */
+/** The HTML comments an article may carry: tutorial-runner expected-exit, skip and setup markers. */
 const TUTORIAL_EXIT = /^<!--\s*tutorial-exit:\s*\d{1,3}(\s*,\s*\d{1,3})*\s*-->$/;
 const TUTORIAL_SKIP = /^<!--\s*tutorial-skip:(?:(?!-->).)*\S(?:(?!-->).)*-->$/;
+const TUTORIAL_SETUP = /^<!--\s*tutorial-setup:(?:(?!-->).)*\S(?:(?!-->).)*-->$/;
+const PLATFORM_LINE = /^On (?:macOS|Linux):$/;
+
+/**
+ * #13251: drops the tutorial-setup marker at `index`, any tutorial-exit marker
+ * beside it, the ```bash fence it marks, and an `On macOS:`/`On Linux:`
+ * paragraph just above it. Returns the index the caller's loop resumes after,
+ * or undefined (with a problem) when no ```bash fence follows the marker.
+ * Test: `render.test.ts` "drops a tutorial-setup marker with its whole fence".
+ */
+function dropSetup(children: MdNode[], index: number, problems: string[]): number | undefined {
+	let end = index + 1;
+	while (children[end]?.type === 'html' && TUTORIAL_EXIT.test(children[end].value ?? '')) end++;
+	const fence = children[end] as (MdNode & { lang?: string | null }) | undefined;
+	if (fence?.type !== 'code' || fence.lang !== 'bash') {
+		problems.push('a `tutorial-setup` marker is not directly above a ```bash fence');
+		return undefined;
+	}
+	let start = index;
+	const before = children[start - 1];
+	if (before?.type === 'paragraph' && PLATFORM_LINE.test(textOf(before).trim())) start--;
+	children.splice(start, end - start + 1);
+	return start - 1;
+}
 
 function transform(node: MdNode, ctx: RenderContext, problems: string[]): void {
 	const children = node.children;
@@ -147,6 +175,13 @@ function transform(node: MdNode, ctx: RenderContext, problems: string[]): void {
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
 		const value = child.value ?? '';
+		if (child.type === 'html' && TUTORIAL_SETUP.test(value)) {
+			const resume = dropSetup(children, index, problems);
+			if (resume !== undefined) {
+				index = resume;
+				continue;
+			}
+		}
 		if (child.type === 'html' && (TUTORIAL_EXIT.test(value) || TUTORIAL_SKIP.test(value))) {
 			// #13251: a runner marker for scripts/tutorial_sandbox.py; the page shows nothing.
 			children.splice(index, 1);
