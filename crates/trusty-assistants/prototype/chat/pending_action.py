@@ -13,7 +13,7 @@ reply into ``(head, block)``; ``PendingGate`` does the same on a stream and
 holds back only a partial line that could still become the header. ``process``
 is the whole-reply pipeline (name strip, then viz extraction, on the head
 only) used by the live stream and by history. The mock stream uses the gate.
-``split_block_name`` takes a ``thread-name:`` line out of the block when it
+``split_block_name`` takes the block's final ``thread-name:`` line out when it
 stands outside the block's fences; the fenced display stays byte for byte.
 Test: ``test_pending_action``, ``test_name_hidden.BlockTailTests``.
 
@@ -22,7 +22,6 @@ All custom prototype code will be ported to Tauri and Rust.
 
 from __future__ import annotations
 
-import re
 from typing import Any, Optional
 
 import thread_names
@@ -30,7 +29,6 @@ import viz
 
 # #12453: the page repeats this rule as PENDING_HEADER / splitPending in static/index.html; change both together.
 HEADER = "Pending action "
-_FENCE_RE = re.compile(r"`{3,}")  # #12453: approval.rs pending_block writes a bare backtick fence line
 
 
 class PendingGate:
@@ -86,62 +84,47 @@ def _join(out: str, block: str, head: str) -> str:
     return out + block if out == head and out.strip() else attach(out, block)
 
 
-def split_block_name(block: str) -> tuple[str, Optional[str]]:
-    """``block`` without its ``thread-name:`` lines outside any fence, and the last name; an unnamed block is unchanged.
+def split_block_name(block: str, head: str = "") -> tuple[str, Optional[str]]:
+    """``block`` without the reply's final ``thread-name:`` line, and that line's name; an unnamed block is unchanged.
 
     Why: the model is asked to END its reply with the name line, so a name line
     after the block, or after a header the model wrote itself, falls inside the
-    block (#12453).
-    What: a line of three or more backticks opens a fence and the same line
-    closes it; a line inside a fence is never touched, nor is the header line.
-    Every other name line is dropped; when one was dropped, blank lines left at
-    the end of a block with no open fence go with it.
-    Test: ``test_name_hidden.BlockTailTests``.
+    block (#12453). The block is the reply's end, so its last line is the
+    reply's last line (#13196).
+    What: ``thread_names.split_name`` on ``head + block``, so fence lines are
+    counted from the reply's start, as the Rust side counts them; the dropped
+    line is always in the block (its header line is not blank), so the block is
+    the rest after ``head``. Fenced lines and the header stay byte for byte.
+    Test: ``test_name_hidden.BlockTailTests``, ``test_name_lines.NameLineCaseTests``.
     """
-    lines = block.split("\n")
-    kept: list[str] = []
-    fence: Optional[str] = None
-    name: Optional[str] = None
-    for line in lines:
-        if fence is None:
-            found = thread_names.name_of(line) if kept else None
-            if found is not None:
-                name = found or name
-                continue
-            if _FENCE_RE.fullmatch(line):
-                fence = line
-        elif line == fence:
-            fence = None
-        kept.append(line)
-    if len(kept) == len(lines):
-        return block, None
-    while fence is None and kept and not kept[-1].strip():
-        kept.pop()
-    return "\n".join(kept), name
+    text, name = thread_names.split_name(head + block)
+    return text[len(head):], name
 
 
 def hide_names(text: str) -> str:
-    """``text`` with every ``thread-name:`` line outside the block's fences removed; clean text comes back unchanged.
+    """``text`` without its final ``thread-name:`` line (#13196); clean text comes back unchanged.
 
     Why: a saved reply is served again on every thread read, and one saved by an
     older build or another writer may still hold its name line (#12453).
-    What: the same strip ``process`` makes, with no viz extraction.
+    What: the same strip ``process`` makes, with no viz extraction. A reply saved
+    with a name line that is not its last line now shows that line.
     Test: ``test_name_hidden.StoredLineTests``, ``test_name_hidden.BlockTailTests``.
     """
     head, block = split(text)
-    body, _ = thread_names.split_name(head)
-    return _join(body, split_block_name(block)[0], head) if block else body
+    if not block:
+        return thread_names.split_name(head)[0]
+    return _join(head, split_block_name(block, head)[0], head)  # #13196: a name line before the block is not the last
 
 
 def process(reply: str) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
     """A whole reply as ``(text to show, viz, thread name)``; the block loses only a name line outside its fences."""
     head, block = split(reply)
-    body, name = thread_names.split_name(head)
+    # #13196: with a block, the head holds no last line; only the block's tail can name the thread.
+    body, name = (head, None) if block else thread_names.split_name(head)
     text, found = viz.extract(body)
     if not block:
         return text, found, name
-    block, late = split_block_name(block)  # #12453: a name line after the block is the later one
-    name = late or name
+    block, name = split_block_name(block, head)  # #13196: fences count from the reply's start
     if found is not None and "text" in found:  # a table viz: the page redraws the reply from this takeaway
         found = {**found, "text": attach(found["text"], block)}
     return _join(text, block, head), found, name
