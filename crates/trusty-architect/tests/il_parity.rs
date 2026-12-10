@@ -207,9 +207,9 @@ fn side_neutral(s: &str) -> String {
 
 #[test]
 fn clean_drops_only_the_unported_dashboard_notes() {
-    let py = "datg: dashboard: no open dashboard task links for ar-T1; dashboard unchanged\n\
+    let py = "datg: dashboard: no open dashboard task links for ar-A00; dashboard unchanged\n\
               datg: note: kept\n\
-              datg: warning: dashboard: ar-T1 not closed on the dashboard (boom)\n";
+              datg: warning: dashboard: ar-A00 not closed on the dashboard (boom)\n";
     assert_eq!(clean(py), "datg: note: kept\n");
 }
 
