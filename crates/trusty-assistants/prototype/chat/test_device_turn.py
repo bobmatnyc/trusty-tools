@@ -39,6 +39,8 @@ import device_turn  # noqa: E402
 import owner_route  # noqa: E402
 import server  # noqa: E402
 import thread_names  # noqa: E402
+import threads  # noqa: E402
+from workspace import WorkspaceError  # noqa: E402
 
 server.ChatHandler.log_message = lambda *_args: None
 HAS_BOTOCORE = importlib.util.find_spec("botocore") is not None
@@ -209,6 +211,16 @@ class BeginTests(DeviceCase):
         self.assertEqual(self.begin(), (503, {"error": "signer_unavailable"}))
         self.assertEqual(self.call("/api/threads")[1]["threads"], [])
 
+    def test_no_credential_or_a_failed_account_check_is_503(self) -> None:
+        def refused(_creds: Any) -> str:
+            raise RuntimeError("STS refused")
+
+        for signer in (device_turn.Signer(SUFFIX, lambda: None, self.account),
+                       device_turn.Signer(SUFFIX, fake_creds, refused)):
+            self.srv.device_turns.signer = signer
+            self.assertEqual(self.begin(), (503, {"error": "signer_unavailable"}))
+        self.assertEqual(self.account_checks, 0, "no account check without a credential")
+
     def test_a_second_open_turn_in_a_thread_is_429(self) -> None:
         _, d = self.begin()
         status, again = self.begin("again", thread=d["thread"]["id"])
@@ -242,7 +254,7 @@ class ResultTests(DeviceCase):
         _, d = self.begin()
         tid, turn_id = d["thread"]["id"], d["turn_id"]
         reply = converse("You have two meetings.\nthread-name: Afternoon plans")
-        ok = (200, {"committed": True, "turn_id": turn_id})
+        ok = (200, {"committed": True, "turn_id": turn_id, "reply": "You have two meetings."})
         self.assertEqual(self.result(turn_id, reply), ok)
         self.assertEqual(self.result(turn_id, reply), ok, "a retry of the same body")
         self.assertEqual(self.result(turn_id, converse("Something else.")), (409, {"error": "result_conflict"}))
@@ -254,6 +266,36 @@ class ResultTests(DeviceCase):
         turn = self.thread_turn(tid, turn_id)
         self.assertEqual((turn["state"], turn["reply"]), ("done", "You have two meetings."))
         self.assertEqual(self.call(f"/api/assistants/izzie/threads/{tid}")[1]["name"], "Afternoon plans")
+
+    def test_the_reply_is_the_stored_display_text_without_a_request_fence(self) -> None:
+        _, d = self.begin()
+        fence = '```ta-request\n{"id": "r1", "question": "Which day?", "fields": [{"name": "day", "label": "Day", "kind": "text", "required": true}]}\n```'
+        status, body = self.result(d["turn_id"], converse(f"Pick a day.\n\n{fence}\nthread-name: Days"))
+        self.assertEqual((status, body["reply"]), (200, "Pick a day."))
+        turn = self.thread_turn(d["thread"]["id"], d["turn_id"])
+        self.assertTrue(turn["reply"].startswith("Pick a day."), turn["reply"])
+        self.assertNotIn("thread-name", turn["reply"])
+        self.assertEqual(turn["request"]["id"], "r1")
+
+    def test_a_refused_thread_write_is_reported_in_the_answer(self) -> None:
+        _, d = self.begin()
+        with mock.patch.object(threads.ThreadStore, "finish_turn", side_effect=WorkspaceError(500, "disk full")):
+            first = self.result(d["turn_id"], converse("Two meetings."))
+        self.assertEqual(first, (200, {"committed": True, "turn_id": d["turn_id"], "reply": "Two meetings.",
+                                       "thread_saved": False}))
+        self.assertEqual(self.result(d["turn_id"], converse("Two meetings.")), first, "the retry sees it too")
+
+    def test_an_unwritable_turn_log_leaves_the_turn_open_and_a_retry_appends_once(self) -> None:
+        _, d = self.begin()
+        log = self.home / device_prompt.TURN_LOG
+        log.write_bytes(b'{"v":1,"at":"x","question":"q","answer":"a')  # a Rust append cut short
+        reply = converse("Two meetings.")
+        self.assertEqual(self.result(d["turn_id"], reply), (500, {"error": "turn_log_unwritable"}))
+        self.assertEqual(self.thread_turn(d["thread"]["id"], d["turn_id"])["state"], "open")
+        log.write_bytes(log.read_bytes() + b'"}\n')  # the Rust loader's recovery, in effect
+        self.assertEqual(self.result(d["turn_id"], reply)[0], 200)
+        self.assertEqual(len(self.logged()), 2, "the old line and exactly one device line")
+        self.assertEqual(self.logged()[1]["origin"], "device-reported")
 
     def test_the_ordinary_stream_of_a_device_turn_is_409(self) -> None:
         _, d = self.begin()
@@ -270,7 +312,8 @@ class ResultTests(DeviceCase):
     def test_an_aws_error_settles_the_turn_failed_and_logs_nothing(self) -> None:
         _, d = self.begin()
         err = json.dumps({"message": "The security token included in the request is expired"}).encode()
-        self.assertEqual(self.result(d["turn_id"], err, status=403), (200, {"committed": True, "turn_id": d["turn_id"]}))
+        self.assertEqual(self.result(d["turn_id"], err, status=403), (200, {"committed": True, "turn_id": d["turn_id"]}),
+                         "no reply on a non-200 status")
         turn = self.thread_turn(d["thread"]["id"], d["turn_id"])
         self.assertEqual(turn["state"], "failed")
         self.assertIn("403", turn["error"])
@@ -289,6 +332,22 @@ class ResultTests(DeviceCase):
         self.assertEqual(self.result(d["turn_id"], converse("x"), status=0), (400, {"error": "bad_request"}))
         self.assertEqual(self.result(d["turn_id"], b"not json"), (400, {"error": "bad_request"}))
         self.assertEqual(self.thread_turn(d["thread"]["id"], d["turn_id"])["state"], "open", "a bad body settles nothing")
+
+
+class PartialLineTests(unittest.TestCase):
+    def test_an_append_never_joins_a_partial_last_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "stores").mkdir()
+            log = home / device_prompt.TURN_LOG
+            partial = b'{"v":1,"at":"x","question":"q","answer":"a'
+            log.write_bytes(partial)
+            with self.assertRaises(device_prompt.PromptError):
+                device_prompt.append_turn(home, "q", "a", "thr_x", "t")
+            self.assertEqual(log.read_bytes(), partial)
+            log.write_bytes(b"")
+            device_prompt.append_turn(home, "q", "a", "thr_x", "t")  # an empty log takes a line
+            self.assertEqual(len(log.read_text().splitlines()), 1)
 
 
 class PromptTests(unittest.TestCase):

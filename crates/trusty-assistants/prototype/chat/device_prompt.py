@@ -18,7 +18,8 @@ What:
 - ``converse_body`` is the exact JSON bytes the Mac signs.
 - ``append_turn`` adds one ``TurnRecord`` line with ``origin``
   ``device-reported``: one ``write`` on an ``O_APPEND`` handle under an
-  exclusive ``flock``, then ``fsync``, the same protocol as the Rust
+  exclusive ``flock``, then ``fsync``; a log whose last byte is not a newline
+  is refused (``PromptError``) and left untouched, the same protocol as the Rust
   ``TurnLog::append``. ``origin`` is the one field both Rust readers accept
   with any string value (``deny_unknown_fields`` refuses any new field).
 Test: ``test_device_turn.PromptTests``, ``test_device_turn.TurnLogTests``.
@@ -199,9 +200,14 @@ def append_turn(home: Path, question: str, answer: str, thread_key: str, asked_a
     if not home.is_dir():
         raise PromptError("the assistant home does not exist")
     (home / TURN_LOG).parent.mkdir(exist_ok=True)
-    fd = os.open(home / TURN_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    fd = os.open(home / TURN_LOG, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)  # the lock the Rust `load` and `append` take
+        # A partial last line (a crash mid-append) would swallow this line and make the
+        # Rust loader refuse every later ask; leave the log for its own recovery instead.
+        end = os.lseek(fd, 0, os.SEEK_END)
+        if end and os.pread(fd, 1, end - 1) != b"\n":
+            raise PromptError("the turn log ends in a partial line")
         while line:  # Rust `write_all`; one write in practice
             line = line[os.write(fd, line):]
         os.fsync(fd)

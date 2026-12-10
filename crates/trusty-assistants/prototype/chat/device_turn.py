@@ -25,7 +25,9 @@ What:
   A 200 reply of text blocks ending ``end_turn`` or ``max_tokens`` is
   appended to the turn log as ``device-reported`` and stored as the thread
   reply; another AWS status settles the turn ``failed``. Either answers
-  ``{"committed": true, "turn_id"}``. The first result settles the turn: the
+  ``{"committed": true, "turn_id"}``; a done turn adds ``reply``, the stored
+  display text (contract v1.1). Any settled answer adds ``"thread_saved":
+  false`` when the thread file refused the record. The first result settles the turn: the
   same body again gets the same answer, another body 409 ``result_conflict``.
   An unknown turn is 404 ``unknown_turn``; a result 10 min after the sign
   settles the turn ``failed`` and is 410 ``turn_expired``. Nothing is written
@@ -310,8 +312,8 @@ class DeviceTurns:
         work = {"work": [], "files": [], "worked_ms": ms}
         committed = {"committed": True, "turn_id": turn.turn_id}
         if ms > COMMIT_WINDOW * 1000:
-            _finish(assistant, turn, "", state="failed", error="device turn expired", **work, result="")
-            return HTTPStatus.GONE, {"error": "turn_expired"}
+            saved = _finish(assistant, turn, "", state="failed", error="device turn expired", **work, result="")
+            return HTTPStatus.GONE, _saved({"error": "turn_expired"}, saved)
         try:
             reply = json.loads(raw)
         except ValueError:
@@ -319,12 +321,13 @@ class DeviceTurns:
         if status != HTTPStatus.OK:
             msg = reply.get("message") if isinstance(reply, dict) else None
             error = f"Bedrock answered {status}" + (f": {str(msg)[:300]}" if msg else "")
-            _finish(assistant, turn, "", state="failed", error=error, **work, result="")
-            return HTTPStatus.OK, committed
+            saved = _finish(assistant, turn, "", state="failed", error=error, **work, result="")
+            return HTTPStatus.OK, _saved(committed, saved)
         stop = reply.get("stopReason") if isinstance(reply, dict) else None
         if stop == "tool_use":
-            _finish(assistant, turn, "", state="failed", error="tool rounds are not supported", **work, result="")
-            return HTTPStatus.CONFLICT, {"error": "rounds_unsupported"}
+            saved = _finish(assistant, turn, "", state="failed", error="tool rounds are not supported", **work,
+                            result="")
+            return HTTPStatus.CONFLICT, _saved({"error": "rounds_unsupported"}, saved)
         text = _reply_text(reply)
         if text is None or stop not in DONE_STOPS:
             raise DeviceError(HTTPStatus.BAD_REQUEST, "bad_request")  # not settled: a corrected retry may follow
@@ -335,16 +338,31 @@ class DeviceTurns:
             raise DeviceError(HTTPStatus.INTERNAL_SERVER_ERROR, "turn_log_unwritable") from None
         shown, found, name = pending_action.process(text)  # as emit_live: the name line names the thread
         assistant.set_reply(turn.turn_id, shown, found)
-        _finish(assistant, turn, shown, name=name, viz=found, **owner_requests.finished(shown), **work, result=shown)
-        return HTTPStatus.OK, committed
+        saved = _finish(assistant, turn, shown, name=name, viz=found, **owner_requests.finished(shown), **work,
+                        result=shown)
+        # Contract v1.1: the display text, the stored reply without its closing ta-request fence.
+        display = owner_requests.FENCE_RE.sub("", shown).rstrip()
+        return HTTPStatus.OK, _saved({**committed, "reply": display}, saved)
 
 
-def _finish(assistant: Any, turn: DeviceTurn, reply: str, name: Optional[str] = None, **extra: Any) -> None:
-    """The thread's record of the turn; a failed write is logged, the turn log already holds a done reply."""
+def _saved(answer: dict[str, Any], saved: bool) -> dict[str, Any]:
+    """``answer``, with ``"thread_saved": false`` when the thread file did not take the turn's record."""
+    return answer if saved else {**answer, "thread_saved": False}
+
+
+def _finish(assistant: Any, turn: DeviceTurn, reply: str, name: Optional[str] = None, **extra: Any) -> bool:
+    """Write the thread's record of the turn; False (and a log line) when the thread file refused it.
+
+    Why: the first result's answer is replayed to every retry, so a lost
+    thread write must be in that answer, never only in the log.
+    Test: ``test_device_turn.ResultTests.test_a_refused_thread_write_is_reported_in_the_answer``.
+    """
     try:
         assistant.threads.finish_turn(turn.thread_id, turn.turn_id, reply, name, **extra)
     except WorkspaceError as e:
         _log(f"thread record of {turn.turn_id} not saved: {e}")
+        return False
+    return True
 
 
 def _reply_text(reply: Any) -> Optional[str]:
