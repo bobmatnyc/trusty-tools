@@ -243,15 +243,21 @@ fn unchanged_evicted_file_is_not_downloaded_again() {
 }
 
 /// The budget covers the root's local files too: a second reindex of an
-/// unchanged folder downloads nothing and stays within the budget.
+/// unchanged folder downloads nothing and stays within the budget, and an
+/// indexed file the provider evicts still counts, so eviction frees no room.
 #[tokio::test]
 #[serial_test::parallel]
 async fn second_unchanged_reindex_downloads_nothing() {
     let (_dir, root) = canonical_tempdir();
+    // The corpus lives outside the root, so the walk never sees it; the
+    // hydrate record is written next to it.
+    let (_corpus_dir, corpus) = canonical_tempdir();
+    // 30 bytes each: "# notes " + 21 letters + newline.
+    let body = |c: &str| format!("# notes {}\n", c.repeat(21));
     std::fs::write(root.join("local.md"), "l".repeat(60)).expect("write");
     let (a, b) = (root.join("a.md"), root.join("b.md"));
-    std::fs::write(&a, "a".repeat(30)).expect("write");
-    std::fs::write(&b, "b".repeat(30)).expect("write");
+    std::fs::write(&a, body("a")).expect("write");
+    std::fs::write(&b, body("b")).expect("write");
     let (_ma, _mb) = (mark_dataless_for_test(&a), mark_dataless_for_test(&b));
     crate::allowlist::test_fixtures::approve_with_download(&root, 100);
     let calls = Arc::new(AtomicUsize::new(0));
@@ -263,13 +269,40 @@ async fn second_unchanged_reindex_downloads_nothing() {
             limits(Duration::from_secs(60)),
         ),
     );
-    let handle = handle_for(&root);
+    let id = format!("hydrate-13170-evict-{}", std::process::id());
+    let mut indexer = CodeIndexer::new(&id, &root);
+    indexer.set_corpus_store(Arc::new(
+        crate::core::corpus::CorpusStore::open(&corpus.join("index.redb")).expect("open corpus"),
+    ));
+    let handle = Arc::new(IndexHandle::bare(
+        IndexId::new(&id),
+        Arc::new(RwLock::new(indexer)),
+        root.clone(),
+    ));
 
     for run in 1..=2 {
         let (_, verdict) = walk_root(&handle).await.ok().expect("walk");
         assert_eq!(verdict, Ok(()), "run {run} went over the budget");
         assert_eq!(calls.load(Ordering::SeqCst), 1, "run {run} downloads");
     }
+    assert_eq!(skips(&handle).await.get("budget").map(|t| t.files), Some(1));
+
+    // a.md is indexed, then the provider evicts it unchanged.
+    handle
+        .indexer
+        .read()
+        .await
+        .index_files_batch(&[("a.md".to_string(), body("a"))])
+        .await
+        .expect("index a.md");
+    let _evicted = mark_dataless_for_test(&a);
+    let (_, verdict) = walk_root(&handle).await.ok().expect("walk");
+    assert_eq!(verdict, Ok(()), "run 3 went over the budget");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the eviction freed budget for b.md"
+    );
     assert_eq!(skips(&handle).await.get("budget").map(|t| t.files), Some(1));
 }
 

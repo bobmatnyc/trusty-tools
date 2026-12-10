@@ -108,8 +108,10 @@ fn key_for(handle: &IndexHandle, root: &Path, path: &Path) -> String {
 ///
 /// What: see the module doc. Candidate selection stats each dataless file on
 /// the blocking pool under a deadline (a stat never downloads); a failure
-/// there downloads nothing this run.
-/// Test: `unchanged_evicted_file_is_not_downloaded_again`,
+/// there downloads nothing this run. `budget` is what the root's local files
+/// leave; the bytes of its evicted indexed files are taken off it too.
+/// Test: `second_unchanged_reindex_downloads_nothing`,
+/// `unchanged_evicted_file_is_not_downloaded_again`,
 /// `opted_root_downloads_and_indexes`.
 pub(super) async fn hydrate_root(
     handle: &std::sync::Arc<IndexHandle>,
@@ -159,6 +161,7 @@ pub(super) async fn hydrate_root(
         Skipped {
             over_cap,
             other_roots,
+            evicted,
         },
         record,
     )) = selected
@@ -176,6 +179,9 @@ pub(super) async fn hydrate_root(
             super::hydrate::production_free_space(),
         ),
     };
+    // #13170: an evicted file still counts against the budget; eviction
+    // never frees room for another download.
+    let budget = budget.saturating_sub(evicted.1);
     let outcome = hydrate_until(phase_end, &root, candidates, budget, &limits, fetch, free).await;
     if !outcome.downloaded.is_empty() {
         tracing::info!(
@@ -199,6 +205,8 @@ pub(super) async fn hydrate_root(
 pub(super) struct Skipped {
     pub(super) over_cap: (u64, u64),
     pub(super) other_roots: (u64, u64),
+    /// Indexed files the provider evicted, unchanged since the record.
+    pub(super) evicted: (u64, u64),
 }
 
 fn tally(slot: &mut (u64, u64), len: u64) {
@@ -210,9 +218,11 @@ fn tally(slot: &mut (u64, u64), len: u64) {
 /// What: only files under the canonical primary root, and under none of the
 /// index's additional roots, are candidates (#13170: the opt-in names one
 /// exact root). Over-cap files and indexed files unchanged since the record
-/// are not candidates either.
+/// are not candidates either; the latter are tallied as `evicted`, whose
+/// bytes the caller keeps counted against the budget.
 /// Test: `additional_root_file_is_not_downloaded`,
-/// `unchanged_evicted_file_is_not_downloaded_again`.
+/// `unchanged_evicted_file_is_not_downloaded_again`,
+/// `second_unchanged_reindex_downloads_nothing`.
 pub(super) fn select(
     handle: &IndexHandle,
     cloud: &[(PathBuf, u64)],
@@ -243,6 +253,7 @@ pub(super) fn select(
             .unwrap_or(false);
         // #13170: an indexed file the provider evicted keeps its chunks.
         if unchanged && indexed.contains(&key) {
+            tally(&mut skipped.evicted, *len);
             continue;
         }
         cands.push(Candidate {
