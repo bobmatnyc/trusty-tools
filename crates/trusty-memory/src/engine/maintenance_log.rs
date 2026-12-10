@@ -191,7 +191,7 @@ impl UnauditedRemoval {
     // #13235: callers are the `server` surface.
     #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) fn in_engine(e: &EngineError) -> Option<&Self> {
-        e.internal().and_then(|i| i.downcast_ref::<Self>())
+        EngineError::internal(e).and_then(|i| i.downcast_ref::<Self>())
     }
 
     /// The `UnauditedRemoval` an `anyhow` chain carries, directly or inside
