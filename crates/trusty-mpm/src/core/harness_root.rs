@@ -271,23 +271,34 @@ pub fn harness_dir(dir: &Path) -> PathBuf {
 /// N records in one workspace forked about 4N times, and the forks stalled the
 /// daemon's socket handlers.
 /// What: the caller owns the memo and passes it down for one pass, then drops
-/// it. There is no static state and no expiry, so a later pass probes afresh.
-/// A `None` (a failed probe) is memoized as `None`, and the `dir` fallback of
+/// it. A per-pass miss consults `root_cache` before probing, so a later pass
+/// forks nothing for a checkout that is still there. A `None` (a failed probe)
+/// is memoized as `None` for the pass only, and the `dir` fallback of
 /// [`harness_root`] is applied per call, so a failure reads exactly as it did
 /// when every record probed for itself.
 /// Test: `one_workspace_probes_git_once_per_pass_13115`,
 /// `a_failed_probe_is_memoized_as_the_unmemoized_fallback_13115`,
-/// `memoized_harness_dir_matches_harness_dir_in_a_repo_13115`.
+/// `memoized_harness_dir_matches_harness_dir_in_a_repo_13115`,
+/// `harness_root_probes_once_across_passes_13115`.
 #[derive(Debug, Default)]
 pub struct HarnessRootMemo(HashMap<PathBuf, Option<PathBuf>>);
 
 impl HarnessRootMemo {
     /// [`harness_root`] for `dir`, probing git at most once per `dir`.
     pub fn harness_root(&mut self, dir: &Path) -> PathBuf {
-        // #13115: one probe set per workspace per pass.
+        // #13115: one probe set per workspace per pass, and none on a later
+        // pass while the checkout and its root are still on disk.
         self.0
             .entry(dir.to_path_buf())
-            .or_insert_with(|| harness_root_for(dir))
+            .or_insert_with(|| {
+                root_cache::get(dir).or_else(|| {
+                    let root = harness_root_for(dir);
+                    if let Some(root) = &root {
+                        root_cache::put(dir, root);
+                    }
+                    root
+                })
+            })
             .clone()
             .unwrap_or_else(|| dir.to_path_buf())
     }
@@ -295,6 +306,63 @@ impl HarnessRootMemo {
     /// [`framework_dir`] for `dir` through the memoized root.
     pub fn framework_dir(&mut self, dir: &Path) -> PathBuf {
         self.harness_root(dir).join(HARNESS_DIR).join(FRAMEWORK_DIR)
+    }
+}
+
+/// Process-wide [`harness_root_for`] answers that outlive one pass (#13115).
+///
+/// Why: every managed session is a linked worktree with its own key, so a
+/// per-pass memo still forked about three `git rev-parse` probes per session on
+/// every `tm health` read. The answer only changes when the checkout changes.
+/// What: a map from queried dir to root, consulted only by
+/// [`HarnessRootMemo`]; writers keep the uncached [`harness_root_for`]. Only a
+/// `Some` answer for a dir holding `.git` is stored, so a `git init` is seen at
+/// once. A hit is re-checked without a fork: `dir/.git` and the root must both
+/// still exist, else the entry is evicted and the caller probes. The map is
+/// cleared when it reaches [`root_cache::CAP`]. A poisoned lock is recovered:
+/// the map holds only paths, and every hit is re-checked anyway.
+/// Test: `harness_root_probes_once_across_passes_13115`,
+/// `a_removed_worktree_is_reprobed_not_answered_stale_13115`,
+/// `a_none_answer_is_not_cached_across_passes_13115`.
+mod root_cache {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+    /// Entry cap; the map is cleared rather than grown past it.
+    pub(super) const CAP: usize = 1024;
+
+    fn map() -> MutexGuard<'static, HashMap<PathBuf, PathBuf>> {
+        static MAP: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+        MAP.get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn holds_git(dir: &Path) -> bool {
+        dir.join(".git").symlink_metadata().is_ok()
+    }
+
+    /// The cached root for `dir`, or `None` (evicting a stale entry).
+    pub(super) fn get(dir: &Path) -> Option<PathBuf> {
+        let root = map().get(dir)?.clone();
+        if holds_git(dir) && root.symlink_metadata().is_ok() {
+            return Some(root);
+        }
+        map().remove(dir);
+        None
+    }
+
+    /// Store a probed root for `dir`; skipped when `dir` holds no `.git`.
+    pub(super) fn put(dir: &Path, root: &Path) {
+        if !holds_git(dir) {
+            return;
+        }
+        let mut map = map();
+        if map.len() >= CAP && !map.contains_key(dir) {
+            map.clear();
+        }
+        map.insert(dir.to_path_buf(), root.to_path_buf());
     }
 }
 

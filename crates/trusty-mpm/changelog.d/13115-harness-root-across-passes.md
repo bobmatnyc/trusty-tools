@@ -1,0 +1,2 @@
+Performance
+- `tm health` no longer forks `git` for a session whose checkout has not changed (#13115). Each managed session is a linked worktree, so the per-pass memo still probed every session on every read. A harness-root answer is now kept across passes and re-checked without a fork: the worktree's `.git` and its root must both still exist, or the daemon probes again. A failed probe is never kept, so a new `git init` is seen at once.
