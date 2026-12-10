@@ -167,8 +167,9 @@ pub mod web_search;
 // #12453: the web search provider over trusty-websearch (keyless, plus Brave).
 pub mod web_search_internal;
 
+// #12951: `pub(crate)` so the Runner's tests reuse the scripted adapter.
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

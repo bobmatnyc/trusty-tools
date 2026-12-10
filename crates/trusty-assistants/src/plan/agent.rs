@@ -30,7 +30,40 @@ const DATA_DIR_ENV: &str = "TRUSTY_DATA_DIR_OVERRIDE";
 /// The agent's launchd label: the `plan` sub-unit of trusty-assistants.
 /// Test: `super::tests::agent_tests::the_label_is_the_assistants_plan_sub_unit`.
 pub fn agent_label() -> String {
-    sub_label(&canonical_label("trusty-assistants"), "plan")
+    Unit::Plan.label()
+}
+
+/// Which long-lived `ta` service a plist runs.
+///
+/// Why: #12951 — the Assistant Runner's LaunchAgent is written by the same
+/// code as the plan runner's, so both keep `RunAtLoad`, `KeepAlive` on a
+/// failed exit and the data dir the live ask agents use.
+/// Test: `super::tests::agent_tests::runner_plist_restarts_on_failed_exit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// `ta plan run`, label `<assistants>.plan`.
+    Plan,
+    /// `ta runner run`, label `<assistants>.runner`.
+    Runner,
+}
+
+impl Unit {
+    /// The unit's launchd label, a sub-unit of trusty-assistants.
+    pub fn label(self) -> String {
+        let sub = match self {
+            Self::Plan => "plan",
+            Self::Runner => "runner",
+        };
+        sub_label(&canonical_label("trusty-assistants"), sub)
+    }
+
+    /// The `ta` verb and sub-verb the plist runs.
+    fn args(self) -> [&'static str; 2] {
+        match self {
+            Self::Plan => ["plan", "run"],
+            Self::Runner => ["runner", "run"],
+        }
+    }
 }
 
 /// Whether `path` is a regular file someone may execute.
@@ -167,9 +200,14 @@ pub struct AgentSpec {
 impl AgentSpec {
     /// The plist's path under the home.
     pub fn plist_path(&self) -> PathBuf {
+        self.plist_path_of(Unit::Plan)
+    }
+
+    /// `unit`'s plist path under the home.
+    pub fn plist_path_of(&self, unit: Unit) -> PathBuf {
         self.home
             .join("Library/LaunchAgents")
-            .join(format!("{}.plist", agent_label()))
+            .join(format!("{}.plist", unit.label()))
     }
 
     /// The runner's log file under the home.
@@ -191,6 +229,16 @@ fn xml(text: &str) -> String {
 /// The agent's plist.
 /// Test: `super::tests::agent_tests::the_plist_runs_ta_plan_run_and_restarts_on_failure`.
 pub fn render_plist(spec: &AgentSpec) -> String {
+    render_unit_plist(spec, Unit::Plan)
+}
+
+/// `unit`'s plist.
+///
+/// What: as [`render_plist`], running `ta <unit args>` under `unit`'s
+/// label. #12951: the Runner's plist names no log file; its lines go to
+/// each instance's existing log, so launchd discards its stdout and stderr.
+/// Test: `super::tests::agent_tests::runner_plist_restarts_on_failed_exit`.
+pub fn render_unit_plist(spec: &AgentSpec, unit: Unit) -> String {
     let s = |p: &Path| xml(&p.to_string_lossy());
     let ta_dir = spec.ta.parent().map(s).unwrap_or_default();
     let mut env = format!(
@@ -204,7 +252,16 @@ pub fn render_plist(spec: &AgentSpec) -> String {
             s(dir)
         ));
     }
-    let log = s(&spec.log_path());
+    let logs = match unit {
+        Unit::Plan => {
+            let log = s(&spec.log_path());
+            format!(
+                "  <key>StandardOutPath</key>\n  <string>{log}</string>\n  <key>StandardErrorPath</key>\n  <string>{log}</string>\n"
+            )
+        }
+        Unit::Runner => String::new(),
+    };
+    let [verb, sub] = unit.args();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -215,8 +272,8 @@ pub fn render_plist(spec: &AgentSpec) -> String {
   <key>ProgramArguments</key>
   <array>
     <string>{ta}</string>
-    <string>plan</string>
-    <string>run</string>
+    <string>{verb}</string>
+    <string>{sub}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -232,14 +289,10 @@ pub fn render_plist(spec: &AgentSpec) -> String {
   <string>Background</string>
   <key>ExitTimeOut</key>
   <integer>30</integer>
-  <key>StandardOutPath</key>
-  <string>{log}</string>
-  <key>StandardErrorPath</key>
-  <string>{log}</string>
-</dict>
+{logs}</dict>
 </plist>
 "#,
-        label = xml(&agent_label()),
+        label = xml(&unit.label()),
         ta = s(&spec.ta),
     )
 }
@@ -248,15 +301,23 @@ pub fn render_plist(spec: &AgentSpec) -> String {
 /// directory. Loads nothing.
 /// Test: `super::tests::agent_tests::install_writes_only_under_the_home`.
 pub fn install(spec: &AgentSpec) -> std::io::Result<PathBuf> {
-    let path = spec.plist_path();
+    install_unit(spec, Unit::Plan)
+}
+
+/// [`install`] for `unit`; the Runner creates no log directory (#12951).
+/// Test: `super::tests::agent_tests::runner_plist_restarts_on_failed_exit`.
+pub fn install_unit(spec: &AgentSpec, unit: Unit) -> std::io::Result<PathBuf> {
+    let path = spec.plist_path_of(unit);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    if let Some(dir) = spec.log_path().parent() {
+    if unit == Unit::Plan
+        && let Some(dir) = spec.log_path().parent()
+    {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("plist.tmp");
-    std::fs::write(&tmp, render_plist(spec))?;
+    std::fs::write(&tmp, render_unit_plist(spec, unit))?;
     std::fs::rename(&tmp, &path)?;
     Ok(path)
 }

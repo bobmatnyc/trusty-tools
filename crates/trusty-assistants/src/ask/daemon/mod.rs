@@ -46,6 +46,7 @@ use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 pub use client::{
     DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread, stop_running_daemon,
 };
+pub(crate) use run::log_filter;
 pub use run::{DaemonExit, DaemonExitCode, EXIT_SIGNALLED, run_daemon};
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 

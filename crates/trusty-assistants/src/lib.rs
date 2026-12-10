@@ -82,6 +82,8 @@ pub mod operations;
 pub mod plan;
 pub mod plugins;
 pub mod rbac;
+// #12951: the Assistant Runner, one process for every instance.
+pub mod runner;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;

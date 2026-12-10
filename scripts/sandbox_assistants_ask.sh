@@ -51,6 +51,14 @@
 #   Teardown on timeout is kill-by-pid only: TERM to a logged pid whose argv
 #   ends `ask-daemon <instance>`, never pkill, a name match or launchctl.
 #   The sandbox directory is kept; its path is printed.
+#   --runner OTHER (#12951): the Assistant Runner instead of on-demand
+#   daemons. Seeds OTHER's home with INSTANCE's instructions.md when absent,
+#   starts `<bin> runner run` itself (same env -i, stdin /dev/null, stderr to
+#   <dir>/runner.stderr), waits for its `ready` line, runs one `ta ask` to
+#   INSTANCE and one to OTHER, and checks both instance logs carry
+#   `runner `<id>`: serving` and no `ask daemon` line (no on-demand daemon
+#   started). It then sends TERM to the runner's own pid and requires exit
+#   143. No launchd job is loaded. Not with --warm.
 #   --aws-profile NAME --aws-region REGION (#12832, off by default): one
 #   Bedrock test turn. Adds AWS_PROFILE=NAME, AWS_REGION and
 #   AWS_DEFAULT_REGION=REGION, AWS_CONFIG_FILE=<real home>/.aws/config and
@@ -72,7 +80,7 @@
 #   trusty-assistants sources refuses (scripts/lib/bin_fresh.sh).
 #
 # Usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR]
-#            [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale]
+#            [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale]
 #            [--aws-profile NAME --aws-region REGION] [--dry-run]
 #            INSTANCE QUESTION
 #   --bin PATH     the ta binary (default: the build lease's slot binary,
@@ -83,6 +91,7 @@
 #   --role ROLE    seed the instance's instructions from the ROLE template
 #   --mcp-stubs    seed the stub MCP servers described above
 #   --warm         keep one daemon for two asks, then stop it by pid
+#   --runner OTHER host INSTANCE and OTHER in one `ta runner run`, ask both
 #   --allow-stale  run a build artifact older than its sources, with a warning
 #   --aws-profile NAME  with --aws-region REGION (both or neither): pass them
 #                  plus AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
@@ -124,7 +133,7 @@ die() {
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--dry-run] INSTANCE QUESTION" >&2
   exit 2
 }
 
@@ -163,6 +172,15 @@ owned_daemon() {
   case "$args" in *" ask-daemon $INSTANCE") return 0 ;; *) return 1 ;; esac
 }
 
+# owned_runner PID: PID's argv ends `runner run` (#12951).
+owned_runner() {
+  local args
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$1" -gt 1 ] || return 1
+  args="$(ps -p "$1" -o command= 2>/dev/null || true)"
+  case "$args" in *" runner run") return 0 ;; *) return 1 ;; esac
+}
+
 # The pids the instance log says served, one per line.
 served_pids() {
   [ -f "$LOG" ] || return 0
@@ -185,6 +203,7 @@ DIR=""
 ROLE=""
 MCP_STUBS=0
 WARM=0
+RUNNER_OTHER=""
 DRY_RUN=0
 ALLOW_STALE=0
 AWS_PROFILE_OPT=""
@@ -202,6 +221,7 @@ while [ "$#" -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --mcp-stubs) MCP_STUBS=1; shift ;;
     --warm) WARM=1; shift ;;
+    --runner) [ "$#" -ge 2 ] || usage; RUNNER_OTHER="$2"; shift 2 ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     -h|--help) usage ;;
     -*) echo "sandbox_assistants_ask: unknown argument: $1" >&2; usage ;;
@@ -218,6 +238,13 @@ if [ -n "$AWS_PROFILE_OPT$AWS_REGION_OPT" ]; then
   [ -n "$AWS_PROFILE_OPT" ] && [ -n "$AWS_REGION_OPT" ] || die "--aws-profile and --aws-region go together"
   case "$AWS_PROFILE_OPT" in *[!A-Za-z0-9._-]*) die "--aws-profile must be [A-Za-z0-9._-]" ;; esac
   case "$AWS_REGION_OPT" in *[!a-z0-9-]*) die "--aws-region must be [a-z0-9-]" ;; esac
+fi
+if [ -n "$RUNNER_OTHER" ]; then
+  case "$RUNNER_OTHER" in
+    ''|.|..|*[!a-z0-9._-]*) die "--runner instance id must be [a-z0-9._-] and not . or ..: $RUNNER_OTHER" ;;
+  esac
+  [ "$RUNNER_OTHER" != "$INSTANCE" ] || die "--runner names a second instance, not $INSTANCE again"
+  [ "$WARM" -eq 0 ] || die "--runner and --warm do not combine"
 fi
 case "$ROLE" in
   ''|personal|cto) ;;
@@ -338,6 +365,7 @@ for w in "${ENV_WORDS[@]}"; do
 done
 echo "sandbox_assistants_ask: argv: ${ARGV[*]}"
 [ "$WARM" -eq 0 ] || echo "sandbox_assistants_ask: --warm: daemon argv: $BIN ask-daemon $INSTANCE; the ask runs twice"
+[ -z "$RUNNER_OTHER" ] || echo "sandbox_assistants_ask: --runner: runner argv: $BIN runner run; asks $INSTANCE and $RUNNER_OTHER"
 
 # #11821 P6a: admit only install paths inside the sandbox dir.
 sip_check sandbox_assistants_ask "$SANDBOX" || exit 1
@@ -426,10 +454,57 @@ stop_daemon() {
   exec 3>&-
 }
 
+# #12951 --runner: one `ta runner run` hosting INSTANCE and RUNNER_OTHER.
+RUNNER_PID=""
+start_runner() {
+  local out="$SANDBOX/runner.stdout" waited=0 other="$SANDBOX/home/trusty-agents/$RUNNER_OTHER"
+  mkdir -p "$other" "$DATA"
+  [ -f "$other/instructions.md" ] || cp "$INSTANCE_HOME/instructions.md" "$other/instructions.md"
+  rm -f "$out"
+  (cd "$SANDBOX/home" && umask 077 && exec env -i "${ENV_WORDS[@]}" "$BIN" runner run </dev/null >"$out" 2>>"$SANDBOX/runner.stderr") &
+  RUNNER_PID=$!
+  while [ "$waited" -lt 300 ] && ! grep -qx ready "$out" 2>/dev/null && is_alive "$RUNNER_PID"; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  grep -qx ready "$out" 2>/dev/null || { stop_runner; die "--runner: pid $RUNNER_PID printed no ready line within 30s; see $SANDBOX/runner.stderr"; }
+  echo "sandbox_assistants_ask: --runner: runner pid $RUNNER_PID ready"
+}
+
+# Stop the runner by its own pid, never by name; require exit 143.
+stop_runner() {
+  local rc=0
+  [ -n "$RUNNER_PID" ] || return 0
+  if is_alive "$RUNNER_PID" && owned_runner "$RUNNER_PID"; then
+    kill -TERM "$RUNNER_PID" 2>/dev/null || true
+  fi
+  wait "$RUNNER_PID" || rc=$?
+  echo "sandbox_assistants_ask: --runner: runner pid $RUNNER_PID exited $rc"
+  [ "$rc" -eq 143 ] || STATUS=1
+  RUNNER_PID=""
+}
+
+# Both instance logs show the runner serving and no on-demand daemon.
+check_runner_logs() {
+  local id log
+  for id in "$INSTANCE" "$RUNNER_OTHER"; do
+    log="$DATA/trusty-agents-$id.log"
+    grep -q "runner \`$id\`: serving " "$log" 2>/dev/null || { echo "sandbox_assistants_ask: --runner: $id was not served by the runner" >&2; STATUS=1; }
+    ! grep -q "ask daemon \`" "$log" 2>/dev/null || { echo "sandbox_assistants_ask: --runner: an on-demand daemon served $id" >&2; STATUS=1; }
+  done
+}
+
 [ "$MCP_STUBS" -eq 0 ] || seed_mcp_stubs
 
 STATUS=0
-if [ "$WARM" -eq 1 ]; then
+if [ -n "$RUNNER_OTHER" ]; then
+  start_runner
+  run_ask 1
+  ARGV=("$BIN" ask "$RUNNER_OTHER" "$QUESTION")
+  run_ask 2
+  check_runner_logs
+  stop_runner
+elif [ "$WARM" -eq 1 ]; then
   start_daemon
   run_ask 1
   run_ask 2

@@ -16,7 +16,8 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use super::PlanError;
 use super::agent::{
-    AgentSpec, ask_agent_data_dirs, choose_data_dir, install, render_plist, resolve_ta,
+    AgentSpec, Unit, ask_agent_data_dirs, choose_data_dir, install_unit, render_unit_plist,
+    resolve_ta,
 };
 use super::cli::{Flags, no_positional, root};
 use super::run::{RESCAN, run_loop};
@@ -74,8 +75,11 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
     Ok(())
 }
 
-/// `ta plan install-agent [--dry-run]`: write (or print) the launchd plist.
-pub(crate) fn install_agent(flags: &Flags) -> Result<()> {
+/// `ta plan install-agent [--dry-run]` and (#12951) `ta runner
+/// install-agent [--dry-run]`: write (or print) `unit`'s launchd plist.
+/// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
+/// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`).
+pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     no_positional(flags)?;
     let ta = resolve_ta(std::env::var_os("PATH").as_deref()).ok_or_else(|| {
         PlanError::Usage(
@@ -108,10 +112,10 @@ pub(crate) fn install_agent(flags: &Flags) -> Result<()> {
     };
     if flags.has("--dry-run") {
         eprintln!("data dir: {shown}");
-        print!("{}", render_plist(&spec));
+        print!("{}", render_unit_plist(&spec, unit));
         return Ok(());
     }
-    let path = install(&spec)?;
+    let path = install_unit(&spec, unit)?;
     println!("data dir: {shown}");
     println!("wrote {}", path.display());
     println!(

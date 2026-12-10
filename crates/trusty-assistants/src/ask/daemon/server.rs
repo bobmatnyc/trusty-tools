@@ -388,10 +388,11 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
     // check already sees this connection.
     let guard = activity.open();
     let shared = Arc::clone(shared);
-    tokio::spawn(async move {
+    // #12951: under the Runner, the handler logs to its instance's log.
+    tokio::spawn(crate::runner::log::inherit(async move {
         let _guard = guard;
         handle(stream, &shared).await;
-    });
+    }));
 }
 
 /// Serve one connection: read the request, run the ask, write the reply.
