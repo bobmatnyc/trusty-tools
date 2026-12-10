@@ -77,7 +77,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Exchange bound for a call racing the in-process writer. The daemon may wait
 /// up to the writer's 10 s ledger `LOCK_WAIT` before it replies.
-// #13146: 10 s flaked under EVO iowait; stay well above `LOCK_WAIT`.
+// #13146: 10 s flaked under heavy disk load on a shared build host; stay well above `LOCK_WAIT`.
 const CONTENDED_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn call(socket: &Path, method: &str, params: Value) -> RpcResponse {
