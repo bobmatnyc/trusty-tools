@@ -16,6 +16,15 @@ export default defineConfig({
     minify: 'esbuild',
     target: 'es2022',
     sourcemap: false,
+    // #13102: @lezer/highlight builds `classHighlighter` with a top-level
+    // `tagHighlighter([...])` call whose table calls the `tags` modifiers;
+    // none is marked pure, so the table survived tree-shaking though nothing
+    // imports it. It held the text `<ident>.local(`, which the public-leak
+    // HOSTNAME pattern matches. Naming `tags` here marks every `tags.<m>(...)`
+    // call pure as well, so Rollup drops the unused table; a used result is
+    // still kept.
+    // Test: `source.test.js` "the bundle holds no HOSTNAME-shaped text".
+    rollupOptions: { treeshake: { manualPureFunctions: ['tagHighlighter', 'tags'] } },
   },
   test: {
     environment: 'jsdom',

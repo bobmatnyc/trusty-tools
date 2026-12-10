@@ -37,4 +37,18 @@ describe('source guards', () => {
       expect(dark, `${v} has a dark value`).toContain(`${v}:`);
     }
   });
+
+  // #13102: the committed bundle must pass `check_content.py public-leaks`
+  // with no baseline row. Applies the scanner's own HOSTNAME rule the way it
+  // does: per line, case-folded, each match then tested against ALLOW.
+  it('the bundle holds no HOSTNAME-shaped text', () => {
+    const row = read('../../../../../../scripts/public_leak_patterns.txt')
+      .split('\n').find((l) => l.startsWith('HOSTNAME\t')).split('\t');
+    const flags = row[1] === 'i' ? 'i' : '';
+    const match = new RegExp(row[2], `g${flags}`);
+    const allow = row[3] ? new RegExp(`^(?:${row[3]})$`, flags) : null;
+    const hits = read('bundle/md-editor.js').split('\n').flatMap((line) =>
+      [...line.matchAll(match)].map((m) => m[0]).filter((m) => !allow || !allow.test(m)));
+    expect(hits).toEqual([]);
+  });
 });
