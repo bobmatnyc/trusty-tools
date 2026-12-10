@@ -6,7 +6,8 @@
 //! also be a binary resource stream, which has no text to index.
 //! What: [`decode`] turns a Pascal-family file's bytes into indexable text:
 //! UTF-16 with a BOM, UTF-8 as-is, anything else decoded as Windows-1252, and
-//! a binary `.dfm` form as empty text so it yields no chunks. Chunking stays the plain sliding window;
+//! a binary `.dfm` form or a NUL-heavy file of any Pascal extension as empty
+//! text so it yields no chunks. Chunking stays the plain sliding window;
 //! there is no Pascal grammar.
 //! Test: the `tests` module below; `pascal_sources_are_read_as_text`
 //! covers the read path the reindex, watcher and grep share.
@@ -46,21 +47,40 @@ pub fn is_binary_form(bytes: &[u8]) -> bool {
         || bytes.contains(&0)
 }
 
+/// Whether more than one byte in [`NUL_HEAVY_ONE_IN`] is NUL.
+///
+/// Why: a binary file or BOM-less UTF-16 text (about half NUL when ASCII) has
+/// no Windows-1252 reading, while a source with a stray NUL is still text.
+/// Test: `binary_and_bomless_utf16_sources_decode_to_nothing`.
+fn is_nul_heavy(bytes: &[u8]) -> bool {
+    let nuls = bytes.iter().filter(|&&b| b == 0).count();
+    nuls.saturating_mul(NUL_HEAVY_ONE_IN) > bytes.len()
+}
+
+/// A source is binary when NUL bytes exceed one in this many bytes.
+const NUL_HEAVY_ONE_IN: usize = 8;
+
 /// Decode a Pascal-family file's bytes to text for indexing and grep.
 ///
 /// What: a UTF-16 LE/BE byte-order mark decodes the rest as UTF-16. Otherwise
-/// a binary `.dfm` form (`ext` is the extension, any case) becomes the empty
-/// string; valid UTF-8 (a leading BOM stripped) is returned unchanged; anything
-/// else is decoded as Windows-1252, which maps every byte, so this never fails.
-/// A source file (`.pas`, `.dpr`, `.dpk`, `.inc`) is never emptied, even with a
-/// stray NUL (#13035 review).
+/// a binary `.dfm` form (`ext` is the extension, any case) or a NUL-heavy file
+/// of any Pascal extension becomes the empty string; valid UTF-8 (a leading
+/// BOM stripped) is returned unchanged; anything else is decoded as
+/// Windows-1252, which maps every byte, so this never fails. A source file
+/// (`.pas`, `.dpr`, `.dpk`, `.inc`) keeps its text with a stray NUL (#13035
+/// review).
 /// Test: `utf8_is_kept`, `cp1252_is_decoded`, `binary_forms_decode_to_nothing`,
-/// `utf16_with_bom_is_decoded`, `a_source_with_a_nul_keeps_its_text`.
+/// `utf16_with_bom_is_decoded`, `a_source_with_a_nul_keeps_its_text`,
+/// `binary_and_bomless_utf16_sources_decode_to_nothing`.
 pub fn decode(ext: &str, bytes: Vec<u8>) -> String {
     if let Some(text) = decode_utf16_bom(&bytes) {
         return text;
     }
     if ext.eq_ignore_ascii_case("dfm") && is_binary_form(&bytes) {
+        return String::new();
+    }
+    // #13095: NUL-heavy bytes are binary or BOM-less UTF-16, never Windows-1252 text.
+    if is_nul_heavy(&bytes) {
         return String::new();
     }
     match String::from_utf8(bytes) {
@@ -166,6 +186,36 @@ mod tests {
             );
         }
         assert_eq!(decode("dfm", src), "");
+    }
+
+    /// #13095: binary content and BOM-less UTF-16 yield no text and no chunks
+    /// for every Pascal extension; UTF-8 source, with or without a BOM, still
+    /// decodes unchanged.
+    #[test]
+    fn binary_and_bomless_utf16_sources_decode_to_nothing() {
+        let text = "unit Main;\r\nprocedure Go;\r\nbegin\r\nend;\r\nend.\r\n";
+        let mut le = Vec::new();
+        let mut be = Vec::new();
+        for unit in text.encode_utf16() {
+            le.extend_from_slice(&unit.to_le_bytes());
+            be.extend_from_slice(&unit.to_be_bytes());
+        }
+        // A compiled-unit-like blob: mostly NUL, with high bytes.
+        let binary = b"PK\x03\x04\x00\x00\x00\x00\x8a\x9b\x00\x00\xc3\x00\x00\xff\
+                       \x00\x00\x00\x01\x00\x00TUnit\x00\x00\x00\x00\x10\x00"
+            .to_vec();
+        for &ext in PASCAL_EXTS {
+            for (label, bytes) in [("LE", &le), ("BE", &be), ("binary", &binary)] {
+                let decoded = decode(ext, bytes.clone());
+                assert_eq!(decoded, "", "{label} {ext}");
+                let (chunks, _) = crate::core::chunker::chunk_ast(&format!("f.{ext}"), &decoded);
+                assert!(chunks.is_empty(), "{label} {ext} must add no chunks");
+            }
+            assert_eq!(decode(ext, text.as_bytes().to_vec()), text, "UTF-8 {ext}");
+            let mut bom = b"\xEF\xBB\xBF".to_vec();
+            bom.extend_from_slice(text.as_bytes());
+            assert_eq!(decode(ext, bom), text, "UTF-8 BOM {ext}");
+        }
     }
 
     #[test]
