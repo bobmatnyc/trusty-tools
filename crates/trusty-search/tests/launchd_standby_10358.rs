@@ -115,14 +115,24 @@ fn log_of(data_dir: &Path, name: &str) -> String {
 /// early if the child exits. `Err` carries the log, so the caller can reap
 /// its processes before it fails.
 fn wait_standing_by(data_dir: &Path, log: &str, child: &mut Child) -> Result<(), String> {
+    wait_for_log(data_dir, log, child, "standing by")
+}
+
+/// Wait until `child` logs `needle`, up to [`BOOT`].
+///
+/// Why (#13062): a test that signals the standby must first know its stop
+/// handlers exist; the "stop handlers armed" line says so.
+/// What: polls `<data_dir>/<log>` for `needle`, stopping early if the child
+/// exits. `Err` carries the log, so the caller can reap before it fails.
+fn wait_for_log(data_dir: &Path, log: &str, child: &mut Child, needle: &str) -> Result<(), String> {
     let deadline = Instant::now() + BOOT;
-    while !log_of(data_dir, log).contains("standing by") {
+    while !log_of(data_dir, log).contains(needle) {
         if let Some(st) = child.try_wait().expect("poll standby") {
             return Err(format!("standby exited {st:?}: {}", log_of(data_dir, log)));
         }
         if Instant::now() >= deadline {
             return Err(format!(
-                "no standby within {BOOT:?}: {}",
+                "no {needle:?} within {BOOT:?}: {}",
                 log_of(data_dir, log)
             ));
         }
@@ -253,7 +263,7 @@ fn gated_proxy(listen: &Path, upstream: PathBuf) -> (oneshot::Receiver<()>, ones
 /// `exit: None` (killed at the 15 s bound).
 /// What: a healthy holder sits behind [`gated_proxy`]; the supervised standby
 /// probes it through `--socket`. While its first probe is held (inside the
-/// window), the test sends SIGTERM and waits for the arm task's "received
+/// window), the test waits for "stop handlers armed", sends SIGTERM and waits for the arm task's "received
 /// SIGTERM" log line, so the signal is latched before the stop future exists.
 /// Then the probe is answered. The standby must exit 0 and the holder keep
 /// serving. No "standing by" log line and no sleep time the signal.
@@ -275,6 +285,15 @@ async fn sigterm_before_the_first_stop_poll_ends_the_standby() {
             let _ = child.wait();
         }
         panic!("the standby never probed the holder within {BOOT:?}: {log}");
+    }
+    // #13062: SIGTERM only once `arm` has installed the handlers; before that
+    // the default action kills the standby (wait status 15).
+    if let Err(why) = wait_for_log(dir, "standby.log", &mut standby, "stop handlers armed") {
+        for child in [&mut standby, &mut holder] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        panic!("{why}");
     }
     term(standby.id());
     // The probe times out at 2 s (`PROBE_TIMEOUT`), and a timed-out probe
