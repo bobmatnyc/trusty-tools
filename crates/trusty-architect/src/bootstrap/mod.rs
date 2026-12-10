@@ -235,17 +235,40 @@ mod tests {
     }
 
     /// Why: #12290: `run_child`'s timeout arm had no test.
-    /// What: a stub that writes its pid and execs `sleep 30`, bounded at 300 ms:
-    /// `TimeoutExpired` comes back no sooner than the bound, and the pid is gone
-    /// (reaped: an unreaped zombie still answers `kill(pid, 0)`).
+    /// What: a stub that writes its pid and execs `sleep 30`, bounded at 300 ms
+    /// (longer bounds when the kill beats the pid write): `TimeoutExpired`
+    /// comes back no sooner than the bound, and the pid is gone (reaped: an
+    /// unreaped zombie still answers `kill(pid, 0)`).
     /// Test: this test.
     #[test]
     fn run_child_times_out_and_reaps_the_child() -> Result<(), Box<dyn std::error::Error>> {
+        // #13065: a loaded host can SIGKILL the stub before `echo $$`; run_child has
+        // reaped it on return, so the pid file is final and a longer bound retries.
+        let mut pid = None;
+        for ms in [300, 1_000, 3_000, 10_000] {
+            pid = timed_out_child_pid(Duration::from_millis(ms))?;
+            if pid.is_some() {
+                break;
+            }
+        }
+        let pid = pid.ok_or("the stub never wrote its pid before any bound (300 ms to 10 s)")?;
+        // SAFETY: signal 0 only probes; a reaped pid is ESRCH.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(!alive, "child {pid} was left running or unreaped");
+        Ok(())
+    }
+
+    /// Why: the reap probe needs the stub's pid, which only a stub that ran past
+    /// `echo $$` before the bound can report (#13065, same as #12355).
+    /// What: runs a stub that writes its pid and execs `sleep 30` under `timeout`,
+    /// asserts `TimeoutExpired` within the bound, and returns the pid it wrote,
+    /// or `None` when the kill came first (file absent or empty).
+    /// Test: `run_child_times_out_and_reaps_the_child`.
+    fn timed_out_child_pid(timeout: Duration) -> Result<Option<i32>, Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let pid_file = dir.path().join("pid");
         let script = format!("echo $$ > '{}'; exec sleep 30", pid_file.display());
         let argv = ["/bin/sh".to_owned(), "-c".to_owned(), script];
-        let timeout = Duration::from_millis(300);
         let start = Instant::now();
         let result = run_child(&argv, None, &path_env(), Some(timeout));
         let elapsed = start.elapsed();
@@ -259,12 +282,12 @@ mod tests {
         // See #12290: wall-clock upper bound is a hang guard; host load stretched 2s
         assert!(elapsed < timeout + Duration::from_secs(10), "{elapsed:?}");
         // The child is reaped, so the file holds its final content.
-        let text = std::fs::read_to_string(&pid_file)?;
-        let pid: i32 = text.trim().parse()?;
-        // SAFETY: signal 0 only probes; a reaped pid is ESRCH.
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
-        assert!(!alive, "child {pid} was left running or unreaped");
-        Ok(())
+        match std::fs::read_to_string(&pid_file) {
+            Ok(text) if text.trim().is_empty() => Ok(None),
+            Ok(text) => Ok(Some(text.trim().parse()?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Why: #12290: a missing binary or an empty argv must be a `ChildError`, never a panic.
