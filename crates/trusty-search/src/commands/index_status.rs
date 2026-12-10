@@ -25,6 +25,10 @@ use std::io::IsTerminal;
 use std::time::Duration;
 use trusty_search::service::daemon_client::DaemonClient;
 
+#[cfg(test)]
+#[path = "index_status_coverage_tests.rs"]
+mod coverage_tests;
+
 // ─── Public entry point ───────────────────────────────────────────────────────
 
 /// Resolve the target `index-status`/`status` reports on, from the
@@ -250,15 +254,27 @@ const WATCH_TABLE_LINES: usize = 4; // 1 header + 3 stage rows (lexical/semantic
 /// formatted output; extracting it keeps the rendering testable.
 /// What: prints `<index-id>  <root_path>` header, then one row per stage
 /// (lexical / semantic / graph) with status and optional embed progress.
-/// Test: `render_status_table_formats_correctly` in this module's tests.
+/// Test: `render_status_table_reports_coverage_after_a_restart`.
 pub fn print_status_table(index_id: &str, body: &serde_json::Value) {
+    print!("{}", render_status_table(index_id, body));
+}
+
+/// The text `print_status_table` prints, one `\n`-terminated line each.
+pub(crate) fn render_status_table(index_id: &str, body: &serde_json::Value) -> String {
     let root = body.get("root_path").and_then(|v| v.as_str()).unwrap_or("");
-    println!("  {}  {}", index_id.bold(), root.dimmed());
+    let mut out = format!("  {}  {}\n", index_id.bold(), root.dimmed());
     if let Some(stages) = body.get("stages") {
-        print_stage_row("lexical ", stages.get("lexical"));
-        print_stage_row("semantic", stages.get("semantic"));
-        print_stage_row("graph   ", stages.get("graph"));
+        let semantic = semantic_row(stages.get("semantic"), body);
+        for row in [
+            stage_row("lexical ", stages.get("lexical")),
+            semantic,
+            stage_row("graph   ", stages.get("graph")),
+        ] {
+            out.push_str(&row);
+            out.push('\n');
+        }
     }
+    out
 }
 
 /// Render the table, prefixed with ANSI erase-to-start-of-screen so the
@@ -282,28 +298,118 @@ fn print_status_table_tty_clear(index_id: &str, body: &serde_json::Value) {
 ///
 /// Why: piped consumers (scripts, CI) cannot use ANSI escape sequences for
 /// in-place updates; they need one line per poll that they can grep.
-/// What: emits `<timestamp> <index_id> semantic=<status> <N>/<total> (<pct>%)`
-/// Test: covered via integration.
+/// What: emits `<timestamp> <index_id> semantic=<status> <vectors>/<chunks>
+/// (<pct>%)`, then the labelled per-boot count when the daemon reports one.
+/// Test: `status_line_nontty_reports_coverage_after_a_restart`.
 fn print_status_line_nontty(index_id: &str, body: &serde_json::Value) {
     let now = chrono::Utc::now().format("%H:%M:%S").to_string();
-    let sem = body
-        .get("stages")
-        .and_then(|s| s.get("semantic"))
-        .cloned()
-        .unwrap_or(serde_json::json!({}));
-    let status = sem.get("status").and_then(|v| v.as_str()).unwrap_or("?");
-    let embedded = sem.get("embedded").and_then(|v| v.as_u64()).unwrap_or(0);
-    let total = sem.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
-    let pct = (embedded * 100).checked_div(total).unwrap_or(0);
-    if total > 0 {
-        println!(
-            "{now} {index_id} semantic={status} {}/{} ({pct}%)",
-            format_with_commas(embedded),
-            format_with_commas(total),
-        );
-    } else {
-        println!("{now} {index_id} semantic={status}");
+    println!("{}", status_line_nontty(&now, index_id, body));
+}
+
+/// The line `print_status_line_nontty` prints, without its newline.
+pub(crate) fn status_line_nontty(now: &str, index_id: &str, body: &serde_json::Value) -> String {
+    let status = body
+        .pointer("/stages/semantic/status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("?");
+    let figures = SemanticFigures::from_body(body);
+    let mut line = format!("{now} {index_id} semantic={status}");
+    if let Some((fraction, pct)) = figures.fraction() {
+        line.push_str(&format!(" {fraction} ({pct}%)"));
+    } else if let Some(reason) = &figures.unavailable {
+        line.push_str(&format!(" vectors: {reason}"));
     }
+    if let Some(since) = figures.since_start() {
+        line.push_str(&format!(" {since}"));
+    }
+    line
+}
+
+/// Semantic coverage as the plain status views print it.
+///
+/// Why (#13283): `stages.semantic.embedded` counts what THIS boot embedded, so
+/// after a restart a fully embedded index printed `0/23,589 chunks  (0%)`.
+/// #4787 added `semantic_coverage` to the status body but left these
+/// renderers on the per-boot figure.
+/// What: reads `semantic_coverage`: the percentage comes from
+/// `vectors_present / chunk_count`; `embedded_this_boot` (or, from a daemon
+/// that predates the block, `stages.semantic.embedded`) is kept only under its
+/// own "embedded since start" label.
+/// Test: `render_status_table_reports_coverage_after_a_restart`,
+/// `render_status_table_prints_no_coverage_without_a_vector_count`.
+struct SemanticFigures {
+    /// `(vectors_present, chunk_count)` when both are numbers.
+    coverage: Option<(u64, u64)>,
+    /// Embeddings computed since the daemon started.
+    this_boot: Option<u64>,
+    /// `vectors_unavailable_reason` when `vectors_present` is null.
+    unavailable: Option<String>,
+}
+
+impl SemanticFigures {
+    fn from_body(body: &serde_json::Value) -> Self {
+        let cov = body.get("semantic_coverage");
+        let field = |key: &str| cov.and_then(|c| c.get(key));
+        let present = field("vectors_present").and_then(|v| v.as_u64());
+        let chunks = field("chunk_count").and_then(|v| v.as_u64());
+        let this_boot = field("embedded_this_boot")
+            .or_else(|| body.pointer("/stages/semantic/embedded"))
+            .and_then(|v| v.as_u64());
+        Self {
+            coverage: present.zip(chunks),
+            this_boot,
+            unavailable: field("vectors_unavailable_reason")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+        }
+    }
+
+    /// `"<vectors>/<chunks>"` and the whole percent, for a non-empty corpus.
+    fn fraction(&self) -> Option<(String, u64)> {
+        let (present, chunks) = self.coverage.filter(|&(_, chunks)| chunks > 0)?;
+        let pct = (present * 100).checked_div(chunks).unwrap_or(0);
+        let fraction = format!(
+            "{}/{}",
+            format_with_commas(present),
+            format_with_commas(chunks)
+        );
+        Some((fraction, pct))
+    }
+
+    /// `"(<n> embedded since start)"`, when the daemon reports the count.
+    fn since_start(&self) -> Option<String> {
+        self.this_boot
+            .map(|n| format!("({} embedded since start)", format_with_commas(n)))
+    }
+}
+
+/// The table's semantic row, its figures read from `semantic_coverage`.
+///
+/// What: `    semantic  <status>   <vectors>/<chunks> chunks  (<pct>%)`, then
+/// `(<n> embedded since start)` and any failure reason. With no vector count
+/// it prints `vectors: <reason>` and no percentage.
+/// Test: `render_status_table_reports_coverage_after_a_restart`,
+/// `render_status_table_reports_partial_coverage_with_the_boot_delta_labelled`.
+fn semantic_row(stage: Option<&serde_json::Value>, body: &serde_json::Value) -> String {
+    let Some(stage) = stage else {
+        return stage_row("semantic", None);
+    };
+    let status = stage.get("status").and_then(|v| v.as_str()).unwrap_or("?");
+    // #13283: coverage from `vectors_present`, never from `stage.embedded`.
+    let figures = SemanticFigures::from_body(body);
+    let mut row = format!("    {}  {}", "semantic".bold(), colorize_status(status));
+    if let Some((fraction, pct)) = figures.fraction() {
+        row.push_str(&format!("   {fraction} chunks  ({pct}%)"));
+    } else if let Some(reason) = &figures.unavailable {
+        row.push_str(&format!("   vectors: {reason}"));
+    }
+    if let Some(since) = figures.since_start() {
+        row.push_str(&format!("  {since}"));
+    }
+    if let Some(reason) = stage.get("failure").and_then(|v| v.as_str()) {
+        row.push_str(&format!("   {}", truncate_reason(reason).red()));
+    }
+    row
 }
 
 /// Truncate a failure-reason string to at most 80 display characters.
@@ -329,21 +435,18 @@ pub fn truncate_reason(msg: &str) -> String {
     }
 }
 
-/// Render one stage row: `  <label>   <status>   [progress]`.
+/// Render one stage row: `    <label>  <status>   [progress]`, no newline.
 ///
 /// Why: keeps stage-row formatting consistent and testable in isolation.
-/// What: for the `semantic` stage in an active embed state, appends
-/// `<embedded> / <total> chunks  (N%)`. For `Failed`, appends the failure
-/// reason (truncated to 80 chars to avoid line-wrapping). For other stages,
-/// shows only the status.
-/// Test: `render_stage_row_shows_embed_progress` in this module's tests.
-pub fn print_stage_row(label: &str, stage: Option<&serde_json::Value>) {
+/// What: when the stage carries `embedded` and a non-zero `total`, appends
+/// `<embedded>/<total> chunks  (N%)`. Otherwise a `failure` reason is
+/// appended (truncated to 80 chars to avoid line-wrapping). Else only the
+/// status.
+/// Test: `render_status_table_reports_coverage_after_a_restart`.
+pub fn stage_row(label: &str, stage: Option<&serde_json::Value>) -> String {
     let stage = match stage {
         Some(s) => s,
-        None => {
-            println!("    {}  {}", label, "unknown".dimmed());
-            return;
-        }
+        None => return format!("    {}  {}", label, "unknown".dimmed()),
     };
     let status = stage.get("status").and_then(|v| v.as_str()).unwrap_or("?");
     let colored_status = colorize_status(status);
@@ -359,26 +462,22 @@ pub fn print_stage_row(label: &str, stage: Option<&serde_json::Value>) {
     match (embedded, total, failure) {
         (Some(emb), Some(tot), _) if tot > 0 => {
             let pct = (emb * 100).checked_div(tot).unwrap_or(0);
-            println!(
+            format!(
                 "    {}  {}   {}/{} chunks  ({}%)",
                 label.bold(),
                 colored_status,
                 format_with_commas(emb),
                 format_with_commas(tot),
                 pct,
-            );
+            )
         }
-        (_, _, Some(reason)) => {
-            println!(
-                "    {}  {}   {}",
-                label.bold(),
-                colored_status,
-                reason.red()
-            );
-        }
-        _ => {
-            println!("    {}  {}", label.bold(), colored_status);
-        }
+        (_, _, Some(reason)) => format!(
+            "    {}  {}   {}",
+            label.bold(),
+            colored_status,
+            reason.red()
+        ),
+        _ => format!("    {}  {}", label.bold(), colored_status),
     }
 }
 
@@ -464,7 +563,7 @@ mod tests {
     /// `format_with_commas` formats embed progress numbers correctly and the
     /// percentage arithmetic is correct for a known sample.
     ///
-    /// Why: guards the formatting helpers used by `print_stage_row` so a
+    /// Why: guards the formatting helpers used by `stage_row` so a
     /// refactor of the comma-formatter or arithmetic cannot silently break
     /// the rendered output operators rely on.
     /// What: checks that `format_with_commas` produces comma-separated strings
@@ -485,11 +584,11 @@ mod tests {
     /// columns (79 chars + 1-column `…` ellipsis).
     ///
     /// Why: a 4 KB stack trace in a failure message would break the terminal
-    /// table layout; this guards the production truncation path in `print_stage_row`.
+    /// table layout; this guards the production truncation path in `stage_row`.
     /// What: calls `truncate_reason` with a 200-char string and a short string,
     /// asserting the char count and pass-through behaviour respectively.
     /// Test: this test calls the real `truncate_reason` function used by
-    /// `print_stage_row`.
+    /// `stage_row`.
     #[test]
     fn failure_message_truncated_at_80_chars() {
         // Long message: must be truncated to 80 display columns.
