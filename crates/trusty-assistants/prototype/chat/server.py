@@ -44,6 +44,7 @@ origins to the POST check; ``--label`` is a build label for the page header.
 - ``GET /docs``, ``GET /api/docs/blocks|recent``, ``POST /api/docs/create|block|append|undo|ask``: ``doc_write_routes.py``.
 - ``GET /api/threads``, ``<prefix>/projects``, ``POST <prefix>/threads/<id>/project``: ``thread_routes.py`` (#12617).
 - ``POST <prefix>/threads/<id>/turns/<turn id>/request/answer|dismiss``: ``request_routes.py`` (#12453 Part F).
+- ``POST <prefix>/chat/turn`` with ``device_inference``, ``POST <prefix>/chat/turn/<turn id>/bedrock-result``: ``device_turn.py``.
 - ``GET <prefix>/threads/<id>/files/<name>``, ``<prefix>/chat/attachments/<id>``: ``turn_files.py`` (#12615).
 
 Every GET checks ``Host`` first (``host_allowed``) and every POST checks ``Origin``
@@ -74,6 +75,7 @@ from typing import Any, Optional
 import app_dirs
 import build_id
 import design_assets
+import device_turn
 import doc_routes
 import doc_write_routes
 import drawer_routes
@@ -132,6 +134,7 @@ class ChatServer(ThreadingHTTPServer):
         self.label = label
         self.backend = backend  # None: mock stream (tests only)
         self.owner_route = owner_route.OwnerRoute(None)  # #13070: no token file, every ask on loopback
+        self.device_turns = device_turn.DeviceTurns(device_turn.DeviceConfig())  # no account suffix: refuses every sign
         self.assistants_dir: Optional[Path] = None  # ta homes; the delegated-tasks ledger fallback (drawer_routes)
         self.doc_roots = doc_routes.DocRoots(())  # #12595: --doc-root folders; none by default
         self.default_projects: dict[str, str] = {}  # #12617: --default-project, per assistant
@@ -347,7 +350,11 @@ class ChatHandler(BaseHTTPRequestHandler):
                 data = self._read_body(MAX_ATTACHMENT_BYTES)
                 self._json(HTTPStatus.OK, ws.store_attachment(name, data, root))
             elif path == "/api/chat/turn":
-                self._json(HTTPStatus.OK, self._post_turn(assistant, self._read_json()))
+                body = self._read_json()
+                if "device_inference" in body:  # a Mac-signed device turn (device_turn.py)
+                    self._json(HTTPStatus.OK, self.server.device_turns.begin(self, assistant, body))
+                else:
+                    self._json(HTTPStatus.OK, self._post_turn(assistant, body))
             elif path == "/api/clips":
                 body = self._read_json()
                 turn_id = str(body.get("turn_id", ""))
@@ -359,7 +366,8 @@ class ChatHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 brief = ws.brief(share.group(1))
                 self._json(HTTPStatus.OK, share_preview(brief, str(body.get("target", ""))))
-            elif not (thread_routes.serve_post(self, assistant, path)  # #12617
+            elif not (device_turn.serve_post(self, assistant, path)  # the device turn's bedrock-result
+                      or thread_routes.serve_post(self, assistant, path)  # #12617
                       or request_routes.serve_post(self, assistant, path)  # #12453 Part F: answer, dismiss
                       or drawer_routes.serve_post(self, assistant, path)):  # #13112: the schedule card's create
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -388,6 +396,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         return assistant.workspace.brief_from_clips([str(i) for i in ids])
 
     def _stream(self, assistant: Assistant, turn_id: str) -> None:
+        if device_turn.refuse_stream(self, turn_id):  # 409: the phone runs this turn
+            return
         err = assistant.claim_turn(turn_id)
         if err == "unknown":
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown turn"})
@@ -473,6 +483,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
     doc_routes.add_args(parser)
     thread_routes.add_args(parser)
     owner_route.add_args(parser)  # #13070
+    device_turn.add_args(parser)
     args = parser.parse_args(argv)
     allow = [a.strip() for a in args.assistants.split(",") if a.strip()] if args.assistants else None
     try:
@@ -494,6 +505,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
     srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
     srv.owner_route = owner_route.configure(parser, args)  # #13070: owner asks to the tailnet console
+    srv.device_turns = device_turn.configure(parser, args)
     srv.registry_home = Path.home()  # #12453: project titles and folders (project_registry.py)
     thread_routes.check_state_dir(parser, srv.doc_roots, plan.run_dir)  # #12617: never under a root
     return srv, plan.pid_file
@@ -512,6 +524,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         f" run dir: {srv.assistants.run_dir}",
         flush=True,
     )
+    if srv.device_turns.config.account_suffix:  # the account check off the first begin's path
+        threading.Thread(target=srv.device_turns.signer.warm, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
