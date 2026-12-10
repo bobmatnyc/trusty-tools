@@ -11,6 +11,7 @@ and the Store calls it on each of its own writes.
 Test: tests/test_dashboard_shared_read.py, tests/test_dashboard_items_list_memo.py
 """
 import os
+import threading
 import time
 
 LIST_SETTLE_NS = 2_000_000_000     # a listing is memoised only when the directory had been quiet this long when the scan began
@@ -38,6 +39,7 @@ class ListMemo:
     def __init__(self, store):
         self._store = store
         self._fcache = {}    # coll -> {file name: ((mtime_ns, size, inode), doc or None)}
+        self._llock = threading.Lock()   # one directory scan at a time per store (single-flight)
         self._lcache = {}    # coll -> ((dir mtime_ns, dir inode), doc list, scan start ns)
 
     def docs(self, coll):
@@ -59,6 +61,26 @@ class ListMemo:
             self._lcache.pop(coll, None)
             return []
         stamp = (dst.st_mtime_ns, dst.st_ino)
+        begin = time.time_ns()
+        memo = self._lcache.get(coll)
+        if memo is not None and memo[0] == stamp and begin - memo[2] < LIST_MAX_AGE_NS:
+            return list(memo[1])
+        # single-flight: one scan at a time. A request that finds the memo only AGED (directory unchanged) while a scan runs returns
+        # the aged memo instead of scanning too; one that finds the directory CHANGED waits for the running scan, then re-checks,
+        # so a write is never answered from the old list.
+        if memo is not None and memo[0] == stamp:
+            if not self._llock.acquire(blocking=False):
+                return list(memo[1])
+        else:
+            self._llock.acquire()
+        try:
+            return self._scan(coll, cdir, cache, stamp, dst)
+        finally:
+            self._llock.release()
+
+    def _scan(self, coll, cdir, cache, stamp, dst):
+        """The scan half of docs(); runs under _llock. Re-checks the memo first: a scan that finished while this thread
+        waited has already answered for this directory state."""
         begin = time.time_ns()
         memo = self._lcache.get(coll)
         if memo is not None and memo[0] == stamp and begin - memo[2] < LIST_MAX_AGE_NS:

@@ -13,6 +13,7 @@ Test: tests/test_dashboard_items_list_memo.py
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -84,6 +85,39 @@ class ListMemo(unittest.TestCase):
                 mock.patch.object(dlm.os, "scandir", wraps=os.scandir) as sc:
             self.ids()
         self.assertEqual(sc.call_count, 1)
+
+    def test_aged_memo_during_a_running_scan_is_served_not_rescanned(self):
+        self.ids()   # memoised
+        real = time.time_ns()
+        self.store._lists._llock.acquire()   # another request is rescanning
+        try:
+            with mock.patch.object(dlm.time, "time_ns", return_value=real + dlm.LIST_MAX_AGE_NS + 1), \
+                    mock.patch.object(dlm.os, "scandir", side_effect=AssertionError("second scan while one is running")):
+                self.assertEqual(self.ids(), ["T0", "T1", "T2", "T3", "T4"])
+        finally:
+            self.store._lists._llock.release()
+
+    def test_concurrent_requests_after_a_change_scan_once(self):
+        self.ids()
+        ds.Store(self.root, fmt="dir").set("items", "T8", {"status": "open"})   # another process writes
+        settle(self.root)
+        calls, real = [], os.scandir
+
+        def slow(path):
+            calls.append(path)
+            time.sleep(0.3)
+            return real(path)
+        out, bar = [], threading.Barrier(4)
+
+        def worker():
+            bar.wait()
+            out.append(self.ids())
+        with mock.patch.object(dlm.os, "scandir", slow):
+            ts = [threading.Thread(target=worker) for _ in range(4)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(all("T8" in o for o in out))   # a changed directory is never answered from the old list
 
 
 if __name__ == "__main__":
