@@ -281,7 +281,7 @@ const AWS_LOG_GUARD: &str = "aws";
 /// wins, so an operator's `aws_config=info` opens only that target.
 /// Test: `aws_credential_info_stays_out_of_the_ask_daemon_log`,
 /// `an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard`.
-pub(super) fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+pub(crate) fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
     use tracing_subscriber::EnvFilter;
     let base = rust_log
         .filter(|s| EnvFilter::try_new(s).is_ok())

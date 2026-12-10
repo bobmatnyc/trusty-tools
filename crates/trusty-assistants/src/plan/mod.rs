@@ -20,7 +20,7 @@ pub mod agent;
 // #12837: the missed-run rule.
 pub mod catchup;
 pub mod cli;
-mod cli_run;
+pub(crate) mod cli_run;
 pub mod rule;
 pub mod run;
 pub mod store;

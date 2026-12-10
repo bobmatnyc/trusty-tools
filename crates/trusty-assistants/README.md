@@ -115,6 +115,30 @@ timeout, RPC error, or a reply that does not decode. The output says when the
 data directory is overridden, and names a socket only relative to the data
 directory. The "may do" part lists the turn's registered tools for that service.
 
+## `ta runner`
+
+`ta runner run` serves every assistant instance in one process (#12951). It
+binds each non-stopped instance's existing socket, so `ta ask`, the console
+and ta-chat reach it unchanged. Each instance starts its MCP servers once,
+before the Runner prints `ready`, and never exits idle. An instance that
+fails is retried after a delay doubling from 1 s to 60 s; the others keep
+serving. Each instance's lines go to its own log in the data directory.
+SIGTERM exits 143. Adding, removing or resuming an instance needs a restart.
+
+`ta runner install-agent` writes `~/Library/LaunchAgents/com.trusty.assistants.runner.plist`
+(`KeepAlive` on a failed exit) with the live ask agents' data directory, and
+loads nothing. Unload the per-instance ask agents before loading it; a socket
+another daemon holds is retried until that daemon exits. While the Runner waits
+to retry an instance, `ta ask` can still start that instance's own daemon on
+demand, which then holds the socket until it exits idle.
+
+An instance whose serve ends within 60 s of its bind keeps backing off; only a
+serve that lasted 60 s resets the delay. A stop does not wait for an MCP start.
+launchd discards the Runner's stderr, so a startup failure or a panic is also
+written to the instance logs that already exist in the data directory. A line
+equal to one of a log's last two lines is not written again, so a restart loop
+adds nothing until the state changes.
+
 ## `ta handoff`
 
 `ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>` hands one task
@@ -177,6 +201,10 @@ personal or CTO template. Offline, for both instances:
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal izzie "hello"
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
 ```
+
+`--runner OTHER` starts `ta runner run` in the sandbox instead, asks the
+instance and OTHER through it, checks that no per-instance daemon started, and
+requires exit 143 on TERM. It loads no launchd job.
 
 `scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
 switch of transport and a restart. It sends turns through the

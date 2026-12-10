@@ -95,7 +95,7 @@ use crate::ask::gw_scope::SharedBinding;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 /// An adapter that replays queued replies and records every request.
-pub(super) struct Scripted {
+pub(crate) struct Scripted {
     replies: Mutex<VecDeque<ChatResponse>>,
     seen: Mutex<Vec<ChatRequest>>,
     on_call: Option<Box<dyn Fn() + Send + Sync>>,
@@ -103,7 +103,7 @@ pub(super) struct Scripted {
 }
 
 impl Scripted {
-    pub(super) fn new(replies: Vec<ChatResponse>) -> Self {
+    pub(crate) fn new(replies: Vec<ChatResponse>) -> Self {
         Self {
             replies: Mutex::new(replies.into()),
             seen: Mutex::new(Vec::new()),
@@ -113,18 +113,18 @@ impl Scripted {
     }
 
     /// Sleep `delay` inside every `chat` call before replying.
-    pub(super) fn delayed(mut self, delay: std::time::Duration) -> Self {
+    pub(crate) fn delayed(mut self, delay: std::time::Duration) -> Self {
         self.delay = Some(delay);
         self
     }
 
     /// Run `hook` inside every `chat` call, after the request is recorded.
-    pub(super) fn on_call(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(crate) fn on_call(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_call = Some(Box::new(hook));
         self
     }
 
-    pub(super) fn requests(&self) -> Vec<ChatRequest> {
+    pub(crate) fn requests(&self) -> Vec<ChatRequest> {
         self.seen.lock().expect("lock").clone()
     }
 }
@@ -168,7 +168,7 @@ fn response(message: AssistantMessage, finish: &str) -> ChatResponse {
 }
 
 /// A final text reply.
-pub(super) fn text(body: &str) -> ChatResponse {
+pub(crate) fn text(body: &str) -> ChatResponse {
     response(
         AssistantMessage {
             content: Some(body.into()),
@@ -234,7 +234,7 @@ pub(super) fn grant_send_email(home: &AssistantHome) {
 }
 
 /// A temp `servers.toml` declaring no servers.
-pub(super) fn empty_servers(tmp: &tempfile::TempDir) -> PathBuf {
+pub(crate) fn empty_servers(tmp: &tempfile::TempDir) -> PathBuf {
     let path = tmp.path().join("servers.toml");
     std::fs::write(&path, "").expect("write servers.toml");
     path

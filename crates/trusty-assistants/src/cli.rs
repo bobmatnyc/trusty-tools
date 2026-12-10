@@ -8,7 +8,7 @@
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
 //! `approve` (#12453), `list` (#11742), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
-//! (#12453) or `plan` (#12835); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! (#12453), `plan` (#12835) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -70,7 +70,9 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
-    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n\n\
+    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -166,6 +168,8 @@ enum Command {
     Okg,
     /// #12835: `plan add|list|pause|resume|delete …`.
     Plan,
+    /// #12951: `runner run|install-agent`, the Assistant Runner.
+    Runner,
     Unknown(String),
 }
 
@@ -198,6 +202,7 @@ fn classify(args: &[String]) -> Command {
         Some("tui") => Command::Tui,
         Some("okg") => Command::Okg,
         Some("plan") => Command::Plan,
+        Some("runner") => Command::Runner,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -253,6 +258,7 @@ pub async fn run() -> Result<()> {
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
         Command::Plan => crate::plan::cli::run(&args[2..]).await,
+        Command::Runner => crate::runner::cli(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(

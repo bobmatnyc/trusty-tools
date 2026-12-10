@@ -315,7 +315,7 @@ pub async fn run(words: &[String]) -> Result<()> {
         // #12836: the runner verbs.
         "tick" => super::cli_run::tick(&flags, json).await?,
         "run" => super::cli_run::run(&flags).await?,
-        "install-agent" => super::cli_run::install_agent(&flags)?,
+        "install-agent" => super::cli_run::install_agent_unit(&flags, super::agent::Unit::Plan)?,
         other => return Err(PlanError::Usage(format!("unknown plan verb `{other}`")).into()),
     }
     Ok(())

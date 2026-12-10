@@ -9,6 +9,8 @@
 //! instance's plain thread, serves a daemon whose scripted model tries the
 //! action the way a write tool does ([`permission`] on the turn the engine
 //! set), sends one raw request line and reads what the gate decided.
+//! #12951 AC4: every gate case runs on both paths, the per-instance daemon
+//! and the Assistant Runner ([`Via`]), and must decide the same.
 //! Test: this module IS the test surface.
 
 use std::sync::{Arc, Mutex};
@@ -23,6 +25,20 @@ use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::tests::{Scripted, empty_servers, instance, text};
 use crate::assistants::AssistantHome;
 use crate::handoff::architect::ask_thread_id;
+use crate::runner::log::InstanceLog;
+use crate::runner::tests::{Hosted, instance_at};
+
+/// Which host serves the socket (#12951 AC4).
+#[derive(Debug, Clone, Copy)]
+enum Via {
+    /// `ta ask-daemon`'s serve, one instance per process.
+    Daemon,
+    /// The Assistant Runner hosting the instance.
+    Runner,
+}
+
+/// Both hosts, in the order each gate case runs on them.
+const VIAS: [Via; 2] = [Via::Daemon, Via::Runner];
 
 /// The account the action is proposed on.
 const ACCOUNT: &str = "ada@example.com";
@@ -50,7 +66,7 @@ fn pending_mail(home: &AssistantHome) -> (String, Value) {
 /// action. The model tries that action once per ask, as a write tool does
 /// with the id; returns each reply and each gate result (`Ok` means the
 /// action would have run).
-async fn gate_for(lines: &[Value]) -> (Vec<Value>, Vec<Result<(), String>>) {
+async fn gate_for(lines: &[Value], via: Via) -> (Vec<Value>, Vec<Result<(), String>>) {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let (id, payload) = pending_mail(&home);
@@ -71,18 +87,25 @@ async fn gate_for(lines: &[Value]) -> (Vec<Value>, Vec<Result<(), String>>) {
     }));
     let dir = short_dir();
     let socket = instance_socket_in(&dir.path().join("d"), home.id());
-    let running = serve(
-        &socket,
-        factory(&home, &llm, empty_servers(&tmp)),
-        own_uid(),
-        None,
-    )
-    .await;
+    let factory = factory(&home, &llm, empty_servers(&tmp));
+    let (mut daemon, mut runner) = (None, None);
+    match via {
+        Via::Daemon => daemon = Some(serve(&socket, factory, own_uid(), None).await),
+        Via::Runner => {
+            let hosted = instance_at("izzie", socket.clone(), factory, InstanceLog::stderr());
+            runner = Some(Hosted::start(vec![hosted], crate::runner::Backoff::DEFAULT).await);
+        }
+    }
     let mut replies = Vec::new();
     for line in lines {
         replies.push(raw_ask(&socket, &format!("{line}\n")).await);
     }
-    running.finish().await;
+    if let Some(running) = daemon {
+        running.finish().await;
+    }
+    if let Some(hosted) = runner {
+        hosted.finish().await;
+    }
     let decided = decided.lock().expect("lock").clone();
     (replies, decided)
 }
@@ -105,21 +128,28 @@ fn assert_all_refused(replies: &[Value], decided: &[Result<(), String>], case: &
 /// and so is a later MCP turn, after that "yes" is in the turn log.
 #[tokio::test]
 async fn an_mcp_origin_yes_never_grants_a_pending_action() {
-    let (replies, decided) = gate_for(&[
-        json!({"protocol": 1, "question": "yes", "origin": "mcp"}),
-        json!({"protocol": 1, "question": "Send it now.", "origin": "mcp"}),
-    ])
-    .await;
-    assert_all_refused(&replies, &decided, "mcp");
+    for via in VIAS {
+        let (replies, decided) = gate_for(
+            &[
+                json!({"protocol": 1, "question": "yes", "origin": "mcp"}),
+                json!({"protocol": 1, "question": "Send it now.", "origin": "mcp"}),
+            ],
+            via,
+        )
+        .await;
+        assert_all_refused(&replies, &decided, &format!("mcp {via:?}"));
+    }
 }
 
 /// The owner's channel still grants: a CLI-origin "yes" runs the action.
 #[tokio::test]
 async fn a_cli_origin_yes_grants_the_pending_action() {
-    let (replies, decided) =
-        gate_for(&[json!({"protocol": 1, "question": "yes", "origin": "cli"})]).await;
-    assert_eq!(replies[0]["answer"], "done", "{}", replies[0]);
-    assert_eq!(decided, [Ok(())]);
+    for via in VIAS {
+        let line = json!({"protocol": 1, "question": "yes", "origin": "cli"});
+        let (replies, decided) = gate_for(&[line], via).await;
+        assert_eq!(replies[0]["answer"], "done", "{via:?}: {}", replies[0]);
+        assert_eq!(decided, [Ok(())], "{via:?}");
+    }
 }
 
 /// Fail closed: no origin (an older client) and an origin this build does
@@ -133,8 +163,10 @@ async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
             json!({"protocol": 1, "question": "yes", "origin": "satellite"}),
         ),
     ] {
-        let (replies, decided) = gate_for(&[line]).await;
-        assert_all_refused(&replies, &decided, case);
+        for via in VIAS {
+            let (replies, decided) = gate_for(std::slice::from_ref(&line), via).await;
+            assert_all_refused(&replies, &decided, &format!("{case} {via:?}"));
+        }
     }
 }
 
@@ -145,8 +177,10 @@ async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
 /// its "yes" grants nothing.
 #[tokio::test]
 async fn a_console_yes_without_a_thread_key_never_grants() {
-    let (replies, decided) = gate_for(&[json!({"protocol": 1, "question": "yes"})]).await;
-    assert_all_refused(&replies, &decided, "console");
+    for via in VIAS {
+        let (replies, decided) = gate_for(&[json!({"protocol": 1, "question": "yes"})], via).await;
+        assert_all_refused(&replies, &decided, &format!("console {via:?}"));
+    }
 }
 
 /// The origin rides in the request at any protocol and is omitted when

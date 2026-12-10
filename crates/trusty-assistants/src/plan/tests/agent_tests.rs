@@ -7,7 +7,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::plan::agent::{
-    AgentSpec, agent_label, choose_data_dir, install, render_plist, resolve_ta,
+    AgentSpec, Unit, agent_label, choose_data_dir, install, install_unit, render_plist,
+    render_unit_plist, resolve_ta,
 };
 
 fn exe(path: &Path) {
@@ -77,6 +78,42 @@ fn the_plist_runs_ta_plan_run_and_restarts_on_failure() {
         ..spec(home)
     };
     assert!(!render_plist(&without).contains("TRUSTY_DATA_DIR_OVERRIDE"));
+}
+
+/// #12951 support op 8: the Runner's plist keeps the plan plist's restart
+/// rule (KeepAlive on a non-zero exit, so a signalled Runner's 143 brings it
+/// back), runs `ta runner run` under its own label, and names no log file.
+#[test]
+fn runner_plist_restarts_on_failed_exit() {
+    let home = tempfile::tempdir().expect("home");
+    let spec = spec(home.path());
+    let plist = render_unit_plist(&spec, Unit::Runner);
+    for want in [
+        "<key>Label</key>\n  <string>com.trusty.assistants.runner</string>",
+        "<string>/opt/a&amp;b/bin/ta</string>\n    <string>runner</string>\n    <string>run</string>",
+        "<key>RunAtLoad</key>\n  <true/>",
+        "<key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>",
+        "<key>TRUSTY_DATA_DIR_OVERRIDE</key>",
+    ] {
+        assert!(plist.contains(want), "missing {want:?} in\n{plist}");
+    }
+    assert!(!plist.contains("StandardErrorPath"), "{plist}");
+    assert!(!plist.contains("StandardOutPath"), "{plist}");
+    assert_ne!(
+        crate::ask::daemon::EXIT_SIGNALLED,
+        0,
+        "a signal must restart it"
+    );
+    let path = install_unit(&spec, Unit::Runner).expect("install");
+    assert_eq!(
+        path,
+        home.path()
+            .join("Library/LaunchAgents/com.trusty.assistants.runner.plist")
+    );
+    assert!(
+        !home.path().join("Library/Logs").exists(),
+        "no log directory"
+    );
 }
 
 #[test]
