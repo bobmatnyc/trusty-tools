@@ -647,6 +647,10 @@ path = "skills/tm-git-file-tracking.md"
 version = "1.0.0"
 
 [[member]]
+path = "skills/tm-guards.md"
+version = "0.1.0"
+
+[[member]]
 path = "skills/tm-init.md"
 version = "1.0.1"
 
