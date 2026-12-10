@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -37,6 +38,29 @@ pub(crate) const DISK_FLOOR_BYTES: u64 = 210 * (1 << 30);
 
 static DOWNLOAD_SEMAPHORE: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(DOWNLOAD_SLOTS)));
+
+/// Bytes of every download not yet ended, daemon-wide (#13170): every phase's
+/// disk-floor check counts them, and a download abandoned at its deadline
+/// keeps counting until its thread exits.
+static IN_FLIGHT_BYTES: LazyLock<Arc<AtomicU64>> = LazyLock::new(|| Arc::new(AtomicU64::new(0)));
+
+/// One download's share of the in-flight bytes; dropping it (when the
+/// download thread exits, or when the download never starts) releases it.
+struct InFlight(Arc<AtomicU64>, u64);
+
+impl InFlight {
+    /// Reserve `size` bytes; returns the reservation and the new total.
+    fn reserve(total: &Arc<AtomicU64>, size: u64) -> (Self, u64) {
+        let prior = total.fetch_add(size, Ordering::SeqCst);
+        (Self(Arc::clone(total), size), prior.saturating_add(size))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::SeqCst);
+    }
+}
 
 /// Why the hydrate phase did not download a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +123,8 @@ pub(crate) struct HydrateLimits {
     pub(crate) per_file: Duration,
     pub(crate) phase: Duration,
     pub(crate) disk_floor: u64,
+    /// In-flight bytes shared by every phase using these limits.
+    pub(crate) in_flight: Arc<AtomicU64>,
 }
 
 impl HydrateLimits {
@@ -109,6 +135,7 @@ impl HydrateLimits {
             per_file: PER_FILE_DEADLINE,
             phase: PHASE_DEADLINE,
             disk_floor: DISK_FLOOR_BYTES,
+            in_flight: Arc::clone(&IN_FLIGHT_BYTES),
         }
     }
 }
@@ -130,8 +157,10 @@ type Settled = (Candidate, Result<Result<io::Result<u64>, ()>, ()>);
 /// What: see the module doc. Candidates are taken in path order. A file is
 /// skipped as `budget` when the bytes already downloaded or in flight plus its
 /// size exceed `budget`, and as `disk_floor` when the volume's free space,
-/// less the bytes in flight and its size, would fall under the floor (a
-/// failed free-space read skips it too). A download slot is awaited no longer
+/// read for this file, less the bytes in flight in every phase and its size,
+/// would fall under the floor (a failed free-space read skips it too). The
+/// file's bytes are reserved before the read, so two concurrent checks each
+/// count the other. A download slot is awaited no longer
 /// than the per-file deadline; when none frees (every slot held by stalled
 /// downloads) or the phase deadline passes, this file and the rest are
 /// `not_yet_downloaded`. A failed or panicked fetch is `download_error`; one
@@ -153,11 +182,11 @@ pub(crate) async fn hydrate(
     let phase_end = Instant::now() + limits.phase;
     let mut out = HydrateOutcome::default();
     let mut joins: JoinSet<Settled> = JoinSet::new();
-    let mut in_flight = 0u64;
+    let mut pending = 0u64; // this phase's bytes in flight, for the budget
     let mut rest = candidates.into_iter();
     while let Some(cand) = rest.next() {
         while let Some(done) = joins.try_join_next() {
-            settle(&mut out, &mut in_flight, done);
+            settle(&mut out, &mut pending, done);
         }
         if Instant::now() >= phase_end {
             out.skip(HydrateSkip::NotYetDownloaded, cand.size);
@@ -166,12 +195,14 @@ pub(crate) async fn hydrate(
             }
             break;
         }
-        let committed = out.downloaded_bytes.saturating_add(in_flight);
+        let committed = out.downloaded_bytes.saturating_add(pending);
         if committed.saturating_add(cand.size) > budget {
             out.skip(HydrateSkip::Budget, cand.size);
             continue;
         }
-        if !above_floor(root, &free_space, in_flight, cand.size, limits.disk_floor).await {
+        // #13170: reserve first, so concurrent phases cannot together cross.
+        let (reserved, committed) = InFlight::reserve(&limits.in_flight, cand.size);
+        if !above_floor(root, &free_space, committed, limits.disk_floor).await {
             out.skip(HydrateSkip::DiskFloor, cand.size);
             continue;
         }
@@ -196,7 +227,7 @@ pub(crate) async fn hydrate(
             .name("ts-hydrate".into())
             .spawn(move || {
                 // Held until this thread ends, even after the phase gave up.
-                let _permit = permit;
+                let (_permit, _reserved) = (permit, reserved);
                 let result = crate::core::cloud_fetch::allow_materialize_on_this_thread()
                     .and_then(|()| fetch(&path));
                 let _ = tx.send(result);
@@ -206,7 +237,7 @@ pub(crate) async fn hydrate(
             out.skip(HydrateSkip::DownloadError, cand.size);
             continue;
         }
-        in_flight = in_flight.saturating_add(cand.size);
+        pending = pending.saturating_add(cand.size);
         let per_file = limits.per_file;
         joins.spawn(async move {
             let got = tokio::time::timeout(per_file, rx).await;
@@ -214,21 +245,21 @@ pub(crate) async fn hydrate(
         });
     }
     while let Some(done) = joins.join_next().await {
-        settle(&mut out, &mut in_flight, done);
+        settle(&mut out, &mut pending, done);
     }
     out
 }
 
 fn settle(
     out: &mut HydrateOutcome,
-    in_flight: &mut u64,
+    pending: &mut u64,
     done: Result<Settled, tokio::task::JoinError>,
 ) {
     let Ok((cand, got)) = done else {
         // The waiter task only awaits a channel; a join error is shutdown.
         return;
     };
-    *in_flight = in_flight.saturating_sub(cand.size);
+    *pending = pending.saturating_sub(cand.size);
     match got {
         Ok(Ok(Ok(_))) => {
             out.downloaded_bytes = out.downloaded_bytes.saturating_add(cand.size);
@@ -244,20 +275,14 @@ fn settle(
     }
 }
 
-/// Whether downloading `size` more bytes keeps free space at or above `floor`.
-async fn above_floor(
-    root: &Path,
-    free_space: &FreeSpaceFn,
-    in_flight: u64,
-    size: u64,
-    floor: u64,
-) -> bool {
+/// Whether free space less `committed` in-flight bytes stays at or above `floor`.
+async fn above_floor(root: &Path, free_space: &FreeSpaceFn, committed: u64, floor: u64) -> bool {
     let (root, probe) = (root.to_path_buf(), Arc::clone(free_space));
     let free =
         crate::core::bounded_io::run_bounded(move || probe(&root), Some(Duration::from_secs(30)))
             .await;
     match free {
-        Ok(Ok(free)) => free.saturating_sub(in_flight).saturating_sub(size) >= floor,
+        Ok(Ok(free)) => free.saturating_sub(committed) >= floor,
         Ok(Err(e)) => {
             tracing::warn!("hydrate: free-space check failed ({e}); not downloading (#13170)");
             false

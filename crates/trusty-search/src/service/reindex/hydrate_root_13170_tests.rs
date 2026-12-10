@@ -60,6 +60,7 @@ fn limits(phase: Duration) -> HydrateLimits {
         per_file: Duration::from_secs(5),
         phase,
         disk_floor: 0,
+        in_flight: Default::default(),
     }
 }
 

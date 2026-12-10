@@ -32,6 +32,7 @@ fn limits(slots: usize, per_file_ms: u64, phase_ms: u64) -> HydrateLimits {
         per_file: Duration::from_millis(per_file_ms),
         phase: Duration::from_millis(phase_ms),
         disk_floor: 1000,
+        in_flight: Default::default(),
     }
 }
 
@@ -293,4 +294,101 @@ async fn policy_is_set_on_hydrate_threads_only() {
         matches!(in_read_slot, Ok(false)),
         "a read slot has the policy"
     );
+}
+
+/// The disk floor counts bytes in flight in every phase: two concurrent
+/// phases cannot together cross it, and a download abandoned at its deadline
+/// keeps counting until its thread exits.
+#[tokio::test]
+#[serial_test::parallel]
+async fn in_flight_bytes_count_across_phases_until_the_thread_exits() {
+    let free: FreeSpaceFn = Arc::new(|_: &Path| Ok(1150));
+    let slow: FetchFn = Arc::new(|_: &Path| {
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(100)
+    });
+    let lim = limits(4, 5000, 60_000);
+    let (x, y) = tokio::join!(
+        hydrate(
+            Path::new("/cloud"),
+            cands(&[("x.md", 100)]),
+            u64::MAX,
+            &lim,
+            Arc::clone(&slow),
+            Arc::clone(&free)
+        ),
+        hydrate(
+            Path::new("/cloud"),
+            cands(&[("y.md", 100)]),
+            u64::MAX,
+            &lim,
+            slow,
+            Arc::clone(&free)
+        ),
+    );
+    assert_eq!(
+        x.downloaded.len() + y.downloaded.len(),
+        1,
+        "two concurrent phases crossed the floor together"
+    );
+
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let stall: FetchFn = Arc::new(move |_: &Path| {
+        let _ = release_rx
+            .lock()
+            .map(|rx| rx.recv_timeout(Duration::from_secs(10)));
+        Ok(100)
+    });
+    let lim = limits(4, 150, 60_000);
+    let first = hydrate(
+        Path::new("/cloud"),
+        cands(&[("a.md", 100)]),
+        u64::MAX,
+        &lim,
+        stall,
+        Arc::clone(&free),
+    )
+    .await;
+    assert_eq!(
+        first.skipped.get(&HydrateSkip::DownloadTimeout),
+        Some(&(1, 100))
+    );
+    assert_eq!(lim.in_flight.load(Ordering::SeqCst), 100);
+    let second = hydrate(
+        Path::new("/cloud"),
+        cands(&[("b.md", 100)]),
+        u64::MAX,
+        &lim,
+        ok_fetch(),
+        Arc::clone(&free),
+    )
+    .await;
+    assert_eq!(
+        second.skipped.get(&HydrateSkip::DiskFloor),
+        Some(&(1, 100)),
+        "the abandoned download stopped counting at its deadline"
+    );
+
+    let _ = release_tx.send(());
+    let drained = tokio::time::timeout(Duration::from_secs(5), async {
+        while lim.in_flight.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        drained.is_ok(),
+        "the thread's bytes were not released on exit"
+    );
+    let third = hydrate(
+        Path::new("/cloud"),
+        cands(&[("b.md", 100)]),
+        u64::MAX,
+        &lim,
+        ok_fetch(),
+        free,
+    )
+    .await;
+    assert_eq!(names(&third.downloaded), vec!["b.md"]);
 }
