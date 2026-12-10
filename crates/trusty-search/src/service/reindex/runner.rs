@@ -72,6 +72,9 @@ pub(super) async fn run_reindex(
 
     let cleanup_id = handle.id.clone();
 
+    // #13170: an opted-in root's downloads run before the permits below, so a
+    // slow phase never holds a shared reindex slot. See `walk_bound`.
+    let prepared = super::walk_bound::prepare_walk(&handle).await;
     // Issue #458: route to the correct semaphore based on priority.
     let _permit = reindex_semaphore_for(priority)
         .acquire()
@@ -197,13 +200,14 @@ pub(super) async fn run_reindex(
     // is also bounded by `TRUSTY_WALK_DEADLINE_SECS`, so a stalled listing in
     // a cloud-storage folder fails this reindex instead of holding its permits
     // forever; the timeout arrives as a budget refusal. See `walk_bound`.
-    let (walk, budget) = match super::walk_bound::walk_and_budget(Arc::clone(&handle)).await {
-        Ok(pair) => pair,
-        // Re-raise so `ReindexTerminationGuard::drop` fires as before.
-        Err(super::walk_bound::BoundedError::Panicked(p)) => std::panic::resume_unwind(p),
-        // Runtime shutdown: dropping `term_guard` emits the terminal frame.
-        Err(_) => return,
-    };
+    let (walk, budget) =
+        match super::walk_bound::walk_and_budget(Arc::clone(&handle), prepared).await {
+            Ok(pair) => pair,
+            // Re-raise so `ReindexTerminationGuard::drop` fires as before.
+            Err(super::walk_bound::BoundedError::Panicked(p)) => std::panic::resume_unwind(p),
+            // Runtime shutdown: dropping `term_guard` emits the terminal frame.
+            Err(_) => return,
+        };
     let walk_ms = started.elapsed().as_millis() as u64;
     let total = walk.files.len();
     {
@@ -213,7 +217,7 @@ pub(super) async fn run_reindex(
         if let Some(reason) = super::walk_bound::zero_files_reason(
             &handle.root_path,
             total,
-            walk.cloud_only,
+            walk.cloud_only.len(),
             budget.is_err(),
         ) {
             diag.last_walk_error = Some(reason);
@@ -356,7 +360,9 @@ pub(super) async fn run_reindex(
             "event": "walk_complete",
             "total_files": total,
             // #13137: dataless files the walk skipped without reading.
-            "skipped_cloud_only": walk.cloud_only,
+            "skipped_cloud_only": walk.cloud_only.len(),
+            // #13170: per-reason skip counts for the CLI's one-line summary.
+            "skipped_by_reason": handle.walk_diagnostics.read().await.skipped_by_reason.clone(),
             "index_id": index_id.0,
         }))
         .await;

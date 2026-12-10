@@ -30,6 +30,7 @@ fn entry(path: &std::path::Path) -> AllowlistEntry {
         skip_kg: false,
         allow_sensitive_path: false,
         sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     }
 }
 
@@ -208,6 +209,7 @@ fn migration_skipped_when_new_path_exists() {
             skip_kg: false,
             allow_sensitive_path: false,
             sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         }],
     };
     existing.save_to(&new_path).unwrap();

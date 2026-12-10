@@ -123,12 +123,15 @@ fn credential_warning(classes: &[SensitiveClass]) -> Option<String> {
 /// What: resolves the path to an absolute form, calls `add_to_allowlist_checked`
 /// (which uses the typed `AllowlistAddError` instead of string-matching),
 /// prints a confirmation to stdout, plus the overridden classes and the
-/// credential warning when the opt-in applied (#13137).
-/// Test: `add_with_opt_in_records_credential_class` covers the write.
+/// credential warning when the opt-in applied (#13137). #13170: stores the
+/// `--download-cloud-docs` budget on the entry and prints it.
+/// Test: `add_with_opt_in_records_credential_class` covers the write;
+/// `add_stores_the_download_budget_on_the_exact_entry`.
 pub async fn handle_allowlist_add(
     path: PathBuf,
     name: Option<String>,
     allow_sensitive_path: bool,
+    download_cloud_docs: Option<u64>,
 ) -> Result<()> {
     // Resolve relative paths against CWD so "." or "src" work as expected.
     let absolute = if path.is_absolute() {
@@ -146,6 +149,8 @@ pub async fn handle_allowlist_add(
     let entry = AllowlistEntry {
         path: canonical.clone(),
         name: name.clone(),
+        // #13170: set only here, by the user's own `index add`.
+        download_cloud_docs,
         ..AllowlistEntry::default()
     };
 
@@ -174,6 +179,9 @@ pub async fn handle_allowlist_add(
             if let Some(warning) = credential_warning(&classes) {
                 eprintln!("{} {warning}", "warning:".yellow());
             }
+            if let Some(line) = download_note(download_cloud_docs) {
+                println!("  {line}");
+            }
             println!(
                 "  Run {} to register and index it.",
                 format!("trusty-search index {}", canonical.display()).cyan()
@@ -187,6 +195,20 @@ pub async fn handle_allowlist_add(
         }
     }
     Ok(())
+}
+
+/// #13170: the `index add` line stating the cloud-download budget.
+///
+/// What: `Some(text)` naming the budget in GiB when one is set.
+/// Test: `download_note_names_the_budget`.
+pub(super) fn download_note(budget: Option<u64>) -> Option<String> {
+    budget.map(|bytes| {
+        format!(
+            "Cloud-only documents in this folder will be downloaded up to {:.1} GiB \
+             (also its index byte budget); skips are counted in index status.",
+            bytes as f64 / (1u64 << 30) as f64
+        )
+    })
 }
 
 /// Handle `trusty-search index list [--json]`.
@@ -214,6 +236,8 @@ pub async fn handle_allowlist_list(json: bool) -> Result<()> {
                     // #13137: the per-root opt-in and the classes it overrode.
                     "allow_sensitive_path": e.allow_sensitive_path,
                     "sensitive_classes": e.sensitive_classes,
+                    // #13170: the cloud-download budget in bytes, or null.
+                    "download_cloud_docs": e.download_cloud_docs,
                 })
             })
             .collect();
@@ -253,6 +277,9 @@ pub async fn handle_allowlist_list(json: bool) -> Result<()> {
             }
             if entry.allow_sensitive_path {
                 v.push("allow_sensitive_path".into());
+            }
+            if let Some(bytes) = entry.download_cloud_docs {
+                v.push(format!("download_cloud_docs: {bytes}"));
             }
             if !entry.exclude.is_empty() {
                 v.push(format!("exclude: {}", entry.exclude.join(",")));

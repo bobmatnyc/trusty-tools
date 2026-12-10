@@ -65,3 +65,32 @@ fn add_without_opt_in_refuses_credential_root_and_names_flag() {
 fn no_warning_without_credential_class() {
     assert!(credential_warning(&[SensitiveClass::HomeTopDir]).is_none());
 }
+
+/// #13170: the `--download-cloud-docs` budget is stored on the exact entry,
+/// independent of the sensitive-path classes.
+#[test]
+fn add_stores_the_download_budget_on_the_exact_entry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path())
+        .expect("canon")
+        .join("docs");
+    std::fs::create_dir_all(&root).expect("root");
+    let file = dir.path().join("allowlist.toml");
+    let with_budget = AllowlistEntry {
+        download_cloud_docs: Some(4 << 30),
+        ..entry(&root)
+    };
+    add_to_allowlist_checked(with_budget, true, Some(&file)).expect("added");
+    let cfg = AllowlistConfig::load_from(&file).expect("load");
+    assert_eq!(
+        cfg.get(&root).expect("entry").download_cloud_docs,
+        Some(4 << 30)
+    );
+}
+
+#[test]
+fn download_note_names_the_budget() {
+    let line = super::download_note(Some(4 << 30)).expect("a note");
+    assert!(line.contains("4.0 GiB"), "{line}");
+    assert!(super::download_note(None).is_none());
+}

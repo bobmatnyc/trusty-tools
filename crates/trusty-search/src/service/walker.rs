@@ -652,7 +652,7 @@ fn stat_admission(
         return Admission::Admitted;
     };
     if crate::core::cloud_file::is_dataless(&meta) {
-        return Admission::CloudOnly;
+        return Admission::CloudOnly(meta.len());
     }
     let ext = path
         .extension()
@@ -828,7 +828,10 @@ pub struct WalkResult {
     /// #11651: files refused only for size, with their length in bytes.
     pub oversized: Vec<(PathBuf, u64)>,
     /// #13137: cloud-only (dataless) files skipped without being read.
-    pub cloud_only: usize,
+    /// #13170: with their logical size, so an opted-in root can download them.
+    pub cloud_only: Vec<(PathBuf, u64)>,
+    /// #13170: files refused by the extension allow-list (counted only).
+    pub unsupported_ext: usize,
 }
 
 /// Walk `root` recursively and return every source file under it.
@@ -899,7 +902,7 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
     let mut files = Vec::new();
     let mut skipped_dirs = 0usize;
-    let (mut oversized, mut cloud_only) = (Vec::new(), 0usize);
+    let (mut oversized, mut cloud_only, mut unsupported_ext) = (Vec::new(), Vec::new(), 0usize);
 
     // Resolve any symlink components so emitted file paths never carry a
     // symlink alias the caller didn't intend. Falls back to the input on
@@ -942,7 +945,8 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         match path_admission(&canonical_root, path, opts) {
             Admission::Admitted => files.push(path.to_path_buf()),
             Admission::TooLarge(len) => oversized.push((path.to_path_buf(), len)),
-            Admission::CloudOnly => cloud_only += 1,
+            Admission::CloudOnly(len) => cloud_only.push((path.to_path_buf(), len)),
+            Admission::UnsupportedExt => unsupported_ext += 1,
             Admission::Rejected => {}
         }
     }
@@ -952,6 +956,7 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         skipped_dirs,
         oversized,
         cloud_only,
+        unsupported_ext,
     }
 }
 
@@ -967,7 +972,10 @@ enum Admission {
     /// Refused only by a size cap; carries the file's length.
     TooLarge(u64),
     /// #13137: content not on this disk (`SF_DATALESS`); never read.
-    CloudOnly,
+    /// #13170: carries the logical size.
+    CloudOnly(u64),
+    /// #13170: refused by the extension allow-list.
+    UnsupportedExt,
 }
 
 /// [`path_admitted`] with the refusal reason the walk records (#11651).
@@ -1003,13 +1011,13 @@ fn path_admission(root: &Path, path: &Path, opts: &WalkOptions) -> Admission {
     }
     // Extension allow-list: only known source extensions enter the indexer.
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return Admission::Rejected;
+        return Admission::UnsupportedExt;
     };
     // #12936: the index's opt-in `extra_extensions` widen this list. A
     // hand-edited `indexes.toml` entry may carry a leading dot.
     let listed = |e: &str| e.trim().trim_start_matches('.').eq_ignore_ascii_case(ext);
     if !SOURCE_EXTS.iter().any(|e| listed(e)) && !opts.extra_extensions.iter().any(|e| listed(e)) {
-        return Admission::Rejected;
+        return Admission::UnsupportedExt;
     }
     // Path-level skip: minified filenames, binaries.
     if skip_by_name(path) {

@@ -98,6 +98,7 @@ fn seed_allowlist(file: &Path, roots: &[&Path]) {
             skip_kg: false,
             allow_sensitive_path: false,
             sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         });
     }
     cfg.save_to(file).expect("seed allowlist");

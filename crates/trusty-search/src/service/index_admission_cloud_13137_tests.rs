@@ -69,7 +69,7 @@ fn walk_leaves_a_cloud_only_file_out_and_counts_it() {
 
     let walk = crate::service::walker::walk_source_files(&root);
     assert_eq!(walk.files, vec![root.join("local.rs")]);
-    assert_eq!(walk.cloud_only, 1);
+    assert_eq!(walk.cloud_only, vec![(cloud.clone(), 13)]);
 }
 
 #[tokio::test]

@@ -519,6 +519,8 @@ pub(crate) async fn index_status_report(
     body["walk_refused"] = walk_refused.into();
     // #13137: cloud-only (dataless) files skipped without being read.
     body["skipped_cloud_only_total"] = walk_diag.skipped_cloud_only_total.into();
+    // #13170: `{reason: {files, bytes}}` for every skip of the last walk.
+    body["skipped_by_reason"] = serde_json::json!(walk_diag.skipped_by_reason);
     // #12159: watcher writes refused by the index budget, and why.
     let (budget_skipped, budget_reason) = crate::service::watch_budget::skipped(&index_id);
     body["watcher"]["budget_skipped_total"] = budget_skipped.into();

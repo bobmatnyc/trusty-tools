@@ -175,6 +175,7 @@ mod tests_767 {
             skip_kg: false,
             allow_sensitive_path: false,
             sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         });
         cfg.save_to(&file).expect("seed");
 
@@ -185,6 +186,27 @@ mod tests_767 {
         assert_eq!(cfg.entries[0].name.as_deref(), Some("proj"));
         assert_eq!(cfg.entries[0].exclude, vec!["target/".to_string()]);
         assert!(cfg.entries[0].skip_kg);
+    }
+
+    /// #13170: the settings rewrite keeps the cloud-download budget.
+    #[test]
+    fn indexing_preserves_the_download_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("allowlist.toml");
+        let approved = std::path::PathBuf::from("/srv/project");
+        let mut cfg = AllowlistConfig::default();
+        cfg.upsert(AllowlistEntry {
+            path: approved.clone(),
+            download_cloud_docs: Some(1 << 30),
+            ..AllowlistEntry::default()
+        });
+        cfg.save_to(&file).expect("seed");
+
+        update_existing_allowlist_settings("proj", &approved, &filters(), Some(&file));
+
+        let cfg = AllowlistConfig::load_from(&file).expect("load");
+        assert_eq!(cfg.entries[0].name.as_deref(), Some("proj"));
+        assert_eq!(cfg.entries[0].download_cloud_docs, Some(1 << 30));
     }
 
     /// #13137: the settings rewrite keeps the user's sensitive-path opt-in.

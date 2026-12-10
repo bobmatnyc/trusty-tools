@@ -130,6 +130,10 @@ pub(super) fn handle_event(
             if let Some(line) = cloud_only_note(evt) {
                 ui.stats_bar().println(line);
             }
+            // #13170: one line naming every skip reason and its count.
+            if let Some(line) = skip_summary_note(evt) {
+                ui.stats_bar().println(line);
+            }
             // Issue #823 Bug 2: prime the Embed bar (slot 2) with the correct
             // total_files denominator NOW, before any batch event arrives.
             // Without this, slot 2 starts at new(1) and shows "0/1" throughout
@@ -369,7 +373,12 @@ pub(super) fn handle_event(
 /// What: `Some(text)` when `walk_complete.skipped_cloud_only` is above zero.
 /// Test: `cloud_only_note_reports_the_count`.
 fn cloud_only_note(evt: &serde_json::Value) -> Option<String> {
-    let n = evt.get("skipped_cloud_only").and_then(|v| v.as_u64())?;
+    // #13170: a newer daemon reports only the files it did NOT download; an
+    // opted-in root has no `cloud_only` reason, and its evicted files stay indexed.
+    let n = match evt.get("skipped_by_reason") {
+        Some(map) => map.pointer("/cloud_only/files").and_then(|v| v.as_u64())?,
+        None => evt.get("skipped_cloud_only").and_then(|v| v.as_u64())?,
+    };
     (n > 0).then(|| {
         format!(
             "{}  skipped {n} cloud-only file(s) that are not downloaded to this Mac; \
@@ -379,9 +388,42 @@ fn cloud_only_note(evt: &serde_json::Value) -> Option<String> {
     })
 }
 
+/// The one-line skip summary the CLI prints after the walk (#13170).
+///
+/// What: `Some(text)` when `walk_complete.skipped_by_reason` names a reason.
+/// Test: `skip_summary_note_lists_each_reason`.
+fn skip_summary_note(evt: &serde_json::Value) -> Option<String> {
+    let map: std::collections::BTreeMap<String, crate::core::registry::ReasonTally> =
+        serde_json::from_value(evt.get("skipped_by_reason")?.clone()).ok()?;
+    (!map.is_empty()).then(|| {
+        format!(
+            "{}  skipped by reason: {}",
+            "\u{2139}".cyan(),
+            crate::core::registry::summarize_skips(&map)
+        )
+    })
+}
+
 #[cfg(test)]
 mod cloud_only_tests {
-    use super::cloud_only_note;
+    use super::{cloud_only_note, skip_summary_note};
+
+    #[test]
+    fn skip_summary_note_lists_each_reason() {
+        let evt = serde_json::json!({"event": "walk_complete", "skipped_by_reason": {
+            "budget": {"files": 3, "bytes": 3145728},
+            "unsupported_extension": {"files": 5, "bytes": 0},
+        }});
+        let line = skip_summary_note(&evt).expect("a note");
+        assert!(
+            line.contains("unsupported_extension 5, budget 3 (3.0 MB)"),
+            "{line}"
+        );
+        // An opted-in root (no `cloud_only` reason) prints no cloud-only note.
+        assert!(cloud_only_note(&evt).is_none());
+        let empty = serde_json::json!({"event": "walk_complete", "skipped_by_reason": {}});
+        assert!(skip_summary_note(&empty).is_none());
+    }
 
     #[test]
     fn cloud_only_note_reports_the_count() {

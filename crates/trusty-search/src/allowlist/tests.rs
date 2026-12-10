@@ -41,6 +41,7 @@ fn entry(path: &Path) -> AllowlistEntry {
         skip_kg: false,
         allow_sensitive_path: false,
         sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     }
 }
 
@@ -284,6 +285,7 @@ fn roundtrip_preserves_all_fields() {
             skip_kg: true,
             allow_sensitive_path: false,
             sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         }],
     };
     cfg.save_to(&path).unwrap();
@@ -317,6 +319,7 @@ fn upsert_replaces_existing_by_path() {
         skip_kg: false,
         allow_sensitive_path: false,
         sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     });
     cfg.upsert(AllowlistEntry {
         path: project.clone(),
@@ -326,6 +329,7 @@ fn upsert_replaces_existing_by_path() {
         skip_kg: true,
         allow_sensitive_path: false,
         sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     });
     assert_eq!(cfg.entries.len(), 1);
     assert_eq!(cfg.entries[0].name, Some("new".into()));

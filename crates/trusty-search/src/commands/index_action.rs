@@ -103,6 +103,24 @@ pub(crate) enum IndexAction {
         /// this machine through the model provider.
         #[arg(long)]
         allow_sensitive_path: bool,
+
+        /// Download cloud-only documents in this folder, up to BYTES (#13170)
+        ///
+        /// For a cloud-storage folder whose files are not on this disk. A
+        /// reindex then downloads readable documents (the indexed extensions)
+        /// up to BYTES in total, bare flag = 4 GiB, and indexes them. Media,
+        /// archives and other unsupported files are never downloaded; every
+        /// skip is counted by reason in index status. BYTES is also this
+        /// folder's index byte budget. Applies to this exact folder only.
+        #[arg(
+            long,
+            value_name = "BYTES",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "4294967296",
+            value_parser = clap::value_parser!(u64).range(1..)
+        )]
+        download_cloud_docs: Option<u64>,
     },
 
     /// List all paths currently in the allowlist (issue #767)
@@ -200,8 +218,15 @@ impl IndexAction {
                 path,
                 name,
                 allow_sensitive_path,
+                download_cloud_docs,
             } => {
-                super::index_allowlist::handle_allowlist_add(path, name, allow_sensitive_path).await
+                super::index_allowlist::handle_allowlist_add(
+                    path,
+                    name,
+                    allow_sensitive_path,
+                    download_cloud_docs,
+                )
+                .await
             }
             Self::List { json } => super::index_allowlist::handle_allowlist_list(json).await,
             Self::Relocate { to } => {
@@ -229,6 +254,30 @@ mod tests {
     struct Harness {
         #[command(subcommand)]
         action: IndexAction,
+    }
+
+    /// #13170: `--download-cloud-docs` is optional; bare means 4 GiB, `=N`
+    /// means N bytes, and 0 is refused.
+    #[test]
+    fn download_cloud_docs_parses_bare_and_with_bytes() {
+        let budget = |args: &[&str]| match Harness::try_parse_from(args).map(|h| h.action) {
+            Ok(IndexAction::Add {
+                download_cloud_docs,
+                ..
+            }) => Ok(download_cloud_docs),
+            Ok(_) => panic!("not an add"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(budget(&["t", "add", "/srv/x"]).expect("parse"), None);
+        assert_eq!(
+            budget(&["t", "add", "/srv/x", "--download-cloud-docs"]).expect("parse"),
+            Some(4 * 1024 * 1024 * 1024)
+        );
+        assert_eq!(
+            budget(&["t", "add", "--download-cloud-docs=1000", "/srv/x"]).expect("parse"),
+            Some(1000)
+        );
+        assert!(budget(&["t", "add", "/srv/x", "--download-cloud-docs=0"]).is_err());
     }
 
     /// `index embed-missing [--dry-run]` parses to `EmbedMissing` (#10551).

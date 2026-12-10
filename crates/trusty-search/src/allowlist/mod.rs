@@ -42,6 +42,8 @@ pub use sources::{AllowSource, AllowlistPaths};
 #[cfg(test)]
 mod collision_tests;
 #[cfg(test)]
+mod download_budget_13170_tests;
+#[cfg(test)]
 mod grandfather_tests;
 #[cfg(test)]
 mod sensitive_tests;
@@ -51,6 +53,21 @@ mod sources_tests;
 pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod tests;
+
+/// #13170: the cloud-download budget the user set for exactly `root`.
+///
+/// Why: the reindex runner and the watcher budget have no daemon state to
+/// carry `AllowlistPaths`, so they ask here.
+/// What: [`sources::explicit_download_budget`] over the real allowlist, or the
+/// per-process fixture allowlist in test builds (as `SearchAppState` does).
+/// Test: `download_budget_honours_only_the_exact_entry`.
+pub fn download_budget_for_root(root: &Path) -> Option<u64> {
+    #[cfg(not(test))]
+    let paths = AllowlistPaths::default();
+    #[cfg(test)]
+    let paths = test_fixtures::paths();
+    sources::explicit_download_budget(root, &paths)
+}
 
 // ── Hard denylist ───────────────────────────────────────────────────────────
 
@@ -191,6 +208,14 @@ pub struct AllowlistEntry {
     /// #13137: the denylist classes the opt-in overrode when it was granted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitive_classes: Vec<SensitiveClass>,
+
+    /// #13170: the user's `index add --download-cloud-docs[=BYTES]` budget, in
+    /// bytes; `None` downloads nothing. Only that command sets it, and it is
+    /// honoured only for this exact root (see
+    /// [`sources::explicit_download_budget`]). It is also the root's index
+    /// byte budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_cloud_docs: Option<u64>,
 }
 
 fn is_false(b: &bool) -> bool {

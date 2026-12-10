@@ -80,6 +80,22 @@ pub(crate) fn approve(path: &Path) {
         skip_kg: false,
         allow_sensitive_path: false,
         sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
+    });
+    cfg.save_to(&file).expect("write test allowlist");
+}
+
+/// #13170: approve `path` with a cloud-download budget of `bytes`.
+pub(crate) fn approve_with_download(path: &Path, bytes: u64) {
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let file = allowlist_file();
+    let mut cfg = AllowlistConfig::load_from(&file).expect("load test allowlist");
+    cfg.upsert(AllowlistEntry {
+        path: path.to_path_buf(),
+        download_cloud_docs: Some(bytes),
+        ..AllowlistEntry::default()
     });
     cfg.save_to(&file).expect("write test allowlist");
 }

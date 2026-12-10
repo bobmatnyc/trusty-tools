@@ -78,6 +78,13 @@ mod stage_timings;
 mod stages;
 // #13137: the walk runs off the async workers under a deadline.
 mod walk_bound;
+// #13170: download an opted-in root's cloud-only documents before indexing.
+mod hydrate;
+#[cfg(test)]
+mod hydrate_13170_tests;
+mod hydrate_root;
+#[cfg(test)]
+mod hydrate_root_13170_tests;
 
 // ── pre-existing sibling modules ─────────────────────────────────────────────
 mod defer_embed;
