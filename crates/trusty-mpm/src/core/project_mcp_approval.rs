@@ -3,8 +3,10 @@
 //! Why: the owner ruling hands `<cwd>/.mcp.json` back to Claude Code's native
 //! approval flow — `enableAllProjectMcpServers`, `enabledMcpjsonServers` /
 //! `disabledMcpjsonServers`, or the interactive prompt. tm neither pre-approves
-//! nor suppresses those entries any more, so `tm mcp list` and `tm doctor` owe
-//! an operator a READ of that state rather than a tm-specific verdict.
+//! nor suppresses entries it did not write, so `tm mcp list` and `tm doctor` owe
+//! an operator a READ of that state rather than a tm-specific verdict. The one
+//! write is `tm mcp add --project`, which approves the entry it declares
+//! (`core::project_mcp_local_approval`, #11795).
 //!
 //! What: #12707 moved the pure resolver to
 //! `trusty_mcp::config::claude_approval`, so `tcode` gates its `.mcp.json`
