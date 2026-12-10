@@ -161,6 +161,12 @@ pub struct FakePasteboard {
     pub broken: std::sync::atomic::AtomicBool,
     /// Reads and writes attempted.
     pub uses: AtomicU64,
+    /// #13165: the use (1-based) that fails; 0 fails none.
+    pub fail_use: AtomicU64,
+    /// #13165: every text written, in order.
+    pub writes: Mutex<Vec<String>>,
+    /// #13165: reads that preferred RTF.
+    pub rich_reads: AtomicU64,
 }
 
 impl FakePasteboard {
@@ -174,9 +180,14 @@ impl FakePasteboard {
         self.text.lock().expect("pasteboard").clone()
     }
 
+    /// The texts written so far.
+    pub fn written(&self) -> Vec<String> {
+        self.writes.lock().expect("writes").clone()
+    }
+
     fn used(&self) -> Result<(), String> {
-        self.uses.fetch_add(1, Ordering::SeqCst);
-        if self.broken.load(Ordering::SeqCst) {
+        let n = self.uses.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.broken.load(Ordering::SeqCst) || self.fail_use.load(Ordering::SeqCst) == n {
             return Err("pasteboard unavailable".into());
         }
         Ok(())
@@ -191,8 +202,14 @@ impl Pasteboard for FakePasteboard {
         Ok(text)
     }
 
+    fn read_rich(&self, limit: usize) -> Result<Vec<u8>, String> {
+        self.rich_reads.fetch_add(1, Ordering::SeqCst);
+        self.read(limit)
+    }
+
     fn write(&self, text: &str) -> Result<(), String> {
         self.used()?;
+        self.writes.lock().expect("writes").push(text.to_owned());
         self.set(text.as_bytes());
         Ok(())
     }
