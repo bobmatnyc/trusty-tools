@@ -104,6 +104,24 @@ ln -sfn "$TM_HOST_BIN" "$HOME/.cargo/bin/tm"
 tm --version
 ```
 
+<!-- tutorial-setup: stand-in for the reader's running tm daemon; starts an isolated one with the launcher named by --set-env TM_SANDBOX_LAUNCHER -->
+```bash
+: "${TM_SANDBOX_LAUNCHER:?is unset; pass --set-env TM_SANDBOX_LAUNCHER=<path to scripts/sandbox_daemon.sh>}"
+test -x "$TM_SANDBOX_LAUNCHER" || { echo "TM_SANDBOX_LAUNCHER=$TM_SANDBOX_LAUNCHER is not an executable file" >&2; exit 1; }
+TM_SANDBOX_DIR="$XDG_RUNTIME_DIR/tmd"
+mkdir -p "$TM_SANDBOX_DIR"
+"$TM_SANDBOX_LAUNCHER" --dir "$TM_SANDBOX_DIR" --bin "$HOME/.cargo/bin/tm" > "$XDG_RUNTIME_DIR/tmd.log" 2>&1 < /dev/null &
+TM_SANDBOX_LAUNCHER_PID=$!
+export TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE="$TM_SANDBOX_DIR/data" TRUSTY_MPM_SOCKET="$TM_SANDBOX_DIR/data/trusty-mpm/trusty-mpm.sock"
+for _ in $(seq 1 120); do
+  test -S "$TRUSTY_MPM_SOCKET" && break
+  kill -0 "$TM_SANDBOX_LAUNCHER_PID" 2>/dev/null || break
+  sleep 0.5
+done
+test -S "$TRUSTY_MPM_SOCKET" || { cat "$XDG_RUNTIME_DIR/tmd.log" >&2; exit 1; }
+echo "sandbox tm daemon pid $(cat "$TM_SANDBOX_DIR/daemon.pid"), launcher pid $TM_SANDBOX_LAUNCHER_PID"
+```
+
 <!-- tutorial-setup: stand-in for the clone, branch and commit the PM makes in steps 2-3 -->
 ```bash
 gh auth setup-git
@@ -411,5 +429,12 @@ tm watch poll: done — 0 dispatched, 0 considered
 ```
 
 `tm watch poll` lists the open issues that carry the routing label, which is `tm-agent` by default. Pass the full `owner/repo`. A bare project name fails with `could not resolve project`, unless `watch.repo` is set in the tm config. With `--dry-run` the command reports what it would dispatch and starts nothing. Change the label with `--label`. Without `--dry-run` and `--execute`, the command only lists. With `--execute`, it dispatches each issue to a managed session, the way `tm ticket` does. The run did not use `--execute`. `tm watch listen` repeats the poll on an interval.
+
+<!-- tutorial-setup: stand-in teardown; stops the sandbox tm daemon by the pid its launcher recorded, then waits for the launcher's own teardown -->
+```bash
+kill -TERM "$(cat "$TM_SANDBOX_DIR/daemon.pid")"
+wait "$TM_SANDBOX_LAUNCHER_PID"
+test ! -e "$TM_SANDBOX_DIR/daemon.pid"
+```
 
 Next: [All tutorials](/tutorials)
