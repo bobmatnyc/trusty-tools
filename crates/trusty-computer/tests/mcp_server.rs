@@ -16,7 +16,7 @@ use trusty_computer::policy::{self, Verdict};
 /// `computer_invoke_menu` (#11695), and the later tools in surface order
 /// (`computer_displays`, #13161; `computer_permissions`, #13162; `computer_zoom`, #13164),
 /// and `computer_request_access` (#13489) after `computer_connect`.
-const PLAN_TOOLS: [&str; 35] = [
+const PLAN_TOOLS: [&str; 36] = [
     "computer_connect",
     "computer_request_access",
     "computer_status",
@@ -50,6 +50,7 @@ const PLAN_TOOLS: [&str; 35] = [
     "computer_displays",
     "computer_permissions",
     "computer_zoom",
+    "computer_handover",
     "computer_wait",
     "computer_refresh",
 ];
