@@ -5,7 +5,7 @@
 //! exception a malformed state entry raises (the hook fails open on it).
 //! What: `tests/fixtures/dispatch/gen.py` ran `dispatch_mode`, `task_mode`,
 //! `task_problem` and `check_dispatch` from the Architect scripts at freeze
-//! `2b2096bf0670bc335aa5e5aa77835d1800997d88` on SYNTHETIC states and prompts
+//! `78fc1e288861491591234216a2dc5647ba689f47` on SYNTHETIC states and prompts
 //! at a fixed clock; each case is replayed against the port and compared. The
 //! verbs stay refused from the CLI (Architect ruling (c)). No `python3` is needed.
 //! Test: `dispatch_golden_replays_against_the_port`, `dispatch_golden_records_its_source`,
@@ -179,7 +179,7 @@ fn dispatch_golden_records_its_source() -> R {
     assert_eq!(source_problems(&g), Vec::<String>::new());
     assert_eq!(
         g["source"]["commit"],
-        "2b2096bf0670bc335aa5e5aa77835d1800997d88"
+        "78fc1e288861491591234216a2dc5647ba689f47"
     );
     Ok(())
 }

@@ -13,7 +13,7 @@
 
 use super::act::{ACT_DIGEST_N, ACT_DIGEST_W, fmt_act, read_acts};
 use super::briefs::find_brief_paths;
-use super::freshness::fresh;
+use super::freshness::fresh_checked;
 use super::json::Json;
 use super::limits::short;
 use super::log::recent;
@@ -209,7 +209,8 @@ fn session_lines(ses: &Json) -> Vec<String> {
 
 fn sections(paths: &Paths, name: &str, st: &Json, now: f64) -> Sections {
     let ses = st.get("session").cloned().unwrap_or(Json::Obj(Vec::new()));
-    let (code, _) = fresh(paths, None, None, now);
+    // #12298: `_digest_sections` calls `datg.op_fresh`, act-log rules included; its notes are dropped.
+    let (code, _) = fresh_checked(paths, None, None, now, &mut Vec::new());
     let fresh_word = match code {
         0 => "fresh",
         1 => "STALE",

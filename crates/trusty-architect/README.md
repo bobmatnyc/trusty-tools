@@ -126,17 +126,30 @@ schema validation before every write, one `write` per log append. A refused or
 failed write exits 2 with the ledger unchanged. `apply` writes the ledger only;
 the dashboard store and steering log stay in Python. `hook`, `check-dispatch`
 and `stamp` are ported as library functions (`il::hook`, `il::dispatch`,
-`il::stamp`), replayed against freeze `2b2096bf06` goldens; the CLI
-still refuses them. `tests/il_golden.rs` replays a scripted session
-against the Python's output; `tests/il_parity.rs` (ignored) does the same on
-copies of the live ledgers.
+`il::stamp`), replayed against freeze `78fc1e2888` goldens; the CLI
+still refuses them. `il::hook_stop::run_hook_bounded` is the entry the
+wiring is to call: a Stop hook's store work gets `HOOK_BUDGET` (1.5 s), after
+which it fails open and writes nothing, and every skip prints one
+`datg hook: <event> skipped: <reason>` line on stderr. `datg fresh` follows
+`datg.py` at `78fc1e2888`: an act log that exists but cannot be read is
+stale, and so is a SESSION block more than `config.fresh_gap_s` (default
+3600 s) older than the newest act; each such verdict prints one stderr line.
+`tests/il_golden.rs` replays a scripted session against the Python's output;
+`tests/il_parity.rs` does the same on copies of the live ledgers, and passes
+with a printed `SKIP:` line when python3 or the ledgers are not configured.
 
-Departures from the Python (freeze `2b2096bf06`):
+Departures from the Python (freeze `78fc1e2888`):
 
 - The hook's ambient task mode is `[pm] task_ref_mode` in tm's `config.toml`
   (`tasks::track::tag_mode::read_mode`), not `$TASK_TAG_MODE` or
   `local/task-mode`; `tests/fixtures/hook/gen.py` sets the first, and
   `tests/hook_parity.rs` writes the same mode to the config.
+- The Stop hook's store work is bounded (`HOOK_BUDGET`, `HOOK_LOCK_WAIT`)
+  and its skips are logged on stderr; the Python waits on the store and
+  fails open silently (#12298). `run_hook` itself keeps the Python's output.
+- The ledger-close-to-dashboard step of `datg.py` (`close_on_dashboard`,
+  Architect `b9538e34a3`, `9025095acf`, `b6f466e86f`) is not ported: no
+  hook, check-dispatch or stamp golden needs it.
 
 `park-archive [--id ID ..] [--dry-run]` moves parked tasks without a live
 reminder to `parked.json` beside `state.json`; `park-restore ID` brings one

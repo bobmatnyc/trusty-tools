@@ -8,16 +8,18 @@
 //! oldest first, honouring `--since`, `--goal` and `--limit`; [`fmt_act`] renders
 //! one for `acts` and the digest.
 //! Test: `act_record_validates_limits_and_orders_keys`, `parse_dur_forms`,
-//! `read_acts_filters_and_limits`, `fmt_act_matches_python`.
+//! `read_acts_filters_and_limits`, `read_acts_reports_an_unreadable_log`, `fmt_act_matches_python`.
 
 use super::error::{IlResult, invalid};
 use super::fit::{fit_text, note_fitted};
 use super::json::{Json, obj};
 use super::limits::{lim, short};
-use super::log::{Rec, log_files_newest_first, log_rec, read_tail};
+use super::log::{Rec, log_files_newest_first, log_rec};
 use super::store::Paths;
 use super::time::{fmt_day, fmt_min};
 use crate::pystr::splitlines;
+use std::fs;
+use std::path::PathBuf;
 
 /// `ACT_LIMITS`: field, maximum characters, required.
 pub const ACT_LIMITS: [(&str, usize, bool); 6] = [
@@ -104,6 +106,21 @@ pub fn read_acts(
     limit: Option<usize>,
     now: f64,
 ) -> Vec<Json> {
+    read_acts_checked(paths, since_s, goal, limit, now, &mut Vec::new())
+}
+
+/// `read_acts(..., errors=)` (#12298): [`read_acts`], and each log file that
+/// exists but cannot be read goes onto `errors` (it is skipped either way); a
+/// missing `log.jsonl` is an empty ledger, not an error.
+/// Test: `read_acts_reports_an_unreadable_log`, `fresh_golden_replays_against_the_port`.
+pub fn read_acts_checked(
+    paths: &Paths,
+    since_s: Option<f64>,
+    goal: Option<&str>,
+    limit: Option<usize>,
+    now: f64,
+    errors: &mut Vec<(PathBuf, std::io::Error)>,
+) -> Vec<Json> {
     let cutoff = since_s.map(|s| now - s);
     let cut_day = cutoff.map(|c| fmt_day(c.floor() as i64));
     let mut out: Vec<Json> = Vec::new();
@@ -113,7 +130,15 @@ pub fn read_acts(
         {
             break; // a rotated file's day is >= every line's day: the rest hold only older lines
         }
-        let text = read_tail(&path, None);
+        let text = match fs::read(&path) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Err(e) => {
+                if path.exists() {
+                    errors.push((path, e)); // #12298: an unreadable log may hold a newer act
+                }
+                continue;
+            }
+        };
         let mut got: Vec<Json> = Vec::new();
         for ln in splitlines(&text)
             .into_iter()
@@ -224,6 +249,19 @@ mod tests {
         );
         assert!(parse_dur("").is_err());
         assert!(parse_dur("1.h").is_err());
+    }
+
+    #[test]
+    fn read_acts_reports_an_unreadable_log() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Paths::at(t.path().to_path_buf());
+        let mut errors = Vec::new();
+        assert!(read_acts_checked(&p, None, None, Some(1), 0.0, &mut errors).is_empty());
+        assert!(errors.is_empty(), "a missing log.jsonl is no error");
+        std::fs::create_dir(&p.log).unwrap();
+        read_acts_checked(&p, None, None, Some(1), 0.0, &mut errors);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, p.log);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! its warnings through `log_hook_warning`.
 //! What: `tests/fixtures/stamp/gen.py` ran `_to_epoch`, `_read_json`,
 //! `_stamp_path`, `turn_tools`, `log_hook_warning` and `stamp_turn` from the
-//! Architect scripts at freeze `2b2096bf0670bc335aa5e5aa77835d1800997d88` on
+//! Architect scripts at freeze `78fc1e288861491591234216a2dc5647ba689f47` on
 //! SYNTHETIC files in a temp dir; each case lays the same files out, runs the
 //! port and compares every recorded field, with the temp dir as `{tmp}`. An
 //! `OSError` is compared by class only: its text names the writer's pid. The
@@ -121,6 +121,8 @@ fn stamp_rec(r: &Result<Json, StampError>, tmp: &Path) -> Value {
             json!({ "error_class": class })
         }
         Err(StampError::Il(e)) => json!({ "error": untmp(&format!("datg.DatgError: {e}"), tmp) }),
+        // #12298: only the bounded Stop hook's gate abandons; `stamp_turn` never does.
+        Err(StampError::Abandoned) => json!({ "error": "abandoned" }),
     }
 }
 
@@ -243,7 +245,7 @@ fn stamp_golden_records_its_source() -> R {
     assert_eq!(source_problems(&g), Vec::<String>::new());
     assert_eq!(
         g["source"]["commit"],
-        "2b2096bf0670bc335aa5e5aa77835d1800997d88"
+        "78fc1e288861491591234216a2dc5647ba689f47"
     );
     Ok(())
 }

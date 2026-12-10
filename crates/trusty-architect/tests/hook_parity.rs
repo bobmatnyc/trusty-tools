@@ -4,7 +4,7 @@
 //! hooks switch: the printed document, the stderr note, the ledger files left
 //! behind and the missed-task lines, on every event and every malformed input.
 //! What: `tests/fixtures/hook/gen.py` ran `datg.run_hook` from the Architect
-//! scripts at freeze `2b2096bf0670bc335aa5e5aa77835d1800997d88` on SYNTHETIC
+//! scripts at freeze `78fc1e288861491591234216a2dc5647ba689f47` on SYNTHETIC
 //! ledgers in a temp dir at a fixed clock; each case lays the same files out,
 //! runs [`run_hook`] with the case's environment and compares every recorded
 //! field, with the temp dir as `{tmp}` and the checkout as `{checkout}`. The
@@ -178,7 +178,7 @@ fn hook_golden_records_its_source() -> R {
     assert_eq!(source_problems(&g), Vec::<String>::new());
     assert_eq!(
         g["source"]["commit"],
-        "2b2096bf0670bc335aa5e5aa77835d1800997d88"
+        "78fc1e288861491591234216a2dc5647ba689f47"
     );
     Ok(())
 }
