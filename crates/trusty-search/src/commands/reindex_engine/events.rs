@@ -93,7 +93,8 @@ impl LoopState {
 /// to pump bytes; each arm mirrors a documented SSE event (see the daemon's
 /// `spawn_reindex`). Unknown events are ignored for forward compatibility.
 /// What: matches on `evt["event"]` and applies the corresponding bar/header/
-/// counter transition; sets `state.done` on `complete`.
+/// counter transition; sets `state.done` on `complete`. One-off notes go to
+/// `notes` when the bars are hidden (see `ReindexUi::print_note`).
 /// Test: live-daemon path (`--include-ignored`); UI transitions covered by the
 /// `tests` module (`embed_bar_total_is_set_before_first_batch`, etc.).
 pub(super) fn handle_event(
@@ -102,6 +103,7 @@ pub(super) fn handle_event(
     progress: &SharedProgress,
     evt: &serde_json::Value,
     index_id: &str,
+    notes: &mut dyn std::io::Write,
 ) {
     let started = progress.started;
     match evt.get("event").and_then(|v| v.as_str()) {
@@ -127,8 +129,11 @@ pub(super) fn handle_event(
             ui.set_position(total);
             ui.mark_stage_done(0, 0);
             // #13137: say why an index of a cloud-storage folder is small or empty.
+            // #13137: print through `print_note` so a non-TTY run sees it too.
             if let Some(line) = cloud_only_note(evt) {
-                ui.stats_bar().println(line);
+                if let Err(e) = ui.print_note(&line, notes) {
+                    eprintln!("warning: could not print the cloud-only note: {e}");
+                }
             }
             // Issue #823 Bug 2: prime the Embed bar (slot 2) with the correct
             // total_files denominator NOW, before any batch event arrives.
@@ -391,5 +396,33 @@ mod cloud_only_tests {
         let none = serde_json::json!({"event": "walk_complete", "skipped_cloud_only": 0});
         assert!(cloud_only_note(&none).is_none());
         assert!(cloud_only_note(&serde_json::json!({"event": "walk_complete"})).is_none());
+    }
+
+    /// Why: #13137 criterion 4 — a non-TTY `index` run printed no cloud-only
+    /// note because hidden bars drop `println`.
+    /// What: drives `handle_event` with a hidden UI and asserts the note lands
+    /// in the captured writer exactly once.
+    /// Test: this test.
+    #[test]
+    fn cloud_only_note_reaches_output_when_bars_hidden() {
+        use super::super::progress_state::SharedProgress;
+        use super::{handle_event, LoopState};
+        use crate::commands::reindex_ui::ReindexUi;
+        let started = std::time::Instant::now();
+        let mut state = LoopState::new(started);
+        let mut ui = ReindexUi::new("idx", false);
+        let progress = SharedProgress::new(started);
+        let evt = serde_json::json!({
+            "event": "walk_complete", "total_files": 10, "skipped_cloud_only": 184
+        });
+        let mut out: Vec<u8> = Vec::new();
+        handle_event(&mut state, &mut ui, &progress, &evt, "idx", &mut out);
+        ui.finish("done".to_string());
+        let text = String::from_utf8(out).expect("utf-8 output");
+        assert_eq!(
+            text.matches("skipped 184 cloud-only file(s)").count(),
+            1,
+            "note must appear once in non-interactive output: {text:?}"
+        );
     }
 }

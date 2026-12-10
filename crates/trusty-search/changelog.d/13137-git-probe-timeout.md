@@ -1,2 +1,3 @@
 Fixed
 - `search.index.create` no longer hangs on a root whose git probe stalls, such as a folder under `~/Library/CloudStorage`. The repo-identity probe and `head_sha` give up after 5 s, kill and reap git, log a warning naming the root, and the index registers without a remote identity ([#13137](https://github.com/bobmatnyc/trusty-tools/issues/13137))
+- `index` now prints the skipped cloud-only file count when its output is not a terminal (piped, redirected or run from a script). Before, the note was drawn only above the progress bars, which are hidden then ([#13137](https://github.com/bobmatnyc/trusty-tools/issues/13137))
