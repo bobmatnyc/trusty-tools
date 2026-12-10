@@ -40,14 +40,23 @@ pub const ACK_RACE_KIND: &str = "pm_message";
 /// The evidence that one unmatched row was ack-raced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evidence {
-    /// The live triage held the message as [`ANSWERED`] at `held` (every
-    /// such time), and its earliest ack or reply came `ack - slot` seconds
-    /// after the shadow cycle start.
+    /// Scheduler-only: the live triage held the message as [`ANSWERED`] at
+    /// `held` (every such time), and its earliest ack or reply came
+    /// `ack - slot` seconds after the shadow cycle start.
     LiveHeld {
         /// The live triage's held-as-answered times for the id.
         held: Vec<i64>,
         /// The earliest ack or reply.
         ack: i64,
+    },
+    /// Poller-only (#13234): the earliest ack or reply came after the live
+    /// row and no later than `next_shadow`, the first shadow cycle start
+    /// after the live row, so that cycle's intake held the message.
+    ShadowRead {
+        /// The earliest ack or reply.
+        ack: i64,
+        /// The first ok shadow cycle start after the live row.
+        next_shadow: i64,
     },
 }
 
@@ -83,6 +92,12 @@ impl AckRace {
                     ack - u.ts
                 )
             }
+            Evidence::ShadowRead { ack, next_shadow } => format!(
+                "earliest ack or reply {}, {} s after the live row; the next shadow cycle started {}, after the ack, so its intake held it as answered",
+                iso(*ack as f64),
+                ack - u.ts,
+                iso(*next_shadow as f64)
+            ),
         };
         format!("{} {side} {id}@{at} {}: {why}", self.section, u.session)
     }
@@ -114,15 +129,19 @@ pub fn earliest_acks(paths: &[PathBuf]) -> HashMap<String, i64> {
 /// own evidence.
 ///
 /// Why: the Dfp ruling excludes a row only on that row's evidence, never by
-/// kind (#11826).
+/// kind (#11826); #13234: a poller-only row was tested against the live
+/// triage's held rows, which never hold a row the live side raised.
 /// What: only [`ACK_RACE_KIND`] rows with an id. A scheduler-only row
 /// counts when `held` (the live triage's held-as-answered times by id) has
 /// its id and its earliest ack or reply in `acked` lies 0 to [`ACK_RACE_S`]
-/// s after its cycle start. A poller-only row counts when it has an ack and
-/// one of its held times lies 0 to [`ACK_RACE_S`] s after the start of the
-/// latest joined window holding its time.
+/// s after its cycle start. A poller-only row counts when its earliest ack
+/// or reply lies 0 to [`ACK_RACE_S`] s after the live row and no later than
+/// the first ok shadow cycle start after the live row (`windows` starts):
+/// the shadow read the queue only after the ack, and its intake holds an
+/// acked MCP message as answered.
 /// Test: `dfp_excludes_ack_raced_rows_with_evidence`,
-/// `dfp_excludes_nothing_without_evidence`.
+/// `dfp_excludes_nothing_without_evidence`,
+/// `poller_only_ack_race_reads_the_shadow_side`.
 pub fn classify(
     section: &'static str,
     unmatched: &[Unmatched],
@@ -141,14 +160,10 @@ pub fn classify(
             continue;
         };
         let evidence = if u.poller {
-            let holds = |(a, b): &&(i64, i64)| (*a..*b).contains(&u.ts);
-            let start = windows.iter().filter(holds).map(|(a, _)| *a).max();
-            held.get(id)
-                .filter(|t| start.is_some_and(|s| t.iter().any(|t| near(*t, s))))
-                .map(|times| Evidence::LiveHeld {
-                    held: times.clone(),
-                    ack,
-                })
+            // #13234: the shadow side's read, not a live held row.
+            let next = windows.iter().map(|(a, _)| *a).filter(|a| *a > u.ts).min();
+            next.filter(|n| near(ack, u.ts) && ack <= *n)
+                .map(|next_shadow| Evidence::ShadowRead { ack, next_shadow })
         } else {
             held.get(id)
                 .filter(|_| near(ack, u.ts))
