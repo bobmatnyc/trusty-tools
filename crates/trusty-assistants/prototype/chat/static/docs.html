@@ -9,6 +9,7 @@
 <link rel="icon" href="/design/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/design/tokens.css">
 <link rel="stylesheet" href="/design/foundry.css">
+<meta name="md-editor" content="/design/md-editor.js"><!-- #13102: imported on the first document view or edit, not at page load -->
 <script>
   (function () {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -32,6 +33,10 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
 .block:hover, .block:focus-within { border-color: var(--trusty-border); }
 .block-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; min-height: 1.2em; }
 .block-body[hidden] { display: none; }
+.block-view { cursor: text; }
+.block-view:empty, .block-body[hidden] + .block-view, .block.has-view > .block-body { display: none; }
+.kind-code .block-view .cm-content, .kind-table .block-view .cm-content, .kind-front_matter .block-view .cm-content { font-family: var(--trusty-mono); font-size: 13px; }
+.md-edit { border: 1.5px solid var(--trusty-border); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); max-height: 70vh; overflow: auto; }
 .kind-heading .block-body { font-family: var(--trusty-display); font-weight: 600; font-size: 17px; }
 .kind-code .block-body, .kind-table .block-body, .kind-front_matter .block-body { font-family: var(--trusty-mono); font-size: 13px; background: var(--trusty-surface-raised); padding: var(--trusty-space-1) var(--trusty-space-2); border-radius: var(--trusty-radius-sm); overflow-x: auto; }
 .block-tools { position: absolute; top: 2px; right: 2px; opacity: 0; }
@@ -142,11 +147,27 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     return out;
   }
 
+  // #13102: the shared CodeMirror editor. Imported on the first document view or edit; if the import
+  // fails, the plain block text and the textarea editor stay.
+  let mdLoad = null, lazy = null;
+  const md = () => mdLoad || (mdLoad = import(document.querySelector('meta[name="md-editor"]').content)
+    .catch((e) => { console.error("md-editor: using plain text and the textarea:", e); return null; }));
+  function readViews(m) { // one readonly view per block, mounted near the viewport, at most 40 live
+    lazy = m.createLazyViews({ cap: 40, unmount: (wrap) => wrap.classList.remove("has-view"), mount: (wrap) => {
+      const ed = m.createMdEditor(wrap.querySelector(".block-view"), { value: wrap.querySelector(".block-body").textContent,
+        readonly: true, ariaLabel: "Block " + (Number(wrap.dataset.index) + 1) });
+      wrap.classList.add("has-view");
+      return ed;
+    } });
+    document.querySelectorAll("#blocks .block").forEach((w) => lazy.observe(w));
+  }
   function show(doc) {
     st.doc = doc; st.editing = null;
+    if (lazy) { lazy.destroy(); lazy = null; }
     $("doc-area").hidden = false;
     $("doc-title").textContent = rootName(doc.root) + " / " + doc.path;
     $("blocks").replaceChildren(...doc.blocks.map(blockEl));
+    if (doc.blocks.length) md().then((m) => { if (m && st.doc === doc && !lazy) readViews(m); });
   }
   async function openDoc(root, path) {
     const r = await req("/api/docs/blocks" + q(root, path));
@@ -174,26 +195,53 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     body.tabIndex = 0; body.title = "Click to edit this block";
     body.onclick = () => edit(wrap, b);
     body.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); edit(wrap, b); } };
+    const view = el("div", "block-view"); // #13102: the readonly CodeMirror view mounts here
+    view.tabIndex = 0; view.title = body.title;
+    view.onclick = () => { if (!String(getSelection())) edit(wrap, b); }; // a drag-select to copy does not open the editor
+    view.onkeydown = body.onkeydown;
     const tools = el("div", "block-tools");
     tools.append(button("Ask", "btn btn-sm btn-ghost block-ask", () => askBox(wrap, b)));
-    wrap.append(body, tools, el("div", "block-panel"));
+    wrap.append(body, view, tools, el("div", "block-panel"));
     return wrap;
   }
   const panelOf = (wrap) => wrap.querySelector(".block-panel");
-  function closePanel(wrap) { panelOf(wrap).replaceChildren(); wrap.querySelector(".block-body").hidden = false; st.editing = null; }
+  function dropEditor(wrap) { const h = wrap.querySelector(".md-edit"); if (h && h.mdEditor) h.mdEditor.destroy(); delete wrap.dataset.editing; }
+  function closePanel(wrap) { dropEditor(wrap); panelOf(wrap).replaceChildren(); wrap.querySelector(".block-body").hidden = false; st.editing = null; }
 
-  function edit(wrap, b) {
-    if (wrap.querySelector("textarea.block-edit")) return;
-    st.editing = b.index;
-    const ta = el("textarea", "textarea block-edit");
-    ta.value = b.text; ta.rows = Math.min(24, b.text.split("\n").length + 1);
-    ta.setAttribute("aria-label", "Block Markdown");
-    ta.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closePanel(wrap); say("edit cancelled"); } });
+  // #13102: CodeMirror when the bundle loaded, else the textarea. Mod-S saves, Esc cancels;
+  // an unedited block never POSTs (AC1).
+  async function edit(wrap, b) {
+    if (wrap.dataset.editing) return;
+    wrap.dataset.editing = "1"; st.editing = b.index;
+    const m = await md();
+    if (!wrap.isConnected || !wrap.dataset.editing) return;
+    const cancel = () => { closePanel(wrap); say("edit cancelled"); };
+    const save = (text) => {
+      if (text === b.text) { closePanel(wrap); say("no change to block " + (b.index + 1)); return; }
+      writeBlock(wrap, b, text);
+    };
+    let ed = null, field;
+    if (m) {
+      field = el("div", "md-edit");
+      try { ed = m.createMdEditor(field, { value: b.text, ariaLabel: "Block Markdown", onsave: save, oncancel: cancel }); field.mdEditor = ed; }
+      catch (e) { console.error("md-editor: using the textarea:", e); ed = null; }
+    }
+    if (!ed) { // a textarea reports line breaks as LF; put back the block's own separator
+      const ta = field = el("textarea", "textarea block-edit");
+      const sep = (b.text.match(/\r\n?|\n/) || ["\n"])[0], lf = b.text.replace(/\r\n?/g, "\n");
+      ta.value = b.text; ta.rows = Math.min(24, b.text.split("\n").length + 1);
+      ta.setAttribute("aria-label", "Block Markdown");
+      ed = { getValue: () => (ta.value === lf ? b.text : ta.value.split("\n").join(sep)), focus: () => ta.focus() };
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.preventDefault(); cancel(); }
+        else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(ed.getValue()); }
+      });
+    }
     wrap.querySelector(".block-body").hidden = true;
-    panelOf(wrap).replaceChildren(ta, row(
-      button("Save", "btn btn-sm btn-primary block-save", () => writeBlock(wrap, b, ta.value)),
+    panelOf(wrap).replaceChildren(field, row(
+      button("Save", "btn btn-sm btn-primary block-save", () => save(ed.getValue())),
       button("Cancel", "btn btn-sm block-cancel", () => closePanel(wrap))));
-    ta.focus();
+    ed.focus();
   }
   // #12602: the write landed but its undo history did not; say so and hide undo for it.
   function undoNote(body) {
@@ -219,6 +267,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     const keep = button("Keep mine", "btn btn-sm btn-primary conflict-keep-mine", () =>
       writeBlock(wrap, b, mine, { file_hash: body.doc.file_hash, block_hash: disk.hash, index: disk.index }));
     keep.disabled = !disk;
+    dropEditor(wrap);
     wrap.querySelector(".block-body").hidden = true;
     box.append(row(keep, button("Use disk", "btn btn-sm conflict-use-disk", () => { show(body.doc); say("kept the disk text"); })));
     panelOf(wrap).replaceChildren(box);
@@ -247,6 +296,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
       proposal(panelOf(wrap), r.body, (after) => writeBlock(wrap, b, after,
         { file_hash: r.body.file_hash, block_hash: r.body.block_hash, index: r.body.index }));
     });
+    if (wrap.dataset.editing) closePanel(wrap); // #13102: the Ask box replaces an open editor
     panelOf(wrap).replaceChildren(ta, row(send, button("Cancel", "btn btn-sm", cancel)));
     ta.focus();
   }

@@ -72,7 +72,10 @@
 #
 # crate_dir	source_dir	bundle_dir
 trusty-console	crates/trusty-console/ui	crates/trusty-console/ui/dist
-trusty-console-search	crates/trusty-console/ui-search,crates/trusty-search/ui	crates/trusty-console/ui-search-dist	docs/design/UI/design-system/components
+# #13102: the search row names the three shared files the search UI imports, not the whole
+# components/ directory, which now also holds the md-editor package (its own pnpm project with
+# a node_modules/ and a committed bundle). Same files, so the recorded digest is unchanged.
+trusty-console-search	crates/trusty-console/ui-search,crates/trusty-search/ui	crates/trusty-console/ui-search-dist	docs/design/UI/design-system/components/CodeView.svelte,docs/design/UI/design-system/components/DiffView.svelte,docs/design/UI/design-system/components/codeView.js
 trusty-console-memory	crates/trusty-console/ui-memory,crates/trusty-memory/ui	crates/trusty-console/ui-memory-dist
 trusty-console-analyze	crates/trusty-console/ui-analyze,crates/trusty-analyze/ui	crates/trusty-console/ui-analyze-dist
 # #9067: the Secrets page the console serves at /tools/secrets/, the fifth
