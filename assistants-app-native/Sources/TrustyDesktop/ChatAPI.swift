@@ -1,0 +1,310 @@
+import Foundation
+#if os(iOS)
+import UIKit
+#endif
+
+struct ThreadKey: Hashable, Codable {
+    let assistant: String
+    let thread: String
+}
+
+struct ThreadItem: Codable, Identifiable {
+    let id: String
+    let assistant: String
+    var name: String
+    var name_source: String? = nil
+    let project: String
+    let needs_user_input: Bool?
+    let parent: String?
+    var created: Double? = nil
+    var updated: Double? = nil
+    var key: ThreadKey { ThreadKey(assistant: assistant, thread: id) }
+}
+
+struct UploadedAttachment: Decodable, Sendable {
+    let id: String
+    let name: String
+    let size: Int
+}
+
+struct DraftAttachment: Identifiable, Sendable {
+    static let maxBytes = 5 * 1024 * 1024
+    static let maxCount = 5
+    let id = UUID()
+    let name: String
+    let data: Data
+    var uploaded: UploadedAttachment?
+
+    init(name: String, data: Data) {
+        self.name = name
+        self.data = data
+    }
+
+    var filenameSegment: String {
+        Data(name.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+}
+
+struct TurnStep: Codable {
+    let kind: String
+    var name: String? = nil
+    var agent: String? = nil
+    var text: String? = nil
+    var ms: Int? = nil
+
+    var label: String? {
+        switch kind {
+        case "tool": name.map { "Tool · " + $0 } ?? "Tool call"
+        case "delegation", "handoff": (agent ?? name ?? text).map { "Delegation · " + $0 } ?? "Delegation"
+        case "text": text
+        default: nil
+        }
+    }
+}
+
+struct Message: Codable, Identifiable {
+    let id: String
+    let fromUser: Bool
+    var text: String
+    var replyTurnID: String? = nil
+    var attachmentNames: [String] = []
+    var workedMS: Int? = nil
+    var steps: [TurnStep] = []
+    var submittedAt: Date? = nil
+    var submissionLabel: String? {
+        submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
+    }
+}
+
+struct SavedTurn: Decodable {
+    let turn_id: String
+    let text: String
+    let reply: String
+    let state: String?
+    var files: [ProducedFile]? = nil
+    let attachments: [UploadedAttachment]?
+    var at: Double? = nil
+    var worked_ms: Int? = nil
+    var work: [TurnStep]? = nil
+    var result: String? = nil
+    var messages: [Message] {
+        var result = [Message(id: turn_id + ".user", fromUser: true, text: text,
+                              attachmentNames: attachments?.map(\.name) ?? [], submittedAt: at.map(Date.init(timeIntervalSince1970:)))]
+        if !reply.isEmpty {
+            result.append(Message(id: turn_id, fromUser: false, text: self.result ?? reply, replyTurnID: turn_id, workedMS: worked_ms, steps: work ?? []))
+        }
+        if state == "failed" || (state == "open" && reply.isEmpty) {
+            result.append(Message(id: turn_id + ".status", fromUser: false,
+                                  text: state == "open" ? "Awaiting a saved reply." : "Reply failed."))
+        }
+        return result
+    }
+}
+
+struct ChatError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+struct ChatAPI {
+    let session: NativeSession
+    struct Agents: Decodable {
+        let `default`: String
+        let label: String?
+        let backend: String?
+    }
+    struct Directory: Decodable {
+        let threads: [ThreadItem]
+        let assistants: [String]
+        let projects: [WorkspaceProject]?
+    }
+    struct History: Decodable { let turns: [SavedTurn] }
+    struct Receipt: Decodable {
+        let turn_id: String
+        let thread: ThreadItem
+        #if os(iOS)
+        var bedrock_request: DeviceBedrockRequest?
+        var model_id: String?
+        var expires_at: String?
+        #endif
+    }
+    struct StopReceipt: Decodable { let turn_id: String; let state: String }
+    struct Event: Decodable { let text: String?; let error: String?; let name: String?; let state: String?; var agent: String? = nil; var ms: Int? = nil }
+
+    private func url(_ parts: [String]) -> URL {
+        parts.reduce(session.base) { $0.appendingPathComponent($1) }
+    }
+
+    private func json<T: Decodable>(_ parts: [String], body: [String: String]? = nil) async throws -> T {
+        try await request(parts, data: body.map { try JSONEncoder().encode($0) }, type: "application/json")
+    }
+
+    private func request<T: Decodable>(_ parts: [String], data: Data?, type: String) async throws -> T {
+        var request = URLRequest(url: url(parts), cachePolicy: .reloadIgnoringLocalCacheData)
+        if let data {
+            request.httpMethod = "POST"
+            request.setValue(type, forHTTPHeaderField: "Content-Type")
+            request.httpBody = data
+        }
+        let (data, response) = try await session.transport.data(for: session.signed(request))
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ChatError((try? JSONDecoder().decode(Event.self, from: data).error) ?? "TA refused the request.")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func warmRunner(_ assistant: String) async throws {
+        struct Readiness: Decodable { let ready: Bool }
+        let result: Readiness = try await request(["assistants", assistant, "runner", "warm"], data: Data(), type: "application/json")
+        guard result.ready else { throw ChatError("Assistant runner unavailable.") }
+    }
+
+    func agents() async throws -> Agents { try await json(["assistants"]) }
+    func directory() async throws -> Directory { try await json(["threads"]) }
+    func history(_ key: ThreadKey) async throws -> History {
+        try await json(["assistants", key.assistant, "threads", key.thread])
+    }
+    func create(_ assistant: String, branch: (parent: String, turn: String)? = nil) async throws -> ThreadItem {
+        let body = branch.map { ["parent": $0.parent, "from_turn": $0.turn, "from_part": "reply", "origin": "branch"] } ?? [:]
+        return try await json(["assistants", assistant, "threads"], body: body)
+    }
+    func projects(_ assistant: String) async throws -> [String] {
+        struct Projects: Decodable { let projects: [String] }
+        let list: Projects = try await json(["assistants", assistant, "projects"])
+        return list.projects
+    }
+
+    func move(_ key: ThreadKey, to project: String) async throws -> ThreadItem {
+        let item: ThreadItem = try await json(["assistants", key.assistant, "threads", key.thread, "project"], body: ["project": project])
+        guard item.key == key else { throw ChatError("Unexpected thread in project response.") }
+        return item
+    }
+
+    func delete(_ key: ThreadKey) async throws {
+        struct Receipt: Decodable { let deleted: String }
+        let result: Receipt = try await json(["assistants", key.assistant, "threads", key.thread, "delete"], body: [:])
+        guard result.deleted == key.thread else { throw ChatError("Unexpected thread in deletion response.") }
+    }
+
+    func rename(_ key: ThreadKey, to name: String) async throws -> ThreadItem {
+        let item: ThreadItem = try await json(["assistants", key.assistant, "threads", key.thread, "name"], body: ["name": name])
+        guard item.key == key else { throw ChatError("Unexpected thread in rename response.") }
+        return item
+    }
+
+    func upload(_ file: DraftAttachment, to key: ThreadKey) async throws -> UploadedAttachment {
+        let result: UploadedAttachment = try await request(["assistants", key.assistant, "chat", "attach", file.filenameSegment],
+                                                            data: file.data, type: "application/octet-stream")
+        guard !result.id.isEmpty, result.size == file.data.count else {
+            throw ChatError("TA returned an incomplete attachment receipt.")
+        }
+        return result
+    }
+
+    struct TurnSubmission: Encodable {
+        let text: String
+        let thread_id: String
+        let attachments: [String]
+        let client_surface: String
+        var device_inference: String? = nil
+    }
+
+    @MainActor
+    static var clientSurface: String {
+        #if os(iOS)
+        switch UIDevice.current.userInterfaceIdiom {
+        case .phone: "iphone"
+        case .pad: "ipad"
+        default: "ios"
+        }
+        #else
+        "macos"
+        #endif
+    }
+
+    @MainActor
+    func submit(_ text: String, to key: ThreadKey, attachments: [String] = []) async throws -> Receipt {
+        var body = TurnSubmission(text: text, thread_id: key.thread, attachments: attachments,
+                                  client_surface: Self.clientSurface)
+        #if os(iOS)
+        // The first device protocol is text-only. Normal Izzie chats retain tools
+        // on the Bedrock runner unless the user chooses direct text-only turns.
+        if key.assistant == "izzie", attachments.isEmpty,
+           UserDefaults.standard.bool(forKey: "deviceBedrockTextOnly") {
+            body.device_inference = "bedrock-converse-v1"
+        }
+        #endif
+        return try await request(["assistants", key.assistant, "chat", "turn"],
+                                 data: JSONEncoder().encode(body), type: "application/json")
+    }
+
+    func stop(_ turn: String, in key: ThreadKey) async throws -> StopReceipt {
+        try await json(["assistants", key.assistant, "chat", "cancel", turn], body: [:])
+    }
+
+    func stream(_ receipt: Receipt, update: @MainActor @Sendable (String, Event) -> Void) async throws {
+        #if os(iOS)
+        if let first = receipt.bedrock_request {
+            try await runDeviceTurn(receipt, first: first, update: update)
+            return
+        }
+        #endif
+        let endpoint = url(["assistants", receipt.thread.assistant, "chat", "stream", receipt.turn_id])
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("1", forHTTPHeaderField: "X-TA-Progress")
+        let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.mimeType == "text/event-stream" else { throw ChatError("TA could not open the reply stream.") }
+        await update("connected", Event(text: nil, error: nil, name: nil, state: nil))
+        // TA emits one JSON data line per named event.
+        var kind = ""
+        for try await line in bytes.lines {
+            if line.hasPrefix("event:") {
+                kind = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("data:") {
+                let event = try JSONDecoder().decode(Event.self, from: Data(line.dropFirst(5).utf8))
+                if kind == "failure" { throw ChatError(event.error ?? "TA reported a failed turn.") }
+                if kind == "done" { return }
+                await update(kind, event)
+                kind = ""
+            }
+        }
+        throw ChatError("The reply stream ended early. Reload the conversation to check its saved reply.")
+    }
+}
+
+extension ChatAPI {
+    func prepareSpeech() async {
+        var request = URLRequest(url: session.base.appending(path: "speech/prepare"), timeoutInterval: 3)
+        request.httpMethod = "POST"
+        guard let signed = try? session.signed(request) else { return }
+        _ = try? await session.transport.data(for: signed)
+    }
+
+    /// Decode audio on the transport executor. Only playback and its controls need the main actor.
+    func speak(_ text: String, receive: @MainActor @Sendable (Data) async throws -> Void) async throws {
+        var request = URLRequest(url: session.base.appending(path: "speech"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 65)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["text": text])
+        let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
+        guard let http = response as? HTTPURLResponse else { throw ChatError("Couldn’t connect to voice playback.") }
+        struct Frame: Decodable { let audio: Data?; let done: Bool?; let error: String? }
+        try await withTaskCancellationHandler {
+            for try await line in bytes.lines where !line.isEmpty {
+                try Task.checkCancellation()
+                let frame = try JSONDecoder().decode(Frame.self, from: Data(line.utf8))
+                if let error = frame.error { throw ChatError(error) }
+                guard http.statusCode == 200, http.mimeType == "application/x-ndjson" else { throw ChatError("Voice playback is unavailable.") }
+                if let audio = frame.audio { try await receive(audio) }
+                if frame.done == true { return }
+            }
+            throw ChatError("The voice stream ended early. Try reading the reply again.")
+        } onCancel: {
+            bytes.task.cancel()
+        }
+    }
+}

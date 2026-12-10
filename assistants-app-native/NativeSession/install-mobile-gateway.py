@@ -1,0 +1,91 @@
+"""Install the per-user Trusty mobile service and publish its signed routes only."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_ids import prefix  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = Path.home() / "Library/Application Support/Trusty Mobile Gateway"
+RUNTIME = STATE / "runtime"
+LABEL = prefix("TA_SERVICE_ID_PREFIX") + ".mobile-gateway"
+DOMAIN = f"gui/{os.getuid()}"
+AGENT = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
+PORT = 47620
+PROXY = f"http://127.0.0.1:{PORT}"
+PYTHON = "/opt/homebrew/bin/python3"
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True)
+
+
+def main():
+    os.umask(0o077)
+    dns = json.loads(run("tailscale", "status", "--json"))["Self"]["DNSName"].rstrip(".")
+    endpoint = f"{dns}:8443"
+    status = json.loads(run("tailscale", "serve", "status", "--json")) or {}
+    handlers = status.get("Web", {}).get(endpoint, {}).get("Handlers", {})
+    if "8443" in status.get("TCP", {}) and (
+        handlers != {"/": {"Proxy": PROXY}} or not status.get("AllowFunnel", {}).get(endpoint)
+    ):
+        raise SystemExit("Funnel port 8443 already belongs to a different route.")
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    resources = ROOT / "Trusty Assistants.app/Contents/Resources"
+    files = {name: ROOT / "NativeSession" / name for name in
+             ("gateway.py", "marin_speech.py", "mobile_gateway.py")}
+    files.update({"approve.swift": ROOT / "iPhone/Tools/approve.swift",
+                  "enrollment.json": resources / "enrollment.json"})
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        stage = Path(tmp)
+        for name, source in files.items():
+            shutil.copyfile(source, stage / name)
+        run(PYTHON, "-I", stage / "mobile_gateway.py", "--help")
+        (stage / "origin.txt").write_text(f"https://{endpoint}\n")
+        agent = {"Label": LABEL, "ProgramArguments": [PYTHON, "-I", str(RUNTIME / "mobile_gateway.py"),
+                 "serve", "--port", str(PORT)], "RunAtLoad": True, "KeepAlive": True,
+                 "ThrottleInterval": 10, "Umask": 0o077, "StandardErrorPath": str(STATE / "service.log"),
+                 # marin_speech runs tm from the repository that holds this app.
+                 "EnvironmentVariables": {"TRUSTY_TOOLS_REPO": str(ROOT.parent)}}
+        (stage / "agent.plist").write_bytes(plistlib.dumps(agent))
+        loaded = subprocess.run(["launchctl", "print", f"{DOMAIN}/{LABEL}"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        if loaded:
+            run("launchctl", "bootout", f"{DOMAIN}/{LABEL}")
+        for name in [*files, "origin.txt"]:
+            os.replace(stage / name, RUNTIME / name)
+        AGENT.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(stage / "agent.plist", AGENT)
+    run("launchctl", "bootstrap", DOMAIN, AGENT)
+    for _ in range(40):
+        info = run("launchctl", "print", f"{DOMAIN}/{LABEL}")
+        pid = next((line.strip()[6:] for line in info.splitlines() if line.strip().startswith("pid = ")), "")
+        if pid and subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", pid,
+                "-iTCP@127.0.0.1:" + str(PORT), "-sTCP:LISTEN"], stdout=subprocess.DEVNULL).returncode == 0:
+            break
+        time.sleep(0.25)
+    else:
+        raise SystemExit("Mobile gateway did not start. Inspect " + str(STATE / "service.log"))
+    try:
+        urllib.request.urlopen(PROXY + "/api/threads", timeout=3)
+    except urllib.error.HTTPError as error:
+        if error.code not in (401, 403):
+            raise
+    else:
+        raise SystemExit("Mobile gateway accepted an unsigned request.")
+    run("tailscale", "funnel", "--bg", "--https=8443", PROXY)
+    print(f"Mobile gateway is running at https://{endpoint}")
+
+
+if __name__ == "__main__":
+    main()

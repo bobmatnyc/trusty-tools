@@ -1,0 +1,178 @@
+import UIKit
+import XCTest
+import LocalAuthentication
+import os
+@testable import Trusty
+
+private final class UnreachableMac: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
+}
+
+private final class ReachableMac: URLProtocol, @unchecked Sendable {
+    static let directoryRequests = OSAllocatedUnfairLock(initialState: 0)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let token = String(repeating: "a", count: 64)
+        if url.lastPathComponent == "assistants" {
+            Self.directoryRequests.withLock { $0 += 1 }
+        }
+        let payload = url.lastPathComponent == "assistants" ? ["default": "assistant"] : url.lastPathComponent == "challenge" ? ["challenge": token] : ["session": token, "identity": "offline-test"]
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONEncoder().encode(payload))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@MainActor final class OfflineUnlockTests: XCTestCase {
+    func testOfflineUnlockAndReconnectUseOneLocalAuthentication() async throws {
+        let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
+        var pair = try PairedMac(invitation: invite, context: LAContext())
+        pair.pendingToken = nil
+        pair.identity = "offline-test"
+        var authCount = 0
+        var online = false
+        let gate = PhoneGate(loadPair: { pair }, authorize: { _ in authCount += 1 }, handshakeConfiguration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = online ? [ReachableMac.self] : [UnreachableMac.self]
+            return config
+        })
+        let saved = ConversationCache(identity: pair.origin.absoluteString + "/offline-test")
+        let thread = ThreadKey(assistant: "offline-test", thread: "test-chat")
+        let message = Message(id: "1", fromUser: false, text: "Saved on this iPad")
+        await saved.save([message], thread: thread, version: 1)
+        await gate.unlock()
+        let cache = try XCTUnwrap(gate.localCache)
+        let rows = await cache.read([Message].self, thread: thread)
+        XCTAssertEqual(rows?.first?.text, message.text)
+        XCTAssertNil(gate.store)
+        XCTAssertNotNil(gate.issue)
+        await gate.unlock() // active again after a biometric sheet
+        await gate.connect() // retry while the Mac is still unreachable
+        XCTAssertTrue(cache === gate.localCache)
+        XCTAssertEqual(authCount, 1)
+        let initialCount = ReachableMac.directoryRequests.withLock { $0 }
+        online = true
+        await gate.connect()
+        for _ in 0..<100 where ReachableMac.directoryRequests.withLock({ $0 }) == initialCount {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(ReachableMac.directoryRequests.withLock { $0 }, initialCount + 1)
+        XCTAssertTrue(gate.store?.cache === cache)
+        XCTAssertEqual(authCount, 1)
+        gate.lock()
+        await gate.unlock()
+        XCTAssertNil(gate.localCache)
+        XCTAssertNil(gate.store)
+        XCTAssertEqual(authCount, 1)
+        gate.enteredBackground()
+        await gate.unlock()
+        XCTAssertEqual(authCount, 2)
+    }
+
+    func testCancelledAuthenticationStaysLocked() async throws {
+        let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
+        let pair = try PairedMac(invitation: invite, context: LAContext())
+        var attempts = 0
+        let gate = PhoneGate(loadPair: { pair }, authorize: { _ in
+            attempts += 1
+            throw CancellationError()
+        })
+        await gate.unlock()
+        await gate.unlock()
+        XCTAssertEqual(attempts, 1)
+        XCTAssertNil(gate.localCache)
+        XCTAssertNil(gate.store)
+    }
+}
+
+final class WakePhraseTests: XCTestCase {
+    func testAddressAfterAmbientSpeechAndRevisedHypothesis() {
+        var turn = PhoneVoiceTurn()
+        XCTAssertFalse(turn.observe("a little chatter", waiting: true, final: false))
+        XCTAssertTrue(turn.observe("a little chatter hey trustee check", waiting: true, final: false))
+        _ = turn.observe("a little chatter Hey, Trusty! Check trains", waiting: false, final: true)
+        XCTAssertEqual(turn.words, "Check trains")
+    }
+
+    func testAddressAcrossRecognitionRequests() {
+        var turn = PhoneVoiceTurn()
+        XCTAssertFalse(turn.observe("Okay hey", waiting: true, final: true))
+        XCTAssertTrue(turn.observe("Trustee", waiting: true, final: false))
+        _ = turn.observe("Trustee find trains", waiting: false, final: true)
+        XCTAssertEqual(turn.words, "find trains")
+    }
+
+    func testWakePhraseWithSeparatedSounds() {
+        var turn = PhoneVoiceTurn()
+        XCTAssertTrue(turn.observe("Hay Trust E, check trains", waiting: true, final: true))
+        XCTAssertEqual(turn.words, "check trains")
+    }
+
+    func testWakePhraseAcrossReplacingPartials() {
+        var turn = PhoneVoiceTurn()
+        XCTAssertFalse(turn.observe("Hey", waiting: true, final: false))
+        XCTAssertTrue(turn.observe("Trustee check trains", waiting: true, final: false))
+        XCTAssertEqual(turn.words, "check trains")
+    }
+
+    func testSimilarWordsStayInStandby() {
+        var turn = PhoneVoiceTurn()
+        XCTAssertFalse(turn.observe("they trust you", waiting: true, final: true))
+        XCTAssertTrue(turn.words.isEmpty)
+    }
+}
+
+@MainActor final class PlaybackOnsetTests: XCTestCase {
+    func testQuietLeadInAndIsolatedSpikeDoNotRevealTheReply() {
+        XCTAssertFalse(PhoneSpeechOutput.hasSignal(Data(repeating: 0, count: 4096)))
+        var samples = [Int16](repeating: 0, count: 64)
+        samples[0] = .max
+        XCTAssertFalse(samples.withUnsafeBytes { PhoneSpeechOutput.hasSignal(Data($0)) })
+        for i in 10..<30 { samples[i] = i.isMultiple(of: 2) ? 900 : -900 }
+        XCTAssertTrue(samples.withUnsafeBytes { PhoneSpeechOutput.hasSignal(Data($0)) })
+        XCTAssertEqual(samples.withUnsafeBytes { PhoneSpeechOutput.signalPrefixBytes(Data($0)) }, 42)
+    }
+}
+
+final class InterruptionClipTests: XCTestCase {
+    func testClipEchoCanBeRemovedWithoutLosingUserContinuation() {
+        XCTAssertEqual(PhoneVoiceTurn.removingClip("Wait I’m listening, use Tuesday", phrase: "I'm listening", after: "Wait"), "Wait use Tuesday")
+        XCTAssertEqual(PhoneVoiceTurn.removingClip("Go ahead and use Tuesday", phrase: "Go ahead", after: "Go ahead"), "Go ahead and use Tuesday")
+    }
+
+    @MainActor func testOfflineAcknowledgmentsAreBundled() {
+        for name in ["voice-listening", "voice-go-ahead"] {
+            let data = NSDataAsset(name: name)?.data
+            XCTAssertGreaterThan(data?.count ?? 0, 12000)
+            XCTAssertEqual(data?.count.isMultiple(of: 2), true)
+        }
+    }
+}
+
+final class BedrockEnvelopeTests: XCTestCase {
+    private let operation = "/model/us.anthropic.claude-sonnet-4-6/converse"
+    private func envelope(_ url: String) -> DeviceBedrockRequest {
+        DeviceBedrockRequest(url: URL(string: url)!, headers: ["Authorization": "AWS4-HMAC-SHA256 fixture"], body: Data([123, 125]))
+    }
+    func testSignedBodyIsUnchanged() throws {
+        let valid = envelope("https://bedrock-runtime.us-east-1.amazonaws.com" + operation)
+        let request = try valid.request()
+        XCTAssertEqual(request.httpBody, valid.body)
+        XCTAssertEqual(request.httpMethod, "POST")
+    }
+    func testRejectsRedirectTargetsAndWrongModel() {
+        for url in ["https://example.org" + operation, "https://bedrock-runtime.us-west-2.amazonaws.com/model/other/converse",
+                    "http://bedrock-runtime.us-east-1.amazonaws.com" + operation] {
+            XCTAssertThrowsError(try envelope(url).request())
+        }
+    }
+}
