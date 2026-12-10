@@ -42,3 +42,18 @@ const highlight = HighlightStyle.define([
 ]);
 
 export const trustyHighlight = syntaxHighlighting(highlight);
+
+// #13233: styles of the rendered read view (render.js), scoped to `.md-read`.
+// Code is monospace with its line breaks kept; tables show their grid.
+export const readViewCss = [
+  '.md-read { color: var(--trusty-text-primary); font-family: var(--trusty-font); overflow-wrap: anywhere; }',
+  '.md-read > :first-child { margin-top: 0; } .md-read > :last-child { margin-bottom: 0; }',
+  '.md-read h1, .md-read h2, .md-read h3, .md-read h4, .md-read h5, .md-read h6 { font-family: var(--trusty-display); font-weight: 600; }',
+  '.md-read pre { font-family: var(--trusty-mono); white-space: pre; overflow-x: auto; background: var(--trusty-surface-raised); padding: var(--trusty-space-1) var(--trusty-space-2); border-radius: var(--trusty-radius-sm); }',
+  '.md-read code { font-family: var(--trusty-mono); }',
+  '.md-read table { border-collapse: collapse; }',
+  '.md-read th, .md-read td { border: 1px solid var(--trusty-border); padding: 2px var(--trusty-space-2); text-align: left; }',
+  '.md-read th { font-weight: 600; background: var(--trusty-surface-raised); }',
+  '.md-read li.md-task { list-style: none; } .md-read li > p { margin: 0; }',
+  '.md-read blockquote { margin-left: 0; padding-left: var(--trusty-space-2); border-left: 3px solid var(--trusty-border); color: var(--trusty-text-muted); }',
+].join('\n');
