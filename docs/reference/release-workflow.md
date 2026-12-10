@@ -178,6 +178,32 @@ Owner ruling: item 47, 2026-09-30.
 > `.github/workflows/release.yml` prepends `Site: https://trustytools.dev` to
 > the GitHub Release notes it generates from `cliff.toml`.
 
+### iOS app: internal TestFlight (#13125)
+
+Every numbered build of the iOS app in `assistants-app-native/` goes to internal
+TestFlight (owner ruling). It runs on the release Mac only, never in CI.
+
+1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
+   PR, then run `xcodegen generate` on the release Mac after it merges.
+2. Build the Trusty scheme. Its postAction runs
+   `iPhone/Tools/publish-testflight.py <version> <build> --enqueue`, which
+   archives, checks the archive's bundle ID, version and build, and uploads with
+   `testFlightInternalTestingOnly`. To retry by hand, run
+   `python3 iPhone/Tools/publish-testflight.py <version> <build>` from
+   `assistants-app-native/`.
+3. The credential is the Apple developer account signed in to Xcode on the
+   release Mac (login Keychain, managed by Xcode). No App Store Connect API key
+   is used.
+4. A receipt, `build/ios/TestFlight/<version>-<build>.uploaded` (gitignored),
+   makes a repeat build of the same number upload nothing. A checkout with no
+   `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` uploads nothing and exits 0.
+   A build number already uploaded from another checkout has no receipt here:
+   create that receipt by hand before the first scheme build, or the build
+   retries an upload App Store Connect refuses.
+5. Confirm App Store Connect shows the build processed before telling testers.
+
+Details: [`assistants-app-native/iPhone/README.md`](../../assistants-app-native/iPhone/README.md#testflight-releases).
+
 ## Publish-Only-From-Merged-Main Guard (issue #2227)
 
 🔴 **Publish only from `main` or a `release/<crate>-<semver>` branch — never an

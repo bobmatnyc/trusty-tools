@@ -35,24 +35,13 @@ private final class BedrockRedirectPolicy: NSObject, URLSessionTaskDelegate {
 
 extension ChatAPI {
     struct BedrockRound: Decodable {
-        let bedrock_request: DeviceBedrockRequest?
+        let reply: String?
         let committed: Bool?
         let turn_id: String?
     }
 
     func runDeviceTurn(_ receipt: Receipt, first: DeviceBedrockRequest,
                        update: @MainActor @Sendable (String, Event) -> Void) async throws {
-        struct Reply: Decodable {
-            struct Output: Decodable {
-                struct Message: Decodable {
-                    struct Block: Decodable { let text: String? }
-                    let content: [Block]
-                }
-                let message: Message
-            }
-            let output: Output
-            let stopReason: String
-        }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -61,48 +50,47 @@ extension ChatAPI {
         guard receipt.model_id == "us.anthropic.claude-sonnet-4-6",
               let expiry = receipt.expires_at, let deadline = try? Date(expiry, strategy: .iso8601),
               deadline > Date() else { throw ChatError("The Bedrock request has expired or names an unexpected model.") }
-        var envelope = first
-        for round in 1...8 {
-            try Task.checkCancellation()
-            let (data, response) = try await provider.data(for: envelope.request())
-            guard let http = response as? HTTPURLResponse, data.count <= 1024 * 1024 else {
-                throw ChatError("Invalid Bedrock response.")
-            }
-            let resultURL = session.base.appending(components: "assistants", receipt.thread.assistant, "chat", "turn", receipt.turn_id, "bedrock-result")
-            var result = URLRequest(url: resultURL, timeoutInterval: 90)
-            result.httpMethod = "POST"
-            result.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            result.setValue(String(round), forHTTPHeaderField: "X-TA-Bedrock-Round")
-            result.setValue(String(http.statusCode), forHTTPHeaderField: "X-TA-Bedrock-Status")
-            result.httpBody = data
-            let saved: Data
-            let status: URLResponse
-            do {
-                (saved, status) = try await session.transport.data(for: session.signed(result))
-            } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
-                try Task.checkCancellation()
-                (saved, status) = try await session.transport.data(for: session.signed(result))
-            }
-            guard http.statusCode == 200 else {
-                throw ChatError("Bedrock declined the chat request (HTTP " + String(http.statusCode) + ").")
-            }
-            guard let status = status as? HTTPURLResponse, status.statusCode == 200 else {
-                throw ChatError("The Mac could not accept this Bedrock result. Reload the thread to check the turn.")
-            }
-            let step = try JSONDecoder().decode(BedrockRound.self, from: saved)
-            let reply = try JSONDecoder().decode(Reply.self, from: data)
-            guard step.turn_id == receipt.turn_id else { throw ChatError("Unexpected Bedrock turn receipt.") }
-            if step.committed == true, step.bedrock_request == nil, reply.stopReason != "tool_use" {
-                let text = reply.output.message.content.compactMap(\.text).joined(separator: "\n")
-                guard !text.isEmpty else { throw ChatError("Bedrock returned an empty reply.") }
-                await update("chunk", Event(text: text, error: nil, name: nil, state: nil))
-                return
-            }
-            guard step.committed != true, reply.stopReason == "tool_use", let next = step.bedrock_request else {
-                throw ChatError("The Mac returned an incomplete Bedrock turn.")
-            }
-            envelope = next
+        try Task.checkCancellation()
+        let (data, response) = try await provider.data(for: first.request())
+        guard let http = response as? HTTPURLResponse, data.count <= 1024 * 1024 else {
+            throw ChatError("Invalid Bedrock response.")
         }
-        throw ChatError("Bedrock reached the tool-call limit.")
+        let resultURL = session.base.appending(components: "assistants", receipt.thread.assistant, "chat", "turn", receipt.turn_id, "bedrock-result")
+        var result = URLRequest(url: resultURL, timeoutInterval: 90)
+        result.httpMethod = "POST"
+        result.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        result.setValue("1", forHTTPHeaderField: "X-TA-Bedrock-Round")
+        result.setValue(String(http.statusCode), forHTTPHeaderField: "X-TA-Bedrock-Status")
+        result.httpBody = data
+        let saved: Data
+        let status: URLResponse
+        do {
+            (saved, status) = try await session.transport.data(for: session.signed(result))
+        } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+            try Task.checkCancellation()
+            (saved, status) = try await session.transport.data(for: session.signed(result))
+        }
+        guard http.statusCode == 200 else {
+            throw ChatError("Bedrock declined the chat request (HTTP " + String(http.statusCode) + ").")
+        }
+        guard let status = status as? HTTPURLResponse, status.statusCode == 200 else {
+            throw ChatError("The Mac could not accept this Bedrock result. Reload the thread to check the turn.")
+        }
+        let step = try JSONDecoder().decode(BedrockRound.self, from: saved)
+        guard step.turn_id == receipt.turn_id else { throw ChatError("Unexpected Bedrock turn receipt.") }
+        guard step.committed == true else { throw ChatError("The Mac could not save this turn.") }
+        let shown: String
+        if let reply = step.reply {
+            shown = reply
+        } else {
+            let history = try await history(receipt.thread.key)
+            guard let saved = history.turns.first(where: { $0.turn_id == receipt.turn_id && $0.state == "done" }) else {
+                throw ChatError("Couldn’t load the saved Bedrock reply.")
+            }
+            shown = saved.result ?? saved.reply
+        }
+        if !shown.isEmpty {
+            await update("chunk", Event(text: shown, error: nil, name: nil, state: nil))
+        }
     }
 }

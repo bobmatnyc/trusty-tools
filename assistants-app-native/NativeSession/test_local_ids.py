@@ -28,5 +28,17 @@ class Prefix(unittest.TestCase):
             local_ids.prefix("TA_APP_ID_PREFIX", Path(tmp), {})
 
 
+class Team(unittest.TestCase):
+    def test_environment_then_local_and_placeholder_is_unset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            self.assertIsNone(local_ids.team(config, {}))
+            (config / "Local.xcconfig").write_text("DEVELOPMENT_TEAM = YOUR_TEAM_ID\n")
+            self.assertIsNone(local_ids.team(config, {}))
+            (config / "Local.xcconfig").write_text("DEVELOPMENT_TEAM = local-team\n")
+            self.assertEqual(local_ids.team(config, {}), "local-team")
+            self.assertEqual(local_ids.team(config, {"DEVELOPMENT_TEAM": "env-team"}), "env-team")
+
+
 if __name__ == "__main__":
     unittest.main()

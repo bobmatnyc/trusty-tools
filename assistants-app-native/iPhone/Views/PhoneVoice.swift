@@ -89,7 +89,9 @@ final class PhoneVoice {
 
     func toggleDialogue() {
         switch mode {
-        case .off, .dictation: start(.standby)
+        // A deliberate tap is a manual wake. The standby control remains
+        // available when the user wants to wait for the next “Hey Trusty”.
+        case .off, .dictation: start(.awake)
         default: stop()
         }
     }
@@ -180,7 +182,7 @@ final class PhoneVoice {
         mode = target
         let id = captureID
         startTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, captureID == id, !Task.isCancelled else { return }
             do {
                 let allowed: Bool
                 if AVAudioApplication.shared.recordPermission == .granted { allowed = true }

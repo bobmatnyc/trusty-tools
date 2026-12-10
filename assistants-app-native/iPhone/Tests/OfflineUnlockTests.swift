@@ -176,3 +176,14 @@ final class BedrockEnvelopeTests: XCTestCase {
         }
     }
 }
+
+@MainActor final class VoiceEntryModeTests: XCTestCase {
+    func testFirstTapWakesAndStandbyIsExplicit() {
+        let voice = PhoneVoice()
+        voice.toggleDialogue()
+        XCTAssertEqual(voice.mode, .awake)
+        voice.standby()
+        XCTAssertEqual(voice.mode, .standby)
+        voice.stop()
+    }
+}

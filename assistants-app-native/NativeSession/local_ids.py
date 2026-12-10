@@ -12,6 +12,8 @@ from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[1] / "Config"
 KEYS = ("TA_APP_ID_PREFIX", "TA_SERVICE_ID_PREFIX")
+# The value Config/Local.xcconfig.example ships with; it means "not set".
+PLACEHOLDER_TEAM = "YOUR_TEAM_ID"
 ASSIGNMENT = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(\S+)\s*(?://.*)?$")
 
 
@@ -30,6 +32,16 @@ def prefix(key, config=CONFIG, environ=os.environ):
     if not value:
         raise SystemExit(f"{key} is not set in {config / 'Shared.xcconfig'}.")
     return value
+
+
+def team(config=CONFIG, environ=os.environ):
+    """DEVELOPMENT_TEAM from the environment, then Config/Local.xcconfig (#13125).
+
+    None in a neutral clone: no Local.xcconfig, or the example's placeholder
+    left in place. Shared.xcconfig never carries a team.
+    """
+    value = environ.get("DEVELOPMENT_TEAM") or settings(config / "Local.xcconfig").get("DEVELOPMENT_TEAM")
+    return value if value and value != PLACEHOLDER_TEAM else None
 
 
 if __name__ == "__main__":
