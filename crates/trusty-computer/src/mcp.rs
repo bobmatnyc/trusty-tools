@@ -1,4 +1,4 @@
-//! The `trusty-computer-mcp` server: 32 static `computer_*` tools over stdio JSON-RPC.
+//! The `trusty-computer-mcp` server: 33 static `computer_*` tools over stdio JSON-RPC.
 //!
 //! Why: agents speak MCP; the broker speaks newline JSON on `agent.sock`.
 //! This is a thin translator with a fixed tool list, so the exposed surface
@@ -17,7 +17,8 @@
 //! `computer_clipboard_read` and `computer_clipboard_write` (#11696 Phase C) to
 //! its clipboard tools; `computer_quit` (#11696 Phase D) to its `quit_app`;
 //! `computer_displays` (#13161) to its `list_displays`; `computer_permissions`
-//! (#13162) to the driver's `check_permissions`, sent no prompt.
+//! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
+//! (#13164) to the broker's `zoom_window`, answered as an image part.
 //! Test: `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
 //! `screenshot_result_is_an_image_part`.
 
@@ -71,6 +72,7 @@ pub fn driver_tool(name: &str) -> Option<&'static str> {
         "computer_quit" => crate::app_quit::QUIT_TOOL,
         "computer_displays" => crate::host::DISPLAYS_TOOL,
         "computer_permissions" => crate::permissions::DRIVER_TOOL,
+        "computer_zoom" => crate::zoom::ZOOM_TOOL,
         _ => return None,
     })
 }
@@ -223,7 +225,7 @@ impl McpServer {
             "computer_disconnect" => self.grant = None,
             _ => {}
         }
-        if name == "computer_screenshot" {
+        if name == "computer_screenshot" || name == "computer_zoom" {
             return image_result(result);
         }
         let mut out = json!({"content": [{"type": "text", "text": result.to_string()}],

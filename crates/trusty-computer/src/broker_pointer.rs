@@ -22,9 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::broker::Inner;
 use crate::launcher::Launcher;
 use crate::manifest::LeaseScope;
-use crate::menu;
 use crate::pointer::{self, Refusal};
-use crate::redact::redact_reply;
 use crate::screenshot;
 use crate::window_order;
 
@@ -56,13 +54,7 @@ impl<L: Launcher> Inner<L> {
         }
         screenshot::strip_images(&mut reply["result"]);
         let frame = pointer::frame(&reply["result"], scope.window_id);
-        if reply["result"]["structuredContent"].is_object() {
-            let (paths, _) = menu::allowed_paths(&reply["result"]);
-            let red = redact_reply(&reply["result"]);
-            self.snaps.insert(key, (red.tokens, red.fingerprint, paths));
-        } else {
-            self.snaps.remove(&key);
-        }
+        self.sync_snap(key, &reply["result"]);
         let frame = frame?;
         let points = pointer::points(tool, args);
         pointer::within(frame, &points)?;

@@ -174,6 +174,8 @@ struct Shared {
     frame: Option<(f64, f64)>,
     /// #11696 Phase B: `structuredContent.windows` of every later `list_windows`.
     windows: Option<Value>,
+    /// #13164: a `zoom` switches every later snapshot to `"secure"`.
+    secure_after_zoom: bool,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -197,6 +199,7 @@ impl FakeDaemon {
             snapshot_mode: None,
             frame: None,
             windows: None,
+            secure_after_zoom: false,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -254,6 +257,11 @@ impl FakeDaemon {
     /// Answer every later `list_windows` with `windows` (#11696 Phase B).
     pub fn set_windows(&self, windows: Value) {
         self.lock().windows = Some(windows);
+    }
+
+    /// Show a password field in every snapshot after the next `zoom` (#13164).
+    pub fn secure_after_zoom(&self) {
+        self.lock().secure_after_zoom = true;
     }
 
     /// The fixture's current state.
@@ -380,6 +388,15 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
     }
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
         return json!({"ok": true, "result": {"structuredContent": {"windows": windows}}});
+    }
+    if name == "zoom" {
+        // #13164: the 0.23.2 shape, a text line and one JPEG part.
+        if state.secure_after_zoom {
+            state.snapshot_mode = Some("secure");
+        }
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": "Zoom region"},
+            {"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}],
+            "structuredContent": {"mime_type": "image/jpeg"}}});
     }
     if name == "check_permissions" {
         // #13162: the 0.23.2 read-only shape (booleans from the TCC preflights).

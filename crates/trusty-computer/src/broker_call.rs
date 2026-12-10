@@ -27,6 +27,8 @@
 //! [`clipboard::run`] on the broker's pasteboard (size cap, redaction), not
 //! by the daemon.
 //! `list_displays` (#13161) is answered by the broker from [`host::HostProbe`].
+//! `zoom_window` (#13164) is run by `Inner::zoom_window` (`broker_zoom.rs`)
+//! and kept out of the journal as a screenshot is.
 //! `check_permissions` (#13162) is sent [`permissions::driver_args`] only, and
 //! its reply is replaced by [`permissions::report`].
 //! A counted call (#12941, [`action_cap::is_counted`]) past the grant's cap is
@@ -59,6 +61,7 @@ use crate::redact::{redact_reply, strip_markdown};
 use crate::screenshot::{self, SCREENSHOT_TOOL};
 use crate::supervisor::READ_ONLY_TOOLS;
 use crate::window_mgmt;
+use crate::zoom;
 
 /// Tools that must name a token from the last redacted snapshot.
 pub const TOKEN_TOOLS: [&str; 6] = [
@@ -367,7 +370,8 @@ impl<L: Launcher> Inner<L> {
         }
         self.grants.touch(grant_id, now);
         // 6. The driver call, then strip, confirm, journal, audit `done`.
-        let shot = tool == SCREENSHOT_TOOL;
+        // #13164: a zoom is an image reply too: no strip, no pixels in the journal.
+        let shot = tool == SCREENSHOT_TOOL || tool == zoom::ZOOM_TOOL;
         let (driver_tool, driver_args) =
             window_call.unwrap_or_else(|| driver_request(&tool, &args_map));
         let (mut reply, outcome) = if clipboard::is_clipboard_tool(&tool) {
@@ -380,6 +384,8 @@ impl<L: Launcher> Inner<L> {
             let (reply, fields) = app_quit::run(&*self.quitter, grant.scope.pid, &grant.bundle_id);
             rec.extend(fields);
             (reply, Outcome::Known)
+        } else if tool == zoom::ZOOM_TOOL {
+            self.zoom_window(&args_map, grant.scope)
         } else if tool == host::DISPLAYS_TOOL {
             // #13161: the bounded daemon sees no display; the broker reads CoreGraphics.
             (host::displays_reply(self.host.displays()), Outcome::Known)
@@ -422,10 +428,13 @@ impl<L: Launcher> Inner<L> {
             );
         }
         if shot && reply["ok"] == json!(true) {
-            reply = match screenshot::bound(&reply["result"], grant.scope.window_id) {
-                Ok(image) => json!({"ok": true, "result": image}),
-                Err((code, detail)) => refusal(code, &detail),
-            };
+            // #13164: `zoom_window` answers an already bounded image.
+            if tool == SCREENSHOT_TOOL {
+                reply = match screenshot::bound(&reply["result"], grant.scope.window_id) {
+                    Ok(image) => json!({"ok": true, "result": image}),
+                    Err((code, detail)) => refusal(code, &detail),
+                };
+            }
         } else if reply["ok"] == json!(true) {
             screenshot::strip_images(&mut reply["result"]);
             if tool == "get_window_state" {
