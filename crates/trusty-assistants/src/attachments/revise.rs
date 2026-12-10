@@ -242,7 +242,8 @@ fn read_regular(path: &Path, name: &str) -> Result<Vec<u8>, AttachmentError> {
 /// write fails. If that undo fails too, the kept copy stays and the error
 /// names it ([`AttachmentError::UndoFailed`]).
 /// Test: `super::tests::revise_tests::a_failed_undo_keeps_the_prior_bytes_and_names_where`,
-/// `super::tests::revise_tests::a_prune_skips_a_revision_name_that_climbs_out`.
+/// `super::tests::revise_tests::a_prune_skips_a_revision_name_that_climbs_out`,
+/// `super::tests::revise_tests::a_kept_file_left_by_a_failed_undo_is_never_overwritten`.
 fn replace_locked(
     mut locked: Locked,
     new: &[u8],
@@ -267,13 +268,18 @@ fn replace_locked(
         path: kept_dir.clone(),
         source,
     })?;
-    let next = row
+    let mut next = row
         .revisions
         .iter()
         .filter_map(|r| revision_number(&r.stored))
         .max()
         .unwrap_or(0)
         + 1;
+    // #12795: a kept file the manifest does not list (left by a failed undo)
+    // may be the only copy of earlier bytes; its number is never reused.
+    while std::fs::symlink_metadata(kept_dir.join(format!("{next}.md"))).is_ok() {
+        next += 1;
+    }
     let stored = format!("{next}.md");
     let kept_path = kept_dir.join(&stored);
     let temp_id = || uuid::Uuid::new_v4().simple().to_string();

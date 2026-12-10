@@ -269,9 +269,14 @@ fn a_failed_revise_leaves_the_file_and_manifest_unchanged() {
         assert_eq!(snapshot(&dir), before, "{label}");
     }
 
-    // The kept revision cannot be written: a directory sits at its name.
-    std::fs::create_dir_all(dir.join(REVISIONS_DIR).join(&id).join("1.md")).unwrap();
+    // The kept revision cannot be written: its directory is read-only. (An
+    // entry at `1.md` no longer fails it: a taken number is skipped.)
+    use std::os::unix::fs::PermissionsExt as _;
+    let kept_dir = dir.join(REVISIONS_DIR).join(&id);
+    std::fs::create_dir_all(&kept_dir).unwrap();
+    std::fs::set_permissions(&kept_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let result = store.revise_markdown(SESSION, "note.md", SECOND, true);
+    std::fs::set_permissions(&kept_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(result.is_err(), "{result:?}");
     assert_eq!(snapshot(&dir), before);
     std::fs::remove_dir_all(dir.join(REVISIONS_DIR)).unwrap();
@@ -346,6 +351,30 @@ fn a_failed_undo_keeps_the_prior_bytes_and_names_where() {
         err.to_string().contains(&kept.display().to_string()),
         "{err}"
     );
+}
+
+/// Why: #12795 review (MEDIUM) — after an `UndoFailed` the manifest does not
+/// list the kept file, so the next revise must not pick its number and
+/// overwrite the only copy of the prior bytes.
+#[test]
+fn a_kept_file_left_by_a_failed_undo_is_never_overwritten() {
+    let (_temp, store, dir) = saved();
+    let id = store.list(SESSION).unwrap()[0].id.clone();
+    FAIL_MANIFEST_AND_UNDO.with(|f| f.set(true));
+    let failed = store.revise_markdown(SESSION, "note.md", SECOND, false);
+    FAIL_MANIFEST_AND_UNDO.with(|f| f.set(false));
+    assert!(
+        matches!(failed, Err(AttachmentError::UndoFailed { .. })),
+        "{failed:?}"
+    );
+
+    let row = store
+        .revise_markdown(SESSION, "note.md", "# Note\n\nThursday.\n", true)
+        .unwrap();
+    let kept = dir.join(REVISIONS_DIR).join(&id).join("1.md");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), FIRST);
+    let newest = &row.revisions.last().unwrap().stored;
+    assert_ne!(newest, "1.md");
 }
 
 /// Point the row's first revision at `stored`, as a hand edit of the manifest.
