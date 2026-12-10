@@ -27,12 +27,13 @@ The cycle has six steps: file an issue, start a session, have the PM resolve the
 ## 1. File the Issue
 
 ```bash
-ISSUE_URL=$(gh issue create --repo your-org/notes-app --title "Add a search box to the notes list" --body "Typing in the box filters the list by title. Matching ignores case.")
+export REPO="${REPO:-your-org/notes-app}"   # your GitHub owner/repo
+ISSUE_URL=$(gh issue create --repo "$REPO" --title "Add a search box to the notes list" --body "Typing in the box filters the list by title. Matching ignores case.")
 ISSUE=${ISSUE_URL##*/}
 echo "$ISSUE_URL"
 ```
 
-`gh issue create` files the issue on GitHub and prints its URL. The number at the end of the URL is the issue number. The command stores it in the shell variable `ISSUE`, and later steps use `$ISSUE`. Run the steps in one shell session so the variables carry over.
+The first line sets `REPO` to your repository; later steps pass it as `"$REPO"`. Replace `your-org/notes-app` with your own, or export `REPO` before you start. `gh issue create` files the issue on GitHub and prints its URL. The number at the end of the URL is the issue number. The command stores it in the shell variable `ISSUE`, and later steps use `$ISSUE`. Run the steps in one shell session so the variables carry over.
 
 The outputs shown on this page are from a hand run in which the issue was 1 and the pull request was 2. Your numbers differ.
 
@@ -48,7 +49,7 @@ Run by hand on macOS at tm 1.16.2; transcript below.
 
 <!-- tutorial-skip: hand-run on macOS, transcript below -->
 ```bash
-tm run your-org/notes-app
+tm run "$REPO"
 ```
 
 `tm run <owner>/<repo>` clones the repository into tm's managed projects folder, or reuses the clone that is already there. It then starts a session in tmux named `tm-<repo>`, here `tm-notes-app`.
@@ -97,7 +98,7 @@ Pull request #2 is open against main from feat/1-notes-search. It references
 <!-- tutorial-setup: stand-in for the clone, branch and commit the PM makes in steps 2-3 -->
 ```bash
 gh auth setup-git
-gh repo clone "$TUTORIAL_REPO" ~/projects/notes-app
+gh repo clone "$REPO" ~/projects/notes-app
 cd ~/projects/notes-app
 git config user.name "Tutorial Sandbox"
 git config user.email "tutorial-sandbox@users.noreply.github.com"
@@ -110,9 +111,9 @@ git push -u origin "feat/$ISSUE-notes-search"
 
 <!-- tutorial-setup: stand-in for the pull request the PM opens in step 3 -->
 ```bash
-gh label create trusty-mpm --repo "$TUTORIAL_REPO" --force
+gh label create trusty-mpm --repo "$REPO" --force
 printf 'Sandbox stand-in for the pull request the PM opens in step 3.\n\n%s\n' "🤖🤖🤖 Generated with trusty-mpm — https://github.com/bobmatnyc/trusty-tools" > "$TMPDIR/pr-body.md"
-tm pr open --repo "$TUTORIAL_REPO" --title "feat: add a search box to the notes list" --body-file "$TMPDIR/pr-body.md" --issue "$ISSUE" --minimal --session tutorial
+tm pr open --repo "$REPO" --title "feat: add a search box to the notes list" --body-file "$TMPDIR/pr-body.md" --issue "$ISSUE" --minimal --session tutorial
 ```
 
 The PM opened the pull request from the clone, which still has the pull request branch checked out. Go to the clone and keep the number of that branch's pull request in `PR`. Use the path that `tm run` printed in step 2. The remaining steps run in the clone:
@@ -183,7 +184,7 @@ First, wait for the checks on the pull request to settle:
 
 <!-- tutorial-exit: 75 -->
 ```bash
-tm wait --for check --pr "$PR" --repo your-org/notes-app
+tm wait --for check --pr "$PR" --repo "$REPO"
 ```
 
 `tm wait` exits with `0` when the checks have settled. It exits with `75` while they are still pending, and prints the command to run again:
@@ -195,7 +196,7 @@ tm-wait status=pending for=check elapsed=100 remaining=1700 polls=5 detail="no c
 A repository with no CI never reports a check, so `tm wait` stays pending. For such a repository, pass `--allow-empty-checks`:
 
 ```bash
-tm wait --for check --pr "$PR" --repo your-org/notes-app --allow-empty-checks
+tm wait --for check --pr "$PR" --repo "$REPO" --allow-empty-checks
 ```
 
 ```text
@@ -205,16 +206,16 @@ tm-wait status=met for=check elapsed=108 remaining=1692 polls=6 detail="no check
 Then read the pull request:
 
 ```bash
-gh pr view "$PR" --repo your-org/notes-app
+gh pr view "$PR" --repo "$REPO"
 ```
 
 ```bash
-gh pr diff "$PR" --repo your-org/notes-app
+gh pr diff "$PR" --repo "$REPO"
 ```
 
 <!-- tutorial-exit: 1 -->
 ```bash
-gh pr checks "$PR" --repo your-org/notes-app
+gh pr checks "$PR" --repo "$REPO"
 ```
 
 `gh pr view` shows the title, the body and the status. `gh pr diff` shows the change. `gh pr checks` lists each check and its result. For a repository with no CI it prints this and exits with `1`:
@@ -262,12 +263,12 @@ A second reviewer, signed in under another login, uses these commands:
 
 <!-- tutorial-exit: 1 -->
 ```bash
-gh pr review "$PR" --repo your-org/notes-app --request-changes --body "The search should ignore case."
+gh pr review "$PR" --repo "$REPO" --request-changes --body "The search should ignore case."
 ```
 
 <!-- tutorial-exit: 1 -->
 ```bash
-gh pr review "$PR" --repo your-org/notes-app --approve
+gh pr review "$PR" --repo "$REPO" --approve
 ```
 
 When a reviewer asks for changes, give the PM a prompt to act on them:
@@ -290,7 +291,7 @@ Merge the pull request:
 
 <!-- tutorial-exit: 1 -->
 ```bash
-tm pr merge "$PR" --repo your-org/notes-app
+tm pr merge "$PR" --repo "$REPO"
 ```
 
 `tm pr merge` squash-merges the pull request. The body of the pull request becomes the commit message. It deletes the branch and cleans up after the merge. The command refuses, prints a one-line reason and exits non-zero when:
@@ -312,7 +313,7 @@ tm pr merge: refusing to merge #2 — no checks have registered yet — a merge 
 Pass `--allow-no-checks` for a repository with no CI:
 
 ```bash
-tm pr merge "$PR" --repo your-org/notes-app --allow-no-checks
+tm pr merge "$PR" --repo "$REPO" --allow-no-checks
 ```
 
 ```text
@@ -324,7 +325,7 @@ The merge happens on GitHub. Run the command in the clone. Outside a git checkou
 If checks are still running and you want the merge to happen when they pass, queue it instead:
 
 ```bash
-tm pr merge "$PR" --repo your-org/notes-app --auto
+tm pr merge "$PR" --repo "$REPO" --auto
 ```
 
 `--auto` arms GitHub auto-merge. Only this mode waits for a running check.
@@ -339,7 +340,7 @@ The clone itself still has the pull request branch checked out. `tm pr cleanup` 
 
 <!-- tutorial-exit: 1 -->
 ```bash
-tm pr cleanup "$PR" --repo your-org/notes-app --dry-run
+tm pr cleanup "$PR" --repo "$REPO" --dry-run
 ```
 
 ```text
@@ -361,7 +362,7 @@ HEAD is now at b95ccca feat: add case-insensitive title search to notes list
 ```
 
 ```bash
-tm pr cleanup "$PR" --repo your-org/notes-app
+tm pr cleanup "$PR" --repo "$REPO"
 ```
 
 ```text
@@ -392,7 +393,7 @@ stopped tm-notes-app
 To have tm pick up issues without a prompt, label them for the board and let a watcher dispatch them. The watcher polls once, or keeps polling:
 
 ```bash
-tm watch poll your-org/notes-app --dry-run
+tm watch poll "$REPO" --dry-run
 ```
 
 ```text
