@@ -6,6 +6,191 @@ import os
 import Speech
 import UIKit
 
+/// Recognition hypotheses stay private until a complete user turn is ready.
+struct PhoneVoiceTurn {
+    var segments: [String] = []
+    var current = ""
+    var addressed = false
+
+    var words: String { (segments + [current]).filter { !$0.isEmpty }.joined(separator: " ") }
+
+    private static let address = #"(?i)\b(?:(?:hey|hay)[\s\p{P}]+(?:trust(?:y|ee)|trust[\s\p{P}]+(?:ee|e))\b[\s\p{P}]*)+"#
+    private var carriedHey = false
+    private var pendingHey: ContinuousClock.Instant?
+
+    mutating func observe(_ text: String, waiting: Bool, final: Bool) -> Bool {
+        let now = ContinuousClock.now
+        let continuesAddress = waiting && pendingHey.map { $0.duration(to: now) < .seconds(2) } == true
+        let hypothesis = (continuesAddress || carriedHey) ? "Hey " + text : text
+        let options: String.CompareOptions = waiting || addressed ? [.regularExpression] : [.regularExpression, .anchored]
+        let prefix = hypothesis.range(of: Self.address, options: options)
+        let found = prefix != nil
+        let remainder = prefix.map { String(hypothesis[$0.upperBound...]) } ?? text
+        if waiting && !found {
+            // On-device partials can replace “Hey” with “Trustee” before the
+            // recognizer sends a final result. Keep only a recent trailing cue.
+            if !text.isEmpty {
+                pendingHey = text.range(of: #"(?i)\b(?:hey|hay)[\s\p{P}]*$"#, options: .regularExpression) == nil ? nil : now
+            }
+            return false
+        }
+        pendingHey = nil
+        if found {
+            addressed = true
+            carriedHey = carriedHey || continuesAddress
+        }
+        let clean = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty || (!final && !addressed) { current = clean }
+        if final {
+            if !current.isEmpty { segments.append(current) }
+            current = ""
+            addressed = false
+            carriedHey = false
+        }
+        return found
+    }
+
+    static func matchesPlayback(_ text: String, reference: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        let echo = reference.lowercased().split { !$0.isLetter && !$0.isNumber }
+        guard !words.isEmpty, words.count <= echo.count else { return false }
+        return (0...(echo.count - words.count)).contains { offset in
+            echo[offset..<(offset + words.count)].elementsEqual(words)
+        }
+    }
+}
+
+/// Only frames captured after the paused output has drained are eligible for recognition.
+struct PhoneInterruptionGate {
+    enum Phase { case off, playing, draining, confirming }
+    private(set) var phase = Phase.off
+    private var remaining = 0.0
+    private var voiced = 0.0
+    var confirmed: Bool { phase == .confirming && voiced >= 0.12 }
+
+    mutating func monitor(_ enabled: Bool) {
+        phase = enabled ? .playing : .off
+        voiced = 0
+    }
+
+    mutating func didPause(tail: Double) {
+        phase = .draining
+        remaining = tail
+        voiced = 0
+    }
+
+    mutating func retainForRecognition(rms: Float, seconds: Double) -> Bool {
+        switch phase {
+        case .off, .playing: return false
+        case .draining:
+            remaining -= seconds
+            if remaining <= 0 { phase = .confirming }
+            return false
+        case .confirming:
+            voiced = rms > 0.012 ? voiced + seconds : 0
+            return true
+        }
+    }
+}
+
+/// The render callback never sends PCM buffers or recognition hypotheses to SwiftUI.
+private final class PhoneVoiceInput: @unchecked Sendable {
+    struct Reading { var level: Double = 0; var voiced: ContinuousClock.Instant? }
+    private struct State {
+        var request: SFSpeechAudioBufferRecognitionRequest?
+        var reading = Reading()
+        var gate = PhoneInterruptionGate()
+        var recent: [AVAudioPCMBuffer] = []
+    }
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    func receive(_ buffer: AVAudioPCMBuffer) {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        var rms: Float = 0
+        vDSP_rmsqv(samples, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
+        state.withLockUnchecked { entry in
+            if entry.gate.retainForRecognition(rms: rms, seconds: Double(buffer.frameLength) / buffer.format.sampleRate) {
+                if let copy = buffer.copy() as? AVAudioPCMBuffer {
+                    entry.recent.append(copy)
+                    if entry.recent.count > 18 { entry.recent.removeFirst() }
+                }
+            }
+            guard let request = entry.request else { return }
+            request.append(buffer)
+            let value = min(1, max(0, (20 * log10(max(0.00001, Double(rms))) + 58) / 42))
+            entry.reading.level += (value - entry.reading.level) * (value > entry.reading.level ? 0.5 : 0.18)
+            if rms > 0.008 { entry.reading.voiced = .now }
+        }
+    }
+
+    func activate(_ request: SFSpeechAudioBufferRecognitionRequest) {
+        state.withLockUnchecked {
+            for buffer in $0.recent { request.append(buffer) }
+            $0.recent.removeAll(keepingCapacity: true)
+            $0.gate.monitor(false)
+            $0.request = request
+            $0.reading = Reading()
+        }
+    }
+
+    func finish() {
+        state.withLockUnchecked { $0.request?.endAudio(); $0.request = nil }
+    }
+
+    func monitor(_ enabled: Bool) {
+        state.withLockUnchecked {
+            $0.recent.removeAll(keepingCapacity: true)
+            $0.gate.monitor(enabled)
+        }
+    }
+
+    func didPause(tail: Double) {
+        state.withLockUnchecked {
+            $0.recent.removeAll(keepingCapacity: true)
+            $0.gate.didPause(tail: tail)
+        }
+    }
+    var confirmed: Bool { state.withLockUnchecked { $0.gate.confirmed } }
+    var reading: Reading { state.withLockUnchecked { $0.reading } }
+}
+
+/// AVAudioSession activation can wait on the hardware. Serialize it away from
+/// the UI, and let a cancelled capture release only its own activation.
+private final class PhoneAudioRoute: @unchecked Sendable {
+    static let shared = PhoneAudioRoute()
+    private let queue = DispatchQueue(label: LocalIdentifiers.service("phone-audio-route"), qos: .userInitiated)
+    private var owner: UUID? // accessed only on queue
+
+    @MainActor func activate(for id: UUID) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            queue.async { [self] in
+                let session = AVAudioSession.sharedInstance()
+                do {
+                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+                    try? session.setAllowHapticsAndSystemSoundsDuringRecording(false)
+                    try session.setActive(true)
+                    owner = id
+                    continuation.resume()
+                } catch {
+                    if owner == id {
+                        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                        owner = nil
+                    }
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    func release(_ id: UUID) {
+        queue.async { [self] in
+            guard owner == id else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            owner = nil
+        }
+    }
+}
+
 @MainActor @Observable
 final class PhoneVoice {
     enum Mode { case off, dictation, standby, awake, muted }
@@ -24,38 +209,6 @@ final class PhoneVoice {
 
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
-    private let acknowledgment = AVAudioPlayerNode()
-    private var clipIndex = 0
-    private var acknowledgmentEcho: String?
-    private var wordsBeforeClip = ""
-    private var echoDeadline = ContinuousClock.now
-    private let clips: [(String, AVAudioPCMBuffer)] = [
-        ("voice-listening", "I'm listening"), ("voice-go-ahead", "Go ahead")
-    ].compactMap { asset, phrase in
-        guard let data = NSDataAsset(name: asset)?.data, !data.isEmpty,
-              let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(data.count / 2)),
-              let samples = buffer.floatChannelData?[0] else { return nil }
-        buffer.frameLength = buffer.frameCapacity
-        data.withUnsafeBytes { bytes in
-            for i in 0..<Int(buffer.frameLength) {
-                samples[i] = Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: 2*i, as: Int16.self))) / 32768
-            }
-        }
-        return (phrase, buffer)
-    }
-
-    private func acknowledgeInterruption(after words: String) {
-        guard engine.isRunning, !clips.isEmpty else { return }
-        let (phrase, clip) = clips[clipIndex % clips.count]
-        clipIndex = (clipIndex + 1) % clips.count
-        wordsBeforeClip = words
-        acknowledgmentEcho = phrase
-        echoDeadline = .now + .seconds(2)
-        acknowledgment.volume = 0.45
-        acknowledgment.scheduleBuffer(clip)
-        acknowledgment.play()
-    }
     @ObservationIgnored private let input = PhoneVoiceInput()
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var speechTask: SFSpeechRecognitionTask?
@@ -140,16 +293,14 @@ final class PhoneVoice {
         guard engine.isRunning, mode == .awake || mode == .standby else { return }
         if active {
             stopRecognition()
+            engine.inputNode.isVoiceProcessingInputMuted = true
             input.monitor(true)
             paused = false
             probing = false
         } else {
             paused = false
-            if probing {
-                // The next words and the already captured interruption share one turn.
-                probing = false
-                waiting = false
-            } else { restartAfterTail() }
+            probing = false
+            restartAfterTail()
         }
     }
 
@@ -171,7 +322,10 @@ final class PhoneVoice {
             do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
             guard let self else { return }
             self.guardTask = nil
-            if !self.waiting && !self.playback { self.listen() }
+            if !self.playback {
+                self.engine.inputNode.isVoiceProcessingInputMuted = false
+                if !self.waiting { self.listen() }
+            }
         }
     }
 
@@ -209,7 +363,7 @@ final class PhoneVoice {
                 recognizer = speech
                 try await PhoneAudioRoute.shared.activate(for: id)
                 guard captureID == id else { PhoneAudioRoute.shared.release(id); return }
-                try startEngine()
+                try await startEngine()
                 requesting = false
                 listening = true
                 captureBegan = .now
@@ -226,22 +380,49 @@ final class PhoneVoice {
         }
     }
 
-    private func startEngine() throws {
+    private func waitForAudioRoute(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !ready() {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {
+                throw ChatError("The microphone route didn’t become ready. Check the selected audio input and try again.")
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+    }
+
+    private func startEngine() async throws {
         let session = AVAudioSession.sharedInstance()
+        try await waitForAudioRoute {
+            session.isInputAvailable && !session.currentRoute.inputs.isEmpty &&
+                session.inputNumberOfChannels > 0 && session.sampleRate > 0
+        }
         let node = engine.inputNode
-        try node.setVoiceProcessingEnabled(true)
+        if !node.isVoiceProcessingEnabled { try node.setVoiceProcessingEnabled(true) }
         guard node.isVoiceProcessingEnabled else { throw ChatError("Voice processing is unavailable on this audio route.") }
-        let sampleFormat = node.outputFormat(forBus: 0)
-        guard sampleFormat.sampleRate > 0, sampleFormat.channelCount > 0 else { throw ChatError("No microphone input is available.") }
         if !engine.attachedNodes.contains(player) {
-            engine.attach(acknowledgment)
-            engine.connect(acknowledgment, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
         }
+        // Voice processing may reconfigure the hardware after the session is active.
+        // Check its hardware bus and let the tap negotiate the current output format.
+        try await waitForAudioRoute {
+            let hardware = node.inputFormat(forBus: 0)
+            return hardware.sampleRate > 0 && hardware.channelCount > 0
+        }
         let id = captureID
+        node.isVoiceProcessingInputMuted = false
+        _ = node.setMutedSpeechActivityEventListener { @Sendable [weak self] event in
+            guard event == .started else { return }
+            Task { @MainActor in
+                guard let self, self.captureID == id, self.playback,
+                      !self.paused, self.mode == .awake else { return }
+                self.pauseForInterruption()
+            }
+        }
         let route = input
-        node.installTap(onBus: 0, bufferSize: 960, format: sampleFormat) { @Sendable buffer, _ in route.receive(buffer) }
+        node.installTap(onBus: 0, bufferSize: 960, format: nil) { @Sendable buffer, _ in route.receive(buffer) }
         tapInstalled = true
         // Attach recognition before the first hardware buffer arrives.
         startRecognition()
@@ -273,7 +454,6 @@ final class PhoneVoice {
     }
 
     private func startRecognition() {
-        acknowledgmentEcho = nil
         guard let recognizer else { return }
         let id = UUID()
         recognitionID = id
@@ -304,15 +484,12 @@ final class PhoneVoice {
     private func received(id: UUID, text: String?, final: Bool, problem: String?) {
         guard id == recognitionID, listening || finishingAt != nil else { return }
         if let problem {
+            if probing { resumePlayback(); return }
             if finishingAt != nil { finishTurn(); return }
             fail(problem)
             return
         }
-        var cleanText = text
-        if let text, let phrase = acknowledgmentEcho {
-            cleanText = PhoneVoiceTurn.removingClip(text, phrase: phrase, after: wordsBeforeClip)
-        }
-        if let text = cleanText, !text.isEmpty, !(ContinuousClock.now < echoDeadline && acknowledgmentEcho.map { PhoneVoiceTurn.matchesPlayback(text, reference: $0) } == true) {
+        if let text, !text.isEmpty {
             if probing {
                 guard !PhoneVoiceTurn.matchesPlayback(text, reference: playbackText) else { return }
                 probing = false
@@ -322,7 +499,6 @@ final class PhoneVoice {
                 guardTask?.cancel()
                 guardTask = nil
                 onPlaybackStop?()
-                acknowledgeInterruption(after: text)
             }
             let old = turn.words
             if turn.observe(text, waiting: mode == .standby, final: final), mode == .standby {
@@ -340,7 +516,9 @@ final class PhoneVoice {
     }
 
     private func poll() {
-        if playback && !probing && input.nearSpeech { mutedSpeech(began: true) }
+        if playback && !probing && mode == .awake {
+            if paused && input.confirmed { confirmInterruption() }
+        }
         guard listening || finishingAt != nil else { return }
         let now = ContinuousClock.now
         let reading = input.reading
@@ -383,23 +561,30 @@ final class PhoneVoice {
         }
     }
 
-    /// Monitor echo-cancelled microphone frames without muting the audio route.
+    /// The voice processor monitors speech activity while its microphone output is muted.
     /// While output is audible the recognizer gets zero microphone samples.
-    private func mutedSpeech(began: Bool) {
-        guard playback, mode == .awake else { return }
-        if began {
-            guard !paused else { return }
-            paused = true
-            onPlaybackPause?(true)
-            guardTask?.cancel()
-            probing = true
-            listen()
-            guardTask = Task { [weak self] in
-                guard let self else { return }
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                if self.probing { self.resumePlayback() }
-            }
-        } else if paused && !probing { resumePlayback() }
+    private func pauseForInterruption() {
+        paused = true
+        onPlaybackPause?(true)
+        let session = AVAudioSession.sharedInstance()
+        let tail = max(0.32, session.outputLatency + session.ioBufferDuration * 2 + 0.18)
+        input.didPause(tail: tail)
+        engine.inputNode.isVoiceProcessingInputMuted = false
+        guardTask?.cancel()
+        guardTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(tail + 0.40)) } catch { return }
+            self?.resumePlayback()
+        }
+    }
+
+    private func confirmInterruption() {
+        guardTask?.cancel()
+        probing = true
+        listen()
+        guardTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.resumePlayback()
+        }
     }
 
     private func resumePlayback() {
@@ -409,6 +594,7 @@ final class PhoneVoice {
         probing = false
         paused = false
         stopRecognition()
+        engine.inputNode.isVoiceProcessingInputMuted = true
         input.monitor(true)
         onPlaybackPause?(false)
     }
@@ -442,12 +628,13 @@ final class PhoneVoice {
         stopPlayback()
         stopRecognition()
         if tapInstalled {
+            _ = engine.inputNode.setMutedSpeechActivityEventListener(nil)
+            engine.inputNode.isVoiceProcessingInputMuted = false
             engine.inputNode.removeTap(onBus: 0)
             input.monitor(false)
             tapInstalled = false
         }
-        if engine.isRunning { acknowledgment.stop(); engine.stop() }
-        acknowledgmentEcho = nil
+        if engine.isRunning { engine.stop() }
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         PhoneAudioRoute.shared.release(oldID)

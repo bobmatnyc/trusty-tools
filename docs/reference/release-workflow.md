@@ -197,7 +197,8 @@ TestFlight. It runs on a Mac with a team in Local.xcconfig; CI has none.
 4. A receipt, `build/ios/TestFlight/<version>-<build>.uploaded` (gitignored),
    makes a repeat build of the same number upload nothing. A checkout with no
    `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` uploads nothing and exits 0.
-   Build 23 is the first automated upload from this tree; build 22 was
+   Codex built and uploaded build 23 by hand from its own checkout; no build
+   has yet been uploaded by the automated step from this tree. Build 22 was
    uploaded from another checkout.
 5. Confirm App Store Connect shows the build processed before telling testers.
 
