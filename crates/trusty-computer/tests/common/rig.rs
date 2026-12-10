@@ -167,6 +167,11 @@ pub struct FakePasteboard {
     pub writes: Mutex<Vec<String>>,
     /// #13165: reads that preferred RTF.
     pub rich_reads: AtomicU64,
+    /// #13165: every use from this one (1-based) fails; 0 fails none.
+    pub fail_from: AtomicU64,
+    /// #13165: the type list; `None` is plain text (`public.utf8-plain-text`,
+    /// `NSStringPboardType`). Type reads are not counted in `uses`.
+    pub types: Mutex<Option<Result<Vec<String>, String>>>,
 }
 
 impl FakePasteboard {
@@ -180,6 +185,12 @@ impl FakePasteboard {
         self.text.lock().expect("pasteboard").clone()
     }
 
+    /// Report `types` as the clipboard's type list.
+    pub fn set_types(&self, types: &[&str]) {
+        let list = types.iter().map(|t| (*t).to_owned()).collect();
+        *self.types.lock().expect("types") = Some(Ok(list));
+    }
+
     /// The texts written so far.
     pub fn written(&self) -> Vec<String> {
         self.writes.lock().expect("writes").clone()
@@ -187,7 +198,11 @@ impl FakePasteboard {
 
     fn used(&self) -> Result<(), String> {
         let n = self.uses.fetch_add(1, Ordering::SeqCst) + 1;
-        if self.broken.load(Ordering::SeqCst) || self.fail_use.load(Ordering::SeqCst) == n {
+        let from = self.fail_from.load(Ordering::SeqCst);
+        if self.broken.load(Ordering::SeqCst)
+            || self.fail_use.load(Ordering::SeqCst) == n
+            || (from > 0 && n >= from)
+        {
             return Err("pasteboard unavailable".into());
         }
         Ok(())
@@ -200,6 +215,15 @@ impl Pasteboard for FakePasteboard {
         let mut text = self.get();
         text.truncate(limit);
         Ok(text)
+    }
+
+    fn types(&self) -> Result<Vec<String>, String> {
+        let plain = ["public.utf8-plain-text", "NSStringPboardType"];
+        self.types
+            .lock()
+            .expect("types")
+            .clone()
+            .unwrap_or_else(|| Ok(plain.map(str::to_owned).to_vec()))
     }
 
     fn read_rich(&self, limit: usize) -> Result<Vec<u8>, String> {

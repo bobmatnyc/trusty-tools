@@ -19,6 +19,12 @@ use std::time::{Duration, Instant};
 
 /// How long one `pbpaste` or `pbcopy` may run.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// The general pasteboard's type identifiers as a JSON array (#13165).
+const TYPES_SCRIPT: &str = "ObjC.import('AppKit'); var t = $.NSPasteboard.generalPasteboard.types; \
+     var o = []; for (var i = 0; i < t.count; i++) o.push(ObjC.unwrap(t.objectAtIndex(i))); \
+     JSON.stringify(o)";
+/// The longest type list read, in bytes.
+const TYPES_LIMIT: usize = 64 * 1024;
 
 /// Plain-text clipboard access.
 pub trait Pasteboard: Send + Sync {
@@ -27,6 +33,11 @@ pub trait Pasteboard: Send + Sync {
     /// The clipboard as RTF when it holds RTF, else as plain text (#13165: the paste restore).
     fn read_rich(&self, limit: usize) -> Result<Vec<u8>, String> {
         self.read(limit)
+    }
+    /// The type identifiers the clipboard holds (#13165). A seam without a
+    /// type list answers an error, so a paste is refused (fail closed).
+    fn types(&self) -> Result<Vec<String>, String> {
+        Err("this pasteboard cannot list its types".into())
     }
     /// Replace the clipboard with `text`.
     fn write(&self, text: &str) -> Result<(), String>;
@@ -38,6 +49,8 @@ pub struct SystemPasteboard {
     pub paste: Vec<String>,
     /// The read command that prefers RTF (#13165), program first.
     pub paste_rich: Vec<String>,
+    /// The command that prints the type list as a JSON array (#13165), program first.
+    pub types_cmd: Vec<String>,
     /// The write command, program first; it reads the text on stdin.
     pub copy: Vec<String>,
     /// The deadline of each command.
@@ -50,6 +63,7 @@ impl Default for SystemPasteboard {
         SystemPasteboard {
             paste: argv(&["/usr/bin/pbpaste", "-Prefer", "txt"]),
             paste_rich: argv(&["/usr/bin/pbpaste", "-Prefer", "rtf"]),
+            types_cmd: argv(&["/usr/bin/osascript", "-l", "JavaScript", "-e", TYPES_SCRIPT]),
             copy: argv(&["/usr/bin/pbcopy"]),
             timeout: TIMEOUT,
         }
@@ -126,6 +140,14 @@ impl Pasteboard for SystemPasteboard {
 
     fn read_rich(&self, limit: usize) -> Result<Vec<u8>, String> {
         self.read_with(&self.paste_rich, limit)
+    }
+
+    fn types(&self) -> Result<Vec<String>, String> {
+        let out = self.read_with(&self.types_cmd, TYPES_LIMIT + 1)?;
+        if out.len() > TYPES_LIMIT {
+            return Err("pasteboard types: the list is too long".into());
+        }
+        serde_json::from_slice(&out).map_err(|e| format!("pasteboard types: {e}"))
     }
 
     fn write(&self, text: &str) -> Result<(), String> {

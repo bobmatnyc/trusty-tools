@@ -325,6 +325,7 @@ fn pasteboard_command_is_killed_at_its_deadline() {
     let pb = SystemPasteboard {
         paste: hung.clone(),
         paste_rich: hung.clone(),
+        types_cmd: hung.clone(),
         copy: hung,
         timeout: Duration::from_millis(300),
     };
@@ -348,11 +349,22 @@ fn pasteboard_command_is_killed_at_its_deadline() {
     let quick = SystemPasteboard {
         paste: vec!["/bin/echo".to_owned(), "-n".to_owned(), "hi".to_owned()],
         paste_rich: vec!["/bin/echo".to_owned(), "-n".to_owned(), "rich".to_owned()],
+        types_cmd: vec!["/bin/echo".to_owned(), r#"["public.rtf"]"#.to_owned()],
         copy: vec!["/bin/cat".to_owned()],
         timeout: Duration::from_secs(5),
     };
     assert_eq!(quick.read(MAX_BYTES + 1).as_deref(), Ok(&b"hi"[..]));
     // #13165: the paste restore reads with its own (RTF-first) command.
     assert_eq!(quick.read_rich(MAX_BYTES + 1).as_deref(), Ok(&b"rich"[..]));
+    assert_eq!(quick.types(), Ok(vec!["public.rtf".to_owned()]));
+    assert!(pb.types().is_err_and(|e| e.contains("timed out")));
+    let garbled = SystemPasteboard {
+        types_cmd: vec!["/bin/echo".to_owned(), "not json".to_owned()],
+        ..SystemPasteboard::default()
+    };
+    assert!(
+        garbled.types().is_err(),
+        "an unparsable type list is an error"
+    );
     assert_eq!(quick.write("x"), Ok(()));
 }

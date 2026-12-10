@@ -11,7 +11,8 @@ use std::sync::atomic::Ordering;
 
 use common::rig::{Rig, WINDOW, consent, grant_req, pid};
 use serde_json::{Value, json};
-use trusty_computer::paste::{GRANT_FLAG, PASTE_TOOL};
+use trusty_computer::paste::{GRANT_FLAG, NOT_FRONT, PASTE_TOOL};
+use trusty_computer::window_order::WindowRecord;
 
 const PRIOR: &str = "the user's own copy";
 const RTF: &str = "{\\rtf1\\ansi {\\b bold} text}";
@@ -19,6 +20,7 @@ const RTF: &str = "{\\rtf1\\ansi {\\b bold} text}";
 fn rig() -> Rig {
     let rig = Rig::with(&[GRANT_FLAG], WINDOW);
     rig.pasteboard.set(PRIOR.as_bytes());
+    front(&rig);
     rig
 }
 
@@ -28,6 +30,30 @@ fn paste(rig: &mut Rig, rid: &str, args: Value) -> Value {
 
 fn text(t: &str) -> Value {
     json!({"pid": pid(), "window_id": WINDOW, "text": t})
+}
+
+/// RTF as TextEdit writes it (`textutil -convert rtf`, macOS 26).
+const TEXTEDIT_RTF: &str = "{\\rtf1\\ansi\\ansicpg1252\\cocoartf2870\n\\cocoatextscaling0\\cocoaplatform0\
+{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica-Light;}\n{\\colortbl;\\red255\\green255\\blue255;}\n\
+{\\*\\expandedcolortbl;;}\n\\pard\\tx560\\tx1120\\pardirnatural\\partightenfactor0\n\n\
+\\f0\\fs24 \\cf0 hello {\\b bold}}";
+
+/// A window of the rig's pid; `window_id` first among the app's windows.
+fn win(window_id: u64, owner: u32) -> WindowRecord {
+    WindowRecord {
+        window_id,
+        pid: owner,
+        layer: 0,
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 300.0,
+    }
+}
+
+/// The granted window is its app's front window.
+fn front(rig: &Rig) {
+    rig.windows.set(Ok(vec![win(WINDOW, pid())]));
 }
 
 /// The `press_key` arguments the daemon received.
@@ -80,6 +106,9 @@ fn rtf_paste_restores_a_rich_prior_clipboard() {
     let mut rig = rig();
     let prior_rtf = "{\\rtf1\\ansi prior {\\i styled}}";
     rig.pasteboard.set(prior_rtf.as_bytes());
+    // RTF with its plain-text twin, as a rich copy holds it, is restorable.
+    rig.pasteboard
+        .set_types(&["public.rtf", "NSRTFPboardType", "public.utf8-plain-text"]);
     let reply = paste(
         &mut rig,
         "p1",
@@ -133,6 +162,77 @@ fn failed_restore_clears_the_clipboard() {
     let line = done_line(&rig);
     assert_eq!(line["clipboard_restored"], false, "{line}");
     assert_eq!(line["clipboard_cleared"], true, "{line}");
+}
+
+#[test]
+fn failed_restore_and_clear_report_it() {
+    let mut rig = rig();
+    // From use 3 on every write fails: the restore and the clear.
+    rig.pasteboard.fail_from.store(3, Ordering::SeqCst);
+    let reply = paste(&mut rig, "p1", text("grant secret"));
+    assert_eq!(reply["code"], "clipboard_restore_failed", "{reply}");
+    assert_eq!(reply["cleared"], false, "{reply}");
+    let line = done_line(&rig);
+    assert_eq!(line["clipboard_restored"], false, "{line}");
+    assert_eq!(line["clipboard_cleared"], false, "{line}");
+}
+
+#[test]
+fn prior_clipboard_with_other_types_is_refused_before_any_write() {
+    let cases: [&[&str]; 4] = [
+        // A Finder file copy: the file URL plus its name as text.
+        &["public.file-url", "public.utf8-plain-text"],
+        // A browser or spreadsheet copy: HTML plus plain text.
+        &["public.html", "public.utf8-plain-text"],
+        // Copy Image: the image plus its URL as text.
+        &["public.png", "public.utf8-plain-text"],
+        // A dynamic alias is not known to be text.
+        &[
+            "dyn.ah62d4rv4gu8yc6durvwwa3xmrvw1gkdusm1044pxqyuha2pxsvw0e55bsmwca7d3sbwu",
+            "public.utf8-plain-text",
+        ],
+    ];
+    for types in cases {
+        let mut rig = rig();
+        rig.pasteboard.set_types(types);
+        let reply = paste(&mut rig, "p1", text("x"));
+        assert_eq!(reply["code"], "paste_prior_not_text", "{types:?}: {reply}");
+        assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0, "{types:?}");
+        assert!(keys_sent(&rig).is_empty());
+    }
+    // A failed type read refuses too.
+    let mut rig = rig();
+    *rig.pasteboard.types.lock().expect("types") = Some(Err("osascript failed".into()));
+    let reply = paste(&mut rig, "p1", text("x"));
+    assert_eq!(reply["code"], "clipboard_error", "{reply}");
+    assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn paste_into_a_window_that_is_not_front_is_refused_and_restored() {
+    // Another window of the same app is its key window.
+    let mut rig = rig();
+    rig.windows
+        .set(Ok(vec![win(WINDOW + 1, pid()), win(WINDOW, pid())]));
+    let reply = paste(&mut rig, "p1", text("for window 1"));
+    assert_eq!(reply["code"], NOT_FRONT, "{reply}");
+    assert!(keys_sent(&rig).is_empty(), "no key into another window");
+    assert_eq!(rig.pasteboard.written(), ["for window 1", PRIOR]);
+    assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
+
+    // The granted window off screen, or an unreadable list: refused as well.
+    rig.windows.set(Ok(Vec::new()));
+    assert_eq!(paste(&mut rig, "p2", text("x"))["code"], NOT_FRONT);
+    rig.windows.set(Err("CGWindowList failed".into()));
+    let reply = paste(&mut rig, "p3", text("x"));
+    assert_eq!(reply["code"], "window_order_unavailable", "{reply}");
+    assert!(keys_sent(&rig).is_empty());
+    assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
+
+    // Another app's window in front does not take the key; the app's own front window does.
+    rig.windows
+        .set(Ok(vec![win(7, pid() + 1), win(WINDOW, pid())]));
+    assert_eq!(paste(&mut rig, "p4", text("x"))["ok"], true);
 }
 
 /// A change to the rig before the call.
@@ -243,6 +343,14 @@ fn paste_args_are_checked_before_the_clipboard_is_touched() {
             "paste_rtf_active",
         ),
         (rtf(r"{\rtf1 \FIELD x}"), "paste_rtf_active"),
+        (rtf(r"{\rtf1 {\*\template x.dot}}"), "paste_rtf_active"),
+        (
+            rtf(r"{\rtf1 {\shp{\*\shpinst{\sp{\sn pib}}}}}"),
+            "paste_rtf_active",
+        ),
+        (rtf(r"{\rtf1 {\sp{\sn fillBlip}}}"), "paste_rtf_active"),
+        (rtf(r"{\rtf1 {\sn x}}"), "paste_rtf_active"),
+        (rtf(r"{\rtf1 {\object\objocx x}}"), "paste_rtf_active"),
         (json!({"window_id": WINDOW, "text": "x"}), "pid_required"),
         (
             json!({"pid": p + 1, "window_id": WINDOW, "text": "x"}),
@@ -267,6 +375,9 @@ fn paste_args_are_checked_before_the_clipboard_is_touched() {
         rtf(r"{\rtf1 see \\field {\pict\pngblip 89}}"),
     );
     assert_eq!(fine["ok"], true, "{fine}");
+    // TextEdit's own RTF (no shape, field or object words) pastes.
+    let textedit = paste(&mut rig, "ok2", rtf(TEXTEDIT_RTF));
+    assert_eq!(textedit["ok"], true, "{textedit}");
 
     // Without the flag the call is refused, and the tool is never granted by name.
     let mut plain = Rig::new();
@@ -286,6 +397,7 @@ fn paste_args_are_checked_before_the_clipboard_is_touched() {
 fn paste_counts_as_an_action() {
     let mut rig = Rig::with_cap(&[GRANT_FLAG], WINDOW, Some(1));
     rig.pasteboard.set(PRIOR.as_bytes());
+    front(&rig);
     assert_eq!(paste(&mut rig, "p1", text("one"))["ok"], true);
     assert_eq!(
         rig.inner()
