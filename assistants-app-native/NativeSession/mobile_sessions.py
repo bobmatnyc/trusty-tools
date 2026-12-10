@@ -74,14 +74,21 @@ class Sessions:
         """Why: a Face ID or sign-in starts a new lineage; the cap counts from here (#13125).
         What: spends a challenge against an OPEN_DOMAIN proof and stamps `signed_in_at` from the
         gateway's own clocks; nothing the client sends sets it. Older rows of the phone retire.
-        Test: `test_open_stamps_sign_in_server_side`, `test_open_and_renew_proofs_are_not_interchangeable`.
+        A clock failure answers 503 before the challenge is spent, so nothing changes.
+        Test: `test_open_stamps_sign_in_server_side`, `test_open_and_renew_proofs_are_not_interchangeable`,
+        `test_open_clock_failure_answers_503_and_spends_nothing`.
         """
         with self.lock:
             self.prune()
+            try:
+                signed_in_at = self.clock()
+            except OSError:
+                # #13125: no sign-in time, no session; the challenge stays unspent.
+                return 503, {}
             row = self.take(key, challenge, proof, "\n".join([OPEN_DOMAIN, challenge, key]))
             if row is None:
                 return 403, {}
-            handle = self.admit(key, row["grant"], self.clock(), fresh=True)
+            handle = self.admit(key, row["grant"], signed_in_at, fresh=True)
             if handle is None:
                 return 429, {}
         return 200, {"session": handle, "identity": self.store.enrollment["publicKey"]}

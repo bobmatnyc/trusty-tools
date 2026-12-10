@@ -42,6 +42,9 @@ VERIFIER_MARGIN = 5 * 60
 # mach_absolute_time (== CLOCK_UPTIME_RAW) and stops in sleep, so a cap on it alone stretches
 # across a sleeping Mac. CLOCK_MONOTONIC_RAW is mach_continuous_time: it counts sleep and no
 # wall-clock step or slew moves it (man clock_gettime). Linux spells the same clock BOOTTIME.
+# Its sleep counting is taken from the man page and is unmeasured: the Mac it was checked on
+# had not slept since boot (kern.sleeptime 0), so it read the same as CLOCK_UPTIME_RAW. The
+# wall-clock arm still catches an honest sleep, since the wall clock advances through it.
 SLEEP_CLOCK = time.CLOCK_MONOTONIC_RAW if sys.platform == "darwin" else time.CLOCK_BOOTTIME
 
 

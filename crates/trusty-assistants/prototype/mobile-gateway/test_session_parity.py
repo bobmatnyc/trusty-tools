@@ -5,7 +5,9 @@ second copy; a change to one alone would leave the other on the old cap and rene
 What: imports both copies side by side (no text diff) and compares the session constants,
 the compiled cap/renew/retire code, the gateway routes that call it, and one scripted
 open/renew/cap/evict run against each copy.
-Test: run with `python3 -I -m unittest -v` from this directory.
+Test: from this directory, run bare discovery: `python3 -I -m unittest -v`. A named module
+(`python3 -I -m unittest test_session_parity`) fails to import, because -I leaves the
+current directory off sys.path.
 """
 
 import base64

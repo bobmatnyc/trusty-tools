@@ -348,6 +348,17 @@ class SignInCap(GatewayHarness):
         row = self.server.sessions.sessions[data["session"]]
         self.assertEqual(row["signed_in_at"], (self.clock.wall, self.clock.awake))
 
+    def test_open_clock_failure_answers_503_and_spends_nothing(self):
+        challenge = self.challenge()
+        proof = sign(self.phone, "\n".join([OPEN_DOMAIN, challenge, self.key]))
+        payload = dict(key=self.key, challenge=challenge, proof=proof)
+        self.clock.error = OSError("clock unavailable")
+        self.assertEqual(self.request("POST", "/mobile/session", payload)[0], 503)
+        self.assertIn(challenge, self.server.sessions.challenges)
+        self.assertEqual(self.server.sessions.sessions, {})
+        self.clock.error = None
+        self.assertEqual(self.request("POST", "/mobile/session", payload)[0], 200)
+
     def test_renew_at_cap_minus_one_minute_still_dies_at_cap(self):
         first = self.unlock()
         self.clock.advance(SIGN_IN_CAP - 60)
