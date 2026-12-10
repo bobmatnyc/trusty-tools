@@ -54,12 +54,16 @@ async fn fixture() -> Fixture {
             let _ = shutdown.await;
         },
     ));
+    // #13146: a socket that never serves fails here, not as a later exchange error.
+    let mut serving = false;
     for _ in 0..200 {
         if trusty_common::uds::socket_is_serving(&socket, Duration::from_millis(50)).await {
+            serving = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(serving, "daemon socket {} never served", socket.display());
     Fixture {
         socket,
         root,
@@ -68,9 +72,22 @@ async fn fixture() -> Fixture {
     }
 }
 
+/// Exchange bound for an uncontended call.
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Exchange bound for a call racing the in-process writer. The daemon may wait
+/// up to the writer's 10 s ledger `LOCK_WAIT` before it replies.
+// #13146: 10 s flaked under EVO iowait; stay well above `LOCK_WAIT`.
+const CONTENDED_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
 async fn call(socket: &Path, method: &str, params: Value) -> RpcResponse {
+    call_with(socket, method, params, CALL_TIMEOUT).await
+}
+
+/// One framed JSON-RPC exchange with an explicit timeout.
+async fn call_with(socket: &Path, method: &str, params: Value, timeout: Duration) -> RpcResponse {
     let frame = json!({"jsonrpc": JSONRPC_VERSION, "id": 1, "method": method, "params": params});
-    send_framed_request(socket, &frame, Duration::from_secs(10))
+    send_framed_request(socket, &frame, timeout)
         .await
         .expect("exchange")
 }
@@ -159,10 +176,12 @@ async fn dbatg_daemon_and_in_process_writers_lose_no_update() {
     let (socket, root) = (f.socket.clone(), f.root.clone());
     let daemon = tokio::spawn(async move {
         for i in 0..20 {
-            let resp = call(
+            // #13146: contended with the local writer, so the load-tolerant bound.
+            let resp = call_with(
                 &socket,
                 "mpm.dbatg.batch",
                 add(&root, "", task("daemon", i)),
+                CONTENDED_CALL_TIMEOUT,
             )
             .await;
             assert!(resp.result.is_some(), "{:?}", resp.error);
@@ -175,8 +194,11 @@ async fn dbatg_daemon_and_in_process_writers_lose_no_update() {
             crate::core::dbatg::batch(&req).expect("in-process write");
         }
     });
-    daemon.await.expect("daemon writer");
-    local.await.expect("local writer");
+    // #13146: join both before unwrapping either, so a failed writer cannot
+    // drop the fixture's tempdir while the other is still writing.
+    let (daemon, local) = (daemon.await, local.await);
+    daemon.expect("daemon writer");
+    local.expect("local writer");
     let state: Value = serde_json::from_str(
         &std::fs::read_to_string(f.root.join(".trusty-mpm/dbatg/pm-a/state.json")).expect("state"),
     )
