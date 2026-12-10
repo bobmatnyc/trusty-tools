@@ -122,6 +122,23 @@ fn role_models_precedence_config_file_wins_over_defaults() {
     );
 }
 
+/// #13226: `[models.reviewer].max_tokens` is kept as set; absent, it is `None`.
+#[test]
+fn reviewer_max_tokens_configured_reads_the_config_file() {
+    let env = RoleEnv::default();
+    let file = FileModels {
+        reviewer: Some(RoleConfigOverride {
+            max_tokens: Some(16_000),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    assert_eq!(roles.reviewer_max_tokens_configured, Some(16_000));
+    let roles = RoleModels::resolve(None, &env, None);
+    assert_eq!(roles.reviewer_max_tokens_configured, None);
+}
+
 #[test]
 fn role_models_all_defaults_are_bedrock_claude() {
     // As of #548 all defaults are Bedrock Claude models (Sonnet/Haiku).

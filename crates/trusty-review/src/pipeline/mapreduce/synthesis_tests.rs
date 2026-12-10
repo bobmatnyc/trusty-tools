@@ -159,6 +159,7 @@ fn ctx<'a>(
         reviewer_model: "test/fake-synthesis-model",
         voice_config: voice,
         coverage_enabled: false,
+        reviewer_max_tokens: None,
     }
 }
 

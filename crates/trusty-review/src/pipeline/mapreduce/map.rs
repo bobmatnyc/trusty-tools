@@ -68,6 +68,8 @@ pub struct MapContext<'a> {
     pub voice_config: &'a VoiceConfig,
     /// Whether coverage-gating prompt language is enabled.
     pub coverage_enabled: bool,
+    /// `[models.reviewer].max_tokens` when set (#13226).
+    pub reviewer_max_tokens: Option<u32>,
 }
 
 /// Review every `MapUnit` and return one `MapOutcome` per unit.
@@ -249,7 +251,8 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                 ctx.reviewer_model,
                 ctx.voice_config,
                 ctx.coverage_enabled,
-                extra_sections, // #9197
+                extra_sections,          // #9197
+                ctx.reviewer_max_tokens, // #13226
             );
             MapTask::Call {
                 file: unit.file.clone(),

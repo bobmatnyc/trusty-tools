@@ -681,6 +681,47 @@ fn max_tokens_default_for_non_gemini() {
     );
 }
 
+/// #13226: a configured ceiling wins; unset or zero keeps the per-model default.
+#[test]
+fn reviewer_max_tokens_prefers_the_configured_ceiling() {
+    assert_eq!(
+        reviewer_max_tokens(Some(16_000), "openai/gpt-5.4-mini"),
+        16_000
+    );
+    assert_eq!(
+        reviewer_max_tokens(Some(16_000), "google/gemini-2.5-pro"),
+        16_000
+    );
+    assert_eq!(reviewer_max_tokens(None, "openai/gpt-5.4-mini"), 4096);
+    assert_eq!(reviewer_max_tokens(None, "google/gemini-2.5-pro"), 8192);
+    assert_eq!(reviewer_max_tokens(Some(0), "google/gemini-2.5-pro"), 8192);
+}
+
+/// #13226: the runner's builder puts the configured ceiling on the request.
+#[test]
+fn configured_max_tokens_reaches_the_reviewer_request() {
+    let build = |configured: Option<u32>, model: &str| {
+        build_review_prompt_with_sections(
+            prompts(),
+            "acme",
+            "backend",
+            &sample_meta(),
+            "+fn a() {}\n",
+            &empty_context(),
+            "",
+            model,
+            &stock_voice(),
+            false,
+            "",
+            configured,
+        )
+        .max_tokens
+    };
+    assert_eq!(build(Some(16_000), "openai/gpt-5.4-mini"), 16_000);
+    assert_eq!(build(None, "openai/gpt-5.4-mini"), 4096);
+    assert_eq!(build(None, "google/gemini-2.5-pro"), 8192);
+}
+
 // ── source_citation instruction (#1419) ──────────────────────────────────────
 
 /// Verify both system prompt variants instruct the LLM to populate
