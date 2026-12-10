@@ -133,7 +133,7 @@
  },
  {
   "name": "computer_verify",
-  "description": "Check a predicate on window state.",
+  "description": "Check 1 to 8 predicates, combined with AND, on the granted window: a window (exists, bounds) or an element (selector: role required, label_contains optional; exists true, value_equals, enabled, selected). status is satisfied, unsatisfied or unknown, with a reason per predicate; unknown is never success. Web content is never satisfied (untrusted_source). A bare exists proves presence somewhere in the window, not that a name is the chat header: narrow with value_equals, selected or a role. Any other key is bad_args.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -143,6 +143,114 @@
     "window_id": {
      "type": "integer"
     },
+    "expect": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 8,
+     "description": "Predicates, combined with AND; each names exactly one of window or element.",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "window": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "exists": {
+          "type": "boolean"
+         },
+         "bounds": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "x": {
+            "type": "number"
+           },
+           "y": {
+            "type": "number"
+           },
+           "width": {
+            "type": "number"
+           },
+           "height": {
+            "type": "number"
+           },
+           "tolerance_px": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+           }
+          },
+          "required": [
+           "x",
+           "y",
+           "width",
+           "height"
+          ]
+         }
+        }
+       },
+       "element": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "selector": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "AX role, as AXStaticText; a menu role is refused unless the grant names the menu tool."
+           },
+           "label_contains": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Case-insensitive substring of the element's label."
+           }
+          },
+          "required": [
+           "role"
+          ]
+         },
+         "exists": {
+          "type": "boolean",
+          "enum": [
+           true
+          ]
+         },
+         "value_equals": {
+          "type": "string",
+          "maxLength": 2000
+         },
+         "enabled": {
+          "type": "boolean"
+         },
+         "selected": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "selector"
+        ]
+       }
+      }
+     }
+    },
+    "timeout_ms": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 10000,
+     "description": "Bounded wait; default 5000; 0 takes one sample."
+    },
+    "stable_samples": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 5,
+     "description": "Consecutive satisfied samples needed; default 2; must be 1 when timeout_ms is 0."
+    },
     "request_id": {
      "type": "string",
      "description": "Idempotency key; a uuid4 is filled when omitted."
@@ -150,7 +258,8 @@
    },
    "required": [
     "pid",
-    "window_id"
+    "window_id",
+    "expect"
    ]
   }
  },

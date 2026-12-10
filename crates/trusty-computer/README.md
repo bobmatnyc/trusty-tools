@@ -189,7 +189,7 @@ stops the daemon and exits the broker.
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
 | `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
-| `computer_verify` | Ask the driver's `verify_state` about a granted window. Takes only `pid`, `window_id` and `request_id`; checks no predicate. See "computer_verify" below. |
+| `computer_verify` | Check 1 to 8 predicates on the granted window with the driver's `verify_state`; `satisfied`, `unsatisfied` or `unknown`, with a reason per predicate. Uncounted. See "computer_verify" below. |
 | `computer_screenshot` | Image of the granted window only (PNG or JPEG, at most 8 MiB base64), when the grant names `screenshot_window`. Returns `window_id`, `pid`, `mime_type`, `width`, `height` and `image`, with no element, token or markdown. Refused when the AX tree is incomplete, a secure text field or a text field with a `value_description` shows, the capture is not proven to be the granted window, or the image is too large. A replay from the journal returns a note, not the image. |
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
@@ -217,24 +217,61 @@ stops the daemon and exits the broker.
 
 ### computer_verify
 
-`computer_verify` calls the driver's `verify_state` for one granted window. It
-accepts only `pid`, `window_id` and `request_id`. Any other key is refused
-`bad_args` before a driver call, so a caller cannot send an `expect`, a
-`timeout_ms` or a `stable_samples`.
+`computer_verify` calls the driver's `verify_state` for the granted window. It
+takes `pid`, `window_id`, `expect`, and optionally `timeout_ms` and
+`stable_samples`. `pid` and `window_id` must be the grant's.
 
-It does not check a recipient, message content or an element predicate. A
-`computer_verify` reply therefore does not prove that a chat is open on the
-right contact or that a field holds a given value; read the window with
-`computer_read` for that. Predicate support is tracked in #13167.
+`expect` holds 1 to 8 predicates, combined with AND. Each names exactly one of:
 
-The driver's `verify_state` at the 0.23.2 pin takes `pid` and `window_id` plus
-1 to 8 predicates, combined with AND. A predicate names either a `window`
-(`exists`, `bounds` with a pixel tolerance) or an `element` (a `selector` by
-`role` or `label_contains`, with `exists`, `value_equals`, `enabled` or
-`selected`). It samples the window until `stable_samples` consecutive samples
-agree or `timeout_ms` (default 5000, at most 10000) runs out. The status is
-`satisfied`, `unsatisfied` or `unknown`; `unknown` is never success, and a
-match inside web content is always `unknown`.
+- `window`: `exists` (boolean) and/or `bounds` (`x`, `y`, `width`,
+  `height`, optional `tolerance_px` 0 to 100, default 1).
+- `element`: a `selector` with a required `role` and an optional
+  `label_contains` (non-blank, at most 200 characters; `label_contains` is a
+  case-insensitive substring of the element's label), plus optional `exists` (`true` only: the driver's
+  element walk is not exhaustive, so absence cannot be proven),
+  `value_equals` (exact match, at most 2000 characters), `enabled` and
+  `selected` (booleans).
+
+The driver samples the window every 100 ms until `stable_samples` (1 to 5,
+default 2) consecutive samples are satisfied or `timeout_ms` (0 to 10000,
+default 5000) runs out; `timeout_ms` 0 takes one sample and needs
+`stable_samples` 1.
+
+The broker checks every key, type and range itself before the driver is
+called, because the driver runs a call its own schema forbids. Any other key,
+`include_screenshot` and `session` included, an empty selector, a count out of
+range or `exists: false` is refused `bad_args`.
+
+The reply carries `status` (`satisfied`, `unsatisfied` or `unknown`),
+`stable`, `samples`, `elapsed_ms` and, per predicate, `index`, `status` and
+`unknown_reason` (`untrusted_source`, `multi_match`, `target_missing`,
+`observation_unavailable`, `stability_unproven`, `invalid_predicate` or
+`unsupported_predicate`). `unknown` is never success. The driver's
+`observed_json` is dropped: it carries element labels and values the read
+redaction would remove. A driver reply that is not a well-formed outcome for
+the call's predicates is refused `verify_reply_malformed`, never passed as
+satisfied. No image is returned. The call is read-only, uncounted by the
+action cap, and audited with its argument keys only.
+
+The driver matches a selector against every element of the app, the menu
+bar included, although `computer_read` removes the menu bar. So a selector
+must name a `role`, and a menu role (`AXMenuBar`, `AXMenuBarItem`, `AXMenu`,
+`AXMenuItem`, compared as the driver compares roles: case, punctuation and an
+`AX` prefix ignored) is refused `bad_args` unless the grant names
+`invoke_menu`, which already lists the menu paths.
+
+Two limits apply to a recipient check, such as "is the chat open on Alice":
+
+- **Web content is never satisfied.** A match inside a web area, a document
+  or embedded content returns `unknown` with `untrusted_source`. A chat app
+  whose header is web content (a web or Electron client) cannot be verified
+  this way; read the window with `computer_read`.
+- **A bare `exists` proves presence, not position.** `label_contains: "Alice"`
+  with `exists: true` is satisfied when the name appears anywhere in the
+  window, a sidebar row included; it does not prove the name is the chat
+  header. Narrow it with `value_equals`, `selected` or a specific `role`.
+  Several matches with `value_equals`, `enabled` or `selected` set return
+  `unknown` with `multi_match`.
 
 Every action tool takes a `request_id`; the MCP server fills a uuid4 when it
 is omitted. A repeated id is answered from the journal and not run again.
