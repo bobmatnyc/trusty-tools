@@ -99,24 +99,31 @@ static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
 
 /// An owner sentence asking to remember, note, store or record a fact, or
 /// correcting a fact about the owner or the assistant ("Correction: my name
-/// is Ann"): only a successful `memory_remember` backs it (#13178 part B).
+/// is Ann, not Bea."): only a successful `memory_remember` backs it (#13178
+/// part B).
 ///
 /// What: anchored at the sentence start, after an optional "please", "also",
-/// "and", "now", "ok" or "okay"; "store", "record" and "save" need an object
-/// ("this", "that", "it", "my", "the") so "Store hours" asks for nothing. A
-/// "Correction:" or "Update:" counts only when "my", "I", "I'm", "your",
-/// "you're" or "call me" follows, so a correction of the task's input
-/// ("Correction: use this newer ledger ...") asks for no write.
-/// [`asks_to`] skips a sentence ending in "?", so "Do you remember ...?" and
-/// "Remember when ...?" ask for no write.
+/// "and", "now", "ok" or "okay". "Remember" needs "that", "this", "it",
+/// "my", "our", "the" or a colon after it, so "Remember to ..." and
+/// "Remember what ..." are task instructions; "note" needs "that", "down",
+/// "this", "it" or a colon, so "Note the date ..." is one too. "Store" and
+/// "record" need "this", "that", "it", "my" or "the", so "Store hours" asks
+/// for nothing. A "Correction:" or "Update:" counts only when the whole
+/// sentence is one fact, "my|your <thing> is|are|was <value>", with an
+/// optional ", not <old value>": "Correction: I meant ..." and "Update: my
+/// draft is attached, revise section 2." correct the task's input and ask
+/// for no write. [`asks_to`] skips a sentence ending in "?", so "Do you
+/// remember ...?" asks for no write.
 static MEMORY_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)^(?:(?:please|also|and|now|ok|okay)\b,?\s+)*",
-        r"(?:remember\b|note\b|make\s+a\s+note\b",
+        // #13178 final round: a fact to keep, not a task instruction.
+        r"(?:remember(?:\s*:|\s+(?:that|this|it|my|our|the)\b)",
+        r"|note(?:\s*:|\s+(?:that|down|this|it)\b)|make\s+a\s+note\b",
         r"|(?:store|record)\s+(?:this|that|it|my|the)\b",
-        // #13178 fix round: a correction of a personal fact, not of a task input.
-        r"|(?:correction|update)\s*[:—–-]\s*(?:actually,?\s+)?",
-        r"(?:my|i|i['’]m|your|you['’]re|you\s+are|call\s+me)\b)",
+        // #13178 final round: the sentence is one personal fact, nothing more.
+        r"|(?:correction|update)\s*[:—–-]\s*(?:actually,?\s+)?(?:my|your)\s+",
+        r"(?:[\w'’-]+\s+){1,3}(?:is|are|was)\s+[^,.!]+(?:,\s*not\s+[^,.!]+)?[.!]?$)",
     ))
     .expect("static regex")
 });
@@ -245,7 +252,8 @@ pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, 
 /// `super::tests::store_claims_tests::an_ordinary_question_is_not_flagged`,
 /// `super::tests::store_claims_tests::a_remember_request_after_a_successful_memory_write_is_unchanged`,
 /// `super::tests::store_claims_tests::a_save_request_is_backed_by_a_file_save_but_a_remember_request_is_not`,
-/// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`.
+/// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
+/// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`.
 pub(crate) fn checked_for<'a>(
     answer: &'a str,
     question: &str,

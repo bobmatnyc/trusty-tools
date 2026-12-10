@@ -401,3 +401,27 @@ async fn a_task_input_correction_is_not_flagged() {
     let reply = "44 test credits per site (1056 / 24).";
     assert_eq!(ask_bare(question, reply).await, reply);
 }
+
+/// Why: #13178 final round (critic H1, H4, L6) — a task instruction, or a
+/// correction of the task's input, asks for no memory write, so the answer
+/// is unchanged. Known limit: a bare "Update: my draft is attached." states
+/// a my-X-is-Y fact and still gets the line; with ", revise section 2." it
+/// does not.
+#[tokio::test]
+async fn a_task_instruction_or_task_input_correction_is_not_flagged() {
+    // A reply that claims nothing, as in `an_ordinary_question_is_not_flagged`.
+    let reply = "Your locker code is 4417.";
+    for question in [
+        // H1: a correction of the task's input.
+        "Correction: I meant the April ledger, not March. Revise the brief.",
+        "Correction: your summary had the wrong total. Revise it.",
+        "Update: my draft is attached, revise section 2.",
+        // H4: "Remember to ...", "Remember what ..." and "Note the ..." instruct.
+        "Draft a reply to Bob. Remember to mention the deadline Friday.",
+        "Remember what I said about the budget, and draft the email.",
+        "Note the date in the header and fix it.",
+        "Note the date in the header.",
+    ] {
+        assert_eq!(ask_bare(question, reply).await, reply, "{question}");
+    }
+}
