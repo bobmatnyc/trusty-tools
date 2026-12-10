@@ -13,14 +13,21 @@
 //! must start with the RTF header and plain text must not start with an RTF or
 //! EPS header, since `pbcopy` reads those headers as the type; RTF that
 //! embeds, links or runs content ([`ACTIVE_RTF_WORDS`]) is refused. `Inner::paste`
-//! reads the prior clipboard (RTF first), writes the text, sends `cmd+v` to the
-//! granted window, confirms by read-back, waits [`RESTORE_SETTLE`] and writes
-//! the prior clipboard back. The restore runs on every path after the prior
-//! read, failed write and failed key included; a failed restore clears the
-//! clipboard and answers `clipboard_restore_failed`. A prior clipboard that
-//! cannot be read, is over [`MAX_BYTES`], is not UTF-8 or reads empty (an
-//! image or a file, which `pbpaste` cannot return) refuses the paste before
-//! anything is written. The audit records byte counts, never text.
+//! reads the clipboard's type list and refuses `paste_prior_not_text` unless
+//! every type is in [`TEXT_TYPES`] (a file, an image, HTML or any other type
+//! could not be written back); a failed or unparsable list read refuses
+//! `clipboard_error`. It reads the prior clipboard (RTF first), writes the text,
+//! checks the granted window is the app's front window (else
+//! `paste_window_not_front`), sends `cmd+v`, confirms by read-back, waits
+//! [`RESTORE_SETTLE`] and writes the prior clipboard back. The restore runs on
+//! every path after the prior read, failed write, refused window and failed key
+//! included; a failed restore clears the clipboard and answers
+//! `clipboard_restore_failed`. A prior clipboard that cannot be read, is over
+//! [`MAX_BYTES`], is not UTF-8 or is empty refuses the paste before anything
+//! is written. The audit records byte counts, never text.
+//! Limits: the key goes to the element with focus inside the granted window,
+//! whichever it is; an app that reads the clipboard after the settle pastes
+//! the restored prior content instead.
 //! Test: `tests/paste.rs`.
 
 use std::time::Duration;
@@ -46,10 +53,24 @@ pub const RESTORE_SETTLE: Duration = Duration::from_millis(250);
 const RTF_HEADER: &str = "{\\rtf";
 /// The header `pbcopy` reads as Encapsulated PostScript.
 const EPS_HEADER: &str = "%!PS";
+/// Clipboard types the restore writes back whole: plain text and RTF, with
+/// their legacy names. Any other type, `dyn.` aliases included, refuses (#13165).
+pub const TEXT_TYPES: [&str; 8] = [
+    "public.utf8-plain-text",
+    "public.utf16-plain-text",
+    "public.utf16-external-plain-text",
+    "public.plain-text",
+    "public.rtf",
+    "NSStringPboardType",
+    "NSRTFPboardType",
+    "com.apple.traditional-mac-plain-text",
+];
+/// The code of a paste whose granted window is not its app's front window.
+pub const NOT_FRONT: &str = "paste_window_not_front";
 /// RTF control words that embed, link or run other content: fields
 /// (`HYPERLINK`, `INCLUDEPICTURE`, `INCLUDETEXT`, DDE), OLE objects and their
 /// data, and form-field data. A paste carrying one is refused (#13165).
-pub const ACTIVE_RTF_WORDS: [&str; 12] = [
+pub const ACTIVE_RTF_WORDS: [&str; 18] = [
     "field",
     "fldinst",
     "fldrslt",
@@ -62,6 +83,13 @@ pub const ACTIVE_RTF_WORDS: [&str; 12] = [
     "objupdate",
     "datafield",
     "datastore",
+    "objocx",
+    "template",
+    // Drawing objects: shape groups carry pictures and properties.
+    "shp",
+    "shpinst",
+    "sp",
+    "sn",
 ];
 
 /// The first [`ACTIVE_RTF_WORDS`] control word in `text`, lowercased.
@@ -178,7 +206,8 @@ impl<L: Launcher> Inner<L> {
     /// `rtf_paste_restores_a_rich_prior_clipboard`,
     /// `paste_restores_the_clipboard_when_the_key_fails`,
     /// `paste_restores_the_clipboard_when_the_write_fails`,
-    /// `failed_restore_clears_the_clipboard`.
+    /// `failed_restore_clears_the_clipboard`, `failed_restore_and_clear_report_it`,
+    /// `prior_clipboard_with_other_types_is_refused_before_any_write`.
     pub(crate) fn paste(
         &mut self,
         args: &Map<String, Value>,
@@ -193,6 +222,20 @@ impl<L: Launcher> Inner<L> {
         let mut audit = Map::new();
         audit.insert("paste_format".into(), json!(format));
         audit.insert("clipboard_bytes".into(), json!(text.len()));
+        // #13165: only a clipboard of plain text and RTF comes back whole.
+        let types = match pb.types() {
+            Ok(t) => t,
+            Err(e) => return (failed("clipboard_error", &e), Outcome::Known, audit),
+        };
+        audit.insert("prior_types".into(), json!(types.len()));
+        if let Some(other) = types.iter().find(|t| !TEXT_TYPES.contains(&t.as_str())) {
+            let detail = format!("the clipboard holds {other}, which could not be restored");
+            return (
+                failed("paste_prior_not_text", &detail),
+                Outcome::Known,
+                audit,
+            );
+        }
         let prior = match pb.read_rich(MAX_BYTES + 1) {
             Ok(p) => p,
             Err(e) => return (failed("clipboard_error", &e), Outcome::Known, audit),
@@ -206,13 +249,11 @@ impl<L: Launcher> Inner<L> {
                 audit,
             );
         }
-        // #13165: `pbpaste` reads an image or a file as empty, and that copy
-        // could not be written back, so an empty clipboard is refused too.
+        // #13165: an empty clipboard has nothing to restore; fail closed.
         let prior = match String::from_utf8(prior) {
             Ok(p) if !p.is_empty() => p,
             _ => {
-                let detail = "the clipboard holds no text (an image, a file or nothing), \
-                              so it could not be restored";
+                let detail = "the clipboard holds no UTF-8 text, so it could not be restored";
                 return (
                     failed("paste_prior_not_text", detail),
                     Outcome::Known,
@@ -241,7 +282,28 @@ impl<L: Launcher> Inner<L> {
     }
 
     /// Send `cmd+v` to the granted window, confirm by read-back, let the app read.
+    ///
+    /// Why: the key goes to the app's key window, which may not be the granted one.
+    /// What: refuses [`NOT_FRONT`] unless the app's frontmost normal window
+    /// (layer 0) in the window server's list is the granted window, read just
+    /// before the key; a failed list read refuses too.
+    /// Test: `paste_into_a_window_that_is_not_front_is_refused_and_restored`.
     fn paste_key(&mut self, scope: LeaseScope) -> (Value, Outcome) {
+        let windows = match self.windows.on_screen() {
+            Ok(w) => w,
+            Err(e) => return (failed(crate::window_order::UNAVAILABLE, &e), Outcome::Known),
+        };
+        let front = windows
+            .iter()
+            .find(|w| w.pid == scope.pid && w.layer == 0)
+            .map(|w| w.window_id);
+        if front != Some(scope.window_id) {
+            let detail = format!(
+                "window {} is not the app's front window ({front:?}); focus it first",
+                scope.window_id
+            );
+            return (failed(NOT_FRONT, &detail), Outcome::Known);
+        }
         let (mut reply, outcome) = self.drive("press_key", &driver_args(scope), scope);
         if reply["ok"] != json!(true) {
             return (reply, outcome);
