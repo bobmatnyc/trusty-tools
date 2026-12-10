@@ -44,7 +44,8 @@ pub const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run succ
 /// What: first-person singular "I've/I have stored|noted|remembered|recorded",
 /// "I stored", "I'll/I will remember", "it's/that's/this is now|safely
 /// stored", "it/that has been stored", "stored|noted (it|that) for later", a
-/// bare "Stored!", "Updated!", "Corrected." or "Noted!" sentence, and
+/// bare "Stored!", "Updated!", "Corrected." or "Noted!" sentence (a bare
+/// "Noted." is an acknowledgement, not a claim), and
 /// "saved|stored|added|updated|corrected|recorded|noted ... (in|to|into)
 /// (your|my|the) memory|palace" in one sentence. #13178 criterion 1 (update
 /// and correction): "I've updated|corrected" followed by it, that, this,
@@ -63,7 +64,8 @@ static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
         r"|\b(?:it|that|this)(?:['’]s|\s+is)\s+(?:now|safely)\s+stored\b",
         r"|\b(?:it|that)\s+has\s+been\s+stored\b",
         r"|\b(?:stored|noted)\s+(?:(?:it|that)\s+)?for\s+later\b",
-        r"|(?:^|[.!?]\s+)(?:stored|updated|corrected|noted)\s*[!.]",
+        // #13178: a bare "Noted." acknowledges a message; only "Noted!" claims a note.
+        r"|(?:^|[.!?]\s+)(?:(?:stored|updated|corrected)\s*[!.]|noted\s*!)",
         // #13178 criterion 1: an update or correction of the owner's facts.
         r"|\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?(?:updated|corrected)\s+",
         r"(?:it|that|this|your|my|the\s+(?:fact|record|entry|detail|name|date|number|value))\b",
@@ -178,7 +180,8 @@ fn own_words(text: &str) -> String {
 /// `super::tests::store_claims_tests::a_memory_claim_beside_only_a_file_save_gets_the_not_stored_line`,
 /// `super::tests::store_claims_tests::update_and_correction_claims_with_no_write_get_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_save_claim_beside_only_a_calendar_or_forget_write_is_not_backed`,
-/// `super::tests::store_claims_tests::no_call_record_fails_closed`.
+/// `super::tests::store_claims_tests::no_call_record_fails_closed`,
+/// `super::tests::store_claims_tests::a_bare_noted_acknowledgement_is_unchanged`.
 pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, str> {
     let kept = answer.trim_end();
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {

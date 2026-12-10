@@ -202,6 +202,17 @@ async fn ordinary_uses_of_the_words_are_unchanged() {
     }
 }
 
+/// Why: #13178 criterion 1 names a store, update or correction claim; a bare
+/// "Noted." acknowledges the message and claims none, so the history-replay
+/// answers in `engine_tests` stay unchanged. "Noted!" stays a claim.
+#[tokio::test]
+async fn a_bare_noted_acknowledgement_is_unchanged() {
+    for reply in ["Noted.", "Noted. I will call you Ann."] {
+        let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[], reply).await;
+        assert_eq!(answer, reply);
+    }
+}
+
 /// Why: #13178 criterion 1 names update and correction claims too; with no
 /// write in the turn each gets the not-saved line.
 #[tokio::test]

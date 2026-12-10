@@ -9,7 +9,8 @@ Fixed
   successful `memory_remember`: beside only another write it ends with a "Not
   stored" line instead. A plain "I've saved it" needs a successful
   `save_markdown` or `memory_remember`; a calendar, task or forget call does
-  not back it.
+  not back it. A bare "Noted." acknowledgement is not a claim and stays
+  unchanged; "Noted!" is.
 - The ask system prompt names the turn's write tools once, read from the tool
   registry the model is given, and says a save claim needs one of them to
   succeed in this turn. The static "your tools are read-only" line, which
