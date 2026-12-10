@@ -594,6 +594,105 @@ fn add_review_before_the_first_seed_survives_the_seed_11795() {
     );
 }
 
+/// Point the review-unseed marker at a path whose parent does not exist, so
+/// the marker reads as absent but cannot be written. A symlink, not a chmod,
+/// so the arm holds when the suite runs as root.
+#[cfg(unix)]
+fn make_marker_unwritable(config_dir: &std::path::Path) {
+    std::fs::create_dir_all(config_dir).unwrap();
+    std::os::unix::fs::symlink(
+        config_dir.join("missing-dir").join("marker"),
+        config_dir.join(REVIEW_UNSEED_MARKER),
+    )
+    .unwrap();
+}
+
+/// #11795: an unwritable marker fails the seed and removes nothing.
+///
+/// Why: a removal with no marker would run again after a later opt-in and
+/// delete the operator's byte-identical entry a second time.
+/// What: plants the old seed, makes the marker unwritable, seeds, and asserts
+/// an error naming the marker with the review entry still present. Fails on
+/// db982596ad, which removed the entry and only logged the marker failure.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn seed_errors_and_keeps_review_when_the_marker_is_unwritable_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+    plant_review(tmp.path(), canonical.clone());
+    make_marker_unwritable(tmp.path());
+
+    let err = seed_builtin_servers(tmp.path())
+        .expect_err("a marker that cannot be written must fail the seed");
+
+    assert!(
+        format!("{err:#}").contains(REVIEW_UNSEED_MARKER),
+        "the error must name the marker, got: {err:#}"
+    );
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&canonical),
+        "with no marker recorded, the removal must not happen"
+    );
+}
+
+/// #11795: `tm mcp add trusty-review` fails when it cannot record the marker.
+///
+/// Why: an opt-in written without the marker is removed by the next seed.
+/// What: makes the marker unwritable, adds review through [`add_server`], and
+/// asserts an error with no review entry written. Fails on db982596ad, which
+/// wrote the entry and only logged the marker failure.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn add_review_errors_when_the_marker_is_unwritable_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    make_marker_unwritable(tmp.path());
+
+    let result = add_server(tmp.path(), review, builtin_server_entry(review).unwrap());
+
+    assert!(
+        result.is_err(),
+        "a marker that cannot be written must fail the add, got: {result:?}"
+    );
+    let config = tmp.path().join(CLAUDE_JSON);
+    assert!(
+        !config.exists() || !read_servers(tmp.path()).contains_key(review),
+        "the entry must not be written without its marker"
+    );
+}
+
+/// #11795: a marker that cannot be stat'ed means "do not unseed".
+///
+/// Why: an unknown marker state must never delete an operator's entry.
+/// What: makes the marker a self-referencing symlink (stat fails with ELOOP,
+/// not NotFound), plants the old seed, seeds, and asserts the review entry
+/// stays and the seed still succeeds. Fails on db982596ad, whose `exists()`
+/// read the stat error as "absent" and removed the entry.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn seed_skips_the_unseed_when_the_marker_is_unstatable_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+    plant_review(tmp.path(), canonical.clone());
+    let marker = tmp.path().join(REVIEW_UNSEED_MARKER);
+    std::os::unix::fs::symlink(REVIEW_UNSEED_MARKER, &marker).unwrap();
+    assert!(marker.try_exists().is_err(), "the fixture must be unstatable");
+
+    seed_builtin_servers(tmp.path()).expect("an unstatable marker skips only the unseed");
+
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&canonical),
+        "an unknown marker state must not remove the entry"
+    );
+}
+
 // ─── #7422: `tm mcp add --project` writes the project's own `.mcp.json` ────
 
 /// A project with no `.mcp.json` gets one, holding just this server.
