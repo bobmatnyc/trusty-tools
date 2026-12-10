@@ -82,7 +82,8 @@ pub async fn call_with_timeout(method: &str, params: Value, timeout: Duration) -
 /// talk to or whose protocol check failed.
 ///
 /// Test: `client_refuses_an_unsupported_daemon_before_calling_it`,
-/// `client_calls_a_daemon_that_predates_the_handshake`.
+/// `client_calls_a_daemon_that_predates_the_handshake`,
+/// `palace_reclaim_apply_tests::call_at_keeps_the_unaudited_removal_code_where_reclaim_finds_it`.
 pub async fn call_at(
     socket: &Path,
     method: &str,

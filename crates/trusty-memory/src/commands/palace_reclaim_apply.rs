@@ -455,7 +455,8 @@ fn remove_drawers(
 /// error removed nothing and its export is dropped.
 /// What: true when the chain carries a wire [`RpcError`] with code
 /// [`crate::transport::CODE_UNAUDITED_REMOVAL`].
-/// Test: `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`.
+/// Test: `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`,
+/// `call_at_keeps_the_unaudited_removal_code_where_reclaim_finds_it`.
 fn removal_audit_lost(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
         c.downcast_ref::<RpcError>()

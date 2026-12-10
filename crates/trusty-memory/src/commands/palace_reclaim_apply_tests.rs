@@ -593,3 +593,59 @@ async fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
         "the entry must say the record was lost: {detail}"
     );
 }
+
+/// Why (#13235): the test above builds the wire `RpcError` itself, so it never
+/// runs `client::call_at`, the path the production remover takes. A `call_at`
+/// that flattened the daemon's error to text would leave it green while
+/// reclaim deleted exports again.
+/// What: a fake daemon on a temp socket answers `memory.drawer_delete` with
+/// code -32008; the real `call_at` must return an error that
+/// [`removal_audit_lost`] recognises.
+/// Test: itself. Reverted to `anyhow!("{method} failed: ...")`, `call_at`
+/// leaves no `RpcError` in the chain, so `removal_audit_lost` reads false.
+#[tokio::test]
+async fn call_at_keeps_the_unaudited_removal_code_where_reclaim_finds_it() {
+    use std::sync::Arc;
+    use trusty_common::uds::server::{RpcRouter, RpcServeOptions, serve_until};
+
+    // No `memory.protocol` method: `call_at` treats this as a daemon that
+    // predates the handshake and still sends the call.
+    let router = RpcRouter::new().typed::<serde_json::Value, serde_json::Value, _, _>(
+        "memory.drawer_delete",
+        |_| async {
+            Err(RpcError::new(
+                crate::transport::CODE_UNAUDITED_REMOVAL,
+                "drawer removed; audit record lost",
+            ))
+        },
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("fake-memory.sock");
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind");
+    let (_stop, shutdown) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        serve_until(
+            &listener,
+            Arc::new(router),
+            RpcServeOptions::default(),
+            async {
+                let _ = shutdown.await;
+            },
+        )
+        .await;
+    });
+
+    let err = crate::client::call_at(
+        &socket,
+        "memory.drawer_delete",
+        serde_json::json!({ "palace_id": "busy", "drawer_id": "d1" }),
+        Duration::from_secs(10),
+    )
+    .await
+    .expect_err("the fake daemon refuses the delete");
+
+    assert!(
+        removal_audit_lost(&err),
+        "call_at must keep the wire code -32008 in the chain: {err:#}"
+    );
+}
