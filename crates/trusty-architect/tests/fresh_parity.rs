@@ -1,7 +1,7 @@
 //! #12298: `il::fresh_checked` replays the golden recorded from `datg.py op_fresh` at Architect `78fc1e2888`.
 //!
-//! Why: the Architect made `fresh` fail closed after the S3 freeze (ar-Tfd@1209
-//! item 4): an act log that exists but cannot be read is stale, and so is a
+//! Why: the Architect made `fresh` fail closed after the S3 freeze (#12298,
+//! Architect `82c838b8b2` and `78fc1e2888`): an act log that exists but cannot be read is stale, and so is a
 //! SESSION block older than the newest act by more than the gap. The port must
 //! give the same exit code, stdout message and stderr lines.
 //! What: `tests/fixtures/fresh/gen.py` ran `datg.op_fresh` from the Architect

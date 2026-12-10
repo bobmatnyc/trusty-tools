@@ -49,7 +49,7 @@ pub fn fresh(paths: &Paths, since: Option<&str>, max_age: Option<f64>, now: f64)
 
 /// Why: a PM that logs acts but never rewrites its SESSION block looked fresh,
 /// and an unreadable act log was read as "no acts" (#12298, Architect
-/// `78fc1e2888` and `82c838b8b2`, ar-Tfd@1209 item 4).
+/// `78fc1e2888` and `82c838b8b2`).
 /// What: `datg.op_fresh` at `78fc1e2888`: [`fresh`], then stale when an act log
 /// exists but cannot be read, when no `written_at` is recorded, when the newest
 /// act's time is unreadable, or when it is more than the gap past the write.
