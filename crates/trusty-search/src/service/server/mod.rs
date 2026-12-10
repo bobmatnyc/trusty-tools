@@ -18,6 +18,8 @@ mod admin;
 mod components;
 mod contrib_graph;
 mod create_layout;
+// #13265: create on a registered id that is resident, parked, or restoring.
+mod create_parked;
 // #11655: size-cap validation and the not-applied signal on create.
 mod create_size_caps;
 // #12936: `extra_extensions` is set at registration only; never drop it silently.

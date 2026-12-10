@@ -401,9 +401,15 @@ Register a new (empty) index. Idempotent: re-registering an existing id returns
   exists there; a missing store is never created. Nothing is registered and no
   store is written. `PATCH /indexes/:id` refuses a new root the same way, and
   also answers `409` while a reindex holds that index.
+- **Response 200** (registered but parked, #13265): an id whose cold entry is
+  at the same root, or whose restore is in flight, answers
+  `{ "created": false, "reason": "already exists", "parked": true }` and opens
+  no second indexer. A failed cold entry, or one at another root, takes the
+  create path.
 - **Response 503** `index_corpus_unavailable` (#8499): the store is still
   open under an earlier registration of the same index (a deferred embed job
-  or an unfinished delete close). Carries `index_id`, `failure_kind`, and
+  or an unfinished delete close), or under a lazy load in flight, which the
+  `message` then names (#13265). Carries `index_id`, `failure_kind`, and
   `retryable: true`; nothing is registered. Retry.
 - **`colocated` (bool, optional, #8147)**: `false` keeps the store at
   `<data_dir>/indexes/<id>/` even when `<root_path>/.trusty-search/` already

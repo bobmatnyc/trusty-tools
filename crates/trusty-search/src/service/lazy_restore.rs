@@ -36,9 +36,10 @@ use crate::service::SearchAppState;
 /// stages from on-disk artifacts, constructs an `IndexHandle`, and registers it
 /// in `state.registry`. Idempotent if the index is already registered. After
 /// registering it clears the id's failed mark and consumes its cold entry
-/// (#12810).
+/// (#12810). The handle registers with its activity clock stamped (#13265).
 /// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
-/// `on_demand_registration_clears_a_stale_failed_mark`, and the
+/// `on_demand_registration_clears_a_stale_failed_mark`,
+/// `a_just_restored_non_member_is_not_parked_by_the_next_sweep`, and the
 /// lazy-warmboot integration test scenario.
 pub(crate) async fn restore_index_on_demand(
     state: &SearchAppState,
@@ -278,6 +279,9 @@ pub(crate) async fn restore_index_on_demand(
     // #8922: a persisted glob that does not parse is skipped, never applied
     // to every path; say so with the index id, and GET config reports it.
     crate::core::repo_config::report_invalid_restored_globs(&entry.id, &entry.exclude_globs);
+    // #13265: a finished restore is activity; the grace period starts here,
+    // not when the indexer was built before a minutes-long corpus open.
+    indexer.touch_activity();
     let handle = IndexHandle {
         id: id.clone(),
         indexer: Arc::new(tokio::sync::RwLock::new(indexer)),
