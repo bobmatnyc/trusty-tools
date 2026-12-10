@@ -242,7 +242,11 @@ impl AskEngine {
                 .and_then(|r| r.map_err(|e| e.to_string()));
         match found {
             Ok(None) => Ok(answer),
-            Ok(Some(action)) => Ok(format!("{answer}\n\n{}", approval::pending_block(&action))),
+            // #13237: before a closing thread-name line.
+            Ok(Some(action)) => Ok(writing::with_note(
+                &answer,
+                &approval::pending_block(&action),
+            )),
             Err(e) => {
                 tracing::warn!(error = %e, "ask: the pending action could not be read");
                 Err(AskError::PendingAction(e))
