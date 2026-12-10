@@ -41,8 +41,10 @@ class ListMemo:
         self._store = store
         self._fcache = {}    # coll -> {file name: ((mtime_ns, size, inode), doc or None)}
         self._llock = threading.Lock()   # one directory scan at a time per store (single-flight)
-        self._reval = None   # the background revalidation thread (#12717), one at a time
-        self._lcache = {}    # coll -> ((dir mtime_ns, dir inode), doc list, scan start ns)
+        self._reval = None   # the background scan thread (#12717), one at a time (it holds _llock)
+        self._wgen = 0       # bumped by invalidate(): a scan that began before one does not store its list
+        self._mlock = threading.Lock()   # makes a scan's check-and-store and invalidate's bump-and-clear mutually exclusive
+        self._lcache = {}    # coll -> ((dir mtime_ns, dir inode), doc list, scan start ns, settled)
 
     def docs(self, coll):
         """plain_docs through the per-file parse cache; a file is read and parsed again only when its
@@ -53,8 +55,10 @@ class ListMemo:
         memoised against the directory's (mtime_ns, inode): every store write is an atomic replace or an unlink in that
         directory, which moves its mtime. The memo is kept only when the directory had been quiet for LIST_SETTLE_NS when the
         scan began (a write inside the same clock tick would otherwise be missed) and is used for at most LIST_MAX_AGE_NS (an
-        in-place hand edit does not move the directory mtime; it shows up after at most that long, plus one scan). #12717: an
-        aged memo is re-scanned by a background thread, never inside the request. The docs are shared between callers: read-only."""
+        in-place hand edit does not move the directory mtime; it shows up after at most that long, plus one scan).
+        #12717: once a memo exists a request answers from it and never scans: a write by another process, an aged memo and a
+        memo taken inside the settle window are re-scanned by one background thread (the list is up to one scan old). The
+        store's own writes call invalidate(), so the next request scans and shows them. The docs are shared: read-only."""
         cdir = os.path.join(self._store.root, coll)
         cache = self._fcache.setdefault(coll, {})
         try:
@@ -66,14 +70,18 @@ class ListMemo:
         stamp = (dst.st_mtime_ns, dst.st_ino)
         begin = time.time_ns()
         memo = self._lcache.get(coll)
-        if memo is not None and memo[0] == stamp:
-            if begin - memo[2] >= LIST_MAX_AGE_NS:   # #12717: the hand-edit check runs off the request path; this request stats nothing
+        if memo is not None:
+            # #12717: a memo is always answered from, never waited past. A background scan picks up what changed: another
+            # process wrote (stamp differs), the memo is aged (a hand edit moves no directory mtime), or it was taken inside the
+            # settle window and that window is over. The store's own writes drop the memo, so they never meet an old list.
+            if (memo[0] != stamp or begin - memo[2] >= LIST_MAX_AGE_NS
+                    or (not memo[3] and begin - dst.st_mtime_ns > LIST_SETTLE_NS)):
                 self._revalidate_soon(coll)
             return list(memo[1])
-        # the directory CHANGED (or was never scanned): wait for a running scan, then re-check, so a write is never answered from the old list
+        # no memo (first call, or this store just wrote): scan here, one scan at a time
         self._llock.acquire()
         try:
-            return self._scan(coll, cdir, cache, stamp, dst)
+            return self._scan(coll, cdir, cache, stamp, dst, background=False)
         finally:
             self._llock.release()
 
@@ -96,19 +104,22 @@ class ListMemo:
         try:
             with self._store._read_lock():
                 dst = os.stat(cdir)
-                self._scan(coll, cdir, self._fcache.setdefault(coll, {}), (dst.st_mtime_ns, dst.st_ino), dst)
+                self._scan(coll, cdir, self._fcache.setdefault(coll, {}), (dst.st_mtime_ns, dst.st_ino), dst, background=True)
         except Exception as e:  # noqa: BLE001 - the old memo survives; log, and retry on a later request
             sys.stderr.write(f"dashboard_list_memo: revalidating {coll} failed: {type(e).__name__}: {e}\n")
         finally:
             self._llock.release()
 
-    def _scan(self, coll, cdir, cache, stamp, dst):
+    def _scan(self, coll, cdir, cache, stamp, dst, background):
         """The scan half of docs(); runs under _llock. Re-checks the memo first: a scan that finished while this thread
-        waited has already answered for this directory state."""
+        waited has already answered for this directory state. A background scan always stores its result (settled or not);
+        one in a request stores it only when settled, so a request that follows an own write inside the settle window keeps
+        scanning and sees an in-place edit at once. A scan during which invalidate() ran (_wgen moved) stores nothing."""
         begin = time.time_ns()
         memo = self._lcache.get(coll)
-        if memo is not None and memo[0] == stamp and begin - memo[2] < LIST_MAX_AGE_NS:
+        if memo is not None and memo[3] and memo[0] == stamp and begin - memo[2] < LIST_MAX_AGE_NS:
             return list(memo[1])
+        gen = self._wgen
         try:   # the old memo stays until the new list is complete (#12717): a request that arrives mid-scan still answers from it
             with os.scandir(cdir) as it:
                 ents = sorted((e for e in it if e.name.endswith(".json") and not e.name.startswith(".")), key=lambda e: e.name)
@@ -134,12 +145,18 @@ class ListMemo:
         for n in list(cache):
             if n not in seen:
                 cache.pop(n, None)
-        if begin - dst.st_mtime_ns > LIST_SETTLE_NS:
-            self._lcache[coll] = (stamp, list(out), begin)
-        else:
-            self._lcache.pop(coll, None)
+        settled = begin - dst.st_mtime_ns > LIST_SETTLE_NS
+        with self._mlock:   # check and store as one step against invalidate's bump and clear
+            if self._wgen == gen and (settled or background):
+                self._lcache[coll] = (stamp, list(out), begin, settled)
+            elif self._wgen == gen:
+                self._lcache.pop(coll, None)
         return out
 
     def invalidate(self):
-        """Drop every memoised list: the next shared read scans. The Store calls it on each of its own writes."""
-        self._lcache.clear()
+        """Drop every memoised list: the next shared read scans. The Store calls it on each of its own writes; a caller that
+        wrote through another Store or a child process calls Store.invalidate() so its next request does not answer from
+        the old list."""
+        with self._mlock:
+            self._wgen += 1
+            self._lcache.clear()

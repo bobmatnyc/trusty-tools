@@ -21,6 +21,7 @@ A set or update carrying meta/settings.technical_level or an item's level_overri
 (technical_level.refusal, #11064), whatever the schema mode.
 No network, no secrets.
 Test: tests/test_dashboard_store.py, tests/test_dashboard_jsonl.py, tests/test_dashboard_views_agree.py
+tests/test_dashboard_shared_read.py, tests/test_dashboard_items_list_memo.py (the list reads, #12717)
 """
 import copy
 import fcntl
@@ -318,6 +319,10 @@ class Store:
         the store's cached objects (dashboard_list_memo.py), so the caller must not mutate them; an unchanged file is not parsed."""
         with self._read_lock():   # #10679: never between the files of one batch
             return self._list_docs(coll, status, order_by, desc, limit, shared)
+
+    def invalidate(self):
+        """#12717: drop the memoised lists after a write this process made outside this Store (dashboard_list_memo.py)."""
+        self._lists.invalidate()
 
     def snapshot(self, colls):
         """{coll: list_docs(coll)} for every coll, read under one shared lock so they come from the same batch (#10679)."""
