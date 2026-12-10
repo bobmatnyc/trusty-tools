@@ -34,8 +34,13 @@ from test_longform_browser import GEO_IO, ProbeHandler, run_probe  # noqa: E402
 
 URL = "/design/md-editor.js"
 BUNDLE = design_assets.REPO_ROOT / design_assets.MD_EDITOR
-# #13102 AC7: what the page itself weighs before any editor loads. Raise it only on purpose.
-PAGE_BASELINE_BYTES = 26 * 1024
+# #13102 AC7 "initial page weight matches a recorded baseline". Recorded at d248440abf, the
+# commit before the editor: docs.html was 20718 bytes and requested these three /design/
+# assets. The editor adds only its inline loader and textarea fallback to the page. A change
+# to any of these numbers is a decision: record the new value in the same commit.
+BASELINE_ASSETS = {"/design/favicon.svg", "/design/tokens.css", "/design/foundry.css"}
+BASELINE_PAGE_BYTES = 20718
+EDITOR_LOADER_BYTES = 3520
 LIVE_CAP = 40  # the cap docs.html passes to createLazyViews
 OPEN_BOUND_MS = 5000  # 500 blocks rendered and the first read views mounted
 
@@ -98,8 +103,8 @@ class PageSourceTests(unittest.TestCase):
         self.assertNotIn('rel="modulepreload"', self.page)
         self.assertEqual(self.page.count("import("), 1, "one dynamic import, behind md()")
         loaded = set(re.findall(r'(?:href|src)="(/design/[^"]+)"', self.page))
-        self.assertEqual(loaded, {"/design/favicon.svg", "/design/tokens.css", "/design/foundry.css"})
-        self.assertLessEqual(len(self.page.encode()), PAGE_BASELINE_BYTES)
+        self.assertEqual(loaded, BASELINE_ASSETS, "no request added before the first view or edit")
+        self.assertEqual(len(self.page.encode()), BASELINE_PAGE_BYTES + EDITOR_LOADER_BYTES)
 
 
 LONG_PROBE = r"""<!doctype html><html><body>
