@@ -125,6 +125,59 @@ fn drive_to_dead(store: &RedbStore, start: i64) -> i64 {
     now
 }
 
+/// Publish ALICE's "m" and send it [`MAX_ATTEMPTS`] times through `take_due`
+/// alone, each at its due time; the last send's time and its ack deadline.
+fn send_until_the_last(store: &RedbStore) -> (i64, i64) {
+    store
+        .publish(ALICE, "m", json!(1), None, T0)
+        .expect("publish");
+    let (mut sent_at, mut due) = (T0, T0);
+    for attempt in 1..=MAX_ATTEMPTS {
+        sent_at = due;
+        assert_eq!(send(store, sent_at), [("m".to_string(), attempt)]);
+        // Read at the send time: nothing is due yet, so nothing is buried.
+        due = store
+            .expire(sent_at)
+            .expect("expire")
+            .next_due_ms
+            .expect("due");
+    }
+    assert_eq!(
+        due,
+        sent_at + ACK_TIMEOUT_MS,
+        "the last send waits its deadline"
+    );
+    (sent_at, due)
+}
+
+/// Assert ALICE has no pending message and one dead letter at `now`.
+fn assert_buried(store: &RedbStore, now: i64) {
+    let listed = store.list(Some(ALICE), now).expect("list");
+    assert_eq!((listed[0].pending, listed[0].dead_count), (0, 1));
+}
+
+/// #13158 M1: a stream reading at the last send's deadline, before the timer
+/// has run, dead-letters the message instead of sending it a sixth time.
+#[test]
+fn a_due_deadline_after_the_last_send_buries_instead_of_sending() {
+    let (_tmp, store) = open_store();
+    let (_, deadline) = send_until_the_last(&store);
+    assert!(send(&store, deadline).is_empty(), "no sixth send");
+    assert_buried(&store, deadline);
+}
+
+/// #13158 M1: a new stream releases the last unacked send at once; the send
+/// that follows dead-letters it instead of sending it a sixth time.
+#[test]
+fn a_release_after_the_last_send_buries_instead_of_sending() {
+    let (_tmp, store) = open_store();
+    let (sent_at, _) = send_until_the_last(&store);
+    let reopened = sent_at + 1;
+    store.release(ALICE, reopened).expect("release");
+    assert!(send(&store, reopened).is_empty(), "no sixth send");
+    assert_buried(&store, reopened);
+}
+
 #[test]
 fn seeded_jitter_delays_stay_under_the_cap() {
     let mut seen = std::collections::HashSet::new();
