@@ -591,7 +591,8 @@ impl AskEngine {
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         // #12832: each saved file is named in the reply the log records.
         // #12841: the final answer: no unbacked claim, no source file as artifact.
-        let answer = turn_settle::settle_saves(&answer, &self.home, &turn.calls);
+        // #13178: the owner's request is read too.
+        let answer = turn_settle::settle_turn_saves(&answer, question, &self.home, &turn.calls);
         // #12832 crit 10: a handoff without the article and teaser is not done.
         let session = self.file_session();
         let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
