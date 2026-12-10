@@ -118,7 +118,8 @@ pub(crate) fn warning_steps(seed: &ArchitectSeed) -> Vec<Step> {
 ///
 /// Why: #12878 — a relaunch reuses the seeded `CLAUDE.md`, so even the
 /// template missing from content is a warning there, never a stop.
-/// Test: `relaunch_warns_on_a_missing_seed_and_still_starts_12878`.
+/// Test: `relaunch_warns_on_a_missing_seed_and_still_starts_12878`,
+/// `relaunch_warns_on_a_missing_template_and_still_starts_12878`.
 pub(crate) fn warnings_of(seed: Result<ArchitectSeed, ArchitectSeedError>) -> Vec<Step> {
     match seed {
         Ok(seed) => warning_steps(&seed),

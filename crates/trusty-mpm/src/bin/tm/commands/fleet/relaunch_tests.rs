@@ -409,6 +409,30 @@ fn relaunch_warns_on_a_missing_seed_and_still_starts_12878() {
     );
 }
 
+/// #12878: a relaunch reuses the seeded `CLAUDE.md`, so content without the
+/// template warns (the seed load's error, naming the file) and still starts.
+#[test]
+fn relaunch_warns_on_a_missing_template_and_still_starts_12878() {
+    let checkout = super::super::tests::checkout_without("architect/templates/CLAUDE.md");
+    let root = std::fs::canonicalize(checkout.path()).unwrap();
+    SEED_ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    let report = fx.relaunch(ops);
+    SEED_ROOT.with(|r| *r.borrow_mut() = None);
+    let report = report.expect("a missing template does not stop the relaunch");
+    let text = report.render();
+    assert!(!report.failed(), "{text}");
+    assert!(calls().contains(&"start tm-architect".to_owned()), "{text}");
+    assert!(
+        text.contains("WARNING")
+            && text.contains("instructions/architect/templates/CLAUDE.md")
+            && text.contains(&root.display().to_string()),
+        "{text}"
+    );
+}
+
 /// #12839: a stopped record of a kind the daemon resumes still goes through
 /// the daemon's resume route (#12845); nothing is started or registered.
 #[test]
