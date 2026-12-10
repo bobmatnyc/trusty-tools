@@ -377,6 +377,9 @@ mod project_rules_tests;
 // #7892: `.mcp.json` follows Claude Code's own approval flow, so tm reports
 // that state rather than deciding it.
 pub mod project_mcp_approval;
+// #11795: `tm mcp add --project` writes the local `enabledMcpjsonServers`
+// approval an unattended session needs.
+pub mod project_mcp_local_approval;
 // #4880: the project skill tier redeploys on project-manifest change.
 pub mod project_skill_tier;
 // #6649: `tm doctor --fix-agents` sweeps bundled AGENT copies stranded at the
