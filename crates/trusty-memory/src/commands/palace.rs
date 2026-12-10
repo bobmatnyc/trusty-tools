@@ -106,11 +106,12 @@ pub enum PalaceAction {
         #[arg(long)]
         allow_short: bool,
     },
-    /// List drawers the dream and purge passes deleted, with the reason and,
-    /// for dedup, the surviving drawer and score (#8732).
+    /// List drawers removed from a palace, with the reason, the caller and,
+    /// for dedup, the surviving drawer and score (#8732, #13235).
     ///
     /// READ-ONLY. Reads the palace's `maintenance_deletions.jsonl`; safe with
-    /// the daemon up. User deletions (`memory_forget`) are not listed.
+    /// the daemon up. User deletions (`memory_forget`, the HTTP/UDS drawer
+    /// delete) are listed with reason `user_forget` and their caller.
     Deletions {
         /// Palace id.
         name: String,

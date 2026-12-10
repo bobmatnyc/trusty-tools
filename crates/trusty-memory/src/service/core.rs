@@ -12,6 +12,7 @@
 
 use crate::attribution::CreatorInfo;
 use crate::engine::PalaceRegistry;
+use crate::engine::maintenance_log::DeletionCaller;
 use crate::engine::palace::{Palace, PalaceId, RoomType};
 use crate::engine::palace_not_found::PalaceNotFound;
 use crate::engine::retrieval::RememberOptions;
@@ -752,8 +753,14 @@ impl MemoryService {
         let handle = self.open_handle(id)?;
         let uuid = Uuid::parse_str(drawer_id)
             .map_err(|_| ServiceError::bad_request("drawer_id must be a UUID"))?;
+        // #13235: the removal record names the requesting surface.
+        let caller = match source {
+            ActivitySource::Http => DeletionCaller::Http,
+            ActivitySource::Mcp => DeletionCaller::Mcp,
+            ActivitySource::Hook => DeletionCaller::Hook,
+        };
         let outcome = handle
-            .forget(uuid)
+            .forget_by(uuid, caller)
             .await
             .map_err(|e| ServiceError::internal(format!("forget: {e:#}")))?;
         // #8729: log before the lexical delete can fail; the drawer is gone.

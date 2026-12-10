@@ -12,6 +12,7 @@
 //! `dispatch_memory_list_*` in `tools::tests`.
 
 use crate::attribution::{CreatorInfo, CreatorSource, MCP_CLIENT_NAME};
+use crate::engine::maintenance_log::DeletionCaller;
 use crate::engine::palace::RoomType;
 use crate::engine::retrieval::{RecallScope, RememberOptions, list_drawers_in_wing};
 use crate::{ActivitySource, AppState, DaemonEvent, DaemonReadiness};
@@ -438,7 +439,11 @@ pub(crate) async fn handle_memory_forget(state: &AppState, args: Value) -> Resul
     let drawer_id = Uuid::parse_str(drawer_id_str)
         .map_err(|e| anyhow!("memory_forget: invalid drawer_id UUID: {e}"))?;
     let handle = open_palace_handle(state, &palace)?;
-    let outcome = handle.forget(drawer_id).await.context("forget")?;
+    // #13235: the removal record names the MCP tool as its caller.
+    let outcome = handle
+        .forget_by(drawer_id, DeletionCaller::Mcp)
+        .await
+        .context("forget")?;
     // #8729: log the removal before the lexical delete can fail — the drawer
     // is already gone from the primary store at this point.
     if outcome.is_deleted() {
