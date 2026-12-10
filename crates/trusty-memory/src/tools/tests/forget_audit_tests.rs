@@ -133,24 +133,62 @@ async fn http_drawer_delete_records_the_http_caller() {
     assert_eq!(records[0]["caller"], "http", "{records:?}");
 }
 
+/// Doc ids the BM25 corpus returns for `token`, polled until `expect_hits`
+/// holds or ~5 s pass. The index side of the lane is asynchronous (#231).
+async fn lexical_hits(
+    lane: &crate::bm25_lane::Bm25Lane,
+    palace: &str,
+    token: &str,
+    expect_hits: bool,
+) -> Vec<String> {
+    let mut last = Vec::new();
+    for _ in 0..100 {
+        last = lane
+            .search(palace, token, 10)
+            .await
+            .expect("bm25 search")
+            .into_iter()
+            .map(|h| h.doc_id)
+            .collect();
+        if last.is_empty() != expect_hits {
+            return last;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    last
+}
+
 /// Why (#13235, Fail-Open Check): a removal whose audit record cannot be
 /// written must not answer plain success. The drawer cannot be put back at
-/// that point, so the caller gets an error that says it is gone.
+/// that point, so the caller gets an error that says it is gone. The cleanup
+/// that follows a removal must still run, or the forgotten text stays
+/// lexically searchable.
 /// What: a directory where the journal file belongs makes every append fail;
 /// `memory_forget` must return an error naming the drawer and the lost
-/// record, and a retry must find the drawer already removed.
+/// record, the BM25 corpus must no longer return the drawer, and a retry
+/// must find the drawer already removed.
 /// Test: itself. Make `record_audited` return `Ok` on a failed append and the
-/// forget reports `deleted`.
-#[tokio::test]
+/// forget reports `deleted`. At 6273890686 the error returns before the BM25
+/// delete, so the corpus still holds the drawer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_forget_whose_audit_record_cannot_be_written_reports_an_error() {
     let (state, _tmp) = test_state();
+    let lane = crate::bm25_lane::Bm25Lane::with_limits(state.data_root.clone(), 3, None);
+    let state = state.with_bm25_lane(std::sync::Arc::clone(&lane));
     let palace = "forgetauditblocked";
+    let token = "zqxjblockedaudit";
     let drawer_id = remember_one(
         &state,
         palace,
-        "zqxjblockedaudit rollback runbook for the staging deployment window",
+        &format!("{token} rollback runbook for the staging deployment window"),
     )
     .await;
+    // The lane must be live first, or the post-forget check proves nothing.
+    let before = lexical_hits(&lane, palace, token, true).await;
+    assert!(
+        before.contains(&drawer_id),
+        "precondition: the drawer is in the BM25 corpus: {before:?}"
+    );
     let on_disk = palace_on_disk(&state, palace);
     std::fs::create_dir_all(journal_path(&on_disk.data_dir)).expect("block the journal");
 
@@ -174,6 +212,12 @@ async fn a_forget_whose_audit_record_cannot_be_written_reports_an_error() {
         msg.contains("caller mcp"),
         "the error must name the caller: {msg}"
     );
+    // #13235: the lexical delete still ran on the unaudited removal.
+    let after = lexical_hits(&lane, palace, token, false).await;
+    assert!(
+        after.is_empty(),
+        "the forgotten text must leave the lexical lane: {after:?}"
+    );
 
     let retried = dispatch_tool(
         &state,
@@ -186,4 +230,35 @@ async fn a_forget_whose_audit_record_cannot_be_written_reports_an_error() {
         retried["status"], "not_found",
         "the drawer is gone: {retried}"
     );
+    lane.shutdown().await;
+}
+
+/// Why (#13235): a client must tell "removed, audit record lost" apart from a
+/// failure that removed nothing, without reading the message.
+/// What: forgets a drawer over the raw JSON-RPC dispatcher with the journal
+/// blocked; the error must carry code `-32008`, not `-32603`.
+/// Test: itself. At 6273890686 the code is `-32603`.
+#[tokio::test]
+async fn memory_forget_over_rpc_answers_the_unaudited_removal_code() {
+    use crate::transport::rpc::{JsonRpcRequest, dispatch};
+    let (state, _tmp) = test_state();
+    let palace = "forgetauditrpc";
+    let drawer_id = remember_one(
+        &state,
+        palace,
+        "zqxjrpcaudit rollback runbook for the staging deployment window",
+    )
+    .await;
+    let on_disk = palace_on_disk(&state, palace);
+    std::fs::create_dir_all(journal_path(&on_disk.data_dir)).expect("block the journal");
+
+    let req = JsonRpcRequest {
+        jsonrpc: Some("2.0".to_string()),
+        id: Some(json!(1)),
+        method: "memory_forget".to_string(),
+        params: Some(json!({ "palace": palace, "drawer_id": drawer_id })),
+    };
+    let err = dispatch(&state, req).await.error.expect("an error frame");
+    assert_eq!(err.code, -32008, "{}", err.message);
+    assert!(err.message.contains(&drawer_id), "{}", err.message);
 }

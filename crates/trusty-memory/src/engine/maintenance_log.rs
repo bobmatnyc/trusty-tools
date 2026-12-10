@@ -181,6 +181,29 @@ pub struct UnauditedRemoval {
     pub cause: String,
 }
 
+impl UnauditedRemoval {
+    /// The `UnauditedRemoval` an [`EngineError`] from `forget_by` carries.
+    ///
+    /// Why (#13235): a caller must tell "removed, record lost" apart from a
+    /// failure that removed nothing, so it still finishes its cleanup.
+    /// What: looks through `EngineError::Other`'s internal chain.
+    /// Test: `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`.
+    // #13235: callers are the `server` surface.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn in_engine(e: &EngineError) -> Option<&Self> {
+        e.internal().and_then(|i| i.downcast_ref::<Self>())
+    }
+
+    /// The `UnauditedRemoval` an `anyhow` chain carries, directly or inside
+    /// an [`EngineError`] (#13235).
+    // #13235: callers are the `server` surface.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn find(e: &anyhow::Error) -> Option<&Self> {
+        e.downcast_ref::<Self>()
+            .or_else(|| e.downcast_ref::<EngineError>().and_then(Self::in_engine))
+    }
+}
+
 /// One journal line: a drawer a maintenance path deleted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaintenanceDeletion {
@@ -539,6 +562,10 @@ impl PalaceHandle {
         }
         // #13235: a refused record is reported, not folded into success.
         let audited = record_audited(self.data_dir.as_deref(), &rec);
+        if audited.is_err() {
+            // #13235: the audit error wins; the L1 failure is logged, not lost.
+            warn_masked(self, id, "L1 snapshot save", &l1_saved);
+        }
         // #8729: the drawer is gone from redb; its copy is recorded first.
         audited?;
         l1_saved?;
@@ -577,7 +604,12 @@ impl PalaceHandle {
         };
         // #9735: a split head takes every part with it, each journalled.
         let parts = self.forget_split_parts(id, caller).await;
-        // #13235: the lost record is the first thing the caller must hear.
+        // #13235: the lost record is the first thing the caller must hear;
+        // the failures it masks are logged, not discarded.
+        if audited.is_err() {
+            warn_masked(self, id, "L1 snapshot save", &l1_saved);
+            warn_masked(self, id, "split-part removal", &parts);
+        }
         audited?;
         // #8729: journalled before the L1 error surfaces; the row is gone.
         l1_saved?;
@@ -587,6 +619,23 @@ impl PalaceHandle {
         } else {
             ForgetOutcome::NotFound
         })
+    }
+}
+
+/// Log `result`'s error at `warn` when a lost audit record masks it (#13235).
+///
+/// Why: the audit error is the one a removal returns; an L1 save or split-part
+/// failure behind it would otherwise vanish without a trace.
+/// What: one `warn` line naming the palace, the drawer, the step and the cause.
+/// Test: `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`
+/// runs the path; the line itself is not asserted.
+fn warn_masked(handle: &PalaceHandle, drawer: Uuid, step: &str, result: &Result<()>) {
+    if let Err(e) = result {
+        tracing::warn!(
+            palace = %handle.id,
+            drawer = %drawer,
+            "#13235: {step} failed after the removal; returning the lost audit record instead: {e:#}"
+        );
     }
 }
 

@@ -39,7 +39,7 @@ pub mod rpc;
 pub mod uds;
 
 #[cfg(feature = "server")]
-pub use api_error::{ApiError, CODE_NOT_FOUND, CODE_REFUSED, ErrorKind};
+pub use api_error::{ApiError, CODE_NOT_FOUND, CODE_REFUSED, CODE_UNAUDITED_REMOVAL, ErrorKind};
 #[cfg(feature = "server")]
 pub use rpc::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, dispatch};
 pub use uds::{FOLDED_METHODS, METHOD_HEALTH, STREAM_METHODS, socket_path};

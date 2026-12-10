@@ -522,3 +522,74 @@ async fn reclaim_apply_removal_is_journaled_via_daemon_forget() {
         assert!(rec.drawer.is_none(), "a reclaim removal keeps no copy");
     }
 }
+
+/// Why (#13235): a removal whose audit record was lost reached reclaim as a
+/// generic error, so reclaim deleted the drawer's export as if nothing had
+/// been removed. The drawer was gone and so was its only copy.
+/// What: blocks the `busy` palace's journal with a directory, then runs the
+/// reviewed apply through the real `memory.drawer_delete` handler, its error
+/// mapped to the wire `RpcError` a daemon client receives. The fixture's
+/// export must stay, and its entry must read removed with a note naming the
+/// lost record.
+/// Test: itself. At 6273890686 the handler answers `-32603`, so reclaim
+/// deletes the export and marks the entry `Failed`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
+    use crate::engine::maintenance_log::journal_path;
+    crate::engine::retrieval::seed_shared_embedder_with_mock();
+    let s = scene(1);
+    let list = review(&s);
+    std::fs::create_dir_all(journal_path(&s.root.join("busy"))).expect("block the journal");
+    let state = crate::AppState::new(s.root.clone());
+    state.set_ready();
+    let rt = tokio::runtime::Handle::current();
+    let mut remover = |palace: &str, id: &str| -> Result<()> {
+        let params = serde_json::from_value(serde_json::json!({
+            "palace_id": palace, "drawer_id": id,
+        }))?;
+        tokio::task::block_in_place(|| {
+            rt.block_on(crate::transport::methods::palaces::delete_drawer(
+                &state, params,
+            ))
+        })
+        .map(|_| ())
+        .map_err(|e| {
+            anyhow::Error::new(trusty_common::uds::server::RpcError::from(e))
+                .context("memory.drawer_delete failed")
+        })
+    };
+    let mut env = ApplyEnv {
+        home: Some(&s.home),
+        now_unix: s.now,
+        date: DATE.into(),
+        reviewed_path: PathBuf::from("reviewed.json"),
+        remove_drawer: &mut remover,
+    };
+    let report = apply(&s.root, &list, &mut env).expect("apply");
+
+    let fixture = s.fixtures[0].id.to_string();
+    let export = trash(&s)
+        .join("busy/kg.redb.drawers")
+        .join(format!("{fixture}.json"));
+    assert!(
+        export.is_file(),
+        "the drawer is gone, so its export must stay: {}",
+        report.render_text()
+    );
+    let entry = report
+        .entries
+        .iter()
+        .find(|e| e.drawer_id.as_deref() == Some(fixture.as_str()))
+        .expect("the fixture has an entry");
+    assert_eq!(
+        entry.status,
+        EntryStatus::DrawerRemoved,
+        "{}",
+        report.render_text()
+    );
+    let detail = entry.detail.as_deref().unwrap_or_default();
+    assert!(
+        detail.contains("audit record"),
+        "the entry must say the record was lost: {detail}"
+    );
+}

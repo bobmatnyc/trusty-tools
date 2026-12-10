@@ -12,9 +12,9 @@
 //! `dispatch_memory_list_*` in `tools::tests`.
 
 use crate::attribution::{CreatorInfo, CreatorSource, MCP_CLIENT_NAME};
-use crate::engine::maintenance_log::DeletionCaller;
+use crate::engine::maintenance_log::{DeletionCaller, UnauditedRemoval};
 use crate::engine::palace::RoomType;
-use crate::engine::retrieval::{RecallScope, RememberOptions, list_drawers_in_wing};
+use crate::engine::retrieval::{ForgetOutcome, RecallScope, RememberOptions, list_drawers_in_wing};
 use crate::{ActivitySource, AppState, DaemonEvent, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
@@ -424,8 +424,11 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
 /// slug, keys the lane — `open_palace` follows aliases and the writer indexed
 /// under the resolved id (#5036). A real removal is logged through
 /// [`log_user_forget`] before the BM25 delete runs, so a failing lexical lane
-/// cannot suppress the line (#8729).
+/// cannot suppress the line (#8729). #13235: a removal whose audit record was
+/// lost still runs the log, the BM25 delete and the event, then returns the
+/// `UnauditedRemoval` error.
 /// Test: `tests/bm25_forget_delete.rs::a_forgotten_drawer_leaves_the_lexical_corpus`,
+/// `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`,
 /// `service::core_tests::a_user_forget_logs_palace_drawer_and_source_once_deleted`,
 /// `service::core_tests::a_user_forget_is_logged_even_when_the_lexical_delete_fails`,
 /// `forget_fails_loudly_when_the_lexical_lane_cannot_confirm_the_delete`,
@@ -439,18 +442,32 @@ pub(crate) async fn handle_memory_forget(state: &AppState, args: Value) -> Resul
     let drawer_id = Uuid::parse_str(drawer_id_str)
         .map_err(|e| anyhow!("memory_forget: invalid drawer_id UUID: {e}"))?;
     let handle = open_palace_handle(state, &palace)?;
-    // #13235: the removal record names the MCP tool as its caller.
-    let outcome = handle
-        .forget_by(drawer_id, DeletionCaller::Mcp)
-        .await
-        .context("forget")?;
+    // #13235: the removal record names the MCP tool as its caller. A removal
+    // whose record was lost still runs the cleanup below, then reports it.
+    let (outcome, audit_lost) = match handle.forget_by(drawer_id, DeletionCaller::Mcp).await {
+        Ok(outcome) => (outcome, None),
+        Err(e) if UnauditedRemoval::in_engine(&e).is_some() => (
+            ForgetOutcome::Deleted,
+            Some(anyhow::Error::new(e).context("forget")),
+        ),
+        Err(e) => return Err(anyhow::Error::new(e).context("forget")),
+    };
     // #8729: log the removal before the lexical delete can fail — the drawer
     // is already gone from the primary store at this point.
     if outcome.is_deleted() {
         log_user_forget(handle.id.as_str(), &palace, drawer_id, ActivitySource::Mcp);
     }
     // #5053: the lexical lane is the other place this drawer's text lives.
-    bm25_delete_document(state, handle.id.as_str(), drawer_id).await?;
+    let lexical = bm25_delete_document(state, handle.id.as_str(), drawer_id).await;
+    match (&audit_lost, lexical) {
+        (None, Err(e)) => return Err(e),
+        // #13235: the lost audit record is the error this call returns.
+        (Some(_), Err(e)) => tracing::warn!(
+            palace = %palace, drawer = %drawer_id,
+            "#13235: lexical delete failed after a removal whose audit record was lost: {e:#}"
+        ),
+        (_, Ok(())) => {}
+    }
     // #5231: only a real deletion emits DrawerDeleted and reports "deleted".
     // A no-op used to do both, so an audit loop saw N delete events for zero
     // deletions.
@@ -465,6 +482,9 @@ pub(crate) async fn handle_memory_forget(state: &AppState, args: Value) -> Resul
     }
     // Issue #228: skip the per-write `StatusChanged` emit — the ticker
     // handles aggregate roll-ups.
+    if let Some(e) = audit_lost {
+        return Err(e);
+    }
     Ok(json!({ "status": outcome.as_str(), "drawer_id": drawer_id_str, "palace": palace }))
 }
 

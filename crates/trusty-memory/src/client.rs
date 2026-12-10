@@ -116,7 +116,12 @@ pub async fn call_at(
 
     match (response.result, response.error) {
         (Some(result), _) => Ok(result),
-        (None, Some(e)) => Err(anyhow!("{method} failed: {} ({})", e.message, e.code)),
+        // #13235: the wire error stays in the chain, so a caller can branch
+        // on its code; the top line reads as before.
+        (None, Some(e)) => {
+            let line = format!("{method} failed: {} ({})", e.message, e.code);
+            Err(anyhow::Error::new(e).context(line))
+        }
         // The daemon's own contract is that exactly one of the two is present.
         (None, None) => Err(anyhow!(
             "{method} answered with neither a result nor an error"
