@@ -138,7 +138,7 @@ class StoredLineTests(LiveCase):
     def test_a_pending_action_block_after_the_name_line_stays_whole(self) -> None:
         blk = "Pending action wa-0000000001 (reply yes to approve):\n```\nSend the note.\n```"
         tid = self.stored_raw(f"{LINES[0]}\n\n{blk}")
-        self.assertEqual(self.thread_turns(tid)[0]["reply"], f"{BODY}\n\n{blk}")
+        self.assertEqual(self.thread_turns(tid)[0]["reply"], f"{BODY}\n\n{LINES[0]}\n\n{blk}")  # #13196: not last, shown
 
 
 class MockTableTests(ChatCase):

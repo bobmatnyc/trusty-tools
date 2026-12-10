@@ -60,7 +60,7 @@ class NameFilterTests(unittest.TestCase):
     def test_whole_answer_split(self) -> None:
         self.assertEqual(thread_names.split_name("Answer.\n\nthread-name: Fixture plan"), ("Answer.", "Fixture plan"))
         self.assertEqual(thread_names.split_name("Answer only."), ("Answer only.", None))
-        self.assertEqual(thread_names.split_name("A\nthread-name:\nB"), ("A\nB", None))  # empty name: dropped, kept
+        self.assertEqual(thread_names.split_name("A\nthread-name:\nB"), ("A\nthread-name:\nB", None))  # #13196: not last
         self.assertEqual(thread_names.split_name("Totals\n```\n"), ("Totals\n```\n", None))  # no name: byte for byte
 
     def test_an_emphasised_name_line_never_shows(self) -> None:
