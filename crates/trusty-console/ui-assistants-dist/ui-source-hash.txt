@@ -1,4 +1,4 @@
 # Digest of the UI source this bundle was built from (#3606).
 # Written by scripts/stamp-ui-bundle.sh — regenerate by rebuilding, never by hand.
 # Verified by scripts/check-ui-bundle-freshness.sh (preflight-publish.sh CHECK 7).
-0c6e13be70507224d9707d39fb031d4e58cddb06 23
+f406743e0f65eb19df7e8d6fcc783b63fdb5673d 23
