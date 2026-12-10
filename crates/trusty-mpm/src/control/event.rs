@@ -5,11 +5,12 @@
 //! well-typed event enum means observers get structured data at zero per-byte
 //! allocation cost in the non-matching path, and the compiler ensures all
 //! variants are handled.
-//! What: defines [`SessionEvent`] (§7.3 of SPEC-SESSCTL-01) with all ten
-//! variants, plus supporting types [`ActivityKind`], [`StreamJsonEvent`],
-//! [`StopReason`], and [`BackendKind`].
-//! Test: `session_event_serialize` (serde round-trip), `stop_reason_display`
-//! in the inline test module. Observer-dispatch coverage in `registry` tests.
+//! What: defines [`SessionEvent`] (§7.3 of SPEC-SESSCTL-01), plus supporting
+//! types [`ActivityKind`], [`StreamJsonEvent`], [`StopReason`], and
+//! [`BackendKind`].
+//! Test: `session_event_serialize`, `session_event_variant_names_cover_all`,
+//! `activity_kind_serde_round_trip`, `stop_reason_display` in the inline test
+//! module. Observer-dispatch coverage in `registry` tests.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -84,8 +85,7 @@ pub struct StreamJsonEvent {
 /// Why: observers (SM agent, TUI) need structured labels for activity, not raw
 /// bytes, so they can trigger autonomy decisions or render helpful summaries.
 /// What: each variant corresponds to a recognizable pattern in session output.
-/// Test: regex-layer tests (Phase 3 / §8.2 scope); variants used here for type
-/// completeness.
+/// Test: `activity_kind_serde_round_trip`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActivityKind {
     /// Claude Code interactive prompt `> ` detected; session awaiting input.
@@ -129,9 +129,10 @@ pub struct DecisionPaneTail {
 /// the SM agent — subscribe to the same `broadcast::Sender<SessionEvent>` on
 /// `SessionActorHandle.event_tx`. A single well-typed enum keeps the fan-out
 /// cheap and keeps every consumer strongly typed.
-/// What: ten variants covering the complete session lifecycle per §7.3 of
-/// SPEC-SESSCTL-01.
-/// Test: `session_event_serialize`.
+/// What: one variant per session-lifecycle event in §7.3 of SPEC-SESSCTL-01.
+/// The test below lists every variant by exhaustive match, so this doc
+/// carries no count to go stale (#13100).
+/// Test: `session_event_serialize`, `session_event_variant_names_cover_all`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum SessionEvent {
     /// Session backend has started; the actor transitions to `Running`.
@@ -317,5 +318,170 @@ mod tests {
         ));
         let json = serde_json::to_value(&back).expect("serialize");
         assert!(json["PendingDecision"].get("pane_tail").is_none(), "{json}");
+    }
+
+    /// #13100: the variant name of `event`. No `_` arm, so a new
+    /// `SessionEvent` variant fails to compile here until it is listed.
+    fn session_event_variant_name(event: &SessionEvent) -> &'static str {
+        match event {
+            SessionEvent::Started { .. } => "Started",
+            SessionEvent::Output { .. } => "Output",
+            SessionEvent::ActivityParsed { .. } => "ActivityParsed",
+            SessionEvent::PendingDecision { .. } => "PendingDecision",
+            SessionEvent::Restarted { .. } => "Restarted",
+            SessionEvent::ObserverLagged { .. } => "ObserverLagged",
+            SessionEvent::ObserverCriticalLag { .. } => "ObserverCriticalLag",
+            SessionEvent::AuthFailed { .. } => "AuthFailed",
+            SessionEvent::Stopped { .. } => "Stopped",
+            SessionEvent::Failed { .. } => "Failed",
+        }
+    }
+
+    /// #13100: every `SessionEvent` variant is listed, and each one goes on
+    /// the wire tagged with its own variant name and reads back as itself.
+    #[test]
+    fn session_event_variant_names_cover_all() {
+        let id = ControlSessionId::new("p", 0);
+        let ts = Utc::now();
+        let events = vec![
+            SessionEvent::Started {
+                session_id: id.clone(),
+                backend: BackendKind::Tmux,
+                ts,
+            },
+            SessionEvent::Output {
+                session_id: id.clone(),
+                raw: "hello".into(),
+                structured: None,
+                ts,
+            },
+            SessionEvent::ActivityParsed {
+                session_id: id.clone(),
+                kind: ActivityKind::AwaitingInput,
+                summary: "prompt".into(),
+                ts,
+            },
+            SessionEvent::PendingDecision {
+                session_id: id.clone(),
+                prompt: "Proceed?".into(),
+                proposed_default: Some("y".into()),
+                ts,
+                pane_tail: None,
+            },
+            SessionEvent::Restarted {
+                session_id: id.clone(),
+                attempt: 1,
+                context_lost: true,
+                ts,
+            },
+            SessionEvent::ObserverLagged {
+                session_id: id.clone(),
+                dropped: 3,
+            },
+            SessionEvent::ObserverCriticalLag {
+                session_id: id.clone(),
+                dropped: 4,
+            },
+            SessionEvent::AuthFailed {
+                session_id: id.clone(),
+                backend: BackendKind::StreamJson,
+                reason: "expired".into(),
+                ts,
+            },
+            SessionEvent::Stopped {
+                session_id: id.clone(),
+                reason: StopReason::Requested,
+                ts,
+            },
+            SessionEvent::Failed {
+                session_id: id.clone(),
+                reason: "boom".into(),
+                ts,
+            },
+        ];
+        let names: Vec<&str> = events.iter().map(session_event_variant_name).collect();
+        assert_eq!(
+            names,
+            [
+                "Started",
+                "Output",
+                "ActivityParsed",
+                "PendingDecision",
+                "Restarted",
+                "ObserverLagged",
+                "ObserverCriticalLag",
+                "AuthFailed",
+                "Stopped",
+                "Failed",
+            ],
+            "one sample per SessionEvent variant"
+        );
+        for (event, name) in events.iter().zip(names) {
+            let json = serde_json::to_value(event).expect("serialize");
+            let tags: Vec<&String> = json.as_object().expect("tagged object").keys().collect();
+            assert_eq!(tags, [name], "wire tag for {name}: {json}");
+            let back: SessionEvent = serde_json::from_value(json).expect("deserialize");
+            assert_eq!(session_event_variant_name(&back), name);
+            assert_eq!(back.session_id(), &id);
+        }
+    }
+
+    /// #13100: the variant name of `kind`. No `_` arm, so a new
+    /// `ActivityKind` variant fails to compile here until it is listed.
+    fn activity_kind_variant_name(kind: &ActivityKind) -> &'static str {
+        match kind {
+            ActivityKind::AwaitingInput => "AwaitingInput",
+            ActivityKind::ToolUse { .. } => "ToolUse",
+            ActivityKind::Error { .. } => "Error",
+            ActivityKind::TestResult { .. } => "TestResult",
+            ActivityKind::GitOp { .. } => "GitOp",
+            ActivityKind::AuthPrompt => "AuthPrompt",
+            ActivityKind::SessionComplete => "SessionComplete",
+            ActivityKind::RateLimited => "RateLimited",
+        }
+    }
+
+    /// #13100: every `ActivityKind` variant, fields included, survives JSON.
+    #[test]
+    fn activity_kind_serde_round_trip() {
+        let kinds = vec![
+            ActivityKind::AwaitingInput,
+            ActivityKind::ToolUse {
+                name: "Bash".into(),
+            },
+            ActivityKind::Error {
+                excerpt: "Error: no such file".into(),
+            },
+            ActivityKind::TestResult {
+                passed: 7,
+                failed: 2,
+            },
+            ActivityKind::GitOp {
+                verb: "push".into(),
+            },
+            ActivityKind::AuthPrompt,
+            ActivityKind::SessionComplete,
+            ActivityKind::RateLimited,
+        ];
+        let names: Vec<&str> = kinds.iter().map(activity_kind_variant_name).collect();
+        assert_eq!(
+            names,
+            [
+                "AwaitingInput",
+                "ToolUse",
+                "Error",
+                "TestResult",
+                "GitOp",
+                "AuthPrompt",
+                "SessionComplete",
+                "RateLimited",
+            ],
+            "one sample per ActivityKind variant"
+        );
+        for kind in kinds {
+            let json = serde_json::to_string(&kind).expect("serialize");
+            let back: ActivityKind = serde_json::from_str(&json).expect("deserialize");
+            assert_eq!(back, kind, "round trip of {json}");
+        }
     }
 }
