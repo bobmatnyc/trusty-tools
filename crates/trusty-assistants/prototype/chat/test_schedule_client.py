@@ -110,11 +110,15 @@ const out = { history: [], posts };
   replies().forEach((r) => out.history.push(card(r)));
   // #13112: each reply in order: the scheduled label, or null for an ordinary reply; and the reply text.
   out.order = replies().map((r) => { const s = find(r, "sched-sent"), b = find(r, "bubble"); return [s ? s.textContent : null, b ? b.textContent : ""]; });
-  if (LIVE) {
+  const EVENTS = JSON.parse(process.argv[10] || "[]"); // [[event, data], ...] played in place of the one chunk
+  if (LIVE || EVENTS.length) {
     const n0 = replies().length;
     byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
     const es = sources[sources.length - 1];
-    if (process.argv[8] === "lost") {
+    if (EVENTS.length) {
+      for (const [k, d] of EVENTS) es.l[k]({ data: JSON.stringify(d) });
+      await tick(); await tick();
+    } else if (process.argv[8] === "lost") {
       // See #13125: the stream ends without its reply; follow() re-reads the thread, which saved it.
       SAVED.turns.push({ turn_id: "T1", at: "09:01", text: "go", attachments: [], reply: LIVE, state: "done" });
       es.onerror(); await tick(); await tick(); await tick();
@@ -141,14 +145,15 @@ const out = { history: [], posts };
 
 
 def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | None = None, down: bool = False,
-        lost: bool = False, scheduled: list | None = None) -> dict:
+        lost: bool = False, scheduled: list | None = None, events: list | None = None) -> dict:
     """One page load: ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it),
-    ``scheduled`` as the thread read's scheduled runs (#13112)."""
+    ``scheduled`` as the thread read's scheduled runs (#13112), ``events`` as one live turn's stream."""
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(HARNESS, encoding="utf-8")
         argv = ["node", str(script), str(PAGE), json.dumps(cases), origin, live, json.dumps(plans or []),
-                "down" if down else "up", "lost" if lost else "streamed", json.dumps(scheduled or [])]
+                "down" if down else "up", "lost" if lost else "streamed", json.dumps(scheduled or []),
+                json.dumps(events or [])]
         done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -199,6 +204,20 @@ class ScheduleCardPageTests(unittest.TestCase):
         self.assertEqual((got["history"], got["clicked"], got["posts"]), ([{"card": False, "note": None}], False, []))
         got = run([{"reply": answer(BLOCK), "extra": {"origin": "scheduled"}}])
         self.assertEqual((got["history"], got["posts"]), ([{"card": False, "note": None}], []))
+
+    # See #13112 crit 4: tool output never creates a task. The page never receives a tool's output: the server
+    # sends it to the ledger only and streams a bare ``tool`` state event (turn_stream.py ``emit_script``), and a
+    # saved turn keeps ``work`` steps (narration text, tool ms) and ``result``, the text after the last tool step
+    # (``Work.record``). A valid block in the text around a tool call, absent from the final answer, gives no card.
+    def test_a_block_in_a_turns_tool_step_work_but_not_its_final_answer_gets_no_card_and_no_post(self) -> None:
+        said = answer(BLOCK) + "\n"  # narration before the tool step
+        saved = {"reply": said + "Done.", "extra": {"work": [{"kind": "text", "text": said}, {"kind": "tool", "ms": 5}],
+                                                     "result": "Done."}}
+        events = [["chunk", {"text": said}], ["tool", {"state": "running"}], ["tool", {"state": "done"}],
+                  ["chunk", {"text": "Done."}], ["done", {}]]
+        got = run([saved], events=events)
+        self.assertEqual((got["history"], got["live"]), ([{"card": False, "note": None}], {"card": False, "note": None}))
+        self.assertEqual((got["clicked"], got["posts"]), (False, []))
 
     def test_a_live_answer_shows_the_card(self) -> None:
         got = run([], live=answer({"instruction": "Check the build", "rule": {"kind": "hourly"}}))

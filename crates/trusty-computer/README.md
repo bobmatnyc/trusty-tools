@@ -188,7 +188,7 @@ stops the daemon and exits the broker.
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
 | `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
-| `computer_verify` | Check a predicate on window state. |
+| `computer_verify` | Ask the driver's `verify_state` about a granted window. Takes only `pid`, `window_id` and `request_id`; checks no predicate. See "computer_verify" below. |
 | `computer_screenshot` | Image of the granted window only (PNG or JPEG, at most 8 MiB base64), when the grant names `screenshot_window`. Returns `window_id`, `pid`, `mime_type`, `width`, `height` and `image`, with no element, token or markdown. Refused when the AX tree is incomplete, a secure text field or a text field with a `value_description` shows, the capture is not proven to be the granted window, or the image is too large. A replay from the journal returns a note, not the image. |
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
@@ -210,6 +210,27 @@ stops the daemon and exits the broker.
 | `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
+
+### computer_verify
+
+`computer_verify` calls the driver's `verify_state` for one granted window. It
+accepts only `pid`, `window_id` and `request_id`. Any other key is refused
+`bad_args` before a driver call, so a caller cannot send an `expect`, a
+`timeout_ms` or a `stable_samples`.
+
+It does not check a recipient, message content or an element predicate. A
+`computer_verify` reply therefore does not prove that a chat is open on the
+right contact or that a field holds a given value; read the window with
+`computer_read` for that. Predicate support is tracked in #13167.
+
+The driver's `verify_state` at the 0.23.2 pin takes `pid` and `window_id` plus
+1 to 8 predicates, combined with AND. A predicate names either a `window`
+(`exists`, `bounds` with a pixel tolerance) or an `element` (a `selector` by
+`role` or `label_contains`, with `exists`, `value_equals`, `enabled` or
+`selected`). It samples the window until `stable_samples` consecutive samples
+agree or `timeout_ms` (default 5000, at most 10000) runs out. The status is
+`satisfied`, `unsatisfied` or `unknown`; `unknown` is never success, and a
+match inside web content is always `unknown`.
 
 Every action tool takes a `request_id`; the MCP server fills a uuid4 when it
 is omitted. A repeated id is answered from the journal and not run again.

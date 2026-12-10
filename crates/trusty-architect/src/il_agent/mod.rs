@@ -15,10 +15,12 @@
 pub mod cli;
 pub mod pulse;
 
-use crate::il::ilio::check::check;
+use crate::il::Ledger;
+use crate::il::ilio::dry::check_all;
 use crate::il::ilio::idre::{id_full, lookalike_full};
 use crate::il::ilio::{FIELDS, Lib, REQUIRED, mmdd, parse_block, relay_text};
 use crate::il::json::Json;
+use crate::il::ops::Ctx;
 use crate::pystr::{is_space, is_word, py_repr, strip};
 
 /// Store writes: the PM's only; an agent proposes them in `need:`.
@@ -362,7 +364,23 @@ fn field<'a>(rows: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+/// What the dry run of a handback check needs: `ilio.check` plans and dry-runs the block.
+pub struct Dry<'a, 'c> {
+    /// `$ILIO_WHO` or `tm-architect`: the `who` of an `act:` op.
+    pub who: &'a str,
+    /// The clock and `$DATG_SESSION` the planned ops run under.
+    pub ctx: &'a mut Ctx<'c>,
+    /// The ledger the commit dry run copies; `None` skips that step.
+    pub ledger: Option<&'a Ledger>,
+}
+
 /// `check_handback`: the agent's block rows, or the reject line to print.
+///
+/// Why: the PM retries an agent on the same rejects the write would give (#13041).
+/// What: NO-BLOCK, then WRITE-FIELD, then `check_all`'s first line (grammar,
+/// planning and the dry run), then the task, the dispatched task and the stamp.
+/// Test: `il_agent_handback_rejects_on_check_all_first_line_at_the_freeze`,
+/// `il_agent_recordings_replay_clean_against_the_port`.
 ///
 /// # Errors
 /// The `IL-REJECT ...` line.
@@ -371,6 +389,7 @@ pub fn check_handback(
     st: &Json,
     lib: &Lib,
     expect: Option<&str>,
+    dry: &mut Dry<'_, '_>,
 ) -> Result<Vec<(String, String)>, String> {
     let Some(rows) = parse_block(text) else {
         return Err(
@@ -385,7 +404,12 @@ pub fn check_handback(
             "IL-REJECT WRITE-FIELD {k}: agents never write the ledger; propose it in need:"
         ));
     }
-    if let Some(err) = check(text, st, lib) {
+    // #13041: `ilio.check` is `check_all(...)[0]`, planning and the dry run included, as the freeze uses.
+    let first = check_all(text, st, lib, dry.who, dry.ctx, dry.ledger)
+        .map_err(|e| format!("IL-REJECT INTERNAL il: {e}"))?
+        .into_iter()
+        .next();
+    if let Some(err) = first {
         return Err(err);
     }
     let given = field(&rows, "task").unwrap_or_default();
@@ -457,8 +481,14 @@ pub fn pulse_line(
 ///
 /// # Errors
 /// The `IL-REJECT ...` line.
-pub fn handback(text: &str, st: &Json, lib: &Lib, expect: Option<&str>) -> Result<String, String> {
-    let rows = check_handback(text, st, lib, expect)?;
+pub fn handback(
+    text: &str,
+    st: &Json,
+    lib: &Lib,
+    expect: Option<&str>,
+    dry: &mut Dry<'_, '_>,
+) -> Result<String, String> {
+    let rows = check_handback(text, st, lib, expect, dry)?;
     let (t, mm) =
         task(st, field(&rows, "task").unwrap_or_default(), "task").map_err(|e| e.to_string())?;
     let pulse = match pulse_line(&rows, t.s("id"), mm.as_deref()) {

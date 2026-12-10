@@ -191,7 +191,9 @@ fn valid_login(login: &str) -> bool {
 /// prints the fix to stderr and exits 1. Otherwise it removes the four token
 /// variables, exports the token as the one gh reads for `host`
 /// ([`token_var_for`]) and runs the real gh with the caller's arguments
-/// through [`rate_limit_tail`] (#10550). `Err` when a value cannot be quoted
+/// through [`rate_limit_tail`] (#10550). Before the token lookup it runs
+/// [`crate::core::gh_shim_cooldown::cooldown_head`] over `shim_root`, and each
+/// exit it reaches logs the call (#13083). `Err` when a value cannot be quoted
 /// safely.
 /// Test: `the_shim_script_names_the_login_and_never_a_token`,
 /// `a_ghes_shim_exports_gh_enterprise_token`,
@@ -199,6 +201,7 @@ fn valid_login(login: &str) -> bool {
 pub(crate) fn shim_script(
     verified: &VerifiedLogin,
     real_gh: &Path,
+    shim_root: &Path,
     bound_secs: u64,
 ) -> Result<String, String> {
     if !valid_login(&verified.login) {
@@ -211,6 +214,9 @@ pub(crate) fn shim_script(
     let host = quoted("host", &verified.host)?;
     let real = quoted("gh path", &real_gh.display().to_string())?;
     let dir = quoted("config dir", &verified.config_dir.display().to_string())?;
+    let root = quoted("shim root", &shim_root.display().to_string())?;
+    // #13083: the shared cooldown check and the call log open the script.
+    let cooldown = crate::core::gh_shim_cooldown::cooldown_head(login, &root);
     let var = token_var_for(&verified.host);
     let unset = TOKEN_VARS.join(" ");
     let env_u = TOKEN_VARS.map(|v| format!("-u {v}")).join(" ");
@@ -223,6 +229,7 @@ pub(crate) fn shim_script(
          # It holds no token: each gh call asks gh for that account's token and\n\
          # hands it to this one gh process only.\n\
          real={real}\n\
+         {cooldown}\
          token=$(\n\
          \x20 env {env_u} GH_CONFIG_DIR={dir} \"$real\" auth token --hostname {host} --user '{login}' &\n\
          \x20 pid=$!\n\
@@ -235,6 +242,7 @@ pub(crate) fn shim_script(
          )\n\
          if [ $? -ne 0 ] || [ -z \"$token\" ]; then\n\
          \x20 echo \"tm: gh account '{login}' has no token gh can read on {shown} (logged out, keychain locked, or gh did not answer within {bound_secs}s). Run: gh auth login --hostname {shown} (as {login}) or gh auth refresh -h {shown} -u {login}.\" >&2\n\
+         \x20 logcall 1\n\
          \x20 exit 1\n\
          fi\n\
          unset {unset}\n\
@@ -326,10 +334,15 @@ pub const RATE_LIMIT_UNKNOWN_KIND_MARKER: &str =
 /// Why: a refused GraphQL call answers HTTP 200 with an `errors` body; gh
 /// prints a partial body, `API rate limit (already )?exceeded` without a reset
 /// time, and exits 1 — the caller cannot tell when to come back.
-/// What: a tty stdout, `gh run watch` and any `--watch` call keep the plain
-/// `exec`, so a terminal and a stream are never held back. Every other call
-/// buffers stdout and stderr in a `mktemp -d` dir (a file, so no size bound;
-/// `exec` when `mktemp` fails). On exit 1 with the rate-limit text and no
+/// What: a tty stdout, `gh run watch` and any `--watch` call run gh unbuffered,
+/// so a terminal and a stream are never held back. Every other call buffers
+/// stdout and stderr in a `mktemp -d` dir (a file, so no size bound;
+/// unbuffered when `mktemp` fails). An unbuffered gh still runs as a reaped
+/// child, with [`crate::core::gh_shim_direct::DIRECT_FNS`] as its traps and
+/// exit, so the caller sees gh's exit or signal as under `exec` (#13083).
+/// The HUP, INT and TERM traps below are the buffered path's. The
+/// short-window branch also writes the login's cooldown stamp
+/// ([`crate::core::gh_shim_cooldown::stamp_write`]); every exit is logged. On exit 1 with the rate-limit text and no
 /// `HTTP <status>` (a REST quota, 403 or 429, passes through; #10550) it
 /// reads `remaining` and `reset` from one bounded REST `gh api rate_limit`
 /// call. With `remaining > 0` it prints one line naming a short-window or
@@ -357,7 +370,7 @@ pub const RATE_LIMIT_UNKNOWN_KIND_MARKER: &str =
 /// `a_call_with_no_rate_limit_passes_output_and_status_through_unchanged`,
 /// `a_non_rate_limit_graphql_error_passes_through_unchanged`,
 /// `a_large_buffered_output_passes_through_whole`,
-/// `a_watch_command_keeps_the_exec_path`, `a_tty_stdout_keeps_the_exec_path`.
+/// `a_watch_command_streams_unbuffered`, `a_tty_stdout_streams_unbuffered`.
 fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
     // #10550: gh runs in the background and the traps forward, bound and reap,
     // so a TERM-then-KILL supervisor never orphans gh or leaks the buffer dir.
@@ -367,21 +380,40 @@ fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
     // `remaining` gets the unknown-kind line, never the primary one. A
     // `retry-after` gh printed (`-i` headers, `GH_DEBUG`) is stated on both
     // non-primary lines.
+    // #13083: a tty, a watch or a failed `mktemp` runs gh unbuffered but still
+    // as a reaped child, not `exec`, so its exit code reaches the call log;
+    // `reap_direct` and `mirror` keep `exec`'s signals and exit as seen above.
+    use crate::core::gh_shim_direct::DIRECT_FNS;
+    let stamp = crate::core::gh_shim_cooldown::stamp_write(login);
     format!(
-        "[ -t 1 ] && exec \"$real\" \"$@\"\n\
-         case \" $* \" in *' --watch '*|*' --watch='*) exec \"$real\" \"$@\" ;; esac\n\
-         [ \"$1 $2\" = 'run watch' ] && exec \"$real\" \"$@\"\n\
-         out=$(mktemp -d 2>/dev/null) || exec \"$real\" \"$@\"\n\
-         trap 'rm -rf \"$out\"' EXIT\n\
+        "direct=\n\
+         [ -t 1 ] && direct=1\n\
+         case \" $* \" in *' --watch '*|*' --watch='*) direct=1 ;; esac\n\
+         [ \"$1 $2\" = 'run watch' ] && direct=1\n\
+         out=\n\
+         [ -n \"$direct\" ] || out=$(mktemp -d 2>/dev/null) || {{ out=; direct=1; }}\n\
+         trap '[ -z \"$out\" ] || rm -rf \"$out\"' EXIT\n\
          child=\n\
          {REAP_FN}\
-         trap 'reap 129 HUP' HUP\n\
-         trap 'reap 130 TERM' INT\n\
-         trap 'reap 143 TERM' TERM\n\
-         {{ \"$real\" \"$@\" <&9 9<&- >\"$out/1\" 2>\"$out/2\" & child=$!; }} 2>/dev/null 9<&0\n\
-         [ -n \"$child\" ] || {{ rm -rf \"$out\"; exec \"$real\" \"$@\"; }}\n\
+         {DIRECT_FNS}\
+         if [ -n \"$direct\" ]; then\n\
+         \x20 trap 'reap_direct HUP' HUP\n\
+         \x20 trap 'reap_direct INT' INT\n\
+         \x20 trap 'reap_direct TERM' TERM\n\
+         else\n\
+         \x20 trap 'reap 129 HUP' HUP\n\
+         \x20 trap 'reap 130 TERM' INT\n\
+         \x20 trap 'reap 143 TERM' TERM\n\
+         fi\n\
+         if [ -n \"$direct\" ]; then\n\
+         \x20 {{ \"$real\" \"$@\" <&9 9<&- 2>&8 8>&- & child=$!; }} 8>&2 2>/dev/null 9<&0\n\
+         else\n\
+         \x20 {{ \"$real\" \"$@\" <&9 9<&- >\"$out/1\" 2>\"$out/2\" & child=$!; }} 2>/dev/null 9<&0\n\
+         fi\n\
+         [ -n \"$child\" ] || {{ [ -z \"$out\" ] || rm -rf \"$out\"; exec \"$real\" \"$@\"; }}\n\
          wait \"$child\"\n\
          status=$?\n\
+         [ -z \"$direct\" ] || mirror \"$status\"\n\
          if [ \"$status\" -eq 1 ] && grep -Eq 'API rate limit (already )?exceeded' \"$out/2\" && ! grep -Eq 'HTTP [0-9][0-9][0-9]' \"$out/2\"; then\n\
          \x20 said=$(grep -E -m 1 'API rate limit (already )?exceeded' \"$out/2\")\n\
          \x20 after=$(grep -h -i -o -E 'retry-after:[[:space:]]*[0-9]+' \"$out/1\" \"$out/2\" | head -n 1 | tr -cd '0-9')\n\
@@ -402,10 +434,13 @@ fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
          \x20 case \"$remaining\" in *[!0-9]*) remaining= ;; esac\n\
          \x20 if [ -n \"$remaining\" ] && [ \"$remaining\" -gt 0 ]; then\n\
          \x20   printf '%s\\n' \"{RATE_LIMIT_SHORT_WINDOW_MARKER} (gh account '{login}' on {shown}); the hourly GraphQL quota still has $remaining points left, so this is not the primary limit.$retry tm did not retry it. gh said: $said\" >&2\n\
+         {stamp}\
+         \x20   logcall 1\n\
          \x20   exit 1\n\
          \x20 fi\n\
          \x20 if [ -z \"$remaining\" ]; then\n\
          \x20   printf '%s\\n' \"{RATE_LIMIT_UNKNOWN_KIND_MARKER} (gh account '{login}' on {shown}); gh api rate_limit did not answer with the remaining quota, so tm cannot tell the primary limit from a secondary one.$retry tm did not retry it. gh said: $said\" >&2\n\
+         \x20   logcall 1\n\
          \x20   exit 1\n\
          \x20 fi\n\
          \x20 case \"$reset\" in\n\
@@ -414,10 +449,12 @@ fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
          \x20      when=\"it resets at ${{utc:-an unknown UTC time}} {RATE_LIMIT_RESET_EPOCH_OPEN}$reset)\" ;;\n\
          \x20 esac\n\
          \x20 printf '%s\\n' \"{RATE_LIMIT_REFUSAL_MARKER} (gh account '{login}' on {shown}); $when. tm did not retry it. gh said: $said\" >&2\n\
+         \x20 logcall 1\n\
          \x20 exit 1\n\
          fi\n\
          cat \"$out/1\"\n\
          cat \"$out/2\" >&2\n\
+         logcall \"$status\"\n\
          exit \"$status\"\n"
     )
 }
@@ -454,7 +491,7 @@ pub(crate) fn write_gh_shim(
     real_gh: &Path,
     bound_secs: u64,
 ) -> Result<PathBuf, String> {
-    let script = shim_script(verified, real_gh, bound_secs)?;
+    let script = shim_script(verified, real_gh, &shim_root(state_root), bound_secs)?;
     let dir = shim_dir(state_root, verified);
     let fail = |what: &str, path: &Path, e: std::io::Error| {
         format!("cannot {what} {} ({e})", path.display())

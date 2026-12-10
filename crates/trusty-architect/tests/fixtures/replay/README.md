@@ -250,7 +250,7 @@ $R replay $D/brief-id/*.json -- <target>/debug/examples/replay_port brief-id
 
 ## il_agent (#12028 P1f)
 
-Fifty-one runs of the frozen Python reference, the Architect's
+Fifty-two runs of the frozen Python reference, the Architect's
 `il_agent.py`, recorded on 2026-11-27 and replayed in
 `tests/replay_il_agent.rs` against `examples/replay_port.rs il_agent`. Every
 recording is the recorder's capture of the reference's real output; none was
@@ -280,6 +280,7 @@ own inputs.
 | `handback-no-block`, `handback-empty-stdin`, `handback-write-field`, `handback-check-reject`, `handback-mismatch`, `handback-bad-expect`, `handback-no-stamp`, `handback-closed` | Every handback refusal, empty input |
 | `handback-no-created`, `handback-pulse-fails` | No pulse: no creation day, a pulse the strict grammar refuses |
 | `state-missing`, `state-empty`, `state-bad-json`, `state-bad-shape` | Ledger errors (exit 2) |
+| `handback-pct-stale` | #13041: a planning reject (PCT-STALE) reaches the handback check, recorded on 2026-12-09 from the freeze `2b2096bf06` |
 | `help*`, `bad-arg-*` | argparse paths |
 
 Not recorded: a run with no `$ILIO_PROJECT` or `$ILIO_DIR` reads beside the
@@ -312,6 +313,19 @@ ok   tests/fixtures/replay/il_agent/state-missing.json
 PASS: all fifty-one recordings replay clean against the port (exit 0), and
 `il_agent_recordings_replay_clean_against_the_port` reports
 `test result: ok. 1 passed; 0 failed`.
+
+`handback-pct-stale` (#13041) was recorded from the Architect freeze
+`2b2096bf06`, where `ilio.check` is `check_all[0]`: the grammar pass, then
+planning and a dry run of the apply path. The dry run copies the ledger into a
+`tempfile.mkdtemp` directory, so the run sets `TMPDIR={ROOT}` to keep it inside
+the sandbox; the directory is removed, so `writes` stays empty. The ledger is
+`handback-ok`'s with `pct: 40` on `qx-T01`:
+
+```sh
+$R record --out $D/handback-pct-stale.json --seed $S/il=il --seed $S/ilio=ilio \
+  --env ILIO_PROJECT=il --env ILIO_DIR=ilio --env 'TMPDIR={ROOT}' \
+  --stdin-file stdin.txt -- $P/ia_driver.py handback --task qx-T01@1115
+```
 
 ## verify_claim (#12028 P1g)
 
