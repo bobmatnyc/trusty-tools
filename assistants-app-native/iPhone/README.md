@@ -2,7 +2,7 @@
 
 ## Install and pair
 
-1. Open TestFlight on the iPhone or iPad using the Apple Account enrolled in the internal beta. Install Trusty Assistants. Version 0.1 build 6 adds the native iPad layout.
+1. Open TestFlight on the iPhone or iPad using the Apple Account enrolled in the internal beta. Install Trusty Assistants.
 2. On the Mac, unlock Trusty Assistants and open **Workspace → Settings → Paired devices**. Choose **Pair device** (called **Pair iPhone** in earlier Mac builds).
 3. Scan the code with the iPhone or iPad Camera. Open Trusty Assistants, tap **Pair this device**, and compare the displayed fingerprint with the pending request on the Mac. Approve the matching fingerprint with Touch ID.
 4. Unlock Trusty on that device using Face ID or Touch ID. It establishes its own signed session over HTTPS. Each additional device uses a fresh pairing code.
@@ -50,3 +50,9 @@ The TA API owns assistant selection defaults, thread identity and history, proje
 The Conversations sheet groups server threads by project and searches titles, assistants, and projects on the phone. A reply’s action menu can start a new conversation at that reply. The app sends the parent and turn IDs to TA and opens the returned child. Its transcript and link to the original come from the server.
 
 For future features, start with the TA operation and its actual result. Put reply-specific actions on the reply, conversation-wide actions in conversation navigation, and composition actions beside the draft. Indicate success when the API confirms it.
+
+## TestFlight releases
+
+Increment `CURRENT_PROJECT_VERSION` in `project.yml` for each new build and regenerate the Xcode project with `xcodegen generate`. A successful Trusty scheme build queues a Release archive and uploads it to the existing internal TestFlight beta. Builds with an already-uploaded version and number are skipped. Xcode uses the signed-in developer account on this Mac. A checkout with no `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` uploads nothing.
+
+Upload logs and local upload receipts are stored in `build/ios/TestFlight/` in this app directory. To retry a failed upload, run `python3 iPhone/Tools/publish-testflight.py <marketing-version> <build-number>` from this app directory. Confirm Apple has finished processing the build before announcing availability to testers.

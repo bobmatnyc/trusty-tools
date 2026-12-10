@@ -1,3 +1,4 @@
+import AVFAudio
 import UIKit
 import XCTest
 import LocalAuthentication
@@ -144,11 +145,6 @@ final class WakePhraseTests: XCTestCase {
 }
 
 final class InterruptionClipTests: XCTestCase {
-    func testClipEchoCanBeRemovedWithoutLosingUserContinuation() {
-        XCTAssertEqual(PhoneVoiceTurn.removingClip("Wait I’m listening, use Tuesday", phrase: "I'm listening", after: "Wait"), "Wait use Tuesday")
-        XCTAssertEqual(PhoneVoiceTurn.removingClip("Go ahead and use Tuesday", phrase: "Go ahead", after: "Go ahead"), "Go ahead and use Tuesday")
-    }
-
     @MainActor func testOfflineAcknowledgmentsAreBundled() {
         for name in ["voice-listening", "voice-go-ahead"] {
             let data = NSDataAsset(name: name)?.data
@@ -176,3 +172,150 @@ final class BedrockEnvelopeTests: XCTestCase {
         }
     }
 }
+
+@MainActor final class VoiceEntryModeTests: XCTestCase {
+    func testFirstTapWakesAndStandbyIsExplicit() {
+        let voice = PhoneVoice()
+        voice.toggleDialogue()
+        XCTAssertEqual(voice.mode, .awake)
+        voice.standby()
+        XCTAssertEqual(voice.mode, .standby)
+        voice.stop()
+    }
+}
+
+final class InterruptionGateTests: XCTestCase {
+    func testPlaybackAndResidualEchoNeverEnterRecognition() {
+        var gate = PhoneInterruptionGate()
+        gate.monitor(true)
+        for _ in 0..<30 { XCTAssertFalse(gate.retainForRecognition(rms: 0.08, seconds: 0.02)) }
+        gate.didPause(tail: 0.32)
+        for _ in 0..<15 { XCTAssertFalse(gate.retainForRecognition(rms: 0.06, seconds: 0.02)) }
+        for _ in 0..<30 { _ = gate.retainForRecognition(rms: 0.001, seconds: 0.02) }
+        XCTAssertFalse(gate.confirmed)
+    }
+
+    func testContinuedSpeechAfterDrainConfirmsInterruption() {
+        var gate = PhoneInterruptionGate()
+        gate.monitor(true)
+        gate.didPause(tail: 0.32)
+        for _ in 0..<17 { _ = gate.retainForRecognition(rms: 0.04, seconds: 0.02) }
+        XCTAssertFalse(gate.confirmed)
+        for _ in 0..<7 { XCTAssertTrue(gate.retainForRecognition(rms: 0.04, seconds: 0.02)) }
+        XCTAssertTrue(gate.confirmed)
+        gate.monitor(true)
+        XCTAssertFalse(gate.confirmed)
+        XCTAssertFalse(gate.retainForRecognition(rms: 0.04, seconds: 0.02))
+    }
+}
+
+#if TRUSTY_ACOUSTIC_TEST && !targetEnvironment(simulator)
+/// Run explicitly on an unlocked, quiet iPhone with the built-in speaker.
+@MainActor final class SpeakerAcousticTests: XCTestCase {
+    func testMicrophoneStartsOnFirstTapAfterRepeatedStops() async throws {
+        let capture = PhoneVoice()
+        defer { capture.stop() }
+        for _ in 0..<3 {
+            capture.toggleDialogue()
+            for _ in 0..<100 where !capture.listening && capture.issue == nil {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertTrue(capture.listening, capture.issue ?? "First tap did not start capture")
+            guard capture.listening else { return }
+            XCTAssertTrue(capture.engine.isRunning)
+            capture.stop()
+        }
+    }
+
+    func testMarinCannotSubmitOrInterruptHerOwnReply() async throws {
+        try await runSpeakerTrial(externalSpeech: false)
+    }
+
+    #if TRUSTY_EXTERNAL_SPEAKER_TEST
+    func testIndependentVoiceReachesPhone() async throws {
+        let capture = PhoneVoice()
+        defer { capture.stop() }
+        var words = ""
+        capture.onUtterance = { words = $0 }
+        capture.toggleDialogue()
+        for _ in 0..<100 where !capture.listening && capture.issue == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(capture.listening, capture.issue ?? "Capture did not start")
+        try Data(String(Int(Date().timeIntervalSince1970)).utf8).write(to: URL.cachesDirectory.appending(path: "external-speaker-ready"), options: .atomic)
+        for _ in 0..<150 where words.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(words.localizedCaseInsensitiveContains("weather"), "Independent speech did not reach recognition")
+    }
+
+    func testIndependentVoiceCanInterruptMarin() async throws {
+        try await runSpeakerTrial(externalSpeech: true)
+    }
+    #endif
+
+    private func runSpeakerTrial(externalSpeech: Bool) async throws {
+        let originalIdleSetting = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = originalIdleSetting }
+        let capture = PhoneVoice()
+        defer { capture.onPlaybackStop = nil; capture.stop() }
+        capture.toggleDialogue()
+        for _ in 0..<100 where !capture.listening && capture.issue == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(capture.listening, capture.issue ?? "Capture did not start")
+        guard capture.listening else { return }
+        let session = AVAudioSession.sharedInstance()
+        XCTAssertTrue(session.currentRoute.outputs.contains { $0.portType == .builtInSpeaker })
+        XCTAssertGreaterThan(session.outputVolume, 0)
+        let clip = try XCTUnwrap(NSDataAsset(name: "voice-go-ahead")?.data)
+        let samples = [UInt8](clip)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
+        let frames = samples.count / 2
+        let repeats = externalSpeech ? 24 : 5
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(frames * repeats)))
+        buffer.frameLength = buffer.frameCapacity
+        let output = try XCTUnwrap(buffer.floatChannelData?[0])
+        for index in 0..<Int(buffer.frameLength) {
+            let offset = (index % frames) * 2
+            output[index] = Float(Int16(bitPattern: UInt16(samples[offset]) | UInt16(samples[offset + 1]) << 8)) / 32768
+        }
+        var pauses = 0
+        var resumes = 0
+        var interruptions = 0
+        var submissions = [String]()
+        capture.onUtterance = { submissions.append($0) }
+        capture.onPlaybackStop = { interruptions += 1; capture.player.stop() }
+        capture.onPlaybackPause = { pause in
+            if pause { pauses += 1; capture.player.pause() } else { resumes += 1; capture.player.play() }
+        }
+        capture.setPlayback(active: true, text: "Go ahead")
+        let (drained, writer) = AsyncStream<Void>.makeStream()
+        capture.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable _ in writer.finish() }
+        capture.player.play()
+        if externalSpeech {
+            try Data(String(Int(Date().timeIntervalSince1970)).utf8).write(to: URL.cachesDirectory.appending(path: "external-speaker-ready"), options: .atomic)
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(20))
+            XCTFail("Playback did not drain; playing=\(capture.player.isPlaying), capture=\(String(describing: capture.issue)), interruptions=\(interruptions), pauses=\(pauses)/\(resumes), node=\(String(describing: capture.player.lastRenderTime)), state=\(capture.mode), engine=\(capture.engine.isRunning)")
+            writer.finish()
+        }
+        for await _ in drained {}
+        timeout.cancel()
+        capture.setPlayback(active: false)
+        if externalSpeech {
+            for _ in 0..<100 where submissions.isEmpty {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertEqual(interruptions, 1, "Pauses: \(pauses), resumes: \(resumes), capture: \(String(describing: capture.issue))")
+            XCTAssertEqual(submissions.count, 1)
+            XCTAssertTrue(submissions.first?.localizedCaseInsensitiveContains("weather") == true)
+        } else {
+            try await Task.sleep(for: .seconds(3))
+            XCTAssertTrue(capture.listening)
+            XCTAssertEqual(interruptions, 0)
+            XCTAssertTrue(submissions.isEmpty)
+        }
+    }
+}
+#endif
