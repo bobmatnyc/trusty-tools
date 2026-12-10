@@ -253,7 +253,7 @@ impl<L: Launcher> Inner<L> {
             // #11695: the driver brings the target app to the front to press a menu item.
             rec.insert("activates_app".into(), json!(true));
         }
-        if pointer::activates_app(&tool) || window_mgmt::activates_app(&tool) {
+        if pointer::activates_app(&tool, &args_map) || window_mgmt::activates_app(&tool) {
             // #11696: the driver fronts the app for a drag or a focus.
             rec.insert("activates_app".into(), json!(true));
         }
@@ -281,6 +281,13 @@ impl<L: Launcher> Inner<L> {
         };
         if !grant.tools.contains(needed) {
             return self.refuse(rec, "tool_not_granted", &tool);
+        }
+        // #13163: a click naming `modifiers` also needs its own flag (fails closed on the key).
+        if tool == pointer::CLICK_AT_TOOL
+            && args_map.contains_key("modifiers")
+            && !grant.tools.contains(pointer::MODIFIED_CLICK_FLAG)
+        {
+            return self.refuse(rec, "modified_click_not_granted", &tool);
         }
         if args_map
             .get("window_id")
