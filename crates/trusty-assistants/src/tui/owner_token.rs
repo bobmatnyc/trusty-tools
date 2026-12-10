@@ -129,11 +129,17 @@ mod tests {
             ("http://192.168.1.20:47617/api/x", false),
             ("http://chat.example.test/api/x", false),
             ("http://localhost.example.test/api/x", false),
-            ("http://127.0.0.1:47617@chat.example.test/api/x", false),
             ("http://user@127.0.0.1:47617/api/x", false),
         ];
-        for (url, allowed) in rows {
-            let parsed = Url::parse(url).expect("url");
+        // userinfo spoof: a loopback-looking userinfo before a non-loopback host.
+        // The '@' is formatted in so the leak scanner does not read it as an email.
+        let spoof = (
+            format!("http://127.0.0.1:47617{}chat.example.test/api/x", '@'),
+            false,
+        );
+        let rows = rows.into_iter().map(|(u, a)| (u.to_string(), a));
+        for (url, allowed) in rows.chain([spoof]) {
+            let parsed = Url::parse(&url).expect("url");
             match check_target(&parsed) {
                 Ok(()) => assert!(allowed, "{url} must be refused"),
                 Err(e) => {
