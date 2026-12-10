@@ -118,8 +118,12 @@ addEventListener("load", async () => {
     open(3); await sleep(150);
     out.edit_kind = kind(3);
     out.edit_value = value(3);
+    // #13102: count destroy() on the open editor; the re-render after a save must call it once.
+    const ed3 = field(3).mdEditor; let destroyed = 0;
+    if (ed3) { const d = ed3.destroy; ed3.destroy = () => { destroyed += 1; d.call(ed3); }; }
     type(3, "Second, edited in the page.");
     blk(3).querySelector(".block-save").click(); await sleep(600);
+    out.save_destroyed = ed3 ? destroyed : null;
     out.after_save = await disk();
     out.reload_hash = (await loaded()).file_hash;
     open(1); await sleep(150);
@@ -256,6 +260,10 @@ class DocumentViewBrowserTests(unittest.TestCase):
         self.assertEqual(self.got["after_save"], want.decode())
         # #13102 AC2: the file hash after the edit and a reload is the hash of exactly those bytes.
         self.assertEqual(self.got["reload_hash"], hashlib.sha256(want).hexdigest())
+
+    def test_a_save_destroys_the_open_editor_before_the_re_render(self) -> None:
+        # #13102: show() replaces #blocks; an edit view it does not destroy stays live.
+        self.assertEqual(self.got["save_destroyed"], 1 if self.bundle else None)
 
     def test_read_views_mount_only_with_the_bundle(self) -> None:
         if self.bundle:

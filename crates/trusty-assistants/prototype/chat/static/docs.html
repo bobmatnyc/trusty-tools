@@ -162,8 +162,8 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     document.querySelectorAll("#blocks .block").forEach((w) => lazy.observe(w));
   }
   function show(doc) {
-    st.doc = doc; st.editing = null;
-    if (lazy) { lazy.destroy(); lazy = null; }
+    st.doc = doc; st.editing = null; dropEditor($("blocks"));
+    lazy?.destroy(); lazy = null;
     $("doc-area").hidden = false;
     $("doc-title").textContent = rootName(doc.root) + " / " + doc.path;
     $("blocks").replaceChildren(...doc.blocks.map(blockEl));
@@ -205,7 +205,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     return wrap;
   }
   const panelOf = (wrap) => wrap.querySelector(".block-panel");
-  function dropEditor(wrap) { const h = wrap.querySelector(".md-edit"); if (h && h.mdEditor) h.mdEditor.destroy(); delete wrap.dataset.editing; }
+  function dropEditor(box) { for (const h of box.querySelectorAll(".md-edit")) h.mdEditor?.destroy(); delete box.dataset.editing; }
   function closePanel(wrap) { dropEditor(wrap); panelOf(wrap).replaceChildren(); wrap.querySelector(".block-body").hidden = false; st.editing = null; }
 
   // #13102: CodeMirror when the bundle loaded, else the textarea. Mod-S saves, Esc cancels;

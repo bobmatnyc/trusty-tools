@@ -39,7 +39,8 @@ jobs:
         run: python -m unittest discover -v
   # #13102: the shared Markdown editor the docs page loads. Install from the
   # committed lockfile, run vitest (4 workers), rebuild, then check the
-  # committed bundle's source digest and the 200 KiB gzip budget.
+  # committed bundle's source digest and the 200 KiB gzip budget, and that the
+  # rebuilt bundle's bytes equal the committed ones (AC11).
   md-editor:
     name: md-editor vitest, build and bundle budget
     runs-on: ubuntu-latest
@@ -67,3 +68,5 @@ jobs:
         run: pnpm test
       - name: Build (fails over budget)
         run: pnpm build
+      - name: Rebuilt bundle bytes equal the committed bundle
+        run: git diff --exit-code -- bundle/
