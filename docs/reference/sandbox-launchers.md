@@ -1,6 +1,6 @@
 # Sandbox launchers
 
-A live check that needs an isolated daemon starts it with one of these `scripts/` launchers (#9121). A hand-built daemon inherits bot tokens, loads the `.env.local` at or above its cwd (#9161), and reaches the per-user Keychain.
+A live check that needs an isolated daemon starts it with one of these `scripts/` launchers (#9121). A hand-built daemon inherits bot tokens, loads a local `.env` override file at or above its cwd (#9161), and reaches the per-user Keychain.
 
 | Launcher | Starts |
 |---|---|
