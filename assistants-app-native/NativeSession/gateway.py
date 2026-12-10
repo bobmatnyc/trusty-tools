@@ -85,11 +85,14 @@ def hold(stream, start, limit, clocks=sign_in_clocks, tick=30.0):
     return "eof"
 
 
+# #13199: a device turn's result carries its Bedrock round and AWS status in these headers;
+# only the bedrock-result route forwards them. ta-chat answers 409 rounds_unsupported past round 1.
+BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}})"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 
@@ -339,6 +342,10 @@ class Gateway(BaseHTTPRequestHandler):
             headers = {"Content-Type": "application/octet-stream" if upload else "application/json", "Accept": self.headers.get("Accept", "*/*")}
             if self.command == "GET" and "/chat/stream/" in self.path and self.headers.get("X-TA-Progress") == "1":
                 headers["X-TA-Progress"] = "1"
+            if self.path.endswith("/bedrock-result"):  # the device turn's result: its round and AWS status
+                for name in BEDROCK_RESULT_HEADERS:
+                    if self.headers.get(name) is not None:
+                        headers[name] = self.headers[name]
             if config_origin is not None:
                 headers["Origin"] = config_origin
             upstream.request(method, path, body=body or None, headers=headers)
