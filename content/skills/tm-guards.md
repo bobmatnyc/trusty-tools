@@ -38,7 +38,8 @@ Confirm three things before any switch:
 3. Proof that no credential is read: name each file and value the command
    touches. A command that prints a credential, dumps a process or pod
    environment, or reads a `.env`, key or launchd plist is not a false
-   positive.
+   positive. With `secrets = false` the guard no longer sees such a read in
+   a script body (§9), so read the body yourself.
 
 To reproduce a refusal without running anything, feed the call to the hook:
 `printf '%s' '<PreToolUse JSON>' | tm hook --pm-guard`. Output with
@@ -145,3 +146,6 @@ The egress guard and the shadow guard have no switch.
   record; `tm doctor` shows only that a key is off now.
 - With `secrets = false`, a script body the guard cannot read is not judged
   at all, so a credential print inside it is not seen.
+- With `secrets = false`, a readable script body that names and reads a secret
+  file (for example `.env` or `keys/app.pem`) is not refused. Only an inline
+  command that names the file (`cat ./.env`, `cat 'keys/app.pem'`) stays refused.

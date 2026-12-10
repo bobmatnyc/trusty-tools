@@ -10,8 +10,8 @@
 //! print, a launchd plist read, a nested dump, a `cat` of the project's local
 //! env file (`ENV_LOCAL`), a `Read` of `.env` and the GP-016, GP-008, GP-006
 //! and GP-005 fixtures still refuse.
-//! With no key, a `true` key or an unparseable file, the GP-007 Bash read
-//! still refuses; the key in the project's `.trusty-mpm.toml` lifts nothing.
+//! With no key, a `true` key or an unparseable file, the GP-056 row still
+//! refuses; the key in the project's `.trusty-mpm.toml` lifts nothing.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_rule_keys_13183::`.
 
 use trusty_common::install_paths::MPM_DIR_NAME;
@@ -187,9 +187,14 @@ fn secrets_off_keeps_the_other_checks_13183() {
 }
 
 /// 🔴 REGRESSION (#13183 AC3, Fail-Open Check): no table, no key, a `true`
-/// key and an unparseable file each keep the GP-007 Bash refusal.
+/// key and an unparseable file each keep the refusal of a LIFTED row. The
+/// probe is the GP-056 row, which the key really lifts (AC1,
+/// `secrets_off_lets_the_cited_false_positives_run_13183`), so a config read
+/// that returned `secrets = false` for these inputs turns the test red. A
+/// KEPT row would stay refused with the key off and prove nothing.
 #[test]
 fn a_missing_or_unparseable_key_keeps_the_refusal_13183() {
+    let (command, id) = LIFTED[3];
     for extra in [
         "",
         "\n[pm_guard.rules]\n",
@@ -200,8 +205,8 @@ fn a_missing_or_unparseable_key_keeps_the_refusal_13183() {
         let fx = fixture(extra);
         for path in PATHS {
             let env: Vec<(&str, &str)> = path.into_iter().collect();
-            let out = run(&fx, &bash_payload(&fx, CAT_ENV_LOCAL), &env, None);
-            assert!(refused_by(&out, "GP-007"), "{extra:?} {path:?}: {out}");
+            let out = run(&fx, &bash_payload(&fx, command), &env, None);
+            assert!(refused_by(&out, id), "{extra:?} {path:?}: {out}");
         }
     }
 }
