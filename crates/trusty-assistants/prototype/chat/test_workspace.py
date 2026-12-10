@@ -45,7 +45,7 @@ def tool_strings() -> list[str]:
 class Case(ServerCase):
     def call(self, path: str, body: Any = None, raw: bytes | None = None) -> tuple[int, Any]:
         data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-        req = urllib.request.Request(self.base + path, data=data)
+        req = urllib.request.Request(self.base + path, data=data, headers={"Origin": self.base})  # #13159: the page's Origin
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.load(r)

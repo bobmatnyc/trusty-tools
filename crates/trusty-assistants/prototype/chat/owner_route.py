@@ -71,6 +71,19 @@ def token_matches(presented: Optional[str], path: Optional[Path]) -> bool:
     return hmac.compare_digest(token.encode("ascii"), presented.encode("utf-8", "replace"))
 
 
+def has_owner_token(headers: Any, path: Optional[Path]) -> bool:
+    """Whether ``headers`` carry exactly one ``X-TA-Owner-Token`` equal to the token in ``path``.
+
+    Why: a POST with no ``Origin`` has no same-origin proof, so only the owner
+    token admits it (#13159). What: a missing, repeated or wrong header, or an
+    unusable token file, is False (fail closed).
+    Test: ``test_owner_token_guard.TurnRouteTests``, ``test_owner_token_guard.ThreadDeleteTests``,
+    ``test_owner_token_guard.EveryWriteRouteTests``, ``test_device_turn.AuthTests``.
+    """
+    values = headers.get_all(OWNER_TOKEN_HEADER) or []
+    return len(values) == 1 and token_matches(values[0], path)
+
+
 def check_tailnet_host(host: str) -> str:
     """Return ``host`` if it is an IPv4 address in the Tailscale CGNAT range ``TAILNET_NET``."""
     try:

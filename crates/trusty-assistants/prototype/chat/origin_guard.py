@@ -36,8 +36,8 @@ def origin_allowed(
 
     Why: a page on another site must not drive the prototype's write routes
     from the owner's browser, including through DNS rebinding.
-    What: no ``Origin`` header passes (curl, tests; browsers send one on every
-    POST). Otherwise the origin must be the page's own: ``http://127.0.0.1:<port>``
+    What: no ``Origin`` header passes here (browsers send one on every POST);
+    ``server.do_POST`` then requires the owner token for it (#13159). Otherwise the origin must be the page's own: ``http://127.0.0.1:<port>``
     or ``http://localhost:<port>`` for the bound port, or ``https://<Host>`` when
     the ``Host`` header names a tailnet ``*.ts.net`` host (the tailnet HTTPS entry
     that proxies here). ``http://<Host>`` for any other host is refused, so a

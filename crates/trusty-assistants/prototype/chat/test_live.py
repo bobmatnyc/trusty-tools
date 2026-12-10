@@ -105,8 +105,7 @@ class LiveCase(unittest.TestCase):
 
     def post(self, path: str, body: bytes, origin: str | None = None) -> tuple[int, Any]:
         headers = {"Content-Type": "application/json"}
-        if origin is not None:
-            headers["Origin"] = origin
+        headers["Origin"] = self.base if origin is None else origin  # #13159: the page's Origin by default
         req = urllib.request.Request(self.base + path, data=body, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=10) as r:

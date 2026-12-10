@@ -319,7 +319,8 @@ class RouteTests(ServedTree):
     def test_a_picked_file_attaches_through_the_shared_attach_route(self) -> None:
         status, data = self.docs("read", "0", "a.md")
         self.assertEqual(status, 200)
-        req = urllib.request.Request(self.base_url + "/api/chat/attach?name=a.md", data=data, method="POST")
+        req = urllib.request.Request(self.base_url + "/api/chat/attach?name=a.md", data=data, method="POST",
+                                     headers={"Origin": self.base_url})  # #13159: the page's Origin
         with urllib.request.urlopen(req, timeout=10) as r:
             att = json.load(r)
         self.assertEqual((att["name"], att["size"]), ("a.md", 5))

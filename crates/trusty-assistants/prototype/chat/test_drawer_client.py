@@ -139,7 +139,9 @@ async function stub() {
 }
 
 async function real() {
-  global.fetch = (url, opts) => globalThis.realFetch(base + url, opts);
+  // #13159: a browser sends the page's Origin on a POST; Node's fetch does not, so add it.
+  global.fetch = (url, opts) => globalThis.realFetch(base + url,
+    opts && opts.method === "POST" ? { ...opts, headers: { ...(opts.headers || {}), Origin: base } } : opts);
   global.EventSource = function (url) {
     const self = this; this.l = {}; this.closed = false;
     this.addEventListener = (k, f) => { self.l[k] = f; };

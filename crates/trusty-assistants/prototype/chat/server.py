@@ -48,7 +48,7 @@ origins to the POST check; ``--label`` is a build label for the page header.
 - ``GET <prefix>/threads/<id>/files/<name>``, ``<prefix>/chat/attachments/<id>``: ``turn_files.py`` (#12615).
 
 Every GET checks ``Host`` first (``host_allowed``) and every POST checks ``Origin``
-(``origin_allowed``), both in ``origin_guard.py``. Tool names, arguments and results go only to ``ToolLedger``, the server-side
+(``origin_allowed``), both in ``origin_guard.py``; a POST with no Origin needs the owner token (#13159). Tool names, arguments and results go only to ``ToolLedger``, the server-side
 stand-in for the Intent Ledger, keyed by turn id. No route serves it.
 Test: ``test_server.py``, ``test_workspace.py``, ``test_live.py``, ``test_assistants.py``, ``test_viz.py``, ``test_drawer.py``, ``test_doc_roots.py``, ``test_longform.py``, ``test_get_host.py``, ``test_threads.py``, ``test_reload.py``.
 
@@ -333,6 +333,11 @@ class ChatHandler(BaseHTTPRequestHandler):
         if not origin_allowed(origin, self.headers.get("Host"), port, self.server.allow_origins):
             self.close_connection = True  # body left unread
             self._json(HTTPStatus.FORBIDDEN, {"error": f"origin {origin!r} is not this page's origin"})
+            return
+        # #13159: no Origin is no same-origin proof; only the owner token admits the POST.
+        if origin is None and not owner_route.has_owner_token(self.headers, self.server.owner_route.token_file):
+            self.close_connection = True  # body left unread
+            self._json(HTTPStatus.FORBIDDEN, {"error": "owner_required"})
             return
         if doc_write_routes.serve_post(self, url.path):  # #12602: also checks Host
             return

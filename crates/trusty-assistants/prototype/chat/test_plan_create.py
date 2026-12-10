@@ -63,7 +63,7 @@ class PostHandler(BaseHTTPRequestHandler):
 
 def post(base: str, path: str, body: Any, origin: str | None = None) -> tuple[int, Any]:
     req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", **({"Origin": origin} if origin else {})})
+                                 headers={"Content-Type": "application/json", "Origin": origin or base})  # #13159
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, json.load(r)
