@@ -20,7 +20,7 @@
 //! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
 //! (#13164) to the broker's `zoom_window`, answered as an image part.
 //! #13163: `computer_scroll` naming `x` or `y` goes to the broker's
-//! `scroll_at` ([`routed_tool`]).
+//! `scroll_at` ([`routed_tool`]); `computer_click_at` may name `modifiers`.
 //! Test: `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
 //! `screenshot_result_is_an_image_part`.
 

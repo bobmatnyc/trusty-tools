@@ -498,7 +498,7 @@
  },
  {
   "name": "computer_click_at",
-  "description": "Left click at a window coordinate of the granted window, when the grant names coordinate_input; x and y are window-local with a top-left origin, in the coordinate space of the granted window image; refused unless the point lies inside the window's frame as the broker reads it just before the click.",
+  "description": "Left click at a window coordinate of the granted window, when the grant names coordinate_input; x and y are window-local with a top-left origin, in the coordinate space of the granted window image; refused unless the point lies inside the window's frame as the broker reads it just before the click. modifiers (cmd, shift, option) need the grant flag modified_click as well; a modified click activates the target app and is refused unless the granted window is on top at the point.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -521,6 +521,21 @@
     "request_id": {
      "type": "string",
      "description": "Idempotency key; a uuid4 is filled when omitted."
+    },
+    "modifiers": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "cmd",
+       "shift",
+       "option"
+      ]
+     },
+     "minItems": 1,
+     "maxItems": 3,
+     "uniqueItems": true,
+     "description": "Keys held during the click; needs the grant flag modified_click."
     }
    },
    "required": [

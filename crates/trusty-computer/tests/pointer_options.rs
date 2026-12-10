@@ -137,7 +137,8 @@ fn scroll_options_are_checked() {
         rule(SCROLL_AT_TOOL).map(|r| r.verdict),
         Some(Verdict::Filter)
     );
-    assert!(needs_on_top(SCROLL_AT_TOOL) && !needs_on_top(CLICK_AT_TOOL));
+    let none = Map::new();
+    assert!(needs_on_top(SCROLL_AT_TOOL, &none) && !needs_on_top(CLICK_AT_TOOL, &none));
 }
 
 #[test]
