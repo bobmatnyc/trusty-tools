@@ -170,3 +170,28 @@ fn a_none_answer_is_not_cached_across_passes_13115() {
     );
     assert_eq!(canon(&root), canon(&main));
 }
+
+/// Test: a `Default` memo (the launch readers' memo) probes git on every pass;
+/// only the health pass may read the cross-pass cache.
+#[test]
+fn a_default_memo_probes_git_on_every_pass_13115() {
+    let base = fake_base();
+    let (main, worktrees) = repo_with_worktrees(base.path(), 1);
+    let wt = &worktrees[0];
+
+    probe_seam::reset(false);
+    assert_eq!(
+        canon(&HarnessRootMemo::default().harness_root(wt)),
+        canon(&main)
+    );
+
+    probe_seam::reset(false);
+    assert_eq!(
+        canon(&HarnessRootMemo::default().harness_root(wt)),
+        canon(&main)
+    );
+    assert!(
+        probe_seam::count() > 0,
+        "a Default memo read a root cached by an earlier pass"
+    );
+}
