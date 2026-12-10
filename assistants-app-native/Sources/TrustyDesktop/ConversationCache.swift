@@ -101,7 +101,8 @@ actor ConversationCache {
             return nil
         } catch {
             // #13218: a keychain or decrypt failure read as "no rows"; log it, the cache stays best-effort.
-            Self.log.error("cache read failed: \(String(describing: error), privacy: .public)")
+            let e = error as NSError
+            Self.log.error("conversation cache read failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
             return nil
         }
     }
@@ -118,7 +119,8 @@ actor ConversationCache {
         } catch {
             // A cache write is optional. The service owns the transcript.
             // #13218: log the failure so a missing keychain entitlement is visible.
-            Self.log.error("cache write failed: \(String(describing: error), privacy: .public)")
+            let e = error as NSError
+            Self.log.error("conversation cache write failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
         }
     }
 }
