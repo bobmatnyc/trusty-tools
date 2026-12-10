@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::super::revise::FAIL_MANIFEST_AND_UNDO;
 use super::super::{
     ASSISTANT_ORIGIN, AttachmentError, AttachmentStore, MAX_MARKDOWN_BYTES, MAX_REVISIONS,
     REVISIONS_DIR,
@@ -319,4 +320,85 @@ fn an_old_manifest_without_the_new_fields_still_loads() {
     assert_eq!(doc["version"], 1);
     assert_eq!(doc["attachments"][0], old["attachments"][0]);
     assert_eq!(doc["attachments"][1]["origin"], ASSISTANT_ORIGIN);
+}
+
+/// Why: #12795 review (HIGH) — when the manifest write fails after the rename
+/// and putting the prior bytes back fails too (ENOSPC hits both), the kept
+/// revision is the only copy of the prior bytes: it stays on disk and the
+/// error names where it is.
+#[test]
+fn a_failed_undo_keeps_the_prior_bytes_and_names_where() {
+    let (_temp, store, dir) = saved();
+    let id = store.list(SESSION).unwrap()[0].id.clone();
+    FAIL_MANIFEST_AND_UNDO.with(|f| f.set(true));
+    let result = store.revise_markdown(SESSION, "note.md", SECOND, false);
+    FAIL_MANIFEST_AND_UNDO.with(|f| f.set(false));
+
+    let kept = dir.join(REVISIONS_DIR).join(&id).join("1.md");
+    let prior = std::fs::read_to_string(&kept);
+    assert_eq!(
+        prior.ok().as_deref(),
+        Some(FIRST),
+        "the prior bytes are gone"
+    );
+    let err = result.expect_err("the manifest write failed");
+    assert!(
+        err.to_string().contains(&kept.display().to_string()),
+        "{err}"
+    );
+}
+
+/// Point the row's first revision at `stored`, as a hand edit of the manifest.
+fn tamper_first_revision(dir: &Path, stored: &str) {
+    let manifest = dir.join("manifest.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    doc["attachments"][0]["revisions"][0]["stored"] = stored.into();
+    std::fs::write(&manifest, doc.to_string()).unwrap();
+}
+
+/// Why: #12795 review (MEDIUM) — `revisions[].stored` comes from an editable
+/// manifest; a restore never joins a name that is not `<n>.md` into a path.
+#[test]
+fn a_restore_refuses_a_revision_name_that_climbs_out() {
+    let (_temp, store, dir) = saved();
+    store
+        .revise_markdown(SESSION, "note.md", SECOND, false)
+        .unwrap();
+    tamper_first_revision(&dir, "../../x");
+    // What the climbing name resolves to holds the recorded bytes.
+    std::fs::write(dir.join("x"), FIRST).unwrap();
+
+    let result = store.restore_revision(SESSION, "note.md", "../../x");
+    assert!(
+        matches!(result, Err(AttachmentError::TamperedManifest { .. })),
+        "{result:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("note.md")).unwrap(),
+        SECOND
+    );
+}
+
+/// Why: #12795 review (MEDIUM) — pruning never removes a file a tampered
+/// revision name points at outside the row's revisions directory.
+#[test]
+fn a_prune_skips_a_revision_name_that_climbs_out() {
+    let (_temp, store, dir) = saved();
+    store
+        .revise_markdown(SESSION, "note.md", SECOND, false)
+        .unwrap();
+    tamper_first_revision(&dir, "../../x");
+    let sentinel = dir.join("x");
+    std::fs::write(&sentinel, "keep me\n").unwrap();
+
+    for n in 0..MAX_REVISIONS {
+        let body = format!("# Note\n\nVersion {n}.\n");
+        store
+            .revise_markdown(SESSION, "note.md", &body, false)
+            .unwrap();
+    }
+    let row = store.list(SESSION).unwrap().remove(0);
+    assert!(row.revisions.iter().all(|r| r.stored != "../../x"));
+    assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep me\n");
 }

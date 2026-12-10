@@ -100,7 +100,8 @@ impl AttachmentStore {
     /// be listed in the row and its kept bytes must match the recorded
     /// SHA-256. The current bytes become a new revision. There is no model
     /// tool for this.
-    /// Test: `super::tests::revise_tests::a_kept_revision_is_restored_as_a_new_revision`.
+    /// Test: `super::tests::revise_tests::a_kept_revision_is_restored_as_a_new_revision`,
+    /// `super::tests::revise_tests::a_restore_refuses_a_revision_name_that_climbs_out`.
     pub fn restore_revision(
         &self,
         session_id: &str,
@@ -115,7 +116,16 @@ impl AttachmentStore {
                 "no revision of that name is kept for it",
             ));
         };
-        let path = revisions_dir(&locked.session_dir, &row.id).join(&kept.stored);
+        let dir = revisions_dir(&locked.session_dir, &row.id);
+        // #12795: the manifest is editable; only a `<n>.md` name is joined.
+        let Some(stored) = kept_name(&kept.stored) else {
+            return Err(AttachmentError::TamperedManifest {
+                path: dir,
+                id: row.id.clone(),
+                reason: format!("its revision name `{revision}` is not `<n>.md`"),
+            });
+        };
+        let path = dir.join(stored);
         let bytes = read_regular(&path, name)?;
         // #12795: the manifest is editable; kept bytes must be the recorded ones.
         if hex_digest(&bytes) != kept.sha256 {
@@ -183,6 +193,12 @@ fn revision_number(stored: &str) -> Option<u64> {
     stored.strip_suffix(".md")?.parse().ok()
 }
 
+/// `stored` when it is a kept revision name: `<n>.md` and one path segment.
+fn kept_name(stored: &str) -> Option<String> {
+    revision_number(stored)?;
+    single_segment(stored).ok()
+}
+
 /// The bytes of the regular file at `path`, never through a symlink, at most
 /// [`MAX_MARKDOWN_BYTES`].
 fn read_regular(path: &Path, name: &str) -> Result<Vec<u8>, AttachmentError> {
@@ -223,7 +239,10 @@ fn read_regular(path: &Path, name: &str) -> Result<Vec<u8>, AttachmentError> {
 
 /// Keep the bytes now at the row's file, write `new` in their place, record
 /// both, prune past [`MAX_REVISIONS`]; undo the file writes if the manifest
-/// write fails.
+/// write fails. If that undo fails too, the kept copy stays and the error
+/// names it ([`AttachmentError::UndoFailed`]).
+/// Test: `super::tests::revise_tests::a_failed_undo_keeps_the_prior_bytes_and_names_where`,
+/// `super::tests::revise_tests::a_prune_skips_a_revision_name_that_climbs_out`.
 fn replace_locked(
     mut locked: Locked,
     new: &[u8],
@@ -280,21 +299,65 @@ fn replace_locked(
     // #12795: at most MAX_REVISIONS kept; the oldest go first.
     let pruned: Vec<Revision> = row.revisions.drain(..excess).collect();
     let row = row.clone();
-    if let Err(e) = locked
-        .manifest
-        .store_locked(&mut locked.guard, &locked.document)
-    {
+    if let Err(e) = store_manifest(&mut locked) {
         // The row still names the prior bytes: put them back.
-        if let Err(undo) = write_then_rename(&session_dir, &target, &temp_id(), &prior) {
-            tracing::warn!(path = %target.display(), error = %undo, "attachments: a failed revise could not restore the prior bytes");
+        // #12795: the kept copy is removed only once the prior bytes are back.
+        if let Err(undo) = undo_write(&session_dir, &target, &temp_id(), &prior) {
+            tracing::warn!(path = %target.display(), kept = %kept_path.display(), manifest_error = %e, error = %undo, "attachments: a failed revise could not restore the prior bytes; they stay at the kept path");
+            return Err(AttachmentError::UndoFailed {
+                path: target,
+                kept: kept_path,
+                source: Box::new(e),
+            });
         }
         remove_quietly(&kept_path);
         return Err(e);
     }
     for old in pruned {
-        remove_quietly(&kept_dir.join(&old.stored));
+        // #12795: a tampered name is never joined into a path.
+        match kept_name(&old.stored) {
+            Some(name) => remove_quietly(&kept_dir.join(name)),
+            None => {
+                tracing::warn!(stored = %old.stored, "attachments: a pruned revision name is not `<n>.md`; no file removed")
+            }
+        }
     }
     locked.manifest.hydrate(row)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #12795 test seam: when set, the manifest write after the rename and
+    /// the undo that follows it both fail, as they can together on ENOSPC.
+    pub(super) static FAIL_MANIFEST_AND_UNDO: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// The injected failure of [`FAIL_MANIFEST_AND_UNDO`], when set.
+fn injected(path: &Path) -> Result<(), AttachmentError> {
+    #[cfg(test)]
+    if FAIL_MANIFEST_AND_UNDO.with(std::cell::Cell::get) {
+        return Err(AttachmentError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::other("injected failure (test seam)"),
+        });
+    }
+    let _ = path;
+    Ok(())
+}
+
+/// Write the locked document back to the manifest.
+fn store_manifest(locked: &mut Locked) -> Result<(), AttachmentError> {
+    injected(&locked.session_dir.join(MANIFEST_FILE))?;
+    locked
+        .manifest
+        .store_locked(&mut locked.guard, &locked.document)
+}
+
+/// Put `prior` back at `target` after a failed manifest write.
+fn undo_write(dir: &Path, target: &Path, id: &str, prior: &[u8]) -> Result<(), AttachmentError> {
+    injected(target)?;
+    write_then_rename(dir, target, id, prior)
 }
 
 /// Remove `path`, logging a failure.

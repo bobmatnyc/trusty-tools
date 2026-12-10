@@ -104,6 +104,19 @@ pub enum AttachmentError {
     /// Test: `super::tests::revise_tests::an_edited_file_is_revised_only_after_a_read`.
     #[error("`{name}` changed on disk since it was saved; read it before revising it")]
     EditedSinceSaved { name: String },
+
+    /// #12795: a revise whose manifest write failed after the file was
+    /// replaced, and whose undo failed too; the prior bytes stay at `kept`.
+    /// Test: `super::tests::revise_tests::a_failed_undo_keeps_the_prior_bytes_and_names_where`.
+    #[error(
+        "revising {path} failed and its prior bytes could not be put back; they are kept at {kept}: {source}"
+    )]
+    UndoFailed {
+        path: PathBuf,
+        kept: PathBuf,
+        #[source]
+        source: Box<AttachmentError>,
+    },
 }
 
 impl AttachmentError {
