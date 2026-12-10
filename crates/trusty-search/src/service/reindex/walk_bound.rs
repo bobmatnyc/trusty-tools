@@ -82,41 +82,48 @@ pub(super) fn walk_deadline_from(raw: Option<&str>) -> Option<Duration> {
     }
 }
 
-/// Walk the index and check its budget, bounded by the walk deadline.
+/// What [`prepare_walk`] leaves for [`walk_and_budget`] (#13170).
+pub(super) enum Prepared {
+    /// No download budget: the plain walk.
+    Plain,
+    /// The root's download budget and what its hydrate phase did.
+    Hydrated {
+        download: u64,
+        hydrated: super::hydrate_root::RootHydrate,
+    },
+    /// The first walk ended the reindex: a refusal reason, or a panic or
+    /// runtime shutdown.
+    Ended(Result<String, BoundedError>),
+}
+
+/// #13170: an opted-in root's first walk and hydrate phase, run BEFORE the
+/// reindex permits.
 ///
-/// What: the budget verdict is `Err(reason)` when the tree is over budget or
-/// when the deadline passed (with an empty walk). Panics and runtime shutdown
-/// come back as [`BoundedError`]. #13170: for a root with a download budget
-/// the walk is followed, under the same [`WalkClaim`], by the hydrate phase
-/// and a second walk that admits the downloaded files; the budget is the
-/// root's own ([`IndexBudget::for_root`]).
-/// Test: `stalled_walk_times_out_without_blocking_other_tasks` covers the
-/// bound; `opted_root_downloads_and_indexes`, `non_opted_root_downloads_nothing`.
-pub(super) async fn walk_and_budget(
-    handle: Arc<IndexHandle>,
-) -> Result<(WalkResult, Result<(), String>), BoundedError> {
+/// Why: the phase can last up to its deadline (2 h). Under the reindex
+/// permits it would hold a slot of the shared semaphore, and the background
+/// semaphore has one permit that the deferred-embed queue also takes, so one
+/// slow cloud folder would stall every other index's background reindex and
+/// embed pass. The per-index [`ReindexClaim`](super::ReindexClaim) already
+/// keeps a second reindex of the same index out, and [`WalkClaim`] keeps an
+/// abandoned walk of it from overlapping, so no permit is needed here.
+/// What: reads the root's download budget once; without one returns
+/// [`Prepared::Plain`]. Otherwise walks under [`WalkClaim`], sizes the local
+/// files, and downloads within the remaining budget.
+/// Test: `stalled_phase_holds_no_reindex_permit`,
+/// `second_unchanged_reindex_downloads_nothing`.
+pub(super) async fn prepare_walk(handle: &Arc<IndexHandle>) -> Prepared {
+    // Read once per reindex; honoured on an exact allowlist match only.
+    let Some(download) = crate::allowlist::download_budget_for_root(&handle.root_path) else {
+        return Prepared::Plain;
+    };
     let limit = walk_deadline_from(std::env::var(WALK_DEADLINE_ENV).ok().as_deref());
     let id = handle.id.0.clone();
     let Some(claim) = WalkClaim::claim(&id) else {
-        let reason = "an earlier walk of this index is still stuck in the filesystem \
-                      (often a cloud-storage folder); this reindex is refused until \
-                      it ends (#13137)"
-            .to_string();
-        tracing::warn!("reindex[{id}]: {reason}");
-        return Ok((empty_walk(), Err(reason)));
-    };
-    // #13170: read once per reindex; honoured on an exact allowlist match only.
-    let download = crate::allowlist::download_budget_for_root(&handle.root_path);
-    let budget = IndexBudget::from_env().with_download_budget(download);
-    let Some(download) = download else {
-        let walked = bounded_walk(Arc::clone(&handle), claim, budget, None, limit).await;
-        let (walk, verdict, ()) = timed_out(&id, walked)?;
-        log_skips(&handle).await;
-        return Ok((walk, verdict));
+        return Prepared::Ended(Ok(claim_refused(&id)));
     };
     // First walk: list the dataless files and size the local ones; the claim
     // comes back out with it.
-    let h = Arc::clone(&handle);
+    let h = Arc::clone(handle);
     let first = run_bounded(
         move || {
             let walk = super::orchestrator::collect_files_to_index(&h);
@@ -126,19 +133,64 @@ pub(super) async fn walk_and_budget(
         limit,
     )
     .await;
-    let (walk, local, claim) = match first {
+    let (walk, local, _claim) = match first {
         Ok(triple) => triple,
-        Err(e) => return timed_out::<()>(&id, Err(e)).map(|(w, v, ())| (w, v)),
+        Err(e) => {
+            return Prepared::Ended(
+                timed_out::<()>(&id, Err(e)).map(|(_, v, ())| v.err().unwrap_or_default()),
+            )
+        }
     };
-    // #13170: the budget covers the whole root, so what is already on disk
-    // (earlier downloads included) counts against it.
+    // The budget covers the whole root, so what is already on disk (earlier
+    // downloads included) counts against it.
     let remaining = download.saturating_sub(local);
-    let hydrated = super::hydrate_root::hydrate_root(&handle, &walk, remaining).await;
-    let record = hydrated.record.clone();
+    let hydrated = super::hydrate_root::hydrate_root(handle, &walk, remaining).await;
+    Prepared::Hydrated { download, hydrated }
+}
+
+/// Walk the index and check its budget, bounded by the walk deadline.
+///
+/// What: the budget verdict is `Err(reason)` when the tree is over budget or
+/// when the deadline passed (with an empty walk). Panics and runtime shutdown
+/// come back as [`BoundedError`]. #13170: after [`prepare_walk`] hydrated a
+/// root, this walk admits the downloaded files, updates the record, checks
+/// the root's own budget and reports the hydrate skips.
+/// Test: `stalled_walk_times_out_without_blocking_other_tasks` covers the
+/// bound; `opted_root_downloads_and_indexes`, `non_opted_root_downloads_nothing`.
+pub(super) async fn walk_and_budget(
+    handle: Arc<IndexHandle>,
+    prepared: Prepared,
+) -> Result<(WalkResult, Result<(), String>), BoundedError> {
+    let (download, hydrated) = match prepared {
+        Prepared::Plain => (None, None),
+        Prepared::Hydrated { download, hydrated } => (Some(download), Some(hydrated)),
+        Prepared::Ended(Ok(reason)) => return Ok((empty_walk(), Err(reason))),
+        Prepared::Ended(Err(e)) => return Err(e),
+    };
+    let limit = walk_deadline_from(std::env::var(WALK_DEADLINE_ENV).ok().as_deref());
+    let id = handle.id.0.clone();
+    let Some(claim) = WalkClaim::claim(&id) else {
+        return Ok((empty_walk(), Err(claim_refused(&id))));
+    };
+    let budget = IndexBudget::from_env().with_download_budget(download);
+    let record = hydrated.as_ref().and_then(|h| h.record.clone());
     let walked = bounded_walk(Arc::clone(&handle), claim, budget, record, limit).await;
-    let (walk, verdict, _) = timed_out(&id, walked)?;
-    record_hydrate_skips(&handle, &hydrated).await;
+    let (walk, verdict, ()) = timed_out(&id, walked)?;
+    match &hydrated {
+        Some(h) => record_hydrate_skips(&handle, h).await,
+        None => log_skips(&handle).await,
+    }
     Ok((walk, verdict))
+}
+
+/// The refusal while an earlier walk of the index is still stuck.
+fn claim_refused(id: &str) -> String {
+    let reason = "an earlier walk of this index is still stuck in the filesystem \
+                  (often a cloud-storage folder); this reindex is refused until \
+                  it ends (#13137)"
+        .to_string();
+    tracing::warn!("reindex[{id}]: {reason}");
+    reason
 }
 
 /// Walk, update the hydrate record when one is given, and check `budget`;

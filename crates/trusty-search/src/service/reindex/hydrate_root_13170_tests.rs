@@ -18,7 +18,7 @@ use tokio::sync::{RwLock, Semaphore};
 
 use super::hydrate::{FetchFn, FreeSpaceFn, HydrateLimits};
 use super::hydrate_root::{load_record, select, set_test_hooks, update_record, HydrateRecord};
-use super::walk_bound::walk_and_budget;
+use super::walk_bound::{prepare_walk, walk_and_budget, BoundedError};
 use crate::core::cloud_file::{mark_dataless_for_test, unmark_for_test};
 use crate::core::registry::{IndexHandle, IndexId, ReasonTally};
 use crate::core::CodeIndexer;
@@ -32,6 +32,14 @@ fn handle_for(root: &Path) -> Arc<IndexHandle> {
         indexer,
         root.to_path_buf(),
     ))
+}
+
+/// One reindex's walk: the pre-permit phase, then the walk.
+async fn walk_root(
+    handle: &Arc<IndexHandle>,
+) -> Result<(crate::service::walker::WalkResult, Result<(), String>), BoundedError> {
+    let prepared = prepare_walk(handle).await;
+    walk_and_budget(Arc::clone(handle), prepared).await
 }
 
 fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
@@ -93,10 +101,7 @@ async fn non_opted_root_downloads_nothing() {
     );
 
     let handle = handle_for(&root);
-    let (walk, verdict) = walk_and_budget(Arc::clone(&handle))
-        .await
-        .ok()
-        .expect("walk");
+    let (walk, verdict) = walk_root(&handle).await.ok().expect("walk");
     assert_eq!(verdict, Ok(()));
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -138,10 +143,7 @@ async fn opted_root_downloads_and_indexes() {
     );
 
     let handle = handle_for(&root);
-    let (walk, verdict) = walk_and_budget(Arc::clone(&handle))
-        .await
-        .ok()
-        .expect("walk");
+    let (walk, verdict) = walk_root(&handle).await.ok().expect("walk");
     assert_eq!(verdict, Ok(()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -186,10 +188,7 @@ async fn phase_deadline_resumes_on_the_next_reindex() {
         &root,
         (unmarking_fetch(&calls), plenty(), limits(Duration::ZERO)),
     );
-    let (walk, _) = walk_and_budget(Arc::clone(&handle))
-        .await
-        .ok()
-        .expect("walk");
+    let (walk, _) = walk_root(&handle).await.ok().expect("walk");
     assert!(walk.files.is_empty());
     let report = skips(&handle).await;
     assert_eq!(report.get("not_yet_downloaded").map(|t| t.files), Some(1));
@@ -202,10 +201,7 @@ async fn phase_deadline_resumes_on_the_next_reindex() {
             limits(Duration::from_secs(60)),
         ),
     );
-    let (walk, _) = walk_and_budget(Arc::clone(&handle))
-        .await
-        .ok()
-        .expect("walk");
+    let (walk, _) = walk_root(&handle).await.ok().expect("walk");
     assert_eq!(walk.files, vec![doc.clone()]);
     assert!(!skips(&handle).await.contains_key("not_yet_downloaded"));
 }
@@ -270,10 +266,7 @@ async fn second_unchanged_reindex_downloads_nothing() {
     let handle = handle_for(&root);
 
     for run in 1..=2 {
-        let (_, verdict) = walk_and_budget(Arc::clone(&handle))
-            .await
-            .ok()
-            .expect("walk");
+        let (_, verdict) = walk_root(&handle).await.ok().expect("walk");
         assert_eq!(verdict, Ok(()), "run {run} went over the budget");
         assert_eq!(calls.load(Ordering::SeqCst), 1, "run {run} downloads");
     }
@@ -307,10 +300,7 @@ async fn additional_root_file_is_not_downloaded() {
     bare.additional_roots = vec![extra.clone()];
     let handle = Arc::new(bare);
 
-    let (walk, verdict) = walk_and_budget(Arc::clone(&handle))
-        .await
-        .ok()
-        .expect("walk");
+    let (walk, verdict) = walk_root(&handle).await.ok().expect("walk");
     assert_eq!(verdict, Ok(()));
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -322,4 +312,63 @@ async fn additional_root_file_is_not_downloaded() {
         skips(&handle).await.get("cloud_only").map(|t| t.files),
         Some(1)
     );
+}
+
+/// A stalled hydrate phase holds no reindex permit: while one index's
+/// background reindex waits on a download, another background reindex (here,
+/// a direct acquire of the same one-permit semaphore) gets the permit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn stalled_phase_holds_no_reindex_permit() {
+    let (_dir, root) = canonical_tempdir();
+    let doc = root.join("slow.md");
+    std::fs::write(&doc, "# slow").expect("write");
+    let _mark = mark_dataless_for_test(&doc);
+    crate::allowlist::test_fixtures::approve_with_download(&root, 1 << 20);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+    let stall: FetchFn = Arc::new(move |path: &Path| {
+        let _ = entered_tx.send(());
+        let _ = release_rx
+            .lock()
+            .map(|rx| rx.recv_timeout(Duration::from_secs(30)));
+        unmark_for_test(path);
+        Ok(0)
+    });
+    let mut lim = limits(Duration::from_secs(120));
+    lim.per_file = Duration::from_secs(60);
+    set_test_hooks(&root, (stall, plenty(), lim));
+    let handle = handle_for(&root);
+
+    // Pairs with run_reindex's decrement, as orchestrator::spawn_reindex does.
+    super::BACKGROUND_QUEUE_DEPTH.fetch_add(1, Ordering::Relaxed);
+    let claim = super::try_claim_reindex(&handle.id, "test", false).expect("unclaimed index");
+    let run = tokio::spawn(super::runner::run_reindex(
+        Arc::clone(&handle),
+        Arc::new(super::ReindexProgress::new()),
+        false,
+        None,
+        None,
+        None,
+        false,
+        None,
+        claim,
+    ));
+    let entered =
+        tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(20))).await;
+    assert!(matches!(entered, Ok(Ok(()))), "the download never started");
+
+    let permit = tokio::time::timeout(
+        Duration::from_secs(20),
+        super::semaphore::background_reindex_semaphore().acquire(),
+    )
+    .await;
+    let _ = release_tx.send(());
+    assert!(
+        permit.is_ok(),
+        "the stalled hydrate phase held the background reindex permit"
+    );
+    drop(permit);
+    let _ = tokio::time::timeout(Duration::from_secs(60), run).await;
 }
