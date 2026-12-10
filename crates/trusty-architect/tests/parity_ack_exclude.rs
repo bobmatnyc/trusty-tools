@@ -1,0 +1,208 @@
+//! #11826 Dfp ruling ("Exclude them") and #13234: parity leaves ack-raced
+//! `pm_message` rows out of the alert and wake comparison, per row, with a
+//! proof record. Synthetic sessions, ids and times only.
+
+mod common;
+mod sched_support;
+
+use std::fs;
+use std::path::Path;
+
+use common::{key, record};
+use sched_support::{T0, layout};
+use trusty_architect::sched::cutover::Thresholds;
+use trusty_architect::sched::parity;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const A: &str = "aaaaaaaaaaaa"; // raced: held by the live triage, acked +45 s
+const N: &str = "nnnnnnnnnnnn"; // acked +20 s, but no held row: no evidence
+const L: &str = "llllllllllll"; // held, but acked +500 s: no evidence
+const P: &str = "pppppppppppp"; // #13234: live raised, acked before the next shadow read
+const Q: &str = "qqqqqqqqqqqq"; // live raised, acked after the next shadow read
+const R: &str = "rrrrrrrrrrrr"; // live raised, never acked
+
+fn iso(hms: &str) -> String {
+    format!("2023-11-15T{hms}Z")
+}
+
+fn alert_row(hms: &str, s: &str, k: &str, f: &str) -> String {
+    format!(
+        "{{\"ts\": \"{}\", \"session\": \"{s}\", \"pane\": \"\", \"kind\": \"{k}\", \"fingerprint\": \"{f}\"}}\n",
+        iso(hms)
+    )
+}
+
+fn held_row(hms: &str, s: &str, id: &str) -> String {
+    format!(
+        "{{\"ts\": \"{}\", \"id\": \"{id}\", \"kind\": \"pm_message\", \"session\": \"{s}\", \
+         \"decision\": \"log\", \"path\": \"rule:pm_intake\", \
+         \"reason\": \"mcp message already acked or replied\"}}\n",
+        iso(hms)
+    )
+}
+
+fn ack_row(hms: &str, id: &str) -> String {
+    format!(
+        "{{\"ts\": \"{}\", \"id\": \"{id}\", \"outcome\": \"o\"}}\n",
+        iso(hms)
+    )
+}
+
+/// Three shadow cycles at T0, T0+60, T0+120 (60 s windows). Cycle 0 raises
+/// `ctx` (matched) and scheduler-only `pm_message` rows `A`, `N`, `L`, and
+/// wakes for `ctx`, `A` and `N`. `poller` adds the live `pm_message` rows
+/// `P`, `Q`, `R` at 00:01:30. `evidence` false writes no held, ack or reply
+/// rows, so nothing may be excluded.
+fn fixture(dir: &Path, evidence: bool, poller: bool) -> TestResult<parity::Report> {
+    let l = layout(dir);
+    fs::create_dir_all(dir.join("inbox"))?;
+    let alerts = vec![
+        key("tm-a", "ctx", "31"),
+        key("mcp:a", "pm_message", A),
+        key("mcp:n", "pm_message", N),
+        key("mcp:l", "pm_message", L),
+    ];
+    let woken = vec![
+        key("tm-a", "ctx", "31"),
+        key("mcp:a", "pm_message", A),
+        key("mcp:n", "pm_message", N),
+    ];
+    let mut log = String::new();
+    for i in 0..3 {
+        let r = if i == 0 {
+            record(T0, alerts.clone(), woken.clone())
+        } else {
+            record(T0 + 60 * i, vec![], vec![])
+        };
+        log += &format!("{}\n", serde_json::to_string(&r)?);
+    }
+    fs::write(l.shadow_log(), log)?;
+    let mut rows = alert_row("00:00:30", "tm-a", "ctx", "31");
+    if poller {
+        for (s, id) in [("mcp:p", P), ("mcp:q", Q), ("mcp:r", R)] {
+            rows += &alert_row("00:01:30", s, "pm_message", id);
+        }
+    }
+    fs::write(l.alerts(), rows)?;
+    // The live rule wake for ctx, keyed by its alert id.
+    let id = parity::alert_id("tm-a", "ctx", "31", &iso("00:00:30"));
+    let mut triage = format!(
+        "{{\"ts\": \"{}\", \"id\": \"{id}\", \"kind\": \"ctx\", \"session\": \"tm-a\", \
+         \"decision\": \"wake\", \"path\": \"rule:ctx\"}}\n",
+        iso("00:00:30")
+    );
+    let (mut acks, mut replies) = (String::new(), String::new());
+    if evidence {
+        triage += &(held_row("00:00:30", "mcp:a", A) + &held_row("00:00:30", "mcp:l", L));
+        acks = ack_row("00:00:50", A)
+            + &ack_row("00:00:20", N)
+            + &ack_row("00:08:20", L)
+            + &ack_row("00:01:50", P)
+            + &ack_row("00:02:30", Q);
+        // A's earliest is the reply, 45 s after the cycle start.
+        replies = ack_row("00:00:45", A);
+    }
+    fs::write(dir.join("inbox/triage.jsonl"), triage)?;
+    fs::write(dir.join("inbox/pm-acks.jsonl"), acks)?;
+    fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
+    Ok(parity::load(&l, T0)?)
+}
+
+/// The proof-record section of a `--by-kind` report.
+fn proof(rep: &parity::Report) -> String {
+    let text = parity::render_by_kind(rep, &Thresholds::default(), Some(0));
+    text.lines()
+        .skip_while(|l| !l.starts_with("ack-raced proof record"))
+        .take_while(|l| !l.contains(" by kind: "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// #11826 Dfp: a scheduler-only `pm_message` alert and wake the live triage
+/// held as answered, whose earliest ack or reply came 0-120 s after the
+/// shadow cycle start, leave the alert and wake comparison.
+/// Red on 2576574357: the rows were counted, not excluded.
+#[test]
+fn dfp_excludes_ack_raced_rows_with_evidence() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true, false)?;
+    assert_eq!(rep.alerts.matched, 1, "{rep:?}");
+    assert_eq!(rep.alerts.scheduler_only, 2, "A left out, N and L kept: {rep:?}");
+    assert_eq!(rep.wakes.matched, 1, "{rep:?}");
+    assert_eq!(rep.wakes.scheduler_only, 1, "A left out, N kept: {rep:?}");
+    assert_eq!(rep.alerts_identity.scheduler_only, 2, "{rep:?}");
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(pm.map(|c| c.scheduler_only), Some(2), "{rep:?}");
+    let text = parity::render(&rep);
+    assert!(
+        text.contains(
+            "pm_message ack-raced rows excluded (#11826 Dfp): alerts 1 (scheduler-only 1, poller-only 0), wakes 1 (scheduler-only 1, poller-only 0)\n"
+        ),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// #11826 Dfp: with no held, ack or reply rows, nothing is excluded, by kind
+/// alone or otherwise; a held row with a late ack, or an ack with no held
+/// row, is not evidence either.
+/// Red on 2576574357: the report had no excluded line.
+#[test]
+fn dfp_excludes_nothing_without_evidence() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), false, true)?;
+    assert_eq!(rep.alerts.scheduler_only, 3, "{rep:?}");
+    assert_eq!(rep.alerts.poller_only, 3, "{rep:?}");
+    assert_eq!(rep.wakes.scheduler_only, 2, "{rep:?}");
+    let text = parity::render(&rep);
+    assert!(
+        text.contains("pm_message ack-raced rows excluded (#11826 Dfp): alerts 0 (scheduler-only 0, poller-only 0), wakes 0 (scheduler-only 0, poller-only 0)\n"),
+        "{text}"
+    );
+    // With evidence, N (no held row) and L (late ack) still stay in.
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true, true)?;
+    let record = proof(&rep);
+    assert!(!record.contains(N) && !record.contains(L), "{record}");
+    assert!(!record.contains(Q) && !record.contains(R), "{record}");
+    Ok(())
+}
+
+/// #11826 Dfp: the excluded rows leave both sides of the percentage; the
+/// matched numerator never held them, the thresholds and the verdict rule
+/// stay at 120 cycles and 95%.
+/// Red on 2576574357: alerts 1 of 4 (25.0%), wakes 1 of 3 (33.3%).
+#[test]
+fn dfp_exclusion_shrinks_the_denominator_only() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true, false)?;
+    // Alerts: 1 matched of 1 + 2 kept scheduler-only; wakes: 1 of 1 + 1.
+    assert!((rep.alert_pct() - 100.0 / 3.0).abs() < 1e-9, "{rep:?}");
+    assert!((rep.wake_pct() - 50.0).abs() < 1e-9, "{rep:?}");
+    let text = parity::render(&rep);
+    assert!(text.contains("alert match: 33.3% (identity only 33.3%)\n"), "{text}");
+    assert!(text.contains("wake match: 50.0%"), "{text}");
+    assert!(
+        text.contains("verdict: FAIL (identity plus fallback; needs at least 120 cycles and 95.0% for alerts and for wakes)\n"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// #11826 Dfp: every excluded row is in the proof record with its identity
+/// (`id@at`), side, section and the evidence the rule matched.
+/// Red on 2576574357: no proof record.
+#[test]
+fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true, false)?;
+    let record = proof(&rep);
+    let want = "ack-raced proof record (#11826 Dfp): 2 rows excluded\n\
+  alerts scheduler-only aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: the live triage held it as answered at 2023-11-15T00:00:30Z; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start\n\
+  wakes scheduler-only aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: the live triage held it as answered at 2023-11-15T00:00:30Z; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start\n";
+    assert_eq!(record, want);
+    // Without --by-kind the report prints the count only.
+    assert!(!parity::render(&rep).contains("proof record"));
+    Ok(())
+}
