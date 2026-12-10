@@ -80,6 +80,11 @@
 //!     so its body is not judged (#10548). A `NODE_OPTIONS` preload an
 //!     earlier `export` sets is not seen; an inline prefix keeps the judgment.
 //!
+//! #13183: `[pm_guard.rules] secrets = false` runs this walk with the value
+//! judges only ([`evaluate_script_body_value_read`]): a secret-file word, an
+//! unread body and a computed command word pass; a credential print, a
+//! nested read or dump and a launchd plist in a readable body still refuse.
+//!
 //! Fail-open check: this rule only ADDS refusals and runs after the inline
 //! rules, which still judge the command text. Every [`Unread`] arm refuses.
 //! #10548 narrows one path: `node --check`/`-c` with no other option and no
@@ -172,6 +177,24 @@ impl Candidate {
     }
 }
 
+/// Which script-body judges run (#13183).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Checks {
+    /// Every judge; a body the guard cannot read refuses.
+    All,
+    /// `[pm_guard.rules] secrets = false`: the credential-print, nested/dump
+    /// and launchd plist judges only. A secret-file word, an unread body and
+    /// a computed command word pass.
+    Values,
+}
+
+impl Checks {
+    /// The refusal for a body the guard could not read, when `self` refuses one.
+    fn unread(self, why: Unread) -> Option<(Rule, Option<String>)> {
+        (self == Checks::All).then_some((Rule::Unread(why), None))
+    }
+}
+
 /// Refuse a Bash command that runs a script whose body reads a credential:
 /// `Some(reason)` denies, `None` allows.
 ///
@@ -204,6 +227,24 @@ pub(crate) fn evaluate_script_body_secret_read_labelled(
     command: &str,
     cwd: &Path,
 ) -> Option<(&'static str, String)> {
+    script_body_rules(command, cwd, Checks::All)
+}
+
+/// The script-body judges `[pm_guard.rules] secrets = false` keeps (#13183):
+/// a credential print, a nested read or env dump, a launchd plist.
+///
+/// Why: the key lifts only what the cited false positives hit (#10567,
+/// #12361) — a secret-file word in a body that reads no secret (`*a`), an
+/// unread body and a computed command word. A body that prints a credential
+/// still refuses. What: the same walk; a body the guard cannot read, or a
+/// script it cannot locate, is not judged.
+/// Test: `the_value_checks_skip_only_the_file_word_and_unread_arms_13183`.
+pub(crate) fn evaluate_script_body_value_read(command: &str, cwd: &Path) -> Option<String> {
+    script_body_rules(command, cwd, Checks::Values).map(|(_, reason)| reason)
+}
+
+/// The script-body walk under `checks`, with the refusal's audit label.
+fn script_body_rules(command: &str, cwd: &Path, checks: Checks) -> Option<(&'static str, String)> {
     let mut seen = Vec::new();
     let bases = [cwd.to_path_buf()];
     // #10622: an env prefix or export on the invoking command reaches every
@@ -211,8 +252,15 @@ pub(crate) fn evaluate_script_body_secret_read_labelled(
     let git_env = passes_on_git_changes(command, true);
     each_script(command, &bases, |word, found, interpreter, seg_bases| {
         let rule = match found {
-            Ok(path) => judge_script(&path, interpreter, seg_bases, (0, git_env), &mut seen),
-            Err(why) => Some((Rule::Unread(why), None)),
+            Ok(path) => judge_script(
+                &path,
+                interpreter,
+                seg_bases,
+                (0, git_env),
+                checks,
+                &mut seen,
+            ),
+            Err(why) => checks.unread(why),
         };
         rule.map(|(rule, inner)| {
             // #10567: a computed command word audits under its own label.
@@ -311,7 +359,8 @@ fn expand(word: &str, bases: &[PathBuf]) -> String {
 /// ([`resolve_self_paths_with`]); a script past the bound refuses
 /// ([`Unread::TooDeep`]) unless it is a compiled executable. `(depth,
 /// git_env)`: `git_env` says a parent may have changed git's environment
-/// (#10622), which every nested script inherits.
+/// (#10622), which every nested script inherits. #13183: under
+/// [`Checks::Values`] an unread body passes and the file-word judge is skipped.
 /// Test: `refuses_a_read_one_script_deeper`,
 /// `a_nested_unresolvable_script_refuses_9037`,
 /// `a_chain_past_the_depth_bound_refuses_9037`,
@@ -321,6 +370,7 @@ fn judge_script(
     interpreter: Option<&str>,
     bases: &[PathBuf],
     (depth, git_env): (usize, bool),
+    checks: Checks,
     seen: &mut Vec<PathBuf>,
 ) -> Option<(Rule, Option<String>)> {
     let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -332,16 +382,17 @@ fn judge_script(
     let body = match read_script(path) {
         Ok(Body::Script(body)) if depth < MAX_SCRIPT_DEPTH => body,
         // #9037: a script run past the nesting bound is not followed; it refuses.
-        Ok(Body::Script(_)) => return Some((Rule::Unread(Unread::TooDeep), None)),
+        Ok(Body::Script(_)) => return checks.unread(Unread::TooDeep),
         Ok(Body::Executable) => return None,
-        Err(why) => return Some((Rule::Unread(why), None)),
+        Err(why) => return checks.unread(why),
     };
     let interpreter = interpreter
         .map(str::to_string)
         .unwrap_or_else(|| shebang_interpreter(&body));
     let cwd = bases.first().map_or(Path::new("/"), PathBuf::as_path);
     let plain = without_comment_lines(&body);
-    if let Some(rule) = judge_text(&inline_equivalent(&interpreter, &plain), &plain, cwd) {
+    let inline = inline_equivalent(&interpreter, &plain);
+    if let Some(rule) = judge_text(&inline, &plain, cwd, checks) {
         return Some((rule, None));
     }
     if family_of(&interpreter) != Some(Family::Shell) {
@@ -363,25 +414,29 @@ fn judge_script(
                 inner_interp,
                 inner_bases,
                 (depth + 1, git_env),
+                checks,
                 seen,
             ),
             // #11276: a body's segment split is approximate (an apostrophe in
             // prose joins lines), so an unplaceable segment is read line by
             // line: each script a line runs is judged, and an unresolved
             // script or a secret-shaped word refuses.
-            Err(Unread::Unplaceable) => match unplaced_body_scripts(word, inner_bases, &body) {
-                Some(scripts) => scripts.into_iter().find_map(|(_, inner, interp)| {
-                    judge_script(
-                        &inner,
-                        interp.as_deref(),
-                        inner_bases,
-                        (depth + 1, git_env),
-                        seen,
-                    )
-                }),
-                None => Some((Rule::Unread(Unread::Unplaceable), None)),
-            },
-            Err(why) => Some((Rule::Unread(why), None)),
+            Err(Unread::Unplaceable) => {
+                match unplaced_body_scripts(word, inner_bases, &body, checks) {
+                    Some(scripts) => scripts.into_iter().find_map(|(_, inner, interp)| {
+                        judge_script(
+                            &inner,
+                            interp.as_deref(),
+                            inner_bases,
+                            (depth + 1, git_env),
+                            checks,
+                            seen,
+                        )
+                    }),
+                    None => checks.unread(Unread::Unplaceable),
+                }
+            }
+            Err(why) => checks.unread(why),
         };
         refused.map(|(rule, named)| (rule, named.or_else(|| Some(word.to_string()))))
     };
@@ -415,7 +470,8 @@ fn judge_script(
 /// What: a `#` comment line is skipped. Each line's script candidates — its
 /// lexed words, else a rough cut ([`rough_candidates`]) — are located, and an
 /// unresolved one refuses ([`unresolved`]). A secret-shaped word refuses, as
-/// in [`judge_text`].
+/// in [`judge_text`]. #13183: under [`Checks::Values`] neither refuses; the
+/// located scripts are still judged.
 /// Test: `an_unplaced_script_run_in_a_body_refuses_11276`,
 /// `an_unplaced_benign_body_segment_allows_11276`,
 /// `the_repo_gate_scripts_allow_8879`.
@@ -423,6 +479,7 @@ fn unplaced_body_scripts(
     segment: &str,
     bases: &[PathBuf],
     body: &str,
+    checks: Checks,
 ) -> Option<Vec<(String, PathBuf, Option<String>)>> {
     let mut scripts = Vec::new();
     for line in segment.lines().map(str::trim) {
@@ -430,9 +487,10 @@ fn unplaced_body_scripts(
             continue;
         }
         // #8879: the file rule's bracket and brace shapes are judge_text's residual 9.
-        if secret_files_named_in(line, Scan::ProgramText)
-            .iter()
-            .any(|word| !word.contains(['[', ']', '{', '}']))
+        if checks == Checks::All
+            && secret_files_named_in(line, Scan::ProgramText)
+                .iter()
+                .any(|word| !word.contains(['[', ']', '{', '}']))
         {
             return None;
         }
@@ -441,7 +499,7 @@ fn unplaced_body_scripts(
             Err(_) => rough_candidates(line),
         };
         for found in runs {
-            if unresolved(&found, bases, body).is_some() {
+            if checks == Checks::All && unresolved(&found, bases, body).is_some() {
                 return None;
             }
             // A directory runs nothing (`crates/` cut from prose by a `<`).
@@ -479,14 +537,16 @@ fn rough_candidates(line: &str) -> Vec<Vec<Candidate>> {
 /// scripts. A file-rule denial therefore stands only when `body`, read as
 /// program text, names a secret-bearing file by a word with no bracket or
 /// brace (`.env`, `keys/app.pem`, `.env*`). Residual 9 in the module doc.
+/// #13183: [`Checks::Values`] skips this file-word judge.
 /// Test: `refuses_a_secret_file_read_in_a_python_script`,
 /// `the_repo_gate_scripts_allow_8879`,
 /// `a_secret_file_script_refusal_names_the_matched_word_12361`.
-fn judge_text(command: &str, body: &str, cwd: &Path) -> Option<Rule> {
+fn judge_text(command: &str, body: &str, cwd: &Path, checks: Checks) -> Option<Rule> {
     if evaluate_credential_print_command(command).is_some() {
         return Some(Rule::CredentialCommand);
     }
-    if evaluate_secret_file_read_command(command).is_some()
+    if checks == Checks::All
+        && evaluate_secret_file_read_command(command).is_some()
         && let Some(word) = secret_files_named_in(body, Scan::ProgramText)
             .into_iter()
             .find(|word| !word.contains(['[', ']', '{', '}']))

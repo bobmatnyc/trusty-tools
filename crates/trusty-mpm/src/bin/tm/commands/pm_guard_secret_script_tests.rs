@@ -599,6 +599,57 @@ fn the_inspect_shape_plus_a_secret_read_refuses() {
     assert!(leaked.is_empty(), "must deny: {leaked:#?}");
 }
 
+/// 🔴 REGRESSION (#13183): the value-only walk `[pm_guard.rules] secrets =
+/// false` runs skips the secret-file word, the unread body and the computed
+/// command word, and still refuses a credential print, a dump and a launchd
+/// plist in a body, one script deeper too.
+#[test]
+fn the_value_checks_skip_only_the_file_word_and_unread_arms_13183() {
+    let dir = tempfile::tempdir().expect("dir");
+    let cwd = dir.path();
+    script(
+        cwd,
+        "varargs.py",
+        "def __exit__(self, *a):\n    return False\n",
+    );
+    script(cwd, "sign.py", "key = open('keys/app.pem').read()\n");
+    script(cwd, "outer.sh", "#!/bin/bash\nbash missing.sh\n");
+    script(cwd, "probe.sh", &format!("#!/bin/bash\n{KEYCHAIN_READ}"));
+    script(cwd, "deeper.sh", "#!/bin/bash\nbash probe.sh\n");
+    script(cwd, "dump.sh", "#!/bin/bash\necho \"$(pm2 jlist)\"\n");
+    script(
+        cwd,
+        "plist.sh",
+        "#!/bin/bash\ncat ~/Library/LaunchAgents/*.plist\n",
+    );
+    for command in [
+        "python3 -I $D/scan.py",
+        "python3 varargs.py",
+        "python3 sign.py",
+        "bash outer.sh",
+        "S=/x; sh -c \"$S/run\"",
+    ] {
+        assert!(eval(command, cwd).is_some(), "every check: {command}");
+        assert_eq!(
+            evaluate_script_body_value_read(command, cwd),
+            None,
+            "value checks: {command}"
+        );
+    }
+    for command in [
+        "bash probe.sh",
+        "bash deeper.sh",
+        "bash dump.sh",
+        "bash plist.sh",
+    ] {
+        assert!(eval(command, cwd).is_some(), "every check: {command}");
+        assert!(
+            evaluate_script_body_value_read(command, cwd).is_some(),
+            "value checks: {command}"
+        );
+    }
+}
+
 // #11800: the reviewed `op` shapes, refused by the unchanged guard.
 #[cfg(test)]
 #[path = "pm_guard_secret_script_op_11800_tests.rs"]
