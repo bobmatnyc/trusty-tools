@@ -616,7 +616,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
-    const raw = String(text);
+    const raw = stripSchedule(String(text)); // #13175: the card stands for the block; strip before the name line
     const shown = hideNames(raw); // #13196: the reply's last line, fences counted from its start; then split
     const [head, block] = splitPending(shown);
     bubble.rawText = shown === raw ? raw : block && !head.trim() ? block : shown;
@@ -795,6 +795,22 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (b.title.trim()) plan.title = b.title.trim();
     }
     return { ok: true, plan };
+  }
+  // #13175: the reply as drawn: every ```schedule fence goes, open line through close line (an unclosed one to the
+  // end), then trailing blank lines; text with no fence comes back unchanged. Repeats scheduleBlock.js stripSchedule.
+  function stripSchedule(text) {
+    const s = String(text == null ? "" : text), lines = s.split("\n"), kept = [];
+    let cut = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!SCHED_OPEN.test(lines[i])) { kept.push(lines[i]); continue; }
+      cut = true;
+      let end = lines.length - 1;
+      for (let j = i + 1; j < lines.length; j++) if (FENCE_CLOSE.test(lines[j])) { end = j; break; }
+      i = end;
+    }
+    if (!cut) return s;
+    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    return kept.join("\n");
   }
   function describeRule(r) {
     const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"));

@@ -8,7 +8,7 @@ offer a card the other refuses.
 What: under Node, imports ``scheduleBlock.js`` and evaluates the page's inline
 schedule section (with the two page helpers it reads), then runs the same
 inputs through both: ``parseSchedule`` (``ok``, ``reason``, ``plan``),
-``describeRule``, ``mentionsMessages``, ``findScheduled`` and ``scheduledStatus``. Fixtures are synthetic.
+``describeRule``, ``mentionsMessages``, ``findScheduled``, ``scheduledStatus`` and ``stripSchedule`` (#13175). Fixtures are synthetic.
 Reads another crate's file: declared in ``scripts/select-test-crates.sh``
 ``SOURCE_READERS``. Skipped when ``node`` is not installed.
 Run: ``python3 -m unittest -v test_schedule_parity`` from this directory.
@@ -51,6 +51,14 @@ TEXTS = [
     fence({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}}),
     fence('{"instruction": '),
     fence({"instruction": INSTR, "rule": {"kind": "hourly"}}) + "\n" + fence({"instruction": INSTR, "rule": {"kind": "hourly"}}),
+    # #13175: stripSchedule shapes: unclosed, block only, mid-text, CRLF, indented, another language, a name line.
+    "Sure.\n\n```schedule\n{\"instruction\": \"x\"\n\nmore",
+    "```schedule\n{}\n```\n\n",
+    "Before.\n\n```schedule\n{}\n```\n\nAfter.\n",
+    "Sure.\r\n```schedule\r\n{}\r\n```\r\n",
+    "Sure.\n   ```schedule\n{}\n   ```\n    ```schedule\nkept",
+    "Sure.\n\n```js\n{}\n```\n\n",
+    "Sure.\n\n```schedule\n{}\n```\n\nthread-name: Morning mail",
 ]
 # See #13112: positives first, then negatives; "reply with ..." and "reply only ..." are answer formats.
 POSITIVE = ["Reply to Sam", "replying to the vendor", "forwarded notes", "Notify me", "DM the team",
@@ -80,12 +88,13 @@ const pick = (re) => { const m = code.match(re); if (!m) throw new Error("not fo
 // The page's schedule section and the two helpers it reads, evaluated alone.
 const section = pick(/const SCHED_RULES[\s\S]*?(?=\n  const schedOf)/);
 const helpers = pick(/const FENCE_OPEN = [^\n]*/) + "\n" + pick(/const ownValue = [^\n]*/);
-const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled, scheduledStatus };")();
+const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled, scheduledStatus, stripSchedule };")();
 (async () => {
   const shared = await import(pathToFileURL(mod).href);
   const side = (lib) => ({
     parse: JSON.parse(texts).map((t) => { const s = lib.parseSchedule(t); return s && { ok: s.ok, reason: s.reason ?? null, plan: s.plan ?? null }; }),
     words: JSON.parse(words).map((w) => lib.mentionsMessages(w)),
+    strip: JSON.parse(texts).map((t) => lib.stripSchedule(t)), // #13175
   });
   const out = { inline: side(inline), shared: side(shared) };
   const describe = (lib) => out.shared.parse.filter((s) => s && s.ok).map((s) => lib.describeRule(s.plan.rule));
@@ -115,6 +124,17 @@ class ParserParityTests(unittest.TestCase):
     def test_both_parsers_agree_on_every_input(self) -> None:
         for text, a, b in zip(TEXTS, self.got["inline"]["parse"], self.got["shared"]["parse"]):
             self.assertEqual(a, b, text)
+
+    # See #13175: both copies of stripSchedule draw the same text, and the strip covers each block shape.
+    def test_both_strips_agree_on_every_input(self) -> None:
+        for text, a, b in zip(TEXTS, self.got["inline"]["strip"], self.got["shared"]["strip"]):
+            self.assertEqual(a, b, text)
+        strip = dict(zip(TEXTS, self.got["shared"]["strip"]))
+        self.assertEqual(strip["no block here"], "no block here")
+        self.assertEqual(strip[TEXTS[1]], "Sure.")
+        self.assertEqual([strip[t] for t in TEXTS[-7:]], ["Sure.", "", "Before.\n\n\nAfter.", "Sure.\r",
+                                                         "Sure.\n    ```schedule\nkept", TEXTS[-2],
+                                                         "Sure.\n\n\nthread-name: Morning mail"])
 
     def test_an_array_time_is_not_understood_on_either_side(self) -> None:
         for side in ("inline", "shared"):

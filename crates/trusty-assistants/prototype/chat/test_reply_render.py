@@ -393,6 +393,19 @@ class ReplyBlockTests(unittest.TestCase):
         self.assertEqual([b["copied"] for b in crlf], [["ls -la\r\necho hi"]])
         self.assertEqual([b["copied"] for b in lf], [["ls -la\necho hi"]])
 
+    # See #13175: the card stands for a ```schedule block, so the reply never draws it, closed or unclosed.
+    def test_a_schedule_fence_is_never_drawn_as_a_code_block(self) -> None:
+        body = '{"instruction": "Check the build", "rule": {"kind": "hourly"}}'
+        for answer in (f"Sure.\n\n```schedule\n{body}\n```\n", f"Sure.\n\n```schedule\n{body}\n\nmore"):
+            got = render(answer)
+            self.assertEqual((got["blocks"], [(k["tag"], k["kids"]) for k in got["history"]], got["copied"]),
+                             ([], [("p", ["Sure."])], ["Sure."]), answer)
+
+    # See #13175: the fence goes first, then the name line (#13196), so the name line still hides after a block.
+    def test_a_name_line_after_a_schedule_fence_still_hides(self) -> None:
+        got = render('Sure.\n\n```schedule\n{"instruction": "x"}\n```\n\nthread-name: Morning mail')
+        self.assertEqual(([k["kids"] for k in got["history"]], got["blocks"], got["copied"]), ([["Sure."]], [], ["Sure."]))
+
     def test_a_failed_clipboard_write_does_not_report_success(self) -> None:
         self.assertEqual(self.got["failed_copy"], {"label": "copy failed", "copied": 0})
 

@@ -400,6 +400,51 @@ describe('schedule card', () => {
     expect(creates(fake)).toHaveLength(0);
   });
 
+  // See #13175: the card stands for the block; the answer text never shows the fence or its JSON.
+  const noFence = (text) => !text.includes('```') && !text.includes('"rule"') && !text.includes('"instruction"');
+
+  test('a saved owner turn shows the answer without the fence and still shows the card', async () => {
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    expect(q('turn-answer').textContent).toBe('I can set that up. Confirm it below.');
+    expect(q('schedule-card')).not.toBeNull();
+  });
+
+  test('an asked answer hides the fence and shows the card', async () => {
+    await open({ ask: ({ id }) => [200, { instance: id, answer: block }] });
+    type('every morning at 8, summarize my unread email');
+    submit();
+    await settle();
+    expect(texts('turn-answer').at(-1)).toBe('I can set that up. Confirm it below.');
+    expect(all('schedule-card')).toHaveLength(1);
+  });
+
+  test('an asked answer shown in the notice, with no history loaded, hides the fence and shows the card', async () => {
+    await open({ turns: () => [500, { error: 'cannot read the turn log' }], ask: ({ id }) => [200, { instance: id, answer: block }] });
+    type('every morning at 8, summarize my unread email');
+    submit();
+    await settle();
+    expect(q('ask-answer-text').textContent).toBe('I can set that up. Confirm it below.');
+    expect(q('schedule-card')).not.toBeNull();
+  });
+
+  test('an invalid or partial block shows no raw JSON, a note and no card', async () => {
+    const broken = scheduleAnswer('{"instruction": "x", "rule": ');
+    const partial = 'Working on it.\n\n```schedule\n{"instruction": "Check the build", "rule": {"kind": "hourly"}}';
+    const task = turnWith({ origin: 'scheduled' });
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: broken }), turnWith({ answer: partial }), task] })] });
+    expect(texts('turn-answer')).toEqual(['I can set that up. Confirm it below.', 'Working on it.', 'I can set that up. Confirm it below.']);
+    expect(all('turn-answer').every((el) => noFence(el.textContent))).toBe(true);
+    expect(q('schedule-card')).toBeNull();
+    expect(texts('schedule-note')).toEqual([NOT_UNDERSTOOD, NOT_UNDERSTOOD]);
+  });
+
+  test('a block-only answer shows an empty answer, as an empty answer does, and the card', async () => {
+    const only = scheduleAnswer(DAILY_BLOCK, '').replace(/^\n+/, '');
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: only }), turnWith({ answer: '' })] })] });
+    expect(all('turn-answer').map((el) => el.textContent)).toEqual(['', '']);
+    expect(all('schedule-card')).toHaveLength(1);
+  });
+
   test('a multi-day request and a broken block show a note and no card', async () => {
     const multi = scheduleAnswer({ instruction: 'Check mail every weekday', rule: { kind: 'daily', at: '08:00' } });
     const broken = scheduleAnswer('{"instruction": "x", "rule": ');
