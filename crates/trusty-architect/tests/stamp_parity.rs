@@ -121,6 +121,8 @@ fn stamp_rec(r: &Result<Json, StampError>, tmp: &Path) -> Value {
             json!({ "error_class": class })
         }
         Err(StampError::Il(e)) => json!({ "error": untmp(&format!("datg.DatgError: {e}"), tmp) }),
+        // #12298: only the bounded Stop hook's gate abandons; `stamp_turn` never does.
+        Err(StampError::Abandoned) => json!({ "error": "abandoned" }),
     }
 }
 
