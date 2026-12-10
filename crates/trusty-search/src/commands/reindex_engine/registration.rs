@@ -218,6 +218,10 @@ pub(crate) async fn register_on(
             if let Some(line) = extra_extensions_warning(index_name, &body) {
                 eprintln!("{line}");
             }
+            // #12587: the daemon names Full Disk Access only for an external root.
+            if let Some(line) = fda_notice_line(index_name, &body) {
+                eprintln!("{line}");
+            }
             Ok(RegisterOutcome::Registered { created })
         }
         // #9214 H2: unreachable only; it used to be `Err(_) => Unreachable`.
@@ -335,6 +339,21 @@ pub(crate) fn size_caps_warning(index_name: &str, body: &serde_json::Value) -> O
         caps("registered_size_caps"),
         caps("requested_size_caps"),
     ))
+}
+
+/// The note line for a create answer that carries a Full Disk Access notice.
+///
+/// Why (#12587 AC3): the daemon adds `fda_notice` only when the root is on an
+/// external or network volume; the CLI must print it, and print nothing for a
+/// local root.
+/// What: `Some(line)` naming the index and the daemon's notice text when the
+/// answer carries `fda_notice`; `None` otherwise.
+/// Test: `a_create_answer_with_an_fda_notice_yields_one_note_line`.
+pub(crate) fn fda_notice_line(index_name: &str, body: &serde_json::Value) -> Option<String> {
+    let notice = body
+        .get(crate::service::warm_boot::fda::FDA_NOTICE_KEY)?
+        .as_str()?;
+    Some(format!("note: index '{index_name}': {notice}"))
 }
 
 /// The warning line for a create answer whose `extra_extensions` were not applied.

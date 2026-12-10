@@ -878,3 +878,21 @@ fn a_create_answer_with_unapplied_caps_yields_one_warning_line() {
     .is_none());
     assert!(size_caps_warning("docs", &json!({ "created": true })).is_none());
 }
+
+/// #12587 AC3: a create answer carrying `fda_notice` (an external root) yields
+/// one note line naming the index and the notice; a local root's answer,
+/// which has no `fda_notice`, yields none.
+#[test]
+#[serial_test::parallel]
+fn a_create_answer_with_an_fda_notice_yields_one_note_line() {
+    use super::registration::fda_notice_line;
+    use trusty_search::service::warm_boot::fda::FDA_NOTICE;
+    let body = json!({ "id": "ext", "created": true, "fda_notice": FDA_NOTICE });
+    let line = fda_notice_line("ext", &body).expect("a note line");
+    assert!(!line.contains('\n'), "one line: {line}");
+    assert!(line.contains("'ext'"), "{line}");
+    assert!(line.contains("Full Disk Access"), "{line}");
+    assert!(line.contains("external or network volumes"), "{line}");
+
+    assert!(fda_notice_line("local", &json!({ "id": "local", "created": true })).is_none());
+}

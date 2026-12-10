@@ -431,6 +431,31 @@ impl ColdIndexStore {
         entries + self.skipped_roots.len()
     }
 
+    /// How many of [`Self::probe_skipped_len`] sit on an external volume.
+    ///
+    /// Why (#12587): the probe-skip count also holds stalls on the boot volume
+    /// and on Linux, where Full Disk Access is never the cause. Warm boot and
+    /// `/health` name Full Disk Access only when this is non-zero.
+    /// What: the same `ProbeSkipped` entries and skipped roots, filtered by
+    /// [`crate::service::warm_boot::fda::is_external_root`], which reads no
+    /// filesystem state.
+    /// Test: `health_counts_only_external_probe_skips_as_external`.
+    pub fn probe_skipped_external_len(&self) -> usize {
+        use crate::service::warm_boot::fda::is_external_root;
+        let entries = self
+            .entries
+            .iter()
+            .filter(|kv| kv.value().reason == ColdReason::ProbeSkipped)
+            .filter(|kv| is_external_root(&kv.value().persisted.root_path))
+            .count();
+        let roots = self
+            .skipped_roots
+            .iter()
+            .filter(|kv| is_external_root(kv.key()))
+            .count();
+        entries + roots
+    }
+
     /// Hold tracked roots whose boot discovery scan a probe stall skipped.
     ///
     /// Test: `stalled_colocated_root_is_counted_then_rescanned`.
