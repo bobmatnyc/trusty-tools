@@ -807,7 +807,7 @@ pub(super) fn prepare_session_inner(
     // an older launch left here. An Architect's body write refuses the launch.
 
     // #4181 (ADR-0042): tm no longer writes MCP config into the workspace. The
-    // four framework builtins and every `tm mcp add` server are declared once in
+    // default framework builtins (#11795: three) and every `tm mcp add` server are declared once in
     // `<CLAUDE_CONFIG_DIR>/.claude.json`'s user-scope `mcpServers` map, seeded by
     // `mcp_config::seed_builtin_servers` and read by the relocated spawn's
     // `--setting-sources user,project,local`. What remains here is the one piece

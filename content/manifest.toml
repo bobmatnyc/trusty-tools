@@ -700,7 +700,7 @@ version = "2.4.0"
 
 [[member]]
 path = "skills/tm-tool-usage-guide.md"
-version = "1.0.4"
+version = "1.0.5"
 
 [[member]]
 path = "skills/tm-verification-protocols.md"

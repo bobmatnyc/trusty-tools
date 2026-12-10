@@ -19,11 +19,46 @@ with `claude mcp add --scope user` under that `CLAUDE_CONFIG_DIR` — or with
 A session therefore loads:
 
 1. every user-scope server in the protected `.claude.json`;
-2. tm's trusty-* builtins — `trusty-memory`, `trusty-mpm`, `trusty-review`,
+2. tm's default trusty-* builtins — `trusty-memory`, `trusty-mpm` and
    `trusty-search` — added **on top**, through the file tm passes with
    `--mcp-config`;
 3. the project's own `<workspace>/.mcp.json`, subject to Claude Code's own
    approval.
+
+### Opting in to `trusty-review` (#11795)
+
+`trusty-review` is not a default server. Each stdio MCP server is one process
+per session, so the default set is the three above. To load review, declare it
+like any other server:
+
+```bash
+tm mcp add trusty-review -- trusty-review serve --stdio            # every session (user scope)
+tm mcp add trusty-review --project -- trusty-review serve --stdio  # this project only
+```
+
+The entry is the same launch command tm used to add by default, so the review
+tools are unchanged. tm's launch seed never removes it. `tm mcp remove
+trusty-review` turns it off again.
+
+A host seeded by a tm release before #11795 has a `trusty-review` entry in its
+user scope. On the first launch after the upgrade, tm removes that entry once,
+only when it is exactly the entry tm seeded, and logs one line. An edited
+entry stays. A marker file, `.tm-11795-review-unseeded` in the config dir,
+records that the check ran, so an opt-in added later is never removed. tm
+writes the marker before it removes the entry. If the marker cannot be
+written, the seed reports an error and removes nothing; if its state cannot
+be read, tm skips the removal. `tm mcp add trusty-review` writes the marker
+too, and fails without adding the entry when it cannot.
+
+Two bundled agents list `mcp__trusty-review` in their tools: `code-critic`
+and `version-control`. A project that dispatches either one needs review
+loaded, for every session or for that project:
+
+```bash
+tm mcp add trusty-review --project -- trusty-review serve --stdio
+```
+
+Without it, those agents run with no review tools.
 
 **`--strict-mcp-config` is not passed.** That flag makes Claude Code ignore
 every MCP source except the `--mcp-config` file, and it is what made #7422's
@@ -35,7 +70,7 @@ relocated spawn) is what makes the protected dir's map count as user scope.
 
 Every spawn that relocates `CLAUDE_CONFIG_DIR` writes
 `~/.trusty-tools/trusty-mpm/session-mcp/<hash of the workspace path>.json` and
-passes it with `--mcp-config`. It holds **the four builtins and nothing else**,
+passes it with `--mcp-config`. It holds **the three default builtins and nothing else**,
 so it is identical for every project and cannot vary with trust state,
 `.mcp.json` content, or `.trusty-mpm.toml`. It is never written inside the
 repository: it lives at mode `0600` under a `0700` directory beside tm's other

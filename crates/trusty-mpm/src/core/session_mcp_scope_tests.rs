@@ -557,3 +557,85 @@ impl Drop for HomeOverride {
         }
     }
 }
+
+/// #11795: a default session gets exactly three tm servers.
+///
+/// Why: each stdio MCP server is one process per session; the default set is
+/// memory, search and mpm, and review is opt-in.
+/// What: seeds a fresh config dir and composes the session file, then asserts
+/// both name exactly the three, and that review appears in neither. Fails on
+/// the pre-#11795 build, where both carried `trusty-review`.
+/// Test: itself.
+#[test]
+fn default_session_mcp_set_is_exactly_memory_search_mpm_11795() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let three = vec![
+        "trusty-memory".to_owned(),
+        "trusty-mpm".to_owned(),
+        "trusty-search".to_owned(),
+    ];
+
+    let seeded = crate::core::mcp_config::seed_builtin_servers(&cfg).unwrap();
+    assert_eq!(seeded, three, "the user-scope seed is the default three");
+
+    let scope = resolve_scope(&cfg);
+    assert_eq!(
+        scope.included, three,
+        "the composed --mcp-config set is the default three"
+    );
+    assert_eq!(
+        scope.user_scope, three,
+        "nothing else lands in the user scope"
+    );
+    assert!(
+        !scope.servers.contains_key("trusty-review"),
+        "trusty-review must not start without an opt-in"
+    );
+    for name in &three {
+        assert_eq!(
+            scope.servers.get(name),
+            builtin_server_entry(name).as_ref(),
+            "{name} keeps its canonical launch entry, so it loses no tools"
+        );
+    }
+}
+
+/// #11795: the documented opt-in brings trusty-review back as it ran before.
+///
+/// Why: review must stay reachable for an operator or project that wants it.
+/// What: writes the entry `tm mcp add trusty-review -- trusty-review serve
+/// --stdio` writes, re-runs the per-launch seed, and asserts the session's user
+/// scope still declares review with the canonical builtin launch entry.
+/// Test: itself.
+#[test]
+fn review_opt_in_declares_the_canonical_entry_and_survives_seeding_11795() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let review = crate::core::mcp_config::OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    crate::core::mcp_config::seed_builtin_servers(&cfg).unwrap();
+    assert!(!resolve_scope(&cfg).user_scope.contains(&review.to_owned()));
+
+    // The entry `tm mcp add` builds for this command line.
+    let args = vec!["serve".to_owned(), "--stdio".to_owned()];
+    let entry = crate::core::mcp_config::build_stdio_entry(review, &args, &serde_json::Map::new());
+    assert_eq!(
+        Some(&entry),
+        builtin_server_entry(review).as_ref(),
+        "the opt-in launches the same command the old default did"
+    );
+    crate::core::mcp_config::add_server(&cfg, review, entry.clone()).unwrap();
+
+    // A later launch re-seeds; the opt-in must survive it.
+    crate::core::mcp_config::seed_builtin_servers(&cfg).unwrap();
+
+    let scope = resolve_scope(&cfg);
+    assert!(
+        scope.user_scope.contains(&review.to_owned()),
+        "Claude Code loads the opted-in review from the user scope: {:?}",
+        scope.user_scope
+    );
+    let text = std::fs::read_to_string(cfg.join(".claude.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["mcpServers"][review], entry);
+}
