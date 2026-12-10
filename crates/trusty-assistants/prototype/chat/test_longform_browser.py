@@ -23,6 +23,7 @@ Run: ``python3 -m unittest -v test_longform_browser`` from this directory.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -37,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import design_assets  # noqa: E402
 import doc_roots  # noqa: E402
 import md_blocks  # noqa: E402
 import server  # noqa: E402
@@ -45,10 +47,37 @@ from test_longform import DOC  # noqa: E402
 
 server.ChatHandler.log_message = lambda *_args: None
 
+# #13102: headless Chrome on a host with no display link produces no frames, so a real
+# IntersectionObserver never fires there. GEO_IO swaps in one that answers from layout
+# (getBoundingClientRect against innerHeight plus rootMargin); __ioCheck() re-reads it.
+GEO_IO = r"""
+function geometryIO(win) {
+  const all = [];
+  class GeoIO {
+    constructor(cb, opts) { this.cb = cb; this.els = new Set(); this.seen = new Map(); this.q = false;
+      this.margin = parseInt((opts && opts.rootMargin) || "0", 10) || 0; all.push(this); }
+    observe(el) { this.els.add(el); if (!this.q) { this.q = true; win.queueMicrotask(() => { this.q = false; this.check(); }); } }
+    unobserve(el) { this.els.delete(el); this.seen.delete(el); }
+    disconnect() { this.els.clear(); this.seen.clear(); }
+    check() {
+      const h = win.innerHeight, out = [];
+      for (const el of this.els) {
+        const r = el.getBoundingClientRect(), on = r.bottom >= -this.margin && r.top <= h + this.margin;
+        if (this.seen.get(el) !== on) { this.seen.set(el, on); out.push({ target: el, isIntersecting: on }); }
+      }
+      if (out.length) this.cb(out, this);
+    }
+  }
+  win.IntersectionObserver = GeoIO;
+  win.__ioCheck = () => all.forEach((o) => o.check());
+}
+"""
+
 PROBE = r"""<!doctype html><html><body>
 <iframe id="f" style="width:1000px;height:900px;border:0" src="@SRC@"></iframe>
 <pre id="out"></pre>
 <script>
+@GEO_IO@
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const W = () => document.getElementById("f").contentWindow;
 const D = () => W().document;
@@ -61,25 +90,50 @@ async function external(index, text) {
   await fetch("/api/docs/block", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ root: "0", path: "notes/plan.md", file_hash: d.file_hash, block_hash: b.hash, index, text }) });
 }
+// #13102: the block editor is CodeMirror (.md-edit, handle on .mdEditor) or, without the bundle, textarea.block-edit.
+const field = (i) => blk(i).querySelector(".md-edit, textarea.block-edit");
+const kind = (i) => (field(i).mdEditor ? "codemirror" : "textarea");
+const value = (i) => (field(i).mdEditor ? field(i).mdEditor.getValue() : field(i).value);
+function type(i, text) {
+  const f = field(i), ed = f.mdEditor;
+  if (ed) ed.view.dispatch({ changes: { from: 0, to: ed.view.state.doc.length, insert: text } }); else f.value = text;
+}
+const keyTarget = (i) => (field(i).mdEditor ? field(i).mdEditor.view.contentDOM : field(i));
+const open = (i) => (blk(i).querySelector(".block-view .cm-editor") ? blk(i).querySelector(".block-view") : blk(i).querySelector(".block-body")).click();
 const out = {};
 addEventListener("load", async () => {
   try {
     await sleep(800);
+    geometryIO(W());
+    W().dispatchEvent(new (W().Event)("focus")); await sleep(400); // re-show, so the read views use GEO_IO
+    const posts = [], f0 = W().fetch;
+    W().fetch = (u, o) => { if (o && o.method === "POST") posts.push(String(u)); return f0.call(W(), u, o); };
     out.first = texts();
-    blk(3).querySelector(".block-body").click(); await sleep(100);
-    out.edit_value = blk(3).querySelector("textarea.block-edit").value;
-    blk(3).querySelector("textarea.block-edit").value = "Second, edited in the page.";
+    out.read_views = D().querySelectorAll("#blocks .block.has-view .block-view .cm-editor").length;
+    open(2); await sleep(150);
+    out.unchanged_kind = kind(2);
+    blk(2).querySelector(".block-save").click(); await sleep(300);
+    out.unchanged_posts = posts.length;
+    out.unchanged_closed = !field(2);
+    open(3); await sleep(150);
+    out.edit_kind = kind(3);
+    out.edit_value = value(3);
+    // #13102: count destroy() on the open editor; the re-render after a save must call it once.
+    const ed3 = field(3).mdEditor; let destroyed = 0;
+    if (ed3) { const d = ed3.destroy; ed3.destroy = () => { destroyed += 1; d.call(ed3); }; }
+    type(3, "Second, edited in the page.");
     blk(3).querySelector(".block-save").click(); await sleep(600);
+    out.save_destroyed = ed3 ? destroyed : null;
     out.after_save = await disk();
-    blk(1).querySelector(".block-body").click(); await sleep(100);
-    const ta = blk(1).querySelector("textarea.block-edit");
-    ta.value = "should be dropped";
-    ta.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Escape", bubbles: true }));
+    out.reload_hash = (await loaded()).file_hash;
+    open(1); await sleep(150);
+    type(1, "should be dropped");
+    keyTarget(1).dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await sleep(200);
-    out.esc_editor_gone = !blk(1).querySelector("textarea.block-edit");
+    out.esc_editor_gone = !field(1);
     out.after_esc = await disk();
-    blk(4).querySelector(".block-body").click(); await sleep(100);
-    blk(4).querySelector("textarea.block-edit").value = "Third, typed in the page.";
+    open(4); await sleep(150);
+    type(4, "Third, typed in the page.");
     await external(4, "Third, from another app.");
     blk(4).querySelector(".block-save").click(); await sleep(600);
     const c = D().querySelector(".conflict");
@@ -136,20 +190,20 @@ class ProbeHandler(server.ChatHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path in ("/probe.html", "/list-probe.html"):
-            probe = PROBE.replace("@SRC@", html.escape(self.src)) if self.path == "/probe.html" else LIST_PROBE
+            probe = PROBE.replace("@SRC@", html.escape(self.src)).replace("@GEO_IO@", GEO_IO) if self.path == "/probe.html" else LIST_PROBE
             self._send_bytes(200, probe.encode("utf-8"), "text/html; charset=utf-8")
             return
         super().do_GET()
 
 
-def run_probe(root: Path, run: Path, probe: str, src: str = "") -> dict:
+def run_probe(root: Path, run: Path, probe: str, src: str = "", handler: type = ProbeHandler) -> dict:
     """Serve ``root`` as the only doc root, load ``probe`` in headless Chrome, answer its JSON record.
 
     ``src`` is the iframe URL ``/probe.html`` loads (#12832); ``/list-probe.html`` fixes its own.
     """
     srv = server.make_server(port=0, delay=0.0, run_dir=run)
-    srv.RequestHandlerClass = ProbeHandler
-    ProbeHandler.src = src
+    srv.RequestHandlerClass = handler  # #13102: test_md_editor serves its own probe
+    handler.src = src
     srv.doc_roots = doc_roots.DocRoots([root])
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -173,12 +227,18 @@ def run_probe(root: Path, run: Path, probe: str, src: str = "") -> dict:
 class DocumentViewBrowserTests(unittest.TestCase):
     got: dict
     disk: bytes
+    bundle = True  # #13102: False runs the same steps with /design/md-editor.js missing
+    kind = "codemirror"
 
     @classmethod
     def setUpClass(cls) -> None:
         tmp = tempfile.TemporaryDirectory(prefix="ta-longform-ui-")
         cls.addClassCleanup(tmp.cleanup)
         base = Path(tmp.name)
+        if not cls.bundle:
+            entry = design_assets.ASSETS["/design/md-editor.js"]
+            design_assets.ASSETS["/design/md-editor.js"] = ("no/such/md-editor.js", entry[1])
+            cls.addClassCleanup(design_assets.ASSETS.__setitem__, "/design/md-editor.js", entry)
         (base / "root" / "notes").mkdir(parents=True)
         doc = base / "root" / "notes" / "plan.md"
         doc.write_bytes(DOC + b"\nFourth paragraph.\n")
@@ -193,10 +253,28 @@ class DocumentViewBrowserTests(unittest.TestCase):
         self.assertEqual(len(self.got["first"]), len(md_blocks.split(self.start)))
 
     def test_a_click_opens_the_blocks_markdown_and_save_writes_only_that_block(self) -> None:
+        self.assertEqual(self.got["edit_kind"], self.kind)
         self.assertEqual(self.got["edit_value"], "Second paragraph,\nwith two lines.")
         target = md_blocks.split(self.start)[3]
         want = self.start[:target.start] + b"Second, edited in the page." + self.start[target.end:]
         self.assertEqual(self.got["after_save"], want.decode())
+        # #13102 AC2: the file hash after the edit and a reload is the hash of exactly those bytes.
+        self.assertEqual(self.got["reload_hash"], hashlib.sha256(want).hexdigest())
+
+    def test_a_save_destroys_the_open_editor_before_the_re_render(self) -> None:
+        # #13102: show() replaces #blocks; an edit view it does not destroy stays live.
+        self.assertEqual(self.got["save_destroyed"], 1 if self.bundle else None)
+
+    def test_read_views_mount_only_with_the_bundle(self) -> None:
+        if self.bundle:
+            self.assertGreater(self.got["read_views"], 0)
+        else:
+            self.assertEqual(self.got["read_views"], 0)
+
+    def test_saving_an_unedited_block_sends_no_post(self) -> None:
+        self.assertEqual(self.got["unchanged_kind"], self.kind)
+        self.assertEqual(self.got["unchanged_posts"], 0)
+        self.assertTrue(self.got["unchanged_closed"])
 
     def test_esc_cancels_without_a_write(self) -> None:
         self.assertTrue(self.got["esc_editor_gone"])
@@ -218,6 +296,13 @@ class DocumentViewBrowserTests(unittest.TestCase):
     def test_window_focus_reloads_another_apps_edit(self) -> None:
         self.assertEqual(self.got["after_focus"][0], "# Heading, renamed elsewhere")
         self.assertTrue(self.disk.startswith(b"# Heading, renamed elsewhere\n"))
+
+
+class DocumentViewWithoutBundleBrowserTests(DocumentViewBrowserTests):
+    """#13102 AC9: with the editor bundle missing (404) every step still works through the textarea."""
+
+    bundle = False
+    kind = "textarea"
 
 
 @unittest.skipUnless(chrome(), "Chrome is not installed")
