@@ -395,6 +395,11 @@ pub async fn serve_with_shutdown(
     let rpc_task = tokio::spawn(async move {
         socket::serve_until_shutdown(rpc, rpc_state, rpc_drain.cancelled_owned()).await;
     });
+    // #13194: one warm `disk_survey` pass, spawned once the socket serves; a
+    // scratch-root daemon skips it, as the pass reads the operator's fleet.
+    if host_state_refusal(&state).is_none() {
+        drop(mcp_disk::spawn_warm_pass(&state));
+    }
     // #6288 S3a: the socket is the only listener, so its loop ending is the
     // daemon ending. An end nobody asked for is an error, never a warning.
     let served = socket::join_serve_task(rpc_task, &drain).await;

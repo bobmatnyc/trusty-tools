@@ -1,0 +1,2 @@
+Fixed
+- The daemon now runs one `disk_survey` pass in the background at start, for the key the Architect dashboard reads (no `project`, no `group_by`). Once it lands, the dashboard's first 1-second budgeted call is answered from the cache, complete, with byte figures, instead of a partial pass the dashboard drops. The pass starts after the socket serves, takes the one refresh slot so it never races another pass, and on macOS walks at low disk-IO priority (`IOPOL_THROTTLE`). A scratch-root daemon skips it. There is no periodic pass.

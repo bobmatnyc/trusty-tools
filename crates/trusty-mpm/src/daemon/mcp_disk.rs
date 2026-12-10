@@ -38,6 +38,12 @@ use crate::session_manager::worktree_reclaim_budget::RECLAIM_INDEX_TIMEOUT;
 use crate::session_manager::worktree_registry::ScannedWorktree;
 use crate::session_manager::worktree_safety::inspect_dirt;
 
+// #13194: the warm pass walks at low disk-IO priority. Declared here, its one
+// user, because `daemon/mod.rs` sits at the SLOC cap.
+#[path = "io_throttle.rs"]
+mod io_throttle;
+use io_throttle::ThreadIoThrottle;
+
 /// The largest `budget_seconds` this tool will honour (#7313).
 ///
 /// Why 55 and not "whatever the caller asked for": every MCP caller reaches the
@@ -144,7 +150,7 @@ pub async fn disk_survey(
         Plan::Live => {
             let started = Instant::now();
             let deadline = budget_seconds.map(|s| started + Duration::from_secs(s));
-            let live = survey_pass(state, project, deadline, group).await?;
+            let live = survey_pass(state, project, deadline, group, false).await?;
             let (answer, refresh) = cache.after_live(&key, live, started, Instant::now());
             if refresh {
                 spawn_background_pass(state, key, group);
@@ -175,7 +181,8 @@ pub async fn disk_survey(
 fn spawn_background_pass(state: &Arc<DaemonState>, key: SurveyKey, group: GroupBy) {
     let pass_state = Arc::clone(state);
     let project = key.project.clone();
-    let pass = async move { survey_pass(&pass_state, project.as_deref(), None, group).await };
+    let pass =
+        async move { survey_pass(&pass_state, project.as_deref(), None, group, false).await };
     drop(settle_in_background(state, key, pass));
 }
 
@@ -207,17 +214,47 @@ where
     })
 }
 
+/// Warm the Architect dashboard's `disk_survey` key once, in the background
+/// (#13194).
+///
+/// Why: the cache lives in memory, so after a daemon start every budgeted
+/// read is cold. The dashboard asks with a 1 s budget and drops a partial
+/// reply, so its rows showed no bytes until some pass overran and landed.
+/// What: takes the refresh slot for the (`None`, `None`) key through
+/// [`DiskSurveyCache::warm`]; when the slot is free, spawns one unbudgeted
+/// pass whose walk runs at low disk-IO priority and settles it like any
+/// background pass. Returns at once: the pass's handle, or `None` when
+/// another pass holds the slot. There is no periodic pass.
+/// Test: `a_warm_pass_answers_the_first_budgeted_call_from_the_cache`,
+/// `spawning_the_warm_pass_does_not_wait_for_it`.
+///
+/// [`DiskSurveyCache::warm`]: crate::daemon::disk_survey_cache::DiskSurveyCache::warm
+pub(crate) fn spawn_warm_pass(state: &Arc<DaemonState>) -> Option<tokio::task::JoinHandle<()>> {
+    let key = SurveyKey {
+        project: None,
+        group_by: None,
+    };
+    if !state.disk_survey_cache().warm(&key) {
+        return None;
+    }
+    let pass_state = Arc::clone(state);
+    let pass = async move { survey_pass(&pass_state, None, None, GroupBy::None, true).await };
+    Some(settle_in_background(state, key, pass))
+}
+
 /// One survey pass under `deadline`, serialized (#6927, #8985).
 ///
 /// What: the body `disk_survey` ran before #8985. With a deadline, each
 /// measurement waits for the shared index no longer than the time left, so a
 /// background pass holding the index for a walk cannot push a live call past
-/// its clamp.
+/// its clamp. `throttle_io` (#13194) runs the blocking walk at low disk-IO
+/// priority, restored before the thread returns to the pool.
 async fn survey_pass(
     state: &Arc<DaemonState>,
     project: Option<&str>,
     deadline: Option<Instant>,
     group_by: GroupBy,
+    throttle_io: bool,
 ) -> Result<Value, String> {
     let config = TrustyToolsConfig::load();
     // #11821: defaulting resolver kept — this survey only displays; the delete path re-resolves.
@@ -243,6 +280,8 @@ async fn survey_pass(
     let adopted = crate::project::adopted_anchors_under(state.framework_root());
 
     tokio::task::spawn_blocking(move || {
+        // #13194: held for the whole walk, dropped on this same thread.
+        let _throttle = throttle_io.then(ThreadIoThrottle::engage);
         let agent_state = |owner: &AgentWorktreeOwner| {
             crate::daemon::services::agent_worktree_reap::delegation_state_for_agent(
                 &state_for_agents,

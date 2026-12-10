@@ -10,7 +10,8 @@
 //! mutate the same variable under `serial` alone), so no test here reads the
 //! operator's fleet. A live pass is cut short deterministically by holding the
 //! shared size index past the budget from another thread.
-//! Test target: `super::disk_survey`, `super::settle_in_background`.
+//! Test target: `super::disk_survey`, `super::settle_in_background`,
+//! `super::spawn_warm_pass`.
 
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{disk_survey, settle_in_background};
+use super::{disk_survey, settle_in_background, spawn_warm_pass};
 use crate::core::trusty_tools_config::WorkspaceRootEnv;
 use crate::daemon::disk_survey_cache::{Plan, SurveyKey};
 use crate::daemon::state::DaemonState;
@@ -165,4 +166,77 @@ async fn a_failed_or_panicking_background_pass_hands_the_slot_back() {
     .expect("the settle task survives the pass's panic");
     let (_, took) = cache.after_live(&key(), partial(), t0, t0);
     assert!(took, "a panicking pass handed the slot back");
+}
+
+/// 🔴 REGRESSION (#13194 criterion 1): once the daemon-start warm pass has
+/// landed, the dashboard's FIRST budgeted call (`budget_seconds: 1`, no
+/// `project`, no `group_by`) is answered from the cache, complete.
+///
+/// Fails on origin/main: there was no warm pass (`spawn_warm_pass` did not
+/// exist), so the first budgeted call after a start ran live — `freshness:
+/// live`, and on a fleet past its budget `partial: true` with null bytes.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_warm_pass_answers_the_first_budgeted_call_from_the_cache() {
+    let fleet = GitWorktreeFixture::new();
+    fleet.add_worktree("a");
+    let _env = WorkspaceRootEnv::pin(&fleet.repos_root);
+    let (state, _dir) = test_state().await;
+
+    let warm = spawn_warm_pass(&state).expect("the slot is free at daemon start");
+    warm.await.expect("the warm pass settles");
+
+    let first = disk_survey(&state, None, Some(1), None)
+        .await
+        .expect("a budgeted survey");
+    assert_eq!(first["freshness"], "cached", "{first}");
+    assert_eq!(first["partial"], false, "{first}");
+    assert_eq!(first["background_pass"], "idle", "{first}");
+    assert!(first["root"]["bytes"].as_u64().is_some(), "{first}");
+    assert!(first_worktree_bytes(&first).is_some(), "{first}");
+}
+
+/// #13194 criterion 2: spawning the warm pass returns at once, and the daemon
+/// answers a budgeted call while the pass is still walking.
+///
+/// The pass is held mid-walk by holding the shared size index from another
+/// thread, so "still running" is deterministic. Fails on origin/main, where
+/// `spawn_warm_pass` did not exist.
+#[tokio::test]
+#[serial_test::serial]
+async fn spawning_the_warm_pass_does_not_wait_for_it() {
+    let fleet = GitWorktreeFixture::new();
+    fleet.add_worktree("a");
+    let _env = WorkspaceRootEnv::pin(&fleet.repos_root);
+    let (state, _dir) = test_state().await;
+
+    let index = state.disk_size_index();
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _held = index.lock();
+        locked_tx.send(()).expect("signal the hold");
+        // Ends when the test sends, or drops the sender on a panic.
+        let _ = release_rx.recv();
+    });
+    locked_rx.recv().expect("the index is held");
+
+    let asked = Instant::now();
+    let warm = spawn_warm_pass(&state).expect("the slot is free at daemon start");
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "spawning waited {:?}",
+        asked.elapsed()
+    );
+    assert!(spawn_warm_pass(&state).is_none(), "one warm pass at a time");
+
+    let during = disk_survey(&state, None, Some(1), None)
+        .await
+        .expect("the daemon answers while the warm pass runs");
+    assert_eq!(during["background_pass"], "running", "{during}");
+    assert!(!warm.is_finished(), "the warm pass is still walking");
+
+    release_tx.send(()).expect("release the index");
+    holder.join().expect("the holder thread");
+    warm.await.expect("the warm pass settles");
 }
