@@ -726,17 +726,17 @@ fn has_developer_id_cert_respects_env() {
 fn parse_developer_id_identity_strips_fingerprint_and_quotes() {
     let fixture = "Policy: Codesigning\n\
          Matching identities\n\
-         1) F03283D9CB41F7F084FFB01636A9AED54C8FB362 \"Developer ID Application: Bob Matsuoka (4JH68XUHC5)\"\n\
-         2) A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2 \"Apple Development: Bob Matsuoka (4JH68XUHC5)\"\n\
+         1) F03283D9CB41F7F084FFB01636A9AED54C8FB362 \"Developer ID Application: Example Developer (EXAMPLE123)\"\n\
+         2) A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2 \"Apple Development: Example Developer (EXAMPLE123)\"\n\
             2 identities found\n\
          \n\
          Valid identities only\n\
-         1) F03283D9CB41F7F084FFB01636A9AED54C8FB362 \"Developer ID Application: Bob Matsuoka (4JH68XUHC5)\"\n\
+         1) F03283D9CB41F7F084FFB01636A9AED54C8FB362 \"Developer ID Application: Example Developer (EXAMPLE123)\"\n\
             1 valid identities found\n";
     let identity = parse_developer_id_identity(fixture).expect("must find an identity");
     assert_eq!(
         identity,
-        "Developer ID Application: Bob Matsuoka (4JH68XUHC5)"
+        "Developer ID Application: Example Developer (EXAMPLE123)"
     );
     assert!(
         !identity.contains("F03283D9"),
@@ -756,7 +756,7 @@ fn parse_developer_id_identity_strips_fingerprint_and_quotes() {
 /// Test: This is the test.
 #[test]
 fn parse_developer_id_identity_no_match() {
-    let no_dev_id = "1) A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2 \"Apple Development: Bob Matsuoka (4JH68XUHC5)\"\n\
+    let no_dev_id = "1) A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2 \"Apple Development: Example Developer (EXAMPLE123)\"\n\
             1 identities found\n";
     assert!(parse_developer_id_identity(no_dev_id).is_none());
 
@@ -781,11 +781,11 @@ fn parse_developer_id_identity_no_match() {
 fn parse_developer_id_identity_skips_malformed_line() {
     let fixture = "1) F03283D9CB41F7F084FFB01636A9AED54C8FB362 Developer ID Application: no quotes here\n\
          2) B4C5D6E7F8A9B4C5D6E7F8A9B4C5D6E7F8A9B4C5 \"Developer ID Application: truncated\n\
-         3) A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2 \"Developer ID Application: Bob Matsuoka (4JH68XUHC5)\"\n";
+         3) A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2 \"Developer ID Application: Example Developer (EXAMPLE123)\"\n";
     let identity = parse_developer_id_identity(fixture).expect("must find the well-formed line");
     assert_eq!(
         identity,
-        "Developer ID Application: Bob Matsuoka (4JH68XUHC5)"
+        "Developer ID Application: Example Developer (EXAMPLE123)"
     );
 }
 
