@@ -11999,7 +11999,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.17.8"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "async-trait",

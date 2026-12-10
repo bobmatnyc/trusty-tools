@@ -457,8 +457,8 @@ pub fn use_hardened_runtime(set: &str, explicit: bool) -> bool {
 /// multi-line fixture without invoking `security`. The prior implementation
 /// used `line.split(") ").nth(1)`, which only strips the leading index token
 /// (`  1) `) and leaves the SHA1 fingerprint and surrounding quotes attached
-/// (e.g. `F03283D9...FB362 "Developer ID Application: Bob Matsuoka
-/// (4JH68XUHC5)"`); that garbage string was then passed straight to `codesign
+/// (e.g. `F03283D9...FB362 "Developer ID Application: Example Developer
+/// (EXAMPLE123)"`); that garbage string was then passed straight to `codesign
 /// --sign`, which fails with "no identity found" even though the cert is
 /// valid and `security find-identity` lists it. Mirrors the working
 /// `detect_identity()` in `scripts/install-trusty-mpm-signed.sh`.
@@ -466,7 +466,7 @@ pub fn use_hardened_runtime(set: &str, explicit: bool) -> bool {
 /// What: Scans `stdout` line by line for the first line containing
 /// "Developer ID Application"; on that line, extracts the substring between
 /// the first and last `"` (the quoted common name, e.g. `Developer ID
-/// Application: Bob Matsuoka (4JH68XUHC5)`). A matching line with fewer than
+/// Application: Example Developer (EXAMPLE123)`). A matching line with fewer than
 /// two quotes is skipped (scan continues to the next line) rather than
 /// aborting the whole probe. Returns `None` when no well-formed match is
 /// found in the entire output.
@@ -823,48 +823,25 @@ pub fn cert_setup_guidance(target: &str) -> String {
     )
 }
 
-/// Terse Full Disk Access guidance for `trusty-search` (used when no
-/// Developer ID cert is found). Selects the fresh-install or reinstall
-/// variant based on `existed_before`.
+/// The one conditional Full Disk Access line for `trusty-search`, printed
+/// when no Developer ID cert is found.
 ///
-/// Why (#3846, Bob 2026-07-24 live `tctl` 0.4.8 run): the prior guidance
-/// was a fixed ~12-line block that always printed remove-then-re-add REINSTALL
-/// steps, even on a brand-new machine with no prior FDA entry to remove, and
-/// opened with "Every `cargo install`..." although this install path is
-/// prebuilt-tarball-based, not `cargo install`. Extracted as a pure function
-/// (no system calls) so both variants are unit-tested directly; the
-/// once-only Developer ID/`TRUSTY_SIGN_IDENTITY` tip moved out of here to
-/// [`signing_persistence_tip`] so it prints once per install run, not once
-/// per guidance block.
-///
-/// What: `existed_before == false` (nothing was at this path before this
-/// install) prints the one-time initial-grant steps; `existed_before == true`
-/// (a prior binary was replaced) prints the remove/re-add + daemon-restart
-/// steps, since replacing the binary's code signature invalidated the
-/// existing grant regardless of install method. Both variants stay at 3
-/// lines and point at the full step-by-step doc for detail instead of
-/// inlining it.
-///
+/// Why (#12587): trusty-search needs Full Disk Access only to read an index
+/// root on an external or network volume; it refuses the TCC-protected home
+/// folders as roots (`trusty-search` `allowlist::SENSITIVE_HOME_TOP_DIRS`). The
+/// former fresh/reinstall variants printed grant or re-grant steps on every
+/// install and named a reason unrelated to where the index roots live.
+/// What: One line, identical for a fresh install and a reinstall: the
+/// external-volume condition and a pointer to the release-workflow section for
+/// a permission error after an update. No grant steps, no signature claim.
 /// Test: `tests::fda_guidance_fresh_install_has_no_remove_step`,
-/// `tests::fda_guidance_reinstall_has_remove_and_readd`.
-pub fn fda_guidance(binary_path: &str, existed_before: bool) -> String {
-    if existed_before {
-        format!(
-            "trusty-search: reinstalling replaced the binary's code signature, which \
-             invalidates its Full Disk Access grant.\n\
-             Re-grant it: remove `{binary_path}` from System Settings \u{2192} Privacy & \
-             Security \u{2192} Full Disk Access, then re-add it and restart the daemon.\n\
-             Full steps: docs/reference/release-workflow.md#one-time-fda-grant-after-first-signed-install"
-        )
-    } else {
-        format!(
-            "trusty-search: macOS Full Disk Access is required for `{binary_path}` to \
-             read other apps' files.\n\
-             Grant it once: System Settings \u{2192} Privacy & Security \u{2192} Full Disk \
-             Access \u{2192} + \u{2192} select the binary.\n\
-             Full steps: docs/reference/release-workflow.md#one-time-fda-grant-after-first-signed-install"
-        )
-    }
+/// `tests::fda_guidance_reinstall_has_no_regrant_steps`.
+pub fn fda_guidance() -> &'static str {
+    // #12587: conditional on external/network volumes; no grant steps.
+    "trusty-search: macOS Full Disk Access is needed only for index roots on \
+     external or network volumes; if such an index fails with a permission error \
+     after an update, see \
+     docs/reference/release-workflow.md#one-time-fda-grant-after-first-signed-install"
 }
 
 /// Terse App-Data TCC guidance for `trusty-mpm` (used when no Developer ID
@@ -875,9 +852,9 @@ pub fn fda_guidance(binary_path: &str, existed_before: bool) -> String {
 /// apps" after every ad-hoc-signed rebuild, for the same cdhash-identity
 /// reason FDA does for trusty-search — but it is a different TCC category
 /// (App Data, not Full Disk Access) with no `System Settings` list entry to
-/// remove/re-add, so the guidance differs from [`fda_guidance`]. See that
-/// function's doc for why `existed_before` exists and why the signing tip
-/// moved to [`signing_persistence_tip`].
+/// remove/re-add, so the guidance differs from [`fda_guidance`].
+/// `existed_before` selects the variant (#3846); the signing tip lives in
+/// [`signing_persistence_tip`] so it prints once per run.
 ///
 /// What: Returns guidance explaining that the (next, or re-triggered) prompt
 /// must be approved once; points at the full doc section for detail.
@@ -935,44 +912,48 @@ pub fn signing_persistence_tip() -> &'static str {
 /// binary; this hook no longer signs.
 ///
 /// What: On macOS: probes for a Developer ID cert; when none is found, returns
-/// the set-appropriate guidance (FDA for search, App Data TCC for mpm) naming
-/// `primary_path`. `None` when a cert is found, under `json`, or for an
-/// unknown set. Callers own WHEN the returned text is printed (demo-critical
+/// the set-appropriate guidance (the one conditional FDA line for search, App
+/// Data TCC naming `primary_path` for mpm). `None` when `cert_found` reports a
+/// cert, under `json`, or for an unknown set. #12587: `cert_found` is injected
+/// so the no-cert output is testable without running `security`. Callers own
+/// WHEN the returned text is printed (demo-critical
 /// fix: deferred past the live per-component checklist).
 ///
 /// `existed_before` and `primary_path` (#3846 code-critic MEDIUM fix) MUST
 /// come from the caller's `install_one`/`InstalledBinary` result — the
 /// CONCRETE path/replace-state observed on the outcome branch actually taken —
 /// never re-derived from a fixed install directory. `existed_before` selects
-/// the fresh-install vs. reinstall guidance variant (see [`fda_guidance`] /
-/// [`app_data_guidance`]). The `bool` half of the returned tuple is `true`
-/// for guidance, so the caller prints [`signing_persistence_tip`] once.
-#[cfg(target_os = "macos")]
+/// the fresh-install vs. reinstall variant of [`app_data_guidance`]; the FDA
+/// line has one variant. The `bool` half of the returned tuple is `true` for
+/// guidance, so the caller prints [`signing_persistence_tip`] once.
+///
+/// Test: `tests::post_install_signed_set_no_cert_search_prints_one_conditional_fda_line`.
+// #12587: built on every OS so the no-cert output is tested off macOS too.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn post_install_signed_set(
     set: &str,
     json: bool,
     existed_before: bool,
     primary_path: &std::path::Path,
+    cert_found: impl FnOnce() -> bool,
 ) -> Option<(String, bool)> {
     if json || binaries_for_set(set).is_empty() {
         return None;
     }
 
-    match has_developer_id_cert() {
-        // #11587: `install_step` signs and attests every binary and reports each
-        // one; this hook keeps only the no-certificate TCC guidance. Its old
-        // "signed with Developer ID" note never read the signature back.
-        Some(_) => None,
-        None => {
-            let path_str = primary_path.to_string_lossy();
-            let guidance = if set == MPM_SET {
-                app_data_guidance(&path_str, existed_before)
-            } else {
-                fda_guidance(&path_str, existed_before)
-            };
-            Some((guidance, true))
-        }
+    // #11587: `install_step` signs and attests every binary and reports each
+    // one; this hook keeps only the no-certificate TCC guidance. Its old
+    // "signed with Developer ID" note never read the signature back.
+    if cert_found() {
+        return None;
     }
+    let guidance = if set == MPM_SET {
+        app_data_guidance(&primary_path.to_string_lossy(), existed_before)
+    } else {
+        // #12587: one conditional line for fresh install and reinstall alike.
+        fda_guidance().to_string()
+    };
+    Some((guidance, true))
 }
 
 /// The no-certificate TCC guidance for `member` after it installs: Full Disk
@@ -986,7 +967,7 @@ fn post_install_signed_set(
 /// `existed_before` / `primary_path` MUST come from the caller's
 /// `InstalledBinary` result for the concrete outcome branch taken. On
 /// non-macOS: `None`.
-/// Test: `tests::fda_guidance_fresh_install_has_no_remove_step`,
+/// Test: `tests::post_install_signed_set_no_cert_search_prints_one_conditional_fda_line`,
 /// `tests::app_data_guidance_fresh_and_reinstall_variants` (pure); the cert
 /// probe is not invoked in tests (it runs `security`).
 #[must_use]
@@ -1001,7 +982,9 @@ pub fn post_install_guidance(
     }
     #[cfg(target_os = "macos")]
     {
-        post_install_signed_set(member, json, existed_before, primary_path)
+        post_install_signed_set(member, json, existed_before, primary_path, || {
+            has_developer_id_cert().is_some()
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
