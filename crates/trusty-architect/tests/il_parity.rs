@@ -17,7 +17,7 @@
 //! live ledgers are only read: [`Side::new`] copies each into a temp dir first.
 //! Test: `digest_is_byte_equal_to_python`, `apply_blocks_write_the_same_ledger_as_python`,
 //! `verb_sweep_writes_the_same_ledger_as_python`, `python_and_rust_read_each_others_writes`,
-//! `mixed_python_and_rust_writers_serialise`.
+//! `mixed_python_and_rust_writers_serialise`, `clean_drops_only_the_unported_dashboard_notes`.
 
 mod il_support;
 
@@ -172,12 +172,20 @@ fn exec(mut cmd: Command, stdin: &str) -> Out {
     }
 }
 
+/// Why: Python's `close` of an ar-T task prints a dashboard note on stderr
+/// (`il_dashboard_sync.py`, DB path hard-coded), which the Rust port never emits.
+/// What: drops the lines the two sides legitimately differ on, and nothing else.
+/// Test: `clean_drops_only_the_unported_dashboard_notes`.
+// See #12298 (comment 7579621623): dashboard-close not ported
+// https://github.com/bobmatnyc/trusty-tools/issues/12298#issuecomment-7579621623
 fn clean(s: &str) -> String {
     s.lines()
         .filter(|l| {
             !l.starts_with("task_steer:")
                 && !l.starts_with("ilio: steering")
                 && !l.starts_with("trusty-architect-il: warning: TRUSTY_IL_NOW")
+                && !l.starts_with("datg: dashboard:")
+                && !l.starts_with("datg: warning: dashboard:")
         })
         .map(|l| format!("{l}\n"))
         .collect()
@@ -195,6 +203,14 @@ fn first_diff(a: &str, b: &str) -> String {
 /// The two sides live in `<name>-py` and `<name>-rs` (same length); a path in the output differs by that only.
 fn side_neutral(s: &str) -> String {
     s.replace("-py/", "-@@/").replace("-rs/", "-@@/")
+}
+
+#[test]
+fn clean_drops_only_the_unported_dashboard_notes() {
+    let py = "datg: dashboard: no open dashboard task links for ar-T1; dashboard unchanged\n\
+              datg: note: kept\n\
+              datg: warning: dashboard: ar-T1 not closed on the dashboard (boom)\n";
+    assert_eq!(clean(py), "datg: note: kept\n");
 }
 
 fn same_run(label: &str, py: &Out, rs: &Out) {
