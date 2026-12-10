@@ -17,7 +17,9 @@
 //! `a_slow_state_read_fails_the_stop_hook_open_and_writes_nothing`,
 //! `a_slow_read_under_the_lock_fails_open_and_writes_nothing`,
 //! `every_stop_skip_is_logged_and_writes_nothing`,
-//! `a_bounded_stop_on_a_quick_store_writes_as_run_hook_does`.
+//! `a_bounded_stop_on_a_quick_store_writes_as_run_hook_does`,
+//! `a_slow_tmux_lookup_fails_the_stop_hook_open_within_the_budget`,
+//! `a_blocked_write_reports_writing_within_the_budget`.
 //! The slow store is a FIFO at `state.json` or `stamp.json`: its read blocks
 //! until the test writes into it, so the delay is the test's to choose (#12298 AC3).
 
@@ -30,13 +32,15 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use il_support::{fixture, project_with, run_at};
 use trusty_architect::FakeClock;
 use trusty_architect::il::hook::{HOOK_LOCK_WAIT, HookEnv, HookFault, HookOut, run_hook};
-use trusty_architect::il::hook_stop::{BoundedRun, HOOK_BUDGET, StopAnswer, run_hook_bounded};
+use trusty_architect::il::hook_stop::{
+    BoundedRun, HOOK_BUDGET, PaneLookup, StopAnswer, run_hook_bounded,
+};
 use trusty_architect::il::{Env, IlError};
 use trusty_architect::install_paths::config_dir;
 
@@ -300,12 +304,41 @@ fn bounded_within(
     budget: Duration,
     bound: Duration,
 ) -> Option<(BoundedRun, Duration)> {
+    bounded_with(
+        proj,
+        stdin,
+        &[],
+        Arc::new(|_: &str| -> Option<String> { None }),
+        wait,
+        budget,
+        bound,
+    )
+}
+
+/// [`bounded_within`] with `extra` variables and the worker's tmux lookup.
+fn bounded_with(
+    proj: &Path,
+    stdin: String,
+    extra: &[(&str, &str)],
+    pane: PaneLookup,
+    wait: Duration,
+    budget: Duration,
+    bound: Duration,
+) -> Option<(BoundedRun, Duration)> {
     let (tx, rx) = mpsc::channel();
     let proj = proj.to_path_buf();
+    let extra: Vec<(String, String)> = extra
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
     std::thread::spawn(move || {
         let start = Instant::now();
-        let run = with_env(&proj, &proj, &[], wait, |hx| {
-            run_hook_bounded(&stdin, hx, budget)
+        let vars: Vec<(&str, &str)> = extra
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let run = with_env(&proj, &proj, &vars, wait, |hx| {
+            run_hook_bounded(&stdin, hx, pane, budget)
         });
         let _ = tx.send((run, start.elapsed()));
     });
@@ -390,7 +423,8 @@ fn slow_read_case(slow_stamp: bool) -> R {
     let bound = budget + Duration::from_secs(5);
     let (run, took) = bounded_within(&proj, stop_payload(&proj), HOOK_LOCK_WAIT, budget, bound)
         .ok_or("the bounded hook outlived its bound")?;
-    assert!(took < bound, "{took:?}");
+    // #12298 AC3: inside the budget plus scheduling slack; `bound` is only the hang guard.
+    assert!(took < budget + Duration::from_millis(1000), "{took:?}");
     assert_eq!(run.out.stdout, "");
     assert!(
         matches!(run.out.skipped, Some(HookFault::Budget(b)) if b == budget),
@@ -537,6 +571,111 @@ fn a_bounded_stop_on_a_quick_store_writes_as_run_hook_does() -> R {
         fs::read_to_string(dir.join("stamp.json"))?,
         "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n"
     );
+    assert!(fs::read_to_string(dir.join("log.jsonl"))?.contains("\"kind\":\"stale_il\""));
+    Ok(())
+}
+
+/// #12298: the ledger resolution runs inside the budget: a tmux lookup that
+/// hangs (here 3 s) still has the Stop hook back within budget + 1 s, with
+/// nothing written. The lookup runs only for a `$TMUX_PANE` and a per-PM
+/// subdirectory holding a `state.json`.
+#[test]
+fn a_slow_tmux_lookup_fails_the_stop_hook_open_within_the_budget() -> R {
+    let t = tempfile::tempdir()?;
+    let (proj, dir) = project(t.path(), STATE)?;
+    fs::write(proj.join("t.jsonl"), EDIT_TURN)?;
+    fs::create_dir_all(dir.join("pm-a"))?;
+    fs::write(dir.join("pm-a/state.json"), STATE)?;
+    let before = snapshot(&dir);
+    let slow: PaneLookup = Arc::new(|_: &str| -> Option<String> {
+        std::thread::sleep(Duration::from_secs(3));
+        None
+    });
+    let budget = Duration::from_millis(300);
+    let (run, took) = bounded_with(
+        &proj,
+        stop_payload(&proj),
+        &[("TMUX_PANE", "%1")],
+        slow,
+        HOOK_LOCK_WAIT,
+        budget,
+        Duration::from_secs(10),
+    )
+    .ok_or("the bounded hook outlived its bound")?;
+    assert!(took < budget + Duration::from_millis(1000), "{took:?}");
+    assert_eq!(run.out.stdout, "");
+    assert!(
+        matches!(run.out.skipped, Some(HookFault::Budget(_))),
+        "{:?}",
+        run.out.skipped
+    );
+    let late = join_within(
+        run.straggler.ok_or("no straggler")?,
+        Duration::from_secs(10),
+    )
+    .ok_or("the worker hung")?;
+    assert!(matches!(late.0, Err(HookFault::Abandoned)), "{:?}", late.0);
+    assert_eq!(
+        snapshot(&dir),
+        before,
+        "a write landed after the hook gave up"
+    );
+    Ok(())
+}
+
+/// #12298: a write that started before the budget ran out and then blocks
+/// (the `stamp.json` temp file is a FIFO nobody reads) is reported at once as
+/// still writing, one skip line, nothing on stdout; once the FIFO is read the
+/// worker finishes past the gate (the `stale_il` line is in the log).
+#[test]
+fn a_blocked_write_reports_writing_within_the_budget() -> R {
+    let t = tempfile::tempdir()?;
+    let (proj, dir) = project(t.path(), STATE)?;
+    fs::write(proj.join("t.jsonl"), EDIT_TURN)?;
+    // `atomic_write` writes `<path>.tmp.<pid>`; the worker runs in this process.
+    let tmp = dir.join(format!("stamp.json.tmp.{}", std::process::id()));
+    mkfifo(&tmp)?;
+    // 1 s, not 300 ms: the worker must pass the gate before the budget ends, even on a loaded host.
+    let budget = Duration::from_secs(1);
+    let (run, took) = bounded_within(
+        &proj,
+        stop_payload(&proj),
+        HOOK_LOCK_WAIT,
+        budget,
+        Duration::from_secs(10),
+    )
+    .ok_or("the bounded hook outlived its bound")?;
+    assert!(took < budget + Duration::from_millis(1000), "{took:?}");
+    assert_eq!(run.out.stdout, "");
+    assert!(
+        matches!(run.out.skipped, Some(HookFault::Writing(b)) if b == budget),
+        "{:?}",
+        run.out.skipped
+    );
+    assert_eq!(
+        run.out.stderr,
+        "datg hook: Stop skipped: the ledger write was still running after 1s\n"
+    );
+    // Release the write: read the FIFO to its end on a bounded thread.
+    let (tx, rx) = mpsc::channel();
+    let fifo = tmp.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(fs::read_to_string(&fifo));
+    });
+    let got = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "the write never came")??;
+    assert_eq!(
+        got,
+        "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n"
+    );
+    let late = join_within(
+        run.straggler.ok_or("no straggler")?,
+        Duration::from_secs(10),
+    )
+    .ok_or("the worker hung")?;
+    // Past the gate: never `Abandoned`. The temp FIFO may refuse the fsync, so the result is reported, not fixed.
+    assert!(!matches!(late.0, Err(HookFault::Abandoned)), "{:?}", late.0);
     assert!(fs::read_to_string(dir.join("log.jsonl"))?.contains("\"kind\":\"stale_il\""));
     Ok(())
 }

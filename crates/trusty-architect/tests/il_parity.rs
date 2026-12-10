@@ -10,9 +10,10 @@
 //! (state, log, archive, stdout, exit code); a verb sweep; Python-writes-Rust-reads and
 //! the reverse; mixed Python and Rust writers on one lock.
 //! Run: `cargo test -p trusty-architect --test il_parity -- --nocapture` (#12298 AC2:
-//! not ignored; each test passes with a `SKIP:` line when its rig is absent).
-//! Config (no defaults; a missing or empty one skips the test): `ARCHITECT_SCRIPTS`,
-//! `ARCHITECT_IL_LIVE` (the Architect's `.trusty-mpm/datg`), `DOGFOOD_DATG`. The
+//! not ignored; each test passes with a `SKIP:` line when none of its variables is set,
+//! and fails naming what is missing when some are set and the rig is incomplete).
+//! Config (no defaults): `ARCHITECT_SCRIPTS`, `ARCHITECT_IL_LIVE` (the Architect's
+//! `.trusty-mpm/datg`), `DOGFOOD_DATG`. The
 //! live ledgers are only read: [`Side::new`] copies each into a temp dir first.
 //! Test: `digest_is_byte_equal_to_python`, `apply_blocks_write_the_same_ledger_as_python`,
 //! `verb_sweep_writes_the_same_ledger_as_python`, `python_and_rust_read_each_others_writes`,
@@ -37,29 +38,46 @@ fn ledgers() -> Vec<(&'static str, PathBuf)> {
     vec![("architect", arch.into()), ("dogfood", dog.into())]
 }
 
-/// Skips (returns `None`) with a printed reason when python3 or a ledger is missing.
-/// #12298 AC2: an unset or empty variable is missing, never the working directory.
+/// Why: #12298 AC2 has these tests run, not ignored; a host without the rig
+/// passes with a printed reason, but a rig that is named and broken must fail.
+/// What: `None` with a `SKIP:` line when all three variables are unset or
+/// empty; a panic naming what is missing when any is set and python3,
+/// `datg.py` or a ledger's `state.json` is absent; else the ledgers.
 fn rig() -> Option<Vec<(&'static str, PathBuf)>> {
+    const VARS: [&str; 3] = ["ARCHITECT_SCRIPTS", "ARCHITECT_IL_LIVE", "DOGFOOD_DATG"];
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty());
+    if !VARS.iter().any(|k| set(k)) {
+        println!("SKIP: none of {} is set", VARS.join(", "));
+        return None;
+    }
+    let mut missing: Vec<String> = VARS
+        .iter()
+        .filter(|k| !set(k))
+        .map(|k| format!("{k} is unset"))
+        .collect();
     let python = Command::new("python3")
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
-    let named = ["ARCHITECT_SCRIPTS", "ARCHITECT_IL_LIVE", "DOGFOOD_DATG"]
-        .iter()
-        .all(|k| set(k));
-    let present = named
-        && scripts().join("datg.py").is_file()
-        && ledgers()
-            .iter()
-            .all(|(_, p)| p.join("state.json").is_file());
-    if !python || !present {
-        println!(
-            "SKIP: python3 ({python}), ARCHITECT_SCRIPTS, ARCHITECT_IL_LIVE or DOGFOOD_DATG \
-             (set and holding datg.py / state.json: {present}) is missing"
-        );
-        return None;
+    if !python {
+        missing.push("python3 does not run".to_owned());
     }
+    if set("ARCHITECT_SCRIPTS") && !scripts().join("datg.py").is_file() {
+        missing.push(format!("{} has no datg.py", scripts().display()));
+    }
+    for (name, p) in ledgers() {
+        if !p.as_os_str().is_empty() && !p.join("state.json").is_file() {
+            missing.push(format!(
+                "the {name} ledger {} has no state.json",
+                p.display()
+            ));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "il_parity rig is named but broken: {}",
+        missing.join("; ")
+    );
     Some(ledgers())
 }
 

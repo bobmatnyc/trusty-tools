@@ -368,11 +368,9 @@ pub(super) fn parse_payload(stdin: &str) -> Result<Option<PyValue>, HookFault> {
     Ok(Some(payload))
 }
 
-/// The ledger a payload names, as `run_hook` resolves it, with the hook's lock wait.
-pub(super) fn resolve_site(
-    payload: &PyValue,
-    hx: &HookEnv<'_>,
-) -> Result<(Where, Ledger), HookFault> {
+/// The resolution inputs a payload names (no I/O): `$CLAUDE_PROJECT_DIR`, else
+/// `cwd`, else [`HookEnv::cwd`], and the `$DATG_*` and `$TMUX_PANE` variables.
+pub(super) fn where_of(payload: &PyValue, hx: &HookEnv<'_>) -> Result<Where, HookFault> {
     let var = |k: &str| (hx.env)(k).filter(|v| !v.is_empty());
     let project = match (
         var("CLAUDE_PROJECT_DIR"),
@@ -383,13 +381,18 @@ pub(super) fn resolve_site(
         (None, Some(_)) => return Err(HookFault::Payload("cwd is not a string".into())),
         (None, None) => hx.cwd.to_path_buf(),
     };
-    let w = Where {
+    Ok(Where {
         project: hx.cwd.join(project),
         session: None,
         state_dir: var("DATG_STATE_DIR").map(|d| hx.cwd.join(d)),
         env_session: var("DATG_SESSION"),
         tmux_pane: var("TMUX_PANE"),
-    };
+    })
+}
+
+/// The ledger a payload names, as `run_hook` resolves it, with the hook's lock wait.
+fn resolve_site(payload: &PyValue, hx: &HookEnv<'_>) -> Result<(Where, Ledger), HookFault> {
+    let w = where_of(payload, hx)?;
     let ledger = Ledger {
         wait: hx.lock_wait,
         ..Ledger::new(resolve_with(&w, hx.pane_session)?)
