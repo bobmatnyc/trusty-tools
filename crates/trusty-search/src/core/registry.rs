@@ -685,7 +685,7 @@ impl WalkDiagnostics {
     /// What: `exceeds_size_limit` from `oversized`, `cloud_only` from the
     /// dataless files, `unsupported_extension` as a file count; zero counts
     /// are left out.
-    /// Test: `walk_skip_report_has_the_status_shape`.
+    /// Test: `opted_root_downloads_and_indexes`, `skip_summary_note_lists_each_reason`.
     pub fn record_skip_reasons(
         &mut self,
         oversized: &[(std::path::PathBuf, u64)],
@@ -1157,7 +1157,7 @@ impl IndexRegistry {
 
 /// #13170: `reason files (size)` pairs joined by commas, largest count first.
 ///
-/// Test: `walk_skip_report_has_the_status_shape`.
+/// Test: `opted_root_downloads_and_indexes`, `skip_summary_note_lists_each_reason`.
 pub fn summarize_skips(map: &std::collections::BTreeMap<String, ReasonTally>) -> String {
     let mut rows: Vec<(&String, &ReasonTally)> = map.iter().collect();
     rows.sort_by(|a, b| b.1.files.cmp(&a.1.files).then(a.0.cmp(b.0)));
