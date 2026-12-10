@@ -25,6 +25,7 @@
 //! and [`app_quit`], a graceful quit of the granted app only (Phase D).
 //! #11756 adds [`window_order`], the window-on-top gate that turns drag on.
 //! #12940 adds the operator `abort` verb and #12941 the per-grant [`action_cap`].
+//! #13167 adds [`verify`], the broker's gate on `verify_state` predicates.
 //! Test: `tests/spike_policy.rs`, `tests/spike_redact.rs`, `tests/spike_audit.rs`,
 //! `tests/spike_journal.rs`, `tests/spike_supervisor.rs`, `tests/driver_client.rs`,
 //! `tests/broker_spike.rs`, `tests/broker_lease.rs`, `tests/broker_fail_closed.rs`,
@@ -76,6 +77,7 @@ pub mod screenshot;
 pub mod serve;
 pub mod service_cli;
 pub mod supervisor;
+pub mod verify;
 pub mod window_mgmt;
 pub mod window_order;
 pub mod zoom;

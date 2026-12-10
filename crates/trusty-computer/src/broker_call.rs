@@ -30,7 +30,8 @@
 //! `zoom_window` (#13164) is run by `Inner::zoom_window` (`broker_zoom.rs`)
 //! and kept out of the journal as a screenshot is.
 //! `check_permissions` (#13162) is sent [`permissions::driver_args`] only, and
-//! its reply is replaced by [`permissions::report`].
+//! its reply is replaced by [`permissions::report`]. `verify_state` (#13167)
+//! is answered by [`verify::report`]; a reply it cannot read is refused.
 //! A counted call (#12941, [`action_cap::is_counted`]) past the grant's cap is
 //! refused `action_cap_reached` after the scope gates; one that passes every
 //! gate writes its count to `grants.json` just before `forward`, and a failed
@@ -60,6 +61,7 @@ use crate::policy::{self, Verdict};
 use crate::redact::{redact_reply, strip_markdown};
 use crate::screenshot::{self, SCREENSHOT_TOOL};
 use crate::supervisor::READ_ONLY_TOOLS;
+use crate::verify;
 use crate::window_mgmt;
 use crate::zoom;
 
@@ -402,6 +404,13 @@ impl<L: Launcher> Inner<L> {
         if tool == permissions::DRIVER_TOOL && reply["ok"] == json!(true) {
             // #13162: three statuses, the third from the broker's own preflight.
             reply["result"] = permissions::report(&reply["result"], self.host.post_event_access());
+        }
+        if tool == verify::DRIVER_TOOL && reply["ok"] == json!(true) {
+            // #13167: only a well-formed outcome for these predicates passes; else an error.
+            reply = match verify::report(&reply["result"], verify::predicate_count(&args_map)) {
+                Ok(result) => json!({"ok": true, "result": result}),
+                Err(detail) => refusal(verify::MALFORMED, &detail),
+            };
         }
         if !shot {
             strip_images(&mut reply["result"]);

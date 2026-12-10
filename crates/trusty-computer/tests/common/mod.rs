@@ -180,6 +180,8 @@ struct Shared {
     zoom_refused: bool,
     /// #13164: a `zoom` breaks every later `get_window_state`.
     readback_broken_after_zoom: bool,
+    /// #13167: `structuredContent` of every later `verify_state`.
+    verify: Option<Value>,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -206,6 +208,7 @@ impl FakeDaemon {
             secure_after_zoom: false,
             zoom_refused: false,
             readback_broken_after_zoom: false,
+            verify: None,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -278,6 +281,11 @@ impl FakeDaemon {
     /// Refuse every `get_window_state` after the next `zoom` (#13164).
     pub fn break_readback_after_zoom(&self) {
         self.lock().readback_broken_after_zoom = true;
+    }
+
+    /// Answer every later `verify_state` with `structured` (#13167).
+    pub fn set_verify(&self, structured: Value) {
+        self.lock().verify = Some(structured);
     }
 
     /// The fixture's current state.
@@ -425,6 +433,29 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
             "structuredContent": {"accessibility": true, "screen_recording": false,
                 "screen_recording_capturable": null, "direct_capture_status": "not_checked",
                 "source": "daemon"}}});
+    }
+    if name == "verify_state" {
+        // #13167: the 0.23.2 `VerifyStateOutput`; by default every predicate is satisfied.
+        let n = args["expect"].as_array().map_or(0, Vec::len);
+        let outcomes: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({"index": i, "status": "satisfied", "unknown_reason": null,
+                "observed_json": "{\"label\":\"Fixture secret label\"}"})
+            })
+            .collect();
+        let sc = state.verify.clone().unwrap_or_else(|| {
+            json!({"status": "satisfied", "stable": true, "elapsed_ms": 100, "samples": 2,
+                "predicates": outcomes})
+        });
+        let text =
+            json!({"type": "text", "text": "verify_state: satisfied after 2 sample(s) in 100 ms"});
+        let mut content = vec![text];
+        if state.snapshot_mode == Some("image_always")
+            || args.get("include_screenshot") != Some(&json!(false))
+        {
+            content.push(json!({"type": "image", "data": FAKE_PNG, "mimeType": "image/png"}));
+        }
+        return json!({"ok": true, "result": {"content": content, "structuredContent": sc}});
     }
     let token = args.get("element_token").and_then(Value::as_str);
     if let Some(fixture) = state.fixture.as_mut() {

@@ -81,10 +81,11 @@ pub static RULES: [Rule; 56] = [
         "AX tree of a scoped pid, no screenshot",
         &[pid_in_scope, no_screenshot, no_paths],
     ),
+    // #13167: the broker enforces the predicate schema; the driver does not.
     filter(
         "verify_state",
         "predicate check on a scoped window",
-        &[pid_in_scope, no_screenshot],
+        &[pid_in_scope, crate::verify::verify_args],
     ),
     // Input, background and element-addressed only.
     filter(
