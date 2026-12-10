@@ -1,0 +1,197 @@
+import SwiftUI
+import CoreImage.CIFilterBuiltins
+
+private struct MobileDevice: Decodable, Identifiable, Sendable {
+    let id: String
+    let fingerprint: String
+    let workspace: Bool?
+
+    var displayFingerprint: String {
+        stride(from: 0, to: min(fingerprint.count, 16), by: 4)
+            .map { fingerprint.dropFirst($0).prefix(4).uppercased() }
+            .joined(separator: " ")
+    }
+}
+
+private struct MobileStatus: Decodable, Sendable {
+    let devices: [MobileDevice]
+    let pending: [MobileDevice]
+}
+
+private struct MobileInvite: Decodable, Sendable {
+    let url: String
+    let expires: TimeInterval
+}
+
+private extension ChatAPI {
+    func pairingRequest(_ operation: String, id: String? = nil, enabled: Bool? = nil) async throws -> Data {
+        struct Fields: Encodable {
+            let id: String?
+            let enabled: Bool?
+        }
+        var request = URLRequest(url: session.base.appending(path: "paired-devices/\(operation)"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 125)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(Fields(id: id, enabled: enabled))
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.transport.data(for: session.signed(request))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw ChatError("The pairing service couldn’t complete the request. Check the gateway on your Mac.")
+        }
+        return data
+    }
+}
+
+struct PairedDevicesView: View {
+    let api: ChatAPI
+    @Environment(\.dismiss) private var dismiss
+    @State private var devices: [MobileDevice] = []
+    @State private var pending: [MobileDevice] = []
+    @State private var invite: MobileInvite?
+    @State private var qr: CGImage?
+    @State private var problem: String?
+    @State private var loading = true
+    @State private var busy = false
+    @State private var revokeTarget: MobileDevice?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Paired Devices").font(.title2.bold())
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let invite, let qr {
+                        VStack(spacing: 8) {
+                            Image(decorative: qr, scale: 1).interpolation(.none).resizable()
+                                .scaledToFit().frame(width: 190, height: 190)
+                                .padding(13).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                                .accessibilityLabel("Device pairing QR code")
+                            Text("Scan with the Camera app on your iPhone or iPad.")
+                            Text("Expires at " + Date(timeIntervalSince1970: invite.expires).formatted(date: .omitted, time: .shortened))
+                                .font(.caption).foregroundStyle(Foundry.secondary)
+                        }.frame(maxWidth: .infinity)
+                    }
+                    if !pending.isEmpty {
+                        Text("Waiting for approval").font(.headline)
+                        Text("Match the fingerprint on your device before approving.")
+                            .font(.callout).foregroundStyle(Foundry.secondary)
+                        ForEach(pending) { device in
+                            row(device) {
+                                Button("Approve with Touch ID") {
+                                    operate {
+                                        _ = try await api.pairingRequest("approve", id: device.id)
+                                        invite = nil
+                                        qr = nil
+                                    }
+                                }.buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
+                    if !devices.isEmpty {
+                        Text("Paired devices").font(.headline)
+                        ForEach(devices) { device in
+                            row(device) {
+                                if let workspace = device.workspace {
+                                    Toggle("Workspace files", isOn: Binding(
+                                        get: { workspace },
+                                        set: { enabled in
+                                            operate { _ = try await api.pairingRequest("workspace", id: device.id, enabled: enabled) }
+                                        }
+                                    )).toggleStyle(.switch)
+                                }
+                                Button("Revoke…") { revokeTarget = device }
+                            }
+                        }
+                    } else if !loading && pending.isEmpty && invite == nil && problem == nil {
+                        Text("Pair your iPhone or iPad to use this Mac’s assistants when you’re away.")
+                            .foregroundStyle(Foundry.secondary)
+                    }
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.circle").font(.callout)
+                            .foregroundStyle(Foundry.secondary).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: 370)
+            HStack {
+                Button("Pair device", systemImage: "qrcode") {
+                    operate {
+                        let next = try JSONDecoder().decode(MobileInvite.self, from: await api.pairingRequest("invite"))
+                        let filter = CIFilter.qrCodeGenerator()
+                        filter.message = Data(next.url.utf8)
+                        guard let image = filter.outputImage,
+                              let code = CIContext().createCGImage(image, from: image.extent) else {
+                            throw ChatError("Couldn’t draw the pairing code.")
+                        }
+                        invite = next
+                        qr = code
+                    }
+                }.buttonStyle(.borderedProminent).disabled(invite != nil)
+                if busy || loading { ProgressView().controlSize(.small) }
+                Spacer()
+                if problem != nil { Button("Refresh") { operate {} } }
+            }
+        }
+        .padding(22).frame(width: 475)
+        .foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
+        .disabled(busy).interactiveDismissDisabled(busy)
+        .confirmationDialog("Revoke this device’s access?", isPresented: Binding(
+            get: { revokeTarget != nil }, set: { if !$0 { revokeTarget = nil } }
+        ), presenting: revokeTarget) { device in
+            Button("Revoke Access", role: .destructive) {
+                operate { _ = try await api.pairingRequest("revoke", id: device.id) }
+            }
+        } message: { device in
+            Text("The device with fingerprint \(device.displayFingerprint) will need to pair again.")
+        }
+        .task {
+            while !Task.isCancelled {
+                if !busy {
+                    if let invite, Date(timeIntervalSince1970: invite.expires) <= .now {
+                        self.invite = nil
+                        qr = nil
+                    }
+                    await refresh()
+                }
+                do { try await Task.sleep(for: .seconds(invite == nil ? 8 : 2)) } catch { return }
+            }
+        }
+    }
+
+    private func row(_ device: MobileDevice, @ViewBuilder button: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "iphone").font(.title2).foregroundStyle(Foundry.secondary)
+            Text(device.displayFingerprint).font(.caption.monospaced()).textSelection(.enabled)
+            Spacer()
+            button()
+        }
+        .padding(10).background(Foundry.raised, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func operate(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                try await action()
+                problem = nil
+                await refresh()
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func refresh() async {
+        defer { loading = false }
+        do {
+            let result = try JSONDecoder().decode(MobileStatus.self, from: await api.pairingRequest("status"))
+            guard !Task.isCancelled else { return }
+            devices = result.devices
+            pending = result.pending
+        } catch {
+            if !Task.isCancelled { problem = error.localizedDescription }
+        }
+    }
+}
