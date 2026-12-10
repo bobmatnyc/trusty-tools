@@ -1,0 +1,2 @@
+Added
+- `computer_click_at` takes `modifiers` (1 to 3 of `cmd`, `shift`, `option`) under a new grant flag `modified_click`, off unless the operator names it; a grant with `coordinate_input` alone, including one persisted before this change, is refused `modified_click_not_granted`. A modified click is delivered in the foreground behind the window-on-top gate and counts against the action cap; `ctrl` and other keys are refused `modifier_not_allowed`, a malformed list `bad_modifiers` (#13163).
