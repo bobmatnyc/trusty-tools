@@ -39,6 +39,8 @@ mod memory_read_tests;
 mod memory_write_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
+// #13178: no save claim stands without a successful write tool call.
+mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
 mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
@@ -211,13 +213,23 @@ pub(super) fn instance(tmp: &tempfile::TempDir) -> AssistantHome {
     home
 }
 
-/// #12453: `prompt` without its `Current date and time:` line, so a test can
-/// pin the rest of the system prompt byte for byte. Panics when the line is
-/// absent, which is itself the assertion that the model received one.
-pub(super) fn without_date_line(prompt: &str) -> String {
+/// #12453: `prompt` without its `Current date and time:` line and, #13178,
+/// its write-tools line, so a test can pin the rest of the system prompt byte
+/// for byte. Panics when either line is absent, which is itself the
+/// assertion that the model received both.
+pub(super) fn without_turn_lines(prompt: &str) -> String {
+    let prompt = without_line(prompt, "\nCurrent date and time:");
+    without_line(
+        &prompt,
+        &format!("\n{}", crate::ask::store_claims::WRITE_LINE_PREFIX),
+    )
+}
+
+/// `prompt` without the line `marker` (a newline, then the line's start) opens.
+fn without_line(prompt: &str, marker: &str) -> String {
     let start = prompt
-        .find("\nCurrent date and time:")
-        .expect("the system prompt carries the current date and time");
+        .find(marker)
+        .unwrap_or_else(|| panic!("the system prompt carries {marker:?}"));
     let end = prompt[start + 1..]
         .find('\n')
         .map_or(prompt.len(), |at| start + 1 + at);

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 
-use super::{Scripted, empty_servers, instance, text, tool_call, without_date_line};
+use super::{Scripted, empty_servers, instance, text, tool_call, without_turn_lines};
 use crate::agents::FALLBACK_MODEL;
 use crate::ask::{
     AskEngine, AskError, AskKind, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord,
@@ -460,7 +460,7 @@ async fn no_match_leaves_the_system_prompt_unchanged() {
     let instructions = home.read_instructions().unwrap();
     // #12453: the model also gets the date line; the rest is the pinned prompt.
     assert_eq!(
-        without_date_line(&system),
+        without_turn_lines(&system),
         crate::ask::system_prompt(&home, &instructions)
     );
 }
@@ -555,7 +555,7 @@ async fn a_paraphrased_correction_is_recalled_after_the_original() {
     .await;
 
     // #13181: drop the wall-clock date line; on a Thursday it names "Thursday" first.
-    let system = without_date_line(&system_for(&home, &tmp, "What day do we meet?").await);
+    let system = without_turn_lines(&system_for(&home, &tmp, "What day do we meet?").await);
     let old = system.find("Tuesday").expect("original recalled");
     let new = system.find("Thursday").expect("correction recalled");
     assert!(
@@ -591,7 +591,7 @@ async fn a_newer_correction_in_the_replay_window_leaves_no_stale_current() {
     .await;
 
     // #13181: drop the wall-clock date line; on a Monday it names "Monday".
-    let system = without_date_line(&system_for(&home, &tmp, "When is the meeting?").await);
+    let system = without_turn_lines(&system_for(&home, &tmp, "When is the meeting?").await);
     assert!(!system.contains("Monday"), "Monday is replayed: {system}");
     for needle in ["Tuesday", "Thursday"] {
         assert!(

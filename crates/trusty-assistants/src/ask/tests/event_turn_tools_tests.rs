@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_date_line};
+use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_turn_lines};
 use crate::ask::about_me::{AboutTurn, is_read_class};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
@@ -526,7 +526,7 @@ async fn a_full_turn_prompt_is_unchanged() {
         ] {
             let (_tmp, home, prompt, _) = received(origin, false, granted).await;
             // #12453: every turn also carries the date line; pin the rest.
-            let prompt = without_date_line(&prompt);
+            let prompt = without_turn_lines(&prompt);
             let instructions = home.read_instructions().expect("instructions");
             let pinned = prompt_at_2fa2f34224(&home, &instructions);
             assert_eq!(prompt, pinned, "{origin:?} granted={granted}");
@@ -559,7 +559,7 @@ async fn the_current_time_line_names_weekday_date_time_and_offset() {
     );
     let (_tmp, _home, system, _) = received(Some(AskOrigin::Cli), false, false).await;
     assert!(system.contains("Current date and time:"), "{system}");
-    assert!(!without_date_line(&system).contains("Current date and time:"));
+    assert!(!without_turn_lines(&system).contains("Current date and time:"));
 }
 
 /// Why: #13138 — the date line follows the profile `timezone`, not the host.
