@@ -425,3 +425,56 @@ async fn a_task_instruction_or_task_input_correction_is_not_flagged() {
         assert_eq!(ask_bare(question, reply).await, reply, "{question}");
     }
 }
+
+/// Why: #13237 — the chat client takes the last non-blank line as the
+/// thread name, so the not-saved line goes before a closing name line, in
+/// any marker form the window's filter accepts, past trailing blank lines.
+#[test]
+fn the_not_saved_line_goes_before_a_closing_thread_name_line() {
+    for name in [
+        "thread-name: Room marker",
+        "**thread-name:** Room marker",
+        "*thread-name*: Room marker",
+        "`thread-name:` Room marker",
+        "- Thread-Name: Room marker",
+        "> thread-name: Room marker",
+    ] {
+        for tail in ["", "\n", "\n\n  \n"] {
+            let reply = format!("Stored! Room J2-A.\n\n{name}{tail}");
+            let answer = checked(&reply, &[]);
+            let expected = format!("Stored! Room J2-A.\n\n{NOT_SAVED}\n\n{name}");
+            assert_eq!(answer, expected, "{name:?}{tail:?}");
+            // #13237: a settled answer is not qualified twice.
+            assert_eq!(checked(&answer, &[]), answer, "{name:?}");
+        }
+    }
+}
+
+/// Why: #13237 — with no closing name line the line still goes at the end:
+/// a name line followed by more text, or inside an unclosed fence, is no name.
+#[test]
+fn a_name_like_line_that_is_not_the_closing_line_is_not_the_name() {
+    for reply in [
+        "Stored! Room J2-A.",
+        "Stored! Room J2-A.\nthread-name: Room marker\nMore text.",
+        "Stored! Room J2-A.\n```text\nthread-name: Room marker",
+    ] {
+        let answer = checked(reply, &[]);
+        assert_eq!(answer, format!("{reply}\n\n{NOT_SAVED}"), "{reply:?}");
+    }
+}
+
+/// Why: #13237 — the plain ask and the thread ask settle through the same
+/// guard, so both keep the thread-name line last.
+#[tokio::test]
+async fn both_asks_keep_the_thread_name_line_last() {
+    let reply = "Noted in this conversation.\n\nthread-name: Trust marker";
+    for event in [false, true] {
+        let question = "Correction: my test marker name is Ann, not Bea.";
+        let origin = Some(AskOrigin::Cli);
+        let (answer, _) = ask_to(question, origin, event, None, &[], reply).await;
+        let expected =
+            format!("Noted in this conversation.\n\n{NOT_SAVED}\n\nthread-name: Trust marker");
+        assert_eq!(answer, expected, "event={event}");
+    }
+}
