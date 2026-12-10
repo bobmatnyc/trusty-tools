@@ -875,7 +875,13 @@ where
     // both holes. Cleanup errors are surfaced only when the recall path
     // itself succeeded; otherwise we preserve the upstream recall failure as
     // the root cause for operators.
-    let delete_result = handle.forget(drawer_id).await;
+    // #13235: the removal record names the health probe as its caller.
+    let delete_result = handle
+        .forget_by(
+            drawer_id,
+            crate::engine::maintenance_log::DeletionCaller::HealthProbe,
+        )
+        .await;
 
     match recall_result {
         Ok(hits) => {

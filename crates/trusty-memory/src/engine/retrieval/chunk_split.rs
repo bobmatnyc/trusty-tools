@@ -17,7 +17,7 @@ use super::chunk_backfill::{SliceReport, SliceStop};
 use super::embed_store::{ChunkPlanner, TooManyChunks};
 use super::handle::PalaceHandle;
 use crate::engine::embed::Embedder;
-use crate::engine::maintenance_log::{self, DeletionReason, MaintenanceDeletion};
+use crate::engine::maintenance_log::{self, DeletionCaller, DeletionReason, MaintenanceDeletion};
 use crate::engine::palace::Drawer;
 use crate::engine::store::embed_ledger;
 use crate::engine::store::vector::VectorStore;
@@ -273,10 +273,15 @@ impl PalaceHandle {
     /// What: finds drawers tagged `split-of:<head>` and runs
     /// `forget_removing` plus the user-forget record on each. Runs even when
     /// the head is already gone, so a retried forget finishes the cascade.
-    /// Returns the first error after trying every part.
+    /// Returns the first error after trying every part. #13235: each part's
+    /// record names `caller`, and a refused record counts as that error.
     /// Test: `forget_head_removes_every_part`, `forget_part_removes_only_that_part`,
     /// `forget_head_journals_every_part`.
-    pub(crate) async fn forget_split_parts(&self, head: Uuid) -> anyhow::Result<()> {
+    pub(crate) async fn forget_split_parts(
+        &self,
+        head: Uuid,
+        caller: DeletionCaller,
+    ) -> anyhow::Result<()> {
         let tag = split_of_tag(head);
         let parts: Vec<Uuid> = self
             .drawers
@@ -289,8 +294,10 @@ impl PalaceHandle {
         for part in parts {
             match self.forget_removing(part).await {
                 Ok((removed, l1_saved)) => {
-                    if let Some(drawer) = &removed {
-                        maintenance_log::record_user_forget(self, drawer);
+                    if let Some(drawer) = &removed
+                        && let Err(e) = maintenance_log::record_user_forget(self, drawer, caller)
+                    {
+                        first_error.get_or_insert(e);
                     }
                     if let Err(e) = l1_saved {
                         first_error.get_or_insert(e);

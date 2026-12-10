@@ -43,6 +43,15 @@ pub const CODE_NOT_FOUND: i64 = -32004;
 /// same for both, which is to read the message.
 pub const CODE_REFUSED: i64 = -32006;
 
+/// The drawer was removed, but its audit record could not be written (#13235).
+///
+/// Why: a caller that made a recovery copy before the removal must keep it on
+/// this outcome and drop it on every other failure, so it needs a code of its
+/// own rather than `-32603`. `-32007` is `PalaceOpening`.
+/// Test: `api_error_kind_maps_to_its_rpc_code`,
+/// `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`.
+pub const CODE_UNAUDITED_REMOVAL: i64 = -32008;
+
 /// Why one call failed, at the granularity a caller acts on.
 ///
 /// Why: not the HTTP status set it replaces. `NotFound` and `Internal` were 404
@@ -61,6 +70,8 @@ pub enum ErrorKind {
     Refused,
     /// The daemon could not complete the call.
     Internal,
+    /// #13235: the drawer was removed; its audit record was lost.
+    UnauditedRemoval,
 }
 
 impl ErrorKind {
@@ -71,6 +82,7 @@ impl ErrorKind {
             Self::NotFound => CODE_NOT_FOUND,
             Self::Refused => CODE_REFUSED,
             Self::Internal => CODE_INTERNAL_ERROR,
+            Self::UnauditedRemoval => CODE_UNAUDITED_REMOVAL,
         }
     }
 }
@@ -173,6 +185,11 @@ impl From<crate::service::ServiceError> for ApiError {
             // #11255: no folded method recalls one palace; the message keeps
             // the retry hint should one ever reach this mapping.
             crate::service::ServiceError::PalaceOpening(o) => ApiError::internal(o.to_string()),
+            // #13235: removed, record lost; its own kind, not `Internal`.
+            crate::service::ServiceError::UnauditedRemoval(m) => ApiError {
+                kind: ErrorKind::UnauditedRemoval,
+                message: m,
+            },
         }
     }
 }
@@ -229,6 +246,14 @@ mod tests {
             (ApiError::conflict("x"), -32006),
             (ApiError::forbidden("x"), -32006),
             (ApiError::internal("x"), CODE_INTERNAL_ERROR),
+            // #13235
+            (
+                ApiError {
+                    kind: ErrorKind::UnauditedRemoval,
+                    message: "x".into(),
+                },
+                -32008,
+            ),
         ];
         for (error, expected) in cases {
             let kind = error.kind;
@@ -249,6 +274,7 @@ mod tests {
             ErrorKind::NotFound,
             ErrorKind::Refused,
             ErrorKind::Internal,
+            ErrorKind::UnauditedRemoval,
         ]
         .iter()
         .any(|k| k.code() == code)

@@ -919,30 +919,12 @@ impl PalaceHandle {
     /// left wholly intact rather than half-deleted. #9278 T3c-1: the error is
     /// [`EngineError`]; a `KgError` from the metadata delete is
     /// [`EngineError::Kg`] and prints only its own text (Q7b).
+    /// #13235: the removal record names caller `library`; in-crate surfaces
+    /// call `forget_by` with their own caller. A journal that refuses the
+    /// record is an error after the delete (`UnauditedRemoval`).
     pub async fn forget(&self, id: Uuid) -> std::result::Result<ForgetOutcome, EngineError> {
-        self.forget_inner(id)
-            .await
-            .map_err(EngineError::from_internal)
-    }
-
-    /// [`Self::forget`]'s `anyhow` body.
-    async fn forget_inner(&self, id: Uuid) -> Result<ForgetOutcome> {
-        let (removed, l1_saved) = self.forget_removing(id).await?;
-        // #9283: every user forget is journalled, hash only (#9172: a dedup
-        // survivor keeps its copy).
-        if let Some(drawer) = &removed {
-            crate::engine::maintenance_log::record_user_forget(self, drawer);
-        }
-        // #9735: a split head takes every part with it, each journalled.
-        let parts = self.forget_split_parts(id).await;
-        // #8729: journalled before the L1 error surfaces; the row is gone.
-        l1_saved?;
-        parts?;
-        Ok(if removed.is_some() {
-            ForgetOutcome::Deleted
-        } else {
-            ForgetOutcome::NotFound
-        })
+        use crate::engine::maintenance_log::DeletionCaller;
+        self.forget_by(id, DeletionCaller::Library).await
     }
 
     /// [`Self::forget`] without the survivor journal; returns the removed row.

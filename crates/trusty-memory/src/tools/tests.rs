@@ -569,6 +569,8 @@ mod alias_canon_tests;
 // #9746: `text` and `content` name one body field on the write tools.
 mod content_alias_tests;
 mod embed_audit_tests;
+// #13235: every drawer removal leaves an audit record naming its caller.
+mod forget_audit_tests;
 mod kg_retract_tests;
 // #6424: the console's Last Used column, end to end through the dispatcher.
 mod last_used_tests;
