@@ -89,6 +89,8 @@ pub struct Inner<L: Launcher> {
     pub(crate) windows: Arc<dyn crate::window_order::WindowLister>,
     /// #11813: how long a drag a notification covers is re-checked.
     pub(crate) notification_wait: crate::window_order::NotificationWait,
+    /// #13161: host facts the broker reads itself (the display list).
+    pub(crate) host: Arc<dyn crate::host::HostProbe>,
 }
 
 /// The broker.
@@ -135,6 +137,7 @@ impl<L: Launcher> Broker<L> {
                 quitter: Arc::new(crate::app_quit::SystemQuitter::default()),
                 windows: Arc::new(crate::window_order::SystemWindowLister),
                 notification_wait: crate::window_order::NOTIFICATION_WAIT,
+                host: Arc::new(crate::host::SystemHost),
             }),
             clock,
             sessions: AtomicU64::new(0),
@@ -186,6 +189,12 @@ impl<L: Launcher> Broker<L> {
             .get_mut()
             .unwrap_or_else(|p| p.into_inner())
             .windows = windows;
+        self
+    }
+
+    /// The same broker reading host facts from `host` (tests pass a fake).
+    pub fn with_host(mut self, host: Arc<dyn crate::host::HostProbe>) -> Self {
+        self.inner.get_mut().unwrap_or_else(|p| p.into_inner()).host = host;
         self
     }
 

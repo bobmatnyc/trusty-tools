@@ -12,6 +12,7 @@
 //! a cover made only of system notifications refuses
 //! [`window_order::NOTIFICATION`] (#11813), which the broker re-checks.
 //! A click reads no window order: it is posted to the pid, not to the screen.
+//! #13163: an element scroll passes [`Inner::scroll_clear`] over the whole frame.
 //! Test: `click_at_outside_the_current_frame_is_refused`,
 //! `shrunk_window_refuses_a_point_valid_in_the_agents_view`,
 //! `covered_drag_is_refused_before_the_driver`,
@@ -22,9 +23,7 @@ use serde_json::{Map, Value, json};
 use crate::broker::Inner;
 use crate::launcher::Launcher;
 use crate::manifest::LeaseScope;
-use crate::menu;
 use crate::pointer::{self, Refusal};
-use crate::redact::redact_reply;
 use crate::screenshot;
 use crate::window_order;
 
@@ -56,18 +55,13 @@ impl<L: Launcher> Inner<L> {
         }
         screenshot::strip_images(&mut reply["result"]);
         let frame = pointer::frame(&reply["result"], scope.window_id);
-        if reply["result"]["structuredContent"].is_object() {
-            let (paths, _) = menu::allowed_paths(&reply["result"]);
-            let red = redact_reply(&reply["result"]);
-            self.snaps.insert(key, (red.tokens, red.fingerprint, paths));
-        } else {
-            self.snaps.remove(&key);
-        }
+        self.sync_snap(key, &reply["result"]);
         let frame = frame?;
         let points = pointer::points(tool, args);
         pointer::within(frame, &points)?;
         let mut audit = json!({"width": frame.width, "height": frame.height});
-        if tool == pointer::DRAG_TOOL {
+        // #13163: a coordinate scroll is checked as a drag is.
+        if pointer::needs_on_top(tool) {
             // #11756: read last, so the order checked is the one the drag meets.
             let windows = self
                 .windows
@@ -87,5 +81,20 @@ impl<L: Launcher> Inner<L> {
             audit["on_top"] = order;
         }
         Ok(audit)
+    }
+
+    /// #13163 (T14): an element scroll needs nothing in front of the granted window.
+    ///
+    /// Postcondition: `Ok` only when the window order lists the granted window
+    /// once under its pid and no window in front of it overlaps its frame.
+    /// Test: `covered_element_scroll_is_refused_before_the_driver`.
+    pub(crate) fn scroll_clear(&self, scope: LeaseScope) -> Result<Value, Refusal> {
+        let windows = self
+            .windows
+            .on_screen()
+            .map_err(|e| (window_order::UNAVAILABLE, e))?;
+        let lister = &*self.windows;
+        let banner = |w: &window_order::WindowRecord| window_order::is_notification(lister, w);
+        window_order::window_clear(&windows, scope.pid, scope.window_id, &banner)
     }
 }

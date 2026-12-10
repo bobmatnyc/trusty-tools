@@ -134,13 +134,13 @@ A relaunched app has a new pid and needs a rescope.
 4. Five bad codes in 60 s lock out minting and redeeming.
 
 A grant covers the default tools only. Every other tool needs its name in
-`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click and
-drag at a coordinate), `window_management` (focus, move, resize),
-`clipboard_read`, `clipboard_write` and `app_quit`. The driver tools are
+`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
+scroll at a coordinate), `window_management` (focus, move, resize),
+`clipboard_read`, `clipboard_write`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
 `type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
 `get_session`, `list_sessions`, `start_session`, `end_session` and
 `check_permissions`. The broker refuses a
-grant that names `click_at`, `drag_at`, `focus_window`, `move_window`,
+grant that names `click_at`, `drag_at`, `scroll_at`, `focus_window`, `move_window`,
 `resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
 
 Browsers, terminals, Finder, System Settings and password managers need
@@ -166,7 +166,8 @@ audit data. The operator sets another value at grant time with
 `--max-actions N` (N of 0 is refused `bad_max_actions`). Counted tools are
 every tool except the read-only ones (`list_apps`, `list_windows`,
 `get_window_state`, `verify_state`, `get_screen_size`, `get_session`,
-`list_sessions`, `check_permissions`, `screenshot_window`, `read_clipboard`),
+`list_sessions`, `check_permissions`, `screenshot_window`, `read_clipboard`,
+`list_displays`, `zoom_window`),
 which stay usable at the cap. A counted call past the cap is refused
 `action_cap_reached`, audited, and reaches no driver call. A replay from the
 journal does not count again. The count is written to `grants.json` before the
@@ -193,7 +194,7 @@ stops the daemon and exits the broker.
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
 | `computer_right_click` | As click, secondary button. |
-| `computer_scroll` | Scroll an element by token. |
+| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point (the drag's gate and codes). An element scroll is refused with the same codes unless no window in front of the granted window overlaps its frame. Counted. |
 | `computer_type` | Insert up to 2000 characters into an element by token. |
 | `computer_set_value` | Set an AX value on an element by token. |
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
@@ -208,6 +209,9 @@ stops the daemon and exits the broker.
 | `computer_clipboard_read` | Plain text of the clipboard, when the grant names `clipboard_read`. Refused above 102400 bytes; passwords, API keys, tokens and private keys are replaced with `[REDACTED]`. Text only. |
 | `computer_clipboard_write` | Replace the clipboard with plain text, when the grant names `clipboard_write`. Refused above 102400 bytes; never an image or a file. |
 | `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
+| `computer_zoom` | JPEG crop of the region `x1,y1`-`x2,y2` of the granted window (window-local, top-left origin, the coordinate space of `computer_screenshot`; the driver pads 20% per side and returns at most 500 wide), when the grant names `zoom_window`. The broker reads the window before the crop and again after it; each read must pass the `computer_screenshot` refusals (incomplete tree, password field, unproven capture), and the region must lie inside the first read's frame (`region_out_of_bounds`, no crop). Returns `window_id`, `pid`, `mime_type`, `region` and `image`; uncounted; a replay returns a note, not the image. The driver's own `zoom` stays denied. |
+| `computer_displays` | Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names `list_displays`. Read by the broker from CoreGraphics (the driver's `get_screen_size` reports the main display only); no argument, no image, uncounted. |
+| `computer_permissions` | Accessibility and Screen Recording as the driver holds them, and Event Synthesizing as the broker holds it (`CGPreflightPostEventAccess`; macOS has no public preflight of another process). The broker posts no input, so its Event Synthesizing value does not gate or predict the driver's input; the reply says so in `notes.event_synthesizing`. Each is `granted`, `denied` or `unknown`, when the grant names `check_permissions`. The broker sends the driver `prompt: false` and `probe_direct_capture: false` whatever the agent asks; a prompt flag is refused `tcc_prompt`, any other key `bad_args`. Never shows a prompt; uncounted. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
 

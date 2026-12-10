@@ -263,7 +263,7 @@
  },
  {
   "name": "computer_scroll",
-  "description": "Scroll an element by token.",
+  "description": "Scroll by element token, or at a window-local x, y (top-left origin, the coordinate space of the granted window image) when the grant names coordinate_input; by is line (wheel notches) or page, amount 1 to 25. A coordinate scroll is refused unless the point lies inside the window's frame as the broker reads it just before, and unless the granted window is on top at that point.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -278,10 +278,36 @@
      "description": "Token from the last computer_read of this window."
     },
     "direction": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "up",
+      "down",
+      "left",
+      "right"
+     ]
+    },
+    "by": {
+     "type": "string",
+     "enum": [
+      "line",
+      "page"
+     ],
+     "description": "line scrolls wheel notches; page scrolls larger steps."
     },
     "amount": {
-     "type": "integer"
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 25
+    },
+    "x": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Window-local X, top-left origin; with y, instead of element_token."
+    },
+    "y": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Window-local Y, top-left origin."
     },
     "request_id": {
      "type": "string",
@@ -291,7 +317,7 @@
    "required": [
     "pid",
     "window_id",
-    "element_token"
+    "direction"
    ]
   }
  },
@@ -704,6 +730,81 @@
    "required": [
     "pid",
     "bundle_id"
+   ]
+  }
+ },
+ {
+  "name": "computer_displays",
+  "description": "Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names list_displays; display geometry only, never an image or window content. Read by the broker; takes no argument.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "computer_permissions",
+  "description": "Status of the three macOS permissions computer use needs: accessibility and screen_recording as the driver holds them, and event_synthesizing as the broker holds it; each is granted, denied or unknown. The broker posts no input, so event_synthesizing does not gate or predict whether the driver's input works. Read-only, when the grant names check_permissions; never shows a permission prompt and takes no argument.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "computer_zoom",
+  "description": "Zoomed JPEG of the region x1,y1 to x2,y2 of the granted window, when the grant names zoom_window; corners are window-local with a top-left origin, in the coordinate space of the granted window image, with x2 > x1 and y2 > y1; the driver adds 20% padding on each side and returns at most 500 wide. Refused unless the region lies inside the window as the broker reads it just before, and refused like the window image tool when the AX tree is incomplete or a password field shows, before or after the crop.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pid": {
+     "type": "integer"
+    },
+    "window_id": {
+     "type": "integer"
+    },
+    "x1": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Left edge, window-local."
+    },
+    "y1": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Top edge, window-local."
+    },
+    "x2": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Right edge, window-local; greater than x1."
+    },
+    "y2": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Bottom edge, window-local; greater than y1."
+    },
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": [
+    "pid",
+    "window_id",
+    "x1",
+    "y1",
+    "x2",
+    "y2"
    ]
   }
  },

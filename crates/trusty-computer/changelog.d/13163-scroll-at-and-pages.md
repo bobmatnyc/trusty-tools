@@ -1,0 +1,2 @@
+Added
+- `computer_scroll` takes `x`, `y` as well as an element token: a coordinate scroll is the broker tool `scroll_at` under the `coordinate_input` grant flag, refused `coordinates_out_of_bounds` outside the window's frame as read just before, and refused `drag_blocked_window_not_on_top` unless the granted window is on top at the point. Both forms take `by` (`line` or `page`), `direction` (`up`, `down`, `left`, `right`) and `amount` (1 to 25); anything else is refused `bad_scroll`, including on the element path. A coordinate scroll counts against the action cap (#13163).

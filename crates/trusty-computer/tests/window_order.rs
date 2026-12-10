@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use trusty_computer::pointer::Frame;
 use trusty_computer::window_order::{
     DOCK_BAND, DOCK_LAYER, NOTIFICATION, NOTIFICATION_CENTER, REFUSAL, SystemWindowLister,
-    UNAVAILABLE, WindowLister, WindowRecord, is_notification, on_top, on_top_with,
+    UNAVAILABLE, WindowLister, WindowRecord, is_notification, on_top, on_top_with, window_clear,
 };
 
 const PID: u32 = 100;
@@ -241,4 +241,45 @@ fn system_lister_reads_the_executable_of_a_pid() {
         assert!(read.is_err(), "off macOS every lookup fails");
     }
     assert!(SystemWindowLister.executable(u32::MAX).is_err());
+}
+
+/// #13163 (T14): any overlap of the granted frame by a window in front
+/// refuses; a shared edge, a window behind, and a Dock band away from the
+/// window do not; a banner-only cover names the notification; a non-finite
+/// cover and a missing granted window fail closed.
+#[test]
+fn window_clear_refuses_any_overlap_of_the_granted_frame() {
+    let clear = |list: &[WindowRecord]| window_clear(list, PID, WID, &is_nc).err().map(|(c, _)| c);
+    assert_eq!(clear(&[granted()]), None);
+    let corner = win(9, 7, 0, (490.0, 290.0, 50.0, 50.0));
+    assert_eq!(clear(&[corner, granted()]), Some(REFUSAL));
+    assert_eq!(
+        clear(&[granted(), corner]),
+        None,
+        "a window behind does not cover"
+    );
+    let edge = win(9, 7, 0, (500.0, 100.0, 50.0, 200.0));
+    assert_eq!(
+        clear(&[edge, granted()]),
+        None,
+        "a shared edge is not an overlap"
+    );
+    // The granted window sits 100 points in: inside the Dock's left band, clear of the others.
+    let display = (0.0, 0.0, 2560.0, 1440.0);
+    let dock = win(27, 56, DOCK_LAYER, display);
+    assert_eq!(clear(&[dock, granted()]), Some(REFUSAL));
+    let inland = win(WID, PID, 0, (400.0, 400.0, 400.0, 200.0));
+    assert_eq!(
+        clear(&[dock, inland]),
+        None,
+        "a Dock band away from the window"
+    );
+    assert_eq!(clear(&[banner(NC, 21), granted()]), Some(NOTIFICATION));
+    let broken = win(9, 7, 0, (f64::NAN, 0.0, 1.0, 1.0));
+    assert_eq!(clear(&[broken, granted()]), Some(REFUSAL));
+    assert_eq!(clear(&[]), Some(REFUSAL));
+    assert_eq!(
+        clear(&[win(WID, 8, 0, (100.0, 100.0, 400.0, 200.0))]),
+        Some(REFUSAL)
+    );
 }

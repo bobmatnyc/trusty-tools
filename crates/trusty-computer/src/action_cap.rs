@@ -16,7 +16,7 @@
 pub const DEFAULT_MAX_ACTIONS: u32 = 200;
 
 /// Tools that observe and never change the desktop; every other tool is counted.
-const UNCOUNTED_TOOLS: [&str; 10] = [
+const UNCOUNTED_TOOLS: [&str; 12] = [
     "list_apps",
     "list_windows",
     "get_window_state",
@@ -27,6 +27,10 @@ const UNCOUNTED_TOOLS: [&str; 10] = [
     "check_permissions",
     crate::screenshot::SCREENSHOT_TOOL,
     crate::clipboard::READ_TOOL,
+    // #13161: display geometry only.
+    crate::host::DISPLAYS_TOOL,
+    // #13164: an image read, as screenshot_window.
+    crate::zoom::ZOOM_TOOL,
 ];
 
 /// True when a call to `tool` uses up one action of the grant's cap.
