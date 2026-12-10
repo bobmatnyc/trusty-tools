@@ -81,6 +81,62 @@ pub struct HostOptions {
     /// The uid a client must have; production passes this process's uid.
     pub own_uid: u32,
     pub backoff: Backoff,
+    /// #12951: a serve must last this long before its end resets the
+    /// failure count; a listener that flaps keeps backing off.
+    pub min_stable: Duration,
+}
+
+/// Production [`HostOptions::min_stable`]: one backoff cap.
+pub const MIN_STABLE: Duration = Duration::from_secs(60);
+
+/// The failure count after a serve of `served_for` ended without the stop.
+///
+/// Why: #12951 fix round — a listener that fails right after each bind
+/// (accept hitting EMFILE) reset the count at every bind, so the instance
+/// rebound and re-spawned its MCP children every `first` delay for ever.
+/// What: a serve that lasted at least `min_stable` starts the count again
+/// at 1; a shorter one adds 1 to `failures`.
+/// Test: `tests::a_flapping_listener_backs_off`,
+/// `tests::only_a_stable_serve_resets_the_failure_count`.
+pub fn failures_after_serve(failures: u32, served_for: Duration, min_stable: Duration) -> u32 {
+    if served_for >= min_stable {
+        1
+    } else {
+        failures.saturating_add(1)
+    }
+}
+
+/// Test-only fault: end a named instance's serve after a delay, as a
+/// listener whose accept fails would (#12951 fix round).
+#[cfg(test)]
+pub(crate) mod fault {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// `(instance id, serve length)` pairs; ids are unique per test.
+    pub(crate) static LISTENER_LOST: Mutex<Vec<(String, Duration)>> = Mutex::new(Vec::new());
+
+    /// Resolve after the configured serve length for `id`, or never.
+    pub(crate) async fn listener_lost(id: &str) {
+        let after = LISTENER_LOST
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(i, _)| i == id)
+            .map(|(_, d)| *d);
+        match after {
+            Some(d) => tokio::time::sleep(d).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// Production: no injected listener loss.
+#[cfg(not(test))]
+mod fault {
+    pub(super) async fn listener_lost(_id: &str) {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// One instance's record after [`host`] returns.
@@ -213,16 +269,35 @@ async fn supervise(
         }
         let failed = match bind(&socket).await {
             Ok(Bound::Serving(daemon)) => {
-                failures = 0;
                 summary.serves += 1;
                 // #12951: one MCP set per instance, started before it serves;
                 // a restart starts a fresh one.
                 mcp.reset();
-                match factory() {
-                    Ok(engine) => engine.start_mcp().await,
-                    Err(e) => {
-                        tracing::warn!(error = %e, "runner: no engine; MCP starts with the first ask")
-                    }
+                // #12951 fix round: a hung MCP start never blocks the stop.
+                let warmed = tokio::select! {
+                    () = warm(&factory) => true,
+                    () = stopped(stop.clone()) => false,
+                };
+                if !warmed {
+                    // Unlink the socket through the serve's own exit path.
+                    let options = ServeOptions {
+                        health_socket: None,
+                        own_uid: options.own_uid,
+                        mcp: mcp.clone(),
+                    };
+                    let stop_now = std::future::ready(());
+                    let _ = daemon
+                        .serve(
+                            options,
+                            Arc::clone(&factory),
+                            std::future::pending(),
+                            stop_now,
+                        )
+                        .await;
+                    log.line(&format!(
+                        "runner `{id}`: stopped while starting its MCP servers"
+                    ));
+                    return summary;
                 }
                 announce(&mut first);
                 log.line(&format!(
@@ -235,7 +310,15 @@ async fn supervise(
                     own_uid: options.own_uid,
                     mcp: mcp.clone(),
                 };
-                let ended = stopped(stop.clone());
+                let lost = id.clone();
+                let ended_stop = stop.clone();
+                let ended = async move {
+                    tokio::select! {
+                        () = stopped(ended_stop) => {}
+                        () = fault::listener_lost(&lost) => {}
+                    }
+                };
+                let began = std::time::Instant::now();
                 // #12951: the lease never resolves, so the instance never exits idle.
                 let served = daemon
                     .serve(
@@ -252,6 +335,9 @@ async fn supervise(
                 }
                 // Only a lost listener ends a serve without the stop.
                 debug_assert_eq!(served.exit, ServeExit::Shutdown);
+                // #12951 fix round: only a stable serve resets the count.
+                failures = failures_after_serve(failures, began.elapsed(), options.min_stable)
+                    .saturating_sub(1);
                 "the listener failed".to_string()
             }
             Ok(Bound::Busy) => format!("busy, another process serves {}", socket.display()),
@@ -268,6 +354,14 @@ async fn supervise(
         if wait_or_stop(delay, stop.clone()).await {
             return summary;
         }
+    }
+}
+
+/// Start the instance's MCP set through a fresh engine.
+async fn warm(factory: &EngineFactory) {
+    match factory() {
+        Ok(engine) => engine.start_mcp().await,
+        Err(e) => tracing::warn!(error = %e, "runner: no engine; MCP starts with the first ask"),
     }
 }
 

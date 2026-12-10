@@ -16,7 +16,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::log::{InstanceLog, RoutedWriter, inherit, scope};
+use super::log::{InstanceLog, RoutedWriter, Sink, inherit, scope};
 use super::*;
 use crate::ask::AskEngine;
 use crate::ask::daemon::{EngineFactory, ask_at, instance_socket_in};
@@ -84,24 +84,36 @@ pub(crate) struct Hosted {
 impl Hosted {
     /// Host `instances` and return once every one made its first attempt.
     pub(crate) async fn start(instances: Vec<Instance>, backoff: Backoff) -> Self {
+        let (hosted, ready) = Self::spawn(instances, backoff, MIN_STABLE);
+        tokio::time::timeout(Duration::from_secs(20), ready)
+            .await
+            .expect("ready in time")
+            .expect("ready sent");
+        hosted
+    }
+
+    /// Host `instances` without waiting; the readiness receiver.
+    fn spawn(
+        instances: Vec<Instance>,
+        backoff: Backoff,
+        min_stable: Duration,
+    ) -> (Self, oneshot::Receiver<()>) {
         let (ready_tx, ready_rx) = oneshot::channel();
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let options = HostOptions {
             own_uid: trusty_common::uds::self_uid(),
             backoff,
+            min_stable,
         };
         let shutdown = async move {
             let _ = stop_rx.await;
         };
         let task = tokio::spawn(host(instances, options, ready_tx, shutdown));
-        tokio::time::timeout(Duration::from_secs(20), ready_rx)
-            .await
-            .expect("ready in time")
-            .expect("ready sent");
-        Self {
+        let hosted = Self {
             task,
             stop: Some(stop_tx),
-        }
+        };
+        (hosted, ready_rx)
     }
 
     /// Stop the Runner; every instance's summary.
@@ -384,10 +396,138 @@ async fn each_instance_logs_to_its_own_file() {
 fn an_unwritable_log_falls_back_without_panicking() {
     let dir = tempfile::tempdir().expect("dir");
     let log = InstanceLog::at(dir.path().join("missing-dir/x.log"));
-    log.line("still reported");
+    // #12951 fix round: the line reached the fallback sink. Its bytes on
+    // stderr are asserted by `an_unwritable_instance_log_falls_back_to_stderr`.
+    assert_eq!(log.line("still reported"), Sink::Stderr);
+    let ok = InstanceLog::at(dir.path().join("ok.log"));
+    assert_eq!(ok.line("written"), Sink::File);
     assert!(!dir.path().join("missing-dir").exists());
     assert_eq!(
         log.path(),
         Some(dir.path().join("missing-dir/x.log").as_path())
+    );
+}
+
+#[test]
+fn only_a_stable_serve_resets_the_failure_count() {
+    let stable = Duration::from_secs(60);
+    assert_eq!(failures_after_serve(5, Duration::from_secs(60), stable), 1);
+    assert_eq!(
+        failures_after_serve(5, Duration::from_secs(3600), stable),
+        1
+    );
+    assert_eq!(
+        failures_after_serve(5, Duration::from_millis(10), stable),
+        6
+    );
+    assert_eq!(
+        failures_after_serve(u32::MAX, Duration::ZERO, stable),
+        u32::MAX
+    );
+}
+
+/// #12951 fix round: a listener that fails right after every bind backs
+/// off like a failed bind; each rebind re-spawns the MCP set, so a fixed
+/// short retry would churn children for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flapping_listener_backs_off() {
+    const SERVE: Duration = Duration::from_millis(20);
+    let backoff = Backoff {
+        first: Duration::from_millis(20),
+        cap: Duration::from_millis(400),
+    };
+    let mut p = pair(|_| Scripted::new(vec![]));
+    let warmups = Arc::new(AtomicUsize::new(0));
+    let (inner, counted) = (Arc::clone(&p.instances[0].factory), Arc::clone(&warmups));
+    p.instances[0].factory = Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        inner()
+    });
+    p.instances[0].id = "flapper-backoff".to_string();
+    fault::LISTENER_LOST
+        .lock()
+        .expect("lock")
+        .push(("flapper-backoff".to_string(), SERVE));
+    let (hosted, _ready) = Hosted::spawn(
+        vec![p.instances[0].clone()],
+        backoff,
+        Duration::from_secs(10),
+    );
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let summaries = hosted.finish().await;
+    let s = &summaries[0];
+    // Backing off: 20+40+80+160+320+400 ms of waits fill the window in about
+    // seven serves. Reset at every bind, each cycle is ~40 ms: ~30 serves.
+    assert!(s.serves >= 3, "the fault ran: {s:?}");
+    assert!(
+        s.serves <= 10,
+        "the flapping listener did not back off: {s:?}"
+    );
+    assert_eq!(s.failures, s.serves, "{s:?}");
+    assert_eq!(
+        warmups.load(Ordering::SeqCst),
+        s.serves,
+        "one MCP start per serve"
+    );
+}
+
+/// #12951 fix round: the stop is not held behind a hung MCP start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hung_mcp_start_does_not_block_the_stop() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dir = short_dir();
+    let home = home_with(tmp.path(), "hung", "MARKER-hung");
+    // A stdio server that never answers the handshake (bounded at 10 s).
+    let servers = tmp.path().join("servers.toml");
+    std::fs::write(
+        &servers,
+        "[[servers]]\nname = \"trusty-memory\"\n[servers.transport]\ntype = \"stdio\"\ncommand = \"/bin/sleep\"\nargs = [\"30\"]\n",
+    )
+    .expect("servers.toml");
+    let llm = Arc::new(Scripted::new(vec![]));
+    let socket = instance_socket_in(dir.path(), home.id());
+    let factory = factory_for(&home, &llm, servers);
+    let instance = instance_at("hung", socket.clone(), factory, InstanceLog::stderr());
+    let (hosted, ready) = Hosted::spawn(vec![instance], FAST, MIN_STABLE);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !socket.exists() {
+        assert!(Instant::now() < deadline, "never bound");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The MCP start is hung: no readiness yet.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), ready)
+            .await
+            .is_err(),
+        "the MCP start did not hang; the test proves nothing"
+    );
+    let began = Instant::now();
+    let summaries = hosted.finish().await;
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "stop waited {:?}",
+        began.elapsed()
+    );
+    assert_eq!(summaries[0].serves, 1, "{summaries:?}");
+    assert!(!socket.exists(), "socket removed on stop");
+}
+
+/// #12951 fix round: a restart loop repeating the same lines adds nothing;
+/// a changed line is written.
+#[test]
+fn a_repeated_line_is_written_once_per_state_change() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("x.log");
+    let log = InstanceLog::at(&path);
+    for _ in 0..5 {
+        let _ = log.line_once("not hosted (stopped)");
+        let _ = log.line_once("not started (none)");
+    }
+    assert_eq!(log.line_once("not hosted (stopped)"), None);
+    assert_eq!(log.line_once("not hosted (other)"), Some(Sink::File));
+    let text = std::fs::read_to_string(&path).expect("log");
+    assert_eq!(
+        text,
+        "not hosted (stopped)\nnot started (none)\nnot hosted (other)\n"
     );
 }

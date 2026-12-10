@@ -69,14 +69,36 @@ impl Env {
             .unwrap_or_default()
     }
 
+    /// `ta stop <id>` in two steps.
+    fn stop(&self, id: &str) {
+        let out = self.run(&["stop", id]);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let nonce = stdout
+            .split("--confirm ")
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no nonce in: {stdout}"))
+            .to_owned();
+        assert!(
+            self.run(&["stop", id, "--confirm", &nonce])
+                .status
+                .success()
+        );
+    }
+
     /// Start `ta runner run`; returns once it printed `ready`.
     fn runner(&self) -> Child {
+        self.runner_with_stderr(Stdio::null())
+    }
+
+    /// [`Env::runner`] with its stderr sent to `stderr`.
+    fn runner_with_stderr(&self, stderr: impl Into<Stdio>) -> Child {
         let mut child = self
             .ta()
             .args(["runner", "run"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .expect("spawn runner");
         let mut ready = String::new();
@@ -246,5 +268,80 @@ fn runner_install_agent_writes_only_its_plist() {
     assert!(
         !env.home.path().join("Library/Logs").exists(),
         "no log file"
+    );
+}
+
+/// #12951 fix round, items 3 and 4: a Runner that cannot start leaves its
+/// reason in the existing instance logs, since launchd discards stderr, and
+/// a KeepAlive restart loop adds no line while nothing changes.
+#[test]
+fn a_startup_error_is_recorded_once_in_the_instance_logs() {
+    // Every instance stopped: nothing to host.
+    let env = Env::with_instances(&["alpha"]);
+    env.stop("alpha");
+    for _ in 0..3 {
+        let out = env.run(&["runner", "run"]);
+        assert!(!out.status.success(), "{out:?}");
+    }
+    let log = env.log_of("alpha");
+    assert_eq!(
+        log.matches("runner `alpha`: not hosted (").count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(
+        log.matches("runner: not started (no assistant instance to host")
+            .count(),
+        1,
+        "{log}"
+    );
+
+    // An unreadable assistants root: recorded in the logs that exist.
+    let env = Env::with_instances(&[]);
+    let not_a_dir = env.home.path().join("not-a-dir");
+    std::fs::write(&not_a_dir, b"file").expect("file");
+    std::fs::create_dir_all(env.dir()).expect("data dir");
+    let ghost = env.dir().join("trusty-agents-ghost.log");
+    std::fs::write(&ghost, b"").expect("existing log");
+    for _ in 0..2 {
+        let out = env
+            .ta()
+            .args(["runner", "run"])
+            .env("TA_ASSISTANTS_DIR", &not_a_dir)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run");
+        assert!(!out.status.success(), "{out:?}");
+    }
+    let log = std::fs::read_to_string(&ghost).expect("ghost log");
+    assert_eq!(
+        log.matches("runner: not started (assistant homes").count(),
+        1,
+        "{log}"
+    );
+    let names: Vec<_> = std::fs::read_dir(env.dir())
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "no log file created: {names:?}");
+}
+
+/// #12951 fix round, item 5: a log path that cannot be written sends the
+/// line to stderr, with the reason.
+#[test]
+fn an_unwritable_instance_log_falls_back_to_stderr() {
+    let env = Env::with_instances(&["alpha"]);
+    // A directory where the log file should be.
+    std::fs::create_dir_all(env.dir().join("trusty-agents-alpha.log")).expect("dir");
+    let stderr_path = env.data.path().join("runner.stderr");
+    let stderr = std::fs::File::create(&stderr_path).expect("stderr file");
+    let mut runner = env.runner_with_stderr(stderr);
+    sigterm(&runner);
+    wait_exit(&mut runner);
+    let stderr = std::fs::read_to_string(&stderr_path).expect("stderr");
+    assert!(stderr.contains("runner `alpha`: serving "), "{stderr}");
+    assert!(
+        stderr.contains("trusty-agents-alpha.log unwritable"),
+        "{stderr}"
     );
 }

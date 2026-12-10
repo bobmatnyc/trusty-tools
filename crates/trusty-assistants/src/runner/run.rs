@@ -14,7 +14,7 @@ use thiserror::Error;
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::log::{InstanceLog, RoutedWriter};
-use super::{Backoff, HostOptions, Instance, host};
+use super::{Backoff, HostOptions, Instance, MIN_STABLE, host};
 use crate::ask::daemon::{
     AskDaemonError, DaemonExitCode, EXIT_SIGNALLED, EngineFactory, READY_LINE, data_dir,
     instance_log_in, instance_socket_in,
@@ -83,10 +83,24 @@ pub async fn cli(args: &[String]) -> anyhow::Result<()> {
 /// instance with its own home, config, MCP set and log; print `ready` on
 /// stdout once each instance made its first attempt. Per-instance settings
 /// come from the instance's home, never from this process's environment.
+/// #12951 fix round: a startup error and a panic are also recorded in the
+/// existing instance logs ([`record_in_instance_logs`]), since launchd
+/// discards stderr; a repeated record is written once.
 /// Test: `two_instances_answer_through_one_runner_process`,
-/// `a_signalled_runner_exits_143`, `a_stopped_instance_is_not_hosted`
-/// (`tests/runner.rs`).
+/// `a_signalled_runner_exits_143`, `a_stopped_instance_is_not_hosted`,
+/// `a_startup_error_is_recorded_once_in_the_instance_logs` (`tests/runner.rs`).
 pub async fn run_runner() -> Result<i32, RunnerError> {
+    install_panic_record();
+    let result = run_hosted().await;
+    if let Err(e) = &result {
+        // #12951 fix round: no pid, so a KeepAlive restart repeats the line exactly.
+        record_in_instance_logs(&format!("runner: not started ({e})"));
+    }
+    result
+}
+
+/// [`run_runner`] without the failure record.
+async fn run_hosted() -> Result<i32, RunnerError> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(crate::ask::daemon::log_filter(
             std::env::var("RUST_LOG").ok().as_deref(),
@@ -130,6 +144,7 @@ pub async fn run_runner() -> Result<i32, RunnerError> {
     let options = HostOptions {
         own_uid: trusty_common::uds::self_uid(),
         backoff: Backoff::DEFAULT,
+        min_stable: MIN_STABLE,
     };
     let summaries = host(instances, options, ready_tx, shutdown).await;
     let _ = stop_tx.send(true);
@@ -149,10 +164,57 @@ fn process_line(logs: &[Arc<InstanceLog>], line: &str) {
     }
 }
 
+/// Append `line` once to every existing `trusty-agents-<id>.log` in the
+/// data directory, and write it to stderr.
+///
+/// Why: #12951 fix round — launchd discards the Runner's stderr, and the
+/// plan adds no log file, so a startup failure or a panic is recorded in the
+/// instance logs that already exist. A data directory that cannot be
+/// resolved leaves stderr only.
+/// What: [`InstanceLog::line_once`], so a KeepAlive restart loop adds no
+/// line while the failure is unchanged. No file is created.
+/// Test: `a_startup_error_is_recorded_once_in_the_instance_logs` (`tests/runner.rs`).
+pub(super) fn record_in_instance_logs(line: &str) {
+    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+    let Ok(data) = data_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&data) else {
+        return;
+    };
+    let mut logs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("trusty-agents-") && n.ends_with(".log"))
+        })
+        .collect();
+    logs.sort();
+    for path in logs {
+        let _ = InstanceLog::at(path).line_once(line);
+    }
+}
+
+/// Chain a panic hook that records the panic in the instance logs.
+fn install_panic_record() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        record_in_instance_logs(&format!(
+            "runner: pid {} panicked: {info}",
+            std::process::id()
+        ));
+        previous(info);
+    }));
+}
+
 /// Every hostable instance under `root`, sorted by id.
 ///
 /// What: a stopped instance (a recorded stop or an unreadable marker) is
-/// skipped and its refusal appended to its own log; it needs a Runner
+/// skipped and its refusal appended to its own log, once per state change
+/// (#12951 fix round: a restart loop adds nothing); it needs a Runner
 /// restart after a resume, as adding an instance does.
 /// Test: `a_stopped_instance_is_not_hosted` (`tests/runner.rs`).
 fn instances_under(root: &Path, data: &Path) -> Result<Vec<Instance>, RunnerError> {
@@ -163,7 +225,8 @@ fn instances_under(root: &Path, data: &Path) -> Result<Vec<Instance>, RunnerErro
         let log = Arc::new(InstanceLog::at(instance_log_in(data, &id)));
         let home = AssistantHome::under(root, id.clone());
         if let Some(reason) = crate::lifecycle::refusal(&home) {
-            log.line(&format!("runner `{id}`: not hosted ({reason})"));
+            // #12951 fix round: once per state change, not per KeepAlive restart.
+            let _ = log.line_once(&format!("runner `{id}`: not hosted ({reason})"));
             continue;
         }
         hosted.push(instance(home, &id, data, log));
