@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Security
+import os
 
 /// Only attached to a store after successful authorization by the enrolled identity.
 actor ConversationCache {
@@ -17,6 +18,8 @@ actor ConversationCache {
     private let account: String
     private var key: SymmetricKey?
     private var versions: [String: UInt64] = [:]
+    // #13218: read() and save() swallow errors; this makes them visible.
+    private static let log = Logger(subsystem: LocalIdentifiers.service("conversation-cache"), category: "ConversationCache")
 
     init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory) {
         account = Self.digest("TA-local:47617/" + identity)
@@ -94,7 +97,14 @@ actor ConversationCache {
             let data = try Data(contentsOf: folder.appending(path: file(thread)))
             let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: encryptionKey())
             return try JSONDecoder().decode(type, from: plain)
-        } catch { return nil }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch {
+            // #13218: a keychain or decrypt failure read as "no rows"; log it, the cache stays best-effort.
+            let e = error as NSError
+            Self.log.error("conversation cache read failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+            return nil
+        }
     }
 
     func save<T: Encodable & Sendable>(_ value: T, thread: ThreadKey? = nil, version: UInt64) {
@@ -106,6 +116,11 @@ actor ConversationCache {
             let sealed = try AES.GCM.seal(data, using: encryptionKey())
             try sealed.combined?.write(to: folder.appending(path: name), options: .atomic)
             versions[name] = version
-        } catch { /* A cache write is optional. The service owns the transcript. */ }
+        } catch {
+            // A cache write is optional. The service owns the transcript.
+            // #13218: log the failure so a missing keychain entitlement is visible.
+            let e = error as NSError
+            Self.log.error("conversation cache write failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+        }
     }
 }
