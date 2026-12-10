@@ -242,6 +242,30 @@ pub(crate) fn spawn_warm_pass(state: &Arc<DaemonState>) -> Option<tokio::task::J
     Some(settle_in_background(state, key, pass))
 }
 
+/// The daemon-start call: warm the cache, or log why not (#13194).
+///
+/// Why: `serve_with_shutdown` passes its host-state decision in, so the
+/// allowed arm is testable without booting a daemon against host state, and
+/// the skip leaves a log line a serve-level test can read.
+/// What: `refusal` is `None` on an allowed root, which runs
+/// [`spawn_warm_pass`]. `Some(reason)` logs the skip and returns `None`
+/// without touching the cache.
+/// Test: `warm_at_start_warms_an_allowed_root_and_skips_a_refused_one`;
+/// `serve_on_a_scratch_root_skips_the_disk_survey_warm_pass` for the call
+/// in `serve_with_shutdown`.
+pub(crate) fn warm_at_start(
+    state: &Arc<DaemonState>,
+    refusal: Option<String>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    match refusal {
+        None => spawn_warm_pass(state),
+        Some(reason) => {
+            tracing::info!("disk_survey warm pass skipped: {reason}");
+            None
+        }
+    }
+}
+
 /// One survey pass under `deadline`, serialized (#6927, #8985).
 ///
 /// What: the body `disk_survey` ran before #8985. With a deadline, each

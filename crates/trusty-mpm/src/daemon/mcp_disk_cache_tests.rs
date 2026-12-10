@@ -11,7 +11,7 @@
 //! operator's fleet. A live pass is cut short deterministically by holding the
 //! shared size index past the budget from another thread.
 //! Test target: `super::disk_survey`, `super::settle_in_background`,
-//! `super::spawn_warm_pass`.
+//! `super::spawn_warm_pass`, `super::warm_at_start`.
 
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{disk_survey, settle_in_background, spawn_warm_pass};
+use super::{disk_survey, settle_in_background, spawn_warm_pass, warm_at_start};
 use crate::core::trusty_tools_config::WorkspaceRootEnv;
 use crate::daemon::disk_survey_cache::{Plan, SurveyKey};
 use crate::daemon::state::DaemonState;
@@ -239,4 +239,32 @@ async fn spawning_the_warm_pass_does_not_wait_for_it() {
     release_tx.send(()).expect("release the index");
     holder.join().expect("the holder thread");
     warm.await.expect("the warm pass settles");
+}
+
+/// #13194 review: the daemon-start seam warms on an allowed root and leaves
+/// the cache untouched on a refused one.
+///
+/// A refused call must not take the slot nor mark the key; an allowed call
+/// takes the slot and its pass lands as the served answer. Fails if the seam
+/// ignores `refusal` in either direction.
+#[tokio::test]
+#[serial_test::serial]
+async fn warm_at_start_warms_an_allowed_root_and_skips_a_refused_one() {
+    let fleet = GitWorktreeFixture::new();
+    fleet.add_worktree("a");
+    let _env = WorkspaceRootEnv::pin(&fleet.repos_root);
+    let (state, _dir) = test_state().await;
+    let cache = state.disk_survey_cache();
+
+    let skipped = warm_at_start(&state, Some("a scratch data root".to_string()));
+    assert!(skipped.is_none(), "a refused root starts no pass");
+    assert_eq!(cache.plan(&key(), Instant::now()), Plan::Live);
+
+    let warm = warm_at_start(&state, None).expect("an allowed root starts the pass");
+    assert!(!cache.warm(&key()), "the allowed call holds the slot");
+    warm.await.expect("the warm pass settles");
+    assert!(
+        matches!(cache.plan(&key(), Instant::now()), Plan::Serve { .. }),
+        "the warm pass is served once it lands"
+    );
 }
