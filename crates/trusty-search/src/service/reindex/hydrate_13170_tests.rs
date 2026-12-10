@@ -228,8 +228,11 @@ async fn phase_deadline_leaves_the_rest_for_the_next_run() {
     .await;
     let done = names(&out.downloaded);
     assert!(!done.is_empty() && done.len() < 4, "{done:?}");
-    let deferred = out.skipped.get(&HydrateSkip::NotYetDownloaded).map(|s| s.0);
-    assert_eq!(deferred, Some(4 - done.len() as u64));
+    // Deferred, or still downloading when the phase ended.
+    let count = |r| out.skipped.get(&r).map_or(0, |s: &(u64, u64)| s.0);
+    let left = count(HydrateSkip::NotYetDownloaded) + count(HydrateSkip::DownloadTimeout);
+    assert!(count(HydrateSkip::NotYetDownloaded) > 0);
+    assert_eq!(left, 4 - done.len() as u64);
 
     let rest: Vec<Candidate> = list
         .into_iter()
@@ -391,4 +394,39 @@ async fn in_flight_bytes_count_across_phases_until_the_thread_exits() {
     )
     .await;
     assert_eq!(names(&third.downloaded), vec!["b.md"]);
+}
+
+/// The phase deadline caps the wait for the last running download: it is
+/// counted as `download_timeout` at the phase end, not at its own deadline.
+#[tokio::test]
+#[serial_test::parallel]
+async fn phase_deadline_caps_the_final_wait() {
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let stall: FetchFn = Arc::new(move |_: &Path| {
+        let _ = release_rx
+            .lock()
+            .map(|rx| rx.recv_timeout(Duration::from_secs(15)));
+        Ok(1)
+    });
+    let started = std::time::Instant::now();
+    let out = hydrate(
+        Path::new("/cloud"),
+        cands(&[("a.md", 1)]),
+        u64::MAX,
+        &limits(1, 10_000, 200),
+        stall,
+        plenty(),
+    )
+    .await;
+    let took = started.elapsed();
+    let _ = release_tx.send(());
+    assert!(
+        took < Duration::from_secs(3),
+        "waited past the phase: {took:?}"
+    );
+    assert_eq!(
+        out.skipped.get(&HydrateSkip::DownloadTimeout),
+        Some(&(1, 1))
+    );
 }

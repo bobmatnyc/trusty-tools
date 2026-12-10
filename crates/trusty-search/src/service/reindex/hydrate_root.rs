@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::hydrate::{hydrate, Candidate, FetchFn, FreeSpaceFn, HydrateLimits, HydrateOutcome};
+use super::hydrate::{
+    hydrate_until, Candidate, FetchFn, FreeSpaceFn, HydrateLimits, HydrateOutcome,
+};
 use crate::core::registry::IndexHandle;
 use crate::service::walker::WalkResult;
 
@@ -116,6 +118,11 @@ pub(super) async fn hydrate_root(
 ) -> RootHydrate {
     let root = canonical_root(handle);
     let hooks = test_hooks(&root);
+    let limits = hooks
+        .as_ref()
+        .map_or_else(HydrateLimits::production, |(_, _, l)| l.clone());
+    // #13170: candidate selection counts against the phase deadline.
+    let phase_end = tokio::time::Instant::now() + limits.phase;
     if !cfg!(target_os = "macos") && hooks.is_none() {
         return RootHydrate::default();
     }
@@ -162,15 +169,14 @@ pub(super) async fn hydrate_root(
         );
         return RootHydrate::default();
     };
-    let (fetch, free, limits) = match hooks {
-        Some((fetch, free, limits)) => (fetch, free, limits),
+    let (fetch, free) = match hooks {
+        Some((fetch, free, _)) => (fetch, free),
         None => (
             super::hydrate::production_fetch(),
             super::hydrate::production_free_space(),
-            HydrateLimits::production(),
         ),
     };
-    let outcome = hydrate(&root, candidates, budget, &limits, fetch, free).await;
+    let outcome = hydrate_until(phase_end, &root, candidates, budget, &limits, fetch, free).await;
     if !outcome.downloaded.is_empty() {
         tracing::info!(
             "hydrate[{}]: downloaded {} cloud-only file(s), {} bytes (#13170)",

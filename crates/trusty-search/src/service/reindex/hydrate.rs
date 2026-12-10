@@ -16,7 +16,7 @@
 //! the caller never runs it.
 //! Test: `hydrate_13170_tests.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -164,13 +164,34 @@ type Settled = (Candidate, Result<Result<io::Result<u64>, ()>, ()>);
 /// than the per-file deadline; when none frees (every slot held by stalled
 /// downloads) or the phase deadline passes, this file and the rest are
 /// `not_yet_downloaded`. A failed or panicked fetch is `download_error`; one
-/// past the per-file deadline is `download_timeout`, and its thread keeps its
-/// slot until the filesystem answers.
-/// Test: `budget_stops_at_the_limit_and_reports_the_rest`,
+/// past the per-file deadline, or still running when the phase deadline
+/// passes, is `download_timeout`, and its thread keeps its slot until the
+/// filesystem answers.
+/// Test: `phase_deadline_caps_the_final_wait`,
+/// `budget_stops_at_the_limit_and_reports_the_rest`,
 /// `disk_floor_skips_a_file`, `stalled_fetch_is_released_at_its_deadline`,
 /// `download_slots_cap_concurrency`, `phase_deadline_leaves_the_rest_for_the_next_run`,
 /// `policy_is_set_on_hydrate_threads_only`.
+#[cfg(test)]
 pub(crate) async fn hydrate(
+    root: &Path,
+    candidates: Vec<Candidate>,
+    budget: u64,
+    limits: &HydrateLimits,
+    fetch: FetchFn,
+    free_space: FreeSpaceFn,
+) -> HydrateOutcome {
+    let phase_end = Instant::now() + limits.phase;
+    hydrate_until(
+        phase_end, root, candidates, budget, limits, fetch, free_space,
+    )
+    .await
+}
+
+/// [`hydrate`] with a phase deadline the caller started earlier (#13170: the
+/// root's candidate selection counts against the phase).
+pub(crate) async fn hydrate_until(
+    phase_end: Instant,
     root: &Path,
     mut candidates: Vec<Candidate>,
     budget: u64,
@@ -179,14 +200,14 @@ pub(crate) async fn hydrate(
     free_space: FreeSpaceFn,
 ) -> HydrateOutcome {
     candidates.sort_by(|a, b| a.path.cmp(&b.path));
-    let phase_end = Instant::now() + limits.phase;
     let mut out = HydrateOutcome::default();
+    let mut waiting: HashMap<PathBuf, u64> = HashMap::new();
     let mut joins: JoinSet<Settled> = JoinSet::new();
     let mut pending = 0u64; // this phase's bytes in flight, for the budget
     let mut rest = candidates.into_iter();
     while let Some(cand) = rest.next() {
         while let Some(done) = joins.try_join_next() {
-            settle(&mut out, &mut pending, done);
+            settle(&mut out, &mut pending, &mut waiting, done);
         }
         if Instant::now() >= phase_end {
             out.skip(HydrateSkip::NotYetDownloaded, cand.size);
@@ -238,14 +259,25 @@ pub(crate) async fn hydrate(
             continue;
         }
         pending = pending.saturating_add(cand.size);
+        waiting.insert(cand.path.clone(), cand.size);
         let per_file = limits.per_file;
         joins.spawn(async move {
             let got = tokio::time::timeout(per_file, rx).await;
             (cand, got.map(|r| r.map_err(|_| ())).map_err(|_| ()))
         });
     }
-    while let Some(done) = joins.join_next().await {
-        settle(&mut out, &mut pending, done);
+    // #13170: the phase deadline caps the wait for the last downloads too.
+    loop {
+        match tokio::time::timeout_at(phase_end, joins.join_next()).await {
+            Ok(Some(done)) => settle(&mut out, &mut pending, &mut waiting, done),
+            Ok(None) => break,
+            Err(_) => {
+                for size in waiting.into_values() {
+                    out.skip(HydrateSkip::DownloadTimeout, size);
+                }
+                break;
+            }
+        }
     }
     out
 }
@@ -253,12 +285,14 @@ pub(crate) async fn hydrate(
 fn settle(
     out: &mut HydrateOutcome,
     pending: &mut u64,
+    waiting: &mut HashMap<PathBuf, u64>,
     done: Result<Settled, tokio::task::JoinError>,
 ) {
     let Ok((cand, got)) = done else {
         // The waiter task only awaits a channel; a join error is shutdown.
         return;
     };
+    waiting.remove(&cand.path);
     *pending = pending.saturating_sub(cand.size);
     match got {
         Ok(Ok(Ok(_))) => {
