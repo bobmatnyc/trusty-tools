@@ -6,6 +6,7 @@
 
 mod common;
 
+use common::FAKE_PNG;
 use common::rig::{Rig, WINDOW, pid};
 use serde_json::{Value, json};
 use trusty_computer::action_cap::is_counted;
@@ -219,4 +220,47 @@ fn zoom_refused_when_a_password_field_appears_during_the_crop() {
     assert_eq!(zoom_calls(&rig).len(), 1, "the crop ran and was dropped");
     let journal = zoom(&mut rig, "z1", 20.0, 20.0);
     assert!(journal["result"]["image"].is_null(), "{journal}");
+}
+
+/// No pixels of `rid` reached the reply, the journal or the audit.
+fn assert_no_pixels(rig: &mut Rig, rid: &str, reply: &Value) {
+    assert!(reply.get("result").is_none(), "{reply}");
+    let grant = rig.grant.id.clone();
+    let entry = rig
+        .inner()
+        .journal(&grant)
+        .and_then(|j| j.replay(rid).cloned())
+        .expect("journal entry");
+    assert!(entry.reply.get("result").is_none(), "{:?}", entry.reply);
+    assert!(
+        !entry.reply.to_string().contains(FAKE_PNG),
+        "journal holds the image"
+    );
+    let audit = serde_json::to_string(&rig.audit()).expect("audit");
+    assert!(!audit.contains(FAKE_PNG), "audit holds the image");
+}
+
+/// #13164 (critic F-i): a driver zoom that answers `ok: false` while still
+/// carrying an image is refused; the pixels are dropped and no second read runs.
+#[test]
+fn zoom_refused_by_the_driver_drops_its_pixels() {
+    let mut rig = zoom_rig();
+    rig.daemon(|d| d.refuse_zoom());
+    let reply = zoom(&mut rig, "z1", 20.0, 20.0);
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["code"], "driver_error", "{reply}");
+    assert_eq!(zoom_calls(&rig).len(), 1);
+    assert_no_pixels(&mut rig, "z1", &reply);
+}
+
+/// #13164 (critic F-ii): when the read after the crop fails, the crop is
+/// dropped and the refusal is the read's.
+#[test]
+fn zoom_refused_when_the_second_read_fails() {
+    let mut rig = zoom_rig();
+    rig.daemon(|d| d.break_readback_after_zoom());
+    let reply = zoom(&mut rig, "z1", 20.0, 20.0);
+    assert_eq!(reply["code"], "screenshot_unavailable", "{reply}");
+    assert_eq!(zoom_calls(&rig).len(), 1, "the crop ran and was dropped");
+    assert_no_pixels(&mut rig, "z1", &reply);
 }

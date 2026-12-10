@@ -176,6 +176,10 @@ struct Shared {
     windows: Option<Value>,
     /// #13164: a `zoom` switches every later snapshot to `"secure"`.
     secure_after_zoom: bool,
+    /// #13164: every `zoom` answers `ok: false` with a JPEG part.
+    zoom_refused: bool,
+    /// #13164: a `zoom` breaks every later `get_window_state`.
+    readback_broken_after_zoom: bool,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -200,6 +204,8 @@ impl FakeDaemon {
             frame: None,
             windows: None,
             secure_after_zoom: false,
+            zoom_refused: false,
+            readback_broken_after_zoom: false,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -262,6 +268,16 @@ impl FakeDaemon {
     /// Show a password field in every snapshot after the next `zoom` (#13164).
     pub fn secure_after_zoom(&self) {
         self.lock().secure_after_zoom = true;
+    }
+
+    /// Answer every later `zoom` with `ok: false` that still carries pixels (#13164).
+    pub fn refuse_zoom(&self) {
+        self.lock().zoom_refused = true;
+    }
+
+    /// Refuse every `get_window_state` after the next `zoom` (#13164).
+    pub fn break_readback_after_zoom(&self) {
+        self.lock().readback_broken_after_zoom = true;
     }
 
     /// The fixture's current state.
@@ -393,6 +409,11 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
         // #13164: the 0.23.2 shape, a text line and one JPEG part.
         if state.secure_after_zoom {
             state.snapshot_mode = Some("secure");
+        }
+        state.readback_broken |= state.readback_broken_after_zoom;
+        if state.zoom_refused {
+            return json!({"ok": false, "code": "zoom_failed", "error": "capture failed",
+                "result": {"content": [{"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}]}});
         }
         return json!({"ok": true, "result": {"content": [{"type": "text", "text": "Zoom region"},
             {"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}],
