@@ -1,4 +1,4 @@
-//! The `trusty-computer-mcp` server: 34 static `computer_*` tools over stdio JSON-RPC.
+//! The `trusty-computer-mcp` server: 35 static `computer_*` tools over stdio JSON-RPC.
 //!
 //! Why: agents speak MCP; the broker speaks newline JSON on `agent.sock`.
 //! This is a thin translator with a fixed tool list, so the exposed surface
@@ -20,6 +20,7 @@
 //! `computer_displays` (#13161) to its `list_displays`; `computer_permissions`
 //! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
 //! (#13164) to the broker's `zoom_window`, answered as an image part.
+//! `computer_handover` (#13166) is the broker op `handover`.
 //! #13163: `computer_scroll` naming `x` or `y` goes to the broker's
 //! `scroll_at` ([`routed_tool`]).
 //! Test: `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
@@ -116,6 +117,7 @@ fn broker_op(name: &str) -> Option<&'static str> {
         "computer_grants" => "grants",
         "computer_wait" => "wait",
         "computer_refresh" => "refresh",
+        "computer_handover" => "handover",
         _ => return None,
     })
 }

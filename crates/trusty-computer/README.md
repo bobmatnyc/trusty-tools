@@ -147,8 +147,8 @@ Browsers, terminals, Finder, System Settings and password managers need
 `--allow-sensitive`. Grants persist in `grants.json` (0600) until they expire
 or are revoked. Default TTL 30 min, idle TTL 5 min.
 
-Operator verbs: `grants`, `revoke <grant-id>`, `abort [grant-id]`, `status`,
-`lease`, and `lockout`.
+Operator verbs: `grants`, `revoke <grant-id>`, `abort [grant-id]`,
+`resume <grant-id>`, `status`, `lease`, and `lockout`.
 
 `abort` is the stop signal (#12940). It ends one grant, or every live grant
 when no id is given, through the revoke path. Every later call on an aborted
@@ -158,6 +158,19 @@ holds even when the audit write fails. The reason is stored in `grants.json`,
 so the code survives a broker restart. There is no un-abort: a new grant with
 a new dialog code re-enables. No MCP tool reaches `abort`; it exists only on
 `operator.sock`.
+
+Handover (#13166): at a sign-in or a captcha the agent calls
+`computer_handover` (optional `reason`, at most 200 characters) instead of
+typing. The grant is paused: every call, read, replay and `computer_refresh`
+on it is refused `grant_paused` with no driver call, and neither the grant's
+idle TTL nor the lease's idle expiry runs. The absolute TTL still runs, so a
+pause never extends a grant past it. The person acts; the operator runs
+`trusty-computer resume <grant-id>`, which restarts the idle clocks. Resume
+exists only on `operator.sock`, and `abort` ends a paused grant. The signal and
+the resume are audited (op `handover` with the reason, op `resume`); a resume
+whose audit line fails is not applied. The pause is stored in `grants.json`, so
+it survives a broker restart. `computer_status` and `computer_grants` report
+`paused`.
 
 Action cap (#12941): each grant allows a maximum number of counted actions.
 The default is 200, set by `DEFAULT_MAX_ACTIONS`; it is provisional, a
@@ -213,6 +226,7 @@ stops the daemon and exits the broker.
 | `computer_zoom` | JPEG crop of the region `x1,y1`-`x2,y2` of the granted window (window-local, top-left origin, the coordinate space of `computer_screenshot`; the driver pads 20% per side and returns at most 500 wide), when the grant names `zoom_window`. The broker reads the window before the crop and again after it; each read must pass the `computer_screenshot` refusals (incomplete tree, password field, unproven capture), and the region must lie inside the first read's frame (`region_out_of_bounds`, no crop). Returns `window_id`, `pid`, `mime_type`, `region` and `image`; uncounted; a replay returns a note, not the image. The driver's own `zoom` stays denied. |
 | `computer_displays` | Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names `list_displays`. Read by the broker from CoreGraphics (the driver's `get_screen_size` reports the main display only); no argument, no image, uncounted. |
 | `computer_permissions` | Accessibility and Screen Recording as the driver holds them, and Event Synthesizing as the broker holds it (`CGPreflightPostEventAccess`; macOS has no public preflight of another process). The broker posts no input, so its Event Synthesizing value does not gate or predict the driver's input; the reply says so in `notes.event_synthesizing`. Each is `granted`, `denied` or `unknown`, when the grant names `check_permissions`. The broker sends the driver `prompt: false` and `probe_direct_capture: false` whatever the agent asks; a prompt flag is refused `tcc_prompt`, any other key `bad_args`. Never shows a prompt; uncounted. |
+| `computer_handover` | Hand the granted app to the person (a sign-in, a captcha) and pause the grant until the operator runs `trusty-computer resume`; see "Handover" above. Calls are refused `grant_paused` meanwhile. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
 

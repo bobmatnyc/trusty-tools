@@ -954,6 +954,25 @@
   }
  },
  {
+  "name": "computer_handover",
+  "description": "Hand the granted app to the person (a sign-in, a captcha) and pause the grant: every call is refused grant_paused and the idle TTL stops until the operator resumes or aborts it; the absolute TTL still runs. Poll computer_status for paused.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "reason": {
+     "type": "string",
+     "maxLength": 200,
+     "description": "What the person should do, at most 200 characters; audited."
+    },
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
   "name": "computer_wait",
   "description": "Sleep up to 5 s in the broker; keeps the lease alive.",
   "inputSchema": {

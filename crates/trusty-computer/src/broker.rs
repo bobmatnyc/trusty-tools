@@ -10,7 +10,8 @@
 //! (redeems a `tc-` code), `release`, `disconnect`, `grants`, `wait`,
 //! `refresh`, `status` and `call` on the agent socket; `status`, `start`,
 //! `stop`, `restart`, `grant_request`, `grant_confirm`, `grants`, `lease`,
-//! `revoke` and `lockout` on the operator socket (`broker_operator.rs`). Every refusal is audited, and
+//! `revoke`, `abort` and `lockout` on the operator socket (`broker_operator.rs`);
+//! `handover` (agent) and `resume` (operator) pause a grant (`broker_handover.rs`, #13166). Every refusal is audited, and
 //! an audit failure refuses. Whenever the lease moves, the broker rescopes
 //! the supervisor to the new holder's grant. The call
 //! pipeline is in `broker_call.rs`.
@@ -314,6 +315,9 @@ impl<L: Launcher> Broker<L> {
             (true, "lease") => inner.lease_view(rec),
             (true, "revoke") => inner.revoke(id, rec, ctx, now),
             (true, "abort") => inner.abort(id, rec, ctx, now),
+            // #13166: only the operator ends a handover.
+            (true, "resume") => inner.resume(id, rec, now),
+            (false, "handover") => inner.handover(req, rec, ctx, now),
             (false, "grants") => inner.session_grants(rec, ctx, now),
             (false, "disconnect") => {
                 let moved = inner.lease.release(&ctx.session, now);
@@ -378,7 +382,11 @@ impl<L: Launcher> Inner<L> {
     }
 
     pub(crate) fn tick(&mut self, now: f64, ctx: &Ctx) {
-        if let Some((gone, moved)) = self.lease.expire(now) {
+        // #13166: a holder handed over to a person keeps the lease until resume.
+        let expired = (!self.holder_paused())
+            .then(|| self.lease.expire(now))
+            .flatten();
+        if let Some((gone, moved)) = expired {
             let mut rec = base(ctx, "lease_expired");
             rec.insert("expired_session".into(), json!(gone));
             let _ = self.audit.write(&rec);
@@ -528,7 +536,8 @@ impl<L: Launcher> Inner<L> {
             .filter_map(|id| self.grants.get(id))
             .map(|g| {
                 json!({"grant": g.id, "max_actions": g.max_actions,
-                    "actions_used": g.actions_used, "actions_remaining": g.actions_remaining()})
+                    "actions_used": g.actions_used, "actions_remaining": g.actions_remaining(),
+                    "paused": g.paused})
             })
             .collect();
         self.audited(

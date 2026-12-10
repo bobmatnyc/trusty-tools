@@ -229,6 +229,14 @@ impl<L: Launcher> Inner<L> {
             Ok(g) => g.clone(),
             Err(e) => return self.refuse(rec, e.code(), &e.to_string()),
         };
+        // #13166: handed over to a person; no call, read or replay until the operator resumes.
+        if grant.paused {
+            return self.refuse(
+                rec,
+                "grant_paused",
+                "handed over to a person; wait for resume",
+            );
+        }
         if let Err(e) = self.lease.check(&ctx.session, grant_id, now) {
             return self.refuse(rec, e.code(), &e.to_string());
         }
