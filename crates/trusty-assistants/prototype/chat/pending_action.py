@@ -84,19 +84,21 @@ def _join(out: str, block: str, head: str) -> str:
     return out + block if out == head and out.strip() else attach(out, block)
 
 
-def split_block_name(block: str) -> tuple[str, Optional[str]]:
-    """``block`` without its final ``thread-name:`` line, and that line's name; an unnamed block is unchanged.
+def split_block_name(block: str, head: str = "") -> tuple[str, Optional[str]]:
+    """``block`` without the reply's final ``thread-name:`` line, and that line's name; an unnamed block is unchanged.
 
     Why: the model is asked to END its reply with the name line, so a name line
     after the block, or after a header the model wrote itself, falls inside the
     block (#12453). The block is the reply's end, so its last line is the
     reply's last line (#13196).
-    What: ``thread_names.split_name`` on the block: only the last non-blank
-    line outside a fence is dropped, with the blank lines around it; fenced
-    lines and the header stay byte for byte.
+    What: ``thread_names.split_name`` on ``head + block``, so fence lines are
+    counted from the reply's start, as the Rust side counts them; the dropped
+    line is always in the block (its header line is not blank), so the block is
+    the rest after ``head``. Fenced lines and the header stay byte for byte.
     Test: ``test_name_hidden.BlockTailTests``, ``test_name_lines.NameLineCaseTests``.
     """
-    return thread_names.split_name(block)
+    text, name = thread_names.split_name(head + block)
+    return text[len(head):], name
 
 
 def hide_names(text: str) -> str:
@@ -111,7 +113,7 @@ def hide_names(text: str) -> str:
     head, block = split(text)
     if not block:
         return thread_names.split_name(head)[0]
-    return _join(head, split_block_name(block)[0], head)  # #13196: a name line before the block is not the last
+    return _join(head, split_block_name(block, head)[0], head)  # #13196: a name line before the block is not the last
 
 
 def process(reply: str) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
@@ -122,7 +124,7 @@ def process(reply: str) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
     text, found = viz.extract(body)
     if not block:
         return text, found, name
-    block, name = split_block_name(block)
+    block, name = split_block_name(block, head)  # #13196: fences count from the reply's start
     if found is not None and "text" in found:  # a table viz: the page redraws the reply from this takeaway
         found = {**found, "text": attach(found["text"], block)}
     return _join(text, block, head), found, name

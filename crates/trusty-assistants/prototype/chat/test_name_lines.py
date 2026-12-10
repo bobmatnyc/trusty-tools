@@ -61,6 +61,20 @@ class NameLineCaseTests(unittest.TestCase):
                 with self.subTest(case=c["id"], cut=cut):
                     self.assertEqual(streamed([raw[:cut], raw[cut:]]), (c["text"], c["name"]))
 
+    def test_the_gated_stream_flushes_at_the_header_and_keeps_counting_fences(self) -> None:
+        for c in CASES:  # the mock stream's path: a PendingGate, then ``flush`` at the block's first text
+            with self.subTest(case=c["id"]):
+                f, gate, out = thread_names.NameFilter(), pending_action.PendingGate(), []
+                parts = [gate.feed(ch) for ch in c["input"]] + [(gate.finish(), "")]
+                first = next((i for i, (_, b) in enumerate(parts) if b), -1)
+                for i, (head, block) in enumerate(parts):
+                    out.append(f.feed(head))
+                    if i == first:
+                        out.append(f.flush())
+                    out.append(f.feed(block))
+                tail, name = f.finish()
+                self.assertEqual(("".join(out) + tail, name), (c["text"], c["name"]))
+
     def test_the_stream_never_sends_part_of_the_name_line(self) -> None:
         for c in CASES:
             with self.subTest(case=c["id"]):

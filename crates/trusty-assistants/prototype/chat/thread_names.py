@@ -109,8 +109,9 @@ class NameFilter:
     the line names the thread). A partial line that could still become a name
     line is held too. Newlines are owed, not sent, until more shown text
     follows. With no name taken, the shown text equals the input byte for
-    byte. ``flush`` shows everything held, names nothing and starts afresh: the
-    Pending action block that follows is the reply's end, not this text.
+    byte. ``flush`` shows everything held and names nothing: the Pending action
+    block that follows is the reply's end, not this text. It keeps the fence
+    count, which runs from the reply's start.
     Test: ``test_name_lines.NameLineCaseTests``, ``test_threads.NameFilterTests``.
     """
 
@@ -200,14 +201,16 @@ class NameFilter:
         return "".join(out), self.name
 
     def flush(self) -> str:
-        """Everything held, shown as it is; no name is taken and the next text starts a fresh reply."""
+        """Everything held, shown as it is; no name is taken. Fence state carries on (#13196)."""
         out: list[str] = []
         self._release(len(self._pend), out)
         if self._sent:
             out.append(self._line[self._sent:])
         elif self._line or self._owed:
             self._put(self._line, out)
+        fence = _fence_after(self._fence, self._line) if self._line else self._fence
         self._reset()
+        self._fence = fence  # #13196: fences count from the reply's start, as on the Rust side
         return "".join(out)
 
 

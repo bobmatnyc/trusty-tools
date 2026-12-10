@@ -617,9 +617,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
-    const [rawHead, rawBlock] = splitPending(raw);
-    const head = rawBlock ? rawHead : hideNames(rawHead), block = hideNames(rawBlock); // #13196: only the reply's last line
-    bubble.rawText = head === rawHead && block === rawBlock ? raw : block ? (head.trim() ? head.replace(/\s+$/, "") + "\n\n" + block : block) : head;
+    const shown = hideNames(raw); // #13196: the reply's last line, fences counted from its start; then split
+    const [head, block] = splitPending(shown);
+    bubble.rawText = shown === raw ? raw : block && !head.trim() ? block : shown;
     const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
     // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
     const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;

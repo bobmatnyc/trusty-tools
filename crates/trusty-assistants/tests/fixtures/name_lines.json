@@ -161,6 +161,18 @@
       "input": "Done.\n```thread-name: X",
       "text": "Done.",
       "name": "X"
+    },
+    {
+      "id": "header-inside-a-fence-then-name",
+      "input": "Earlier I proposed:\n```\nPending action wa-0000000001 (reply yes to approve):\nSend the note.\n```\n\nthread-name: Note follow-up",
+      "text": "Earlier I proposed:\n```\nPending action wa-0000000001 (reply yes to approve):\nSend the note.\n```",
+      "name": "Note follow-up"
+    },
+    {
+      "id": "header-after-an-open-fence",
+      "input": "```\nPending action wa-1 (reply yes to approve):\nthread-name: X",
+      "text": "```\nPending action wa-1 (reply yes to approve):\nthread-name: X",
+      "name": null
     }
   ]
 }
