@@ -59,11 +59,12 @@ def owner_token(path):
     return token.decode("ascii")
 
 
+BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}})"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 
@@ -157,6 +158,10 @@ class Gateway(BaseHTTPRequestHandler):
             headers = {"Content-Type": "application/octet-stream" if upload else "application/json", "Accept": self.headers.get("Accept", "*/*")}
             if self.command == "GET" and "/chat/stream/" in self.path and self.headers.get("X-TA-Progress") == "1":
                 headers["X-TA-Progress"] = "1"
+            if self.path.endswith("/bedrock-result"):  # the device turn's result: its round and AWS status
+                for name in BEDROCK_RESULT_HEADERS:
+                    if self.headers.get(name) is not None:
+                        headers[name] = self.headers[name]
             # #13070: the owner token, so ta-chat sends this request's ask as the owner's.
             token = owner_token(getattr(self.server, "owner_token_file", None))
             if token is not None:

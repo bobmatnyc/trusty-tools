@@ -717,6 +717,20 @@ the chat removes both additions, so only the owner's text is stored and
 shown. No Rust and no assistant's instructions change. Tests:
 `test_request_note.py`.
 
+## Device-signed turns (latency measurement)
+
+The phone can run one Izzie turn against Bedrock itself: a
+`POST <prefix>/chat/turn` with `"device_inference": "bedrock-converse-v1"`
+answers a `bedrock_request` the Mac signed (SigV4 headers over the exact
+body; Izzie's system prompt and the thread's replay, no tools), and the
+phone posts AWS's reply to `<prefix>/chat/turn/<turn_id>/bedrock-result`.
+The contract is section 2 of the Mac-signed device turn plan (2026-12-09);
+the code and its rules are in `device_turn.py` and `device_prompt.py`. Flags:
+`--device-aws-account-suffix` (or `$TA_DEVICE_AWS_ACCOUNT_SUFFIX`; unset
+refuses every sign), `--device-max-tokens` (default 512, at most 1024) and
+`--device-instances` (default `izzie`). Signing needs botocore and the
+default AWS credential chain; both routes need the owner token.
+
 ## Directories
 
 Derived files (attachments, briefs, the tool record, the pid file) never go
