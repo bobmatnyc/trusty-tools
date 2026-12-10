@@ -11,10 +11,12 @@
 #   Cases:
 #     dry-run    console and mock print the pinned env names; nothing created;
 #                console shows mock llm echo by default and passes
-#                `--mock-llm echo-wait` to the console launcher
+#                `--mock-llm echo-wait` to the console launcher; each
+#                --doc-root reaches the server argv resolved, none without it
+#                (#13102)
 #     refusals   a relative python, a bad port, an invalid instance and a
-#                --dir under a dot-env-local file and an unknown --mock-llm
-#                exit 1; an unknown argument, an unknown backend, console
+#                --dir under a dot-env-local file, an unknown --mock-llm and a
+#                missing or non-directory --doc-root exit 1; an unknown argument, an unknown backend, console
 #                without binaries and --mock-llm with --backend mock exit 2
 #     url        the printed URL is 127.0.0.1 and GET / answers 200
 #     threads    GET /api/threads answers 200
@@ -89,6 +91,13 @@ expect_eq "dry-run echo-wait exit" "$RC" 0
 expect_eq "dry-run mock llm echo-wait" "$(sed -n 's/.*: mock llm: //p' "$TMP_ROOT/dry-wait.out")" echo-wait
 expect_eq "dry-run echo-wait passed on" "$(grep -c -- '--mock-llm echo-wait$' "$TMP_ROOT/dry-wait.out")" 1
 expect_eq "dry-run created nothing" "$(ls -A "$DRY")" ""
+# #13102: --doc-root reaches the server argv, each one resolved; none without it.
+DOCS="$TMP_ROOT/docs"
+mkdir -p "$DOCS/b"
+run dry-docs --backend mock --python "$PY" --dir "$DRY" --doc-root "$DOCS" --doc-root "$DOCS/b/../b" --dry-run
+expect_eq "dry-run doc-root exit" "$RC" 0
+expect_eq "dry-run doc-root argv" "$(grep -c -- ": server argv: .* --doc-root $DOCS --doc-root $DOCS/b --assistants-dir " "$TMP_ROOT/dry-docs.out")" 1
+expect_eq "dry-run no doc-root" "$(grep -c -- '--doc-root' "$TMP_ROOT/dry-mock.out" || true)" 0
 
 # ── refusals ─────────────────────────────────────────────────────────────
 expect_refusal() {
@@ -109,6 +118,8 @@ expect_refusal bad-arg 2 --nope
 expect_refusal bad-mock-llm 1 --python "$PY" --console-bin "$PY" --ta-bin "$PY" --dir "$DRY" --mock-llm openrouter --dry-run
 expect_refusal two-word-mock-llm 1 --python "$PY" --console-bin "$PY" --ta-bin "$PY" --dir "$DRY" --mock-llm "echo echo-wait" --dry-run
 expect_refusal mock-backend-mock-llm 2 --backend mock --python "$PY" --dir "$DRY" --mock-llm echo
+expect_refusal missing-doc-root 1 --backend mock --python "$PY" --dir "$DRY" --doc-root "$TMP_ROOT/no-such" --dry-run
+expect_refusal file-doc-root 1 --backend mock --python "$PY" --dir "$DRY" --doc-root "$TMP_ROOT/envlocal/.env.local" --dry-run
 
 # ── live, mock backend ───────────────────────────────────────────────────
 OUT="$TMP_ROOT/live.out"

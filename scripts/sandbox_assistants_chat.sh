@@ -22,6 +22,7 @@
 #   Then the chat server, in the background, with cwd <dir>/home:
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            <python> -B -E -s <server.py> --backend <backend> --port <port> \
+#            [--doc-root <path>]... \
 #            [--assistants <instance> --console-port <console port>] \
 #            --assistants-dir <agents dir>
 #   No other variable reaches it. -B writes no bytecode into the checkout; -E
@@ -52,7 +53,7 @@
 # Usage: scripts/sandbox_assistants_chat.sh [--backend console|mock]
 #            [--console-bin PATH --ta-bin PATH] [--python PATH] [--dir DIR]
 #            [--port N] [--instance ID] [--mock-llm MODE] [--allow-stale]
-#            [--dry-run]
+#            [--doc-root PATH]... [--dry-run]
 #   --backend B         console (default) or mock
 #   --console-bin PATH  absolute trusty-console binary (console backend)
 #   --ta-bin PATH       absolute ta binary (console backend)
@@ -64,7 +65,9 @@
 #                       passed to the console launcher; a usage error with
 #                       --backend mock, which runs no daemon
 #   --allow-stale       passed to the console launcher (#10755)
-#   --dry-run           validate and print what would run; create nothing
+#   --doc-root PATH     an existing folder for the docs page, passed to
+#                       server.py as its physical path (repeatable, #13102)
+#   --dry-run          validate and print what would run; create nothing
 #   install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir
 #   SANDBOX_START_WAIT_SECS (default 30) bounds each start wait.
 # Exit: 0 after a clean stop; 1 on a refusal or a failed start; 2 on a usage
@@ -98,7 +101,7 @@ die() {
 usage() {
   echo "usage: scripts/sandbox_assistants_chat.sh [--backend console|mock]" >&2
   echo "           [--console-bin PATH --ta-bin PATH] [--python PATH] [--dir DIR]" >&2
-  echo "           [--port N] [--instance ID] [--mock-llm MODE] [--allow-stale] [--dry-run]" >&2
+  echo "           [--port N] [--instance ID] [--mock-llm MODE] [--allow-stale] [--doc-root PATH]... [--dry-run]" >&2
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   exit 2
 }
@@ -169,6 +172,7 @@ MOCK_LLM="echo"
 MOCK_LLM_SET=0
 ALLOW_STALE=0
 DRY_RUN=0
+DOC_ROOTS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --backend) [ "$#" -ge 2 ] || usage; BACKEND="$2"; shift 2 ;;
@@ -182,6 +186,7 @@ while [ "$#" -gt 0 ]; do
     --allow-stale) ALLOW_STALE=1; shift ;;
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
+    --doc-root) [ "$#" -ge 2 ] || usage; DOC_ROOTS+=("$2"); shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage ;;
     *) echo "$ME: unknown argument: $1" >&2; usage ;;
@@ -212,6 +217,15 @@ fi
 for bin in "${BINS[@]}"; do
   case "$bin" in /*) ;; *) die "binary path is not absolute: $bin" ;; esac
   [ -f "$bin" ] && [ -x "$bin" ] || die "binary is not an executable file: $bin"
+done
+
+# #13102: each --doc-root reaches server.py as its physical absolute path.
+DOC_ARGV=()
+for root in ${DOC_ROOTS[@]+"${DOC_ROOTS[@]}"}; do
+  [ -d "$root" ] || die "--doc-root is not an existing directory: $root"
+  resolve "$root"
+  case "$RESOLVED" in /*) ;; *) die "--doc-root does not resolve to an absolute path: $root" ;; esac
+  DOC_ARGV+=(--doc-root "$RESOLVED")
 done
 
 REAL_HOME="$(real_home)"
@@ -263,7 +277,7 @@ SB_HOME="$SANDBOX/home"
 AGENTS_DIR="$SB_HOME/trusty-agents"
 TOKEN="--assistants-dir $AGENTS_DIR"
 SERVER_ENV=("HOME=$SB_HOME" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1")
-SERVER_ARGV=("$PYTHON" -B -E -s "$SERVER_PY" --backend "$BACKEND" --port "$PORT")
+SERVER_ARGV=("$PYTHON" -B -E -s "$SERVER_PY" --backend "$BACKEND" --port "$PORT" ${DOC_ARGV[@]+"${DOC_ARGV[@]}"})
 echo "$ME: sandbox dir: $SANDBOX"
 echo "$ME: backend: $BACKEND"
 echo "$ME: server env -i (names): HOME PATH TRUSTY_SANDBOX"
