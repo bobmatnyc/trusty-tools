@@ -70,6 +70,29 @@ async fn a_second_ask_sees_the_first_turn() {
     assert_eq!(turns[1].answer, "Your name is Ann.");
 }
 
+/// #13225: a window ask still sends its naming request and returns the name
+/// line, but the log stores the question without the request.
+#[tokio::test]
+async fn a_window_ask_is_named_but_logged_without_the_naming_request() {
+    use crate::ask::owner_turns::WINDOW_NAME_REQUEST;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let asked = format!("Plan the review{WINDOW_NAME_REQUEST}");
+    let llm = Arc::new(Scripted::new(vec![text(
+        "Here is a plan.\n\nthread-name: Review plan",
+    )]));
+    let answer = engine(&home, &llm, &tmp).ask(&asked).await.unwrap();
+    assert!(answer.ends_with("thread-name: Review plan"), "{answer}");
+    let request = &llm.requests()[0];
+    let last = request.messages.last().and_then(|m| m.content.clone());
+    assert_eq!(last.as_deref(), Some(asked.as_str()));
+
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].question, "Plan the review");
+    assert_eq!(turns[0].answer, answer);
+}
+
 /// #13112: the log records when the ask arrived, before the model answered.
 #[tokio::test]
 async fn an_ask_records_when_it_was_asked_before_the_answer() {
