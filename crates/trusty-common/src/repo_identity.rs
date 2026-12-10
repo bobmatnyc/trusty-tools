@@ -32,8 +32,10 @@
 //! [`RepoIdentity::parse`]: crate::repo_identity::RepoIdentity::parse
 //! [`RepoIdentity::derive`]: crate::repo_identity::RepoIdentity::derive
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use crate::github_path::{self, GithubPath};
 
@@ -79,13 +81,14 @@ impl RepoIdentity {
     /// (`git rev-list --max-parents=0 HEAD`, first line). Returns `None` only
     /// when `dir` is not a git repo, git is unavailable, or the repo has neither
     /// a remote nor any commit. Best-effort, no network.
+    /// Each git probe is bounded at [`crate::git::PROBE_TIMEOUT`] (#13137); a
+    /// probe that cannot start or outruns it yields `None` with a warn, and
+    /// the content-hash probe is skipped.
     /// Test: `derive_uses_github_remote`, `derive_falls_back_to_content_hash`,
-    /// `derive_none_outside_repo`.
+    /// `derive_none_outside_repo`, `derive_returns_no_identity_when_git_stalls_13137`.
     pub fn derive(dir: &Path) -> Option<RepoIdentity> {
-        if let Some(gp) = github_path::derive_github_path(dir) {
-            return Some(RepoIdentity::GitHub(gp));
-        }
-        root_commit_sha(dir).map(RepoIdentity::ContentHash)
+        // #13137: bounded probes; an unbounded one hung index create.
+        derive_with(dir, OsStr::new("git"), crate::git::PROBE_TIMEOUT)
     }
 
     /// Render the identity as its stable canonical string.
@@ -133,6 +136,39 @@ impl std::fmt::Display for RepoIdentity {
     }
 }
 
+/// [`RepoIdentity::derive`] with an injectable git program and bound.
+///
+/// Why: the stall arm needs a git that hangs, and pointing `PATH` at one is
+/// process-global (#13137).
+/// What: the origin probe first; a probe failure (no start, timeout) warns
+/// with the root and the bound and returns `None` without the second probe.
+/// Test: `derive_returns_no_identity_when_git_stalls_13137`.
+fn derive_with(dir: &Path, git_bin: &OsStr, timeout: Duration) -> Option<RepoIdentity> {
+    match github_path::origin_remote_url_from(Command::new(git_bin), dir, timeout) {
+        Ok(Some(url)) => {
+            if let Some(gp) = github_path::parse_github_path(url.trim()) {
+                return Some(RepoIdentity::GitHub(gp));
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            // #13137: a stalled or missing git means no identity, not a hang.
+            warn_probe_failed(dir, timeout, &e);
+            return None;
+        }
+    }
+    root_commit_sha(Command::new(git_bin), dir, timeout).map(RepoIdentity::ContentHash)
+}
+
+/// Log a failed identity probe, naming the root and the bound (#13137).
+fn warn_probe_failed(dir: &Path, timeout: Duration, e: &crate::git::ProbeError) {
+    tracing::warn!(
+        root = %dir.display(),
+        ?timeout,
+        "repo identity probe failed; registering without a remote identity: {e}"
+    );
+}
+
 /// Read the repository's first root-commit SHA (content-hash fallback).
 ///
 /// Why: a repo with no origin remote still needs a stable, path-independent
@@ -143,12 +179,13 @@ impl std::fmt::Display for RepoIdentity {
 /// histories; the first is deterministic enough for grouping). `None` when git
 /// fails or the repo has no commits.
 /// Test: covered via `derive_falls_back_to_content_hash`.
-fn root_commit_sha(dir: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
+fn root_commit_sha(mut cmd: Command, dir: &Path, timeout: Duration) -> Option<String> {
+    cmd.arg("-C")
         .arg(dir)
-        .args(["rev-list", "--max-parents=0", "HEAD"])
-        .output()
+        .args(["rev-list", "--max-parents=0", "HEAD"]);
+    // #13137: bounded like the origin probe.
+    let output = crate::git::output_bounded(cmd, timeout)
+        .inspect_err(|e| warn_probe_failed(dir, timeout, e))
         .ok()?;
     if !output.status.success() {
         return None;
@@ -262,6 +299,26 @@ mod tests {
     fn derive_none_outside_repo() {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         assert_eq!(RepoIdentity::derive(tmp.path()), None);
+    }
+
+    /// Why: #13137 — a git that stalls (a cloud-storage root) must not hang
+    /// derivation. Red with `output_bounded` reverted to `.output()` in
+    /// `github_path::origin_remote_url_from`: the stub then runs its full 60 s.
+    /// Test: itself.
+    #[cfg(unix)]
+    #[test]
+    fn derive_returns_no_identity_when_git_stalls_13137() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let (stub, pidfile) = crate::git::tests::stall_stub(tmp.path());
+        let started = std::time::Instant::now();
+        let got = derive_with(tmp.path(), stub.as_os_str(), crate::git::tests::STALL_BOUND);
+        let elapsed = started.elapsed();
+        assert_eq!(got, None, "a stalled probe yields no identity");
+        assert!(
+            elapsed < crate::git::tests::BOUNDED_CEILING,
+            "derivation was not bounded: {elapsed:?}"
+        );
+        crate::git::tests::assert_child_gone(&pidfile);
     }
 
     /// Run a git subcommand in `dir`, returning whether it succeeded.
