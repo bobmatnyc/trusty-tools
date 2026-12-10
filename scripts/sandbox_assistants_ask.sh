@@ -457,7 +457,7 @@ stop_daemon() {
 # #12951 --runner: one `ta runner run` hosting INSTANCE and RUNNER_OTHER.
 RUNNER_PID=""
 start_runner() {
-  local out="$SANDBOX/runner.stdout" waited=0 other="$SANDBOX/home/trusty-agents/$RUNNER_OTHER"
+  local out="$SANDBOX/runner.stdout" waited=0 other="${INSTANCE_HOME%/*}/$RUNNER_OTHER"
   mkdir -p "$other" "$DATA"
   [ -f "$other/instructions.md" ] || cp "$INSTANCE_HOME/instructions.md" "$other/instructions.md"
   rm -f "$out"
