@@ -34,3 +34,14 @@ NativeSession/build-app.sh
 `Trusty.xcodeproj`, `Config/Local.xcconfig` and build output are gitignored.
 
 Swift package tests: `swift test` in this directory.
+
+iPhone tests (`TrustyMobileTests`) run on a simulator, ad-hoc signed. An
+unsigned build (`CODE_SIGNING_ALLOWED=NO`) has no keychain entitlement, so the
+conversation cache cannot read or write its key and the cache tests fail (#13218).
+
+```bash
+xcodegen generate
+xcodebuild test -project Trusty.xcodeproj -scheme Trusty \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=
+```
