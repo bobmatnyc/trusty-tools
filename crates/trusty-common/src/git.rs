@@ -38,7 +38,147 @@
 //! [`MAINTENANCE_DISABLE_ARGS`]: crate::git::MAINTENANCE_DISABLE_ARGS
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// Upper bound on one best-effort git probe (#13137).
+///
+/// Why: a git child blocked on a cloud-storage folder held
+/// `search.index.create` open for over 14 minutes.
+/// What: 5 s, the bound [`output_bounded`]'s probe callers pass.
+/// Test: `probe_timeout_is_five_seconds`.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often [`output_bounded`] polls the child for exit.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// How long a killed child gets to be reaped inline before a detached thread
+/// takes over the reap (#13137).
+const REAP_GRACE: Duration = Duration::from_secs(1);
+
+/// Why one bounded git probe produced no output (#13137).
+#[derive(Debug, thiserror::Error)]
+pub enum ProbeError {
+    /// The program could not be started (missing, not executable).
+    #[error("git could not be started: {0}")]
+    Spawn(#[source] std::io::Error),
+    /// The child outran the deadline; it was killed and reaped.
+    #[error("git did not finish within {0:?} and was killed")]
+    TimedOut(Duration),
+    /// Polling the child failed; it was killed and reaped.
+    #[error("git could not be waited on: {0}")]
+    Wait(#[source] std::io::Error),
+    /// A pipe could not be read to its end, so the output is unknown.
+    #[error("git's output could not be read: {0}")]
+    Read(#[source] std::io::Error),
+}
+
+/// Run `cmd` like [`Command::output`], but give up after `timeout`.
+///
+/// Why: `Command::output` waits forever. A git probe against a folder whose
+/// reads block (a File Provider mount under `~/Library/CloudStorage`) hung
+/// index registration with no answer (#13137). Every best-effort git probe
+/// on that path goes through this one helper.
+/// What: stdin is null; two threads drain stdout and stderr so a full pipe
+/// cannot stall the child. The child is polled until it exits or `timeout`
+/// passes. Past the deadline, or on a failed poll, the child is killed and
+/// reaped: inline for up to one second, then by a detached thread that waits
+/// on it, so no zombie outlives the child. A non-zero exit is `Ok` — the
+/// caller reads `status`, exactly as with `Command::output`.
+/// Test: `output_bounded_returns_a_finished_childs_output`,
+/// `output_bounded_kills_and_reaps_a_stalled_child_13137`,
+/// `derive_returns_no_identity_when_git_stalls_13137`.
+///
+/// # Errors
+/// [`ProbeError::Spawn`] when `cmd` cannot start, [`ProbeError::TimedOut`]
+/// past `timeout`, [`ProbeError::Wait`] when polling fails, and
+/// [`ProbeError::Read`] when a pipe read fails.
+pub fn output_bounded(mut cmd: Command, timeout: Duration) -> Result<Output, ProbeError> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(ProbeError::Spawn)?;
+    let stdout = child
+        .stdout
+        .take()
+        .map(|p| std::thread::spawn(move || read_all(p)));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|p| std::thread::spawn(move || read_all(p)));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                // #13137: the readers are detached; a killed child closes its
+                // pipes, so they end on their own.
+                kill_and_reap(child);
+                return Err(ProbeError::TimedOut(timeout));
+            }
+            Ok(None) => std::thread::sleep(POLL_INTERVAL),
+            Err(e) => {
+                kill_and_reap(child);
+                return Err(ProbeError::Wait(e));
+            }
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: join_reader(stdout)?,
+        stderr: join_reader(stderr)?,
+    })
+}
+
+/// Read a pipe to its end.
+fn read_all(mut pipe: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    pipe.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+/// Join one pipe reader; a reader that panicked or failed is a [`ProbeError::Read`].
+fn join_reader(
+    reader: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+) -> Result<Vec<u8>, ProbeError> {
+    let Some(reader) = reader else {
+        return Ok(Vec::new());
+    };
+    reader
+        .join()
+        .map_err(|_| ProbeError::Read(std::io::Error::other("pipe reader panicked")))?
+        .map_err(ProbeError::Read)
+}
+
+/// Kill `child` and reap it, never blocking longer than [`REAP_GRACE`].
+///
+/// Why: a child stuck in an uninterruptible kernel read may not die at once,
+/// and a plain `wait()` would re-create the hang #13137 removes. Dropping an
+/// unreaped `Child` leaves a zombie.
+/// What: `kill`, then poll `try_wait` for [`REAP_GRACE`]; a child still
+/// unreaped after that is handed to a detached thread that `wait`s on it.
+/// Test: `output_bounded_kills_and_reaps_a_stalled_child_13137`.
+fn kill_and_reap(mut child: Child) {
+    // A kill error means the child already exited; the reap below still runs.
+    let _ = child.kill();
+    let grace = Instant::now() + REAP_GRACE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() < grace => std::thread::sleep(POLL_INTERVAL),
+            _ => break,
+        }
+    }
+    tracing::warn!(
+        pid = child.id(),
+        "killed git probe not reaped within {REAP_GRACE:?}; reaping it on a background thread"
+    );
+    let _reaper = std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
 
 /// `-c` argv pairs that disable git's automatic background maintenance and
 /// gc for the single invocation they are attached to (#7171).
@@ -152,7 +292,7 @@ pub fn tokio_command_in(dir: &Path) -> tokio::process::Command {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn argv(cmd: &Command) -> Vec<String> {
@@ -222,6 +362,73 @@ mod tests {
                 "/tmp/example-repo",
             ]
         );
+    }
+
+    /// #13137: the probe bound the issue fixes is 5 s.
+    #[test]
+    fn probe_timeout_is_five_seconds() {
+        assert_eq!(PROBE_TIMEOUT, Duration::from_secs(5));
+    }
+
+    /// #13137: a child that exits in time yields its status and both streams,
+    /// a non-zero exit included.
+    #[cfg(unix)]
+    #[test]
+    fn output_bounded_returns_a_finished_childs_output() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf out; printf err >&2; exit 3"]);
+        let out = output_bounded(cmd, Duration::from_secs(120)).expect("sh ran");
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.stdout, b"out");
+        assert_eq!(out.stderr, b"err");
+    }
+
+    /// #13137: a stalled child is killed at the deadline and reaped, so its
+    /// pid no longer answers `kill -0` (a zombie would).
+    #[cfg(unix)]
+    #[test]
+    fn output_bounded_kills_and_reaps_a_stalled_child_13137() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let (stub, pidfile) = stall_stub(tmp.path());
+        let started = Instant::now();
+        let got = output_bounded(Command::new(&stub), Duration::from_secs(2));
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(got, Err(ProbeError::TimedOut(_))),
+            "a stalled child must time out: {got:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "not bounded: {elapsed:?}"
+        );
+        assert_child_gone(&pidfile);
+    }
+
+    /// Write a script that records its pid, then stalls for 30 s in place.
+    #[cfg(unix)]
+    pub(crate) fn stall_stub(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let stub = dir.join("stalled-git.sh");
+        let pidfile = dir.join("stalled-git.pid");
+        // `exec` keeps the stub's pid, so killing the child kills the sleep.
+        let body = format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pidfile.display()
+        );
+        crate::exec_stub::write_executable(&stub, body).expect("write stub");
+        (stub, pidfile)
+    }
+
+    /// Assert the pid the stub recorded is neither running nor a zombie.
+    #[cfg(unix)]
+    pub(crate) fn assert_child_gone(pidfile: &Path) {
+        let pid = std::fs::read_to_string(pidfile).expect("the stub recorded its pid");
+        let pid = pid.trim();
+        let alive = Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(!alive, "stub pid {pid} is still running or unreaped");
     }
 
     #[test]

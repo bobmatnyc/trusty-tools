@@ -341,14 +341,33 @@ pub fn normalize_path(p: &str) -> &str {
 /// current HEAD. The check is O(1) git read — `git rev-parse HEAD`.
 /// What: returns `Some(sha)` (40-char hex) on success, `None` for non-git
 /// directories, detached HEAD without commits, missing `git` binary, or any
-/// other best-effort failure. Never panics; never blocks the search hot path
-/// on slow git ops (this is the only call we make).
-/// Test: `test_head_sha_is_none_outside_git_repo`.
+/// other best-effort failure. Never panics. The probe is bounded at
+/// [`trusty_common::git::PROBE_TIMEOUT`]; a git that cannot start or outruns
+/// it is killed, reaped, and logged as a warn naming the root (#13137).
+/// Test: `test_head_sha_is_none_outside_git_repo`,
+/// `head_sha_is_none_when_git_stalls_13137`.
 pub fn head_sha(root_path: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(root_path)
-        .output()
+    // #13137: bounded; an unbounded `.output()` can hang on a cloud-storage root.
+    head_sha_with(root_path, "git", trusty_common::git::PROBE_TIMEOUT)
+}
+
+/// [`head_sha`] with an injectable git program and bound.
+///
+/// Why: the stall arm needs a git that hangs; mutating `PATH` is
+/// process-global (#13137). Mirrors [`probe_work_tree_with`].
+/// What: identical to [`head_sha`]; `git_bin` names the program to spawn.
+/// Test: `head_sha_is_none_when_git_stalls_13137`.
+fn head_sha_with(root_path: &Path, git_bin: &str, timeout: std::time::Duration) -> Option<String> {
+    let mut cmd = Command::new(git_bin);
+    cmd.args(["rev-parse", "HEAD"]).current_dir(root_path);
+    let out = trusty_common::git::output_bounded(cmd, timeout)
+        .inspect_err(|e| {
+            tracing::warn!(
+                root = %root_path.display(),
+                ?timeout,
+                "HEAD probe failed: {e}"
+            );
+        })
         .ok()?;
     if !out.status.success() {
         return None;
@@ -706,6 +725,44 @@ mod tests {
         // produce `None`, not a panic.
         let tmp = tempfile::tempdir().unwrap();
         assert!(head_sha(tmp.path()).is_none());
+    }
+
+    /// Why: #13137 — a stalled git must not hang `head_sha`. Red with the
+    /// `output_bounded` call in `head_sha_with` reverted to `cmd.output()`.
+    #[cfg(unix)]
+    #[test]
+    fn head_sha_is_none_when_git_stalls_13137() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let stub = tmp.path().join("stalled-git.sh");
+        let pidfile = tmp.path().join("stalled-git.pid");
+        let body = format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pidfile.display()
+        );
+        trusty_common::exec_stub::write_executable(&stub, body).expect("write stub");
+        let started = std::time::Instant::now();
+        let got = head_sha_with(
+            tmp.path(),
+            &stub.to_string_lossy(),
+            std::time::Duration::from_secs(2),
+        );
+        let elapsed = started.elapsed();
+        assert_eq!(got, None, "a stalled probe yields no sha");
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "head_sha was not bounded: {elapsed:?}"
+        );
+        let pid = std::fs::read_to_string(&pidfile).expect("the stub recorded its pid");
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(
+            !alive,
+            "stub pid {} is still running or unreaped",
+            pid.trim()
+        );
     }
 
     #[test]
