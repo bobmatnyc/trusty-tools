@@ -98,6 +98,7 @@ fn approve_refuses_an_unparseable_file_and_leaves_it() {
         .expect_err("an unparseable settings file must not be overwritten");
 
     assert!(err.to_string().contains("not valid JSON"), "{err}");
+    assert!(err.to_string().contains("fix or remove"), "{err}");
     assert_eq!(
         std::fs::read_to_string(settings_path(tmp.path())).unwrap(),
         "{ not json, // user notes"
@@ -191,4 +192,44 @@ fn declare_project_server_fails_closed_on_a_bad_settings_file() {
         std::fs::read_to_string(settings_path(tmp.path())).unwrap(),
         "not json"
     );
+}
+
+/// Concurrent writers each add their own name; every name survives (#11795).
+///
+/// Without the settings lock two read-merge-write cycles overlap and the
+/// slower one republishes a snapshot missing the faster one's name.
+#[test]
+fn approve_keeps_both_names_under_concurrent_writers() {
+    const WRITERS: usize = 8;
+    for round in 0..10 {
+        let tmp = TempDir::new().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+        let handles: Vec<_> = (0..WRITERS)
+            .map(|i| {
+                let dir = tmp.path().to_path_buf();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    approve_project_server(&dir, &format!("server-{i}")).unwrap()
+                })
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().unwrap().added);
+        }
+
+        let names = read(tmp.path())["enabledMcpjsonServers"].clone();
+        let names = names.as_array().unwrap();
+        assert_eq!(
+            names.len(),
+            WRITERS,
+            "round {round}: lost update: {names:?}"
+        );
+        for i in 0..WRITERS {
+            assert!(
+                names.contains(&json!(format!("server-{i}"))),
+                "round {round}: server-{i} missing from {names:?}"
+            );
+        }
+    }
 }

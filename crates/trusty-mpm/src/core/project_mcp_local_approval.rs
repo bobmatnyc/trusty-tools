@@ -3,10 +3,10 @@
 //!
 //! Why: Claude Code holds a project `.mcp.json` server at "pending approval"
 //! until a person approves it, and an unattended fleet session cannot approve.
-//! The bypass flags do not skip that prompt (QA, claude 2.1.341); the key
-//! `enabledMcpjsonServers` in `<project>/.claude/settings.local.json` does, and
-//! worktrees of the repo see it too. So the opt-in command writes the approval
-//! with the entry.
+//! The bypass flags do not skip that prompt; the key `enabledMcpjsonServers`
+//! in `<project>/.claude/settings.local.json` does, including for a session
+//! run from a worktree of that repo (both verified on Claude Code 2.1.341 only;
+//! See #11795). So the opt-in command writes the approval with the entry.
 //! What: [`declare_project_server`] writes the `.mcp.json` entry, then merges
 //! the name into the local settings file through [`approve_project_server`].
 //! The file is normally gitignored; tm only writes it and never stages it.
@@ -86,30 +86,42 @@ pub fn declare_project_server(
 /// Why: #11795 — this key is the one approval Claude Code reads that an
 /// unattended session can rely on. The file is the user's own, so the write
 /// must never drop or replace anything already in it.
-/// What: reads the file (absent or blank starts from `{}`), adds `name` to the
-/// array when missing, and writes the document atomically (sibling temp file
-/// and rename, no backup file left in the repo), creating `.claude/` when
-/// absent. Every other key and array entry is kept. When `name` is already
+/// What: under [`crate::core::settings_lock::with_settings_lock`] (held across
+/// the read and the write, so a concurrent writer's entry is never lost), reads
+/// the file (absent or blank starts from `{}`), adds `name` to the array when
+/// missing, and writes the document atomically (sibling temp file and rename,
+/// no backup file), creating `.claude/` when absent. The lock leaves a
+/// `settings.local.json.lock` sidecar beside the file. Every other key and array entry is kept. When `name` is already
 /// listed nothing is written. Also reports whether the same file's
 /// `disabledMcpjsonServers` names the server.
 ///
 /// # Errors
 ///
-/// An unreadable file, invalid JSON, a top-level value that is not an object,
-/// an `enabledMcpjsonServers` that is not an array, or a failed write. On
-/// every error the file is left as it was.
+/// A lock that cannot be taken, an unreadable file, invalid JSON, a top-level
+/// value that is not an object, an `enabledMcpjsonServers` that is not an
+/// array, or a failed write. On every error the file is left as it was.
 /// Test: `approve_creates_the_settings_file_and_dir`,
 /// `approve_keeps_other_keys_and_entries`, `approve_is_idempotent`,
 /// `approve_refuses_an_unparseable_file_and_leaves_it`,
 /// `approve_refuses_a_non_array_enabled_key`,
-/// `approve_reports_a_same_file_refusal`.
+/// `approve_reports_a_same_file_refusal`,
+/// `approve_keeps_both_names_under_concurrent_writers`.
 pub fn approve_project_server(workspace: &Path, name: &str) -> Result<LocalApproval> {
     let path = workspace.join(SETTINGS_LOCAL_JSON);
-    let mut settings = read_settings(&path)?;
+    // #11795: the whole read-merge-write runs under the settings lock (#7762).
+    crate::core::settings_lock::with_settings_lock(&path, || approve_locked(&path, name))
+        .with_context(|| format!("locking {}", path.display()))?
+}
+
+/// The read / merge / write body of [`approve_project_server`], run under the
+/// settings lock.
+fn approve_locked(path: &Path, name: &str) -> Result<LocalApproval> {
+    let mut settings = read_settings(path)?;
     let Some(object) = settings.as_object_mut() else {
         anyhow::bail!(
-            "{} does not hold a JSON object; fix it by hand",
-            path.display()
+            "{} does not hold a JSON object; {}",
+            path.display(),
+            fix_hint(path)
         );
     };
     let also_disabled = object
@@ -121,8 +133,9 @@ pub fn approve_project_server(workspace: &Path, name: &str) -> Result<LocalAppro
         .or_insert_with(|| Value::Array(Vec::new()));
     let Some(names) = enabled.as_array_mut() else {
         anyhow::bail!(
-            "{ENABLED_KEY} in {} is not an array; fix it by hand",
-            path.display()
+            "{ENABLED_KEY} in {} is not an array; {}",
+            path.display(),
+            fix_hint(path)
         );
     };
     if names.iter().any(|n| n.as_str() == Some(name)) {
@@ -132,7 +145,7 @@ pub fn approve_project_server(workspace: &Path, name: &str) -> Result<LocalAppro
         });
     }
     names.push(Value::String(name.to_string()));
-    write_settings(&path, &settings)?;
+    write_settings(path, &settings)?;
     Ok(LocalApproval {
         added: true,
         also_disabled,
@@ -146,8 +159,13 @@ fn read_settings(path: &Path) -> Result<Value> {
         Err(err) => Err(err).with_context(|| format!("reading {}", path.display())),
         Ok(text) if text.trim().is_empty() => Ok(Value::Object(Map::new())),
         Ok(text) => serde_json::from_str(&text)
-            .with_context(|| format!("{} is not valid JSON; fix it by hand", path.display())),
+            .with_context(|| format!("{} is not valid JSON; {}", path.display(), fix_hint(path))),
     }
+}
+
+/// The remedy every refusal names.
+fn fix_hint(path: &Path) -> String {
+    format!("fix or remove {}, then re-run", path.display())
 }
 
 /// Publish the settings document atomically, pretty-printed.

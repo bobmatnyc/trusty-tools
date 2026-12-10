@@ -38,8 +38,10 @@ tm mcp add trusty-review --project -- trusty-review serve --stdio  # this projec
 
 The entry is the same launch command tm used to add by default, so the review
 tools are unchanged. With `--project`, tm also approves the entry for Claude
-Code; see "A project's `.mcp.json`" below. tm's launch seed never removes it. `tm mcp remove
-trusty-review` turns it off again.
+Code; see "A project's `.mcp.json`" below. tm's launch seed never removes it.
+`tm mcp remove trusty-review` turns off the user-scope entry only. To turn off
+a `--project` entry, delete it from the project's `.mcp.json` and its name from
+`enabledMcpjsonServers` in `.claude/settings.local.json`.
 
 A host seeded by a tm release before #11795 has a `trusty-review` entry in its
 user scope. On the first launch after the upgrade, tm removes that entry once,
@@ -90,20 +92,24 @@ suppresses it; it only reports the state (`core::project_mcp_approval`).
 
 **A non-interactive pane cannot show that prompt.** Claude Code holds an
 unapproved entry at "pending approval", and `--dangerously-skip-permissions`
-does not skip that hold (claude 2.1.341, #11795). An unattended session
+does not skip that hold (verified on Claude Code 2.1.341, #11795). An unattended session
 therefore never connects an entry that no settings tier names. `tm mcp list`
 labels such an entry `unapproved`.
 
 `tm mcp add <name> --project -- <command>` writes the entry for you, with no
 trust grant required, and approves it in the same step (#11795): it adds
 `<name>` to `enabledMcpjsonServers` in `<project>/.claude/settings.local.json`.
-Worktrees of the repository read that approval too. The write merges: it
+A session run from a worktree of the repository reads that approval too
+(verified on Claude Code 2.1.341, #11795). The write merges: it
 creates the file and `.claude/` when absent, keeps every other key and array
 entry, adds the name only when missing, and replaces the file atomically. A
 file that is not valid JSON, is not a JSON object, or holds a non-array
-`enabledMcpjsonServers` fails the command and stays unchanged; the entry is
-then in `.mcp.json` but pending, and the error says so. When the same file's
-`disabledMcpjsonServers` names the server, tm warns: that refusal still wins.
+`enabledMcpjsonServers` fails the command and stays unchanged; the error says
+to fix or remove the file and re-run, and that the entry is in `.mcp.json` but
+pending. The read and the write run under the settings lock, which leaves a
+`settings.local.json.lock` sidecar. tm reports the file it wrote, not a final
+verdict: a `disabledMcpjsonServers` entry in another settings file still wins,
+and tm warns only when the same file names the server.
 `.claude/settings.local.json` is normally gitignored; tm writes it and never
 stages it. `tm mcp remove` edits the user scope only, so it does not touch
 this file.

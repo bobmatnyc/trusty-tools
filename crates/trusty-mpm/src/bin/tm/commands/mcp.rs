@@ -254,11 +254,18 @@ pub(crate) fn add_cmd(
                 target.display()
             );
         }
-        if done.approval.added {
-            println!("Approved '{name}' in {}", settings.display());
+        // #11795: name the file written, not a verdict — a disable entry in
+        // another settings tier still wins and is not read here.
+        let verb = if done.approval.added {
+            "approval written to"
         } else {
-            println!("'{name}' already approved in {}", settings.display());
-        }
+            "approval already in"
+        };
+        println!(
+            "'{name}': {verb} {}; a disabledMcpjsonServers entry in another \
+             settings file still wins",
+            settings.display()
+        );
         if done.approval.also_disabled {
             eprintln!(
                 "warning: disabledMcpjsonServers in {} also names '{name}'; Claude Code \
