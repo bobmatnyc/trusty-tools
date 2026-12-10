@@ -52,7 +52,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).iphoneprototype
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 22
+        CURRENT_PROJECT_VERSION: 23
         PRODUCT_NAME: Trusty
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"

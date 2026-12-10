@@ -7,7 +7,8 @@ exports with destination `upload` and internal-testing-only, then writes a
 `<version>-<build>.uploaded` receipt under build/ios/TestFlight/ (gitignored), so a
 repeat build uploads nothing. Signing and upload use the Apple account signed in to
 Xcode. With no DEVELOPMENT_TEAM in Config/Local.xcconfig (a neutral clone) it uploads
-nothing and exits 0, so the scheme postAction never fails a build.
+nothing and exits 0. Bad arguments exit 2 (argparse); Xcode reports a failing postAction
+but does not fail the build, so the effect is cosmetic.
 Test: iPhone/Tools/test_publish_testflight.py.
 """
 import argparse
@@ -38,13 +39,18 @@ def expected_bundle(config=local_ids.CONFIG, environ=os.environ):
 
 
 def check_archive(path, version, number, bundle):
-    """Raise ValueError unless the archive is this bundle ID, version and build."""
+    """Raise ValueError unless the archive is this bundle ID, version and build.
+
+    The message names the differing fields only, never a value: a bundle ID is a
+    per-installation identifier and the error lands in a log.
+    """
     with (path / "Info.plist").open("rb") as handle:
         props = plistlib.load(handle)["ApplicationProperties"]
-    expected = (bundle, version, number)
-    actual = tuple(props.get(key) for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion"))
-    if actual != expected:
-        raise ValueError(f"Archive identity {actual} differs from requested {expected}")
+    fields = (("id", "CFBundleIdentifier", bundle), ("version", "CFBundleShortVersionString", version),
+              ("build", "CFBundleVersion", number))
+    differing = [name for name, key, want in fields if props.get(key) != want]
+    if differing:
+        raise ValueError("Archive differs from the request in: " + ", ".join(differing))
 
 
 def export_options(team, out, template=TEMPLATE):

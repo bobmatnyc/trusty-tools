@@ -5,6 +5,7 @@ the commands the script would run instead of running them.
 """
 import importlib.util
 import plistlib
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,15 @@ class Recorder:
         self.calls.append((command, kwargs))
         if command[-1] == "archive":
             write_archive(Path(command[command.index("-archivePath") + 1]), self.bundle)
+
+
+class FailingExport(Recorder):
+    """The archive succeeds; the export (upload) step fails like xcodebuild would."""
+
+    def __call__(self, command, **kwargs):
+        super().__call__(command, **kwargs)
+        if command[1] == "-exportArchive":
+            raise subprocess.CalledProcessError(70, command)
 
 
 class Base(unittest.TestCase):
@@ -113,8 +123,12 @@ class Identity(Base):
     def test_bundle_mismatch_is_refused_before_export(self):
         self.local()
         run = Recorder(bundle="org.example.other.iphoneprototype")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as caught:
             self.main("0.1", "23", run=run)
+        message = str(caught.exception)
+        self.assertIn("id", message)
+        for value in ("org.example", "iphoneprototype", PREFIX, "0.1", "23"):
+            self.assertNotIn(value, message)
         self.assertEqual([command[-1] for command, _ in run.calls], ["archive"])
         self.assertFalse((self.out / "0.1-23.uploaded").exists())
 
@@ -123,9 +137,18 @@ class Identity(Base):
         archive = self.out / "given.xcarchive"
         write_archive(archive, number="22")
         run = Recorder()
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as caught:
             self.main("0.1", "23", "--archive", str(archive), run=run)
+        self.assertTrue(str(caught.exception).endswith(": build"), str(caught.exception))
         self.assertEqual(run.calls, [])
+
+    def test_failed_export_leaves_no_receipt(self):
+        self.local()
+        run = FailingExport()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.main("0.1", "23", run=run)
+        self.assertEqual([command[1] for command, _ in run.calls], ["-quiet", "-exportArchive"])
+        self.assertFalse((self.out / "0.1-23.uploaded").exists())
 
 
 class Template(Base):

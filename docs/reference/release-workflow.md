@@ -181,7 +181,7 @@ Owner ruling: item 47, 2026-09-30.
 ### iOS app: internal TestFlight (#13125)
 
 Every numbered build of the iOS app in `assistants-app-native/` goes to internal
-TestFlight (owner ruling). It runs on the release Mac only, never in CI.
+TestFlight (owner ruling). It runs on a Mac with a team in Local.xcconfig; CI has none.
 
 1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
    PR, then run `xcodegen generate` on the release Mac after it merges.
@@ -197,9 +197,8 @@ TestFlight (owner ruling). It runs on the release Mac only, never in CI.
 4. A receipt, `build/ios/TestFlight/<version>-<build>.uploaded` (gitignored),
    makes a repeat build of the same number upload nothing. A checkout with no
    `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` uploads nothing and exits 0.
-   A build number already uploaded from another checkout has no receipt here:
-   create that receipt by hand before the first scheme build, or the build
-   retries an upload App Store Connect refuses.
+   Build 23 is the first automated upload from this tree; build 22 was
+   uploaded from another checkout.
 5. Confirm App Store Connect shows the build processed before telling testers.
 
 Details: [`assistants-app-native/iPhone/README.md`](../../assistants-app-native/iPhone/README.md#testflight-releases).
