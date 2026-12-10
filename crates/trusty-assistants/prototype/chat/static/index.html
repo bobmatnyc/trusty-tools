@@ -599,33 +599,27 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12453: the same line rule as thread_names.py (_LINE_RE). The server strips the name line on every path;
   // this drops one a reply still holds, so it never draws. Text with no name line comes back unchanged.
   const NAME_LINE_RE = /^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:[*_`]{0,3}\s*(.*?)\s*$/i;
+  // #13196: the same rule as thread_names.split_name and the Rust split_name: only the last non-blank line is the
+  // name line, when an even count of fence lines (start ``` after whitespace) stands above it; blank lines around go.
+  const FENCE_RE = /^\s*```/;
   function hideNames(s) {
-    const lines = s.split("\n"), kept = lines.filter((l) => !NAME_LINE_RE.test(l));
-    return kept.length === lines.length ? s : kept.join("\n").replace(/\s+$/, "");
-  }
-  // #12453: the same rule as pending_action.split_block_name: a name line outside the block's backtick fences
-  // (after the block, or after a header the model wrote) is dropped; fenced lines and the header stay as stored.
-  const FENCE_LINE_RE = /^`{3,}$/;
-  function hideBlockNames(block) {
-    const lines = block.split("\n"), kept = [];
-    let fence = null;
-    for (const l of lines) {
-      if (fence === null) {
-        if (kept.length && NAME_LINE_RE.test(l)) continue;
-        if (FENCE_LINE_RE.test(l)) fence = l;
-      } else if (l === fence) fence = null;
-      kept.push(l);
-    }
-    if (kept.length === lines.length) return block;
-    while (fence === null && kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    const lines = s.split("\n");
+    let fence = false, last = -1;
+    lines.forEach((l, i) => {
+      if (l.trim()) last = fence ? -1 : i;
+      if (FENCE_RE.test(l)) fence = !fence;
+    });
+    if (last < 0 || !NAME_LINE_RE.test(lines[last])) return s;
+    const kept = lines.slice(0, last);
+    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
     return kept.join("\n");
   }
   // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
-    const raw = String(text);
-    const [rawHead, rawBlock] = splitPending(raw);
-    const head = hideNames(rawHead), block = hideBlockNames(rawBlock); // #12453: fenced block text stays as stored (#12453)
-    bubble.rawText = head === rawHead && block === rawBlock ? raw : block ? (head.trim() ? head.replace(/\s+$/, "") + "\n\n" + block : block) : head;
+    const raw = stripSchedule(String(text)); // #13175: the card stands for the block; strip before the name line
+    const shown = hideNames(raw); // #13196: the reply's last line, fences counted from its start; then split
+    const [head, block] = splitPending(shown);
+    bubble.rawText = shown === raw ? raw : block && !head.trim() ? block : shown;
     const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
     // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
     const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;
@@ -801,6 +795,22 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (b.title.trim()) plan.title = b.title.trim();
     }
     return { ok: true, plan };
+  }
+  // #13175: the reply as drawn: every ```schedule fence goes, open line through close line (an unclosed one to the
+  // end), then trailing blank lines; text with no fence comes back unchanged. Repeats scheduleBlock.js stripSchedule.
+  function stripSchedule(text) {
+    const s = String(text == null ? "" : text), lines = s.split("\n"), kept = [];
+    let cut = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!SCHED_OPEN.test(lines[i])) { kept.push(lines[i]); continue; }
+      cut = true;
+      let end = lines.length - 1;
+      for (let j = i + 1; j < lines.length; j++) if (FENCE_CLOSE.test(lines[j])) { end = j; break; }
+      i = end;
+    }
+    if (!cut) return s;
+    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    return kept.join("\n");
   }
   function describeRule(r) {
     const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"));

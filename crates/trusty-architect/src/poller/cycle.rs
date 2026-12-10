@@ -35,6 +35,7 @@ use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
 use super::dep_health::{dep_health_step, read_tm_health};
+use super::effort_step::effort_alerts;
 use super::events::read_events_with;
 use super::host::{HostProbe, host_alerts};
 use super::inbox_alerts::{ctx_cycle_alerts, selftest_alerts};
@@ -275,6 +276,11 @@ pub fn collect<T: Tmux + ?Sized>(
         &idle_panes,
         s.dry_run,
     );
+    candidates.extend(found);
+    log.extend(lines);
+    // #11826: fleet-poll.py's effort_alerts(list(current), ...), dry run too.
+    let watched_now: Vec<String> = state.sessions.keys().cloned().collect();
+    let (found, lines) = effort_alerts(s.config, &watched_now, now);
     candidates.extend(found);
     log.extend(lines);
     // MB1595 fix round: fleet-poll.py's token_alerts, after usage and effort.

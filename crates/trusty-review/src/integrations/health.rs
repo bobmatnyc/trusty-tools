@@ -119,7 +119,7 @@ pub struct HealthResponse {
     /// Why: since trusty-search #3706 the top-level `status` is `"degraded"`
     /// whenever ANY warm-boot condition tripped — a benign auto-disabled file
     /// watcher on a network-mounted root, a corpus that failed to open, a
-    /// warm-boot scan timeout, a TCC/FDA denial, or mass index loss. The status
+    /// warm-boot scan timeout, a volume probe skip, or mass index loss. The status
     /// string alone therefore cannot distinguish "fine, one unrelated repo's
     /// index did not load" from "queries against index X silently return
     /// nothing". [`HealthResponse::serving_state`] reads the individual counters
@@ -137,7 +137,7 @@ pub struct HealthResponse {
 /// Mirror of trusty-search's warm-boot health summary (issues #3693, #4086).
 ///
 /// Why: the aggregate `warm_boot_degraded` flag alone is not actionable. It is
-/// an OR over four structurally different conditions (TCC/FDA denial, warm-boot
+/// an OR over four structurally different conditions (volume probe skip, warm-boot
 /// scan timeout, corpus-open failure, and mass index loss), and since
 /// trusty-search #3706 folded that whole aggregate into the top-level `status`
 /// field, ANY one of them makes trusty-search report `status: "degraded"`.
@@ -158,10 +158,20 @@ pub struct WarmBootSummary {
     /// Indexes successfully restored into the registry at warm boot.
     #[serde(default)]
     pub indexes_loaded: u32,
-    /// Indexes skipped at warm boot because macOS TCC/FDA denied access to
-    /// their root. They are absent from the registry until the next boot.
+    /// Indexes skipped at warm boot because their volume did not answer the
+    /// probe (a TCC denial, or a stall on any volume). They are absent from the
+    /// registry until their volume answers.
     #[serde(default)]
     pub indexes_skipped_tcc: u32,
+    /// How many of `indexes_skipped_tcc` have a root on an external volume
+    /// (trusty-search #12587).
+    ///
+    /// Why: `indexes_skipped_tcc` also counts stalls on the boot volume and on
+    /// Linux, where Full Disk Access is never the cause. `degraded_reason`
+    /// names Full Disk Access only for this count. Absent on an older
+    /// trusty-search, it defaults to `0`, so no skip is attributed to it.
+    #[serde(default)]
+    pub indexes_skipped_external: u32,
     /// Indexes skipped at warm boot because their restore exceeded the
     /// per-index deadline. Like the TCC case they are absent from the registry
     /// entirely (not parked for lazy load), so a query naming one of them 404s
@@ -337,7 +347,9 @@ impl HealthResponse {
     /// `None`: the cause is unknown, which is itself worth saying.
     /// Test: `health_response_degraded_reason_names_corpus_failures`,
     /// `health_response_degraded_missing_summary_is_degraded_not_fatal`,
-    /// `health_response_degraded_watcher_only_is_serving`.
+    /// `health_response_degraded_watcher_only_is_serving`,
+    /// `health_response_timeout_only_probe_skip_names_no_full_disk_access`,
+    /// `health_response_external_probe_skip_names_full_disk_access`.
     fn degraded_reason(&self) -> Option<String> {
         let Some(w) = self.warmboot_summary.as_ref() else {
             return Some(
@@ -381,10 +393,21 @@ impl HealthResponse {
                 w.indexes_skipped_timeout
             ));
         }
-        if w.indexes_skipped_tcc > 0 {
+        // #12587: Full Disk Access is named only for a root trusty-search
+        // reports on an external volume; the rest of the probe skips are named
+        // by what is known — their volume did not answer.
+        let fda_denied = w.indexes_skipped_external.min(w.indexes_skipped_tcc);
+        if fda_denied > 0 {
             clauses.push(format!(
-                "{} index(es) were skipped because macOS Full Disk Access was denied",
-                w.indexes_skipped_tcc
+                "{fda_denied} index(es) on an external volume were skipped because macOS Full \
+                 Disk Access was denied"
+            ));
+        }
+        let unanswered = w.indexes_skipped_tcc - fda_denied;
+        if unanswered > 0 {
+            clauses.push(format!(
+                "{unanswered} index(es) were skipped because their volume did not answer the \
+                 warm-boot probe"
             ));
         }
         if clauses.is_empty() {
@@ -913,6 +936,7 @@ mod tests {
             "warmboot_summary": {
                 "indexes_loaded": 40,
                 "indexes_skipped_tcc": 2,
+                "indexes_skipped_external": 1,
                 "indexes_skipped_timeout": 3,
                 "warm_boot_degraded": true,
                 "indexes_lazy": 0,
@@ -931,15 +955,83 @@ mod tests {
             (
                 w.indexes_loaded,
                 w.indexes_skipped_tcc,
+                w.indexes_skipped_external,
                 w.indexes_skipped_timeout,
                 w.indexes_failed,
                 w.indexes_corpus_failed,
                 w.indexes_stage_failed,
                 w.warm_boot_degraded,
             ),
-            (40, 2, 3, 1, 4, 6, true),
+            (40, 2, 1, 3, 1, 4, 6, true),
             "every mirrored warmboot_summary key must round-trip; a zero/false here means \
              trusty-search renamed a key and `#[serde(default)]` swallowed it"
         );
+    }
+
+    /// Build a degraded response whose only gap is `tcc` probe skips, of which
+    /// `external` sit on an external volume.
+    fn probe_skip_response(tcc: u32, external: u32, timeout: u32) -> HealthResponse {
+        HealthResponse {
+            status: "degraded".into(),
+            embedder: EmbedderState::Bool(true),
+            warmboot_summary: Some(WarmBootSummary {
+                indexes_loaded: 10,
+                indexes_skipped_tcc: tcc,
+                indexes_skipped_external: external,
+                indexes_skipped_timeout: timeout,
+                warm_boot_degraded: true,
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// The degraded reason for `resp`, or a panic naming the state.
+    fn reason_of(resp: &HealthResponse) -> String {
+        match resp.serving_state() {
+            ServingState::Degraded(reason) => reason,
+            other => panic!("expected Degraded, got {other:?}"),
+        }
+    }
+
+    /// REGRESSION (#12587 AC5): a probe skip trusty-search does not report on
+    /// an external volume — a stall on the boot volume, or any stall on
+    /// Linux — and a scan timeout name no Full Disk Access. The pre-fix
+    /// reason said "Full Disk Access was denied" for any `indexes_skipped_tcc`.
+    /// What: a timeout-only skip, then a probe skip with no external count
+    /// (also the shape an older trusty-search sends); neither reason may
+    /// contain "Full Disk Access", and the skip is still reported.
+    /// Test: this test.
+    #[test]
+    fn health_response_timeout_only_probe_skip_names_no_full_disk_access() {
+        for (label, tcc, timeout) in [("scan timeout", 0, 2), ("local probe skip", 2, 0)] {
+            let reason = reason_of(&probe_skip_response(tcc, 0, timeout));
+            assert!(
+                !reason.contains("Full Disk Access"),
+                "{label}: no external skip, so no Full Disk Access: {reason}"
+            );
+            assert!(reason.contains("2 index(es)"), "{label}: {reason}");
+        }
+    }
+
+    /// #12587 AC5: a probe skip trusty-search reports on an external volume is
+    /// the one case named as a Full Disk Access denial; the other probe skips
+    /// in the same summary are named without it, and the loaded-of-total
+    /// arithmetic still counts every probe skip.
+    /// Test: this test.
+    #[test]
+    fn health_response_external_probe_skip_names_full_disk_access() {
+        let reason = reason_of(&probe_skip_response(3, 1, 0));
+        assert!(
+            reason.contains(
+                "1 index(es) on an external volume were skipped because macOS Full \
+                 Disk Access was denied"
+            ),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("2 index(es) were skipped because their volume did not answer"),
+            "{reason}"
+        );
+        assert!(reason.contains("10 of 13 index(es) loaded"), "{reason}");
     }
 }

@@ -273,6 +273,38 @@
    70,
    256,
    null
+  ],
+  [
+   0.0,
+   16,
+   300,
+   72,
+   300,
+   "open"
+  ],
+  [
+   0.0,
+   16,
+   300,
+   19,
+   256,
+   null
+  ],
+  [
+   0.0,
+   16,
+   300,
+   null,
+   256,
+   null
+  ],
+  [
+   0.0,
+   16,
+   300,
+   20,
+   256,
+   null
   ]
  ],
  "band_alerts": [
@@ -698,8 +730,30 @@
      536870912000
     ],
     "swap": 0,
-    "mem": 60.0,
+    "mem": null,
     "activity": 256
+   },
+   "state": {
+    "band": "open"
+   }
+  },
+  {
+   "case": "active_swap_ample_mem_keeps_open",
+   "probe": {
+    "loads": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "cores": 16,
+    "disk": [
+     100,
+     1,
+     536870912000
+    ],
+    "swap": 0,
+    "mem": 72.0,
+    "activity": 300
    },
    "state": {
     "band": "open"

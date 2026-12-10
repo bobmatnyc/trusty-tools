@@ -21,7 +21,7 @@ use crate::poller::steps::usage::{Reading as Row, UtcTime, effective};
 use crate::profiles::odict::{dict, get, remove, set, setdefault, text};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::is_space;
-use crate::pyval::{dumps, truthy, type_name};
+use crate::pyval::{dumps, py_str, truthy, type_name};
 use crate::writers::errno_text;
 
 /// `SKIP`: the sessions the governor never lists or changes.
@@ -58,6 +58,16 @@ pub(crate) struct Change {
     pub(crate) session: String,
     pub(crate) level: &'static str,
     pub(crate) reason: String,
+    /// #11826: `_chg`'s `reset`: the reading's for a lower, the state's
+    /// `str(cur.get("reset", ""))` for a restore.
+    pub(crate) reset: String,
+}
+
+impl Change {
+    /// `_chg`'s `fingerprint`: `<session>|<level>|<reset>`.
+    pub(crate) fn fingerprint(&self) -> String {
+        format!("{}|{}|{}", self.session, self.level, self.reset)
+    }
 }
 
 /// `level_for(pct)`: `None` (normal), `medium` or `low`.
@@ -132,7 +142,8 @@ pub(crate) fn decide(
                     "account changed"
                 };
                 let reason = format!("{why}, reading {}% under {MEDIUM_AT}%", rd.pct_text);
-                out.push(change(s, "auto", reason));
+                let reset = dict_get(cur, "reset")?.map(py_str).unwrap_or_default();
+                out.push(change(s, "auto", reason, reset));
             }
             (None, None) => {}
             (Some(want), cur) => {
@@ -151,7 +162,7 @@ pub(crate) fn decide(
                 };
                 if !matches!(level, Some(PyValue::Str(l)) if l == want) {
                     let reason = format!("{} at {}%", rd.account, rd.pct_text);
-                    out.push(change(s, want, reason));
+                    out.push(change(s, want, reason, rd.reset.clone()));
                 }
             }
         }
@@ -159,11 +170,12 @@ pub(crate) fn decide(
     Ok(out)
 }
 
-fn change(s: &str, level: &'static str, reason: String) -> Change {
+fn change(s: &str, level: &'static str, reason: String, reset: String) -> Change {
     Change {
         session: s.to_owned(),
         level,
         reason,
+        reset,
     }
 }
 

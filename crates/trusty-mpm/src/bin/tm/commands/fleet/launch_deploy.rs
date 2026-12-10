@@ -81,6 +81,8 @@ pub(crate) const DASHBOARD_SCRIPTS: &[&str] = &[
     "scripts/dashboard_keynames.py",
     "scripts/dashboard_archctx.py",
     "scripts/dashboard_store.py",
+    // #12717: dashboard_store.py imports it.
+    "scripts/dashboard_list_memo.py",
     "scripts/dashboard_jsonl.py",
     "scripts/dashboard_schema.py",
     "scripts/dashboard_derive.py",

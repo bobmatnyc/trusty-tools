@@ -174,6 +174,7 @@ scripts/self-clear.sh|crates/trusty-mpm/src/assets/architect/scripts/self-clear.
 scripts/state-archive.py|crates/trusty-mpm/src/assets/architect/scripts/state-archive.py
 scripts/architect-idle.py|crates/trusty-mpm/src/assets/architect/scripts/architect-idle.py
 scripts/dashboard_store.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_store.py
+scripts/dashboard_list_memo.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_list_memo.py
 scripts/dashboard_jsonl.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_jsonl.py
 scripts/dashboard_schema.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_schema.py
 scripts/dashboard_derive.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_derive.py

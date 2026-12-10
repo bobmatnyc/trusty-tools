@@ -38,7 +38,7 @@ const LOCAL_SHAPES: [&str; 6] = [
 /// `tm-<x>` token is a session name (Architect ruling, #12026): a skill added
 /// later is refused until it is listed here, so the list fails closed.
 /// Test: `skill_names_match_the_repo_skill_list`.
-pub const SKILL_NAMES: [&str; 28] = [
+pub const SKILL_NAMES: [&str; 29] = [
     "tm-adr",
     "tm-agent-architecture",
     "tm-architect-setup",
@@ -51,6 +51,7 @@ pub const SKILL_NAMES: [&str; 28] = [
     "tm-epic",
     "tm-estimation",
     "tm-git-file-tracking",
+    "tm-guards",
     "tm-init",
     "tm-issues-prune",
     "tm-memory-import",

@@ -21,6 +21,7 @@ use trusty_mpm::core::mcp_config::{
     self, McpTransport, build_remote_entry, build_stdio_entry, strip_arg_separator,
 };
 use trusty_mpm::core::mcp_test::{self, McpTestResult};
+use trusty_mpm::core::project_mcp_local_approval;
 
 /// Resolve the `.claude.json`-bearing config dir for a `tm mcp` invocation.
 ///
@@ -237,24 +238,39 @@ pub(crate) fn add_cmd(
     };
 
     // `--project` writes the project's own `.mcp.json` — one declaration point,
-    // per ADR-0042. // #7892: no trust gate. Whether a session CONNECTS that
-    // entry is Claude Code's own approval decision, exactly as it is for a
-    // `claude mcp add --scope project` run by hand.
+    // per ADR-0042. // #7892: no trust gate.
+    // #11795: it also writes the `enabledMcpjsonServers` approval into
+    // `.claude/settings.local.json`; an unattended session cannot approve.
     if project {
         let cwd = std::env::current_dir().context("cannot resolve the current directory")?;
         let target = cwd.join(mcp_config::MCP_JSON);
-        let changed = mcp_config::add_project_server(&cwd, name, entry)?;
-        if changed {
+        let settings = cwd.join(project_mcp_local_approval::SETTINGS_LOCAL_JSON);
+        let done = project_mcp_local_approval::declare_project_server(&cwd, name, entry)?;
+        if done.entry_changed {
             println!("Added MCP server '{name}' to {}", target.display());
-            println!(
-                "  Claude Code approves project-scope servers itself — it prompts on the \n  \
-                 next interactive session, or reads `enableAllProjectMcpServers` / \n  \
-                 `enabledMcpjsonServers` from settings. `tm mcp list` shows that state."
-            );
         } else {
             println!(
                 "MCP server '{name}' already present in {} (no change)",
                 target.display()
+            );
+        }
+        // #11795: name the file written, not a verdict — a disable entry in
+        // another settings tier still wins and is not read here.
+        let verb = if done.approval.added {
+            "approval written to"
+        } else {
+            "approval already in"
+        };
+        println!(
+            "'{name}': {verb} {}; a disabledMcpjsonServers entry in another \
+             settings file still wins",
+            settings.display()
+        );
+        if done.approval.also_disabled {
+            eprintln!(
+                "warning: disabledMcpjsonServers in {} also names '{name}'; Claude Code \
+                 keeps it off until that entry is removed",
+                settings.display()
             );
         }
         return Ok(());

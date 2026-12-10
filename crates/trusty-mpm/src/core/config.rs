@@ -365,6 +365,10 @@ pub struct PmGuardConfig {
     /// path, source extensions included (#7905). Default empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub documents_repos: Vec<PathBuf>,
+    /// #13183: `[pm_guard.rules] <key> = false` switches one rule key's checks
+    /// off; keys are declared on `guard_policy` entries (`rule_keys`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rules: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for PmGuardConfig {
@@ -373,6 +377,7 @@ impl Default for PmGuardConfig {
             enabled: true,
             runtime_checkouts: Vec::new(),
             documents_repos: Vec::new(),
+            rules: Default::default(),
         }
     }
 }

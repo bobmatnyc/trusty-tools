@@ -99,7 +99,7 @@ function type(i, text) {
   if (ed) ed.view.dispatch({ changes: { from: 0, to: ed.view.state.doc.length, insert: text } }); else f.value = text;
 }
 const keyTarget = (i) => (field(i).mdEditor ? field(i).mdEditor.view.contentDOM : field(i));
-const open = (i) => (blk(i).querySelector(".block-view .cm-editor") ? blk(i).querySelector(".block-view") : blk(i).querySelector(".block-body")).click();
+const open = (i) => (blk(i).querySelector(".block-view .md-read") ? blk(i).querySelector(".block-view") : blk(i).querySelector(".block-body")).click();
 const out = {};
 addEventListener("load", async () => {
   try {
@@ -109,7 +109,7 @@ addEventListener("load", async () => {
     const posts = [], f0 = W().fetch;
     W().fetch = (u, o) => { if (o && o.method === "POST") posts.push(String(u)); return f0.call(W(), u, o); };
     out.first = texts();
-    out.read_views = D().querySelectorAll("#blocks .block.has-view .block-view .cm-editor").length;
+    out.read_views = D().querySelectorAll("#blocks .block.has-view .block-view .md-read").length; // #13233: the read view is rendered HTML (.md-read), not CodeMirror
     open(2); await sleep(150);
     out.unchanged_kind = kind(2);
     blk(2).querySelector(".block-save").click(); await sleep(300);

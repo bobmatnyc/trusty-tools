@@ -262,7 +262,8 @@ pub fn checked(answer: &str, calls: &[ToolCallRecord]) -> String {
     match (body.is_empty(), added.is_empty()) {
         (_, true) => body.to_string(),
         (true, false) => added.join("\n"),
-        (false, false) => format!("{body}\n\n{}", added.join("\n")),
+        // #13237: before a closing thread-name line.
+        (false, false) => super::writing::with_note(body, &added.join("\n")),
     }
 }
 

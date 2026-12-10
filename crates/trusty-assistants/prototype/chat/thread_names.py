@@ -8,13 +8,14 @@ What: ``ask_text`` appends the ``ta-request`` format note
 (``owner_requests.FORMAT_NOTE``, #12453 Part F) and then ``NAME_REQUEST`` to
 the owner's question; ``strip_request`` takes both off again (the console
 logs the question as sent).
-``split_name`` removes every ``thread-name:`` line from a whole answer and
-returns the last name; the line may carry a list or quote marker and
-markdown emphasis or code marks (``**thread-name:** X``), in any case. ``NameFilter`` does the same on a stream: it holds
-back only a partial line that could still become a name line, so no part of
-the name line is ever sent, and newlines before a dropped line are dropped
-with it. ``clean_name`` bounds a name.
-Test: ``test_threads.NameFilterTests``, ``test_threads.LiveNameTests``.
+``split_name`` removes the answer's name line and returns its name; the line
+may carry a list or quote marker and markdown emphasis or code marks
+(``**thread-name:** X``), in any case. #13196: only the last non-blank line
+outside a ``` fence is the name line; any other ``thread-name:`` line is
+shown. ``NameFilter`` does the same on a stream: it holds back a name line,
+the blank lines around it and a partial line that could still become one, so
+no part of the name line is ever sent. ``clean_name`` bounds a name.
+Test: ``test_name_lines.NameLineCaseTests``, ``test_threads.NameFilterTests``, ``test_threads.LiveNameTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -85,75 +86,156 @@ def _maybe_name(partial: str) -> bool:
     return head.startswith(TAG) or TAG.startswith(head)
 
 
-class NameFilter:
-    """Streamed reply text in, display text out; the name line never leaves.
+# #13196: the fence rule of the Rust `split_name` (src/ask/writing.rs, #13237), copied exactly: a fence line is
+# any line whose start, after whitespace, is ```; a line is inside a fence when an odd count of fence lines stands
+# above it. No ~~~ fences and no length matching. The page repeats this as FENCE_RE in static/index.html.
+def _fence_after(fence: bool, line: str) -> bool:
+    """Whether a fence is open after ``line``, given ``fence`` before it."""
+    return not fence if line.lstrip().startswith("```") else fence
 
-    Why: a mock reply streams in chunks and a name line can be split across
-    them (``"thread-"`` then ``"name: ..."``); a naive per-chunk strip would
-    send the first half.
+
+class NameFilter:
+    """Streamed reply text in, display text out; only the reply's last name line is taken out.
+
+    Why: a reply streams in chunks and its name line can be split across them
+    (``"thread-"`` then ``"name: ..."``); a per-chunk strip would send the first
+    half. Only the LAST non-blank line outside a fence names the thread
+    (#13196), so a name line can only be judged once later text, or the end,
+    arrives.
     What: ``feed`` returns the text safe to show now; ``finish`` settles the
-    last line and returns ``(tail_text, name)``. Newlines are owed, not sent,
-    until more shown text follows them, so a dropped trailing name line
-    leaves no blank lines behind; with no name line dropped they are sent at
-    the end, so the text is unchanged byte for byte.
-    Test: ``test_threads.NameFilterTests``.
+    end and returns ``(tail_text, name)``. A name line outside a fence, the
+    blank lines before it and after it are held until non-blank text follows
+    (they are then shown as they are) or until ``finish`` (they are dropped and
+    the line names the thread). A partial line that could still become a name
+    line is held too. Newlines are owed, not sent, until more shown text
+    follows. With no name taken, the shown text equals the input byte for
+    byte. ``flush`` shows everything held and names nothing: the Pending action
+    block that follows is the reply's end, not this text. It keeps the fence
+    count, which runs from the reply's start.
+    Test: ``test_name_lines.NameLineCaseTests``, ``test_threads.NameFilterTests``.
     """
 
     def __init__(self) -> None:
-        self._held = ""  # the current line's text not yet shown
-        self._open = False  # the current line's start was already shown
-        self._owed = 0  # newlines to write before the next shown text
-        self._dropped = False  # a name line was dropped since the last shown text
         self.name: Optional[str] = None
+        self._reset()
 
-    def _show(self, text: str, out: list[str]) -> None:
-        if text:
-            out.append("\n" * self._owed + text)
-            self._owed, self._dropped = 0, False
+    def _reset(self) -> None:
+        self._line = ""  # the current line so far
+        self._sent = 0  # characters of the current line already shown
+        self._pend: list[str] = []  # held complete lines: blank lines, and at most one name line at ``_at``
+        self._at: Optional[int] = None
+        self._found = ""  # the name the held name line carries ("" when empty)
+        self._owed = 0  # newlines to write before the next shown text
+        self._fence = False  # an odd count of fence lines so far
 
-    def _end_line(self, line: str, out: list[str]) -> None:
-        name = None if self._open else name_of(line)
+    def _put(self, text: str, out: list[str]) -> None:
+        out.append("\n" * self._owed + text)
+        self._owed = 0
+
+    def _release(self, count: int, out: list[str]) -> None:
+        """Show the first ``count`` held lines as they are."""
+        for line in self._pend[:count]:
+            self._put(line, out)
+            self._owed = 1
+        del self._pend[:count]
+        self._at = None if self._at is None or self._at < count else self._at - count
+
+    def _end_line(self, out: list[str]) -> None:
+        line, sent = self._line, self._sent
+        self._line, self._sent = "", 0
+        if sent:
+            out.append(line[sent:])
+            self._owed = 1
+            self._fence = _fence_after(self._fence, line)
+            return
+        if not line.strip():  # a blank line is held, inside a fence too: it may trail the last line
+            self._pend.append(line)
+            return
+        before, self._fence = self._fence, _fence_after(self._fence, line)
+        name = None if before else name_of(line)
         if name is None:
-            self._show(line, out)
-            self._owed += 1
-        else:
-            self._dropped = True
-            if name:
-                self.name = name
-        self._open = False
+            self._release(len(self._pend), out)
+            self._put(line, out)
+            self._owed = 1
+        else:  # a name line outside a fence: an earlier held one is not the last line
+            if self._at is not None:
+                self._release(self._at + 1, out)
+            self._pend.append(line)
+            self._at, self._found = len(self._pend) - 1, name
 
     def feed(self, chunk: str) -> str:
         out: list[str] = []
-        parts = (self._held + chunk).split("\n")
-        self._held = parts.pop()
-        for line in parts:
-            self._end_line(line, out)
-        if self._held and (self._open or not _maybe_name(self._held)):
-            self._show(self._held, out)
-            self._held, self._open = "", True
+        parts = chunk.split("\n")
+        for i, part in enumerate(parts):
+            self._line += part
+            if i < len(parts) - 1:
+                self._end_line(out)
+        line = self._line
+        if self._sent:
+            out.append(line[self._sent:])
+        elif line.strip() and (self._fence or not _maybe_name(line)):
+            self._release(len(self._pend), out)
+            self._put(line, out)
+        else:
+            return "".join(out)
+        self._sent = len(line)
         return "".join(out)
 
     def finish(self) -> tuple[str, Optional[str]]:
         out: list[str] = []
-        if self._held or not self._open:
-            name = None if self._open else name_of(self._held)
-            if name is None:
-                self._show(self._held, out)
-            else:
-                self._dropped = True
-                self.name = name or self.name
-        if self._owed and not self._dropped:  # trailing newlines of a reply with no name line stay
-            out.append("\n" * self._owed)
-        self._held, self._open, self._owed = "", False, 0
+        line, last = self._line, None
+        if not self._sent and line.strip():
+            last = None if self._fence else name_of(line)
+            if last is not None and self._at is not None:
+                self._release(self._at + 1, out)
+        elif not self._sent and self._at is not None:  # held name line, then blank lines only
+            last = self._found
+        if last is None:  # no name: everything held is shown, trailing newlines included
+            self._release(len(self._pend), out)
+            if self._sent:
+                out.append(line[self._sent:])
+            elif line or self._owed:
+                self._put(line, out)
+        self.name = last or None
+        self._reset()
         return "".join(out), self.name
+
+    def flush(self) -> str:
+        """Everything held, shown as it is; no name is taken. Fence state carries on (#13196)."""
+        out: list[str] = []
+        self._release(len(self._pend), out)
+        if self._sent:
+            out.append(self._line[self._sent:])
+        elif self._line or self._owed:
+            self._put(self._line, out)
+        fence = _fence_after(self._fence, self._line) if self._line else self._fence
+        self._reset()
+        self._fence = fence  # #13196: fences count from the reply's start, as on the Rust side
+        return "".join(out)
 
 
 def split_name(answer: str) -> tuple[str, Optional[str]]:
-    """A whole answer without its name lines, and the last name (None when it has none).
+    """A whole answer without its final name line, and that line's name (None when there is none).
 
-    Test: ``test_threads.NameFilterTests.test_whole_answer_split``.
+    Why: #13196: only the reply's last non-blank line outside a ``` fence is
+    its name line, by the same rule as the Rust ``split_name`` (#13237); a
+    fenced example, a quoted one or one followed by more text stays shown.
+    What: when that last line is a name line it is removed with the blank
+    lines around it; any other answer comes back byte for byte. An empty name
+    line is removed and names nothing.
+    Test: ``test_name_lines.NameLineCaseTests``, ``test_threads.NameFilterTests.test_whole_answer_split``.
     """
-    f = NameFilter()
-    head = f.feed(answer)
-    tail, name = f.finish()
-    return head + tail, name
+    lines = answer.split("\n")
+    fence = False
+    last: Optional[int] = None
+    for i, line in enumerate(lines):
+        if line.strip():
+            last = None if fence else i
+        fence = _fence_after(fence, line)
+    name = None if last is None else name_of(lines[last])
+    if name is None:
+        return answer, None
+    kept = lines[:last]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept), name or None

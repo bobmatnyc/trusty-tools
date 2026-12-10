@@ -1,0 +1,2 @@
+Changed
+- `trusty-architect-sched parity` leaves ack-raced `pm_message` alert and wake rows out of the comparison, per the owner's Dfp ruling. A row is excluded only on its own evidence: the live triage held it as answered and its earliest ack or reply came 0-120 s after the shadow cycle start. The report prints the excluded count; `--by-kind` and `--examples` print a proof record with each row's `id@at`, side and evidence. Other kinds, thresholds and the pass bar are unchanged (#11826).

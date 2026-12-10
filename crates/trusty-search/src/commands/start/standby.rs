@@ -169,8 +169,10 @@ async fn launchd_supervised() -> bool {
 /// returns `Free`, still live loops (an unhealthy holder now refuses). The
 /// health probe is `search.health` on the socket, the check
 /// `DaemonClient::is_up` makes; `socket` is `start --socket`, else the
-/// resolved one. SIGTERM or SIGINT returns `Terminated`.
-/// Test: `tests/launchd_standby_10358.rs`.
+/// resolved one. SIGTERM or SIGINT returns `Terminated`, including one that
+/// arrived after `early_stop::arm` and before the first wait (#13062).
+/// Test: `tests/launchd_standby_10358.rs`
+/// (`sigterm_before_the_first_stop_poll_ends_the_standby`).
 pub(super) async fn await_lock_or_refuse(socket: Option<&Path>) -> Result<LockWait> {
     if let Some(warning) = seam_warning(std::env::var(ASSUME_SUPERVISED_ENV).ok().as_deref()) {
         tracing::warn!("{warning}");
@@ -253,9 +255,15 @@ pub(super) async fn await_lock_or_refuse(socket: Option<&Path>) -> Result<LockWa
             );
             announced = true;
         }
+        // #13062: `stop` registers its listener on first poll, so a signal that
+        // landed after `arm` but before then reaches only the early-stop latch.
         tokio::select! {
             () = &mut stop => {
                 tracing::info!("standby: stop signal received; exiting");
+                return Ok(LockWait::Terminated);
+            }
+            () = crate::service::early_stop::wait() => {
+                tracing::info!("standby: stop signal latched before the wait; exiting");
                 return Ok(LockWait::Terminated);
             }
             () = tokio::time::sleep(retry) => {}

@@ -878,3 +878,83 @@ fn a_create_answer_with_unapplied_caps_yields_one_warning_line() {
     .is_none());
     assert!(size_caps_warning("docs", &json!({ "created": true })).is_none());
 }
+
+/// #12587 AC3: a create answer carrying `fda_notice` (an external root) yields
+/// one note line naming the index and the notice; a local root's answer,
+/// which has no `fda_notice`, yields none.
+#[test]
+#[serial_test::parallel]
+fn a_create_answer_with_an_fda_notice_yields_one_note_line() {
+    use super::registration::fda_notice_line;
+    use trusty_search::service::warm_boot::fda::FDA_NOTICE;
+    let body = json!({ "id": "ext", "created": true, "fda_notice": FDA_NOTICE });
+    let line = fda_notice_line("ext", &body).expect("a note line");
+    assert!(!line.contains('\n'), "one line: {line}");
+    assert!(line.contains("'ext'"), "{line}");
+    assert!(line.contains("Full Disk Access"), "{line}");
+    assert!(line.contains("external or network volumes"), "{line}");
+
+    assert!(fda_notice_line("local", &json!({ "id": "local", "created": true })).is_none());
+}
+
+/// #12587 AC3: the CLI registration path prints the daemon's FDA notice. An
+/// answer carrying `fda_notice` writes exactly one line, the note; an answer
+/// without it writes no FDA line. Removing the write in
+/// `register_on_with_output` leaves the first buffer empty and fails here.
+#[tokio::test]
+#[serial_test::parallel]
+async fn registering_an_external_root_prints_the_fda_notice_once() {
+    use super::registration::register_on_with_output;
+    use trusty_search::service::warm_boot::fda::FDA_NOTICE;
+
+    let daemon = mock_daemon(|method, params| {
+        assert_eq!(method, "search.index.create");
+        let id = params["id"].as_str().unwrap_or_default().to_string();
+        if id == "ext" {
+            Ok(json!({ "id": id, "created": true, "fda_notice": FDA_NOTICE }))
+        } else {
+            Ok(json!({ "id": id, "created": true }))
+        }
+    })
+    .await;
+
+    let mut external = Vec::new();
+    let got = register_on_with_output(
+        &daemon.client,
+        "ext",
+        std::path::Path::new("/Volumes/ext/repo"),
+        &RegisterFilters::default(),
+        &mut external,
+    )
+    .await;
+    assert_eq!(
+        got.expect("success must not fail"),
+        RegisterOutcome::Registered { created: true }
+    );
+    let printed = String::from_utf8(external).expect("utf-8 output");
+    assert_eq!(
+        printed,
+        format!("note: index 'ext': {FDA_NOTICE}\n"),
+        "exactly the one notice line"
+    );
+
+    let mut local = Vec::new();
+    let got = register_on_with_output(
+        &daemon.client,
+        "local",
+        std::path::Path::new("/repos/local"),
+        &RegisterFilters::default(),
+        &mut local,
+    )
+    .await;
+    assert_eq!(
+        got.expect("success must not fail"),
+        RegisterOutcome::Registered { created: true }
+    );
+    let printed = String::from_utf8(local).expect("utf-8 output");
+    assert!(
+        !printed.contains("Full Disk Access"),
+        "no FDA line: {printed:?}"
+    );
+    assert!(printed.is_empty(), "nothing printed: {printed:?}");
+}

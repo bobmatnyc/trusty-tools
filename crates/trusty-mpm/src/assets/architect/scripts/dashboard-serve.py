@@ -307,6 +307,17 @@ def _raise_interrupt(signum, frame):
 NOFILE_TARGET = 8192   # launchd starts the server at a soft limit of 256; request spikes reach it (#12717)
 
 
+GIL_SWITCH_S = 0.001   # #12717: CPython's default is 0.005
+
+
+def shorten_gil_switch(interval=GIL_SWITCH_S):
+    """#12717: every file-system call releases the GIL and then queues for it behind each running thread for up to one switch
+    interval. Measured with 6 CPU-bound threads: 1000 os.stat calls took 40 s at the 5 ms default and 5 s at 1 ms.
+    Never lengthens a shorter interval. Test: tests/test_dashboard_shared_read.py"""
+    if sys.getswitchinterval() > interval:
+        sys.setswitchinterval(interval)
+
+
 def raise_nofile_soft_limit(target=NOFILE_TARGET):
     """Raise the soft open-file limit to min(target, hard limit); return (old, new) or None on failure.
 
@@ -363,6 +374,7 @@ def main(argv=None):
     extra = {"config": session_config(args.title, args.briefs_base, args.session), "projects": {},
              "briefs": os.path.join(os.path.abspath(args.root), ".no-briefs")} if session else {}
     tailnet_url, owner_name = instance_settings()
+    shorten_gil_switch()
     nofile = raise_nofile_soft_limit()
     if nofile:
         sys.stderr.write(f"dashboard-serve: open-file soft limit {nofile[0]} -> {nofile[1]}\n")

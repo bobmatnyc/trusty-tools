@@ -627,6 +627,17 @@ pub struct WarmBootSummary {
     /// `warm_boot_degraded` to `indexes_failed`, which does not set
     /// `warm_boot_degraded`.
     pub indexes_skipped_tcc: usize,
+    /// How many of `indexes_skipped_tcc` have a root on an external volume.
+    ///
+    /// Why (#12587): `indexes_skipped_tcc` also counts probe stalls on the
+    /// boot volume and on Linux, where Full Disk Access is never the cause.
+    /// Consumers name Full Disk Access only when this is non-zero.
+    /// What: `/health` reads it live from
+    /// `ColdIndexStore::probe_skipped_external_len`, the same way as
+    /// `indexes_skipped_tcc`. It does not set `warm_boot_degraded` on its own.
+    /// Test: `health_counts_only_external_probe_skips_as_external`.
+    #[serde(default)]
+    pub indexes_skipped_external: usize,
     /// Number of indexes skipped due to scan timeout (not TCC — slow or
     /// network-backed filesystem). Issue #1091: these are counted in
     /// `warm_boot_degraded` so monitors can detect scan-timeout degradation

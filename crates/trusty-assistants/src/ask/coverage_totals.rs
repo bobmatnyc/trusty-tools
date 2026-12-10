@@ -120,7 +120,8 @@ pub fn checked(answer: &str, calls: &[ToolCallRecord]) -> String {
     if let Some(failed) = failed_note(&failed) {
         note = format!("{note} {failed}");
     }
-    format!("{}\n\n{note}", out.trim_end())
+    // #13237: before a closing thread-name line.
+    super::writing::with_note(&out, &note)
 }
 
 /// The note appended after a total is removed: no source read states one,

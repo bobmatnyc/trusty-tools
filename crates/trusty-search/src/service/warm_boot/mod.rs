@@ -19,6 +19,8 @@
 //!       `colocated_scan_deduplicates_against_known_ids`,
 //!       `colocated_scan_deduplicates_by_root_path_against_basename_legacy_id`.
 
+// #12587: the one conditional Full Disk Access notice.
+pub mod fda;
 pub(super) mod probe;
 pub(crate) mod reprobe;
 pub mod restore;

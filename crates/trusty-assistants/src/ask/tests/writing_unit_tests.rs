@@ -301,3 +301,21 @@ fn a_note_goes_before_the_thread_name_line() {
     append_note(&mut answer, "Note.");
     assert_eq!(answer, "Body.\n\nNote.");
 }
+
+/// Why: #13237 — a file-save or source notice goes before a closing name
+/// line in every marker form the window's filter accepts, and an answer that
+/// is only the name line keeps it last.
+#[test]
+fn a_note_goes_before_a_marked_thread_name_line() {
+    for name in [
+        "**thread-name:** open lantern",
+        "> `thread-name:` open lantern",
+    ] {
+        let mut answer = format!("Body.\n\n{name}\n\n");
+        append_note(&mut answer, "Note.");
+        assert_eq!(answer, format!("Body.\n\nNote.\n\n{name}"));
+    }
+    let mut answer = "thread-name: open lantern".to_string();
+    append_note(&mut answer, "Note.");
+    assert_eq!(answer, "Note.\n\nthread-name: open lantern");
+}

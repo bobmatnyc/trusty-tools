@@ -1,0 +1,2 @@
+Changed
+- `tm mcp add <name> --project` also approves the server for Claude Code: it adds `<name>` to `enabledMcpjsonServers` in `<project>/.claude/settings.local.json`, so an unattended session, which cannot answer the approval prompt, connects it. The write keeps every other key and entry, adds the name only once, and is atomic; a file that is not valid JSON fails the command and is left unchanged ([#11795](https://github.com/bobmatnyc/trusty-tools/issues/11795))

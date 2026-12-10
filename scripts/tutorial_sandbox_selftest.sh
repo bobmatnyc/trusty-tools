@@ -34,6 +34,18 @@
 #                          no 8-character piece of itself behind
 #     keep-no-env-dump     a --keep root holds no unredacted value
 #     no-summary-on-fail   a failing run prints no `Checked on` line
+#     expect-exit-parse    `<!-- tutorial-exit: N[,M] -->` above a ```bash fence
+#                          (or above its `On macOS:` line) is read; an orphan or
+#                          malformed one is refused; one inside a ```text body is not
+#     plan-expect-exit     --plan prints each step's expected exit
+#     expect-exit-match    a step declared 1 that exits 1 passes and the session
+#                          carries on; transcript records expected and actual
+#     expect-exit-redact   a secret a declared step exports is still redacted
+#     expect-exit-state    a declared step's cd and exported variable carry to
+#                          the next step, as an undeclared step's do
+#     expect-exit-mismatch a step declared 1 that exits 0 fails, records both
+#     expect-exit-undeclared  an undeclared step exiting 3 fails, expected_exit null
+#     step-timeout         a hung step is status "timeout", not a wrong exit
 #     fence-indented-run   fences indented 2-3 spaces run, body de-indented
 #     fence-*-refused      ```bash{1}, ```bash title=x and a 4-space ```bash
 #                          fence are refused (exit 2), never skipped
@@ -193,6 +205,39 @@ if os.getuid() != 0:
 ' "$REPO_ROOT/scripts/lib" "$WORK" >"$WORK/parent.out" 2>&1
 if [ $? -eq 0 ]; then ok sandbox-parent-private; else bad sandbox-parent-private "$WORK/parent.out"; fi
 
+# ------------------------------------------------------------------ expected exit: markup (any host)
+python3 -c '
+import sys; sys.path.insert(0, sys.argv[1]); import tutorial_steps as s
+fence = chr(96) * 3
+doc = "## A\n\n<!-- tutorial-exit: 1 -->\n" + fence + "bash\nfalse\n" + fence + "\n\n" \
+    + "On macOS:\n\n<!--tutorial-exit:0, 75-->\n\n" + fence + "bash\ntrue\n" + fence + "\n" \
+    + fence + "text\n<!-- tutorial-exit: 9 -->\n" + fence + "\n" + fence + "bash\ntrue\n" + fence + "\n"
+got = [(b.expect_exit, b.platform) for b in s.parse_blocks(doc)]
+print(got)
+assert got == [((1,), None), ((0, 75), "mac"), (None, None)], got
+bad = {"orphan-prose": "<!-- tutorial-exit: 1 -->\nprose\n" + fence + "bash\ntrue\n" + fence + "\n",
+       "orphan-text": "<!-- tutorial-exit: 1 -->\n" + fence + "text\nx\n" + fence + "\n",
+       "orphan-end": "## A\n\n<!-- tutorial-exit: 1 -->\n",
+       "malformed": "<!-- tutorial-exit: one -->\n" + fence + "bash\ntrue\n" + fence + "\n",
+       "over-255": "<!-- tutorial-exit: 256 -->\n" + fence + "bash\ntrue\n" + fence + "\n"}
+for name, text in bad.items():
+    try:
+        s.parse_blocks(text)
+    except s.FenceError as exc:
+        print(name, exc)
+        continue
+    raise AssertionError(name + ": not refused")
+' "$REPO_ROOT/scripts/lib" >"$WORK/expect-parse.out" 2>&1
+if [ $? -eq 0 ]; then ok expect-exit-parse; else bad expect-exit-parse "$WORK/expect-parse.out"; fi
+python3 "$RUNNER" "$FIX/expect-exit.md" --platform mac --plan >"$WORK/plan-expect.out" 2>&1
+if grep -q '^run step 1 line 13 \[all\] exit 1 1\. Exit 1 as Declared$' "$WORK/plan-expect.out" \
+  && grep -q '^run step 2 line 25 \[mac\] exit 0,75 ' "$WORK/plan-expect.out" \
+  && grep -q '^run step 3 line 32 \[all\] exit 0 ' "$WORK/plan-expect.out"; then
+  ok plan-expect-exit
+else
+  bad plan-expect-exit "$WORK/plan-expect.out"
+fi
+
 if [ "$(uname -s)" != Darwin ]; then
   echo "  skip mac-mode cases: not macOS"
   echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
@@ -278,6 +323,51 @@ if [ "$(rc fail)" = 1 ] && [ ! -s "$WORK/fail.stdout" ] && grep -q '^NOT CHECKED
   ok no-summary-on-fail
 else
   bad no-summary-on-fail "$WORK/fail.stdout"
+fi
+if tj "$T" 't["steps"][1]["expected_exit"] is None and t["steps"][1]["status"] == "fail" and t["steps"][1]["exit_code"] == 3'; then
+  ok expect-exit-undeclared
+else
+  bad expect-exit-undeclared "$T"
+fi
+
+# ------------------------------------------------------------------ expected exit: runs
+runit expect "$FIX/expect-exit.md" --platform mac --out "$WORK/expect" --watch "$WORK/watched"
+T="$WORK/expect/transcript.json"
+if [ "$(rc expect)" = 0 ] && tj "$T" '(lambda s: s[0]["status"] == "pass" and s[0]["expected_exit"] == [1]
+    and s[0]["exit_code"] == 1 and s[0]["output"] == "declared-ran\n" and s[1]["expected_exit"] == [0, 75]
+    and s[1]["exit_code"] == 0 and s[2]["status"] == "pass")(t["steps"])'; then
+  ok expect-exit-match
+else
+  bad expect-exit-match "$WORK/expect.stderr"
+fi
+if [ "$(rc expect)" = 0 ] \
+  && tj "$T" 't["steps"][2]["output"] == "session-carried-on: declared-state in declared-dir\n"'; then
+  ok expect-exit-state
+else
+  bad expect-exit-state "$T"
+fi
+if [ "$(rc expect)" = 0 ] && ! grep -q 'late-decl-secret-123' "$T" && grep -q 'REDACTED:LATE_DECL_SECRET' "$T"; then
+  ok expect-exit-redact
+else
+  bad expect-exit-redact "$T"
+fi
+runit mismatch "$FIX/expect-exit-mismatch.md" --platform mac --out "$WORK/mismatch" --watch "$WORK/watched"
+T="$WORK/mismatch/transcript.json"
+if [ "$(rc mismatch)" = 1 ] \
+  && grep -q "^FAIL: step 1 (line 13, '1. Declared 1, Exits 0') exited 0. expected exit 1, got 0$" "$WORK/mismatch.stderr" \
+  && tj "$T" '(lambda s: s[0]["status"] == "fail" and s[0]["expected_exit"] == [1] and s[0]["exit_code"] == 0
+    and s[0]["note"] == "expected exit 1, got 0" and s[1]["status"] == "not-run")(t["steps"])'; then
+  ok expect-exit-mismatch
+else
+  bad expect-exit-mismatch "$WORK/mismatch.stderr"
+fi
+runit hang "$FIX/hang.md" --platform mac --out "$WORK/hang" --watch "$WORK/watched" --step-timeout 2
+T="$WORK/hang/transcript.json"
+if [ "$(rc hang)" = 1 ] && grep -q "^FAIL: step 1 (line 13, '1. Hang') timed out after 2s$" "$WORK/hang.stderr" \
+  && tj "$T" 't["steps"][0]["status"] == "timeout" and t["steps"][0]["exit_code"] is None'; then
+  ok step-timeout
+else
+  bad step-timeout "$WORK/hang.stderr"
 fi
 
 # ------------------------------------------------------------------ escape attempts

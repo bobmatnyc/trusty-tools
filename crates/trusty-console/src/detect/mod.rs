@@ -14,6 +14,8 @@
 //! `cargo test -p trusty-console`.
 
 mod analyze;
+// #13252: the Trusty Assistants row, which opens `/tools/assistants/`.
+mod assistants;
 mod console;
 // #10042: the event bus daemon's socket state.
 mod events;
@@ -26,6 +28,7 @@ mod search;
 mod socket_health;
 
 pub use analyze::AnalyzeConnector;
+pub use assistants::AssistantsConnector;
 pub use console::ConsoleConnector;
 pub use events::EventsConnector;
 pub use memory::MemoryConnector;
@@ -65,13 +68,13 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// command iterate the same set. Issue #1163 lifts the prior #1069 exclusion
 /// of trusty-review: the Review dashboard tab is now fully implemented with a
 /// `console_metrics` MCP tool, so the service is included in the Overview.
-/// What: Returns a `Vec<Box<dyn ServiceConnector>>` with seven connectors:
+/// What: Returns a `Vec<Box<dyn ServiceConnector>>` with eight connectors:
 /// search, memory, analyze, review, mpm (#1222 adds trusty-mpm for the Sessions
-/// tab), console (#6908 adds the console
-/// itself, which was the one local service missing from its own roster),
-/// events (#10042 adds the trusty-events bus daemon, ADR-0065).
+/// tab), assistants (#13252, the `/tools/assistants/` page), console (#6908
+/// adds the console itself, which was the one local service missing from its
+/// own roster), events (#10042 adds the trusty-events bus daemon, ADR-0065).
 /// #11632: the trusty-agents connector (#3331) left with its HTTP API.
-/// Test: `test_all_connectors_returns_seven` below.
+/// Test: `test_all_connectors_returns_eight` below.
 pub fn all_connectors() -> Vec<Box<dyn ServiceConnector>> {
     vec![
         Box::new(SearchConnector::new()),
@@ -79,6 +82,8 @@ pub fn all_connectors() -> Vec<Box<dyn ServiceConnector>> {
         Box::new(AnalyzeConnector::new()),
         Box::new(ReviewConnector::new()),
         Box::new(MpmConnector::new()),
+        // #13252: assistant instances, whose page the console serves.
+        Box::new(AssistantsConnector::new()),
         // #10042: the bus daemon, probed over its socket (ADR-0065).
         Box::new(EventsConnector::new()),
         // #6908: the console lists itself, so the roster covers every local
@@ -128,23 +133,27 @@ mod tests {
     use super::*;
     use crate::connector::ServiceLifecycle;
 
-    /// Why: the registry must return exactly seven connectors in order (search,
-    /// memory, analyze, review, mpm — #1222; console — #6908, the console's own
-    /// row; events — #10042, the bus daemon). #11632 removed trusty-agents.
-    /// What: calls all_connectors() and checks IDs.
+    /// Why: the registry must return exactly eight connectors in order (search,
+    /// memory, analyze, review, mpm — #1222; assistants — #13252; console —
+    /// #6908, the console's own row; events — #10042, the bus daemon). #11632
+    /// removed trusty-agents.
+    /// What: calls all_connectors() and checks IDs and the assistants name.
     /// Test: this test itself.
     #[test]
-    fn test_all_connectors_returns_seven() {
+    fn test_all_connectors_returns_eight() {
         let cs = all_connectors();
-        assert_eq!(cs.len(), 7);
+        assert_eq!(cs.len(), 8);
         assert_eq!(cs[0].id(), "trusty-search");
         assert_eq!(cs[1].id(), "trusty-memory");
         assert_eq!(cs[2].id(), "trusty-analyze");
         assert_eq!(cs[3].id(), "trusty-review");
         assert_eq!(cs[4].id(), "trusty-mpm");
+        // #13252: the Trusty Assistants row.
+        assert_eq!(cs[5].id(), "trusty-assistants");
+        assert_eq!(cs[5].display_name(), "Trusty Assistants");
         // #10042: the event bus daemon's socket state.
-        assert_eq!(cs[5].id(), "trusty-events");
-        assert_eq!(cs[6].id(), "trusty-console");
+        assert_eq!(cs[6].id(), "trusty-events");
+        assert_eq!(cs[7].id(), "trusty-console");
     }
 
     /// REGRESSION (#6416): the de-daemonized members must be exactly
@@ -165,7 +174,11 @@ mod tests {
             .filter(|c| c.lifecycle() == ServiceLifecycle::OnDemand)
             .map(|c| c.id())
             .collect();
-        assert_eq!(on_demand, vec!["trusty-analyze", "trusty-review"]);
+        // #13252: assistants have no single resident process either.
+        assert_eq!(
+            on_demand,
+            vec!["trusty-analyze", "trusty-review", "trusty-assistants"]
+        );
 
         let daemons: Vec<&str> = connectors
             .iter()

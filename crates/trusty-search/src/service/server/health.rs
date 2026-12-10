@@ -710,6 +710,9 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
     let live_probe_skipped = state.cold_store.probe_skipped_len();
     let stored_probe_skipped = warmboot_summary.indexes_skipped_tcc;
     warmboot_summary.indexes_skipped_tcc = live_probe_skipped;
+    // #12587: live too; the subset on an external volume, the only probe skip
+    // a consumer may attribute to Full Disk Access.
+    warmboot_summary.indexes_skipped_external = state.cold_store.probe_skipped_external_len();
     if live_probe_skipped > 0 {
         warmboot_summary.warm_boot_degraded = true;
     } else if stored_probe_skipped > 0 {

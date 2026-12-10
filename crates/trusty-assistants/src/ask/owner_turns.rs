@@ -209,7 +209,9 @@ pub fn plain_thread_id(instance: &AssistantInstanceId, key: Option<&str>) -> Str
 }
 
 /// `text` without the window's naming request, when it ends with exactly it.
-fn owner_part(text: &str) -> &str {
+/// #13225: also strips stored questions for the turn log and its replay.
+/// Test: `super::tests::turn_log_tests::replay_drops_the_naming_request_and_name_line`.
+pub(crate) fn owner_part(text: &str) -> &str {
     text.strip_suffix(WINDOW_NAME_REQUEST).unwrap_or(text)
 }
 

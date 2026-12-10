@@ -330,8 +330,10 @@ async fn two_instances_with_different_configs_each_see_their_own_settings() {
 async fn asks_to_two_instances_overlap() {
     const DELAY: Duration = Duration::from_millis(600);
     let starts: Arc<Mutex<Vec<(String, Instant)>>> = Arc::default();
+    let ends: Arc<Mutex<Vec<Instant>>> = Arc::default();
     let p = pair(|id| {
         let (starts, id) = (Arc::clone(&starts), id.to_string());
+        let ends = Arc::clone(&ends);
         Scripted::new(vec![text("slow")])
             .delayed(DELAY)
             .on_call(move || {
@@ -340,25 +342,28 @@ async fn asks_to_two_instances_overlap() {
                     .expect("lock")
                     .push((id.clone(), Instant::now()))
             })
+            .on_reply(move || ends.lock().expect("lock").push(Instant::now()))
     });
     let sockets: Vec<PathBuf> = p.instances.iter().map(|i| i.socket.clone()).collect();
     let hosted = Hosted::start(p.instances.clone(), FAST).await;
-    let began = Instant::now();
     let (a, b) = tokio::join!(ask_at(&sockets[0], "q"), ask_at(&sockets[1], "q"));
-    let took = began.elapsed();
     assert_eq!(
         (a.expect("a"), b.expect("b")),
         ("slow".into(), "slow".into())
     );
     hosted.finish().await;
     let starts = starts.lock().expect("lock").clone();
-    assert_eq!(starts.len(), 2, "{starts:?}");
+    let ends = ends.lock().expect("lock").clone();
+    assert_eq!((starts.len(), ends.len()), (2, 2), "{starts:?} {ends:?}");
     let gap = starts[0].1.max(starts[1].1) - starts[0].1.min(starts[1].1);
     assert!(
         gap < DELAY,
         "the second model call began after the first ended: {gap:?}"
     );
-    assert!(took < DELAY * 2, "serialised: {took:?}");
+    // #13276: time the two model calls only; the turn-log fsync after each
+    // reply stalls on a shared disk and is not part of the overlap.
+    let span = ends[0].max(ends[1]) - starts[0].1.min(starts[1].1);
+    assert!(span < DELAY * 2, "serialised: {span:?}");
 }
 
 /// A line written inside an instance's scope, or a task spawned from it

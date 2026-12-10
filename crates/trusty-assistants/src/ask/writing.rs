@@ -53,8 +53,17 @@ use crate::assistants::AssistantHome;
 /// The tool call id the title read carries in the transcript.
 const TITLE_READ_CALL_ID: &str = "engine-read-title";
 
-/// The line a reply ends with in the chat prototype (#12617).
-const THREAD_NAME_TAG: &str = "thread-name:";
+/// A line the chat window takes as a thread name (#12617): `thread_names.py`
+/// `_LINE_RE`, any case, after optional whitespace and `-`/`+`/`>` markers.
+static THREAD_NAME_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:").expect("static regex")
+});
+
+/// Whether `line` is a line the chat window reads as a thread name.
+/// Test: `super::tests::mail_tests::a_thread_name_line_is_refused`.
+pub(crate) fn is_name_line(line: &str) -> bool {
+    THREAD_NAME_LINE.is_match(line)
+}
 
 /// A file path ending in a text extension.
 static PATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -131,22 +140,49 @@ pub async fn read_titled(
     Some(title.to_string())
 }
 
-/// Add `note` as a paragraph, before a closing `thread-name:` line if any.
-/// Test: `super::tests::writing_unit_tests::a_note_goes_before_the_thread_name_line`.
-pub fn append_note(answer: &mut String, note: &str) {
+/// `answer` less trailing blank lines, split into the body and its closing
+/// thread-name line, if any.
+///
+/// Why: #13237 — the chat client takes the last non-blank line as the thread
+/// name, so a settle-time line must go before it, never after.
+/// What: the last non-blank line is the name when [`is_name_line`] matches it
+/// and no code fence is open above it; the body is then trimmed.
+/// Otherwise the whole trimmed answer is the body and there is no name.
+/// Test: `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`,
+/// `super::tests::store_claims_tests::a_name_like_line_that_is_not_the_closing_line_is_not_the_name`.
+pub(crate) fn split_name(answer: &str) -> (&str, Option<&str>) {
     let body = answer.trim_end();
-    if let Some(i) = body.rfind('\n') {
-        let last = &body[i + 1..];
-        if last
-            .trim_start()
-            .to_lowercase()
-            .starts_with(THREAD_NAME_TAG)
-        {
-            *answer = format!("{}\n\n{note}\n\n{last}", body[..i].trim_end());
-            return;
-        }
+    let (head, last) = body
+        .rfind('\n')
+        .map_or(("", body), |i| (&body[..i], &body[i + 1..]));
+    // #13237: a name-like line inside an open fence is fence text, no name.
+    let fences = head.lines().filter(|l| l.trim_start().starts_with("```"));
+    if is_name_line(last) && fences.count() % 2 == 0 {
+        (head.trim_end(), Some(last))
+    } else {
+        (body, None)
     }
-    *answer = format!("{body}\n\n{note}");
+}
+
+/// Add `note` as a paragraph, before a closing `thread-name:` line if any
+/// ([`split_name`]).
+/// Test: `super::tests::writing_unit_tests::a_note_goes_before_the_thread_name_line`,
+/// `super::tests::writing_unit_tests::a_note_goes_before_a_marked_thread_name_line`.
+pub fn append_note(answer: &mut String, note: &str) {
+    // #13237: every settle-time line keeps the name line last.
+    *answer = match split_name(answer) {
+        ("", Some(name)) => format!("{note}\n\n{name}"),
+        (body, Some(name)) => format!("{body}\n\n{note}\n\n{name}"),
+        (body, None) => format!("{body}\n\n{note}"),
+    };
+}
+
+/// `answer` with `note` added by [`append_note`].
+/// Test: `super::tests::store_claims_tests::both_asks_keep_the_thread_name_line_last`.
+pub(crate) fn with_note(answer: &str, note: &str) -> String {
+    let mut out = answer.to_string();
+    append_note(&mut out, note);
+    out
 }
 
 /// The reply that replaces an answer naming a path after a turn whose
@@ -294,10 +330,7 @@ fn titled_reply(asked: &str, docs: &[Document], answer: &str) -> String {
             reply
         }
     };
-    for line in answer
-        .lines()
-        .filter(|l| l.trim_start().to_lowercase().starts_with(THREAD_NAME_TAG))
-    {
+    for line in answer.lines().filter(|l| is_name_line(l)) {
         reply.push_str(&format!("\n\n{line}"));
     }
     reply
@@ -382,10 +415,7 @@ fn unmatched_path(
         .flat_map(|c| c.text.lines())
         .find(|l| l.starts_with(CLOSEST_TITLES));
     let mut reply = no_match_reply(closest);
-    for line in answer
-        .lines()
-        .filter(|l| l.trim_start().to_lowercase().starts_with(THREAD_NAME_TAG))
-    {
+    for line in answer.lines().filter(|l| is_name_line(l)) {
         reply.push_str(&format!("\n\n{line}"));
     }
     Some(reply)

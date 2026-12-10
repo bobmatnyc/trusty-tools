@@ -2,8 +2,8 @@
 
 use super::dream::{DreamConfig, Dreamer};
 use super::maintenance_log::{
-    DeletionReason, MAINTENANCE_LOG_ROTATED_FILENAME, MaintenanceDeletion, RecordOutcome, append,
-    journal_path, read_journal, record,
+    DeletionCaller, DeletionReason, MAINTENANCE_LOG_ROTATED_FILENAME, MaintenanceDeletion,
+    RecordOutcome, UnauditedRemoval, append, journal_path, read_journal, record,
 };
 use super::palace::{Drawer, Palace, PalaceId, RoomType};
 use super::retrieval::{ForgetOutcome, PalaceHandle, seed_shared_embedder_with_mock};
@@ -118,6 +118,7 @@ async fn dream_dedup_records_the_removed_and_surviving_drawer() {
     let score = rec.score.expect("dedup records its score");
     assert!(score >= dedup_only_config().dedup_threshold, "{score}");
     assert_eq!(rec.pid, std::process::id());
+    assert_eq!(rec.caller, Some(DeletionCaller::Maintenance), "#13235");
 
     let text = log.text();
     assert!(
@@ -224,6 +225,8 @@ async fn a_user_forget_writes_a_user_forget_journal_record() {
     assert_eq!(rec.palace, "user-forget");
     assert_eq!(rec.drawer_id, id);
     assert_eq!(rec.reason, DeletionReason::UserForget);
+    // #13235: a direct `PalaceHandle::forget` names the library caller.
+    assert_eq!(rec.caller, Some(DeletionCaller::Library));
     assert!(rec.drawer.is_none(), "a user forget must keep no copy");
     assert_eq!(
         rec.content_hash,
@@ -265,7 +268,8 @@ async fn forgotten_content_cannot_be_recovered_from_the_journal() {
 
 /// Why (Fail-Open Check): a journal that cannot be written must not undo the
 /// deletion, and must not lose the record either — it goes to the log at
-/// `error`, which the daemon's default `warn` filter keeps.
+/// `error`, which the daemon's default `warn` filter keeps. #13235: the pass
+/// is told, through `UnauditedRemoval`, instead of reading plain success.
 #[tokio::test]
 async fn a_failed_record_write_logs_the_record_and_still_deletes() {
     let (_dir, data_dir, handle) = open_palace("broken-journal");
@@ -278,16 +282,21 @@ async fn a_failed_record_write_logs_the_record_and_still_deletes() {
     handle.add_drawer(doomed);
 
     let (log, _guard) = capture_warn();
-    let outcome = handle
+    let err = handle
         .forget_for_maintenance(
             doomed_id,
             DeletionReason::DreamDedup,
             Some((survivor, Some(0.97))),
         )
         .await
-        .unwrap();
+        .expect_err("#13235: an unaudited removal is not plain success");
 
-    assert_eq!(outcome, ForgetOutcome::Deleted, "the deletion proceeds");
+    let unaudited = err
+        .downcast_ref::<UnauditedRemoval>()
+        .unwrap_or_else(|| panic!("not an UnauditedRemoval: {err:#}"));
+    assert_eq!(unaudited.drawer_id, doomed_id);
+    assert_eq!(unaudited.reason, DeletionReason::DreamDedup);
+    assert_eq!(unaudited.caller, DeletionCaller::Maintenance);
     assert!(handle.drawers.read().iter().all(|d| d.id != doomed_id));
     let text = log.text();
     for needle in [

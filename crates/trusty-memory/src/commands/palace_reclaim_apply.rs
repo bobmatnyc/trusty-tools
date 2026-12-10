@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use trusty_common::uds::server::RpcError;
 
 use super::palace_reclaim::{ReclaimClass, ReclaimItem, mtime_unix, scan, tree_bytes};
 use super::palace_reclaim_trash::{
@@ -377,7 +378,11 @@ fn move_one(
 /// what makes the removal recoverable, so it is written first.
 /// What: reads each palace's drawers once from a private store copy; writes
 /// `<trash>/<palace>/kg.redb.drawers/<id>.json`; calls `remove_drawer`; on
-/// any error deletes that export and marks the drawer failed.
+/// any error deletes that export and marks the drawer failed. #13235: except
+/// [`removal_audit_lost`]: the drawer is gone, so the export is kept and the
+/// entry reads removed, with a note that its audit record was lost.
+/// Test: `apply_routes_fixture_drawers_through_the_remover_and_exports_them`,
+/// `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`.
 fn remove_drawers(
     root: &Path,
     matched: &[&ReclaimItem],
@@ -424,17 +429,39 @@ fn remove_drawers(
                 continue;
             };
             let export = entries[n].trash_path.clone();
-            let result = write_export(&export, drawer).and_then(|()| {
-                remove_drawer(palace, &id).inspect_err(|_| {
-                    let _ = std::fs::remove_file(&export);
-                })
-            });
+            let result =
+                write_export(&export, drawer).and_then(|()| match remove_drawer(palace, &id) {
+                    Ok(()) => Ok(None),
+                    // #13235: removed, record lost; the export is the only copy.
+                    Err(e) if removal_audit_lost(&e) => Ok(Some(format!(
+                        "drawer removed, but its audit record was lost; the export is kept: {e:#}"
+                    ))),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&export);
+                        Err(e)
+                    }
+                });
             match result {
-                Ok(()) => set(&mut entries[n], EntryStatus::DrawerRemoved, None),
+                Ok(note) => set(&mut entries[n], EntryStatus::DrawerRemoved, note),
                 Err(e) => set(&mut entries[n], EntryStatus::Failed, Some(format!("{e:#}"))),
             }
         }
     }
+}
+
+/// Whether `e` is the daemon's "removed, audit record lost" answer (#13235).
+///
+/// Why: that removal succeeded, so its export must survive; every other
+/// error removed nothing and its export is dropped.
+/// What: true when the chain carries a wire [`RpcError`] with code
+/// [`crate::transport::CODE_UNAUDITED_REMOVAL`].
+/// Test: `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`,
+/// `call_at_keeps_the_unaudited_removal_code_where_reclaim_finds_it`.
+fn removal_audit_lost(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<RpcError>()
+            .is_some_and(|r| r.code == crate::transport::CODE_UNAUDITED_REMOVAL)
+    })
 }
 
 /// Write one drawer's JSON export, refusing to overwrite an earlier one.

@@ -134,6 +134,54 @@ fn an_architect_session_gets_the_rules_at_resume_and_per_turn() {
     }
 }
 
+/// Test: #10960 AC2 — reply-footer, model-mandate, pacing rule kinds
+#[test]
+fn the_resume_block_carries_the_reply_footer_model_mandate_and_pacing_rules() {
+    // One rule line per kind AC2 names, worded like the owner rulings in #10960.
+    let kinds: [(&str, &str); 3] = [
+        (
+            "reply-footer",
+            "- Reply footer: every reply to the owner ends with one line on Fable use.\n",
+        ),
+        (
+            "model-mandate",
+            "- Model mandate: one Fable helper runs hard reviews, diagnosis and plans; \
+             an idle Fable slot with queued work is drift.\n",
+        ),
+        (
+            "pacing",
+            "- Pacing: ordinary cases first; no extra verification paperwork.\n",
+        ),
+    ];
+    let rules: String = kinds.iter().map(|(_, line)| *line).collect();
+    let s = session(true, Some(rules.as_bytes()));
+    // `run` sends `source: "resume"`, so `SessionStart` here is the resume path.
+    for event in ["SessionStart", "UserPromptSubmit"] {
+        let (stdout, stderr) = run(&s, event);
+        let out = response(&stdout);
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], event);
+        let context = out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("additionalContext");
+        // Capped: the whole block fits the 2048-byte cap and was not cut.
+        assert!(context.len() <= 2048, "{event}: {} bytes", context.len());
+        assert!(
+            out.get("systemMessage").is_none(),
+            "{event}: not cut: {out}"
+        );
+        assert!(!stderr.contains("standing rules"), "{stderr}");
+        let injected = context.strip_prefix(HEADER).expect("the header first");
+        for (kind, line) in kinds {
+            assert_eq!(
+                injected.matches(line).count(),
+                1,
+                "{event}: the {kind} rule is injected once, verbatim: {injected:?}"
+            );
+        }
+        assert_eq!(injected, rules, "{event}: nothing but the three rules");
+    }
+}
+
 #[test]
 fn a_pm_session_gets_no_rules() {
     let s = session(false, Some(RULES.as_bytes()));

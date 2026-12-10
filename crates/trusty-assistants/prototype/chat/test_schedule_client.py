@@ -127,6 +127,7 @@ const out = { history: [], posts };
       es.l.done({ data: "{}" }); await tick(); await tick();
     }
     out.live = card(replies()[n0]);
+    out.liveText = find(replies()[n0], "bubble").textContent; // #13175: the reply text as drawn
   }
   let clicked = false;
   for (const r of replies()) {
@@ -255,6 +256,37 @@ class ScheduleCardPageTests(unittest.TestCase):
         self.assertTrue(got["history"][0]["note"].startswith("Several days a week cannot be scheduled yet"))
         self.assertEqual(got["history"][1]["note"], "Schedule not understood; no task was proposed.")
         self.assertEqual(got["posts"], [])
+
+    # See #13175: the card stands for the block; saved, live, re-read and reloaded replies never show the fence.
+    def test_the_block_is_hidden_in_saved_live_and_reloaded_replies_and_the_card_stays(self) -> None:
+        lead = "I can set that up."
+        saved = run([{"reply": answer(BLOCK)}])
+        self.assertEqual((saved["order"][0][1], saved["history"][0]["card"]), (lead, True))
+        reload = run([{"reply": answer(BLOCK)}], plans=saved["store"])
+        self.assertEqual((reload["order"][0][1], reload["history"][0]["done"]), (lead, "Already scheduled (plan p1)"))
+        for lost in (False, True):
+            live = run([], live=answer(BLOCK), lost=lost)
+            self.assertEqual((live["liveText"], live["live"]["card"]), (lead, True), "re-read" if lost else "streamed")
+
+    def test_an_invalid_or_partial_block_shows_no_json_only_the_note(self) -> None:
+        partial = "Working on it.\n\n```schedule\n" + json.dumps(BLOCK)
+        cases = [{"reply": answer('{"instruction": ')}, {"reply": partial},
+                 {"reply": answer(BLOCK), "extra": {"origin": "scheduled"}}]  # no card allowed: stripped all the same
+        got = run(cases)
+        self.assertEqual([t for _, t in got["order"]], ["I can set that up.", "Working on it.", "I can set that up."])
+        not_understood = "Schedule not understood; no task was proposed."
+        self.assertEqual(got["history"], [{"card": False, "note": not_understood}, {"card": False, "note": not_understood},
+                                          {"card": False, "note": None}])
+        live = run([], live=partial)
+        self.assertEqual((live["liveText"], live["live"]), ("Working on it.", {"card": False, "note": not_understood}))
+        self.assertEqual(got["posts"] + live["posts"], [])
+
+    # See #13175: a reply that is only the block draws as an empty reply does, and the card still shows.
+    def test_a_block_only_reply_draws_like_an_empty_reply_and_keeps_the_card(self) -> None:
+        only = "```schedule\n" + json.dumps(BLOCK) + "\n```\n"
+        got = run([{"reply": only}, {"reply": ""}])
+        self.assertEqual([t for _, t in got["order"]], ["", ""])
+        self.assertEqual([h["card"] for h in got["history"]], [True, False])
 
 
 if __name__ == "__main__":
