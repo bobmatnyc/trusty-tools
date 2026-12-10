@@ -135,11 +135,12 @@ class ServerLayoutTests(TempHome):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.shutdown)
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        req = urllib.request.Request(base + "/api/assistants/mock-b/chat/attach?name=a.txt", data=b"abc", method="POST")
+        req = urllib.request.Request(base + "/api/assistants/mock-b/chat/attach?name=a.txt", data=b"abc", method="POST",
+                                     headers={"Origin": base})  # #13159: the page's Origin
         urllib.request.urlopen(req, timeout=10).close()
         body = json.dumps({"text": "hi"}).encode()
         req = urllib.request.Request(base + "/api/assistants/mock-a/chat/turn", data=body, method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json", "Origin": base})
         with urllib.request.urlopen(req, timeout=10) as resp:
             turn_id = json.loads(resp.read())["turn_id"]
         urllib.request.urlopen(f"{base}/api/assistants/mock-a/chat/stream/{turn_id}", timeout=30).read()

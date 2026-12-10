@@ -67,7 +67,7 @@ import owner_requests
 import pending_action
 import thread_names
 import thread_routes
-from owner_route import OWNER_TOKEN_HEADER, token_matches
+from owner_route import has_owner_token
 from workspace import WorkspaceError
 
 VERSION = "bedrock-converse-v1"
@@ -382,8 +382,7 @@ def _reply_text(reply: Any) -> Optional[str]:
 
 def _require_owner(handler: Any) -> None:
     """403 ``owner_required`` unless exactly one ``X-TA-Owner-Token`` equals the owner token file."""
-    values = handler.headers.get_all(OWNER_TOKEN_HEADER) or []
-    if len(values) != 1 or not token_matches(values[0], handler.server.owner_route.token_file):
+    if not has_owner_token(handler.headers, handler.server.owner_route.token_file):  # #13159: one shared check
         raise DeviceError(HTTPStatus.FORBIDDEN, "owner_required")
 
 

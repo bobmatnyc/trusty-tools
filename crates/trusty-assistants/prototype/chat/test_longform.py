@@ -302,9 +302,10 @@ class RouteCase(unittest.TestCase):
         self._tmp.cleanup()
 
     def req(self, method: str, path: str, body: Any = None, headers: Optional[dict[str, str]] = None) -> tuple[int, Any]:
-        """One request; ``Host`` defaults to this server, ``Origin`` is sent only when given."""
+        """One request; ``Host`` defaults to this server, ``Origin`` to the page's on a POST."""
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        hdrs = {"Host": f"127.0.0.1:{self.port}", **(headers or {})}
+        page = {"Origin": f"http://127.0.0.1:{self.port}"} if method == "POST" else {}  # #13159: the page's Origin
+        hdrs = {"Host": f"127.0.0.1:{self.port}", **page, **(headers or {})}
         data = None if body is None else json.dumps(body).encode("utf-8")
         if data is not None:
             hdrs["Content-Type"] = "application/json"

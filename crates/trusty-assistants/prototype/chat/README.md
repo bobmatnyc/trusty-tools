@@ -776,7 +776,10 @@ The docs routes keep their own Host and Origin check as well.
 
 Same-origin rule (`origin_allowed` in `origin_guard.py`), checked on every POST
 route (turn, attach, clip, brief, share, and the docs writes): a request with no `Origin` header
-passes (curl and tests; browsers send one on every POST). Otherwise the
+passes only with exactly one `X-TA-Owner-Token` equal to the `--owner-token-file` token,
+compared in constant time (#13159). The mobile gateway adds that header; browsers send
+an `Origin` on every POST. No token, a wrong one, or a missing or unusable token file is
+`403`. Otherwise the
 origin must be `http://127.0.0.1:<port>` or `http://localhost:<port>` for
 the bound port, or `https://<Host>` when the `Host` header names a `*.ts.net`
 tailnet host, or exactly an origin given with `--allow-origin` (which must

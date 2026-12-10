@@ -5,19 +5,27 @@
 //! same routes as the page, so both show the same threads.
 //! What: one method per route the page calls: the assistant list, the thread
 //! list, one thread, a new thread, the project list, a project choice, a new
-//! turn, and the turn's event stream, read with [`SseParser`] and sent to a
+//! turn, a cancel, and the turn's event stream, read with [`SseParser`] and sent to a
 //! channel as [`StreamEvent`]s. Paths are built segment by segment, so an id
 //! is never read as a path. Nothing is written to disk. A turn stream whose
 //! server sends no response headers, or no bytes, for [`STREAM_IDLE_TIMEOUT`]
-//! ends the turn with an error.
+//! ends the turn with an error. Every POST carries the owner token
+//! ([`owner_token`]); without a usable token file, or to a plain-http
+//! non-loopback host, it is not sent. No request follows a redirect (#13159).
 //! Test: `client::tests::paths_are_built_per_assistant`,
 //! `client::tests::only_http_urls_are_accepted`,
 //! `client::tests::a_silent_stream_ends_the_turn_but_a_slow_one_does_not`,
-//! `client::tests::a_server_that_never_answers_ends_the_turn`.
+//! `client::tests::a_server_that_never_answers_ends_the_turn`,
+//! `client::tests::a_write_carries_the_owner_token_from_the_file`,
+//! `client::tests::a_write_without_a_usable_owner_token_sends_nothing`,
+//! `client::tests::a_write_to_a_non_loopback_http_host_sends_nothing`,
+//! `client::tests::a_redirect_is_not_followed_so_the_token_is_not_resent`.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use reqwest::Url;
+use reqwest::header::{HeaderMap, HeaderName};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -26,6 +34,7 @@ use super::TuiError;
 use super::model::{
     AssistantList, ProjectList, StreamEvent, Thread, ThreadList, ThreadSummary, TurnStarted,
 };
+use super::owner_token;
 use super::sse::SseParser;
 
 /// The default chat server, the one the web page is served from.
@@ -44,6 +53,8 @@ pub struct Client {
     base: Url,
     http: reqwest::Client,
     stream_http: reqwest::Client,
+    /// The owner token file, read on each write; `None` when no path resolved.
+    owner_token_file: Option<PathBuf>,
 }
 
 impl Client {
@@ -57,7 +68,10 @@ impl Client {
             ));
         }
         let build = |total: Option<Duration>| {
-            let b = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
+            // #13159: a redirect is an error, never a second request with the token.
+            let b = reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none());
             let b = match total {
                 Some(t) => b.timeout(t),
                 None => b,
@@ -69,6 +83,7 @@ impl Client {
             base,
             http: build(Some(REQUEST_TIMEOUT))?,
             stream_http: build(None)?,
+            owner_token_file: owner_token::token_file_from_env(),
         })
     }
 
@@ -96,8 +111,34 @@ impl Client {
     }
 
     async fn post<T: DeserializeOwned>(&self, url: Url, body: Value) -> Result<T, TuiError> {
-        let resp = self.http.post(url.clone()).json(&body).send().await;
+        let resp = self.post_request(url.clone(), &body)?.send().await;
         decode(url, resp).await
+    }
+
+    /// The POST of `body` to `url`, carrying the owner token.
+    ///
+    /// Why: ta-chat admits a POST with no `Origin` only with the owner token,
+    /// and `ta tui` sends no `Origin` (#13159).
+    /// What: first [`owner_token::check_target`]: plain http to a non-loopback
+    /// host is [`TuiError::OwnerToken`]. Then [`owner_token::header`] from the
+    /// resolved token file, as the one [`owner_token::OWNER_TOKEN_HEADER`]; an
+    /// unusable file is [`TuiError::OwnerToken`]. On either error no request is
+    /// built. Reads never call this. Both clients follow no redirect.
+    /// Test: `client::tests::a_write_carries_the_owner_token_from_the_file`,
+    /// `client::tests::a_write_without_a_usable_owner_token_sends_nothing`,
+    /// `client::tests::a_write_to_a_non_loopback_http_host_sends_nothing`,
+    /// `client::tests::a_redirect_is_not_followed_so_the_token_is_not_resent`.
+    fn post_request(&self, url: Url, body: &Value) -> Result<reqwest::RequestBuilder, TuiError> {
+        // #13159: https or loopback only, checked before the file is read.
+        owner_token::check_target(&url)?;
+        // #13159: no token, no write; never an empty or guessed header.
+        let token = owner_token::header(self.owner_token_file.as_deref())?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static(owner_token::OWNER_TOKEN_HEADER),
+            token,
+        );
+        Ok(self.http.post(url).headers(headers).json(body))
     }
 
     /// `GET /api/assistants`.
@@ -405,6 +446,186 @@ mod tests {
             7
         };
         assert_eq!(await_response(late, STREAM_IDLE_TIMEOUT).await, Ok(7));
+    }
+
+    #[cfg(unix)]
+    const TOKEN: &str = "owner-token-for-tests-0123456789abcdef";
+
+    /// A token file holding [`TOKEN`] with permission bits `mode`.
+    #[cfg(unix)]
+    fn token_file(dir: &std::path::Path, name: &str, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("{TOKEN}\n")).expect("write token");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        path
+    }
+
+    // #13159: a write carries the one owner token header, redacted in Debug.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_carries_the_owner_token_from_the_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let c = Client {
+            owner_token_file: Some(token_file(dir.path(), "owner-token", 0o600)),
+            ..Client::new("http://127.0.0.1:9").expect("client")
+        };
+        let url = c.url(Some("mock-a"), &["chat", "turn"]);
+        let req = c
+            .post_request(url, &json!({ "text": "hi" }))
+            .expect("a usable token file")
+            .build()
+            .expect("request");
+        assert_eq!(*req.method(), reqwest::Method::POST);
+        let sent: Vec<_> = req
+            .headers()
+            .get_all(owner_token::OWNER_TOKEN_HEADER)
+            .iter()
+            .collect();
+        assert_eq!(sent.len(), 1, "exactly one owner token header");
+        assert_eq!(sent[0].as_bytes(), TOKEN.as_bytes());
+        assert!(sent[0].is_sensitive());
+        assert!(!format!("{:?} {c:?}", req.headers()).contains(TOKEN));
+    }
+
+    // #13159: a missing or too-open token file fails the write before it is sent.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_write_without_a_usable_owner_token_sends_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let cases = [
+            (Some(dir.path().join("absent")), "does not exist"),
+            (
+                Some(token_file(dir.path(), "group", 0o640)),
+                "group or other",
+            ),
+            (
+                Some(token_file(dir.path(), "other", 0o604)),
+                "group or other",
+            ),
+            (None, "TA_OWNER_TOKEN_FILE is unset"),
+        ];
+        for (path, why) in cases {
+            let c = Client {
+                owner_token_file: path,
+                ..Client::new(&base).expect("client")
+            };
+            let err = c
+                .start_turn("mock-a", None, "hi")
+                .await
+                .expect_err("an unusable token file must refuse the write");
+            let text = err.to_string();
+            assert!(text.starts_with("owner token unavailable: "), "{text}");
+            assert!(text.contains(why), "{text}");
+            assert!(!text.contains(TOKEN), "{text}");
+        }
+        // nothing reached the server: no request, so no header of any kind
+        let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "a refused write must not connect");
+    }
+
+    // #13159: plain http to another host fails before any connection is made.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_write_to_a_non_loopback_http_host_sends_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // every http request of this client goes to `proxy`, so a send is seen
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let proxy_url = format!("http://{}", proxy.local_addr().expect("addr"));
+        let c = Client {
+            http: reqwest::Client::builder()
+                .proxy(reqwest::Proxy::http(proxy_url.as_str()).expect("proxy"))
+                .build()
+                .expect("client"),
+            owner_token_file: Some(token_file(dir.path(), "owner-token", 0o600)),
+            ..Client::new("http://192.168.1.20:47617").expect("client")
+        };
+        let write =
+            tokio::time::timeout(Duration::from_secs(2), c.start_turn("mock-a", None, "hi"));
+        let err = write
+            .await
+            .expect("a refused write returns at once")
+            .expect_err("plain http to another host must refuse the write");
+        assert!(matches!(err, TuiError::OwnerToken(_)), "{err}");
+        assert!(err.to_string().contains("plain http"), "{err}");
+        let accepted = tokio::time::timeout(Duration::from_millis(200), proxy.accept()).await;
+        assert!(accepted.is_err(), "a refused write must not connect");
+    }
+
+    /// Answer one request on `listener` with a 307 to `location`; its head, lower-cased.
+    #[cfg(unix)]
+    async fn redirect_once(listener: tokio::net::TcpListener, location: String) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let (mut buf, mut chunk) = (Vec::new(), [0u8; 1024]);
+        let head_end = loop {
+            let n = sock.read(&mut chunk).await.expect("read");
+            assert!(n > 0, "closed before the head ended");
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+        let length = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        while buf.len() < head_end + length {
+            let n = sock.read(&mut chunk).await.expect("read body");
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let reply = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        );
+        sock.write_all(reply.as_bytes()).await.expect("write");
+        let _ = sock.shutdown().await;
+        head
+    }
+
+    // #13159: loopback http carries the token; a 307 elsewhere is not followed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_so_the_token_is_not_resent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let second = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", first.local_addr().expect("addr"));
+        let location = format!(
+            "http://{}/api/elsewhere",
+            second.local_addr().expect("addr")
+        );
+        let server = tokio::spawn(redirect_once(first, location));
+        let c = Client {
+            owner_token_file: Some(token_file(dir.path(), "owner-token", 0o600)),
+            ..Client::new(&base).expect("client")
+        };
+        let write =
+            tokio::time::timeout(Duration::from_secs(5), c.start_turn("mock-a", None, "hi")).await;
+        // the redirect target sees no connection, so never the token
+        let followed = tokio::time::timeout(Duration::from_millis(200), second.accept()).await;
+        assert!(followed.is_err(), "a redirect must not be followed");
+        let head = server.await.expect("server");
+        let sent = format!("{}: {TOKEN}", owner_token::OWNER_TOKEN_HEADER);
+        assert!(head.contains(&sent), "loopback http must carry the token");
+        match write {
+            Ok(Err(TuiError::Status { status: 307, .. })) => {}
+            other => panic!("a redirect must end the write as a 307: {other:?}"),
+        }
     }
 
     #[test]

@@ -98,7 +98,8 @@ def shape(value: Any) -> Any:
 def _http(base: str) -> tuple[Call, Stream, Attach]:
     def call(path: str, body: Any) -> tuple[int, Any]:
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(base + path, data=data, headers={"Content-Type": "application/json"})
+        # #13159: a POST with no Origin needs the owner token; this shape check sends the page's Origin.
+        req = urllib.request.Request(base + path, data=data, headers={"Content-Type": "application/json", "Origin": base})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 return r.status, json.loads(r.read())
@@ -111,7 +112,7 @@ def _http(base: str) -> tuple[Call, Stream, Attach]:
 
     def attach(aid: str, name: str, data: bytes, root: str) -> tuple[int, Any]:
         req = urllib.request.Request(f"{base}/api/assistants/{aid}/chat/attach?name={name}", data=data,
-                                     headers={"X-Doc-Root": root})
+                                     headers={"X-Doc-Root": root, "Origin": base})
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, json.loads(r.read())
 

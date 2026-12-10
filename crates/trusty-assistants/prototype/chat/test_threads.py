@@ -111,7 +111,9 @@ class ChatCase(unittest.TestCase):
 
     def call(self, path: str, body: Any = None, raw: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, Any]:
         data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": "application/json", **(headers or {})})
+        # #13159: the page's own Origin, as a browser sends; a POST with no Origin needs the owner token.
+        req = urllib.request.Request(self.base + path, data=data,
+                                     headers={"Content-Type": "application/json", "Origin": self.base, **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 return r.status, json.loads(r.read())

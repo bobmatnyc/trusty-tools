@@ -63,7 +63,7 @@ class ServerCase(unittest.TestCase):
         req = urllib.request.Request(
             self.base + "/api/chat/turn",
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Origin": self.base},  # #13159: the page's Origin
         )
         with urllib.request.urlopen(req, timeout=5) as r:
             return json.load(r)["turn_id"]
@@ -75,7 +75,8 @@ class ServerCase(unittest.TestCase):
 
     def status_of(self, url: str, data: bytes | None = None) -> int:
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=5) as r:
+            req = urllib.request.Request(url, data=data, headers={"Origin": self.base})  # #13159: the page's Origin
+            with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status
         except urllib.error.HTTPError as e:
             with e:

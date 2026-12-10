@@ -12,6 +12,7 @@
 //!   contract test drives;
 //! - `app`: screens, keys and stream handling (no terminal, no network);
 //! - `client` and `sse`: the routes and the turn stream;
+//! - `owner_token`: the owner token every write carries (#13159);
 //! - `term`: drawing (OSC-8 links) and the system viewer.
 //!
 //! Test: `tests/tui_contract.rs` (the view model on the captured server
@@ -21,6 +22,7 @@
 pub mod app;
 pub mod client;
 pub mod model;
+pub mod owner_token;
 pub mod sse;
 mod term;
 pub mod view;
@@ -43,6 +45,8 @@ pub enum TuiError {
     },
     #[error("stream {0} stopped: {1}")]
     Stream(String, String), // See #12453
+    #[error("owner token unavailable: {0}")]
+    OwnerToken(String), // See #13159
     #[error("{0} answered JSON ta tui cannot read: {1}")]
     Decode(String, String),
     #[error("terminal: {0}")]
