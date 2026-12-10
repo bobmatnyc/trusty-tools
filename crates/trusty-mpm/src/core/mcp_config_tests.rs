@@ -556,6 +556,44 @@ fn seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795() {
     );
 }
 
+/// #11795: a review opt-in made through `tm mcp add` is never unseeded.
+///
+/// Why: the add can run before the first launch, or on an upgraded host where
+/// the identical old seed is still present ("already present (no change)").
+/// What: covers both cases on config dirs with no marker — a fresh dir, and
+/// one holding the old seeded entry — adds review through [`add_server`] (the
+/// user-scope `tm mcp add` write), runs the seed, and asserts the entry stays.
+/// Fails on 4cb4a01bf0, where only the seed wrote the marker, so the seed
+/// removed the opt-in.
+/// Test: itself.
+#[test]
+fn add_review_before_the_first_seed_survives_the_seed_11795() {
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+
+    let fresh = TempDir::new().unwrap();
+    assert!(add_server(fresh.path(), review, canonical.clone()).unwrap());
+    seed_builtin_servers(fresh.path()).unwrap();
+    assert_eq!(
+        read_servers(fresh.path()).get(review),
+        Some(&canonical),
+        "an opt-in added before the first launch must survive it"
+    );
+
+    let upgraded = TempDir::new().unwrap();
+    plant_review(upgraded.path(), canonical.clone());
+    assert!(
+        !add_server(upgraded.path(), review, canonical.clone()).unwrap(),
+        "the identical entry is already present, so nothing is written"
+    );
+    seed_builtin_servers(upgraded.path()).unwrap();
+    assert_eq!(
+        read_servers(upgraded.path()).get(review),
+        Some(&canonical),
+        "an opt-in confirmed on an upgraded host must survive the first launch"
+    );
+}
+
 // ─── #7422: `tm mcp add --project` writes the project's own `.mcp.json` ────
 
 /// A project with no `.mcp.json` gets one, holding just this server.

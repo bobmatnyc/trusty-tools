@@ -289,17 +289,25 @@ pub fn build_remote_entry(
 /// `mcpServers[name] = entry`. When the key already maps to a value equal to
 /// `entry`, nothing is written and `Ok(false)` is returned; otherwise the merged
 /// config is written atomically and `Ok(true)` is returned. Creates the config
-/// dir and a fresh `{}` when absent.
-/// Test: `add_then_get_roundtrips`, `add_is_idempotent`, `add_preserves_other_keys`.
+/// dir and a fresh `{}` when absent. Adding `trusty-review` also writes
+/// [`REVIEW_UNSEED_MARKER`], on the unchanged path too, so the one-time
+/// removal in [`seed_builtin_servers`] never takes back an explicit opt-in.
+/// Test: `add_then_get_roundtrips`, `add_is_idempotent`, `add_preserves_other_keys`,
+/// `add_review_before_the_first_seed_survives_the_seed_11795`.
 pub fn add_server(config_dir: &Path, name: &str, entry: Value) -> Result<bool> {
     let (path, mut config) = read_config(config_dir)?;
     let servers = mcp_servers_mut(&mut config);
-    if servers.get(name) == Some(&entry) {
-        return Ok(false);
+    let changed = servers.get(name) != Some(&entry);
+    if changed {
+        servers.insert(name.to_string(), entry);
+        write(&path, &config)?;
     }
-    servers.insert(name.to_string(), entry);
-    write(&path, &config)?;
-    Ok(true)
+    // #11795: an explicit review opt-in ends the one-time unseed for this dir,
+    // even when the entry was already present and nothing was written.
+    if name == OPT_IN_BUILTIN_TRUSTY_REVIEW {
+        mark_review_unseeded(config_dir);
+    }
+    Ok(changed)
 }
 
 /// Seed the framework builtin MCP servers into the user-scope `mcpServers`
@@ -425,7 +433,8 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
 /// the only path that identifies the one `.claude.json` it describes: the
 /// seeder's callers pair config dirs and state roots from separate resolvers.
 /// What: a basename inside the `CLAUDE_CONFIG_DIR`; its presence means "done".
-/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`.
+/// Test: `seed_removes_the_old_seeded_review_entry_once_11795`,
+/// `add_review_before_the_first_seed_survives_the_seed_11795`.
 pub const REVIEW_UNSEED_MARKER: &str = ".tm-11795-review-unseeded";
 
 /// Remove `trusty-review` from `servers` when it is exactly the old seed.
