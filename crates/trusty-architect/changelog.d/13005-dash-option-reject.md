@@ -1,0 +1,2 @@
+Fixed
+- `trusty-architect-il ilio check` and `ilio apply` refuse a `new: D` line whose options carry two `*` (recommended) marks, or none, with the dashboard store's line `IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: ...` and exit 1, as `ilio.py` does at the Architect freeze `2b2096bf06` (#13005). `check` printed OK, and `apply` exited 2 with an empty stdout; neither writes the ledger.

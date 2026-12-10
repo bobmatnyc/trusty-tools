@@ -9,10 +9,11 @@
 //! already reported); [`plan_block`] ([`plan`] plus [`dry_run`]); [`dry_run`]
 //! runs each op through the code the write runs on a copy of the state, with
 //! fitting off, then, when that is clean, [`crate::il::Ledger::write_ops`] on a
-//! copy of the ledger directory. Departures: the dashboard store's create
-//! validation (`dashboard_validate`, step 2 of `dry_run`) is not run, as the
-//! dashboard store stays in Python; an error that is not a datg refusal
-//! (a schema, lock or I/O error the port adds) is left to the real write.
+//! copy of the ledger directory. #13005: step 2 of `dry_run`, the dashboard
+//! store's create validation, is ported for its option rule only
+//! ([`dashboard_validate`]); no Architect ruling excludes it. An error that is
+//! not a datg refusal (a schema, lock or I/O error the port adds) is left to the
+//! real write.
 //! Test: `check_prints_every_grammar_reject_and_the_planning_lines`,
 //! `dry_run_refusals_report_through_the_reject_path`, `a_length_refusal_is_classed_long`,
 //! `ilio_stop_first_reject_is_check_all_at_the_freeze`.
@@ -100,7 +101,8 @@ pub fn plan_block(
 /// Why: `dry_run`: the checks the write itself makes are refusals of the block.
 /// What: with datg fitting off, each op through `apply_act` or [`apply_op`] on a
 /// copy of `st` (one problem per failing op, its datg message classed by
-/// [`problem`]); when none fails and a ledger is given, [`commit_dry_run`].
+/// [`problem`]); then each D item not yet refused through [`dashboard_validate`]
+/// (`DASH <label>:`); when none fails and a ledger is given, [`commit_dry_run`].
 /// Nothing live is written; the caller's warnings are untouched.
 /// Test: `a_length_refusal_is_classed_long`, `dry_run_refusals_report_through_the_reject_path`.
 pub fn dry_run(
@@ -127,7 +129,16 @@ pub fn dry_run(
             problems.push(problem(label, &m));
         }
     }
-    // `dashboard_validate` (the dashboard store's create rules) is not ported: see the module doc.
+    // #13005: step 2, `dashboard_validate`, one reject line per field (a labelled problem wins).
+    for (label, op) in labelled {
+        if op.s("op") == "add"
+            && op.s("kind") == "D"
+            && !problems.iter().any(|p| p.1 == *label)
+            && let Err(m) = dashboard_validate(op)
+        {
+            problems.push(("DASH".into(), (*label).to_owned(), m));
+        }
+    }
     if problems.is_empty()
         && let Some(l) = ledger
     {
@@ -136,6 +147,54 @@ pub fn dry_run(
     }
     set_fit(fit_was);
     problems
+}
+
+/// Why: #13005: `dashboard_validate` runs the dashboard store's `create` on a
+/// throwaway store, so a D the store would refuse is a `DASH` reject, not an OK.
+/// What: the `check_recommended` rule of `dashboard-db.py` (2b2096bf06) on the
+/// options `dashboard_doc` builds: more than one flagged option, or none flagged and
+/// not exactly one labelled `(Recommended)`, is refused with the store's stderr line
+/// (`dashboard-db: invalid_argument: item D01: ...`, the first D id of an empty store),
+/// cut at 200 characters. A D with no options passes, as in the store.
+/// Departures: the store's other create rules are not run here. Its D `detail` floor
+/// is met by every planned D (`new_op` refuses under 120 characters), and owner text
+/// is refused by the datg step above; its schema and level-lint warnings are not ported.
+/// When the store prints level-lint warnings (e.g. a backticked word in a D detail),
+/// Python puts them in front of the DASH message and Rust does not; the exit code,
+/// reject code, field and metrics row are the same.
+/// Test: `dry_run_refusals_report_through_the_reject_path` (`new_d_two_recommended`,
+/// `new_d_no_recommended`, `new_d_two_labelled_recommended`,
+/// `new_d_one_labelled_recommended`), `a_dashboard_refusal_writes_nothing`.
+fn dashboard_validate(op: &Json) -> Result<(), String> {
+    let opts = op.arr("opts");
+    let flagged = opts
+        .iter()
+        .filter(|o| o.get("rec") == Some(&Json::Bool(true)))
+        .count();
+    let why = if flagged > 1 {
+        format!("{flagged} options have recommended: true; exactly one is allowed")
+    } else if flagged == 1 || opts.is_empty() {
+        return Ok(());
+    } else {
+        // No option is flagged, so no label carries the " (Recommended)" `dashboard_doc` adds.
+        let marked = opts
+            .iter()
+            .filter(|o| o.s("l").to_lowercase().contains("(recommended)"))
+            .count();
+        if marked == 1 {
+            return Ok(());
+        }
+        let which = if marked == 0 {
+            "no option"
+        } else {
+            "several options"
+        };
+        format!(
+            "open decision has no option with recommended: true and {which} labelled \"(Recommended)\""
+        )
+    };
+    let line = format!("dashboard-db: invalid_argument: item D01: {why}");
+    Err(line.chars().take(200).collect())
 }
 
 /// Why: the state size bar (with its prune retry) is only known at commit.
