@@ -213,7 +213,7 @@ pub(super) async fn run_reindex(
         if let Some(reason) = super::walk_bound::zero_files_reason(
             &handle.root_path,
             total,
-            walk.cloud_only,
+            walk.cloud_only.len(),
             budget.is_err(),
         ) {
             diag.last_walk_error = Some(reason);
@@ -356,7 +356,9 @@ pub(super) async fn run_reindex(
             "event": "walk_complete",
             "total_files": total,
             // #13137: dataless files the walk skipped without reading.
-            "skipped_cloud_only": walk.cloud_only,
+            "skipped_cloud_only": walk.cloud_only.len(),
+            // #13170: per-reason skip counts for the CLI's one-line summary.
+            "skipped_by_reason": handle.walk_diagnostics.read().await.skipped_by_reason.clone(),
             "index_id": index_id.0,
         }))
         .await;

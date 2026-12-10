@@ -198,13 +198,14 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
     let mut walked_files: Vec<PathBuf> = Vec::new();
     let mut total_skipped_dirs: usize = 0;
     let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
-    let mut cloud_only = 0usize;
+    let (mut cloud_only, mut unsupported_ext) = (Vec::new(), 0usize);
     let walk_opts = walk_options(handle);
     for subtree in &include_paths {
         let w = walk_source_files_with_options(subtree, &walk_opts);
         walked_files.extend(w.files);
         oversized.extend(w.oversized);
-        cloud_only += w.cloud_only;
+        cloud_only.extend(w.cloud_only);
+        unsupported_ext += w.unsupported_ext;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
     }
 
@@ -213,6 +214,10 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
     oversized.retain(|(path, _)| configured_file(handle, path));
     oversized.sort();
     oversized.dedup();
+    // #13170: the hydrate phase downloads only what the index would admit.
+    cloud_only.retain(|(path, _)| configured_file(handle, path));
+    cloud_only.sort();
+    cloud_only.dedup();
 
     // De-duplicate when multiple `include_paths` overlap.
     walked_files.sort();
@@ -223,6 +228,7 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         skipped_dirs: total_skipped_dirs,
         oversized,
         cloud_only,
+        unsupported_ext,
     };
     (walked, missing)
 }

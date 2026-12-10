@@ -25,6 +25,7 @@ use std::time::Duration;
 use crate::core::bounded_io::run_bounded;
 pub(super) use crate::core::bounded_io::BoundedError;
 use crate::core::registry::IndexHandle;
+use crate::service::index_budget::IndexBudget;
 use crate::service::walker::WalkResult;
 
 /// Environment variable naming the walk deadline in seconds; `0` disables it.
@@ -85,9 +86,12 @@ pub(super) fn walk_deadline_from(raw: Option<&str>) -> Option<Duration> {
 ///
 /// What: the budget verdict is `Err(reason)` when the tree is over budget or
 /// when the deadline passed (with an empty walk). Panics and runtime shutdown
-/// come back as [`BoundedError`].
+/// come back as [`BoundedError`]. #13170: for a root with a download budget
+/// the walk is followed, under the same [`WalkClaim`], by the hydrate phase
+/// and a second walk that admits the downloaded files; the budget is the
+/// root's own ([`IndexBudget::for_root`]).
 /// Test: `stalled_walk_times_out_without_blocking_other_tasks` covers the
-/// bound; the walk and budget are covered by the reindex suites.
+/// bound; `opted_root_downloads_and_indexes`, `non_opted_root_downloads_nothing`.
 pub(super) async fn walk_and_budget(
     handle: Arc<IndexHandle>,
 ) -> Result<(WalkResult, Result<(), String>), BoundedError> {
@@ -101,20 +105,65 @@ pub(super) async fn walk_and_budget(
         tracing::warn!("reindex[{id}]: {reason}");
         return Ok((empty_walk(), Err(reason)));
     };
-    let walked = run_bounded(
+    // #13170: read once per reindex; honoured on an exact allowlist match only.
+    let download = crate::allowlist::download_budget_for_root(&handle.root_path);
+    let budget = IndexBudget::from_env().with_download_budget(download);
+    let Some(download) = download else {
+        let walked = bounded_walk(Arc::clone(&handle), claim, budget, None, limit).await;
+        let (walk, verdict, ()) = timed_out(&id, walked)?;
+        log_skips(&handle).await;
+        return Ok((walk, verdict));
+    };
+    // First walk: list the dataless files; the claim comes back out with it.
+    let h = Arc::clone(&handle);
+    let first = run_bounded(
+        move || (super::orchestrator::collect_files_to_index(&h), claim),
+        limit,
+    )
+    .await;
+    let (walk, claim) = match first {
+        Ok(pair) => pair,
+        Err(e) => return timed_out::<()>(&id, Err(e)).map(|(w, v, ())| (w, v)),
+    };
+    let hydrated = super::hydrate_root::hydrate_root(&handle, &walk, download).await;
+    let record = hydrated.record.clone();
+    let walked = bounded_walk(Arc::clone(&handle), claim, budget, record, limit).await;
+    let (walk, verdict, _) = timed_out(&id, walked)?;
+    record_hydrate_skips(&handle, &hydrated).await;
+    Ok((walk, verdict))
+}
+
+/// Walk, update the hydrate record when one is given, and check `budget`;
+/// the claim is held until the blocking thread ends.
+async fn bounded_walk(
+    handle: Arc<IndexHandle>,
+    claim: WalkClaim,
+    budget: IndexBudget,
+    record: Option<(std::path::PathBuf, super::hydrate_root::HydrateRecord)>,
+    limit: Option<Duration>,
+) -> Result<(WalkResult, Result<(), String>, ()), BoundedError> {
+    run_bounded(
         move || {
             // Held until this thread ends, even after the caller gave up.
             let _claim = claim;
             let walk = super::orchestrator::collect_files_to_index(&handle);
+            if let Some((path, old)) = record {
+                super::hydrate_root::update_record(&handle, &path, &old, &walk);
+            }
             // #4356: refuse a tree too large to index completely.
-            let budget = crate::service::index_budget::IndexBudget::from_env()
-                .check(&walk.files)
-                .map_err(|over| over.to_string());
-            (walk, budget)
+            let verdict = budget.check(&walk.files).map_err(|over| over.to_string());
+            (walk, verdict, ())
         },
         limit,
     )
-    .await;
+    .await
+}
+
+/// Map a walk deadline to an empty walk refused with the reason.
+fn timed_out<T: Default>(
+    id: &str,
+    walked: Result<(WalkResult, Result<(), String>, T), BoundedError>,
+) -> Result<(WalkResult, Result<(), String>, T), BoundedError> {
     match walked {
         Err(BoundedError::TimedOut(limit)) => {
             let reason = format!(
@@ -124,9 +173,38 @@ pub(super) async fn walk_and_budget(
                 limit.as_secs()
             );
             tracing::warn!("reindex[{id}]: {reason}");
-            Ok((empty_walk(), Err(reason)))
+            Ok((empty_walk(), Err(reason), T::default()))
         }
         other => other,
+    }
+}
+
+/// #13170: replace the `cloud_only` reason of an opted-in root with what the
+/// hydrate phase did, and log the per-reason summary once.
+async fn record_hydrate_skips(handle: &IndexHandle, hydrated: &super::hydrate_root::RootHydrate) {
+    if hydrated.ran {
+        let mut diag = handle.walk_diagnostics.write().await;
+        diag.skipped_by_reason.remove("cloud_only");
+        diag.add_skip(
+            "exceeds_size_limit",
+            hydrated.over_cap.0,
+            hydrated.over_cap.1,
+        );
+        for (reason, (files, bytes)) in &hydrated.outcome.skipped {
+            diag.add_skip(reason.key(), *files, *bytes);
+        }
+    }
+    log_skips(handle).await;
+}
+
+/// #13170: the one log line per reindex naming every skip reason.
+async fn log_skips(handle: &IndexHandle) {
+    let summary = handle.walk_diagnostics.read().await.skip_summary();
+    if !summary.is_empty() {
+        tracing::info!(
+            "reindex[{}]: skipped by reason: {summary} (#13170)",
+            handle.id
+        );
     }
 }
 
@@ -162,7 +240,8 @@ fn empty_walk() -> WalkResult {
         files: Vec::new(),
         skipped_dirs: 0,
         oversized: Vec::new(),
-        cloud_only: 0,
+        cloud_only: Vec::new(),
+        unsupported_ext: 0,
     }
 }
 

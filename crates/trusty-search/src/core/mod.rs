@@ -5,6 +5,8 @@ pub mod bounded_io;
 pub mod chunk_id;
 pub mod chunker;
 pub mod classifier;
+// #13170: download a dataless file on a thread allowed to materialize it.
+pub mod cloud_fetch;
 // #13137: cloud-only (dataless) file detection for the walker and reads.
 pub mod cloud_file;
 #[cfg(feature = "clustering")]

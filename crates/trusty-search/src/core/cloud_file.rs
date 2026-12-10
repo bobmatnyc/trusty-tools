@@ -39,6 +39,19 @@ pub(crate) fn mark_dataless_for_test(path: &std::path::Path) -> DatalessMark {
     DatalessMark(key)
 }
 
+/// Test seam (#13170): clear `path`'s mark early, as a download would.
+#[cfg(test)]
+pub(crate) fn unmark_for_test(path: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let key = (meta.dev(), meta.ino());
+        TEST_DATALESS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|k| *k != key);
+    }
+}
+
 /// Guard from [`mark_dataless_for_test`]; dropping it clears the mark.
 #[cfg(test)]
 pub(crate) struct DatalessMark((u64, u64));
