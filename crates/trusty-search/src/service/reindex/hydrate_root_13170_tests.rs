@@ -74,6 +74,7 @@ async fn skips(handle: &IndexHandle) -> std::collections::BTreeMap<String, Reaso
 
 /// Without the opt-in nothing is downloaded and the #13137 report stands.
 #[tokio::test]
+#[serial_test::parallel]
 async fn non_opted_root_downloads_nothing() {
     let (_dir, root) = canonical_tempdir();
     std::fs::write(root.join("local.rs"), "fn local() {}").expect("write");
@@ -115,6 +116,7 @@ async fn non_opted_root_downloads_nothing() {
 /// An opted-in root downloads its cloud-only documents within the budget and
 /// the walk then admits them; the rest is reported by reason in the status shape.
 #[tokio::test]
+#[serial_test::parallel]
 async fn opted_root_downloads_and_indexes() {
     let (_dir, root) = canonical_tempdir();
     let small = root.join("a-notes.md");
@@ -169,6 +171,7 @@ async fn opted_root_downloads_and_indexes() {
 /// A phase that ran out of time leaves the files `not_yet_downloaded`; the
 /// next reindex downloads them.
 #[tokio::test]
+#[serial_test::parallel]
 async fn phase_deadline_resumes_on_the_next_reindex() {
     let (_dir, root) = canonical_tempdir();
     let doc = root.join("later.md");
@@ -209,6 +212,7 @@ async fn phase_deadline_resumes_on_the_next_reindex() {
 /// An indexed file the provider evicted is not a candidate while its (mtime,
 /// size) matches the record; once it changes, or if it was never indexed, it is.
 #[test]
+#[serial_test::parallel]
 fn unchanged_evicted_file_is_not_downloaded_again() {
     let (dir, root) = canonical_tempdir();
     let doc = root.join("doc.md");

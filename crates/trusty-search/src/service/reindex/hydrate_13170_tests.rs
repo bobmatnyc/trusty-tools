@@ -59,6 +59,7 @@ fn names(paths: &[PathBuf]) -> Vec<String> {
 /// The budget stops downloads at the limit; a smaller later file still fits,
 /// and the rest are reported as `budget` with their bytes.
 #[tokio::test]
+#[serial_test::parallel]
 async fn budget_stops_at_the_limit_and_reports_the_rest() {
     let list = cands(&[("a.md", 100), ("b.md", 100), ("c.md", 100), ("d.md", 10)]);
     let out = hydrate(
@@ -77,6 +78,7 @@ async fn budget_stops_at_the_limit_and_reports_the_rest() {
 
 /// A file whose download would take free space under the floor is skipped.
 #[tokio::test]
+#[serial_test::parallel]
 async fn disk_floor_skips_a_file() {
     let used = Arc::new(AtomicU64::new(0));
     let (u1, u2) = (Arc::clone(&used), Arc::clone(&used));
@@ -102,6 +104,7 @@ async fn disk_floor_skips_a_file() {
 /// A stalled download is skipped at the per-file deadline and the phase moves
 /// on; the stalled thread keeps its slot until it ends.
 #[tokio::test]
+#[serial_test::parallel]
 async fn stalled_fetch_is_released_at_its_deadline() {
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = Arc::new(Mutex::new(release_rx));
@@ -137,6 +140,7 @@ async fn stalled_fetch_is_released_at_its_deadline() {
 /// by a stalled download the rest wait for the next run, and reads (another
 /// index's indexing) are not blocked meanwhile.
 #[tokio::test]
+#[serial_test::parallel]
 async fn download_slots_cap_concurrency() {
     let (live, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (l, pk) = (Arc::clone(&live), Arc::clone(&peak));
@@ -205,6 +209,7 @@ async fn download_slots_cap_concurrency() {
 /// The phase deadline leaves the remaining files as `not_yet_downloaded`;
 /// files already downloaded stay downloaded, and a later run takes the rest.
 #[tokio::test]
+#[serial_test::parallel]
 async fn phase_deadline_leaves_the_rest_for_the_next_run() {
     let fetch: FetchFn = Arc::new(|_: &Path| {
         std::thread::sleep(Duration::from_millis(150));
@@ -244,6 +249,7 @@ async fn phase_deadline_leaves_the_rest_for_the_next_run() {
 /// The materialize policy is set on the download threads, and the fetch runs
 /// under it; the caller's thread and the read slots never get it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn policy_is_set_on_hydrate_threads_only() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = Arc::clone(&seen);
