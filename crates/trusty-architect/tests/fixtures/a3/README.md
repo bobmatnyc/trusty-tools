@@ -10,6 +10,12 @@ prototype directory by copying the live `scripts/` and checking out those two
 files at 988152c. Do not edit them by hand,
 and never regenerate them from the Rust.
 
+#11826 regenerated them from the live `scripts/` (Architect commit
+67b4e04d13) with no pinned siblings: the live `fleet-poll.py` calls
+`input_state.rule_label`, which the 988152c `input-state.py` lacks. Only
+`band.jsonl`, `host.jsonl` and `corpus_a3.json` changed, all from the
+owner-ruled swap memory gate (D0w).
+
 `regen_a3.py` imports the prototype read-only (`-B`, `-I`,
 `sys.dont_write_bytecode`), points `SUPERVISOR_INBOX_DIR`, `poll.log` and
 `events.jsonl` at a system tempdir before any call, replaces the clock with a

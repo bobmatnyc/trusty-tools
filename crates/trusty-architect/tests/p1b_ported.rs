@@ -45,12 +45,16 @@ fn info() -> PaneInfo {
 // --- scripts/test_fleet_poll_band.py ---------------------------------------------
 
 fn band(pages: f64) -> &'static str {
+    band_at(Some(60.0), pages)
+}
+
+fn band_at(mem: Option<f64>, pages: f64) -> &'static str {
     builder_band(
         &BandConfig::default(),
         2.0,
         16,
         500.0,
-        Some(60.0),
+        mem,
         Some(pages),
         Some("open"),
     )
@@ -65,11 +69,30 @@ fn test_tiny_swap_deltas_do_not_stop_band() {
     }
 }
 
-// Python: test_large_swap_delta_stops_band
+// #11826: D0w replaced test_large_swap_delta_stops_band with these four.
+// Python: test_swap_burst_with_ample_free_memory_does_not_stop
 #[test]
-fn test_large_swap_delta_stops_band() {
-    assert_eq!(band(BAND_SWAP_ACTIVE_PAGES), "stop");
-    assert_eq!(band(5000.0), "stop");
+fn test_swap_burst_with_ample_free_memory_does_not_stop() {
+    assert_eq!(band_at(Some(95.0), 5000.0), "open");
+}
+
+// Python: test_swap_burst_with_low_free_memory_stops
+#[test]
+fn test_swap_burst_with_low_free_memory_stops() {
+    assert_eq!(band_at(Some(15.0), BAND_SWAP_ACTIVE_PAGES), "stop");
+    assert_eq!(band_at(Some(15.0), 5000.0), "stop");
+}
+
+// Python: test_swap_burst_with_unknown_free_memory_stops
+#[test]
+fn test_swap_burst_with_unknown_free_memory_stops() {
+    assert_eq!(band_at(None, 5000.0), "stop");
+}
+
+// Python: test_low_memory_alone_stops
+#[test]
+fn test_low_memory_alone_stops() {
+    assert_eq!(band_at(Some(5.0), 0.0), "stop");
 }
 
 // --- scripts/test_fleet_poll_ctx.py ----------------------------------------------
@@ -228,19 +251,21 @@ fn test_wake_alerts_deduped_capped_and_counted() {
 // Python: test_idle_swap_does_not_hold_band_at_stop
 #[test]
 fn test_idle_swap_does_not_hold_band_at_stop() {
-    let b = |pages: f64| {
+    let b = |mem: Option<f64>, pages: f64| {
         builder_band(
             &BandConfig::default(),
             2.0,
             16,
             500.0,
-            Some(60.0),
+            mem,
             Some(pages),
             Some("stop"),
         )
     };
-    assert_eq!(b(0.0).as_str(), "open");
-    assert_eq!(b(300.0).as_str(), "stop");
+    assert_eq!(b(Some(60.0), 0.0).as_str(), "open");
+    // #11826 (D0w): activity counts only under 20% free; unknown memory still stops.
+    assert_eq!(b(Some(60.0), 300.0).as_str(), "open");
+    assert_eq!(b(None, 300.0).as_str(), "stop");
 }
 
 /// The delta of two `vm_stat` reads.
