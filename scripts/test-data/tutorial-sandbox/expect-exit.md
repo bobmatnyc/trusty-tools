@@ -11,9 +11,10 @@ order: 15
 
 <!-- tutorial-exit: 1 -->
 ```bash
+mkdir -p ~/declared-dir && cd ~/declared-dir
+export DECLARED_VAR=declared-state
 echo declared-ran
 sh -c 'exit 1'
-echo after-the-declared-exit
 ```
 
 ## 2. Either Exit, Exporting a Secret
@@ -29,5 +30,7 @@ echo "$LATE_DECL_SECRET"
 ## 3. The Session Carries On
 
 ```bash
-echo session-carried-on
+test "$(pwd)" = "$HOME/declared-dir"
+test "$DECLARED_VAR" = declared-state
+echo "session-carried-on: $DECLARED_VAR in $(basename "$(pwd)")"
 ```

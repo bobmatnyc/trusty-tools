@@ -14,11 +14,12 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   columns) is refused, never skipped, and so is a tutorial with no step to run on
   --platform. The run stops at the first step that exits non-zero, that ends the shell,
   or that outlives --step-timeout (status "timeout", not a wrong exit).
-  Expected exit (#12896): an HTML comment `<!-- tutorial-exit: 1 -->` (or `0,1`, codes
+  Expected exit (#13251): an HTML comment `<!-- tutorial-exit: 1 -->` (or `0,1`, codes
   0-255) as the last non-blank line above a ```bash fence, or above its `On macOS:` line,
-  declares the exits that pass; the site renders nothing for it. Such a step runs in a
-  subshell under set -e: its exit ends the step, not the session, so a `cd`, variable or
-  function it sets does not carry to later steps. Any other exit fails the run. A comment
+  declares the exits that pass; the site renders nothing for it. Such a step runs in the
+  same shell with set -e off: every command in it runs, its exit is its last command's
+  status, and a `cd`, variable or function it sets carries to later steps as for any step.
+  An `exit` in it still ends the shell. Any other exit fails the run. A comment
   that no ```bash fence follows, or a malformed one, is refused (exit 2).
   Environment: a fresh root from mkdtemp, HOME <root>/h: /Users/Shared/.tsb/t.XXXXXXXX on
   macOS (HOME's length never depends on the user's home), ~/.tsb/t.XXXXXXXX on Linux (~ is
@@ -308,7 +309,7 @@ class Session:
         res = record(block, "pass")
         start = time.monotonic()
         try:
-            fn = "__ts_step_sub" if block.expect_exit else "__ts_step"  # #12896: session survives
+            fn = "__ts_step_declared" if block.expect_exit else "__ts_step"  # #13251
             self._send(f"{fn} {script} {out} {envf}\n")
             res.exit_code = self._wait_done(timeout)
             if res.exit_code is None:

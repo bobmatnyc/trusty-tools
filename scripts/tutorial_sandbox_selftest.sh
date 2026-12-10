@@ -41,6 +41,8 @@
 #     expect-exit-match    a step declared 1 that exits 1 passes and the session
 #                          carries on; transcript records expected and actual
 #     expect-exit-redact   a secret a declared step exports is still redacted
+#     expect-exit-state    a declared step's cd and exported variable carry to
+#                          the next step, as an undeclared step's do
 #     expect-exit-mismatch a step declared 1 that exits 0 fails, records both
 #     expect-exit-undeclared  an undeclared step exiting 3 fails, expected_exit null
 #     step-timeout         a hung step is status "timeout", not a wrong exit
@@ -229,8 +231,8 @@ for name, text in bad.items():
 if [ $? -eq 0 ]; then ok expect-exit-parse; else bad expect-exit-parse "$WORK/expect-parse.out"; fi
 python3 "$RUNNER" "$FIX/expect-exit.md" --platform mac --plan >"$WORK/plan-expect.out" 2>&1
 if grep -q '^run step 1 line 13 \[all\] exit 1 1\. Exit 1 as Declared$' "$WORK/plan-expect.out" \
-  && grep -q '^run step 2 line 24 \[mac\] exit 0,75 ' "$WORK/plan-expect.out" \
-  && grep -q '^run step 3 line 31 \[all\] exit 0 ' "$WORK/plan-expect.out"; then
+  && grep -q '^run step 2 line 25 \[mac\] exit 0,75 ' "$WORK/plan-expect.out" \
+  && grep -q '^run step 3 line 32 \[all\] exit 0 ' "$WORK/plan-expect.out"; then
   ok plan-expect-exit
 else
   bad plan-expect-exit "$WORK/plan-expect.out"
@@ -333,10 +335,16 @@ runit expect "$FIX/expect-exit.md" --platform mac --out "$WORK/expect" --watch "
 T="$WORK/expect/transcript.json"
 if [ "$(rc expect)" = 0 ] && tj "$T" '(lambda s: s[0]["status"] == "pass" and s[0]["expected_exit"] == [1]
     and s[0]["exit_code"] == 1 and s[0]["output"] == "declared-ran\n" and s[1]["expected_exit"] == [0, 75]
-    and s[1]["exit_code"] == 0 and s[2]["status"] == "pass" and s[2]["output"] == "session-carried-on\n")(t["steps"])'; then
+    and s[1]["exit_code"] == 0 and s[2]["status"] == "pass")(t["steps"])'; then
   ok expect-exit-match
 else
   bad expect-exit-match "$WORK/expect.stderr"
+fi
+if [ "$(rc expect)" = 0 ] \
+  && tj "$T" 't["steps"][2]["output"] == "session-carried-on: declared-state in declared-dir\n"'; then
+  ok expect-exit-state
+else
+  bad expect-exit-state "$T"
 fi
 if [ "$(rc expect)" = 0 ] && ! grep -q 'late-decl-secret-123' "$T" && grep -q 'REDACTED:LATE_DECL_SECRET' "$T"; then
   ok expect-exit-redact

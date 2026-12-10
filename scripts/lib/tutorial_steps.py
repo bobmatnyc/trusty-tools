@@ -34,9 +34,9 @@ MIN_SECRET_LEN = 4
 # The session prelude. __ts_step sources one step file under set -e: a failing
 # command ends the shell with its status, which the runner reads as the step's
 # exit code. A step that turns set -e off still reports its last status.
-# __ts_step_sub runs a step that declares its exit (#12896) in a subshell under
-# set -e, so a non-zero exit ends the step, not the session; the subshell dumps
-# its own environment, so a secret it exports is still redacted.
+# __ts_step_declared runs a step that declares its exit (#13251) in the same
+# shell with set -e off, so a non-zero exit ends neither the step nor the
+# session; its status is the last command's, and its shell state carries.
 PRELUDE = """__ts_envdump() {
   local n
   for n in $(compgen -e); do printf '%s=%s\\0' "$n" "${!n}"; done > "$1"
@@ -49,12 +49,11 @@ __ts_step() {
   __ts_envdump "$3"
   printf '__TS_DONE__ %s\\n' "$__ts_rc"
 }
-__ts_step_sub() {
+__ts_step_declared() {
   set +e
-  rm -f "$3"
-  ( trap '__ts_envdump "$3"' EXIT; set -e; . "$1" ) >"$2" 2>&1 </dev/null
+  . "$1" >"$2" 2>&1 </dev/null
   __ts_rc=$?
-  [ -e "$3" ] || __ts_envdump "$3"
+  __ts_envdump "$3"
   printf '__TS_DONE__ %s\\n' "$__ts_rc"
 }
 trap '__ts_envdump "RUNNER/env-exit"' EXIT
@@ -66,7 +65,7 @@ printf '__TS_DONE__ 0\\n'
 FENCE_OPEN = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 BASH_LIKE = re.compile(r"^\s*(`{3,}|~{3,})\s*bash", re.IGNORECASE)
 PLATFORM_MARKERS = {"On macOS:": "mac", "On Linux:": "linux"}
-# #12896: `<!-- tutorial-exit: 1 -->` (or `0,1`) directly above a ```bash fence.
+# #13251: `<!-- tutorial-exit: 1 -->` (or `0,1`) directly above a ```bash fence.
 EXPECT_EXIT = re.compile(r"^\s*<!--\s*tutorial-exit\b(.*)$")
 EXPECT_BODY = re.compile(r":\s*(\d{1,3}(?:\s*,\s*\d{1,3})*)\s*-->\s*$")
 LSOF = "/usr/sbin/lsof"
