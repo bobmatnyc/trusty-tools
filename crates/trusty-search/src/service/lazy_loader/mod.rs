@@ -30,6 +30,8 @@
 
 mod env;
 mod loader;
+// #13216: a park closes the corpus before it reports success.
+mod park_close;
 mod residency;
 mod store;
 

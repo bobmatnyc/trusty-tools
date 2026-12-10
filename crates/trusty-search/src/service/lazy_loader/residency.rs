@@ -485,12 +485,19 @@ pub fn ids_to_park(
 /// open: `persist_before_park` is a filesystem write, and a reindex request
 /// landing during it spawns against the SAME `Arc<IndexHandle>` — so the
 /// step-2 `Arc::ptr_eq` guard matches and the detach succeeds mid-reindex.
+/// Corpus close (#13216): a park that detached the expected handle then
+/// takes the redb corpus store out of its indexer and waits up to
+/// `PARK_CLOSE_WAIT` for the last strong reference to drop. Only then does it
+/// return `true`. A holder that outlives the bound rolls the park back: store
+/// and handle go back, the cold entry is reaped, and `false` is returned.
 /// Test: `cold_park_index_moves_hot_to_cold`,
 /// `cold_park_index_absent_returns_false_and_leaves_no_stray_entry`,
 /// `cold_park_index_never_orphans_a_racing_cold_load`,
 /// `cold_park_index_restores_concurrently_swapped_handle_instead_of_orphaning`,
 /// `cold_park_index_handler_reap_guarded_before_park_never_orphans` (round 5),
 /// `sweep_aborts_park_when_a_reindex_starts_inside_the_park_window` (#6957);
+/// `tests_13216::staged_swap_park_with_a_held_handle_reloads_and_serves`,
+/// `tests_13216::park_rolls_back_while_a_store_clone_is_held` (#13216);
 /// full disk-round-trip coverage in `tests/residency_cold_park.rs`.
 pub async fn cold_park_index(
     id: &IndexId,
@@ -666,7 +673,22 @@ pub(crate) async fn cold_park_index_inner(
     match handle {
         Some(h) if Arc::ptr_eq(&h, &expected) => {
             // We parked the exact handle we observed at entry. Normal path.
-            true
+            // #13216: close the corpus before reporting success; a holder that
+            // outlives the bound rolls the park back, never leaving index.redb
+            // open behind a cold entry.
+            if super::park_close::close_corpus_for_park(id, &h, super::park_close::PARK_CLOSE_WAIT)
+                .await
+            {
+                return true;
+            }
+            // #13216: rollback — the store is back in the indexer; put the
+            // handle back unless a concurrent registration took the id, then
+            // reap our own cold entry (identity-guarded).
+            if registry.get(id).is_none() {
+                registry.restore(h);
+            }
+            cold_store.mark_loaded_if(id, own_token);
+            false
         }
         Some(h) => {
             // A concurrent create/relocate/reindex-override swapped in a
