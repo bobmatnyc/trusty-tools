@@ -27,6 +27,8 @@
 //! [`clipboard::run`] on the broker's pasteboard (size cap, redaction), not
 //! by the daemon.
 //! `list_displays` (#13161) is answered by the broker from [`host::HostProbe`].
+//! `check_permissions` (#13162) is sent [`permissions::driver_args`] only, and
+//! its reply is replaced by [`permissions::report`].
 //! A counted call (#12941, [`action_cap::is_counted`]) past the grant's cap is
 //! refused `action_cap_reached` after the scope gates; one that passes every
 //! gate writes its count to `grants.json` just before `forward`, and a failed
@@ -50,6 +52,7 @@ use crate::host;
 use crate::journal::{self, Outcome};
 use crate::launcher::Launcher;
 use crate::menu;
+use crate::permissions;
 use crate::pointer;
 use crate::policy::{self, Verdict};
 use crate::redact::{redact_reply, strip_markdown};
@@ -109,6 +112,10 @@ fn driver_request(tool: &str, args: &Map<String, Value>) -> (&'static str, Value
     }
     if pointer::is_pointer_tool(tool) {
         return pointer::driver_args(tool, args);
+    }
+    if tool == permissions::DRIVER_TOOL {
+        // #13162: never the agent's arguments; a status read cannot prompt.
+        return (permissions::DRIVER_TOOL, permissions::driver_args());
     }
     let mut args = args.clone();
     if IMAGE_READ_TOOLS.contains(&tool) {
@@ -379,6 +386,10 @@ impl<L: Launcher> Inner<L> {
         } else {
             self.drive(driver_tool, &driver_args, grant.scope)
         };
+        if tool == permissions::DRIVER_TOOL && reply["ok"] == json!(true) {
+            // #13162: three statuses, the third from the broker's own preflight.
+            reply["result"] = permissions::report(&reply["result"], self.host.post_event_access());
+        }
         if !shot {
             strip_images(&mut reply["result"]);
         }

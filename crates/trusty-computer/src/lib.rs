@@ -63,6 +63,7 @@ pub mod mcp;
 pub mod menu;
 pub mod operator_cli;
 pub mod peer;
+pub mod permissions;
 pub mod pointer;
 pub mod policy;
 mod policy_rules;

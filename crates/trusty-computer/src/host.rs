@@ -1,4 +1,5 @@
-//! Facts the broker reads from macOS itself: the display list (#13161).
+//! Facts the broker reads from macOS itself: the display list (#13161) and
+//! its own Event Synthesizing permission (#13162).
 //!
 //! Why: cua-driver 0.23.2's `get_screen_size` reports the main display only,
 //! and the bounded daemon runs with `display: false`, so an agent cannot learn
@@ -10,7 +11,9 @@
 //! operator names it in the grant. [`displays_reply`] turns a read into the
 //! agent's answer: each display's id, origin and size in desktop points, its
 //! size in backing pixels, and its scale factor.
-//! Test: `tests/displays.rs`.
+//! #13162: [`HostProbe::post_event_access`] is `CGPreflightPostEventAccess`,
+//! a status read that never shows a prompt; the request API is never linked.
+//! Test: `tests/displays.rs`, `tests/permissions.rs`.
 
 use serde_json::{Value, json};
 
@@ -48,6 +51,9 @@ impl Display {
 pub trait HostProbe: Send + Sync {
     /// Every active display, the main one included.
     fn displays(&self) -> Result<Vec<Display>, String>;
+    /// This process's Event Synthesizing (post-event) permission; `None` when
+    /// it cannot be read. Never prompts (#13162).
+    fn post_event_access(&self) -> Option<bool>;
 }
 
 /// The CoreGraphics reader.
@@ -57,6 +63,10 @@ pub struct SystemHost;
 impl HostProbe for SystemHost {
     fn displays(&self) -> Result<Vec<Display>, String> {
         cg::displays()
+    }
+
+    fn post_event_access(&self) -> Option<bool> {
+        cg::post_event_access()
     }
 }
 
@@ -105,6 +115,10 @@ mod cg {
     pub fn displays() -> Result<Vec<super::Display>, String> {
         Err("displays are read on macOS only".into())
     }
+
+    pub fn post_event_access() -> Option<bool> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -130,6 +144,14 @@ mod cg {
         fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
         fn CGDisplayModeGetPixelHeight(mode: *const c_void) -> usize;
         fn CGDisplayModeRelease(mode: *const c_void);
+        // #13162: the preflight only; CGRequestPostEventAccess would prompt.
+        fn CGPreflightPostEventAccess() -> bool;
+    }
+
+    /// This process's post-event permission, read without a prompt.
+    pub fn post_event_access() -> Option<bool> {
+        // SAFETY: no argument; a status read of this process's TCC record.
+        Some(unsafe { CGPreflightPostEventAccess() })
     }
 
     /// Every active display; any display without a readable mode fails the read.

@@ -722,6 +722,20 @@
   }
  },
  {
+  "name": "computer_permissions",
+  "description": "Status of the three macOS permissions computer use needs: accessibility and screen_recording as the driver holds them, and event_synthesizing as the broker holds it; each is granted, denied or unknown. Read-only, when the grant names check_permissions; never shows a permission prompt and takes no argument.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
   "name": "computer_wait",
   "description": "Sleep up to 5 s in the broker; keeps the lease alive.",
   "inputSchema": {

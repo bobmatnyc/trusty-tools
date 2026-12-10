@@ -234,6 +234,8 @@ impl Quitter for FakeQuitter {
 /// Host facts the test sets (#13161); no display until set.
 pub struct FakeHost {
     pub displays: Mutex<Result<Vec<Display>, String>>,
+    /// #13162: the post-event preflight answer.
+    pub post_event: Mutex<Option<bool>>,
     /// Display reads answered so far.
     pub reads: AtomicU64,
 }
@@ -242,6 +244,7 @@ impl Default for FakeHost {
     fn default() -> FakeHost {
         FakeHost {
             displays: Mutex::new(Ok(Vec::new())),
+            post_event: Mutex::new(None),
             reads: AtomicU64::new(0),
         }
     }
@@ -251,6 +254,10 @@ impl HostProbe for FakeHost {
     fn displays(&self) -> Result<Vec<Display>, String> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.displays.lock().expect("displays").clone()
+    }
+
+    fn post_event_access(&self) -> Option<bool> {
+        *self.post_event.lock().expect("post_event")
     }
 }
 

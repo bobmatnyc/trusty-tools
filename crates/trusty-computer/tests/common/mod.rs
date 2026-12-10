@@ -381,6 +381,13 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
         return json!({"ok": true, "result": {"structuredContent": {"windows": windows}}});
     }
+    if name == "check_permissions" {
+        // #13162: the 0.23.2 read-only shape (booleans from the TCC preflights).
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": "permissions"}],
+            "structuredContent": {"accessibility": true, "screen_recording": false,
+                "screen_recording_capturable": null, "direct_capture_status": "not_checked",
+                "source": "daemon"}}});
+    }
     let token = args.get("element_token").and_then(Value::as_str);
     if let Some(fixture) = state.fixture.as_mut() {
         if name == "click" && token == Some("tok-button") {

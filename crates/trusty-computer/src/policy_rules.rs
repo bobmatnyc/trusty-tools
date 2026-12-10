@@ -63,10 +63,11 @@ pub static RULES: [Rule; 56] = [
     allow("list_sessions", "content-free session list"),
     allow("start_session", "lifecycle only"),
     allow("end_session", "lifecycle only"),
+    // #13162: the broker sends its own read-only arguments; any other key is refused.
     filter(
         "check_permissions",
         "status only; prompt flags refused",
-        &[no_prompt],
+        &[no_prompt, crate::permissions::permission_args],
     ),
     // Observation scoped to a granted pid.
     filter(
