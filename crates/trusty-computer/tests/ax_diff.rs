@@ -186,3 +186,83 @@ fn held_token_of_unchanged_element_still_clicks() {
     assert_eq!(rig.click("c3", &held)["ok"], true);
     assert_eq!(rig.fixture()["clicks"], 2);
 }
+
+/// A window holding `rows` list rows, each with an identical Delete button.
+fn list(rows: usize) -> Value {
+    let window = json!({"element_index": 0, "role": "AXWindow", "label": "fixture",
+        "parent_index": null, "element_token": "tok-0"});
+    let mut out = vec![window];
+    for r in 0..rows {
+        let row = 1 + 2 * r;
+        out.push(
+            json!({"element_index": row, "role": "AXRow", "label": "item",
+            "parent_index": 0, "element_token": format!("tok-{row}")}),
+        );
+        out.push(
+            json!({"element_index": row + 1, "role": "AXButton", "label": "Delete",
+            "parent_index": row, "element_token": format!("tok-{}", row + 1)}),
+        );
+    }
+    Value::Array(out)
+}
+
+/// The `element_token`s of a list of elements.
+fn tokens(list: &Value) -> Vec<&str> {
+    list.as_array()
+        .expect("list")
+        .iter()
+        .filter_map(|e| e["element_token"].as_str())
+        .collect()
+}
+
+#[test]
+fn repeated_element_is_never_paired_by_position() {
+    let mut rig = Rig::new();
+    rig.daemon(|d| {
+        d.fresh_tokens();
+        d.set_elements(list(3));
+    });
+    read(&mut rig, "r1", json!(false));
+    // Row 1 is deleted; rows 2 and 3 move up and take its indexes.
+    rig.daemon(|d| d.set_elements(list(2)));
+    let diff = read(&mut rig, "r2", json!(true));
+    let d = &diff["structuredContent"]["diff"];
+    assert_eq!(
+        tokens(&d["added"]),
+        ["s2:tok-1", "s2:tok-2", "s2:tok-3", "s2:tok-4"],
+        "{d}"
+    );
+    let old = [
+        "s1:tok-1", "s1:tok-2", "s1:tok-3", "s1:tok-4", "s1:tok-5", "s1:tok-6",
+    ];
+    assert_eq!(tokens(&d["removed"]), old, "{d}");
+    assert_eq!(d["unchanged"], 1);
+    // Row 2's Delete, held as s1:tok-4, is refused, never sent to row 3's.
+    let click = rig.click("c1", "s1:tok-4");
+    assert_eq!(click["code"], "token_not_exposed", "{click}");
+    assert!(!rig.agent_calls().contains(&"click".to_owned()));
+}
+
+#[test]
+fn held_token_reused_by_a_new_element_gives_a_full_read() {
+    let mut rig = Rig::new();
+    let window = json!({"element_index": 0, "role": "AXWindow", "label": "fixture",
+        "parent_index": null, "element_token": "tok-w"});
+    let a = |t: &str| {
+        json!({"element_index": 1, "role": "AXButton", "label": "A",
+        "parent_index": 0, "element_token": t})
+    };
+    rig.daemon(|d| d.set_elements(json!([window, a("tok-a")])));
+    read(&mut rig, "r1", json!(false));
+    // A keeps its place under a new token; new button B takes A's old one.
+    let b = json!({"element_index": 2, "role": "AXButton", "label": "B",
+        "parent_index": 0, "element_token": "tok-a"});
+    rig.daemon(|d| d.set_elements(json!([window, a("tok-b"), b])));
+    let full = read(&mut rig, "r2", json!(true));
+    let sc = &full["structuredContent"];
+    assert_eq!(sc["diff"], json!({"baseline": false}), "{full}");
+    assert_eq!(tokens(&sc["elements"]), ["tok-w", "tok-b", "tok-a"]);
+    // tok-a now names B as the driver says; it is not mapped to A.
+    assert_eq!(rig.click("c1", "tok-a")["ok"], true);
+    assert!(last_done(&rig, "click").get("token_remapped").is_none());
+}

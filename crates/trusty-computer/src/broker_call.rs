@@ -187,6 +187,7 @@ impl<L: Launcher> Inner<L> {
     ) -> Value {
         let revoked = self.grants.revoke(grant_id);
         self.journals.remove(grant_id);
+        self.ax_bases.remove(grant_id);
         self.consent.drop_codes(grant_id);
         let moved = self.lease.drop_grant(grant_id, now);
         rec.insert("revoked".into(), json!(true));
@@ -543,6 +544,7 @@ impl<L: Launcher> Inner<L> {
         let mut result = self.supervisor.call(tool, args);
         if result.as_ref().err().is_some_and(is_manifest_idle) {
             self.snaps.clear();
+            self.ax_bases.clear();
             self.scope_ready = false;
             if let Err(e) = self.supervisor.restart(scope) {
                 return (

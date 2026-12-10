@@ -185,6 +185,8 @@ struct Shared {
     /// #13168: when set, the snapshot counter: tokens are `s<n>:<tok>` and
     /// only the newest snapshot's are accepted, as cua-driver 0.23.2 does.
     token_seq: Option<u32>,
+    /// #13168: `structuredContent.elements` of every later `get_window_state`.
+    elements: Option<Value>,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -213,6 +215,7 @@ impl FakeDaemon {
             readback_broken_after_zoom: false,
             verify: None,
             token_seq: None,
+            elements: None,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -295,6 +298,11 @@ impl FakeDaemon {
     /// Mint per-snapshot tokens and refuse stale ones from now on (#13168).
     pub fn fresh_tokens(&self) {
         self.lock().token_seq = Some(0);
+    }
+
+    /// Answer every later `get_window_state` with `elements` (#13168).
+    pub fn set_elements(&self, elements: Value) {
+        self.lock().elements = Some(elements);
     }
 
     /// The fixture's current state.
@@ -416,6 +424,9 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
                 }
             }
             _ => {}
+        }
+        if let Some(elements) = &state.elements {
+            sc["elements"] = elements.clone();
         }
         if let Some(seq) = state.token_seq.as_mut() {
             *seq += 1;

@@ -16,7 +16,7 @@
 //! `diff.baseline: false`.
 //! Test: `tests/ax_diff.rs`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
@@ -158,25 +158,47 @@ fn unmatched(a: &[String], b: &[String]) -> Vec<String> {
 
 /// The diff of `rows` against `base`, and the next baseline's rows and aliases.
 ///
+/// An element is unchanged only when its signature occurs exactly once in the
+/// base and once in this read, and both tokens are non-empty (#13168: a
+/// repeated signature, such as one Delete button per list row, cannot say
+/// which row is which). Every other element is added with its driver token,
+/// and its base row removed with the held token, which then has no alias.
 /// `None` when two elements would show the agent one token (a held token
 /// that is also another element's driver token).
+/// Test: `repeated_element_is_never_paired_by_position`,
+/// `held_token_reused_by_a_new_element_gives_a_full_read`, `empty_held_token_is_added_not_aliased`.
 fn compare(base: &Base, rows: Vec<Row>) -> Option<(Value, Vec<Row>, HashMap<String, String>)> {
-    let mut pool: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    let mut seen: HashMap<String, (usize, Option<usize>)> = HashMap::new();
     for (i, row) in base.rows.iter().enumerate() {
-        pool.entry(row.sig.as_str()).or_default().push_back(i);
+        let entry = seen.entry(row.sig.clone()).or_insert((0, None));
+        entry.1 = (entry.0 == 0).then_some(i);
+        entry.0 += 1;
     }
+    let mut in_read: HashMap<&str, usize> = HashMap::new();
+    for row in &rows {
+        *in_read.entry(row.sig.as_str()).or_default() += 1;
+    }
+    let pairs: Vec<Option<usize>> = rows
+        .iter()
+        .map(|row| match seen.get(&row.sig) {
+            Some((1, Some(i))) if in_read[row.sig.as_str()] == 1 => Some(*i),
+            _ => None,
+        })
+        .map(|i| i.filter(|i| !base.rows[*i].token.is_empty()))
+        .collect();
     let mut used = vec![false; base.rows.len()];
     let (mut added, mut alias, mut next) = (Vec::new(), HashMap::new(), Vec::new());
-    for mut row in rows {
-        if let Some(i) = pool.get_mut(row.sig.as_str()).and_then(VecDeque::pop_front) {
-            used[i] = true;
-            let held = base.rows[i].token.clone();
-            if held != row.token {
-                alias.insert(held.clone(), row.token.clone());
+    for (mut row, pair) in rows.into_iter().zip(pairs) {
+        match pair.filter(|_| !row.token.is_empty()) {
+            Some(i) => {
+                used[i] = true;
+                let held = base.rows[i].token.clone();
+                if held != row.token {
+                    alias.insert(held.clone(), row.token.clone());
+                }
+                row.token = held;
             }
-            row.token = held;
-        } else {
-            added.push(row.element.clone());
+            None => added.push(row.element.clone()),
         }
         next.push(row);
     }
@@ -365,6 +387,23 @@ mod tests {
         assert_eq!(sa[0], sb[0]);
         assert_eq!(sa[1], sb[2]);
         assert_ne!(sa[1], sb[3]);
+    }
+
+    #[test]
+    fn empty_held_token_is_added_not_aliased() {
+        let row = |token: &str| Row {
+            sig: "s".into(),
+            token: token.into(),
+            element: json!({"role": "AXButton", "element_token": token}),
+        };
+        let base = Base {
+            rows: vec![row("")],
+            ..Base::default()
+        };
+        let (diff, next, alias) = compare(&base, vec![row("t1")]).expect("a diff");
+        assert!(alias.is_empty(), "{alias:?}");
+        assert_eq!(diff["added"].as_array().map(Vec::len), Some(1), "{diff}");
+        assert_eq!(next[0].token, "t1");
     }
 
     #[test]
