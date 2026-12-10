@@ -12,7 +12,8 @@ import { GFM, parser } from '@lezer/markdown';
 
 const data = defineLanguageFacet({ commentTokens: { block: { open: '<!--', close: '-->' } } });
 
-const mdParser = parser.configure([
+// #13233: exported so the rendered read view (render.js) parses with the same GFM set.
+export const mdParser = parser.configure([
   GFM,
   { props: [languageDataProp.add((type) => (type.isTop ? data : undefined))] },
 ]);

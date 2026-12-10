@@ -152,10 +152,11 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
   let mdLoad = null, lazy = null;
   const md = () => mdLoad || (mdLoad = import(document.querySelector('meta[name="md-editor"]').content)
     .catch((e) => { console.error("md-editor: using plain text and the textarea:", e); return null; }));
-  function readViews(m) { // one readonly view per block, mounted near the viewport, at most 40 live
+  function readViews(m) { // one rendered read view per block, mounted near the viewport, at most 40 live
     lazy = m.createLazyViews({ cap: 40, unmount: (wrap) => wrap.classList.remove("has-view"), mount: (wrap) => {
-      const ed = m.createMdEditor(wrap.querySelector(".block-view"), { value: wrap.querySelector(".block-body").textContent,
-        readonly: true, ariaLabel: "Block " + (Number(wrap.dataset.index) + 1) });
+      // #13233: rendered Markdown (tables, task lists, code), not highlighted source; editing stays createMdEditor
+      const ed = m.createMdReadView(wrap.querySelector(".block-view"), { value: wrap.querySelector(".block-body").textContent,
+        ariaLabel: "Block " + (Number(wrap.dataset.index) + 1) });
       wrap.classList.add("has-view");
       return ed;
     } });
@@ -195,7 +196,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     body.tabIndex = 0; body.title = "Click to edit this block";
     body.onclick = () => edit(wrap, b);
     body.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); edit(wrap, b); } };
-    const view = el("div", "block-view"); // #13102: the readonly CodeMirror view mounts here
+    const view = el("div", "block-view"); // #13233: the rendered read view mounts here
     view.tabIndex = 0; view.title = body.title;
     view.onclick = () => { if (!String(getSelection())) edit(wrap, b); }; // a drag-select to copy does not open the editor
     view.onkeydown = body.onkeydown;
