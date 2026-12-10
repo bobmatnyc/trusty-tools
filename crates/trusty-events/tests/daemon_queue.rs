@@ -1,5 +1,6 @@
 //! The durable queue over the real `trusty-events` binary (#13151): a message
-//! survives a SIGKILL and a restart, and leaves only on its ack.
+//! survives a SIGKILL and a restart, and leaves only on its ack. The daemon's
+//! timer sends a `not_before` message on time (#13158).
 
 mod common;
 
@@ -301,4 +302,68 @@ fn queue_list_cli_fails_when_the_daemon_is_unreachable() {
         stderr.contains("ask trusty-events for its queue"),
         "{stderr}"
     );
+}
+
+/// How long after its publish a message due 1-2 s later may take to arrive.
+const DELIVERY_SLACK: Duration = Duration::from_secs(4);
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+async fn publish_not_before(socket: &Path, id: &str, at: i64) {
+    let params = json!({
+        "recipient": RECIPIENT, "message_id": id, "payload": {}, "not_before_unix": at,
+    });
+    let reply = call(socket, "events.queue.publish", params).await;
+    assert_eq!(reply["status"], "queued", "{reply}");
+}
+
+/// Assert nothing arrives on `reader` before `due_ms` (wall clock), then
+/// that `id` arrives within [`DELIVERY_SLACK`] of `published`.
+async fn held_then_sent(
+    reader: &mut FramedStream<Value>,
+    id: &str,
+    due_ms: i64,
+    published: tokio::time::Instant,
+) {
+    let early = u64::try_from(due_ms - now_ms() - 100).unwrap_or(0);
+    let held = tokio::time::timeout(Duration::from_millis(early), reader.next_frame()).await;
+    assert!(held.is_err(), "{id} was sent before its due time");
+    let left = DELIVERY_SLACK.saturating_sub(published.elapsed());
+    let item = tokio::time::timeout(left, reader.next_frame())
+        .await
+        .unwrap_or_else(|_| panic!("{id} not sent within {DELIVERY_SLACK:?} of its publish"))
+        .expect("the stream stays open")
+        .expect("an item, not an error");
+    assert_eq!(item["message_id"], id, "{item}");
+    assert!(now_ms() >= due_ms, "{id} was sent before its due time");
+}
+
+/// #13158 H1: only the daemon's timer wakes a stream when a `not_before`
+/// comes due; no publish or ack happens at that moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_not_before_message_is_held_then_sent_on_time() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let daemon = start(tmp.path(), &[]).await;
+    let published = tokio::time::Instant::now();
+    let at = now_ms() / 1_000 + 2;
+    publish_not_before(&daemon.socket, "slot-due", at).await;
+    let mut reader = stream(&daemon.socket).await;
+    held_then_sent(&mut reader, "slot-due", at * 1_000, published).await;
+}
+
+/// #13158 H1: the timer sleeps toward a message ~25 s away; a publish due in
+/// 2 s re-arms it, so the nearer message is not left until the far one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nearer_not_before_rearms_a_timer_sleeping_longer() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let daemon = start(tmp.path(), &[]).await;
+    publish_not_before(&daemon.socket, "slot-far", now_ms() / 1_000 + 25).await;
+    tokio::time::sleep(Duration::from_millis(300)).await; // the timer re-plans
+    let published = tokio::time::Instant::now();
+    let at = now_ms() / 1_000 + 2;
+    publish_not_before(&daemon.socket, "slot-near", at).await;
+    let mut reader = stream(&daemon.socket).await;
+    held_then_sent(&mut reader, "slot-near", at * 1_000, published).await;
 }

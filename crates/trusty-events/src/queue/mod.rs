@@ -142,6 +142,9 @@ impl Queue {
 /// Run the queue's one timer until the task is aborted (#13150 P1b, plan
 /// v3.1 B). A failed step is logged and retried after
 /// [`MAX_TIMER_SLEEP`].
+///
+/// Test: `tests/daemon_queue.rs::a_not_before_message_is_held_then_sent_on_time`,
+/// `tests/daemon_queue.rs::a_nearer_not_before_rearms_a_timer_sleeping_longer`.
 pub(crate) fn spawn_timer(queue: Arc<Queue>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
