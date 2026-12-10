@@ -57,6 +57,8 @@ _ROUTES = [
     ("POST", rf"/api/assistants/({_SEG})/chat/turn", "/api/assistants/{a}/chat/turn", "turn"),
     ("POST", rf"/api/assistants/({_SEG})/chat/cancel/turn_[0-9a-f]{{16}}",
      "/api/assistants/{a}/chat/cancel/{turn}", "cancel"),
+    ("POST", rf"/api/assistants/({_SEG})/chat/turn/turn_[0-9a-f]{{16}}/bedrock-result",
+     "/api/assistants/{a}/chat/turn/{turn}/bedrock-result", "device_result"),
     ("POST", r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/[A-Za-z0-9_-]{1,340}",
      "/api/assistants/{a}/chat/attach/{name}", "attach"),
 ]

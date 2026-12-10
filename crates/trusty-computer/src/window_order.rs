@@ -226,21 +226,7 @@ pub fn on_top_with(
     points: &[(f64, f64)],
     notification: &dyn Fn(&WindowRecord) -> bool,
 ) -> Result<Value, Refusal> {
-    let blocked = |detail: String| (REFUSAL, detail);
-    let mut named = windows
-        .iter()
-        .enumerate()
-        .filter(|(_, w)| w.window_id == window_id);
-    let Some((rank, granted)) = named.next() else {
-        return Err(blocked(format!(
-            "window {window_id} is not on screen; focus it and look again"
-        )));
-    };
-    if named.next().is_some() || granted.pid != pid {
-        return Err(blocked(format!(
-            "window {window_id} is not one window of the granted pid {pid}"
-        )));
-    }
+    let (rank, granted) = granted_rank(windows, pid, window_id)?;
     let (sx, sy) = (granted.width / frame.width, granted.height / frame.height);
     let scaled = sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0;
     if !scaled || (sx - sy).abs() > SCALE_TOLERANCE * sx.max(sy) {
@@ -265,26 +251,99 @@ pub fn on_top_with(
                 .any(|r| segments.iter().any(|(a, b)| touches(r, *a, *b)))
         })
         .collect();
+    refuse_covers(&covers, notification, "on the drag path")?;
+    Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
+}
+
+/// Refuse unless no window in front of the granted one overlaps its frame (#13163).
+///
+/// Why: an element scroll is a wheel event at the element's screen point,
+/// which the broker cannot see; a window over any part of the granted one
+/// could take it (threat T14).
+/// What: the [`on_top_with`] listing checks, then [`REFUSAL`] (or
+/// [`NOTIFICATION`] for a cover made only of banners) when any window listed
+/// before the granted one has a [`cover_rects`] rectangle whose interior
+/// overlaps the granted window's on-screen bounds; a shared edge is not an
+/// overlap, and a non-finite bound is (fail closed).
+/// Postcondition: `Ok` means nothing in front of the granted window overlaps it.
+/// Test: `window_clear_refuses_any_overlap_of_the_granted_frame`.
+pub fn window_clear(
+    windows: &[WindowRecord],
+    pid: u32,
+    window_id: u64,
+    notification: &dyn Fn(&WindowRecord) -> bool,
+) -> Result<Value, Refusal> {
+    let (rank, granted) = granted_rank(windows, pid, window_id)?;
+    let overlaps = |r: &WindowRecord| {
+        let finite = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite());
+        !finite
+            || (r.x < granted.x + granted.width
+                && granted.x < r.x + r.width
+                && r.y < granted.y + granted.height
+                && granted.y < r.y + r.height)
+    };
+    let covers: Vec<&WindowRecord> = windows[..rank]
+        .iter()
+        .filter(|w| cover_rects(w).iter().any(overlaps))
+        .collect();
+    refuse_covers(&covers, notification, "over its frame")?;
+    Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
+}
+
+/// The front-to-back rank and record of `window_id`, listed once under `pid`.
+fn granted_rank(
+    windows: &[WindowRecord],
+    pid: u32,
+    window_id: u64,
+) -> Result<(usize, &WindowRecord), Refusal> {
+    let mut named = windows
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.window_id == window_id);
+    let Some((rank, granted)) = named.next() else {
+        return Err((
+            REFUSAL,
+            format!("window {window_id} is not on screen; focus it and look again"),
+        ));
+    };
+    if named.next().is_some() || granted.pid != pid {
+        return Err((
+            REFUSAL,
+            format!("window {window_id} is not one window of the granted pid {pid}"),
+        ));
+    }
+    Ok((rank, granted))
+}
+
+/// [`REFUSAL`] for an ordinary cover, [`NOTIFICATION`] when only banners cover.
+fn refuse_covers(
+    covers: &[&WindowRecord],
+    notification: &dyn Fn(&WindowRecord) -> bool,
+    place: &str,
+) -> Result<(), Refusal> {
     // #11813: a banner cannot be cleared by focusing; any other cover can.
     if let Some(w) = covers.iter().find(|w| !notification(w)) {
-        return Err(blocked(format!(
-            "window {} of pid {} (layer {}) is in front of the granted window on the drag path; \
-             focus the granted window first",
-            w.window_id, w.pid, w.layer
-        )));
+        return Err((
+            REFUSAL,
+            format!(
+                "window {} of pid {} (layer {}) is in front of the granted window {place}; \
+                 focus the granted window first",
+                w.window_id, w.pid, w.layer
+            ),
+        ));
     }
     if let Some(w) = covers.first() {
         return Err((
             NOTIFICATION,
             format!(
                 "window {} of pid {} (layer {}) is a system notification in front of the granted \
-                 window on the drag path; focusing the granted window does not move it; if it does \
+                 window {place}; focusing the granted window does not move it; if it does \
                  not clear by itself, an operator must dismiss the notification",
                 w.window_id, w.pid, w.layer
             ),
         ));
     }
-    Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
+    Ok(())
 }
 
 /// The CoreGraphics reader; off macOS every read fails (fail closed).

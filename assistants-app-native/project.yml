@@ -1,0 +1,84 @@
+name: Trusty
+options:
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  Trusty:
+    type: application
+    platform: iOS
+    sources:
+      - iPhone/Views
+      - iPhone/Assets.xcassets
+      - Sources/TrustyDesktop/TranscriptScroll.swift
+      - Sources/TrustyDesktop/Foundry.swift
+      - Sources/TrustyDesktop/ChatAPI.swift
+      - Sources/TrustyDesktop/ConversationCache.swift
+      - Sources/TrustyDesktop/LocalIdentifiers.swift
+      - Sources/TrustyDesktop/ChatStore.swift
+      - Sources/TrustyDesktop/RequestSigning.swift
+      - Sources/TrustyDesktop/WorkspaceShell.swift
+      - Sources/TrustyDesktop/WorkspaceAPI.swift
+      - Sources/TrustyDesktop/AssetsWorkspace.swift
+      - Sources/TrustyDesktop/WorkspaceEditors.swift
+      - Sources/TrustyDesktop/WorkspaceSettings.swift
+      - Sources/TrustyDesktop/WorkspaceMedia.swift
+    info:
+      path: iPhone/Info.plist
+      properties:
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        NSMicrophoneUsageDescription: Use the microphone to dictate messages or talk with your assistant.
+        NSSpeechRecognitionUsageDescription: Recognize your speech for dictation and hands-free conversations.
+        NSFaceIDUsageDescription: Unlock your paired Mac and sign your Trusty requests.
+        ITSAppUsesNonExemptEncryption: false
+        TAAppIDPrefix: $(TA_APP_ID_PREFIX)
+        TAServiceIDPrefix: $(TA_SERVICE_ID_PREFIX)
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: $(TA_APP_ID_PREFIX).pair
+            CFBundleURLSchemes: [trustypair]
+    # DEVELOPMENT_TEAM and the TA_*_ID_PREFIX identifiers come from the
+    # untracked Config/Local.xcconfig, which Config/Shared.xcconfig includes.
+    # See Config/Local.xcconfig.example.
+    configFiles:
+      Debug: Config/Shared.xcconfig
+      Release: Config/Shared.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).iphoneprototype
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: 19
+        PRODUCT_NAME: Trusty
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Trusty Assistants
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+  TrustyMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [iPhone/Tests]
+    dependencies:
+      - target: Trusty
+    configFiles:
+      Debug: Config/Shared.xcconfig
+      Release: Config/Shared.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).mobiletests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Trusty:
+    build:
+      targets:
+        Trusty: all
+    test:
+      targets:
+        - TrustyMobileTests

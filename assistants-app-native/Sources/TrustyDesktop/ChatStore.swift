@@ -1,0 +1,427 @@
+import SwiftUI
+#if os(iOS)
+import UserNotifications
+#endif
+
+enum ReplyPhase { case sending, waiting, receiving }
+
+@MainActor @Observable
+final class ChatStore {
+    let api: ChatAPI
+    let cache: ConversationCache?
+    private var restored = false
+    private var historyGeneration: [ThreadKey: Int] = [:]
+    init(api: ChatAPI, cache: ConversationCache? = nil) {
+        self.api = api
+        self.cache = cache
+    }
+
+    @ObservationIgnored private var unlockWarmup: Task<ChatAPI.Agents, Error>?
+
+    func warmAfterUnlock() {
+        guard unlockWarmup == nil else { return }
+        unlockWarmup = Task { [api] in try await api.agents() }
+        #if os(iOS)
+        Task { [weak self] in
+            guard let self else { return }
+            let cached = await cache?.read(ConversationCache.Index.self)
+            let agent = cached?.selection?.assistant ?? cached?.defaultAgent ?? "assistant"
+            try? await api.warmRunner(agent)
+        }
+        #endif
+    }
+
+    private func startupAgents() async throws -> ChatAPI.Agents {
+        guard let task = unlockWarmup else { return try await api.agents() }
+        defer { unlockWarmup = nil }
+        return try await task.value
+    }
+
+    private func saveDirectory() {
+        guard let cache else { return }
+        let index = ConversationCache.Index(threads: threads, assistants: assistants, defaultAgent: defaultAgent, selection: selection, projects: projects)
+        let version = DispatchTime.now().uptimeNanoseconds
+        Task { await cache.save(index, version: version) }
+    }
+
+    private func saveMessages(_ key: ThreadKey) {
+        guard let cache, let rows = messages[key] else { return }
+        let version = DispatchTime.now().uptimeNanoseconds
+        Task { await cache.save(rows, thread: key, version: version) }
+    }
+    var defaultAgent: String?
+    var threads: [ThreadItem] = []
+    var assistants: [String] = []
+    private(set) var projects: [WorkspaceProject]?
+    var selection: ThreadKey?
+    var messages: [ThreadKey: [Message]] = [:]
+    private(set) var streamingReplyText: [ThreadKey: String] = [:]
+    private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
+    private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
+    var drafts: [ThreadKey: String] = [:]
+    var attachments: [ThreadKey: [DraftAttachment]] = [:]
+
+    func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
+        guard !files.isEmpty else { return }
+        guard attachments[key, default: []].count + files.count <= DraftAttachment.maxCount else {
+            errors[key] = "You can attach up to five files to a message."
+            return
+        }
+        if let invalid = files.first(where: { $0.data.isEmpty || $0.data.count > DraftAttachment.maxBytes }) {
+            errors[key] = invalid.name + " must be nonempty and no larger than 5 MB."
+            return
+        }
+        if let invalid = files.first(where: { $0.name.isEmpty || $0.name.utf8.count > 255 ||
+            $0.name.contains("/") || $0.name.contains("\\") ||
+            $0.name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }) {
+            errors[key] = "Choose a shorter filename without path separators or control characters for " + invalid.name
+            return
+        }
+        attachments[key, default: []].append(contentsOf: files)
+        errors[key] = nil
+    }
+
+    private var activeTurns: [ThreadKey: String] = [:]
+    private(set) var stopping: Set<ThreadKey> = []
+    var phase: [ThreadKey: ReplyPhase] = [:]
+    private(set) var started: [ThreadKey: ContinuousClock.Instant] = [:]
+    private(set) var activity: [ThreadKey: String] = [:]
+    func currentTurn(in key: ThreadKey) -> String? { activeTurns[key] }
+
+    func isStreaming(_ message: Message, in key: ThreadKey) -> Bool {
+        activeTurns[key] == message.id
+    }
+    var busy: Set<ThreadKey> = []
+    var errors: [ThreadKey: String] = [:]
+    var directoryError: String?
+    var creating = false
+    var loaded = false
+
+    private(set) var needsInput: Set<ThreadKey> = []
+
+    func monitorRequests() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            do {
+                let index = try await api.directory()
+                try Task.checkCancellation()
+                try await applyRequestBadges(index.threads)
+            } catch { /* Keep the last confirmed count until the service is reachable. */ }
+        }
+    }
+
+    func applyRequestBadges(_ summaries: [ThreadItem]) async throws {
+        let pending = Set(summaries.filter { $0.needs_user_input == true }.map(\.key))
+        let known = Set(threads.map(\.key))
+        let incoming = summaries.filter { pending.contains($0.key) && !known.contains($0.key) }
+        if !incoming.isEmpty { threads.insert(contentsOf: incoming, at: 0) }
+        if needsInput != pending { needsInput = pending }
+        #if os(macOS)
+        NSApplication.shared.dockTile.badgeLabel = pending.isEmpty ? nil : String(pending.count)
+        #else
+        let center = UNUserNotificationCenter.current()
+        var settings = await center.notificationSettings()
+        if !pending.isEmpty && settings.authorizationStatus == .notDetermined {
+            guard try await center.requestAuthorization(options: [.badge]) else { return }
+            settings = await center.notificationSettings()
+        }
+        try Task.checkCancellation()
+        if settings.badgeSetting == .enabled { try await center.setBadgeCount(pending.count) }
+        #endif
+    }
+
+    func loadDirectory() async {
+        if !restored {
+            restored = true
+            if let cache, let index = await cache.read(ConversationCache.Index.self), !Task.isCancelled, threads.isEmpty {
+                threads = index.threads
+                assistants = index.assistants
+                projects = index.projects
+                defaultAgent = index.defaultAgent
+                selection = index.selection ?? threads.first?.key
+                loaded = true
+            }
+        }
+        do {
+            async let agentList = startupAgents()
+            async let directory = api.directory()
+            let (agents, index) = try await (agentList, directory)
+            try Task.checkCancellation()
+            projects = index.projects
+            defaultAgent = agents.default
+            threads = index.threads
+            assistants = index.assistants
+            if !threads.contains(where: { $0.key == selection }) { selection = threads.first { $0.assistant == agents.default }?.key ?? threads.first?.key }
+            saveDirectory()
+            directoryError = nil
+            loaded = true
+            try? await applyRequestBadges(index.threads)
+        } catch { if !Task.isCancelled { directoryError = error.localizedDescription } }
+        loaded = true
+    }
+
+    func create(_ assistant: String, branch: (parent: String, turn: String)? = nil) async {
+        guard !creating else { return }
+        creating = true
+        defer { creating = false }
+        do {
+            let item = try await api.create(assistant, branch: branch)
+            // A newly created root has no earlier turns. The first send can race the history refresh.
+            if branch == nil, item.parent == nil { messages[item.key] = [] }
+            threads.insert(item, at: 0)
+            selection = item.key
+            saveDirectory()
+            directoryError = nil
+        } catch { directoryError = error.localizedDescription }
+    }
+
+    private(set) var editingThreads: Set<ThreadKey> = []
+
+    func move(_ key: ThreadKey, to project: String) async throws {
+        guard !busy.contains(key), editingThreads.insert(key).inserted else { throw ChatError("The thread is busy.") }
+        defer { editingThreads.remove(key) }
+        let saved = try await api.move(key, to: project)
+        if let index = threads.firstIndex(where: { $0.key == key }) { threads[index] = saved }
+        saveDirectory()
+    }
+
+    func delete(_ key: ThreadKey) async throws {
+        guard !busy.contains(key), editingThreads.insert(key).inserted else { throw ChatError("The thread is busy.") }
+        defer { editingThreads.remove(key) }
+        try await api.delete(key)
+        historyGeneration[key, default: 0] += 1
+        threads.removeAll { $0.key == key }
+        if selection == key { selection = threads.first?.key }
+        drafts[key] = nil
+        attachments[key] = nil
+        errors[key] = nil
+        messages[key] = []
+        saveMessages(key)
+        messages[key] = nil
+        latestCompletedTurn[key] = nil
+        completedSpeechTurn[key] = nil
+        streamingReplyText[key] = nil
+        needsInput.remove(key)
+        saveDirectory()
+    }
+
+    func rename(_ key: ThreadKey, to name: String) async throws {
+        let saved = try await api.rename(key, to: name)
+        if let index = threads.firstIndex(where: { $0.key == key }) {
+            threads[index].name = saved.name
+            threads[index].name_source = saved.name_source
+            saveDirectory()
+        }
+    }
+
+    func load(_ key: ThreadKey) async {
+        guard !busy.contains(key) else { return }
+        let generation = historyGeneration[key, default: 0] + 1
+        historyGeneration[key] = generation
+        if selection == key { saveDirectory() }
+        if messages[key] == nil, let cache, let rows = await cache.read([Message].self, thread: key),
+           selection == key, historyGeneration[key] == generation, !Task.isCancelled {
+            messages[key] = rows
+        }
+        do {
+            let history = try await api.history(key)
+            try Task.checkCancellation()
+            guard historyGeneration[key] == generation, !busy.contains(key), selection == key else { return }
+            messages[key] = history.turns.flatMap(\.messages)
+            saveMessages(key)
+            errors[key] = nil
+        } catch {
+            if historyGeneration[key] == generation && !Task.isCancelled { errors[key] = error.localizedDescription }
+        }
+    }
+
+    func stop(_ key: ThreadKey) async {
+        guard let turn = activeTurns[key], stopping.insert(key).inserted else { return }
+        do {
+            let receipt = try await api.stop(turn, in: key)
+            guard receipt.turn_id == turn else { throw ChatError("Unexpected cancellation receipt.") }
+            // The stream may already have ended. Its send task reconciles the saved transcript.
+        } catch {
+            guard activeTurns[key] == turn else { return }
+            stopping.remove(key)
+            errors[key] = "Couldn’t stop the reply. " + error.localizedDescription
+        }
+    }
+
+    #if os(iOS)
+    @ObservationIgnored private(set) var lastDeviceInferenceTurn: [ThreadKey: String] = [:]
+    #endif
+
+    func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil) async {
+        guard let turn = await submitAndStream(key, voiceText: voiceText, onAccepted: onAccepted), !Task.isCancelled else { return }
+        // The composer is already available while the server's final metadata loads.
+        guard let history = try? await api.history(key),
+              let saved = history.turns.last(where: { $0.turn_id == turn }),
+              let i = messages[key]?.lastIndex(where: { $0.id == turn }) else { return }
+        if let timestamp = saved.at, let user = messages[key]?.firstIndex(where: { $0.id == turn + ".user" }) {
+            messages[key]?[user].submittedAt = Date(timeIntervalSince1970: timestamp)
+        }
+        if let ms = saved.worked_ms { messages[key]?[i].workedMS = ms }
+        if let work = saved.work { messages[key]?[i].steps = work }
+        if let result = saved.result { messages[key]?[i].text = result }
+        if latestCompletedTurn[key] == turn, !busy.contains(key), messages[key]?.last?.id == turn {
+            completedSpeechTurn[key] = turn
+        }
+        saveMessages(key)
+    }
+
+    private func submitAndStream(_ key: ThreadKey, voiceText: String?, onAccepted: ((String) -> Void)?) async -> String? {
+        var completed: String?
+        let original = voiceText ?? drafts[key, default: ""]
+        let files = voiceText == nil ? attachments[key] ?? [] : []
+        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
+        historyGeneration[key, default: 0] += 1
+        streamingReplyText[key] = nil
+        started[key] = .now
+        activity[key] = "Sending"
+        phase[key] = .sending
+        defer { started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
+        errors[key] = nil
+        do {
+            var uploaded: [UploadedAttachment] = []
+            for file in files {
+                if let previous = file.uploaded {
+                    uploaded.append(previous)
+                    continue
+                }
+                activity[key] = "Uploading " + file.name
+                let item = try await api.upload(file, to: key)
+                uploaded.append(item)
+                if let i = attachments[key]?.firstIndex(where: { $0.id == file.id }) {
+                    attachments[key]?[i].uploaded = item
+                }
+            }
+            activity[key] = "Sending"
+            let submittedAt = Date()
+            let receipt: ChatAPI.Receipt
+            do {
+                receipt = try await api.submit(text, to: key, attachments: uploaded.map(\.id))
+            } catch {
+                // A restarted TA may have lost its in-memory upload receipts.
+                if error.localizedDescription.contains("unknown attachment") {
+                    for i in attachments[key]?.indices ?? 0..<0 where files.contains(where: { $0.id == attachments[key]?[i].id }) {
+                        attachments[key]?[i].uploaded = nil
+                    }
+                }
+                throw error
+            }
+            guard receipt.thread.key == key else { throw ChatError("TA returned a different thread for this turn.") }
+            var summary = receipt.thread
+            if let current = threads.first(where: { $0.key == key }), current.name_source == "manual" {
+                summary.name = current.name
+                summary.name_source = current.name_source
+            }
+            threads.removeAll { $0.key == key }
+            threads.insert(summary, at: 0)
+            if voiceText == nil, drafts[key] == original { drafts[key] = "" }
+            let sentIDs = Set(files.map(\.id))
+            attachments[key]?.removeAll { sentIDs.contains($0.id) }
+            activity[key] = "Accepted"
+            phase[key] = .waiting
+            let turn = receipt.turn_id
+            activeTurns[key] = turn
+            #if os(iOS)
+            lastDeviceInferenceTurn[key] = receipt.bedrock_request == nil ? nil : turn
+            #endif
+            onAccepted?(turn)
+            messages[key, default: []].append(Message(id: turn + ".user", fromUser: true, text: text,
+                                                      attachmentNames: uploaded.map(\.name), submittedAt: submittedAt))
+            var timedFirstWord = false
+            var observedSteps: [TurnStep] = []
+            var pending = ""
+            var flushTask: Task<Void, Never>?
+            func flush() {
+                guard !pending.isEmpty else { return }
+                if let i = messages[key]?.indices.last, messages[key]?[i].id == turn {
+                    messages[key]?[i].text += pending
+                } else {
+                    messages[key, default: []].append(Message(id: turn, fromUser: false, text: pending, replyTurnID: turn, steps: observedSteps))
+                }
+                pending = ""
+            }
+            defer { flushTask?.cancel(); flush() }
+            try await api.stream(receipt) { kind, event in
+                if kind == "connected" { self.activity[key] = "Connected" }
+                if kind == "progress" {
+                    switch event.state {
+                    case "dispatched": self.activity[key] = "With assistant"
+                    case "reply_received":
+                        self.activity[key] = "Reply ready"
+                        self.streamingReplyText[key] = turn
+                    case "saved": self.activity[key] = "Saved"
+                    default: break
+                    }
+                }
+                if kind == "tool", let state = event.state {
+                    if state == "running" { self.activity[key] = "Running tool" }
+                    if state == "done" { self.activity[key] = "Tool finished" }
+                }
+                if (kind == "tool" && event.state == "done") || kind == "delegation" || kind == "handoff" {
+                    observedSteps.append(TurnStep(kind: kind, name: event.name, agent: event.agent, text: event.text, ms: event.ms))
+                    if let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
+                        messages[key]?[i].steps = observedSteps
+                    }
+                }
+                if kind == "chunk", let chunk = event.text, !chunk.isEmpty {
+                    #if os(iOS)
+                    if !timedFirstWord, chunk.contains(where: { $0.isLetter || $0.isNumber }), let start = self.started[key] {
+                        timedFirstWord = true
+                        let elapsed = start.duration(to: .now).components
+                        let ms = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+                        let data = Data("\(ms)".utf8)
+                        try? data.write(to: URL.cachesDirectory.appending(path: "first-reply-word-ms"), options: .atomic)
+                    }
+                    #endif
+                    let first = self.phase[key] != .receiving
+                    if first { self.phase[key] = .receiving }
+                    if self.activity[key] != "Receiving" { self.activity[key] = "Receiving" }
+                    pending += chunk
+                    if first {
+                        flush()
+                    } else if flushTask == nil {
+                        flushTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(80))
+                            guard !Task.isCancelled else { return }
+                            flush()
+                            flushTask = nil
+                        }
+                    }
+                }
+                if kind == "thread", let name = event.name, let i = threads.firstIndex(where: { $0.key == key }), threads[i].name_source != "manual" {
+                    threads[i].name = name
+                }
+            }
+            flush()
+            if !stopping.contains(key), messages[key]?.last?.replyTurnID == turn {
+                latestCompletedTurn[key] = turn
+                completedSpeechTurn[key] = turn
+                // Keep first audio independent of the metadata read. The saved turn
+                // contains the server clock and the ordered activity for this reply.
+                if let i = messages[key]?.lastIndex(where: { $0.id == turn }), let start = started[key] {
+                    let elapsed = start.duration(to: .now).components
+                    messages[key]?[i].workedMS = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+                }
+                completed = turn
+            }
+        } catch { errors[key] = error.localizedDescription }
+
+        if stopping.contains(key), let turn = activeTurns[key] {
+            do {
+                let history = try await api.history(key)
+                messages[key] = history.turns.flatMap(\.messages)
+                if history.turns.contains(where: { $0.turn_id == turn && $0.state == "interrupted" }) {
+                    errors[key] = nil
+                }
+            } catch { errors[key] = "Couldn’t verify the final reply. " + error.localizedDescription }
+        }
+        saveDirectory()
+        saveMessages(key)
+        return completed
+    }
+}

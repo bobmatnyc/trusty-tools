@@ -26,8 +26,12 @@ before ``done`` when that save fails.
 its text ends with as ``request`` (``owner_requests.finished``). A failed
 live ask whose ``failed`` save also fails sends one ``failure`` event whose
 error carries both the ask error and the save error.
+#13193: a live answer whose console reply says ``owner: false`` sends one
+``no_write_tools`` event ``{}`` after the reply's events and before ``done``;
+``owner`` true or absent sends none.
 Test: ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
-``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
+``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
+``test_write_tools.StreamOwnerTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -128,6 +132,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         if found:  # after the text, never before it
             handler._send_event("viz", found)
         _settle(handler, renamed, lost)
+        if getattr(reply, "owner", None) is False:  # #13193: only the console's own false, never a guess
+            handler._send_event("no_write_tools", {})
     handler._send_event("done", {})
 
 

@@ -174,6 +174,12 @@ struct Shared {
     frame: Option<(f64, f64)>,
     /// #11696 Phase B: `structuredContent.windows` of every later `list_windows`.
     windows: Option<Value>,
+    /// #13164: a `zoom` switches every later snapshot to `"secure"`.
+    secure_after_zoom: bool,
+    /// #13164: every `zoom` answers `ok: false` with a JPEG part.
+    zoom_refused: bool,
+    /// #13164: a `zoom` breaks every later `get_window_state`.
+    readback_broken_after_zoom: bool,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -197,6 +203,9 @@ impl FakeDaemon {
             snapshot_mode: None,
             frame: None,
             windows: None,
+            secure_after_zoom: false,
+            zoom_refused: false,
+            readback_broken_after_zoom: false,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -254,6 +263,21 @@ impl FakeDaemon {
     /// Answer every later `list_windows` with `windows` (#11696 Phase B).
     pub fn set_windows(&self, windows: Value) {
         self.lock().windows = Some(windows);
+    }
+
+    /// Show a password field in every snapshot after the next `zoom` (#13164).
+    pub fn secure_after_zoom(&self) {
+        self.lock().secure_after_zoom = true;
+    }
+
+    /// Answer every later `zoom` with `ok: false` that still carries pixels (#13164).
+    pub fn refuse_zoom(&self) {
+        self.lock().zoom_refused = true;
+    }
+
+    /// Refuse every `get_window_state` after the next `zoom` (#13164).
+    pub fn break_readback_after_zoom(&self) {
+        self.lock().readback_broken_after_zoom = true;
     }
 
     /// The fixture's current state.
@@ -380,6 +404,27 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
     }
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
         return json!({"ok": true, "result": {"structuredContent": {"windows": windows}}});
+    }
+    if name == "zoom" {
+        // #13164: the 0.23.2 shape, a text line and one JPEG part.
+        if state.secure_after_zoom {
+            state.snapshot_mode = Some("secure");
+        }
+        state.readback_broken |= state.readback_broken_after_zoom;
+        if state.zoom_refused {
+            return json!({"ok": false, "code": "zoom_failed", "error": "capture failed",
+                "result": {"content": [{"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}]}});
+        }
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": "Zoom region"},
+            {"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}],
+            "structuredContent": {"mime_type": "image/jpeg"}}});
+    }
+    if name == "check_permissions" {
+        // #13162: the 0.23.2 read-only shape (booleans from the TCC preflights).
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": "permissions"}],
+            "structuredContent": {"accessibility": true, "screen_recording": false,
+                "screen_recording_capturable": null, "direct_capture_status": "not_checked",
+                "source": "daemon"}}});
     }
     let token = args.get("element_token").and_then(Value::as_str);
     if let Some(fixture) = state.fixture.as_mut() {

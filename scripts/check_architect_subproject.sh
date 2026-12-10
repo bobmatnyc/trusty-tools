@@ -242,6 +242,7 @@ scripts/start-fleet-poll.sh|crates/trusty-mpm/src/assets/architect/scripts/start
 scripts/relay.sh|crates/trusty-mpm/src/assets/architect/scripts/relay.sh
 scripts/relay_provenance.py|crates/trusty-mpm/src/assets/architect/scripts/relay_provenance.py
 scripts/relay_supersession.py|crates/trusty-mpm/src/assets/architect/scripts/relay_supersession.py
+scripts/task_steer.py|crates/trusty-mpm/src/assets/architect/scripts/task_steer.py
 scripts/posted.sh|crates/trusty-mpm/src/assets/architect/scripts/posted.sh
 scripts/relay-marker.py|crates/trusty-mpm/src/assets/architect/scripts/relay-marker.py
 scripts/architect_config.py|crates/trusty-mpm/src/assets/architect/scripts/architect_config.py

@@ -1,0 +1,426 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct TrustyMark: View {
+    var size: CGFloat = 30
+    var body: some View {
+        Image(systemName: "waveform").font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(Foundry.inverse).frame(width: size, height: size)
+            .background(Foundry.accent.gradient, in: .rect(cornerRadius: size * 0.34))
+            .accessibilityHidden(true)
+    }
+}
+
+@main struct TrustyPhoneApp: App {
+    var body: some Scene { WindowGroup { PhoneRoot() } }
+}
+
+struct PhoneChat: View {
+    @Bindable var store: ChatStore
+    let systemSize: DynamicTypeSize
+    @Binding var offset: Int
+    let assets: () -> Void
+    let settings: () -> Void
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @State private var showThreads = false
+    @State private var editing = false
+    @State private var composerActivity = 0
+    @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
+    @State private var voiceChat = PhoneVoiceChat()
+    @State private var importing: Set<ThreadKey> = []
+    @State private var pickerKey: ThreadKey?
+    @State private var pickingFiles = false
+    private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                WorkspaceMenu(assets: assets, settings: settings) {
+                    Button("Conversations", systemImage: "bubble.left.and.bubble.right") {
+                        editing = false
+                        showThreads = true
+                    }
+                    if thread?.assistant == "izzie" {
+                        Toggle("Direct Bedrock (text only, no tools)", isOn: $deviceBedrockTextOnly)
+                    }
+                }
+                TextSizeMenu(systemSize: systemSize, offset: $offset)
+                Spacer()
+                Menu {
+                    ForEach(store.assistants, id: \.self) { agent in
+                        Button {
+                            editing = false
+                            guard agent != thread?.assistant else { return }
+                            Task { try? await store.api.warmRunner(agent) }
+                            if let existing = store.threads.first(where: { $0.assistant == agent }) {
+                                store.selection = existing.key
+                            } else { Task { await store.create(agent) } }
+                        } label: {
+                            if agent == (thread?.assistant ?? store.defaultAgent) { Label(agent, systemImage: "checkmark") }
+                            else { Text(agent) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        TrustyMark(size: 24)
+                        Text(thread?.assistant ?? store.defaultAgent ?? "Trusty Assistants")
+                            .font(.system(.headline, design: .serif, weight: .semibold)).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.frame(minHeight: 44)
+                }.accessibilityLabel("Choose assistant").disabled(store.creating || store.assistants.isEmpty)
+                Spacer()
+                Button {
+                    editing = false
+                    if let agent = thread?.assistant ?? store.defaultAgent { Task { await store.create(agent) } }
+                } label: {
+                    Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
+                }.accessibilityLabel("New thread").disabled((thread?.assistant ?? store.defaultAgent) == nil || store.creating)
+            }
+            .foregroundStyle(Foundry.text).padding(.horizontal, 12)
+            Divider()
+            if let problem = store.directoryError {
+                warning(problem) { await store.loadDirectory() }
+            }
+            if let thread {
+                conversation(thread)
+                chatColumn(phoneInset: 14) { composer(thread) }
+            } else if !store.loaded && store.directoryError == nil {
+                chatColumn(phoneInset: 22) { ConversationLoadingView(directory: true).padding(.vertical, 22) }
+            } else {
+                Spacer()
+                if let agent = store.defaultAgent {
+                    Button("Start a conversation") { Task { await store.create(agent) } }.buttonStyle(.borderedProminent)
+                }
+                Spacer()
+            }
+        }
+        .onDisappear { voiceChat.disconnect() }
+        .onChange(of: store.selection) { voiceChat.disconnect() }
+        .onChange(of: editing) { if editing { composerActivity += 1 } }
+        .task { await store.loadDirectory() }
+        .task(id: store.busy) { await store.monitorRequests() }
+        .task(id: store.selection) {
+            if let key = store.selection { await store.load(key) }
+        }
+        .sheet(isPresented: $showThreads) {
+            ConversationBrowser(threads: store.threads, needsInput: store.needsInput, selection: store.selection) { item in
+                store.selection = item.key
+                showThreads = false
+            }
+        }
+
+    }
+
+    @ViewBuilder
+    private func chatColumn<Content: View>(phoneInset: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content()
+                .frame(maxWidth: 960)
+                .padding(.horizontal, widthClass == .compact ? 32 : 64)
+                .frame(maxWidth: .infinity)
+        } else {
+            ChatColumn(referenceWidth: 820) { content().padding(.horizontal, phoneInset) }
+        }
+    }
+
+    private func conversation(_ thread: ThreadItem) -> some View {
+        let key = thread.key
+        let messages = (store.messages[key] ?? []).filter { $0.fromUser || voiceChat.heldTurn == nil || $0.replyTurnID != voiceChat.heldTurn }
+        return PhoneTranscriptScroll(composerActivity: composerActivity) {
+            chatColumn(phoneInset: 22) {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(thread.name).font(.system(.largeTitle, design: .serif, weight: .medium))
+                            .tracking(-0.9).accessibilityAddTraits(.isHeader)
+                        if let id = thread.parent,
+                           let parent = store.threads.first(where: { $0.id == id && $0.assistant == thread.assistant }) {
+                            Button {
+                                store.selection = parent.key
+                            } label: {
+                                Label(parent.name, systemImage: "arrow.turn.up.left").lineLimit(1)
+                            }.font(.footnote).accessibilityLabel("Open original conversation: " + parent.name)
+                        }
+                    }.padding(.top, 24)
+                    Divider()
+                    if store.messages[key] == nil, store.errors[key] == nil {
+                        ConversationLoadingView(directory: false)
+                    }
+                    ForEach(messages) { message in
+                        PhoneMessage(message: message, streaming: store.isStreaming(message, in: key), canBranch: !store.busy.contains(key) && !store.creating) {
+                            guard let turn = message.replyTurnID else { return }
+                            editing = false
+                            Task { await store.create(key.assistant, branch: (key.thread, turn)) }
+                        }
+                    }
+                    if let problem = store.errors[key] { warning(problem) { await store.load(key) } }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .id(key)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func composer(_ thread: ThreadItem) -> some View {
+        let key = thread.key
+        let draft = Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0; composerActivity += 1 })
+        let ready = !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
+        let objects = store.attachments[key] ?? []
+        let voice = voiceChat.voice
+        let capturing = voice.listening && (voice.mode == .awake || voice.mode == .dictation)
+        return VStack(alignment: .leading, spacing: 4) {
+            if let issue = voice.issue {
+                Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
+            }
+            if !objects.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(objects) { object in
+                            PhoneAttachmentPreview(attachment: object) {
+                                store.attachments[key]?.removeAll { $0.id == object.id }
+                            }
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+                Text(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? "Add a message. Files are saved with this conversation."
+                     : "Files stay in this conversation. The assistant receives your text.")
+                    .font(.caption).foregroundStyle(Foundry.secondary)
+            }
+            HStack(alignment: .bottom, spacing: 4) {
+                Button {
+                    pickerKey = key
+                    pickingFiles = true
+                } label: {
+                    Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
+                }.accessibilityLabel("Attach files").disabled(importing.contains(key))
+                PhoneDraftEditor(text: draft, editing: $editing) { receive($0, key: key) }
+                    .overlay(alignment: .topLeading) {
+                        if draft.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
+                            Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
+                                .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.vertical, 12)
+            voiceButtons(key)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Foundry.text)
+            if voiceChat.speaking {
+                Button { voiceChat.stopReading() } label: {
+                    Image(systemName: "stop.fill").frame(width: 36, height: 36)
+                        .background(Foundry.accent, in: .circle).foregroundStyle(Foundry.inverse)
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel("Stop spoken reply")
+            } else if let phase = store.phase[key], let start = store.started[key] {
+                let stopping = store.stopping.contains(key)
+                ReplyClock(start: start, status: stopping ? "Stopping" : store.activity[key] ?? "Sending",
+                           canStop: phase != .sending && !stopping) {
+                    Task { await store.stop(key) }
+                }
+            } else {
+                Button {
+                    composerActivity += 1
+                    editing = false
+                    Task { await voiceChat.send(store: store, key: key) }
+                } label: {
+                    Image(systemName: "arrow.up").font(.headline.weight(.bold))
+                        .foregroundStyle(ready ? Foundry.inverse : Foundry.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(ready ? Foundry.accent : Foundry.raised, in: .circle)
+                        .frame(width: 44, height: 44)
+                }.disabled(!ready).accessibilityLabel("Send message")
+            }
+        }
+        .padding(5)
+        .background {
+            if capturing {
+                PhoneInputWave(level: voice.level, active: voice.detectsVoice,
+                               scrolling: voice.mode == .dictation)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+        }
+        .background(Foundry.raised, in: .rect(cornerRadius: 25))
+        .overlay { RoundedRectangle(cornerRadius: 25).stroke(capturing ? Color.green : (editing ? Foundry.accent.opacity(0.65) : Foundry.border), lineWidth: capturing ? 2 : 1) }
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        }
+        .onChange(of: store.completedSpeechTurn[key]) { _, turn in
+            voiceChat.read(turn, store: store, key: key)
+        }
+        .onChange(of: store.busy.contains(key)) { _, busy in
+            if voiceChat.dialogue {
+                if !voiceChat.speaking { voice.setWaiting(busy || voiceChat.heldTurn != nil) }
+                if busy && voice.mode == .awake {
+                    Task { await store.api.prepareSpeech() }
+                }
+            }
+        }
+        .onDrop(of: [.fileURL, .image, .pdf, .audio, .movie, .archive, .spreadsheet, .presentation], isTargeted: nil) { providers in
+            let objects = providers.filter(PhoneAttachmentImport.supports)
+            guard !objects.isEmpty else { return false }
+            receive(objects, key: key)
+            return true
+        }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard let key = pickerKey else { return }
+            pickerKey = nil
+            do {
+                let urls = try result.get()
+                importObjects(count: urls.count, key: key) {
+                    try await Task.detached { try urls.map { try PhoneAttachmentImport.read($0) } }.value
+                }
+            } catch { store.errors[key] = error.localizedDescription }
+        }
+        .padding(.top, 8).padding(.bottom, 5).background(Foundry.canvas)
+    }
+
+    @ViewBuilder
+    private func voiceButtons(_ key: ThreadKey) -> some View {
+        let voice = voiceChat.voice
+        let ready = !store.busy.contains(key) && !importing.contains(key)
+        if voiceChat.dialogue {
+            Button {
+                voiceChat.stopReading()
+                voice.toggleMute()
+            } label: {
+                Image(systemName: voice.mode == .muted ? "mic.slash" : "pause")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(voice.mode == .muted ? "Resume listening" : "Mute microphone")
+            .accessibilityIdentifier("voiceMute")
+            Button {
+                voiceChat.stopReading()
+                if voice.mode == .awake { voice.standby() } else { voice.wake() }
+            } label: {
+                Image(systemName: voice.mode == .awake ? "mic.fill" : "mic").frame(width: 44, height: 44)
+            }
+            .disabled(voice.mode == .muted)
+            .accessibilityLabel(voice.mode == .awake ? "Wait for Hey Trusty" : "Listen now")
+            .accessibilityIdentifier("voiceStandby")
+        } else {
+            Button {
+                editing = false
+                voiceChat.attach(store: store, key: key)
+                if voice.mode == .dictation { voice.finishDictation() } else { voice.dictate() }
+                composerActivity += 1
+            } label: {
+                Image(systemName: voice.mode == .dictation ? "mic.fill" : "mic").frame(width: 44, height: 44)
+            }.disabled(!ready || voice.requesting)
+            .accessibilityLabel(voice.mode == .dictation ? "Send dictation" : "Dictate message")
+            .accessibilityIdentifier("voiceDictate")
+        }
+        Button {
+            editing = false
+            voiceChat.attach(store: store, key: key)
+            voiceChat.stopReading()
+            voice.toggleDialogue()
+            if voiceChat.dialogue { Task { await store.api.prepareSpeech() } }
+            composerActivity += 1
+        } label: {
+            InteractiveVoiceIcon(mode: voice.mode, level: voice.listening ? voice.level : 0)
+        }.disabled(voice.requesting || (!ready && !voiceChat.dialogue))
+        .accessibilityLabel(voiceChat.dialogue ? "Turn off voice conversation" : "Turn on voice conversation")
+        .accessibilityValue(voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
+        .accessibilityIdentifier("voiceDialogue")
+    }
+
+    private func receive(_ providers: [NSItemProvider], key: ThreadKey) {
+        importObjects(count: providers.count, key: key) {
+            var objects: [DraftAttachment] = []
+            for provider in providers { objects.append(try await PhoneAttachmentImport.load(provider)) }
+            return objects
+        }
+    }
+
+    private func importObjects(count: Int, key: ThreadKey,
+                               load: @escaping @MainActor () async throws -> [DraftAttachment]) {
+        guard count > 0, !importing.contains(key) else { return }
+        guard count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
+            store.errors[key] = "Attach up to five files per message."
+            return
+        }
+        importing.insert(key)
+        Task {
+            defer { importing.remove(key) }
+            do { store.addAttachments(try await load(), to: key) }
+            catch { store.errors[key] = error.localizedDescription }
+        }
+    }
+
+    private func warning(_ problem: String, retry: @escaping () async -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(problem, systemImage: "exclamationmark.circle").font(.callout)
+            Button("Reload") { Task { await retry() } }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct PhoneMessage: View {
+    let message: Message
+    let streaming: Bool
+    @State private var rendered: AttributedString?
+    let canBranch: Bool
+    let branch: () -> Void
+    var body: some View {
+        if message.fromUser {
+            VStack(alignment: .trailing, spacing: 4) {
+                ForEach(Array(message.attachmentNames.enumerated()), id: \.offset) { _, name in
+                    Label(name, systemImage: "paperclip").font(.caption)
+                }
+                Text(message.text).textSelection(.enabled).font(.body).lineSpacing(2)
+            }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Foundry.raised, in: UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20,
+                                                                   bottomTrailingRadius: 5, topTrailingRadius: 20))
+                .contextMenu { if let time = message.submissionLabel { Text(time) } }
+                .accessibilityHint(message.submissionLabel ?? "")
+                .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel((["You: " + message.text] + message.attachmentNames).joined(separator: ", "))
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                if message.replyTurnID != nil { ReplyWork(message: message) }
+                Group {
+                    if !streaming, let rendered { Text(rendered) }
+                    else { Text(verbatim: message.text) }
+                }
+                .font(.body).lineSpacing(4).textSelection(.enabled)
+                .task(id: streaming ? nil : message.text) {
+                    guard !streaming else { rendered = nil; return }
+                    let source = message.text
+                    let formatted = await Self.format(source)
+                    if !Task.isCancelled { rendered = formatted }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            .contextMenu {
+                if message.replyTurnID != nil {
+                    Button("Fork", systemImage: "arrow.triangle.branch", action: branch).disabled(!canBranch)
+                    Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                }
+            }
+        }
+    }
+    private nonisolated static func format(_ text: String) async -> AttributedString? {
+        try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    }
+}
+
+private struct InteractiveVoiceIcon: View {
+    let mode: PhoneVoice.Mode
+    let level: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let intensity = mode == .standby ? min(1, max(0, (level - 0.08) / 0.80)) : 0
+        ZStack {
+            if mode == .standby {
+                Circle()
+                    .fill(Foundry.accent.opacity(0.08 + 0.30 * intensity))
+                    .frame(width: 26, height: 26)
+                    .scaleEffect(reduceMotion ? 1 : 1 + 0.52 * intensity)
+            }
+            Image(systemName: mode == .awake ? "waveform" : "bubble.left.and.bubble.right")
+                .foregroundStyle(mode == .standby || mode == .awake ? Foundry.accent : Foundry.text)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: intensity)
+        .frame(width: 44, height: 44)
+    }
+}

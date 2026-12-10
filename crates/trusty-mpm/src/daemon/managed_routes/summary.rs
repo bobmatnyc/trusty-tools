@@ -502,8 +502,9 @@ pub(super) fn staleness_inputs_under(
     // different catalogs would need two different snapshots even against the
     // same directory. In practice both maps collapse to a single entry.
     let mut agents: HashMap<(PathBuf, PathBuf, PathBuf), Arc<DeployedAgentHashes>> = HashMap::new();
-    // #13115: one harness-root probe set per workspace for this pass.
-    let mut roots = HarnessRootMemo::default();
+    // #13115: one harness-root probe set per workspace for this pass, and none
+    // on a later pass; this read-only health path is the cache's only user.
+    let mut roots = HarnessRootMemo::across_passes();
     let mut out = Vec::with_capacity(records.len());
     for record in records {
         let (fw, plan) = session_plan_under_memo(&record, base, &mut roots);

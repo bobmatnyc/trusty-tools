@@ -8,8 +8,9 @@ on `127.0.0.1:47617`.
 
 | File | Role |
 |---|---|
-| `mobile_gateway.py` | Server, device store, sessions; CLI `serve`, `invite`, `pending`, `approve`, `revoke`, `devices`, `status`, `log` |
-| `gateway.py` | Base request handler: route allowlist, size limits, forwarding |
+| `mobile_gateway.py` | Server, device store; CLI `serve`, `invite`, `pending`, `approve`, `revoke`, `devices`, `status`, `log` |
+| `mobile_sessions.py` | Sessions: open, `/mobile/renew`, the 12 h sign-in cap, retire, 2 rows per phone (#13125). Same file as `assistants-app-native/NativeSession/mobile_sessions.py`; `test_session_parity.py` fails if the copies differ |
+| `gateway.py` | Base request handler: route allowlist, size limits, forwarding; the sign-in cap clocks |
 | `marin_speech.py` | Speech relay and its credential-scoped worker |
 | `approve.swift` | Touch ID helper that signs a pairing approval |
 | `access_log.py` | Access log (M50) |

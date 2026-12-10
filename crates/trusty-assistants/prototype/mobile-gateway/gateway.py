@@ -10,6 +10,7 @@ import secrets
 import stat
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode
@@ -31,6 +32,27 @@ def public(encoded):
 
 def verify(key, signature, message):
     key.verify(base64.b64decode(signature, validate=True), message.encode(), ec.ECDSA(hashes.SHA256()))
+
+
+# #13125: the same sign-in cap and clocks as assistants-app-native/NativeSession/gateway.py;
+# test_session_parity.py fails if they differ. The reasoning lives on that copy.
+SIGN_IN_CAP = 12 * 60 * 60
+SLEEP_CLOCK = time.CLOCK_MONOTONIC_RAW if sys.platform == "darwin" else time.CLOCK_BOOTTIME
+
+
+def sign_in_clocks():
+    """Return (wall seconds, sleep-counting seconds): the two arms of every cap check."""
+    return time.time(), time.clock_gettime(SLEEP_CLOCK)
+
+
+def within_cap(start, now, limit=SIGN_IN_CAP):
+    """Why: a wall clock set back defeats a wall-only cap; a clock that stops in sleep defeats
+    a monotonic-only one (#13125).
+    What: True only while max(wall elapsed, sleep-counting elapsed) < limit, written as two
+    comparisons so a NaN on either arm refuses. A clock set forward trips early, which fails safe.
+    Test: `test_cap_trips_on_larger_arm_and_refuses_nan`, `test_wall_clock_set_back_still_trips_cap`.
+    """
+    return now[0] - start[0] < limit and now[1] - start[1] < limit
 
 
 OWNER_TOKEN_HEADER = "X-TA-Owner-Token"
@@ -59,11 +81,12 @@ def owner_token(path):
     return token.decode("ascii")
 
 
+BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}})"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 
@@ -157,6 +180,10 @@ class Gateway(BaseHTTPRequestHandler):
             headers = {"Content-Type": "application/octet-stream" if upload else "application/json", "Accept": self.headers.get("Accept", "*/*")}
             if self.command == "GET" and "/chat/stream/" in self.path and self.headers.get("X-TA-Progress") == "1":
                 headers["X-TA-Progress"] = "1"
+            if self.path.endswith("/bedrock-result"):  # the device turn's result: its round and AWS status
+                for name in BEDROCK_RESULT_HEADERS:
+                    if self.headers.get(name) is not None:
+                        headers[name] = self.headers[name]
             # #13070: the owner token, so ta-chat sends this request's ask as the owner's.
             token = owner_token(getattr(self.server, "owner_token_file", None))
             if token is not None:

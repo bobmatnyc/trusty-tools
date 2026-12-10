@@ -293,5 +293,16 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 #   third-party engines, the first with a 2 s median bound; same network rule.
 # 151 + 9 -> 160 (Architect ruling, PR #12769, Refs #12764).
 #
+# Two ignored tests added since that run take the count to 162 (Refs #12893,
+# #12894). Neither can run meaningfully in this job:
+# - trusty-assistants `a_fact_survives_a_daemon_restart`
+#   (src/tools/assistant_memory_tests.rs, PR #13063): needs a built
+#   trusty-memory binary and a real daemon started through
+#   scripts/sandbox_memory_daemon.sh; this job builds neither.
+# - trusty-mpm `fleet_env_holder_helper_11631` (tests/tm_fleet.rs, PR #12103):
+#   VACUOUS, a child-process helper that does nothing when run directly, the
+#   same precedent as `spawner_helper`. The test that spawns it is not ignored.
+# 160 + 2 -> 162.
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 160
+# UNSELECTED-BASELINE: 162

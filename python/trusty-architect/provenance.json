@@ -1,6 +1,6 @@
 {
   "export_manifest": "scripts/architect_export_manifest.txt",
-  "export_manifest_sha256": "b6b7d9f1a2af4a989b3dc8fdeb82585af8949ba945a4813a5b66b13cb3abd935",
+  "export_manifest_sha256": "fc6bd4891a7ce5fe22015452699861b53482ce0f684961f3c09ad91fd2d5ad97",
   "files": {
     "agents/drift-guard.md": "a1dc95370f2ba7c5a0dd22e505556b701c6f331a51c4e2e95fe0ee45cf40b9a6",
     "agents/event-extractor.md": "474a1373fa089e151d239f4f43c6aeb32cbdab362b985ca4db16ef59998ced2a",
@@ -113,7 +113,7 @@
     "scripts/rc-restore.sh": "b185c82683104c2c8aaf7901bcb207c13ff86c54ccfb7d3a53f11643c43be463",
     "scripts/relaunch_brief.py": "fc274e9f4e202ce3f8ec49d4787f64e10523703cc5879296b8a84f2ccdc019f2",
     "scripts/relay-marker.py": "220317e728079d07d6903ae0cc2b5df45730a877812c43c69daa8cb37f5cefdf",
-    "scripts/relay.sh": "51cf1009cf04854fc2e69ab3dcc654342b9bb078b8d6fa2f5ccf7e1e5ede2bcf",
+    "scripts/relay.sh": "19480b7ecd4180dc72ddb6f0dddf9f42bfcf5d7b16a10a3e4728490cba5e133b",
     "scripts/relay_provenance.py": "1940fab0fea4a799ee6c503a010aa6f5a3bddeaa2d79310b60410797503d77cb",
     "scripts/relay_supersession.py": "b188acfad26033a789eabf6c5ac480e59746a1d112e7f82ab65184760d0d364a",
     "scripts/self-clear.sh": "37982396b2416446d607b65aaa7c5150326415b62c5e69a0431f7f1d37c00def",
@@ -125,6 +125,7 @@
     "scripts/statusline-tee.sh": "a96a7a097f79b39edc206ea611b664e7294fe5c58856373d9153c88ed3b35112",
     "scripts/task_pulse.py": "503c8c686ac8c86f0ac757376ae699cb0bafe62b3e0064704e138d5e23bc99b7",
     "scripts/task_pulse_io.py": "5272566dc4ebd03171610c8eb5344cfc43bcc921f8894792537ffa3af7fe7cd3",
+    "scripts/task_steer.py": "1a51c9c9c6abe2e2a77b9f389282387d1839297a578ee47777c899d0176037c7",
     "scripts/task_tag.py": "16c5e7659f8b7e4480b4a56d42c84aca7c4f24975c3d2b1089c033f259c6e171",
     "scripts/technical_level.py": "9a8cf93dc77cde029e68a49f1049bb4f915112791da60bca0ec31a623a4341e1",
     "scripts/token_watch.py": "ccf386becd9a9eee52b94f78afc8719045c1259e48621d1107192c6780cb4fff",

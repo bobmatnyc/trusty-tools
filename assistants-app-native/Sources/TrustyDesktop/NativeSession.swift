@@ -1,0 +1,199 @@
+import SwiftUI
+import LocalAuthentication
+import CryptoKit
+
+final class NativeSession: Sendable {
+    let base: URL
+    let transport: URLSession
+    let signer: P256.Signing.PrivateKey
+    let challenge: String
+    private let process: Process
+    private let input: FileHandle
+
+    init(port: Int, signer: P256.Signing.PrivateKey, challenge: String, process: Process, input: FileHandle,
+         configuration: URLSessionConfiguration = .ephemeral) {
+        self.base = URL(string: "http://127.0.0.1:\(port)/api")!
+        self.signer = signer
+        self.challenge = challenge
+        self.process = process
+        self.input = input
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.connectionProxyDictionary = [:]
+        self.transport = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+    }
+
+    func close() {
+        transport.invalidateAndCancel()
+        try? input.close()
+        if process.isRunning { process.terminate() }
+    }
+
+    static func open(context: LAContext) throws -> NativeSession {
+        guard let resources = Bundle.main.resourceURL else { throw ChatError("Missing app resources.") }
+        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                appropriateFor: nil, create: false)
+        let blob = folder.appendingPathComponent("Trusty Native Session/mac-unlock.sealed")
+        let identity = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: Data(contentsOf: blob),
+                                                                authenticationContext: context)
+        let process = Process()
+        let toGateway = Pipe(), fromGateway = Pipe()
+        process.standardInput = toGateway
+        process.standardOutput = fromGateway
+        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/python3")
+        process.arguments = ["-I", resources.appendingPathComponent("gateway.py").path, "--mac-unlock"]
+        try process.run()
+        func line() throws -> String {
+            var data = Data()
+            while data.count < 128, let byte = try fromGateway.fileHandleForReading.read(upToCount: 1), !byte.isEmpty {
+                if byte.first == 10 { return String(decoding: data, as: UTF8.self) }
+                data.append(byte)
+            }
+            throw ChatError("The signed-session verifier could not start. Check the enrollment and Python runtime.")
+        }
+        do {
+            let challenge = try line()
+            let signer = P256.Signing.PrivateKey()
+            let pub = signer.publicKey.x963Representation.base64EncodedString()
+            let grant = ["ta-session-v1", challenge, String(getuid()), pub].joined(separator: "\n")
+            let proof = try identity.signature(for: Data(grant.utf8)).derRepresentation.base64EncodedString()
+            var data = try JSONEncoder().encode(["key": pub, "proof": proof])
+            data.append(10)
+            try toGateway.fileHandleForWriting.write(contentsOf: data)
+            guard let port = Int(try line()), (1...65535).contains(port) else { throw ChatError("Invalid session port.") }
+            return NativeSession(port: port, signer: signer, challenge: challenge,
+                                 process: process, input: toGateway.fileHandleForWriting)
+        } catch {
+            try? toGateway.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+            throw error
+        }
+    }
+}
+
+@MainActor @Observable
+final class SessionGate {
+    var store: ChatStore?
+    var busy = false
+    var error: String?
+    private var context: LAContext?
+    private var session: NativeSession?
+
+    func unlock() async {
+        guard !busy, store == nil else { return }
+        let auth = LAContext()
+        context = auth
+        busy = true
+        error = nil
+        defer {
+            auth.invalidate()
+            if context === auth { context = nil; busy = false }
+        }
+        var failure: NSError?
+        guard auth.canEvaluatePolicy(.deviceOwnerAuthentication, error: &failure) else {
+            error = failure?.localizedDescription ?? "macOS could not authenticate this account."
+            return
+        }
+        do {
+            guard try await auth.evaluatePolicy(.deviceOwnerAuthentication,
+                       localizedReason: "Unlock Trusty Assistants and sign this session’s requests.") else {
+                throw ChatError("Authentication did not unlock this session.")
+            }
+            guard context === auth else { return }
+            let session = try NativeSession.open(context: auth)
+            guard context === auth else { session.close(); return }
+            self.session = session
+            let enrollment = Bundle.main.url(forResource: "enrollment", withExtension: "json")
+                .flatMap { try? Data(contentsOf: $0) }
+                .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+            store = ChatStore(api: ChatAPI(session: session), cache: enrollment?["publicKey"].map { ConversationCache(identity: $0) })
+        } catch {
+            if context === auth { self.error = error.localizedDescription }
+        }
+    }
+
+    func lock() {
+        context?.invalidate()
+        context = nil
+        session?.close()
+        session = nil
+        store = nil
+        busy = false
+        error = nil
+    }
+}
+
+struct SessionView: View {
+    @State private var gate = SessionGate()
+    @State private var update = BuildUpdate()
+    @State private var editingCanvas = false
+
+    private var relaunchBlocker: String? {
+        if editingCanvas { return "Close the canvas editor before relaunching." }
+        if gate.busy { return "Finish unlocking before relaunching." }
+        if let store = gate.store {
+            if store.creating || !store.busy.isEmpty { return "Wait for active requests to finish before relaunching." }
+            if store.drafts.values.contains(where: { !$0.isEmpty }) || store.attachments.values.contains(where: { !$0.isEmpty }) {
+                return "Send or clear your drafts before relaunching."
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let store = gate.store {
+                WorkspaceShell(store: store, lock: { gate.lock() }, editingCanvas: { editingCanvas = $0 }) { assets, settings in
+                    DesktopView(store: store)
+                        .toolbar {
+                            ToolbarItem(placement: .navigation) {
+                                WorkspaceMenu(assets: assets, settings: settings) {
+                                    Button("Lock session", systemImage: "lock") { gate.lock() }
+                                }
+                            }
+                        }
+                }
+            } else {
+                VStack(spacing: 16) {
+                    Image(systemName: "touchid").font(.system(size: 50)).foregroundStyle(Foundry.accent)
+                    Text("Unlock Trusty Assistants").font(.title)
+                    if let error = gate.error { Text(error).foregroundStyle(Foundry.secondary).multilineTextAlignment(.center) }
+                    Button("Unlock with Touch ID or Password") { Task { await gate.unlock() } }
+                        .buttonStyle(.borderedProminent).disabled(gate.busy)
+                }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .foregroundStyle(Foundry.text)
+            }
+        }
+        .frame(minWidth: 770, minHeight: 570)
+        .background(Foundry.canvas).tint(Foundry.accent)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if update.availableID != nil {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Foundry.accent)
+                    VStack(alignment: .leading) {
+                        Text("A new build is ready.").font(.headline)
+                        if let detail = update.error ?? relaunchBlocker {
+                            Text(detail).font(.caption).foregroundStyle(Foundry.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Later") { update.later() }
+                    Button("Relaunch") { if relaunchBlocker == nil { update.relaunch() } }
+                        .disabled(relaunchBlocker != nil || update.relaunching)
+                }
+                .padding(12).background(Foundry.raised).foregroundStyle(Foundry.text)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                update.check()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+        .task { await gate.unlock() }
+        .onDisappear { gate.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in gate.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in gate.lock() }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))) { _ in gate.lock() }
+    }
+}

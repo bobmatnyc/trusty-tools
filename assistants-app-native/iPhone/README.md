@@ -1,0 +1,52 @@
+# Trusty Assistants for iPhone and iPad
+
+## Install and pair
+
+1. Open TestFlight on the iPhone or iPad using the Apple Account enrolled in the internal beta. Install Trusty Assistants. Version 0.1 build 6 adds the native iPad layout.
+2. On the Mac, unlock Trusty Assistants and open **Workspace → Settings → Paired devices**. Choose **Pair device** (called **Pair iPhone** in earlier Mac builds).
+3. Scan the code with the iPhone or iPad Camera. Open Trusty Assistants, tap **Pair this device**, and compare the displayed fingerprint with the pending request on the Mac. Approve the matching fingerprint with Touch ID.
+4. Unlock Trusty on that device using Face ID or Touch ID. It establishes its own signed session over HTTPS. Each additional device uses a fresh pairing code.
+
+The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, online and signed in with the chat service running. Revoke an individual device from **Paired devices**. Pair again after replacing a device or if its biometric key becomes unavailable.
+
+### Voice in the chat composer
+
+Tap the microphone to dictate one message. Pause when finished or tap the microphone again to send. The completed text appears in the conversation, and an existing typed draft stays in the composer.
+
+Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
+
+### Mac service
+
+From the project directory, run the following after building the enrolled Mac app and configuring Funnel on the Mac:
+
+```sh
+/opt/homebrew/bin/python3 NativeSession/install-mobile-gateway.py
+```
+
+The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale Funnel on port 8443 forwards to the mobile gateway on loopback port 47620. The regular TA chat backend stays on its existing route. To disable public mobile access, run `tailscale funnel --https=8443 off` on the Mac. The enrollment database lives under `~/Library/Application Support/Trusty Mobile Gateway`.
+
+## Local simulator pairing
+
+Open `Trusty.xcodeproj` in Xcode, select the **Trusty** scheme and an iPhone simulator, and run. The app reads its default assistant and threads from the local TA chat service. The Mac prototype must already be enrolled for Touch ID and the service must be listening on 127.0.0.1:47617.
+
+To unlock the running simulator app, run this from the project directory with the simulator's UDID:
+
+```sh
+/opt/homebrew/bin/python3 iPhone/Tools/pair-simulator.py "$SIMULATOR_UDID"
+```
+
+Approve the Touch ID prompt on the Mac. Leave the pairing command running during the session. Backgrounding the app discards its signing key. Bring it to the foreground and run the pairing command again for a fresh session. Pairing currently targets Simulator on the same Mac. If the helper is stopped, background and reopen the app before pairing again.
+
+The iPhone holds the session private key in memory. The Mac signs a grant for its public key after Touch ID. The verifier then checks the signature on each chat request. The pairing helper exchanges public data through the simulator app container.
+
+The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. The status beside it follows the submit receipt, stream connection, and any progress or tool events the server provides. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable.
+
+To regenerate the Xcode project after changing its structure, run `xcodegen generate` from the project directory.
+
+## How TA features appear on iPhone
+
+The TA API owns assistant selection defaults, thread identity and history, project assignments, branch ancestry, and turn outcomes. The iPhone owns presentation, navigation, input focus, and unsent drafts.
+
+The Conversations sheet groups server threads by project and searches titles, assistants, and projects on the phone. A reply’s action menu can start a new conversation at that reply. The app sends the parent and turn IDs to TA and opens the returned child. Its transcript and link to the original come from the server.
+
+For future features, start with the TA operation and its actual result. Put reply-specific actions on the reply, conversation-wide actions in conversation navigation, and composition actions beside the draft. Indicate success when the API confirms it.

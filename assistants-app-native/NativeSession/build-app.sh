@@ -1,0 +1,65 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+signer=${TRUSTY_MAC_SIGN_IDENTITY:-}
+if [ -z "$signer" ]; then
+  echo "error: TRUSTY_MAC_SIGN_IDENTITY is not set." >&2
+  echo "Set it to your codesign identity, for example 'Developer ID Application: <name> (<team id>)'." >&2
+  exit 1
+fi
+app="Trusty Assistants.app"
+# Identifier prefixes: Config/Local.xcconfig, else the neutral Shared.xcconfig default.
+app_ids=$(/opt/homebrew/bin/python3 -I NativeSession/local_ids.py TA_APP_ID_PREFIX)
+service_ids=$(/opt/homebrew/bin/python3 -I NativeSession/local_ids.py TA_SERVICE_ID_PREFIX)
+# Publish only a complete, verified bundle. Keep staging on the same volume.
+staging=$(mktemp -d "./.trusty-build.XXXXXXXX")
+trap 'rm -rf "$staging"' EXIT
+candidate="$staging/$app"
+contents="$candidate/Contents"
+/opt/homebrew/bin/python3 -I -c 'import cryptography; from websockets.sync.client import connect'
+swift build -c release
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>TrustyAssistants</string>
+<key>CFBundleIconFile</key><string>TrustyAssistants.icns</string>
+<key>CFBundleDisplayName</key><string>Trusty Assistants</string>
+<key>CFBundleName</key><string>Trusty Assistants</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSMicrophoneUsageDescription</key><string>Dictate messages and listen locally for Hey Trusty while wake-word standby is on.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your speech into an editable chat draft. Audio may be processed by Apple when on-device recognition is unavailable.</string>
+<key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+PLIST
+plutil -insert CFBundleIdentifier -string "$app_ids.nativeprototype" "$contents/Info.plist"
+plutil -insert TAAppIDPrefix -string "$app_ids" "$contents/Info.plist"
+plutil -insert TAServiceIDPrefix -string "$service_ids" "$contents/Info.plist"
+plutil -insert TrustyBuildID -string "$(uuidgen)" "$contents/Info.plist"
+swift NativeSession/enroll.swift > "$contents/Resources/enrollment.json.next"
+mv "$contents/Resources/enrollment.json.next" "$contents/Resources/enrollment.json"
+swift NativeSession/enroll.swift --mac-unlock > "$contents/Resources/mac-unlock.json"
+NativeSession/build-icon.sh "$contents/Resources/TrustyRobot.icns"
+cp Artwork/TrustyAssistants.icns "$contents/Resources/"
+mkdir -p "$contents/Resources/Fonts"
+cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
+cp NativeSession/{gateway,marin_speech}.py "$contents/Resources/"
+cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
+mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
+codesign --force --sign "$signer" "$candidate"
+codesign --verify --strict "$candidate"
+/opt/homebrew/bin/python3 - "$candidate" "$app" <<'PYTHON'
+import ctypes
+import os
+import sys
+
+source, destination = sys.argv[1:]
+if os.path.exists(destination):
+    libc = ctypes.CDLL(None, use_errno=True)
+    # Darwin RENAME_SWAP atomically exchanges two non-empty directories.
+    if libc.renamex_np(os.fsencode(source), os.fsencode(destination), 2) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+else:
+    os.rename(source, destination)
+PYTHON

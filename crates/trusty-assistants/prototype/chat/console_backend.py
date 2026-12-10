@@ -66,13 +66,19 @@ class ConsoleStatus(BackendError):
 
 
 class Answer(str):
-    """An ask's answer text; ``files`` names what the ask saved for its thread (#12832 Dc4)."""
+    """An ask's answer text; ``files`` names what the ask saved for its thread (#12832 Dc4).
+
+    #13193: ``owner`` is the console's word on whether the ask ran with the owner's write
+    tools; ``None`` when the reply has no bool ``owner`` (an older console), never a guess.
+    """
 
     files: tuple[str, ...]
+    owner: Optional[bool]
 
-    def __new__(cls, text: str, files: Iterable[str] = ()) -> "Answer":
+    def __new__(cls, text: str, files: Iterable[str] = (), owner: Optional[bool] = None) -> "Answer":
         self = super().__new__(cls, text)
         self.files = tuple(files)
+        self.owner = owner
         return self
 
 
@@ -256,7 +262,8 @@ class ConsoleBackend:
         What: ``thread_key`` (the window's thread id, not the cancel ``key``) goes in the body as
         ``thread_key``; None leaves the body ``{"question"}``. An id the console would refuse
         (``THREAD_KEY_RE``) raises ``BackendError`` before any request, never an ask on the instance thread.
-        Test: ``test_thread_key.py``.
+        #13193: the reply's bool ``owner`` rides on the ``Answer``; anything else is ``None``.
+        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
         payload: dict[str, Any] = {"question": question}
@@ -271,7 +278,8 @@ class ConsoleBackend:
             raise BackendError(f"console ask: malformed answer body: {json.dumps(body)[:300]}")
         if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
             raise BackendError(f"console ask: files is not a list of names: {json.dumps(body)[:300]}")
-        return Answer(answer, files)
+        owner = body.get("owner")
+        return Answer(answer, files, owner if isinstance(owner, bool) else None)  # #13193
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``.
