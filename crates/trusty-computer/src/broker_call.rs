@@ -340,6 +340,13 @@ impl<L: Launcher> Inner<L> {
                 return self.refuse(rec, "menu_path_not_exposed", detail);
             }
         }
+        // #13163 (T14): an element scroll is a wheel event at a screen point; nothing may cover the window.
+        if tool == "scroll" {
+            match self.scroll_clear(grant.scope) {
+                Ok(order) => rec.insert("on_top".into(), order),
+                Err((code, detail)) => return self.refuse(rec, code, &detail),
+            };
+        }
         // #11696: the last gate before the event; the window's frame as it is now.
         if pointer::is_pointer_tool(&tool) {
             match self.pointer_bounds(&tool, &args_map, grant.scope) {

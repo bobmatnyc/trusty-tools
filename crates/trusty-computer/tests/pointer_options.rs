@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use trusty_computer::mcp::routed_tool;
 use trusty_computer::pointer::{CLICK_AT_TOOL, GRANT_FLAG, SCROLL_AT_TOOL, needs_on_top};
 use trusty_computer::policy::{Scope, Verdict, check_call, rule};
-use trusty_computer::window_order::{REFUSAL, WindowRecord};
+use trusty_computer::window_order::{REFUSAL, UNAVAILABLE, WindowRecord};
 
 fn scope() -> Scope {
     Scope {
@@ -278,6 +278,7 @@ fn scroll_at_needs_the_coordinate_grant_and_element_scroll_takes_pages() {
     let reply = scroll_at(&mut rig, "g1", 30.0);
     assert_eq!(reply["code"], "tool_not_granted", "{reply}");
     // A default grant scrolls an element by page through the driver's scroll.
+    rig.windows.set(Ok(vec![granted_on_screen()]));
     rig.snap("s1");
     let args = json!({"pid": pid(), "window_id": WINDOW, "element_token": "tok-field",
         "direction": "down", "by": "page"});
@@ -293,5 +294,56 @@ fn scroll_at_needs_the_coordinate_grant_and_element_scroll_takes_pages() {
     let bad = json!({"pid": pid(), "window_id": WINDOW, "element_token": "tok-field",
         "direction": "down", "by": "screen"});
     assert_eq!(rig.call("scroll", "e2", bad)["code"], "bad_scroll");
+    assert_eq!(driver_calls(&rig, "scroll").len(), 1);
+}
+
+/// #13163 (T14): an element scroll is refused before the driver when any
+/// window in front of the granted one overlaps its frame, or when the window
+/// order cannot be read; the refusal is the drag's code, and nothing is
+/// forwarded or counted.
+#[test]
+fn covered_element_scroll_is_refused_before_the_driver() {
+    let mut rig = Rig::new();
+    rig.snap("s1");
+    let args = || {
+        json!({"pid": pid(), "window_id": WINDOW, "element_token": "tok-field",
+            "direction": "down"})
+    };
+    // A window of another app over one corner of the granted frame.
+    let corner = WindowRecord {
+        window_id: 99,
+        pid: 4242,
+        x: 500.0,
+        y: 330.0,
+        width: 50.0,
+        height: 50.0,
+        ..granted_on_screen()
+    };
+    rig.windows.set(Ok(vec![corner, granted_on_screen()]));
+    let reply = rig.call("scroll", "c1", args());
+    assert_eq!(reply["code"], REFUSAL, "{reply}");
+    // The granted window missing from the list fails closed.
+    rig.windows.set(Ok(vec![]));
+    assert_eq!(rig.call("scroll", "c2", args())["code"], REFUSAL);
+    // An unreadable window order fails closed.
+    rig.windows.set(Err("no window server".into()));
+    assert_eq!(rig.call("scroll", "c3", args())["code"], UNAVAILABLE);
+    assert!(driver_calls(&rig, "scroll").is_empty());
+    let forwards = rig
+        .audit()
+        .into_iter()
+        .filter(|r| r["phase"] == "forward" && r["tool"] == "scroll")
+        .count();
+    assert_eq!(forwards, 0, "a refused scroll is never forwarded");
+    // A window that only shares an edge does not cover; the scroll goes through.
+    let beside = WindowRecord {
+        window_id: 99,
+        pid: 4242,
+        x: 520.0,
+        ..granted_on_screen()
+    };
+    rig.windows.set(Ok(vec![beside, granted_on_screen()]));
+    let reply = rig.call("scroll", "c4", args());
+    assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(driver_calls(&rig, "scroll").len(), 1);
 }

@@ -12,6 +12,7 @@
 //! a cover made only of system notifications refuses
 //! [`window_order::NOTIFICATION`] (#11813), which the broker re-checks.
 //! A click reads no window order: it is posted to the pid, not to the screen.
+//! #13163: an element scroll passes [`Inner::scroll_clear`] over the whole frame.
 //! Test: `click_at_outside_the_current_frame_is_refused`,
 //! `shrunk_window_refuses_a_point_valid_in_the_agents_view`,
 //! `covered_drag_is_refused_before_the_driver`,
@@ -80,5 +81,20 @@ impl<L: Launcher> Inner<L> {
             audit["on_top"] = order;
         }
         Ok(audit)
+    }
+
+    /// #13163 (T14): an element scroll needs nothing in front of the granted window.
+    ///
+    /// Postcondition: `Ok` only when the window order lists the granted window
+    /// once under its pid and no window in front of it overlaps its frame.
+    /// Test: `covered_element_scroll_is_refused_before_the_driver`.
+    pub(crate) fn scroll_clear(&self, scope: LeaseScope) -> Result<Value, Refusal> {
+        let windows = self
+            .windows
+            .on_screen()
+            .map_err(|e| (window_order::UNAVAILABLE, e))?;
+        let lister = &*self.windows;
+        let banner = |w: &window_order::WindowRecord| window_order::is_notification(lister, w);
+        window_order::window_clear(&windows, scope.pid, scope.window_id, &banner)
     }
 }

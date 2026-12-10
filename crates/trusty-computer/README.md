@@ -194,7 +194,7 @@ stops the daemon and exits the broker.
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
 | `computer_right_click` | As click, secondary button. |
-| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point (the drag's gate and codes). Counted. |
+| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point (the drag's gate and codes). An element scroll is refused with the same codes unless no window in front of the granted window overlaps its frame. Counted. |
 | `computer_type` | Insert up to 2000 characters into an element by token. |
 | `computer_set_value` | Set an AX value on an element by token. |
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
