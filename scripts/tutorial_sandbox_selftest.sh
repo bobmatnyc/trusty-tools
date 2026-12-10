@@ -45,6 +45,13 @@
 #                          the next step, as an undeclared step's do
 #     expect-exit-mismatch a step declared 1 that exits 0 fails, records both
 #     expect-exit-undeclared  an undeclared step exiting 3 fails, expected_exit null
+#     plan-skip            --plan lists a `<!-- tutorial-skip: <reason> -->` fence
+#                          (also one above an `On macOS:` line) as skip, with its reason
+#     skip-exit-both-refused  a fence with both tutorial-skip and tutorial-exit is
+#                          refused (exit 2), in either order; so is a skip with no
+#                          reason or above no ```bash fence
+#     skip-not-run         a skipped fence's file, variable and `exit 7` never
+#                          happen; the run passes, skipped steps uncounted
 #     step-timeout         a hung step is status "timeout", not a wrong exit
 #     fence-indented-run   fences indented 2-3 spaces run, body de-indented
 #     fence-*-refused      ```bash{1}, ```bash title=x and a 4-space ```bash
@@ -238,6 +245,49 @@ else
   bad plan-expect-exit "$WORK/plan-expect.out"
 fi
 
+# ------------------------------------------------------------------ tutorial-skip: markup (any host)
+python3 "$RUNNER" "$FIX/skip.md" --platform linux --plan >"$WORK/plan-skip.out" 2>&1
+if grep -q '^run step 1 line 12 \[all\] exit 0 1\. Run Before the Hand-Run Step$' "$WORK/plan-skip.out" \
+  && grep -q '^skip step 2 line 19 \[all\] skipped (hand-run on macOS, transcript below) 2\. Hand-Run Step$' "$WORK/plan-skip.out" \
+  && grep -q '^skip step 3 line 28 \[mac\] skipped (live session) ' "$WORK/plan-skip.out" \
+  && grep -q '^run step 4 line 34 \[all\] exit 0 ' "$WORK/plan-skip.out" \
+  && [ "$(wc -l <"$WORK/plan-skip.out" | tr -d ' ')" = 4 ]; then
+  ok plan-skip
+else
+  bad plan-skip "$WORK/plan-skip.out"
+fi
+# One rule: a fence carrying both markers is refused, in either order. A
+# tutorial-skip with no reason, or above no ```bash fence, is refused too.
+python3 -c '
+import sys; sys.path.insert(0, sys.argv[1]); import tutorial_steps as s
+fence = chr(96) * 3
+body = fence + "bash\ntrue\n" + fence + "\n"
+both = "both tutorial-exit and tutorial-skip"
+bad = {"skip-then-exit": ("<!-- tutorial-skip: by hand -->\n<!-- tutorial-exit: 1 -->\n" + body, both),
+       "exit-then-skip": ("<!-- tutorial-exit: 1 -->\n\n<!-- tutorial-skip: by hand -->\n" + body, both),
+       "no-reason": ("<!-- tutorial-skip: -->\n" + body, "non-empty reason"),
+       "orphan-skip": ("<!-- tutorial-skip: by hand -->\nprose\n" + body, "tutorial-skip comment not")}
+for name, (text, want) in bad.items():
+    try:
+        s.parse_blocks(text)
+    except s.FenceError as exc:
+        print(name, exc)
+        assert want in str(exc), (name, str(exc))
+        continue
+    raise AssertionError(name + ": not refused")
+' "$REPO_ROOT/scripts/lib" >"$WORK/skip-parse.out" 2>&1
+SKIP_PARSE=$?
+printf '%s\n' '<!-- tutorial-skip: by hand -->' '<!-- tutorial-exit: 1 -->' '```bash' 'true' '```' >"$WORK/both.md"
+python3 "$RUNNER" "$WORK/both.md" --platform linux --plan >"$WORK/both.out" 2>&1
+BOTH_RC=$?
+if [ "$SKIP_PARSE" -eq 0 ] && [ "$BOTH_RC" -eq 2 ] \
+  && grep -q 'refused: .*line 2: a fence carries both tutorial-exit and tutorial-skip' "$WORK/both.out"; then
+  ok skip-exit-both-refused
+else
+  cat "$WORK/both.out" >>"$WORK/skip-parse.out"
+  bad skip-exit-both-refused "$WORK/skip-parse.out"
+fi
+
 if [ "$(uname -s)" != Darwin ]; then
   echo "  skip mac-mode cases: not macOS"
   echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
@@ -360,6 +410,19 @@ if [ "$(rc mismatch)" = 1 ] \
   ok expect-exit-mismatch
 else
   bad expect-exit-mismatch "$WORK/mismatch.stderr"
+fi
+# tutorial-skip: the marked fences touch a file, export a variable and exit 7;
+# none of that may happen, and the run passes with the skipped steps uncounted.
+runit skip "$FIX/skip.md" --platform mac --out "$WORK/skip" --watch "$WORK/watched"
+T="$WORK/skip/transcript.json"
+if [ "$(rc skip)" = 0 ] && grep -Eq '^Checked on tm n/a, macOS ' "$WORK/skip.stdout" \
+  && tj "$T" '(t["steps_expected"] == 2 and t["steps_passed"] == 2 and t["failed_step"] is None
+    and (lambda s: [x["status"] for x in s] == ["pass", "skipped-marker", "skipped-marker", "pass"]
+    and s[1]["skip_reason"] == "hand-run on macOS, transcript below" and s[2]["skip_reason"] == "live session"
+    and s[1]["exit_code"] is None and s[1]["output"] == "" and s[3]["output"] == "skip-side-effect-absent\n")(t["steps"]))'; then
+  ok skip-not-run
+else
+  bad skip-not-run "$WORK/skip.stderr"
 fi
 runit hang "$FIX/hang.md" --platform mac --out "$WORK/hang" --watch "$WORK/watched" --step-timeout 2
 T="$WORK/hang/transcript.json"

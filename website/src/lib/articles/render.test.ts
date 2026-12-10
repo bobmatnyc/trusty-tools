@@ -113,7 +113,21 @@ describe('body hardening', () => {
 		const html = render('Text\n\n<!-- tutorial-exit: 1 -->\n```bash\nfalse\n```');
 		expect(html).not.toContain('tutorial-exit');
 		expect(html).toContain('false');
-		expect(problemsOf(() => render('<!-- other -->'))).toEqual(['raw HTML is not allowed: `<!-- other -->`']);
+		expect(problemsOf(() => render('<!-- other -->'))).toEqual([
+			'raw HTML is not allowed: `<!-- other -->`'
+		]);
+	});
+
+	it('drops a tutorial-skip marker comment but refuses one with no reason', () => {
+		const html = render(
+			'Text\n\n<!-- tutorial-skip: hand-run on macOS, transcript below -->\n```bash\ntm run x\n```'
+		);
+		expect(html).not.toContain('tutorial-skip');
+		expect(html).not.toContain('hand-run on macOS');
+		expect(html).toContain('tm run x');
+		expect(problemsOf(() => render('<!-- tutorial-skip: -->'))).toEqual([
+			'raw HTML is not allowed: `<!-- tutorial-skip: -->`'
+		]);
 	});
 
 	it('gives headings ids and renders GFM tables', () => {

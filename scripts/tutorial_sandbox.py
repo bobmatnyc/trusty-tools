@@ -93,8 +93,10 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   and no process outlived the run does stdout get its one line:
     Checked on tm <version|n/a>, <OS name> <OS version> <arch>
   where the version is `tm --version` of a `tm` installed inside the root.
-  --plan prints which fences would run on --platform, with each one's expected exit, and
-  runs nothing.
+  Skip (#13251): `<!-- tutorial-skip: <reason> -->`, placed as tutorial-exit is, marks a step
+  run by hand: it never runs, counts as neither passed nor failed, and the transcript lists it
+  (status "skipped-marker", skip_reason). A fence with both markers is refused (exit 2).
+  --plan prints each fence's verdict on --platform, expected exit or skip reason; runs nothing.
 Usage: tutorial_sandbox.py TUTORIAL.md --platform mac|linux --out DIR
          [--pass-env NAME]... [--set-env NAME=VALUE]... [--watch PATH]... [--step-timeout S]
          [--max-output BYTES] [--keep] [--plan]
@@ -127,7 +129,7 @@ import tutorial_steps as steps  # noqa: E402
 from tutorial_steps import (  # noqa: E402
     MIN_SECRET_LEN, PRELUDE, PROFILE, Block, FenceError, StepResult, diff_snapshots, home_relative,
     judge, os_label, parse_blocks, parse_set_env, read_envdump, record, redact, scrub_runner,
-    secret_values, snapshot, step_output,
+    secret_values, snapshot, step_output, plan_lines,
 )
 
 DONE = "__TS_DONE__"
@@ -455,16 +457,12 @@ def run(args: argparse.Namespace) -> int:
         blocks = parse_blocks(args.tutorial.read_text())
     except FenceError as exc:
         raise Refusal(f"{args.tutorial}: {exc}") from exc
-    runnable = [b for b in blocks if b.platform in (None, args.platform)]
+    runnable = [b for b in blocks if b.platform in (None, args.platform) and not b.skip]
     if not runnable:
         raise Refusal(f"{args.tutorial}: no ```bash step to run on --platform "
                       f"{args.platform}; nothing would be checked")
     if args.plan:
-        for b in blocks:
-            verdict = "run" if b in runnable else "skip"
-            exits = ",".join(map(str, b.expect_exit or (0,)))
-            print(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] "
-                  f"exit {exits} {b.heading}")
+        print("\n".join(plan_lines(blocks, args.platform)))
         return 0
     check_host(args)
     try:
@@ -499,6 +497,8 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb
             base = record(b, "")
             if b.platform not in (None, args.platform):
                 base.status = "skipped-platform"
+            elif b.skip:
+                base.status = "skipped-marker"  # #13251: run by hand, never here
             elif failed is not None:
                 base.status = "not-run"
             else:

@@ -3,7 +3,8 @@
 Why: keeps the runner under the 500-SLOC cap; nothing here starts the session
   or the sandbox, so the selftest can drive these functions directly.
 What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
-  classify and reads its tutorial-exit comment), the step verdict (judge),
+  classify and reads its tutorial-exit or tutorial-skip comment), the --plan
+  lines (plan_lines), the step verdict (judge),
   secret redaction (secret_values, redact) and the redact-then-
   truncate step output reader (step_output), the --keep scrub of the
   runner's files (scrub_runner), the macOS sandbox profile (PROFILE), the
@@ -68,6 +69,9 @@ PLATFORM_MARKERS = {"On macOS:": "mac", "On Linux:": "linux"}
 # #13251: `<!-- tutorial-exit: 1 -->` (or `0,1`) directly above a ```bash fence.
 EXPECT_EXIT = re.compile(r"^\s*<!--\s*tutorial-exit\b(.*)$")
 EXPECT_BODY = re.compile(r":\s*(\d{1,3}(?:\s*,\s*\d{1,3})*)\s*-->\s*$")
+# #13251: `<!-- tutorial-skip: <reason> -->`, placed as tutorial-exit is: a step run by hand.
+SKIP_MARK = re.compile(r"^\s*<!--\s*tutorial-skip\b(.*)$")
+SKIP_BODY = re.compile(r":\s*((?:(?!-->).)*?\S)\s*-->\s*$")
 LSOF = "/usr/sbin/lsof"
 LSOF_TIMEOUT = 120.0
 
@@ -99,7 +103,7 @@ class FenceError(ValueError):
 
 @dataclass
 class Block:
-    """One ```bash fence: its 1-based line, governing heading, platform and declared exits."""
+    """One ```bash fence: its 1-based line, heading, platform, declared exits and skip reason."""
 
     index: int
     line: int
@@ -107,6 +111,7 @@ class Block:
     platform: str | None
     code: str
     expect_exit: tuple[int, ...] | None = None
+    skip: str | None = None
 
 
 @dataclass
@@ -125,12 +130,29 @@ class StepResult:
     output: str = ""
     output_truncated_bytes: int = 0
     note: str = ""
+    skip_reason: str | None = None
 
 
 def record(b: Block, status: str) -> StepResult:
     """A step's transcript record, before it runs."""
     expect = list(b.expect_exit) if b.expect_exit else None
-    return StepResult(b.index, b.line, b.heading, b.platform, status, b.code, expect)
+    return StepResult(b.index, b.line, b.heading, b.platform, status, b.code, expect,
+                      skip_reason=b.skip)
+
+
+def plan_lines(blocks: list[Block], platform: str) -> list[str]:
+    """One --plan line per fence: run, skip (other platform) or skip with its tutorial-skip reason.
+
+    Test: tutorial_sandbox_selftest.sh `plan-linux`, `plan-expect-exit`, `plan-skip`.
+    """
+    out = []
+    for b in blocks:
+        verdict = "run" if b.platform in (None, platform) and not b.skip else "skip"
+        what = (f"skipped ({b.skip})" if b.skip
+                else "exit " + ",".join(map(str, b.expect_exit or (0,))))
+        out.append(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] "
+                   f"{what} {b.heading}")
+    return out
 
 
 def judge(res: StepResult) -> None:
@@ -162,9 +184,26 @@ def parse_expect(line: str, lineno: int) -> tuple[int, ...] | None:
     return codes
 
 
-def orphan(line: int) -> FenceError:
-    """The error for a tutorial-exit comment that no ```bash fence follows."""
-    return FenceError(f"line {line}: a tutorial-exit comment not directly above a ```bash fence")
+def parse_marker(line: str, lineno: int) -> tuple[str, object] | None:
+    """("exit", codes) or ("skip", reason) for a runner marker line; None for any other line.
+
+    Raises FenceError for a malformed marker: a bad tutorial-exit, or a tutorial-skip
+    with no reason.
+    """
+    if (codes := parse_expect(line, lineno)) is not None:
+        return "exit", codes
+    if not (m := SKIP_MARK.match(line)):
+        return None
+    if not (body := SKIP_BODY.fullmatch(m.group(1))):
+        raise FenceError(f"line {lineno}: expected '<!-- tutorial-skip: <reason> -->' with a "
+                         f"non-empty reason, got {line.strip()!r}")
+    return "skip", body.group(1)
+
+
+def orphan(mark: tuple[int, str, object]) -> FenceError:
+    """The error for a tutorial-exit or tutorial-skip comment that no ```bash fence follows."""
+    return FenceError(f"line {mark[0]}: a tutorial-{mark[1]} comment not directly above "
+                      "a ```bash fence")
 
 
 def parse_blocks(text: str) -> list[Block]:
@@ -176,20 +215,26 @@ def parse_blocks(text: str) -> list[Block]:
     FenceError for a fence whose info string starts with `bash` but is not
     exactly `bash` (```bash{1}, ```bash title=x) and for a ```bash fence
     indented 4+ columns. The platform is set when the last non-blank line
-    before the fence is exactly a PLATFORM_MARKERS key. A tutorial-exit comment
-    (parse_expect) applies to the next ```bash fence; any other non-blank line or
-    fence after it first is a FenceError, so a declaration is never dropped.
+    before the fence is exactly a PLATFORM_MARKERS key. A tutorial-exit or
+    tutorial-skip comment (parse_marker) applies to the next ```bash fence; any
+    other non-blank line or fence after it first is a FenceError, so a marker is
+    never dropped. One fence carrying both markers is a FenceError too: a skipped
+    step never runs, so it has no exit to declare.
     """
     lines = text.splitlines()
-    i, blocks, heading, prev, expect = 0, [], "", "", None
+    i, blocks, heading, prev, mark = 0, [], "", "", None
     if lines and lines[0].strip() == "---":
         i = next((k + 1 for k in range(1, len(lines)) if lines[k].strip() == "---"), 0)
     while i < len(lines):
         line = lines[i]
-        if (codes := parse_expect(line, i + 1)) is not None:
-            if expect:
-                raise orphan(expect[0])
-            expect, i = (i + 1, codes), i + 1
+        if (found := parse_marker(line, i + 1)) is not None:
+            if mark and mark[1] != found[0]:
+                raise FenceError(f"line {i + 1}: a fence carries both tutorial-exit and "
+                                 "tutorial-skip; a skipped step never runs, so keep only "
+                                 "tutorial-skip")
+            if mark:
+                raise orphan(mark)
+            mark, i = (i + 1, *found), i + 1
             continue
         m = FENCE_OPEN.match(line)
         if m and m.group(2)[0] == "`" and "`" in m.group(3):
@@ -198,8 +243,8 @@ def parse_blocks(text: str) -> list[Block]:
             if BASH_LIKE.match(line):
                 raise FenceError(f"line {i + 1}: a ```bash fence indented 4+ columns (or by a "
                                  "tab) cannot be classified; indent it 0-3 spaces")
-            if expect and line.strip():
-                raise orphan(expect[0])
+            if mark and line.strip():
+                raise orphan(mark)
             if line.startswith("## "):
                 heading = line[3:].strip()
             if line.strip():
@@ -211,8 +256,8 @@ def parse_blocks(text: str) -> list[Block]:
         if lang.startswith("bash") and lang != "bash":
             raise FenceError(f"line {start}: fence info string {info!r} is not exactly 'bash'; "
                              "the runner runs only ```bash fences")
-        if expect and lang != "bash":
-            raise orphan(expect[0])
+        if mark and lang != "bash":
+            raise orphan(mark)
         close = re.compile(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$")
         dedent = re.compile(r"^ {0,%d}" % indent)
         i += 1
@@ -222,11 +267,13 @@ def parse_blocks(text: str) -> list[Block]:
             i += 1
         i += 1
         if lang == "bash":
+            kind, value = mark[1:] if mark else ("", None)
             blocks.append(Block(len(blocks) + 1, start, heading, PLATFORM_MARKERS.get(prev),
-                                "\n".join(body) + "\n", expect[1] if expect else None))
-        prev, expect = "", None
-    if expect:
-        raise orphan(expect[0])
+                                "\n".join(body) + "\n", value if kind == "exit" else None,
+                                value if kind == "skip" else None))
+        prev, mark = "", None
+    if mark:
+        raise orphan(mark)
     return blocks
 
 
