@@ -28,6 +28,7 @@ use super::parity::{Counts, Report};
 use super::parity_kind::{ByKind, Unmatched};
 use super::slot::parse_iso;
 use crate::classify::alerts::iso;
+use crate::inbox::cursor::is_mcp_session;
 use crate::poller::pm_intake::ANSWERED;
 
 /// Most seconds between the raising side's read and the earliest ack or
@@ -51,9 +52,10 @@ pub enum Evidence {
         /// The earliest ack or reply.
         ack: i64,
     },
-    /// Poller-only (#13234): the earliest ack or reply came after the live
-    /// row and no later than `next_shadow`, the first shadow cycle start
-    /// after the live row, so that cycle's intake held the message.
+    /// Poller-only (#13234): the row's session is `mcp:*`, and the earliest
+    /// ack or reply came after the live row and no later than `next_shadow`,
+    /// the first shadow cycle start after the live row, so that cycle's
+    /// intake held the message.
     ShadowRead {
         /// The earliest ack or reply.
         ack: i64,
@@ -157,12 +159,14 @@ pub fn earliest_acks(paths: &[PathBuf]) -> HashMap<String, i64> {
 /// its id and its earliest ack or reply in `acked` lies 0 to [`ACK_RACE_S`]
 /// s after its cycle start. A poller-only row counts when its earliest ack
 /// or reply lies 0 to [`ACK_RACE_S`] s after the live row and no later than
-/// the first ok shadow cycle start after the live row (`windows` starts):
-/// the shadow read the queue only after the ack, and its intake holds an
-/// acked MCP message as answered.
+/// the first ok shadow cycle start after the live row (`windows` starts),
+/// and its session is `mcp:*` ([`is_mcp_session`]): the shadow read the
+/// queue only after the ack, and its intake holds only an acked MCP message
+/// as answered. A row with no `mcp:*` session stays in the counts.
 /// Test: `dfp_excludes_ack_raced_rows_with_evidence`,
 /// `dfp_excludes_nothing_without_evidence`,
-/// `poller_only_ack_race_reads_the_shadow_side`.
+/// `poller_only_ack_race_reads_the_shadow_side`,
+/// `poller_only_non_mcp_acked_row_stays_in_the_counts`.
 pub fn classify(
     section: &'static str,
     unmatched: &[Unmatched],
@@ -181,9 +185,11 @@ pub fn classify(
             continue;
         };
         let evidence = if u.poller {
-            // #13234: the shadow side's read, not a live held row.
+            // #13234: the shadow side's read, not a live held row; the
+            // shadow intake holds only an MCP message as answered.
+            let mcp = is_mcp_session(&u.session);
             let next = windows.iter().map(|(a, _)| *a).filter(|a| *a > u.ts).min();
-            next.filter(|n| near(ack, u.ts) && ack <= *n)
+            next.filter(|n| mcp && near(ack, u.ts) && ack <= *n)
                 .map(|next_shadow| Evidence::ShadowRead { ack, next_shadow })
         } else {
             held.get(id)
@@ -281,7 +287,7 @@ pub fn summary(races: &[AckRace]) -> String {
     let (a, ap) = (count("alerts", false), count("alerts", true));
     let (w, wp) = (count("wakes", false), count("wakes", true));
     format!(
-        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (inferred) with the earliest ack or reply 0-{ACK_RACE_S} s after the live row and no later than the next shadow cycle start\n",
+        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (inferred) with an `mcp:*` session and the earliest ack or reply 0-{ACK_RACE_S} s after the live row and no later than the next shadow cycle start\n",
         a + ap,
         w + wp,
     )

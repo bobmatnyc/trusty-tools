@@ -21,6 +21,7 @@ const L: &str = "llllllllllll"; // held, but acked +500 s: no evidence
 const P: &str = "pppppppppppp"; // #13234: live raised, acked before the next shadow read
 const Q: &str = "qqqqqqqqqqqq"; // live raised, acked after the next shadow read
 const R: &str = "rrrrrrrrrrrr"; // live raised, never acked
+const T: &str = "tttttttttttt"; // #13234: non-MCP (`tm-a`), acked like P
 
 fn iso(hms: &str) -> String {
     format!("2023-11-15T{hms}Z")
@@ -235,6 +236,34 @@ fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
     for l in record.lines().filter(|l| l.contains(" poller-only ")) {
         assert!(l.contains(": inferred: ") && !l.contains("observed"), "{l}");
     }
+    let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
+    assert!(record.starts_with(head), "{record}");
+    Ok(())
+}
+
+/// #13234: the shadow intake holds only an MCP message as answered, so a
+/// poller-only non-MCP `pm_message` (session `tm-a`) acked before the next
+/// shadow read, with the same times as `P`, is not ack-raced: it stays in
+/// the counts and out of the proof record.
+/// Red on dd8475e17b: the poller-only arm never checked the session, so `T`
+/// was excluded like `P` (poller-only 2, 4 rows in the record).
+#[test]
+fn poller_only_non_mcp_acked_row_stays_in_the_counts() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true, true)?;
+    let l = layout(dir.path());
+    let alerts = fs::read_to_string(l.alerts())? + &alert_row("00:01:30", "tm-a", "pm_message", T);
+    fs::write(l.alerts(), alerts)?;
+    let acks_path = dir.path().join("inbox/pm-acks.jsonl");
+    let acks = fs::read_to_string(&acks_path)? + &ack_row("00:01:50", T);
+    fs::write(&acks_path, acks)?;
+    let rep = parity::load(&l, T0)?;
+    assert_eq!(
+        rep.alerts.poller_only, 3,
+        "P left out, Q, R and T kept: {rep:?}"
+    );
+    let record = proof(&rep);
+    assert!(!record.contains(T), "{record}");
     let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
     assert!(record.starts_with(head), "{record}");
     Ok(())
