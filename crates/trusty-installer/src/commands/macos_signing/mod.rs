@@ -457,8 +457,8 @@ pub fn use_hardened_runtime(set: &str, explicit: bool) -> bool {
 /// multi-line fixture without invoking `security`. The prior implementation
 /// used `line.split(") ").nth(1)`, which only strips the leading index token
 /// (`  1) `) and leaves the SHA1 fingerprint and surrounding quotes attached
-/// (e.g. `F03283D9...FB362 "Developer ID Application: Bob Matsuoka
-/// (4JH68XUHC5)"`); that garbage string was then passed straight to `codesign
+/// (e.g. `F03283D9...FB362 "Developer ID Application: Example Developer
+/// (EXAMPLE123)"`); that garbage string was then passed straight to `codesign
 /// --sign`, which fails with "no identity found" even though the cert is
 /// valid and `security find-identity` lists it. Mirrors the working
 /// `detect_identity()` in `scripts/install-trusty-mpm-signed.sh`.
@@ -466,7 +466,7 @@ pub fn use_hardened_runtime(set: &str, explicit: bool) -> bool {
 /// What: Scans `stdout` line by line for the first line containing
 /// "Developer ID Application"; on that line, extracts the substring between
 /// the first and last `"` (the quoted common name, e.g. `Developer ID
-/// Application: Bob Matsuoka (4JH68XUHC5)`). A matching line with fewer than
+/// Application: Example Developer (EXAMPLE123)`). A matching line with fewer than
 /// two quotes is skipped (scan continues to the next line) rather than
 /// aborting the whole probe. Returns `None` when no well-formed match is
 /// found in the entire output.
