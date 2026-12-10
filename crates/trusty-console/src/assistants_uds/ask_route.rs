@@ -309,6 +309,12 @@ pub(crate) async fn ask_handler(
 }
 
 /// The ask itself; records its outcome in `log`.
+///
+/// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
+/// is `true` only when `origin` was set, i.e. the daemon ran the ask as the
+/// owner's, with its write tools (#13193).
+/// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
 async fn ask(
     state: &AppState,
     raw_id: &str,
@@ -390,6 +396,8 @@ async fn ask(
     };
     let socket = socket_path_in(&data_dir, &id);
     let limits = state.assistants_ask_limits;
+    // #13193: read before `origin` moves into the dial; the reply names it.
+    let owner = origin.is_some();
     let pending = ask_socket_with_surface(
         &socket,
         &parsed.question,
@@ -402,8 +410,10 @@ async fn ask(
     match pending.await {
         Ok(answered) => {
             log.outcome = "answer";
-            let body =
-                json!({ "instance": id, "answer": answered.answer, "files": answered.files });
+            // #13193: additive `owner` says whether the ask ran with the owner's write tools.
+            let body = json!({
+                "instance": id, "answer": answered.answer, "files": answered.files, "owner": owner
+            });
             Json(body).into_response()
         }
         Err(failure) => {
