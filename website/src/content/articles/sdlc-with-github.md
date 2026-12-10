@@ -7,7 +7,7 @@ status: draft
 order: 3
 ---
 
-Checked on tm 1.16.2 on macOS with Apple Silicon. A sandboxed run on a scratch repository went through every step below, and the output shown comes from that run. Where a step hits a known tm bug, the step says so and links [issue 13251](https://github.com/bobmatnyc/trusty-tools/issues/13251).
+The steps below were checked by hand on macOS at tm 1.16.2. Where a step hits a known tm bug, the step says so and links [issue 13251](https://github.com/bobmatnyc/trusty-tools/issues/13251).
 
 ## Before You Start
 
