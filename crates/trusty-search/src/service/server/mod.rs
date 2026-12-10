@@ -191,6 +191,9 @@ mod tests_schema_stamp_8777;
 // #8499 round 3: enclosing work tree, busy store, relocate under the claim.
 #[cfg(test)]
 mod work_tree_8499_tests;
+// #13265: a create on a parked id, and the refusal naming a lazy load.
+#[cfg(test)]
+mod parked_create_13265_tests;
 // #8148: `PATCH …/config {"vector": true}` is the embed-only catch-up trigger.
 #[cfg(test)]
 mod tests_8148;

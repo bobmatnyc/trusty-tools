@@ -636,3 +636,63 @@ fn over_cap_warns_once_per_state_change() {
     assert!(!pins.note_over_cap(false));
     assert!(pins.note_over_cap(true));
 }
+
+/// #13265 AC1: a restore that ran longer than the grace period is not parked
+/// by the sweep that follows it.
+///
+/// Why: the restored indexer's idle clock started at construction, so the
+/// whole restore read as idle time. A restore slower than the grace period
+/// was parked by the next sweep, before its first query.
+/// What: holds the colocated corpus for longer than a 2 s grace period, so
+/// the real `restore_index_on_demand` waits in its open retry; then runs one
+/// tick at `t0 + grace` with a trusted set that omits the restored index.
+/// Against the pre-fix commit the index is parked and the assertion fails.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_just_restored_non_member_is_not_parked_by_the_next_sweep() {
+    const RESTORED: &str = "restored-13265";
+    let grace = Duration::from_secs(2);
+    clear_env();
+    let t0 = Instant::now();
+    let (_root_dir, root) =
+        crate::service::server::test_support::allowlisted_index_root("ts-13265-restore-");
+    let mut restored = PersistedIndex::new(RESTORED.to_string(), root);
+    restored.colocated = true;
+    let member = entry("member", Some(1));
+    let _tmp = isolate_and_seed_toml(&[member.clone(), restored.clone()]);
+    let mut state = resident_state(&[member]);
+    state.residency_pins = Arc::new(ResidencyPins::new(STALE, grace));
+    let embedder: Arc<dyn crate::core::Embedder> =
+        Arc::new(crate::core::embed::MockEmbedder::new(8));
+    state.install_embedder(Arc::clone(&embedder)).await;
+    let state = Arc::new(state);
+    observe(&state, set_of(&["member"]), t0);
+
+    // A restore slower than the grace period: the open retries while held.
+    let redb =
+        crate::service::persistence::corpus_redb_path_for_entry(&restored).expect("corpus path");
+    std::fs::create_dir_all(redb.parent().expect("corpus dir")).expect("create corpus dir");
+    let held = crate::core::corpus::CorpusStore::open(&redb).expect("hold the corpus");
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(grace + Duration::from_secs(1)).await;
+        drop(held);
+    });
+    state
+        .cold_store
+        .register_cold_entries(vec![restored.clone()]);
+    crate::service::lazy_restore::restore_index_on_demand(&state, &embedder, restored).await;
+    release.await.expect("release task");
+    assert!(
+        resident(&state, RESTORED),
+        "fixture: the restore registered"
+    );
+
+    run_residency_sweep_tick_at(&state, t0 + grace, NOW_UNIX, |_| {}).await;
+    assert!(
+        resident(&state, RESTORED),
+        "#13265: a restore that just finished is activity, not idle time"
+    );
+    assert!(resident(&state, "member"), "the member never parks");
+    clear_env();
+}
