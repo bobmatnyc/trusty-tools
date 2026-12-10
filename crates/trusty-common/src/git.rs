@@ -391,38 +391,71 @@ pub(crate) mod tests {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let (stub, pidfile) = stall_stub(tmp.path());
         let started = Instant::now();
-        let got = output_bounded(Command::new(&stub), Duration::from_secs(2));
+        let got = output_bounded(Command::new(&stub), STALL_BOUND);
         let elapsed = started.elapsed();
         assert!(
             matches!(got, Err(ProbeError::TimedOut(_))),
             "a stalled child must time out: {got:?}"
         );
-        assert!(
-            elapsed < Duration::from_secs(10),
-            "not bounded: {elapsed:?}"
-        );
+        assert!(elapsed < BOUNDED_CEILING, "not bounded: {elapsed:?}");
         assert_child_gone(&pidfile);
     }
 
-    /// Write a script that records its pid, then stalls for 30 s in place.
+    /// The bound a stall test passes. #13137: 5 s, not 2 s, so a loaded host
+    /// still runs the stub's first line before the kill (see 64348e1588).
+    #[cfg(unix)]
+    pub(crate) const STALL_BOUND: Duration = Duration::from_secs(5);
+
+    /// A bounded call returns under this; an unbounded one waits out
+    /// [`STALL_SLEEP_SECS`], three times longer.
+    #[cfg(unix)]
+    pub(crate) const BOUNDED_CEILING: Duration = Duration::from_secs(20);
+
+    /// How long the stub stalls when nothing kills it.
+    #[cfg(unix)]
+    const STALL_SLEEP_SECS: u64 = 60;
+
+    /// Write a script that records its pid, then stalls in place.
     #[cfg(unix)]
     pub(crate) fn stall_stub(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         let stub = dir.join("stalled-git.sh");
         let pidfile = dir.join("stalled-git.pid");
         // `exec` keeps the stub's pid, so killing the child kills the sleep.
         let body = format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep {STALL_SLEEP_SECS}\n",
             pidfile.display()
         );
         crate::exec_stub::write_executable(&stub, body).expect("write stub");
         (stub, pidfile)
     }
 
+    /// Read the pid the stub recorded, polling briefly for the file.
+    ///
+    /// A missing or empty pidfile means the stub was killed before its first
+    /// line ran; that fails here with its own message, never as a pass (an
+    /// empty pid would make `kill -0` fail and the check pass vacuously).
+    #[cfg(unix)]
+    pub(crate) fn read_stub_pid(pidfile: &Path) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let read = std::fs::read_to_string(pidfile);
+            if let Some(pid) = read.as_deref().ok().and_then(|s| s.trim().parse().ok()) {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the stub never recorded its pid ({read:?}); it was killed before \
+                 its first line ran, so the bound was too short for this host"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Assert the pid the stub recorded is neither running nor a zombie.
     #[cfg(unix)]
     pub(crate) fn assert_child_gone(pidfile: &Path) {
-        let pid = std::fs::read_to_string(pidfile).expect("the stub recorded its pid");
-        let pid = pid.trim();
+        let pid = read_stub_pid(pidfile).to_string();
+        let pid = pid.as_str();
         let alive = Command::new("kill")
             .args(["-0", pid])
             .stderr(Stdio::null())

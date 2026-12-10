@@ -735,8 +735,11 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stalled-git.sh");
         let pidfile = tmp.path().join("stalled-git.pid");
+        // #13137: a 5 s bound lets a loaded host run the stub's first line
+        // before the kill (see 64348e1588); the 60 s sleep keeps an unbounded
+        // call far past the 20 s ceiling.
         let body = format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n",
             pidfile.display()
         );
         trusty_common::exec_stub::write_executable(&stub, body).expect("write stub");
@@ -744,25 +747,33 @@ mod tests {
         let got = head_sha_with(
             tmp.path(),
             &stub.to_string_lossy(),
-            std::time::Duration::from_secs(2),
+            std::time::Duration::from_secs(5),
         );
         let elapsed = started.elapsed();
         assert_eq!(got, None, "a stalled probe yields no sha");
         assert!(
-            elapsed < std::time::Duration::from_secs(10),
+            elapsed < std::time::Duration::from_secs(20),
             "head_sha was not bounded: {elapsed:?}"
         );
-        let pid = std::fs::read_to_string(&pidfile).expect("the stub recorded its pid");
+        // A missing or empty pidfile must fail, not let `kill -0 ""` pass.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let pid: u32 = loop {
+            let read = std::fs::read_to_string(&pidfile);
+            if let Some(pid) = read.as_deref().ok().and_then(|s| s.trim().parse().ok()) {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the stub never recorded its pid ({read:?})"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
         let alive = Command::new("kill")
-            .args(["-0", pid.trim()])
+            .args(["-0", &pid.to_string()])
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success());
-        assert!(
-            !alive,
-            "stub pid {} is still running or unreaped",
-            pid.trim()
-        );
+        assert!(!alive, "stub pid {pid} is still running or unreaped");
     }
 
     #[test]

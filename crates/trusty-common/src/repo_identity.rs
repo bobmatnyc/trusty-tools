@@ -303,7 +303,7 @@ mod tests {
 
     /// Why: #13137 — a git that stalls (a cloud-storage root) must not hang
     /// derivation. Red with `output_bounded` reverted to `.output()` in
-    /// `github_path::origin_remote_url_from`: the stub then runs its full 30 s.
+    /// `github_path::origin_remote_url_from`: the stub then runs its full 60 s.
     /// Test: itself.
     #[cfg(unix)]
     #[test]
@@ -311,11 +311,11 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let (stub, pidfile) = crate::git::tests::stall_stub(tmp.path());
         let started = std::time::Instant::now();
-        let got = derive_with(tmp.path(), stub.as_os_str(), Duration::from_secs(2));
+        let got = derive_with(tmp.path(), stub.as_os_str(), crate::git::tests::STALL_BOUND);
         let elapsed = started.elapsed();
         assert_eq!(got, None, "a stalled probe yields no identity");
         assert!(
-            elapsed < Duration::from_secs(10),
+            elapsed < crate::git::tests::BOUNDED_CEILING,
             "derivation was not bounded: {elapsed:?}"
         );
         crate::git::tests::assert_child_gone(&pidfile);
