@@ -165,9 +165,11 @@ type Settled = (Candidate, Result<Result<io::Result<u64>, ()>, ()>);
 /// downloads) or the phase deadline passes, this file and the rest are
 /// `not_yet_downloaded`. A failed or panicked fetch is `download_error`; one
 /// past the per-file deadline, or still running when the phase deadline
-/// passes, is `download_timeout`, and its thread keeps its slot until the
-/// filesystem answers.
+/// passes, is `download_timeout`; its thread keeps its slot until the
+/// filesystem answers, and its bytes stay counted against the budget for the
+/// rest of the phase.
 /// Test: `phase_deadline_caps_the_final_wait`,
+/// `timed_out_download_keeps_its_budget_share`,
 /// `budget_stops_at_the_limit_and_reports_the_rest`,
 /// `disk_floor_skips_a_file`, `stalled_fetch_is_released_at_its_deadline`,
 /// `download_slots_cap_concurrency`, `phase_deadline_leaves_the_rest_for_the_next_run`,
@@ -293,7 +295,11 @@ fn settle(
         return;
     };
     waiting.remove(&cand.path);
-    *pending = pending.saturating_sub(cand.size);
+    // #13170: a timed-out download may still be running, so its bytes stay
+    // committed against this phase's budget; only an end releases them.
+    if got.is_ok() {
+        *pending = pending.saturating_sub(cand.size);
+    }
     match got {
         Ok(Ok(Ok(_))) => {
             out.downloaded_bytes = out.downloaded_bytes.saturating_add(cand.size);

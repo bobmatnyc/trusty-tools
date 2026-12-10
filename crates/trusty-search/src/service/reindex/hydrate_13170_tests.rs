@@ -430,3 +430,47 @@ async fn phase_deadline_caps_the_final_wait() {
         Some(&(1, 1))
     );
 }
+
+/// A download past its per-file deadline may still be running, so its bytes
+/// stay committed against the phase's budget: a later file that fits only if
+/// they were freed is skipped as `budget`.
+#[tokio::test]
+#[serial_test::parallel]
+async fn timed_out_download_keeps_its_budget_share() {
+    // a.md stalls past the 150 ms deadline, then succeeds.
+    let fetch: FetchFn = Arc::new(|p: &Path| {
+        if p.ends_with("a.md") {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        Ok(1)
+    });
+    // The free-space read for m.md (the second read) holds the loop for
+    // 300 ms, so a.md's deadline has passed when z.md is checked.
+    let reads = Arc::new(AtomicUsize::new(0));
+    let free: FreeSpaceFn = Arc::new(move |_: &Path| {
+        if reads.fetch_add(1, Ordering::SeqCst) == 1 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Ok(u64::MAX / 2)
+    });
+    let list = cands(&[("a.md", 100), ("m.md", 1), ("z.md", 60)]);
+    let out = hydrate(
+        Path::new("/cloud"),
+        list,
+        150,
+        &limits(2, 150, 60_000),
+        fetch,
+        free,
+    )
+    .await;
+    assert_eq!(
+        out.skipped.get(&HydrateSkip::DownloadTimeout),
+        Some(&(1, 100))
+    );
+    assert_eq!(
+        out.skipped.get(&HydrateSkip::Budget),
+        Some(&(1, 60)),
+        "a timed-out download's bytes were freed while it may still run"
+    );
+    assert_eq!(names(&out.downloaded), vec!["m.md"]);
+}
