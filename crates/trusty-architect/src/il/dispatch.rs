@@ -11,8 +11,8 @@
 //! wrong shape (the hook fails open on it: no output, exit 0). The ambient
 //! task mode (`task_tag.mode()`: `$TASK_TAG_MODE`, then `local/task-mode`) is a
 //! parameter, so the caller owns where it comes from (#12897 moved it to
-//! `[pm] task_ref_mode`). Source: Architect `scripts/datg.py` 1453-1516 at
-//! freeze 2b2096bf06. Unwired: `trusty-architect-il check-dispatch` still
+//! `[pm] task_ref_mode`). Source: Architect `scripts/datg.py` 1489-1552 at
+//! freeze 78fc1e2888 (#12298: re-frozen from 2b2096bf06; these lines did not change). Unwired: `trusty-architect-il check-dispatch` still
 //! refuses (Architect ruling (c)).
 //! Test: `dispatch_golden_replays_against_the_port`,
 //! `dispatch_golden_records_its_source` (`tests/dispatch_parity.rs`).

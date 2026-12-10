@@ -1,0 +1,771 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "78fc1e288861491591234216a2dc5647ba689f47",
+  "scripts_tree": "a5a4b94a00c4254d3fd58bc758954b72c20202f2",
+  "scripts": {
+   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "now": 1796256000,
+ "cases": [
+  {
+   "name": "no-acts",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "act-before-write",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T21:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "act-within-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:59Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "act-exactly-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "act-past-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:01Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 61 min older than the newest act 2026-12-02T23:01Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 61 min older than the newest act 2026-12-02T23:01Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "act-past-gap-seconds",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:00:01Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 60 min older than the newest act 2026-12-02T23:00:01Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 60 min older than the newest act 2026-12-02T23:00:01Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "act-far-past-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T20:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n{\"ts\": \"2026-12-03T00:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 120 min older than the newest act 2026-12-03T00:00Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 120 min older than the newest act 2026-12-03T00:00Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "exact-epoch-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\", \"written_epoch\": 1796248830}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:00:31Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 60 min older than the newest act 2026-12-02T23:00:31Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 60 min older than the newest act 2026-12-02T23:00:31Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "exact-epoch-within",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\", \"written_epoch\": 1796248830}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:00:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "newest-by-ts-text",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n{\"ts\": \"2026-12-02T22:10Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 90 min older than the newest act 2026-12-02T23:30Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 90 min older than the newest act 2026-12-02T23:30Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "non-act-lines-ignored",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-12-03T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"update\", \"note\": \"act\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "act-ts-unreadable",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"later\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: newest act has no readable time; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: newest act time 'later' unreadable; SESSION written_at=2026-12-02T22:00Z; stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "act-ts-missing",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: newest act has no readable time; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: newest act time 'None' unreadable; SESSION written_at=2026-12-02T22:00Z; stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "act-ts-number",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": 5, \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: newest act has no readable time; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: newest act time '5' unreadable; SESSION written_at=2026-12-02T22:00Z; stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "act-ts-lowercase",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-03t00:00z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 120 min older than the newest act 2026-12-03t00:00z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 120 min older than the newest act 2026-12-03t00:00z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "no-written-at-with-acts",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: no session write recorded",
+     [
+      "datg fresh: SESSION written_at missing; newest act 2026-12-02T23:30Z; cannot measure the gap, stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "no-written-at-no-acts",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\"}}"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: no session write recorded",
+     []
+    ]
+   }
+  },
+  {
+   "name": "no-session-with-acts",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: no session write recorded",
+     [
+      "datg fresh: SESSION written_at missing; newest act 2026-12-02T23:30Z; cannot measure the gap, stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "rotated-act-only",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-12-03T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"update\", \"note\": \"act\"}\n",
+    "proj/.trusty-mpm/datg/log-20261202.jsonl": "{\"ts\": \"2026-12-02T23:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 90 min older than the newest act 2026-12-02T23:30Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 90 min older than the newest act 2026-12-02T23:30Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "rotated-ignored-once-log-has-one",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n",
+    "proj/.trusty-mpm/datg/log-20261203.jsonl": {
+     "dir": true
+    }
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "log-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: act log unreadable: {tmp}/proj/.trusty-mpm/datg/log.jsonl",
+     [
+      "datg fresh: cannot read act log {tmp}/proj/.trusty-mpm/datg/log.jsonl ([Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/log.jsonl'); stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "rotated-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-12-03T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"update\", \"note\": \"act\"}\n",
+    "proj/.trusty-mpm/datg/log-20261202.jsonl": {
+     "dir": true
+    }
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: act log unreadable: {tmp}/proj/.trusty-mpm/datg/log-20261202.jsonl",
+     [
+      "datg fresh: cannot read act log {tmp}/proj/.trusty-mpm/datg/log-20261202.jsonl ([Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/log-20261202.jsonl'); stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "log-directory-before-written-at",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: act log unreadable: {tmp}/proj/.trusty-mpm/datg/log.jsonl",
+     [
+      "datg fresh: cannot read act log {tmp}/proj/.trusty-mpm/datg/log.jsonl ([Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/log.jsonl'); stale"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "log-directory-state-unreadable",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     2,
+     "unreadable: state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write",
+     []
+    ]
+   }
+  },
+  {
+   "name": "gap-config-smaller",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": 600}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:11Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 11 min older than the newest act 2026-12-02T22:11Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 11 min older than the newest act 2026-12-02T22:11Z (gap 10 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-larger",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": 7200}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "gap-config-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": \"600\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s '600' is not a positive int; using 3600 s"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-zero",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": 0}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T23:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 90 min older than the newest act 2026-12-02T23:30Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s 0 is not a positive int; using 3600 s",
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 90 min older than the newest act 2026-12-02T23:30Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-negative",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": -5}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s -5 is not a positive int; using 3600 s"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-bool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": true}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s True is not a positive int; using 3600 s"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-float-equal",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": 3600.0}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "gap-config-float-other",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": 60.5}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s 60.5 is not a positive int; using 3600 s"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-null",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": null}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s None is not a positive int; using 3600 s"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": [1]}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: config.fresh_gap_s [1] is not a positive int; using 3600 s"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "gap-config-absent",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"other\": 1}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "gap-config-empty-config",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-02T22:30Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "gap-warn-no-act",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}, \"config\": {\"fresh_gap_s\": \"x\"}}"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     0,
+     "fresh: written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "since-floor-before-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-03T00:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": "2026-12-02T22:30Z",
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: state changed after the last write; written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "max-age-before-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-03T00:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": 30.0,
+   "result": {
+    "ok": [
+     1,
+     "stale: write older than 30.0 min; written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "stamp-floor-before-gap",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1796250000}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-03T00:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: state changed after the last write; written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "stamp-floor-dropped-gap-applies",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1796250000}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-03T00:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": null,
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: SESSION block 120 min older than the newest act 2026-12-03T00:00Z; written_at=2026-12-02T22:00Z",
+     [
+      "datg fresh: SESSION written_at=2026-12-02T22:00Z is 120 min older than the newest act 2026-12-03T00:00Z (gap 60 min); write the SESSION block"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "ts-unreadable-after-floor",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"later\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": "2026-12-02T22:30Z",
+   "max_age": null,
+   "result": {
+    "ok": [
+     1,
+     "stale: state changed after the last write; written_at=2026-12-02T22:00Z",
+     []
+    ]
+   }
+  },
+  {
+   "name": "since-unreadable",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"zq-T01\", \"written_at\": \"2026-12-02T22:00Z\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"ts\": \"2026-12-03T00:00Z\", \"kind\": \"act\", \"who\": \"pm\", \"what\": \"did a thing\"}\n"
+   },
+   "since": "later",
+   "max_age": null,
+   "result": {
+    "ok": [
+     2,
+     "unreadable: bad time 'later'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds",
+     []
+    ]
+   }
+  }
+ ]
+}

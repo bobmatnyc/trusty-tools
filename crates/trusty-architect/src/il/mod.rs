@@ -27,6 +27,7 @@ pub mod freshness;
 pub mod guards; // #12298: `datg_guards.py`, unwired
 pub mod hook; // #12298: `datg hook` (`hook_output`, `run_hook`), unwired
 mod hook_remind; // #12298: the hook's reminders line and digest guard, raising as the Python does
+pub mod hook_stop; // #12298: the bounded, logged hook entry (AC3, skip log), unwired
 pub mod ids;
 pub mod ilio;
 pub mod json;
@@ -53,7 +54,7 @@ pub mod wip;
 pub use cli::{Env, Out, run};
 pub use digest::build_digest;
 pub use error::{IlError, IlResult};
-pub use freshness::fresh;
+pub use freshness::{fresh, fresh_checked};
 pub use json::Json;
 pub use ledger::{Fault, Ledger};
 pub use ops::{Ctx, Ev};

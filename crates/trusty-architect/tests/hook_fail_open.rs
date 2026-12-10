@@ -13,12 +13,22 @@
 //! Test: `hook_reads_the_task_mode_from_the_config`,
 //! `a_held_lock_fails_the_stop_hook_open_within_the_bound`,
 //! `the_stop_hook_never_writes_under_a_held_python_lock`,
-//! `malformed_input_prints_nothing`, `hook_is_still_refused_from_the_cli`.
+//! `malformed_input_prints_nothing`, `hook_is_still_refused_from_the_cli`,
+//! `a_slow_state_read_fails_the_stop_hook_open_and_writes_nothing`,
+//! `a_slow_read_under_the_lock_fails_open_and_writes_nothing`,
+//! `every_stop_skip_is_logged_and_writes_nothing`,
+//! `a_bounded_stop_on_a_quick_store_writes_as_run_hook_does`.
+//! The slow store is a FIFO at `state.json`: each read blocks until the test
+//! writes the state into it, so the delay is the test's to choose (#12298 AC3).
 
 mod il_support;
 
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -26,6 +36,7 @@ use std::time::{Duration, Instant};
 use il_support::{fixture, project_with, run_at};
 use trusty_architect::FakeClock;
 use trusty_architect::il::hook::{HOOK_LOCK_WAIT, HookEnv, HookFault, HookOut, run_hook};
+use trusty_architect::il::hook_stop::{BoundedRun, HOOK_BUDGET, run_hook_bounded};
 use trusty_architect::il::{Env, IlError};
 use trusty_architect::install_paths::config_dir;
 
@@ -51,6 +62,17 @@ fn project(root: &Path, state: &str) -> Result<(PathBuf, PathBuf), Box<dyn std::
 
 /// `run_hook` with `CLAUDE_PROJECT_DIR=proj`, `HOME=home` plus `extra`, at [`NOW`].
 fn hook(proj: &Path, home: &Path, extra: &[(&str, &str)], wait: Duration, stdin: &str) -> HookOut {
+    with_env(proj, home, extra, wait, |hx| run_hook(stdin, hx))
+}
+
+/// `f` on a [`HookEnv`] with `CLAUDE_PROJECT_DIR=proj`, `HOME=home` plus `extra`, at [`NOW`].
+fn with_env<T>(
+    proj: &Path,
+    home: &Path,
+    extra: &[(&str, &str)],
+    wait: Duration,
+    f: impl FnOnce(&HookEnv<'_>) -> T,
+) -> T {
     let mut vars = vec![
         (
             "CLAUDE_PROJECT_DIR".to_owned(),
@@ -75,7 +97,7 @@ fn hook(proj: &Path, home: &Path, extra: &[(&str, &str)], wait: Duration, stdin:
         lock_wait: wait,
         on_task_miss: &|_, _, _| {},
     };
-    run_hook(stdin, &hx)
+    f(&hx)
 }
 
 /// tm's `config.toml` under `home` with `[pm] task_ref_mode = mode`.
@@ -259,5 +281,244 @@ fn hook_is_still_refused_from_the_cli() -> R {
         "{}",
         out.stderr
     );
+    Ok(())
+}
+
+/// The Stop payload on `<proj>/t.jsonl`.
+fn stop_payload(proj: &Path) -> String {
+    format!(
+        r#"{{"hook_event_name":"Stop","transcript_path":"{}"}}"#,
+        proj.join("t.jsonl").display()
+    )
+}
+
+/// [`run_hook_bounded`] with `budget` on its own thread; `None` when it outlives `bound`.
+fn bounded_within(
+    proj: &Path,
+    stdin: String,
+    wait: Duration,
+    budget: Duration,
+    bound: Duration,
+) -> Option<(BoundedRun, Duration)> {
+    let (tx, rx) = mpsc::channel();
+    let proj = proj.to_path_buf();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let run = with_env(&proj, &proj, &[], wait, |hx| {
+            run_hook_bounded(&stdin, hx, budget)
+        });
+        let _ = tx.send((run, start.elapsed()));
+    });
+    rx.recv_timeout(bound).ok()
+}
+
+/// A FIFO at `path`: every open for reading blocks until a writer comes.
+fn mkfifo(path: &Path) -> R {
+    let c = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `c` is a NUL-terminated path that lives across the call.
+    let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    Ok(())
+}
+
+/// Writes `text` into the FIFO once a reader has it open; `false` when none comes within `bound`.
+fn feed(path: &Path, text: &str, bound: Duration) -> bool {
+    let end = Instant::now() + bound;
+    while Instant::now() < end {
+        // O_NONBLOCK: the open fails with ENXIO, not blocks, while nobody reads.
+        match OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(mut f) => return f.write_all(text.as_bytes()).is_ok(),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    false
+}
+
+/// The ledger directory's entries other than `.lock`, with their bytes (a FIFO reads as `fifo`).
+fn snapshot(dir: &Path) -> Vec<(String, String)> {
+    use std::os::unix::fs::FileTypeExt;
+    let mut out: Vec<(String, String)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name() != ".lock")
+        .map(|e| {
+            let fifo = e.file_type().is_ok_and(|t| t.is_fifo());
+            let body = if fifo {
+                "fifo".to_owned()
+            } else {
+                fs::read_to_string(e.path()).unwrap_or_default()
+            };
+            (e.file_name().to_string_lossy().into_owned(), body)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A slow `state.json` read: the first read (`run_hook`'s load) or the second
+/// (under the lock) blocks until the test feeds it.
+fn slow_read_case(slow_under_lock: bool) -> R {
+    let t = tempfile::tempdir()?;
+    let (proj, dir) = project(t.path(), STATE)?;
+    fs::write(proj.join("t.jsonl"), EDIT_TURN)?;
+    fs::remove_file(dir.join("state.json"))?;
+    mkfifo(&dir.join("state.json"))?;
+    let feeder = {
+        let fifo = dir.join("state.json");
+        std::thread::spawn(move || !slow_under_lock || feed(&fifo, STATE, Duration::from_secs(10)))
+    };
+    let budget = Duration::from_millis(300);
+    let bound = budget + Duration::from_secs(5);
+    let (run, took) = bounded_within(&proj, stop_payload(&proj), HOOK_LOCK_WAIT, budget, bound)
+        .ok_or("the bounded hook outlived its bound")?;
+    assert!(took < bound, "{took:?}");
+    assert!(
+        feeder.join().map_err(|_| "feeder")?,
+        "the first read never came"
+    );
+    assert_eq!(run.out.stdout, "");
+    assert!(
+        matches!(run.out.skipped, Some(HookFault::Budget(b)) if b == budget),
+        "{:?}",
+        run.out.skipped
+    );
+    assert_eq!(
+        run.out.stderr,
+        "datg hook: Stop skipped: no answer from the ledger store within 300ms; nothing written\n"
+    );
+    // The late worker gets its reads now, and must still write nothing.
+    let fifo = dir.join("state.json");
+    if !slow_under_lock {
+        assert!(feed(&fifo, STATE, Duration::from_secs(10)), "no first read");
+    }
+    assert!(
+        feed(&fifo, STATE, Duration::from_secs(10)),
+        "no read under the lock"
+    );
+    let straggler = run.straggler.ok_or("no straggler")?;
+    let (late, _) = straggler.join().map_err(|_| "worker panicked")?;
+    assert!(matches!(late, Err(HookFault::Abandoned)), "{late:?}");
+    assert_eq!(
+        snapshot(&dir),
+        vec![("state.json".to_owned(), "fifo".to_owned())],
+        "a write landed after the hook gave up"
+    );
+    Ok(())
+}
+
+/// #12298 AC3: `state.json` answers only after the budget; the Stop hook
+/// returns inside it with nothing on stdout, a named skip on stderr, and the
+/// late worker writes neither `stamp.json` nor `log.jsonl`.
+#[test]
+fn a_slow_state_read_fails_the_stop_hook_open_and_writes_nothing() -> R {
+    slow_read_case(false)
+}
+
+/// #12298 AC3: the same with the slow read under the ledger lock, the step
+/// right before the writes.
+#[test]
+fn a_slow_read_under_the_lock_fails_open_and_writes_nothing() -> R {
+    slow_read_case(true)
+}
+
+/// #12298: every Stop skip prints one `datg hook: ... skipped: <reason>` line
+/// on stderr and nothing on stdout, and leaves the ledger files as they were.
+#[test]
+fn every_stop_skip_is_logged_and_writes_nothing() -> R {
+    let stamp = "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":100}\n";
+    let stop = |proj: &Path| stop_payload(proj);
+    let list_path = |_: &Path| r#"{"hook_event_name":"Stop","transcript_path":[1]}"#.to_owned();
+    let agent = |_: &Path| r#"{"hook_event_name":"Stop","agent_id":"a1"}"#.to_owned();
+    let not_object = |_: &Path| "[1]".to_owned();
+    type Payload = fn(&Path) -> String;
+    let cases: [(&str, &str, bool, Payload, &str); 5] = [
+        ("locked", STATE, true, stop, "datg hook: Stop skipped: "),
+        (
+            "malformed-state",
+            r#"{"code":"zq","#,
+            false,
+            stop,
+            "datg hook: Stop skipped: state.json",
+        ),
+        (
+            "transcript-path-list",
+            STATE,
+            false,
+            list_path,
+            "datg hook: Stop skipped: TypeError",
+        ),
+        (
+            "subagent",
+            STATE,
+            false,
+            agent,
+            "datg hook: Stop skipped: subagent payload (agent_id)",
+        ),
+        (
+            "not-an-object",
+            STATE,
+            false,
+            not_object,
+            "datg hook: hook skipped: payload",
+        ),
+    ];
+    for (name, state, held, payload, want) in cases {
+        let t = tempfile::tempdir()?;
+        let (proj, dir) = project(t.path(), state)?;
+        fs::write(proj.join("t.jsonl"), EDIT_TURN)?;
+        fs::write(dir.join("stamp.json"), stamp)?;
+        let before = snapshot(&dir);
+        let lock = if held {
+            Some(hold_python_lock(&dir)?)
+        } else {
+            None
+        };
+        let (run, _) = bounded_within(
+            &proj,
+            payload(&proj),
+            Duration::from_millis(50),
+            HOOK_BUDGET,
+            HOOK_BUDGET + Duration::from_secs(5),
+        )
+        .ok_or("the bounded hook outlived its bound")?;
+        drop(lock);
+        assert_eq!(run.out.stdout, "", "{name}");
+        assert!(
+            run.out.stderr.starts_with(want) && run.out.stderr.lines().count() == 1,
+            "{name}: {:?}",
+            run.out.stderr
+        );
+        assert!(run.straggler.is_none(), "{name}");
+        assert_eq!(snapshot(&dir), before, "{name}: the skip wrote the ledger");
+    }
+    Ok(())
+}
+
+/// #12298: on a quick store the bounded Stop hook writes what `run_hook` writes, and logs no skip.
+#[test]
+fn a_bounded_stop_on_a_quick_store_writes_as_run_hook_does() -> R {
+    let t = tempfile::tempdir()?;
+    let (proj, dir) = project(t.path(), STATE)?;
+    fs::write(proj.join("t.jsonl"), EDIT_TURN)?;
+    let (run, _) = bounded_within(
+        &proj,
+        stop_payload(&proj),
+        HOOK_LOCK_WAIT,
+        HOOK_BUDGET,
+        HOOK_BUDGET + Duration::from_secs(5),
+    )
+    .ok_or("the bounded hook outlived its bound")?;
+    assert!(run.out.skipped.is_none(), "{:?}", run.out.skipped);
+    assert_eq!((run.out.stdout.as_str(), run.out.stderr.as_str()), ("", ""));
+    assert_eq!(
+        fs::read_to_string(dir.join("stamp.json"))?,
+        "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n"
+    );
+    assert!(fs::read_to_string(dir.join("log.jsonl"))?.contains("\"kind\":\"stale_il\""));
     Ok(())
 }

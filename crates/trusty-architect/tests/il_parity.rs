@@ -1,4 +1,4 @@
-//! Rust against Python on copies of the live ledgers (ignored: needs python3 and the ledgers).
+//! Rust against Python on copies of the live ledgers (skips with a printed reason without python3 or the ledgers).
 //!
 //! Why: the golden test replays a small synthetic ledger. The claim "same files, same
 //! formats, switching back is just running the Python" also has to hold on the real
@@ -9,9 +9,11 @@
 //! What: digest byte equality at four budgets; the same IL blocks applied by both
 //! (state, log, archive, stdout, exit code); a verb sweep; Python-writes-Rust-reads and
 //! the reverse; mixed Python and Rust writers on one lock.
-//! Run: `cargo test -p trusty-architect --test il_parity -- --include-ignored`.
-//! Config (no defaults; a missing one skips the test): `ARCHITECT_SCRIPTS`,
-//! `ARCHITECT_IL_LIVE` (the Architect's `.trusty-mpm/datg`), `DOGFOOD_DATG`.
+//! Run: `cargo test -p trusty-architect --test il_parity -- --nocapture` (#12298 AC2:
+//! not ignored; each test passes with a `SKIP:` line when its rig is absent).
+//! Config (no defaults; a missing or empty one skips the test): `ARCHITECT_SCRIPTS`,
+//! `ARCHITECT_IL_LIVE` (the Architect's `.trusty-mpm/datg`), `DOGFOOD_DATG`. The
+//! live ledgers are only read: [`Side::new`] copies each into a temp dir first.
 //! Test: `digest_is_byte_equal_to_python`, `apply_blocks_write_the_same_ledger_as_python`,
 //! `verb_sweep_writes_the_same_ledger_as_python`, `python_and_rust_read_each_others_writes`,
 //! `mixed_python_and_rust_writers_serialise`.
@@ -36,16 +38,25 @@ fn ledgers() -> Vec<(&'static str, PathBuf)> {
 }
 
 /// Skips (returns `None`) with a printed reason when python3 or a ledger is missing.
+/// #12298 AC2: an unset or empty variable is missing, never the working directory.
 fn rig() -> Option<Vec<(&'static str, PathBuf)>> {
-    let python = Command::new("python3").arg("--version").output().is_ok();
-    let present = scripts().join("datg.py").is_file()
+    let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty());
+    let python = Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let named = ["ARCHITECT_SCRIPTS", "ARCHITECT_IL_LIVE", "DOGFOOD_DATG"]
+        .iter()
+        .all(|k| set(k));
+    let present = named
+        && scripts().join("datg.py").is_file()
         && ledgers()
             .iter()
             .all(|(_, p)| p.join("state.json").is_file());
     if !python || !present {
-        eprintln!(
-            "SKIP: python3, {} or a live ledger is missing",
-            scripts().display()
+        println!(
+            "SKIP: python3 ({python}), ARCHITECT_SCRIPTS, ARCHITECT_IL_LIVE or DOGFOOD_DATG \
+             (set and holding datg.py / state.json: {present}) is missing"
         );
         return None;
     }
@@ -198,7 +209,6 @@ fn written_epoch(s: &Side) -> i64 {
 }
 
 #[test]
-#[ignore = "needs python3 and the live ledgers; run with --include-ignored"]
 fn digest_is_byte_equal_to_python() {
     let Some(ledgers) = rig() else { return };
     let tmp = tempfile::tempdir().unwrap();
@@ -253,7 +263,6 @@ fn pick(s: &Side) -> (String, Option<i64>, Option<String>) {
 }
 
 #[test]
-#[ignore = "needs python3 and the live ledgers; run with --include-ignored"]
 fn apply_blocks_write_the_same_ledger_as_python() {
     let Some(ledgers) = rig() else { return };
     let tmp = tempfile::tempdir().unwrap();
@@ -335,7 +344,6 @@ fn apply_blocks_write_the_same_ledger_as_python() {
 }
 
 #[test]
-#[ignore = "needs python3 and the live ledgers; run with --include-ignored"]
 fn verb_sweep_writes_the_same_ledger_as_python() {
     let Some(ledgers) = rig() else { return };
     let tmp = tempfile::tempdir().unwrap();
@@ -486,7 +494,6 @@ fn verb_sweep_writes_the_same_ledger_as_python() {
 }
 
 #[test]
-#[ignore = "needs python3 and the live ledgers; run with --include-ignored"]
 fn python_and_rust_read_each_others_writes() {
     let Some(ledgers) = rig() else { return };
     let tmp = tempfile::tempdir().unwrap();
@@ -547,7 +554,6 @@ fn python_and_rust_read_each_others_writes() {
 }
 
 #[test]
-#[ignore = "needs python3 and the live ledgers; run with --include-ignored"]
 fn mixed_python_and_rust_writers_serialise() {
     let Some(ledgers) = rig() else { return };
     let tmp = tempfile::tempdir().unwrap();

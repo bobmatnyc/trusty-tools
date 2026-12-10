@@ -10,7 +10,8 @@
 //! `Agent`/`Task`: [`check_dispatch`]; `block` denies, `warn` logs a
 //! `hook_warning` and adds context. Every failure prints nothing (fail open)
 //! and is returned in [`HookOut::skipped`]. Source: Architect
-//! `scripts/datg.py` 1770-1821 at freeze 2b2096bf06. Unwired:
+//! `scripts/datg.py` 1847-1898 at freeze 78fc1e2888 (#12298: re-frozen from
+//! 2b2096bf06; these lines did not change). Unwired:
 //! `trusty-architect-il hook` still refuses (Architect ruling (c)).
 //!
 //! Departures, each marked at its site:
@@ -98,6 +99,21 @@ pub enum HookFault {
     /// An exception the Python raises on a value of the wrong shape.
     #[error("{0}")]
     Py(#[from] PyErr),
+    /// #12298: the bounded Stop hook withdrew its write; nothing was written.
+    #[error("abandoned before the write; nothing written")]
+    Abandoned,
+    /// #12298: the Stop hook's store work outlived its latency budget.
+    #[error("no answer from the ledger store within {0:?}; nothing written")]
+    Budget(Duration),
+    /// #12298: the Stop hook's store work is still writing at the budget's end.
+    #[error("the ledger write was still running after {0:?}")]
+    Writing(Duration),
+    /// #12298: the Stop hook's worker died without an answer.
+    #[error("the ledger worker stopped without an answer")]
+    Lost,
+    /// #12298: the Stop hook could not start its worker.
+    #[error("cannot start the ledger worker: {0}")]
+    Spawn(String),
 }
 
 impl From<StampError> for HookFault {
@@ -105,6 +121,7 @@ impl From<StampError> for HookFault {
         match e {
             StampError::Il(e) => Self::Ledger(e),
             StampError::Py(e) => Self::Py(e),
+            StampError::Abandoned => Self::Abandoned,
         }
     }
 }
@@ -338,12 +355,8 @@ pub fn hook_output(
     }
 }
 
-fn decide(
-    stdin: &str,
-    hx: &HookEnv<'_>,
-    ctx: &mut Ctx<'_>,
-    notes: &mut Vec<String>,
-) -> Result<Option<Json>, HookFault> {
+/// `run_hook`'s parse: the payload as a dict, or `None` for a subagent's (truthy `agent_id`).
+pub(super) fn parse_payload(stdin: &str) -> Result<Option<PyValue>, HookFault> {
     let text = if stdin.is_empty() { "{}" } else { stdin };
     let payload = loads(text).map_err(|e| HookFault::Payload(e.msg))?;
     if !matches!(payload, PyValue::Dict(_)) {
@@ -352,10 +365,18 @@ fn decide(
     if get(&payload, "agent_id").is_some_and(truthy) {
         return Ok(None);
     }
+    Ok(Some(payload))
+}
+
+/// The ledger a payload names, as `run_hook` resolves it, with the hook's lock wait.
+pub(super) fn resolve_site(
+    payload: &PyValue,
+    hx: &HookEnv<'_>,
+) -> Result<(Where, Ledger), HookFault> {
     let var = |k: &str| (hx.env)(k).filter(|v| !v.is_empty());
     let project = match (
         var("CLAUDE_PROJECT_DIR"),
-        get(&payload, "cwd").filter(|v| truthy(v)),
+        get(payload, "cwd").filter(|v| truthy(v)),
     ) {
         (Some(p), _) => PathBuf::from(p),
         (None, Some(PyValue::Str(c))) => PathBuf::from(c),
@@ -373,6 +394,19 @@ fn decide(
         wait: hx.lock_wait,
         ..Ledger::new(resolve_with(&w, hx.pane_session)?)
     };
+    Ok((w, ledger))
+}
+
+fn decide(
+    stdin: &str,
+    hx: &HookEnv<'_>,
+    ctx: &mut Ctx<'_>,
+    notes: &mut Vec<String>,
+) -> Result<Option<Json>, HookFault> {
+    let Some(payload) = parse_payload(stdin)? else {
+        return Ok(None);
+    };
+    let (w, ledger) = resolve_site(&payload, hx)?;
     let st = load_state(&ledger.paths)?;
     let payload = to_json(&payload);
     let event = payload.get("hook_event_name").and_then(Json::as_str);

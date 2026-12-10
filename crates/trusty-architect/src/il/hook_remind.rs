@@ -8,7 +8,7 @@
 //! after its `Reminders (ack): ` label, `None` where the Python raises;
 //! [`digest_raises`] says whether `_digest_sections` raises on a task line.
 //! Source: Architect `scripts/il_remind.py` 176-243 and `scripts/datg.py`
-//! 1717-1720, 1777-1785 at freeze 2b2096bf06.
+//! 1794-1797, 1854-1862 at freeze 78fc1e2888 (#12298: re-frozen from 2b2096bf06).
 //! Test: `hook_golden_replays_against_the_port` (`start-reminder-without-n`,
 //! `start-reminder-bad-at`, `start-task-without-id`, `start-reminder-sort-raises`,
 //! `start-digest-raises`, `start-digest-raises-after-reminders`).

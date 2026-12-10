@@ -1,10 +1,10 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
-  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "commit": "78fc1e288861491591234216a2dc5647ba689f47",
+  "scripts_tree": "a5a4b94a00c4254d3fd58bc758954b72c20202f2",
   "scripts": {
-   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
    "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
    "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
    "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",

@@ -13,7 +13,8 @@
 //! appends a `hook_warning` notice and swallows a failed write, as the Python
 //! does. Where the Python raises on a value of the wrong shape, the port
 //! returns the same exception as a [`PyErr`]. Source: Architect
-//! `scripts/datg.py` 1517-1558 and 1585-1641 at freeze 2b2096bf06. Unwired:
+//! `scripts/datg.py` 1553-1594 and 1662-1718 at freeze 78fc1e2888
+//! (#12298: re-frozen from 2b2096bf06; these lines did not change). Unwired:
 //! `trusty-architect-il stamp` still refuses (Architect ruling (c)).
 //! Test: `stamp_golden_replays_against_the_port`,
 //! `stamp_golden_records_its_source` (`tests/stamp_parity.rs`).
@@ -77,6 +78,9 @@ pub enum StampError {
     /// `AttributeError`, `TypeError`, `ValueError` or `OverflowError`.
     #[error("{0}")]
     Py(#[from] PyErr),
+    /// #12298: the caller withdrew the write (the bounded Stop hook ran past its budget); nothing was written.
+    #[error("abandoned before the write; nothing written")]
+    Abandoned,
 }
 
 fn err<T>(kind: &'static str, msg: String) -> PyResult<T> {
@@ -436,6 +440,22 @@ fn os_text(e: &IlError, path: &Path) -> String {
 /// Test: `stamp_golden_replays_against_the_port`,
 /// `stamp_write_failure_keeps_the_old_stamp_and_leaves_no_temp`.
 pub fn stamp_turn(ledger: &Ledger, payload: &Json, ctx: &mut Ctx) -> Result<Json, StampError> {
+    stamp_turn_gated(ledger, payload, ctx, &|| true)
+}
+
+/// [`stamp_turn`] that asks `may_write` once, under the lock, after every read
+/// and before the first write; `false` returns [`StampError::Abandoned`] with
+/// nothing written (#12298: the bounded Stop hook's commit gate).
+///
+/// # Errors
+/// As [`stamp_turn`], plus `Abandoned`.
+/// Test: `a_slow_state_read_fails_the_stop_hook_open_and_writes_nothing`.
+pub fn stamp_turn_gated(
+    ledger: &Ledger,
+    payload: &Json,
+    ctx: &mut Ctx,
+    may_write: &dyn Fn() -> bool,
+) -> Result<Json, StampError> {
     let tools = match dget(payload, "transcript_path")?.filter(|p| p.truthy()) {
         Some(Json::Str(p)) => turn_tools(Path::new(p), TAIL_BYTES)?,
         // #12298: Python `open()`s an int (or bool) as a file descriptor; the port reads none.
@@ -468,17 +488,25 @@ pub fn stamp_turn(ledger: &Ledger, payload: &Json, ctx: &mut Ctx) -> Result<Json
     if wrote {
         stale = 0;
         new.remove("changed_epoch");
-    } else if changed {
+    }
+    let mut line = None;
+    if !wrote && changed {
         stale = stale.checked_add(1).map_or_else(past_64_bits, Ok)?;
         new.set("changed_epoch", ctx.epoch());
         let text = format!("turn changed state without an IL write ({stale} in a row)");
-        let line = notice(ctx, "stale_il", Some(stale), &text);
-        if let Err(e) = ledger.append_log(line.as_bytes()) {
-            ctx.warnings
-                .push(format!("log write failed ({})", os_text(&e, &paths.log)));
-        }
+        line = Some(notice(ctx, "stale_il", Some(stale), &text));
     }
     new.set("stale_turns", stale);
+    // #12298: past this gate the writes run; before it nothing has been written.
+    if !may_write() {
+        return Err(StampError::Abandoned);
+    }
+    if let Some(line) = line
+        && let Err(e) = ledger.append_log(line.as_bytes())
+    {
+        ctx.warnings
+            .push(format!("log write failed ({})", os_text(&e, &paths.log)));
+    }
     atomic_write(&paths.stamp, (new.dump() + "\n").as_bytes(), false)?;
     Ok(new)
 }

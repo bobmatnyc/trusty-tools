@@ -16,7 +16,7 @@ use super::args::Spec;
 use super::cli::{Cx, parse_args, session_name};
 use super::digest::build_digest;
 use super::error::{IlError, IlResult, invalid};
-use super::freshness::fresh;
+use super::freshness::fresh_checked;
 use super::json::{Json, obj};
 use super::remind::{due, fmt_row, listing, row};
 use super::store::{Where, load_state};
@@ -119,8 +119,14 @@ pub fn read_verb(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResul
         "fresh" => {
             let p = parse_args(rest, &FRESH)?;
             let max_age = p.float("max-age").map_err(IlError::Invalid)?;
-            let (code, msg) = fresh(&cx.ledger(w)?.paths, p.val("since"), max_age, now);
+            // #12298: `datg.py` at 78fc1e2888: the act-log rules, their notes on stderr after the verdict.
+            let mut err = Vec::new();
+            let (code, msg) =
+                fresh_checked(&cx.ledger(w)?.paths, p.val("since"), max_age, now, &mut err);
             cx.out.println(&msg);
+            for line in &err {
+                cx.out.eprintln(line);
+            }
             return Ok(code);
         }
         "acts" => {
