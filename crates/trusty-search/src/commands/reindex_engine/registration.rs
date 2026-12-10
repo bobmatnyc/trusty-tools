@@ -16,6 +16,7 @@
 use crate::commands::daemon_rpc::{index_status, rpc_error};
 use crate::commands::explicit_target::lookup_index_by_path;
 use anyhow::{Context as _, Result};
+use std::io::Write;
 use trusty_search::service::daemon_client::{DaemonCallError, DaemonClient};
 use trusty_search::service::rpc::writes::METHOD_INDEX_CREATE;
 
@@ -203,6 +204,31 @@ pub(crate) async fn register_on(
     project_path: &std::path::Path,
     filters: &RegisterFilters,
 ) -> Result<RegisterOutcome> {
+    register_on_with_output(
+        client,
+        index_name,
+        project_path,
+        filters,
+        &mut std::io::stderr(),
+    )
+    .await
+}
+
+/// [`register_on`], writing the create answer's note and warning lines to `out`.
+///
+/// Why (#12587 AC3): the CLI must print the daemon's Full Disk Access notice;
+/// taking the writer lets a test read what the registration path printed.
+/// What: the same exchange as [`register_on`]; on success writes the size-cap
+/// warning, the extra-extensions warning and the FDA note, each when the
+/// answer carries it, one line apiece. `register_on` passes stderr.
+/// Test: `registering_an_external_root_prints_the_fda_notice_once`.
+pub(crate) async fn register_on_with_output<W: Write + Send>(
+    client: &DaemonClient,
+    index_name: &str,
+    project_path: &std::path::Path,
+    filters: &RegisterFilters,
+    out: &mut W,
+) -> Result<RegisterOutcome> {
     let params = create_params(index_name, project_path, filters);
     match client.call(METHOD_INDEX_CREATE, params).await {
         Ok(body) => {
@@ -212,15 +238,16 @@ pub(crate) async fn register_on(
                 .unwrap_or(false);
             // #11655: caps apply at registration only; say when they did not.
             if let Some(line) = size_caps_warning(index_name, &body) {
-                eprintln!("{line}");
+                writeln!(out, "{line}")?;
             }
             // #12936: so do the extra extensions.
             if let Some(line) = extra_extensions_warning(index_name, &body) {
-                eprintln!("{line}");
+                writeln!(out, "{line}")?;
             }
-            // #12587: the daemon names Full Disk Access only for an external root.
+            // #12587: the daemon names Full Disk Access only for an external root;
+            // written to `out` so a test proves the CLI prints it.
             if let Some(line) = fda_notice_line(index_name, &body) {
-                eprintln!("{line}");
+                writeln!(out, "{line}")?;
             }
             Ok(RegisterOutcome::Registered { created })
         }
@@ -348,7 +375,8 @@ pub(crate) fn size_caps_warning(index_name: &str, body: &serde_json::Value) -> O
 /// local root.
 /// What: `Some(line)` naming the index and the daemon's notice text when the
 /// answer carries `fda_notice`; `None` otherwise.
-/// Test: `a_create_answer_with_an_fda_notice_yields_one_note_line`.
+/// Test: `a_create_answer_with_an_fda_notice_yields_one_note_line`,
+/// `registering_an_external_root_prints_the_fda_notice_once`.
 pub(crate) fn fda_notice_line(index_name: &str, body: &serde_json::Value) -> Option<String> {
     let notice = body
         .get(crate::service::warm_boot::fda::FDA_NOTICE_KEY)?
