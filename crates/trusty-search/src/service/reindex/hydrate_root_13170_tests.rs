@@ -244,3 +244,37 @@ fn unchanged_evicted_file_is_not_downloaded_again() {
     let (cands, _) = select(&handle, &cloud, &indexed, &record);
     assert_eq!(cands.len(), 1, "a changed evicted file was not selected");
 }
+
+/// The budget covers the root's local files too: a second reindex of an
+/// unchanged folder downloads nothing and stays within the budget.
+#[tokio::test]
+#[serial_test::parallel]
+async fn second_unchanged_reindex_downloads_nothing() {
+    let (_dir, root) = canonical_tempdir();
+    std::fs::write(root.join("local.md"), "l".repeat(60)).expect("write");
+    let (a, b) = (root.join("a.md"), root.join("b.md"));
+    std::fs::write(&a, "a".repeat(30)).expect("write");
+    std::fs::write(&b, "b".repeat(30)).expect("write");
+    let (_ma, _mb) = (mark_dataless_for_test(&a), mark_dataless_for_test(&b));
+    crate::allowlist::test_fixtures::approve_with_download(&root, 100);
+    let calls = Arc::new(AtomicUsize::new(0));
+    set_test_hooks(
+        &root,
+        (
+            unmarking_fetch(&calls),
+            plenty(),
+            limits(Duration::from_secs(60)),
+        ),
+    );
+    let handle = handle_for(&root);
+
+    for run in 1..=2 {
+        let (_, verdict) = walk_and_budget(Arc::clone(&handle))
+            .await
+            .ok()
+            .expect("walk");
+        assert_eq!(verdict, Ok(()), "run {run} went over the budget");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "run {run} downloads");
+    }
+    assert_eq!(skips(&handle).await.get("budget").map(|t| t.files), Some(1));
+}

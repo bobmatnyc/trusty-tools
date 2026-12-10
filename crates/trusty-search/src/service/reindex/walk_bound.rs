@@ -114,18 +114,26 @@ pub(super) async fn walk_and_budget(
         log_skips(&handle).await;
         return Ok((walk, verdict));
     };
-    // First walk: list the dataless files; the claim comes back out with it.
+    // First walk: list the dataless files and size the local ones; the claim
+    // comes back out with it.
     let h = Arc::clone(&handle);
     let first = run_bounded(
-        move || (super::orchestrator::collect_files_to_index(&h), claim),
+        move || {
+            let walk = super::orchestrator::collect_files_to_index(&h);
+            let local = local_bytes(&walk.files);
+            (walk, local, claim)
+        },
         limit,
     )
     .await;
-    let (walk, claim) = match first {
-        Ok(pair) => pair,
+    let (walk, local, claim) = match first {
+        Ok(triple) => triple,
         Err(e) => return timed_out::<()>(&id, Err(e)).map(|(w, v, ())| (w, v)),
     };
-    let hydrated = super::hydrate_root::hydrate_root(&handle, &walk, download).await;
+    // #13170: the budget covers the whole root, so what is already on disk
+    // (earlier downloads included) counts against it.
+    let remaining = download.saturating_sub(local);
+    let hydrated = super::hydrate_root::hydrate_root(&handle, &walk, remaining).await;
     let record = hydrated.record.clone();
     let walked = bounded_walk(Arc::clone(&handle), claim, budget, record, limit).await;
     let (walk, verdict, _) = timed_out(&id, walked)?;
@@ -157,6 +165,15 @@ async fn bounded_walk(
         limit,
     )
     .await
+}
+
+/// #13170: bytes of the admitted local files; an unreadable one counts 0, as
+/// in [`IndexBudget::check`]. Blocking.
+fn local_bytes(files: &[std::path::PathBuf]) -> u64 {
+    files
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .fold(0u64, |sum, m| sum.saturating_add(m.len()))
 }
 
 /// Map a walk deadline to an empty walk refused with the reason.
