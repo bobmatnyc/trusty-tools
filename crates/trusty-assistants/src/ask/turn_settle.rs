@@ -27,7 +27,7 @@ use super::prompt::profile_time_line;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
     approval, artifact_claims, live_state, memory_forget, owner_turns, replay_window,
-    save_markdown, threads, turn_for, turn_prompt_in, writing, writing_flow,
+    save_markdown, store_claims, threads, turn_for, turn_prompt_in, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -36,14 +36,20 @@ use crate::assistants::AssistantHome;
 /// What: a turn with a `save_markdown` call gets
 /// [`save_markdown::settle_files`], then [`artifact_claims::checked_with`]
 /// under [`save_markdown::NO_FILE_SAVED`]; a turn without one gets
-/// [`artifact_claims::checked`], as on main.
-/// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`.
+/// [`artifact_claims::checked`], as on main. #13178: then
+/// [`store_claims::checked`], so no save claim stands without a write.
+/// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
+/// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`.
 pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
-    if !calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
-        return artifact_claims::checked(answer, home, calls).into_owned();
-    }
-    let answer = save_markdown::settle_files(answer, calls);
-    artifact_claims::checked_with(&answer, home, calls, save_markdown::NO_FILE_SAVED).into_owned()
+    let answer = if calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
+        let answer = save_markdown::settle_files(answer, calls);
+        artifact_claims::checked_with(&answer, home, calls, save_markdown::NO_FILE_SAVED)
+            .into_owned()
+    } else {
+        artifact_claims::checked(answer, home, calls).into_owned()
+    };
+    // #13178: last, so a claim the checks above kept still needs a write.
+    store_claims::checked(&answer, calls).into_owned()
 }
 
 impl AskEngine {
@@ -243,6 +249,17 @@ pub fn timeout_log_line(
         "ask: timed out instance={instance} elapsed_ms={} rounds={rounds} tool_calls={tool_calls}",
         elapsed.as_millis()
     )
+}
+
+/// The info line one ask logs: instance, kind and resolved model (#12453).
+/// It carries no question text and no credential.
+/// Test: `tests::engine_tests::the_ask_log_line_names_instance_kind_and_model`.
+pub fn ask_log_line(
+    instance: &crate::assistants::AssistantInstanceId,
+    kind: super::AskKind,
+    model: &str,
+) -> String {
+    format!("ask: instance={instance} kind={kind} model={model}")
 }
 
 /// The assistant messages in `transcript`: one per model round.

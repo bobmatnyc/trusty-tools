@@ -136,6 +136,8 @@ pub mod read_saved;
 mod save_claims;
 // #12832: the ask path's one write tool.
 pub mod save_markdown;
+// #13178: no save claim stands without a successful write call.
+mod store_claims;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.
@@ -207,7 +209,8 @@ pub use tools::{
 };
 pub use turn_log::{LoadedLog, Recovery, TURN_LOG_FILE, TurnLog, TurnRecord, replay_window};
 use turn_settle::assistant_rounds;
-pub use turn_settle::timeout_log_line;
+// #13178: `ask_log_line` moved beside `timeout_log_line` for the SLOC cap.
+pub use turn_settle::{ask_log_line, timeout_log_line};
 pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
 
 /// Answer `question` as the instance whose home is `home`.
@@ -654,7 +657,12 @@ impl AskEngine {
                 "ask: MCP tools off the read-only allowlist were not registered",
             );
         }
-        let mut transcript = turn_log::replay(system, window, question);
+        // #13178: the write tools named from the registry the model is given.
+        let system = format!(
+            "{system}\n{}",
+            store_claims::write_tools_line(&tools.registry)
+        );
+        let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
         // #12453 M48: each model request marks request_sent, first_byte, first_token.
@@ -888,15 +896,4 @@ fn project_root_of(
     config
         .and_then(|c| c.project_dir.clone())
         .unwrap_or_else(|| home.path().to_path_buf())
-}
-
-/// The info line one ask logs: instance, kind and resolved model (#12453).
-/// It carries no question text and no credential.
-/// Test: `tests::engine_tests::the_ask_log_line_names_instance_kind_and_model`.
-pub fn ask_log_line(
-    instance: &crate::assistants::AssistantInstanceId,
-    kind: AskKind,
-    model: &str,
-) -> String {
-    format!("ask: instance={instance} kind={kind} model={model}")
 }

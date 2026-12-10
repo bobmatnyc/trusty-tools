@@ -487,6 +487,16 @@ fn class_of(name: &str) -> &'static str {
     listed_class(name).unwrap_or("read")
 }
 
+/// Whether the class table names `name` as a `write`: a tool whose
+/// successful call saves or changes something in this turn.
+///
+/// Why: #13178 — the prompt's write-tools line and the not-saved guard need
+/// one list of write tools, so it is this table's, never a second list.
+/// Test: `super::tests::store_claims_tests::the_prompt_names_the_turns_write_tools_from_its_registry`.
+pub(crate) fn is_write_class(name: &str) -> bool {
+    listed_class(name) == Some("write")
+}
+
 /// Whether the class table names `name` as a read.
 ///
 /// Why: #12453 M24 — an event or unknown-origin turn keeps only these, so
