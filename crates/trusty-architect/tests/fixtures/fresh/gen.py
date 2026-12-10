@@ -92,7 +92,9 @@ CASES = [
     ("rotated-is-directory", {STATE: state(W), LOG: other("2026-12-03T00:00Z"),
                               DATG + "/log-20261202.jsonl": {"dir": True}}, None, None),
     ("log-directory-before-written-at", {STATE: state(ses(at=None)), LOG: {"dir": True}}, None, None),
-    ("log-directory-state-unreadable", {STATE: "{", LOG: {"dir": True}}, None, None),
+    # The state is read first: an unreadable state is exit 2 whatever the act log holds (a missing
+    # state.json, since the port words a JSON syntax error differently from Python's json module).
+    ("log-directory-state-missing", {DATG + "/keep": "", LOG: {"dir": True}}, None, None),
     ("gap-config-smaller", {STATE: state(W, {"fresh_gap_s": 600}), LOG: act("2026-12-02T22:11Z")}, None, None),
     ("gap-config-larger", {STATE: state(W, {"fresh_gap_s": 7200}), LOG: act("2026-12-02T23:30Z")}, None, None),
     ("gap-config-string", {STATE: state(W, {"fresh_gap_s": "600"}), LOG: act("2026-12-02T22:30Z")}, None, None),

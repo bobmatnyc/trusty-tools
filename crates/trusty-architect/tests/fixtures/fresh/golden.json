@@ -426,9 +426,9 @@
    }
   },
   {
-   "name": "log-directory-state-unreadable",
+   "name": "log-directory-state-missing",
    "files": {
-    "proj/.trusty-mpm/datg/state.json": "{",
+    "proj/.trusty-mpm/datg/keep": "",
     "proj/.trusty-mpm/datg/log.jsonl": {
      "dir": true
     }
@@ -438,7 +438,7 @@
    "result": {
     "ok": [
      2,
-     "unreadable: state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write",
+     "unreadable: state.json missing; run init",
      []
     ]
    }
