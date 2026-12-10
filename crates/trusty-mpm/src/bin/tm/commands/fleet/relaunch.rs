@@ -86,6 +86,9 @@ pub(crate) struct Ops {
     /// Create the absent session and start and record its `claude`; see
     /// [`launch::start`], the path `init` uses (#12839).
     pub(crate) start: fn(&Path, &Path, &str) -> anyhow::Result<launch::Launched>,
+    /// One `WARNING` step per Architect seed file the content lacks; see
+    /// [`super::seed::launch_warnings`] (#12878).
+    pub(crate) seed_warnings: fn(&Path) -> Vec<Step>,
 }
 
 /// The real tmux server, process table and launch path.
@@ -101,6 +104,7 @@ pub(crate) const LIVE: Ops = Ops {
     claim: absent::claim_name,
     resume: absent::resume_held,
     start: launch::start,
+    seed_warnings: super::seed::launch_warnings,
 };
 
 /// The steps one `relaunch` run took.
@@ -168,6 +172,7 @@ impl RelaunchReport {
 /// `relaunch_stops_the_old_claude_before_the_new_one_starts`,
 /// `relaunch_never_types_into_a_pane_that_still_holds_a_claude`,
 /// `relaunch_stops_an_unrecorded_claude_and_fails`,
+/// `relaunch_warns_on_a_missing_seed_and_still_starts_12878`,
 /// `fleet_relaunch_restarts_the_architect_and_rebinds_it`.
 pub(crate) fn relaunch(
     dir: &Path,
@@ -183,8 +188,23 @@ pub(crate) fn relaunch(
         )
     })?;
     (ops.architect)(&dir, session)?;
-    if !require_live_session(&dir, session, ops.probe)? {
-        return absent::resume_absent(&dir, home, names, ops);
+    // #12878: a seed file the content lacks is named; the Architect still starts.
+    let warnings = (ops.seed_warnings)(&dir);
+    let mut report = relaunch_architect(&dir, home, names, ops)?;
+    report.steps.splice(0..0, warnings);
+    Ok(report)
+}
+
+/// [`relaunch`] after the supervisor check, on the canonical `dir`.
+fn relaunch_architect(
+    dir: &Path,
+    home: &Path,
+    names: &SessionNames,
+    ops: Ops,
+) -> anyhow::Result<RelaunchReport> {
+    let session = names.architect();
+    if !require_live_session(dir, session, ops.probe)? {
+        return absent::resume_absent(dir, home, names, ops);
     }
     require_one_pane(session, ops)?;
     let old = match (ops.pane_claude)(session) {
@@ -193,17 +213,17 @@ pub(crate) fn relaunch(
             "cannot tell whether a `claude` runs in tmux session {session}: tmux or the process \
              table could not be read; nothing was changed"
         ),
-        PaneClaude::Present => Some(pane_claude_pid(&dir, session, ops)?),
+        PaneClaude::Present => Some(pane_claude_pid(dir, session, ops)?),
     };
     // #9092 critic HIGH: every launch-path refusal comes before the stop.
-    let pending = (ops.prepare)(&dir, home, session)
+    let pending = (ops.prepare)(dir, home, session)
         .with_context(|| format!("nothing was stopped in tmux session {session}"))?;
     let mut steps = Vec::new();
     match old {
         None => steps.push(Step::Unchanged(format!(
             "no `claude` ran in tmux session {session}"
         ))),
-        Some(pid) => steps.push(stop_pane_claude(&dir, home, session, pid, ops)?),
+        Some(pid) => steps.push(stop_pane_claude(dir, home, session, pid, ops)?),
     }
     // From here on the old `claude` is gone; each error names it.
     let stopped = || match old {
@@ -215,7 +235,7 @@ pub(crate) fn relaunch(
     };
     require_one_pane(session, ops).with_context(stopped)?;
     let launched = pending().with_context(stopped)?;
-    bind_new(&dir, home, names, ops, steps, launched).with_context(stopped)
+    bind_new(dir, home, names, ops, steps, launched).with_context(stopped)
 }
 
 /// Bind the new `claude`, then restore the poller, remove the replaced

@@ -455,7 +455,8 @@ pub(crate) fn init_full(
         refuse_rename(&current, &names, probe)?;
     }
     refuse_second_architect(&user_config, dir, probe, &names)?;
-    // #9132: fail closed before the first write; the seed is all or nothing.
+    // #9132: fail closed before the first write. #12878: only a seed the
+    // Architect cannot run without refuses; a missing skill or agent warns.
     let seed = load_seed(dir).context("tm fleet init writes nothing without its seed files")?;
 
     let mut report = InitReport::default();
@@ -501,6 +502,7 @@ pub(crate) fn init_full(
     // #8436 P4: the seeded CLAUDE.md must exist before the launch, whose
     // instruction pipeline creates a stub CLAUDE.md when none is there.
     report.steps.extend(seed::deploy(dir, &seed)?);
+    report.steps.extend(seed::warning_steps(&seed)); // #12878
     // #10161 D3c: the Architect agents, under the skills' deploy rule.
     report.steps.extend(seed_agents::steps(dir, home, &seed));
     // #11012: the watch list, seeded once from live sessions; never replaced.

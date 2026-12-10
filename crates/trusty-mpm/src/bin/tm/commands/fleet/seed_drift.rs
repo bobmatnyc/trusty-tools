@@ -17,8 +17,10 @@ use std::path::Path;
 
 use anyhow::Context;
 use serde::Serialize;
+use trusty_mpm::core::framework_content::INSTRUCTIONS_CLASS;
+use trusty_mpm::core::project_skill_tier::architect_agents::AGENTS_DIR;
 use trusty_mpm::core::project_skill_tier::architect_seed::ArchitectSeed;
-use trusty_mpm::core::project_skill_tier::architect_skills::RECORD_FILE;
+use trusty_mpm::core::project_skill_tier::architect_skills::{RECORD_FILE, SKILLS_DIR};
 
 use super::seed::{self, SHIPPED_SUFFIX, ShippedBefore, refresh};
 
@@ -42,11 +44,14 @@ pub(crate) enum State {
     /// An instance-owned `local/` file that differs from the template
     /// ([`refresh::instance_owned`], #10608); never edited.
     Instance,
+    /// A seed skill or agent the binary ships but the content lacks
+    /// ([`ArchitectSeed::missing`], #12878); any copy on disk is unchecked.
+    Unshipped,
 }
 
 impl State {
     /// Every state, in report order.
-    pub(crate) const ALL: [State; 7] = [
+    pub(crate) const ALL: [State; 8] = [
         State::Current,
         State::Stale,
         State::Edited,
@@ -54,6 +59,7 @@ impl State {
         State::Extra,
         State::Owner,
         State::Instance,
+        State::Unshipped,
     ];
 
     /// The lowercase name the report and `--json` print.
@@ -66,6 +72,7 @@ impl State {
             State::Extra => "extra",
             State::Owner => "owner",
             State::Instance => "instance",
+            State::Unshipped => "unshipped",
         }
     }
 }
@@ -116,9 +123,23 @@ impl Report {
             .collect()
     }
 
-    /// `drift`'s exit code: 1 when any file is edited, else 0.
+    /// The paths whose seed the content lacks; `up --strict` refuses on them (#12878).
+    pub(crate) fn unshipped(&self) -> Vec<&str> {
+        self.files
+            .iter()
+            .filter(|e| e.state == State::Unshipped)
+            .map(|e| e.path.as_str())
+            .collect()
+    }
+
+    /// `drift`'s exit code: 2 when the content lacks a seed (as an unreadable
+    /// seed did before #12878), else 1 when any file is edited, else 0.
     pub(crate) fn exit(&self) -> i32 {
-        i32::from(self.count(State::Edited) > 0)
+        if self.count(State::Unshipped) > 0 {
+            2
+        } else {
+            i32::from(self.count(State::Edited) > 0)
+        }
     }
 }
 
@@ -147,11 +168,13 @@ pub(crate) fn classify(dir: &Path, seed: &ArchitectSeed) -> anyhow::Result<Repor
 /// else `instance`; equal to the seed is current; `shipped_before` is stale;
 /// any other bytes are edited. Then `AGENTS.md` as `owner`, then `extra`.
 /// A `records/`-era directory skips the `local/` rows, as init does.
+/// #12878: each [`ArchitectSeed::missing`] skill or agent is `unshipped`.
 /// # Errors
 /// A managed path that exists but cannot be read (not `NotFound`), or is not
 /// a regular file.
 /// Test: `each_state_is_classified`, `a_stale_history_copy_reads_stale`,
-/// `extras_and_orphaned_shipped_siblings_read_extra`.
+/// `extras_and_orphaned_shipped_siblings_read_extra`,
+/// `a_missing_seed_reads_unshipped_and_fails_strict_12878`.
 pub(crate) fn classify_with(
     dir: &Path,
     seed: &ArchitectSeed,
@@ -191,6 +214,22 @@ pub(crate) fn classify_with(
             provenance: provenance_key(dest).and_then(|k| provenance.get(&k).cloned()),
         });
     }
+    // #12878: a seed the content lacks is its own state, never `extra`.
+    let unshipped: Vec<String> = seed
+        .missing
+        .iter()
+        .filter_map(|p| missing_dest(p))
+        .collect();
+    for dest in &unshipped {
+        let disk = read_optional(&dir.join(dest))?;
+        files.push(Entry {
+            path: dest.clone(),
+            state: State::Unshipped,
+            disk: disk.as_deref().map(refresh::sha256_hex),
+            embedded: None,
+            provenance: None,
+        });
+    }
     for owner in OWNER_FILES {
         if let Some(bytes) = read_optional(&dir.join(owner))? {
             files.push(unmanaged(owner, State::Owner, &bytes));
@@ -201,7 +240,11 @@ pub(crate) fn classify_with(
         .filter(|e| e.state == State::Edited)
         .map(|e| e.path.as_str())
         .collect();
-    let known: BTreeSet<&str> = managed.iter().map(|(d, _)| d.as_str()).collect();
+    let known: BTreeSet<&str> = managed
+        .iter()
+        .map(|(d, _)| d.as_str())
+        .chain(unshipped.iter().map(String::as_str))
+        .collect();
     let mut extras = BTreeSet::new();
     for rel in MANAGED_DIRS {
         walk(dir, rel, &mut extras);
@@ -233,6 +276,21 @@ pub(crate) fn classify_with(
         dir: dir.display().to_string(),
         files,
     })
+}
+
+/// Where `tm fleet init` deploys the seed at bundle path `path`, for a
+/// skill or an agent; `None` for any other seed (#12878).
+fn missing_dest(path: &str) -> Option<String> {
+    let rel = path.strip_prefix(INSTRUCTIONS_CLASS)?.strip_prefix('/')?;
+    let stem = |dir: &str| {
+        rel.strip_prefix(dir)?
+            .strip_prefix('/')?
+            .strip_suffix(".md")
+    };
+    if let Some(stem) = stem(SKILLS_DIR) {
+        return Some(format!(".claude/skills/{stem}/SKILL.md"));
+    }
+    stem(AGENTS_DIR).map(|name| format!(".claude/agents/{name}.md"))
 }
 
 /// An entry for a path the seed does not ship.
