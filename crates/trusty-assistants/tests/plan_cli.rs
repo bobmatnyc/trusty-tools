@@ -300,3 +300,31 @@ fn plan_help_exits_zero() {
         assert!(stdout.contains("--monthly <day> HH:MM"), "{stdout}");
     }
 }
+
+// See #13284: the same `plan add` twice from one thread lists one plan.
+#[test]
+fn a_repeated_add_from_one_thread_lists_one_plan() {
+    let home = home();
+    let args = [
+        "add",
+        "--assistant",
+        "demo-a",
+        "--instruction",
+        "x",
+        "--hourly",
+        "--tz",
+        "UTC",
+        "--origin-thread",
+        "thr_0123456789abcdef",
+        "--json",
+    ];
+    let first = json(&ta(&home, &args));
+    let second = json(&ta(&home, &args));
+    assert_eq!(second["id"], first["id"]);
+    let listed = json(&ta(&home, &["list", "--json"]));
+    assert_eq!(
+        listed["plans"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+}

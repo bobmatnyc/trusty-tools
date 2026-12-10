@@ -313,3 +313,68 @@ fn a_record_with_an_unknown_field_still_parses() {
         Some(PlanState::Paused)
     );
 }
+
+/// A plan linked to the card thread `thr_0123456789abcdef`.
+fn linked(title: &str) -> NewPlan {
+    NewPlan {
+        origin_thread: Some("thr_0123456789abcdef".to_string()),
+        ..daily(title, "09:00")
+    }
+}
+
+// See #13284: the same create twice from one thread makes one plan.
+#[tokio::test]
+async fn a_repeated_linked_add_returns_the_first_plan() {
+    let (_dir, store) = store();
+    let first = store.add(linked("brief"), now()).await.expect("add 1");
+    let second = store.add(linked("brief"), now()).await.expect("add 2");
+    assert_eq!(second.id, first.id);
+    assert_eq!(second, first);
+    assert_eq!(store.fold().await.expect("fold").live().count(), 1);
+    assert_eq!(lines(&store), 1);
+}
+
+// See #13284: racing writers on one file still make one plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_linked_adds_make_one_plan() {
+    let (_dir, store) = store();
+    let path = Arc::new(store.path().to_path_buf());
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let path = Arc::clone(&path);
+            tokio::spawn(async move {
+                let mine = PlanStore::at(path.as_path());
+                mine.add(linked("brief"), now()).await.expect("add").id
+            })
+        })
+        .collect();
+    let mut ids = HashSet::new();
+    for task in tasks {
+        ids.insert(task.await.expect("join"));
+    }
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_eq!(store.fold().await.expect("fold").live().count(), 1);
+    assert_eq!(lines(&store), 1);
+}
+
+// See #13284: without a thread link, two identical adds stay two plans.
+#[tokio::test]
+async fn an_unlinked_repeat_makes_two_plans() {
+    let (_dir, store) = store();
+    let first = store.add(daily("brief", "09:00"), now()).await.expect("1");
+    let second = store.add(daily("brief", "09:00"), now()).await.expect("2");
+    assert_ne!(second.id, first.id);
+    assert_eq!(store.fold().await.expect("fold").live().count(), 2);
+}
+
+// See #13284: a deleted plan is not live, so the same add makes a new one.
+#[tokio::test]
+async fn a_linked_add_after_delete_makes_a_new_plan() {
+    let (_dir, store) = store();
+    let first = store.add(linked("brief"), now()).await.expect("add 1");
+    store.delete(&first.id, now()).await.expect("delete");
+    let second = store.add(linked("brief"), now()).await.expect("add 2");
+    assert_ne!(second.id, first.id);
+    assert_eq!(second.state, PlanState::Active);
+    assert_eq!(store.fold().await.expect("fold").live().count(), 1);
+}

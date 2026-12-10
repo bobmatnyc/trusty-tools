@@ -403,10 +403,19 @@ impl PlanStore {
 
     /// Add a plan whose first run is the first slot after `now`.
     ///
-    /// What: refuses a rule with no slot after `now` (a past `once`), mints
-    /// a 12-hex id unused in this store, and appends one `created` record.
+    /// Why: a repeated create from one thread (a double click, a retried
+    /// POST) must not make a second plan (#13284).
+    /// What: refuses a rule with no slot after `now` (a past `once`). With an
+    /// `origin_thread`, returns the active or paused plan with the same
+    /// assistant, thread, instruction, rule and zone and writes nothing.
+    /// Otherwise mints a 12-hex id unused in this store and appends one
+    /// `created` record. The check and the append run under one lock.
     /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`,
-    /// `super::tests::store_tests::a_past_once_is_refused`.
+    /// `super::tests::store_tests::a_past_once_is_refused`,
+    /// `super::tests::store_tests::a_repeated_linked_add_returns_the_first_plan`,
+    /// `super::tests::store_tests::concurrent_linked_adds_make_one_plan`,
+    /// `super::tests::store_tests::an_unlinked_repeat_makes_two_plans`,
+    /// `super::tests::store_tests::a_linked_add_after_delete_makes_a_new_plan`.
     pub async fn add(&self, new: NewPlan, now: DateTime<Utc>) -> Result<Plan, PlanError> {
         let schedule = Schedule {
             rule: new.rule.clone(),
@@ -421,6 +430,20 @@ impl PlanStore {
         let mut minted = String::new();
         let fold = self
             .apply(|fold| {
+                // #13284: a live equal plan from the same thread is the answer.
+                if let Some(same) = new.origin_thread.as_ref().and_then(|thread| {
+                    fold.live().find(|p| {
+                        matches!(p.state, PlanState::Active | PlanState::Paused)
+                            && p.origin_thread.as_ref() == Some(thread)
+                            && p.assistant == new.assistant
+                            && p.instruction == new.instruction
+                            && p.rule == new.rule
+                            && p.tz == new.tz.name()
+                    })
+                }) {
+                    minted = same.id.clone();
+                    return Ok(None);
+                }
                 minted = loop {
                     let id = uuid::Uuid::new_v4().simple().to_string()[..PLAN_ID_LEN].to_string();
                     if !fold.plans.contains_key(&id) {
