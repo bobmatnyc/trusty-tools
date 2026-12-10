@@ -7,7 +7,10 @@
 //! never in argv) and `tm env keys` (names only).
 //! What: [`evaluate_secret_file_read_gated`] is the one secret-read decision
 //! both deny sites call — `pm_guard` on the guarded path and `pm_guard_floor`
-//! under a bypass — so the two cannot drift. Its order: the value-printing
+//! under a bypass — so the two cannot drift. #13183: an operator
+//! `[pm_guard.rules]` key that lifts GP-007 and GP-056 skips every Bash arm
+//! below (no exemption is recorded, so nothing is audited); the kuzu rule
+//! and the Read-tool arm still run. Its order: the value-printing
 //! rules (a printed credential, the pod/launchd/pm2 env dumps, a launchd
 //! plist, and since #8879 a run script whose body reads a credential) deny
 //! unconditionally; then the #7266 file rule; then the #8625 kuzu-store
@@ -128,7 +131,9 @@ pub(crate) const SECRET_FILE_READ_RULE: &str = "secret-file-read";
 /// `the_architect_main_thread_may_set_an_env_key`,
 /// `the_value_rules_run_before_the_envfile_exemption`,
 /// `every_identity_failure_denies_the_envfile_exemption`,
-/// `the_gated_decision_labels_a_kuzu_deny_and_binds_the_architect`.
+/// `the_gated_decision_labels_a_kuzu_deny_and_binds_the_architect`,
+/// `secrets_off_lifts_the_bash_arms_and_records_nothing_13183`,
+/// `secrets_off_keeps_the_read_tool_and_the_other_floors_13183`.
 pub(crate) fn evaluate_secret_file_read_gated(
     tool_name: &str,
     tool_input: Option<&Value>,
@@ -145,6 +150,24 @@ pub(crate) fn evaluate_secret_file_read_gated(
             .and_then(Value::as_str)
             .unwrap_or_default()
     });
+    // #8625: the kuzu-store rule. Ruling B10 binds the bypasses and the
+    // Architect, so no step below lifts it; a #7266 deny of the same call
+    // keeps its own label.
+    let kuzu = || {
+        let reason = evaluate_kuzu_store_access(tool_name, tool_input, hook_cwd)?;
+        // #9794 Q1: a `--python` deny audits under its own label.
+        let rule = if reason.starts_with(KUZU_IMPORT_PYTHON_RULE) {
+            KUZU_IMPORT_PYTHON_RULE
+        } else {
+            KUZU_STORE_RULE
+        };
+        Some(FloorDeny { rule, reason })
+    };
+    // #13183: `[pm_guard.rules]` may switch off every Bash arm below; the
+    // Read-tool arm and the kuzu rules stay on, and no exemption is recorded.
+    if command.is_some() && secret_bash_arms_lifted(gate) {
+        return kuzu();
+    }
     // 1. The value-printing rules, unconditionally: the Architect included.
     if let Some(reason) = command
         .and_then(|c| {
@@ -161,19 +184,6 @@ pub(crate) fn evaluate_secret_file_read_gated(
     {
         return Some(FloorDeny { rule, reason });
     }
-    // #8625: the kuzu-store rule. Ruling B10 binds the bypasses and the
-    // Architect, so no step below lifts it; a #7266 deny of the same call
-    // keeps its own label.
-    let kuzu = || {
-        let reason = evaluate_kuzu_store_access(tool_name, tool_input, hook_cwd)?;
-        // #9794 Q1: a `--python` deny audits under its own label.
-        let rule = if reason.starts_with(KUZU_IMPORT_PYTHON_RULE) {
-            KUZU_IMPORT_PYTHON_RULE
-        } else {
-            KUZU_STORE_RULE
-        };
-        Some(FloorDeny { rule, reason })
-    };
     // 2. The #7266 file rule. Its entry point re-runs the Bash value rules,
     // which step 1 has already cleared, so only the file rule can answer.
     // #8093: the hook cwd lets the copy grant see its destination.
@@ -193,6 +203,20 @@ pub(crate) fn evaluate_secret_file_read_gated(
         }),
         Err(why) => Some(secret(with_identity(reason, why))),
     }
+}
+
+/// Whether the operator config switches off every policy the Bash arms of
+/// [`evaluate_secret_file_read_gated`] record: GP-007 and GP-056 (#13183).
+///
+/// What: reads the config through `gate`, as the identity check does; a
+/// missing or unparseable file loads as the default, which lifts nothing.
+/// Test: `secrets_off_lifts_the_bash_arms_and_records_nothing_13183`.
+fn secret_bash_arms_lifted(gate: &ArchitectGate<'_>) -> bool {
+    use trusty_mpm::core::guard_policy::{COMPUTED_COMMAND, SECRET_FILE_READ, all_lifted};
+    all_lifted(
+        &gate.config().pm_guard,
+        &[&SECRET_FILE_READ, &COMPUTED_COMMAND],
+    )
 }
 
 /// [`evaluate_secret_file_read_gated`] for `pm_guard`, auditing an exemption.

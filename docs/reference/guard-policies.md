@@ -17,7 +17,7 @@ In a PM or agent Claude Code session a guard that fails (it panics, errors, or, 
 | GP-004 | `unclassifiable-command` | PM, Architect, Agent | yes | the guard stays on | #6660, #9001 | A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes) is denied. |
 | GP-005 | `destructive-delete` | PM, Architect, Agent | yes | the guard stays on | #4031 | No delete of a filesystem root, home, the repo root, a .git directory or a worktree root. |
 | GP-006 | `trust-anchor-write` | PM, Architect, Agent | yes | the guard stays on | #8878 D4 | No write to a guard trust anchor (launch records, user config, tm's own launchd job plists). `tm hook --pm-guard` refuses the launch records and user config; rule 1 of `tm hook --pm-guard-shadow` refuses all three, including the job plists. The only exemption rule 1 grants is intended (#12309, #12420): the bound Architect's main thread may write `~/Library/LaunchAgents/com.trusty.*.plist`. Its subagents, an Architect with no launch record and a binding check that fails stay refused. |
-| GP-007 | `secret-file-read` | PM, Architect, Agent | yes | secret locations only | #7266, #8879, #8939 | No command or Read that prints a secret file or a credential value. |
+| GP-007 | `secret-file-read` | PM, Architect, Agent | yes, bar rule key `secrets` | secret locations only | #7266, #8879, #8939 | No command or Read that prints a secret file or a credential value. |
 | GP-008 | `kuzu-store-read` | PM, Architect, Agent | yes | secret locations only | #8625 (ruling B10) | No direct read of a kuzu memory store. |
 | GP-009 | `kuzu-import-python` | PM, Architect, Agent | yes | secret locations only | #9794 (ruling Q1) | No trusty-memory kuzu import with --python. |
 | GP-010 | `d4-floor` | PM, Agent | yes | - | #8878 D4 | No exfiltration upload, raw disk tool, force-push or anchor write outside the Architect. |
@@ -66,5 +66,14 @@ In a PM or agent Claude Code session a guard that fails (it panics, errors, or, 
 | GP-053 | `locked-path-write` | PM, Agent | no | - | #10574 (owner ruling Dr8) | No write to a locked artifact, whatever its hash. |
 | GP-054 | `live-root-removal` | PM, Architect, Agent | yes | the guard stays on | #12224 | No git worktree remove (with or without --force) or rm of a directory a live session uses as its root or a live tmux pane stands in; an untaken census or an unresolved recursive delete target refuses too. |
 | GP-055 | `process-name-kill` | Agent | yes | - | #12199 | A subagent kills only processes it started: no pkill by name or pattern and no killall <name>; kill by recorded pid or process group, or pkill -f an absolute path under the session's own temp dir. |
-| GP-056 | `computed-command` | PM, Architect, Agent | yes | secret locations only | #10567 | No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal. |
+| GP-056 | `computed-command` | PM, Architect, Agent | yes, bar rule key `secrets` | secret locations only | #10567 | No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal. |
 | GP-057 | `task-ref` | PM | no | - | #12897 | With [pm] task_ref_mode = "refuse", no PM Agent or Task dispatch whose prompt has no line starting `Task: <id>` with an Intent Ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`). |
+
+## Rule keys
+
+`[pm_guard.rules] <key> = false` in the operator config `~/.trusty-mpm/config.toml` switches off the checks the table below names, on the guarded path and under the bypass variables, from the next tool call (#13183). Project config layers are never read for it. A missing table, a missing key, or a file that does not parse leaves every check on. A switched-off check runs no code and writes no record. `tm doctor` warns for each key that is off and names any key no entry declares. A key is declared only on its entries in `guard_policy_entries.rs`.
+
+| Key | Policy | Checks switched off |
+|---|---|---|
+| `secrets` | GP-007 `secret-file-read` | every Bash check: a named secret file, a credential print, a pod/launchd/pm2 env dump, a launchd env plist, a computed or substituted read, a script body that reads a secret; the Read-tool check stays on |
+| `secrets` | GP-056 `computed-command` | the whole check |

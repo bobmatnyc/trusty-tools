@@ -24,10 +24,14 @@ mod dispatch;
 mod egress;
 #[path = "guard_policy_entries.rs"]
 mod entries;
+// #13183: the `[pm_guard.rules]` keys, derived from the entries.
+#[path = "guard_policy_rule_keys.rs"]
+mod rule_keys;
 
 pub use dispatch::*;
 pub use egress::*;
 pub use entries::*;
+pub use rule_keys::*;
 
 /// Who a guard rule binds.
 ///
@@ -75,7 +79,9 @@ pub struct GuardPolicy {
     /// The roles the rule binds today.
     pub applies: &'static [Role],
     /// `true` when the rule holds under `TRUSTY_MPM_PM_UNRESTRICTED` and
-    /// `TRUSTY_MPM_DISABLE_HOOKS` for every role it binds.
+    /// `TRUSTY_MPM_DISABLE_HOOKS` for every role it binds. #13183: a
+    /// `rule_key` set to `false` by the operator still lifts it, on owner
+    /// authority, as `[pm_guard] enabled = false` does.
     pub absolute: bool,
     /// Architect only: allow with output masking (#10641 PR3). `false` today.
     pub mask: bool,
@@ -83,6 +89,9 @@ pub struct GuardPolicy {
     /// hard limit it implements (`architect_core::ARCHITECT_CORE`), per D29
     /// item 5. `None` for an entry that does not bind the Architect.
     pub architect_limit: Option<&'static str>,
+    /// #13183: the `[pm_guard.rules]` key that switches this rule's checks
+    /// off, and which checks. The only place a key is declared.
+    pub rule_key: Option<RuleKey>,
 }
 
 impl GuardPolicy {
@@ -134,6 +143,23 @@ const fn policy(
         absolute,
         mask: false,
         architect_limit,
+        rule_key: None,
+    }
+}
+
+impl GuardPolicy {
+    /// This entry, switched off by `[pm_guard.rules] <key> = false` (#13183).
+    ///
+    /// What: `lifts` names the checks the key switches off; both are printed
+    /// by `tm doctor` and `guard-policies.md`.
+    /// Test: `the_table_declares_each_key_on_its_entries_only_13183`.
+    const fn lifted_by(self, key: &'static str, lifts: &'static str) -> GuardPolicy {
+        assert!(!key.is_empty(), "a rule key needs a name");
+        assert!(!lifts.is_empty(), "a rule key names the checks it lifts");
+        GuardPolicy {
+            rule_key: Some(RuleKey { key, lifts }),
+            ..self
+        }
     }
 }
 
@@ -190,17 +216,24 @@ pub fn render_markdown() -> String {
     ));
     for p in POLICIES {
         let roles: Vec<&str> = p.applies.iter().map(|r| r.label()).collect();
+        // #13183: an absolute rule a rule key lifts says so.
+        let absolute = match (p.absolute, p.rule_key) {
+            (false, _) => "no".to_string(),
+            (true, None) => "yes".to_string(),
+            (true, Some(k)) => format!("yes, bar rule key `{}`", k.key),
+        };
         out.push_str(&format!(
             "| {} | `{}` | {} | {} | {} | {} | {} |\n",
             p.id,
             p.rule,
             roles.join(", "),
-            if p.absolute { "yes" } else { "no" },
+            absolute,
             p.architect_limit.unwrap_or("-"),
             p.source,
             p.summary,
         ));
     }
+    out.push_str(&render_rule_keys_in(POLICIES));
     out
 }
 

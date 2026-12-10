@@ -28,6 +28,8 @@ const SECRET_LOCATIONS: Option<&str> = Some("secret locations only");
 const EXACT_PANE_TARGETS: Option<&str> = Some("exact pane targets");
 const CHECKPOINT_FIRST: Option<&str> = Some("checkpoint first");
 const SHARED_TARGETS: Option<&str> = Some("shared target directories");
+// #13183: the one declaration of the `[pm_guard.rules]` key GP-007 and GP-056 share.
+const SECRETS_KEY: &str = "secrets";
 
 /// A refusal whose audit label has no entry; still a refusal (#10641).
 pub static POLICY_LOOKUP_MISS: GuardPolicy = policy(
@@ -109,6 +111,10 @@ pub static SECRET_FILE_READ: GuardPolicy = policy(
     ALL,
     true,
     SECRET_LOCATIONS,
+)
+.lifted_by(
+    SECRETS_KEY,
+    "every Bash check: a named secret file, a credential print, a pod/launchd/pm2 env dump, a launchd env plist, a computed or substituted read, a script body that reads a secret; the Read-tool check stays on",
 );
 
 pub static KUZU_STORE_READ: GuardPolicy = policy(
@@ -500,7 +506,8 @@ pub static COMPUTED_COMMAND: GuardPolicy = policy(
     ALL,
     true,
     SECRET_LOCATIONS,
-);
+)
+.lifted_by(SECRETS_KEY, "the whole check");
 
 /// Every entry once, in id order.
 pub static POLICIES: &[&GuardPolicy] = &[

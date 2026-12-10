@@ -432,3 +432,115 @@ fn the_architect_may_not_write_a_secret_name_through_an_unplaceable_variable_wri
     let deny = architect(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
     assert!(deny.contains("#7266"), "{command}: {deny}");
 }
+
+/// The fixture allowlist with `[pm_guard.rules] secrets = false` (#13183).
+fn secrets_off(fx: &Fixture) -> MpmConfig {
+    let mut config = allowlist(fx);
+    config.pm_guard.rules.insert("secrets".into(), false);
+    config
+}
+
+/// The floor verdict under a bypass for `call`, read under `config`.
+fn bypass_floor_rule(
+    fx: &Fixture,
+    call: &Value,
+    config: impl Fn() -> MpmConfig,
+) -> Option<&'static str> {
+    let gate = ArchitectGate::new(call, pm_env(fx), config);
+    let probes = Probes {
+        git: &LiveGit,
+        panes: &NoArchitect,
+    };
+    evaluate_floors(call, &fx.project, &gate, &probes, true).map(|d| d.rule)
+}
+
+/// 🔴 REGRESSION (#13183 AC1): with `secrets = false`, a GP-007 file read, a
+/// GP-007 credential print and a GP-056 computed command each pass, on the
+/// guarded path's gated decision and on the bypass floor, and record no
+/// exemption (so no audit line and no grant). Each is refused with the key on.
+#[test]
+fn secrets_off_lifts_the_bash_arms_and_records_nothing_13183() {
+    let fx = fixture();
+    let p = envfile(&fx, ".env.local", "API_KEY=x\n");
+    for (command, rule) in [
+        ("cat .env.local", SECRET_FILE_READ_RULE),
+        (
+            "security find-generic-password -s fake-svc -a fake-acct -w | head -c 50",
+            SECRET_FILE_READ_RULE,
+        ),
+        (
+            "S=/opt/t && bash -c \"$S/run\"",
+            crate::commands::pm_guard_secret_script::COMPUTED_COMMAND_RULE,
+        ),
+    ] {
+        let call = bash(&fx, command);
+        let input = call.get("tool_input");
+        let on = ArchitectGate::new(&call, pm_env(&fx), || allowlist(&fx));
+        let deny = evaluate_secret_file_read_gated("Bash", input, &fx.project, &on);
+        assert_eq!(deny.map(|d| d.rule), Some(rule), "key on: {command}");
+        assert_eq!(
+            bypass_floor_rule(&fx, &call, || allowlist(&fx)),
+            Some(rule),
+            "key on, bypassed: {command}"
+        );
+        let off = ArchitectGate::new(&call, pm_env(&fx), || secrets_off(&fx));
+        let deny = evaluate_secret_file_read_gated("Bash", input, &fx.project, &off);
+        assert_eq!(deny.map(|d| d.rule), None, "key off: {command}");
+        assert_eq!(off.envfile(), None, "{command}");
+        assert_eq!(
+            bypass_floor_rule(&fx, &call, || secrets_off(&fx)),
+            None,
+            "key off, bypassed: {command}"
+        );
+    }
+    // The Architect's `tm env keys` shape is lifted too: nothing is recorded.
+    let call = bash(&fx, &format!("tm env keys {}", p.display()));
+    let gate = ArchitectGate::new(&call, architect_env(&fx), || secrets_off(&fx));
+    let deny = evaluate_secret_file_read_gated("Bash", call.get("tool_input"), &fx.project, &gate);
+    assert_eq!(deny.map(|d| d.rule), None);
+    assert_eq!(gate.envfile(), None, "a lifted check records no exemption");
+}
+
+/// 🔴 REGRESSION (#13183 AC2): with `secrets = false`, a `Read` of `.env`
+/// (GP-007's Read-tool arm) and a kuzu store read (GP-008) still refuse on
+/// both paths, and under a bypass a GP-006 anchor write and a GP-005 root
+/// delete still refuse.
+#[test]
+fn secrets_off_keeps_the_read_tool_and_the_other_floors_13183() {
+    let fx = fixture();
+    let env_path = envfile(&fx, ".env", "API_KEY=x\n");
+    let read = payload(
+        &fx,
+        "Read",
+        json!({ "file_path": env_path.display().to_string() }),
+    );
+    let kuzu = bash(&fx, "cat .kuzu-memory/memories.db");
+    for (call, rule) in [
+        (&read, SECRET_FILE_READ_RULE),
+        (&kuzu, crate::commands::pm_guard_kuzu_store::KUZU_STORE_RULE),
+    ] {
+        let tool = call["tool_name"].as_str().unwrap_or_default();
+        let gate = ArchitectGate::new(call, pm_env(&fx), || secrets_off(&fx));
+        let deny =
+            evaluate_secret_file_read_gated(tool, call.get("tool_input"), &fx.project, &gate);
+        assert_eq!(deny.map(|d| d.rule), Some(rule), "{call}");
+        assert_eq!(
+            bypass_floor_rule(&fx, call, || secrets_off(&fx)),
+            Some(rule),
+            "{call}"
+        );
+    }
+    let anchor_write = payload(
+        &fx,
+        "Write",
+        json!({ "file_path": fx.anchor.display().to_string(), "content": "x" }),
+    );
+    assert_eq!(
+        bypass_floor_rule(&fx, &anchor_write, || secrets_off(&fx)),
+        Some(crate::commands::pm_guard_trust_anchor::TRUST_ANCHOR_RULE)
+    );
+    assert_eq!(
+        bypass_floor_rule(&fx, &bash(&fx, "rm -rf /"), || secrets_off(&fx)),
+        Some("destructive-delete")
+    );
+}

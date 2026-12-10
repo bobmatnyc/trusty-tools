@@ -1,0 +1,2 @@
+Added
+- pm-guard: `[pm_guard.rules] secrets = false` in `~/.trusty-mpm/config.toml` switches off the Bash-command checks of GP-007 `secret-file-read` and GP-056 `computed-command`, on the guarded path and under the bypass variables, from the next tool call; a `Read` of `.env`, GP-016, GP-008, GP-009, GP-006 and GP-005 stay on. Keys are declared on the policy entries; `tm doctor` warns for each key that is off and names unknown keys ([#13183](https://github.com/bobmatnyc/trusty-tools/issues/13183))
