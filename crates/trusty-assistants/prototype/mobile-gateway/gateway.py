@@ -10,6 +10,7 @@ import secrets
 import stat
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode
@@ -31,6 +32,27 @@ def public(encoded):
 
 def verify(key, signature, message):
     key.verify(base64.b64decode(signature, validate=True), message.encode(), ec.ECDSA(hashes.SHA256()))
+
+
+# #13125: the same sign-in cap and clocks as assistants-app-native/NativeSession/gateway.py;
+# test_session_parity.py fails if they differ. The reasoning lives on that copy.
+SIGN_IN_CAP = 12 * 60 * 60
+SLEEP_CLOCK = time.CLOCK_MONOTONIC_RAW if sys.platform == "darwin" else time.CLOCK_BOOTTIME
+
+
+def sign_in_clocks():
+    """Return (wall seconds, sleep-counting seconds): the two arms of every cap check."""
+    return time.time(), time.clock_gettime(SLEEP_CLOCK)
+
+
+def within_cap(start, now, limit=SIGN_IN_CAP):
+    """Why: a wall clock set back defeats a wall-only cap; a clock that stops in sleep defeats
+    a monotonic-only one (#13125).
+    What: True only while max(wall elapsed, sleep-counting elapsed) < limit, written as two
+    comparisons so a NaN on either arm refuses. A clock set forward trips early, which fails safe.
+    Test: `test_cap_trips_on_larger_arm_and_refuses_nan`, `test_wall_clock_set_back_still_trips_cap`.
+    """
+    return now[0] - start[0] < limit and now[1] - start[1] < limit
 
 
 OWNER_TOKEN_HEADER = "X-TA-Owner-Token"

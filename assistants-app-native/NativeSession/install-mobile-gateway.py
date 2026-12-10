@@ -43,7 +43,7 @@ def main():
     RUNTIME.mkdir(mode=0o700, exist_ok=True)
     resources = ROOT / "Trusty Assistants.app/Contents/Resources"
     files = {name: ROOT / "NativeSession" / name for name in
-             ("gateway.py", "marin_speech.py", "mobile_gateway.py")}
+             ("gateway.py", "marin_speech.py", "mobile_gateway.py", "mobile_sessions.py")}
     files.update({"approve.swift": ROOT / "iPhone/Tools/approve.swift",
                   "enrollment.json": resources / "enrollment.json"})
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
