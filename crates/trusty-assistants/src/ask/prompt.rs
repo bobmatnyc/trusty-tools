@@ -13,6 +13,7 @@ use trusty_code::mcp::composed_name;
 
 use super::about_me::is_read_class;
 use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
+use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use super::tools::{ToolScope, scope_for_turn};
 use super::{
@@ -103,8 +104,9 @@ pub fn profile_time_line() -> String {
 /// write, and when to use it; criterion 7: a document is exported by
 /// `source`, never retyped; Dc4: two short saves ([`save_markdown::TWO_SAVES`]).
 /// #12841, #12832: what `save_markdown` cannot save (a canvas, an image, a
-/// non-Markdown file, an edit) is given inline, with a plain statement that it
-/// cannot be saved. #12453: email
+/// non-Markdown file) is given inline, with a plain statement that it
+/// cannot be saved. #12795: a file saved in this conversation can be revised
+/// with `save_markdown` and `replace` after a read. #12453: email
 /// drafts are shown first and sent only after the owner's typed yes. #12860:
 /// a fact the user stated or corrected is credited to the conversation.
 /// #12945: it points at `about_me` for the assistant's own setup.
@@ -287,12 +289,14 @@ pub(super) fn prompt_offering(
          only what it returns; if you cannot call it, say you cannot read live state.\n",
     );
     if save {
-        out.push_str(
+        // #12795: the assistant may revise its own saved file in place.
+        out.push_str(&format!(
             "Apart from that Markdown save, you cannot create or save a canvas, an image or any \
-             file that is not Markdown, and you cannot edit an existing file. Asked for one of \
-             those, give what you can of it (for example a canvas's text) inline in your reply and \
-             say you cannot save it. ",
-        );
+             file that is not Markdown. Asked for one of those, give what you can of it (for \
+             example a canvas's text) inline in your reply and say you cannot save it. You can \
+             revise a file you saved in this conversation with `{SAVE_MARKDOWN_TOOL_NAME}` and \
+             `replace`; read it first with `{READ_SAVED_MARKDOWN_TOOL_NAME}`. "
+        ));
     } else {
         out.push_str(
             "You cannot create or save a file of any kind, and you cannot edit an existing file. \

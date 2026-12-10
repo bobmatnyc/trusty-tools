@@ -13,6 +13,8 @@
 //! or replaced; the write takes `<stem>.<id prefix>.md` instead. A symlinked
 //! session directory or manifest is refused. The row lands in the manifest,
 //! so [`AttachmentStore::list`] and [`AttachmentStore::read`] return it.
+//! #12795: the row records `origin: "assistant"`; only such a row can later
+//! be rewritten in place, by `super::revise`, never by this save.
 //! Test: `super::tests::markdown_tests`.
 
 use std::io::Write as _;
@@ -20,7 +22,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::error::AttachmentError;
-use super::manifest::{Attachment, MANIFEST_FILE, Manifest};
+use super::manifest::{ASSISTANT_ORIGIN, Attachment, MANIFEST_FILE, Manifest, Row};
 use super::store::{AttachmentStore, hex_digest};
 
 /// Largest markdown file the ask path may save: 256 KiB.
@@ -187,15 +189,21 @@ impl AttachmentStore {
         let stored = free_name(&session_dir, &name, &id)?;
         let target = session_dir.join(&stored);
         write_then_rename(&session_dir, &target, &id, content.as_bytes())?;
-        let row = manifest.append_with(
+        let row = manifest.append_row_with(
             &mut guard,
-            &id,
-            &name,
-            MARKDOWN_MEDIA_TYPE,
-            size,
-            &hex_digest(content.as_bytes()),
-            &stored,
-            &chrono::Utc::now().to_rfc3339(),
+            Row {
+                id,
+                file_name: name,
+                media_type: MARKDOWN_MEDIA_TYPE.to_string(),
+                size,
+                sha256: hex_digest(content.as_bytes()),
+                stored_name: stored,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                // #12795: only an assistant-written row can be revised in place.
+                origin: Some(ASSISTANT_ORIGIN.to_string()),
+                updated_at: None,
+                revisions: Vec::new(),
+            },
         );
         if row.is_err()
             && let Err(e) = std::fs::remove_file(&target)
@@ -207,7 +215,7 @@ impl AttachmentStore {
 }
 
 /// [`AttachmentError::SymlinkRefused`] when `path` is a symbolic link.
-fn refuse_symlink(path: &Path) -> Result<(), AttachmentError> {
+pub(super) fn refuse_symlink(path: &Path) -> Result<(), AttachmentError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(AttachmentError::SymlinkRefused {
             path: path.to_path_buf(),
@@ -243,7 +251,7 @@ fn free_name(dir: &Path, name: &str, id: &str) -> Result<String, AttachmentError
 ///
 /// What: the temp file is opened create-new with `O_NOFOLLOW`, so it can be
 /// neither an existing file nor a symlink. A failure removes it.
-fn write_then_rename(
+pub(super) fn write_then_rename(
     dir: &Path,
     target: &Path,
     id: &str,

@@ -21,7 +21,15 @@
 //! `content` for an existing document, so such a save is refused
 //! ([`retyped_document`]); a `source` file starts with its provenance
 //! ([`provenance`]) and a `content` file with [`ASSISTANT_WRITTEN`].
+//! #12795: with `replace` (a saved file's name) and `content`, the tool
+//! rewrites that file in place ([`revise`]) and returns `status: "revised"`;
+//! a new save under the title of a file this ask read is refused and told to
+//! use `replace` ([`revise::use_replace`]).
 //! Test: `super::tests::save_markdown_tests`.
+
+// #12795: split out to keep this file under the line cap.
+pub mod revise;
+mod source;
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -32,6 +40,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
+
+pub use source::{Exported, provenance, read_source};
 
 use super::live_state::{ToolCallRecord, ToolCalls};
 use super::okg_docs::{self, Document, normalize};
@@ -61,11 +71,6 @@ pub const TWO_SAVES: &str = "Save an article and its teaser as two separate `sav
 
 /// The statement that replaces a reply paragraph claiming a save no call made.
 pub const NO_FILE_SAVED: &str = "No file was saved this turn.";
-
-/// A markdown link labelled `Notebook`; group 1 is its URL.
-static NOTEBOOK_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\[\s*notebook[^\]]*\]\((https?://[^)\s]+)\)").expect("static regex")
-});
 
 /// A save verb; the rest of its sentence is a claim about saved files.
 static SAVE_VERB: LazyLock<Regex> =
@@ -208,20 +213,25 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Stri
     }
 }
 
-/// The body and title `args` name; exactly one of `content` or `source`.
+/// What `args` asks for: the body, the title and, for a revise, the saved
+/// file to replace.
+type Parsed = (Body, Option<String>, Option<String>);
+
+/// The body, title and `replace` name `args` give; exactly one of `content`
+/// or `source`.
 ///
-/// #12832 (Dc4 UAT at 553b75d7e3): a key other than `content`, `source` or
-/// `title` (`path`, `filename`, …) is ignored and never used; only its name is
-/// logged.
+/// #12832 (Dc4 UAT at 553b75d7e3): a key other than `content`, `source`,
+/// `title` or `replace` (`path`, `filename`, …) is ignored and never used;
+/// only its name is logged. #12795: a blank `replace` is no `replace`.
 /// Test: `super::tests::save_markdown_tests::an_unknown_key_is_ignored_and_never_a_path`.
-fn parse_args(args: &Value) -> Result<(Body, Option<String>), String> {
+fn parse_args(args: &Value) -> Result<Parsed, String> {
     let Some(args) = args.as_object() else {
         return Err("arguments must be an object with `content` or `source`".into());
     };
     let ignored: Vec<&str> = args
         .keys()
         .map(String::as_str)
-        .filter(|k| !matches!(*k, "content" | "source" | "title"))
+        .filter(|k| !matches!(*k, "content" | "source" | "title" | "replace"))
         .collect();
     if !ignored.is_empty() {
         tracing::info!(
@@ -244,95 +254,8 @@ fn parse_args(args: &Value) -> Result<(Body, Option<String>), String> {
             );
         }
     };
-    Ok((body, title))
-}
-
-/// A document copied for a `source` save.
-pub struct Exported {
-    /// The document's first title.
-    pub heading: Option<String>,
-    /// Its OKG path.
-    pub rel: String,
-    /// The Notebook link in its text or its OKG record, if any.
-    pub notebook: Option<String>,
-    /// Its source file's text, unchanged.
-    pub text: String,
-}
-
-/// The first title and the unchanged text of the document `source` names.
-///
-/// Why: #12832 criterion 7 — an export must hold the author's saved text,
-/// and Dc4 — the model never chooses a path.
-/// What: `source`, trimmed, is matched against [`okg_docs::documents`] only:
-/// first by OKG path (`rel`), else by a title equal to it ignoring case. No
-/// match is `Err` with the closest titles; matches standing for different
-/// files are `Err` naming their OKG paths. The match's [`Document::source`]
-/// (the doc store's file when it exists, else the OKG file) is read whole as
-/// UTF-8 and returned byte for byte, with the first [`NOTEBOOK_LINK`] URL in
-/// that text, else in the OKG record.
-/// Test: `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`,
-/// `super::tests::save_markdown_tests::content_and_source_are_one_or_the_other`.
-pub fn read_source(okg: &Path, source: &str) -> Result<Exported, String> {
-    let want = source.trim();
-    let docs = okg_docs::documents(okg, MAX_FILES_SCANNED);
-    let mut found: Vec<&Document> = docs.iter().filter(|d| d.rel == want).collect();
-    if found.is_empty() {
-        let lower = want.to_lowercase();
-        found = docs
-            .iter()
-            .filter(|d| d.titles.iter().any(|t| t.to_lowercase() == lower))
-            .collect();
-    }
-    let doc = match found.as_slice() {
-        [] => {
-            let closest = okg_docs::closest_titles(want, &docs);
-            let hint = if closest.is_empty() {
-                String::new()
-            } else {
-                format!("; closest titles: {}", closest.join(", "))
-            };
-            return Err(format!(
-                "no document is titled or at `{want}`{hint}. Give a title or OKG path exactly as \
-                 `okg_search` shows it"
-            ));
-        }
-        [first, rest @ ..] if rest.iter().all(|d| d.source == first.source) => *first,
-        many => {
-            let rels: Vec<&str> = many.iter().map(|d| d.rel.as_str()).collect();
-            return Err(format!(
-                "`{want}` names several documents ({}); give one OKG path",
-                rels.join(", ")
-            ));
-        }
-    };
-    let text = std::fs::read_to_string(&doc.source)
-        .map_err(|e| format!("the document `{}` could not be read as text: {e}", doc.rel))?;
-    tracing::info!(document = %doc.rel, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} copies a document");
-    let link = |t: &str| NOTEBOOK_LINK.captures(t).map(|c| c[1].to_string());
-    let notebook = link(&text).or_else(|| {
-        let record = std::fs::read_to_string(okg.join(&doc.rel)).ok()?;
-        link(&record)
-    });
-    Ok(Exported {
-        heading: doc.titles.first().cloned(),
-        rel: doc.rel.clone(),
-        notebook,
-        text,
-    })
-}
-
-/// `exported`'s text after a short header naming its OKG path and Notebook
-/// link (#12832 crit 7: the saved file keeps where it came from).
-/// Test: `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`.
-pub fn provenance(exported: &Exported) -> String {
-    let notebook = exported
-        .notebook
-        .as_deref()
-        .map_or_else(String::new, |url| format!(" Notebook: <{url}>"));
-    format!(
-        "> Exported unchanged from OKG `{}`.{notebook}\n\n{}",
-        exported.rel, exported.text
-    )
+    let replace = text_arg(args, "replace")?.filter(|name| !name.trim().is_empty());
+    Ok((body, title, replace))
 }
 
 /// `content` without a leading [`ASSISTANT_WRITTEN`] line and the line
@@ -345,6 +268,12 @@ fn written_body(content: &str) -> &str {
         }
         _ => content,
     }
+}
+
+/// `content` as a saved file holds it: one [`ASSISTANT_WRITTEN`] line first
+/// (#12832: a reread file already carries the line; never stack it).
+fn labelled(content: &str) -> String {
+    format!("{ASSISTANT_WRITTEN}\n\n{}", written_body(content))
 }
 
 /// The first `#` heading of `content`, without its `#`s.
@@ -427,7 +356,9 @@ impl ToolExecutor for SaveMarkdownTool {
                      OKG path: its own text is copied unchanged; use this to export a document, \
                      never retype it), and an optional short title; the file name and folder are \
                      chosen for you. Text only: no images or other file types. Returns the saved \
-                     file's name and path. {TWO_SAVES}"
+                     file's name and path. To revise a file you saved in this conversation, read \
+                     it with `read_saved_markdown`, then pass its name as `replace` with the full \
+                     new `content`: the same file is rewritten, never copied. {TWO_SAVES}"
                 ),
                 "parameters": {
                     "type": "object",
@@ -440,6 +371,11 @@ impl ToolExecutor for SaveMarkdownTool {
                         "title": {
                             "type": "string",
                             "description": "Optional short title; the file name is made from it."
+                        },
+                        // #12795: revise the assistant's own saved file in place.
+                        "replace": {
+                            "type": "string",
+                            "description": "The name of a file you saved in this conversation, as save_markdown or read_saved_markdown named it; that file is rewritten with `content`. Never a path."
                         }
                     }
                 }
@@ -449,11 +385,12 @@ impl ToolExecutor for SaveMarkdownTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         let fail = |why: &str| ToolResult::err(format!("{SAVE_MARKDOWN_TOOL_NAME}: {why}"));
-        let (body, title) = match parse_args(&args) {
+        let (body, title, replace) = match parse_args(&args) {
             Ok(parsed) => parsed,
             Err(why) => return fail(&why),
         };
         // #12832: a slot is reserved before the write and given back on failure.
+        // #12795: a revise takes a slot too.
         if self.writes.fetch_add(1, Ordering::SeqCst) >= MAX_ATTACHMENTS_PER_TURN {
             self.writes.fetch_sub(1, Ordering::SeqCst);
             return fail(&format!(
@@ -463,6 +400,14 @@ impl ToolExecutor for SaveMarkdownTool {
         let (root, okg, session) = (self.root.clone(), self.okg.clone(), self.session.clone());
         let calls = self.calls.snapshot();
         let saved = tokio::task::spawn_blocking(move || {
+            if let Some(name) = replace {
+                // #12795: rewrite the named saved file in place.
+                let Body::Content(content) = body else {
+                    return Err("`replace` takes the full new `content`, not `source`".into());
+                };
+                return revise::revise(&root, &session, &name, &content, &calls)
+                    .map(|row| (row, "revised"));
+            }
             let (title, content) = match body {
                 Body::Content(content) => {
                     // #12832 crit 7: an existing document is exported, never retyped.
@@ -473,9 +418,17 @@ impl ToolExecutor for SaveMarkdownTool {
                              text you wrote, under a title that is not the document's"
                         ));
                     }
-                    // #12832: a reread file already carries the line; never stack it.
-                    let body = written_body(&content);
-                    (title, format!("{ASSISTANT_WRITTEN}\n\n{body}"))
+                    // #12795: a file this ask read is revised, never saved again as a copy.
+                    if let Some(name) =
+                        revise::use_replace(&root, &session, title.as_deref(), &calls)
+                    {
+                        return Err(format!(
+                            "`{name}` is already saved in this conversation and you read it: to \
+                             change it, pass replace=\"{name}\" with the full new `content`. For \
+                             a separate new file, use a different title"
+                        ));
+                    }
+                    (title, labelled(&content))
                 }
                 Body::Source(source) => {
                     let exported = read_source(&okg, &source)?;
@@ -484,20 +437,21 @@ impl ToolExecutor for SaveMarkdownTool {
             };
             AttachmentStore::new(root)
                 .save_markdown(&session, title.as_deref(), &content)
+                .map(|row| (row, "saved"))
                 .map_err(|e| e.to_string())
         })
         .await;
         match saved {
-            Ok(Ok(row)) => {
+            Ok(Ok((row, status))) => {
                 let file = row
                     .stored_path
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                tracing::info!(session = %row.session_id, %file, bytes = row.size, "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote a file");
+                tracing::info!(session = %row.session_id, %file, bytes = row.size, %status, "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote a file");
                 ToolResult::ok(
                     json!({
-                        "status": "saved",
+                        "status": status,
                         "file": file,
                         "path": row.stored_path.display().to_string(),
                         "bytes": row.size,
@@ -517,14 +471,16 @@ impl ToolExecutor for SaveMarkdownTool {
     }
 }
 
-/// The `(file, path)` of each file `calls` saved, in call order.
-/// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`.
+/// The `(file, path)` of each file `calls` saved or revised, in call order.
+/// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
+/// `super::tests::revise_saved_tests::settle_files_names_a_revised_file_and_does_not_flag_it`.
 pub fn saved_files(calls: &[ToolCallRecord]) -> Vec<(String, String)> {
     calls
         .iter()
         .filter(|c| c.ok && c.name == SAVE_MARKDOWN_TOOL_NAME)
         .filter_map(|c| serde_json::from_str::<Value>(&c.text).ok())
-        .filter(|v| v["status"] == "saved")
+        // #12795: a revised file is this turn's write too.
+        .filter(|v| v["status"] == "saved" || v["status"] == "revised")
         .filter_map(|v| {
             Some((
                 v["file"].as_str()?.to_string(),
