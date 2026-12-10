@@ -133,7 +133,7 @@
  },
  {
   "name": "computer_verify",
-  "description": "Check 1 to 8 predicates, combined with AND, on the granted window: a window (exists, bounds) or an element (selector by role or label_contains; exists true, value_equals, enabled, selected). status is satisfied, unsatisfied or unknown, with a reason per predicate; unknown is never success. Web content is never satisfied (untrusted_source). A bare exists proves presence somewhere in the window, not that a name is the chat header: narrow with value_equals, selected or a role. Any other key is bad_args.",
+  "description": "Check 1 to 8 predicates, combined with AND, on the granted window: a window (exists, bounds) or an element (selector: role required, label_contains optional; exists true, value_equals, enabled, selected). status is satisfied, unsatisfied or unknown, with a reason per predicate; unknown is never success. Web content is never satisfied (untrusted_source). A bare exists proves presence somewhere in the window, not that a name is the chat header: narrow with value_equals, selected or a role. Any other key is bad_args.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -201,7 +201,8 @@
            "role": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "description": "AX role, as AXStaticText; a menu role is refused unless the grant names the menu tool."
            },
            "label_contains": {
             "type": "string",
@@ -209,7 +210,10 @@
             "maxLength": 200,
             "description": "Case-insensitive substring of the element's label."
            }
-          }
+          },
+          "required": [
+           "role"
+          ]
          },
          "exists": {
           "type": "boolean",

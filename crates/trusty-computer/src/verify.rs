@@ -13,6 +13,9 @@
 //! It drops `observed_json`, which carries element labels and values the read
 //! redaction would remove (the menu bar too). A result that is not a
 //! well-formed `VerifyStateOutput` for the call's predicates is an error.
+//! The driver matches selectors against the whole AX list, menu bar included,
+//! which `computer_read` strips; so every selector names a `role`, and
+//! [`menu_roles`] refuses a menu role unless the grant names `invoke_menu`.
 //! Test: `tests/verify.rs`.
 
 use serde_json::{Map, Value, json};
@@ -46,6 +49,30 @@ pub const UNKNOWN_REASONS: [&str; 7] = [
 ];
 /// The refusal code of a driver reply that is not a well-formed outcome.
 pub const MALFORMED: &str = "verify_reply_malformed";
+/// The driver's `stable_samples` when a call names none.
+pub const DEFAULT_STABLE_SAMPLES: u64 = 2;
+/// Roles of the menu-bar subtree, in [`normalized_role`] form.
+pub const MENU_ROLES: [&str; 4] = ["menubar", "menubaritem", "menu", "menuitem"];
+/// The grant name that lets a selector name a menu role.
+pub const MENU_GRANT: &str = "invoke_menu";
+
+/// `role` as cua-driver 0.23.2 compares it: ASCII alphanumerics, lower case,
+/// one leading `ax` removed, `pushbutton` read as `button`, `pagetab` and
+/// `tabitem` as `tab` (`expectation.rs` `normalized_role` at the pin).
+/// Test: `menu_roles_refused_without_invoke_menu`.
+pub fn normalized_role(role: &str) -> String {
+    let n: String = role
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let n = n.strip_prefix("ax").unwrap_or(&n);
+    match n {
+        "pushbutton" => "button".to_owned(),
+        "pagetab" | "tabitem" => "tab".to_owned(),
+        _ => n.to_owned(),
+    }
+}
 
 fn bad(detail: impl Into<String>) -> PolicyError {
     PolicyError {
@@ -136,8 +163,9 @@ fn element(p: &Map<String, Value>, at: &str) -> Result<(), PolicyError> {
     let sat = format!("{at}.selector");
     let sel = object(p.get("selector"), &sat)?;
     only(sel, &["role", "label_contains"], &sat)?;
-    if sel.is_empty() {
-        return Err(bad(format!("{sat} needs role or label_contains")));
+    // #13167: a role keeps a selector off elements of another kind (the menu bar).
+    if !sel.contains_key("role") {
+        return Err(bad(format!("{sat} needs a role")));
     }
     selector_text(sel, "role", &sat)?;
     selector_text(sel, "label_contains", &sat)?;
@@ -184,7 +212,7 @@ fn predicate(p: &Value, index: usize) -> Result<(), PolicyError> {
 /// [`MAX_PREDICATES`] predicates, each exactly one of `window` {`exists`
 /// bool, `bounds` {`x`, `y`, `width`, `height` numbers, `tolerance_px` 0 to
 /// [`MAX_TOLERANCE_PX`]}} or `element` {`selector` {`role`, `label_contains`,
-/// at least one, non-blank}, `exists` true only, `value_equals` string,
+/// `role` required, both non-blank}, `exists` true only, `value_equals` string,
 /// `enabled` and `selected` bool}; `timeout_ms` 0 to [`MAX_TIMEOUT_MS`];
 /// `stable_samples` 1 to [`MAX_STABLE_SAMPLES`], and 1 when `timeout_ms` is 0.
 /// Anything else is `bad_args`.
@@ -216,6 +244,43 @@ pub fn verify_args(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyErr
     Ok(())
 }
 
+/// Refuse an element selector naming a menu role (#13167).
+///
+/// Why: `computer_read` strips the menu bar, but the driver's matcher does
+/// not, so a menu-role selector would answer questions about elements (Recent
+/// Items titles) the agent was never shown. A grant naming [`MENU_GRANT`]
+/// already lists the menu paths, so it may ask.
+/// What: `bad_args` when any `expect[i].element.selector.role` normalises to
+/// one of [`MENU_ROLES`]. The call pipeline runs it when the grant lacks
+/// [`MENU_GRANT`], after [`verify_args`].
+/// Test: `menu_roles_refused_without_invoke_menu`, `menu_role_verify_allowed_with_invoke_menu`.
+pub fn menu_roles(args: &Map<String, Value>) -> Result<(), PolicyError> {
+    let expect = args.get("expect").and_then(Value::as_array);
+    for (i, p) in expect.into_iter().flatten().enumerate() {
+        let role = p.pointer("/element/selector/role").and_then(Value::as_str);
+        if role.is_some_and(|r| MENU_ROLES.contains(&normalized_role(r).as_str())) {
+            return Err(bad(format!(
+                "expect[{i}] names a menu role; the grant does not name {MENU_GRANT}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The consecutive satisfied samples a call [`verify_args`] admitted asks for.
+///
+/// What: 1 when `timeout_ms` is 0, else `stable_samples`, else
+/// [`DEFAULT_STABLE_SAMPLES`], as the driver computes it.
+/// Test: `report_refuses_each_malformed_reply`.
+pub fn requested_samples(args: &Map<String, Value>) -> u64 {
+    if args.get("timeout_ms").and_then(Value::as_u64) == Some(0) {
+        return 1;
+    }
+    args.get("stable_samples")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_STABLE_SAMPLES)
+}
+
 /// The number of predicates of a call [`verify_args`] admitted.
 pub fn predicate_count(args: &Map<String, Value>) -> usize {
     args.get("expect")
@@ -235,17 +300,19 @@ fn count(sc: &Map<String, Value>, key: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{key} is not a non-negative integer"))
 }
 
-/// The agent's answer from a `verify_state` result for `predicates` predicates.
+/// The agent's answer from a `verify_state` result for `predicates` predicates
+/// that asked for `stable_samples` consecutive satisfied samples.
 ///
 /// What: reads `structuredContent`; each outcome's `index` must be its
-/// position, its `status` one of [`STATUSES`], its `unknown_reason` null or one
-/// of [`UNKNOWN_REASONS`]; the overall `status` must be the driver's
-/// aggregate (any unsatisfied, else any unknown, else satisfied), and a
-/// satisfied one must be `stable` after at least one sample.
+/// position, its `status` one of [`STATUSES`]; its `unknown_reason` must be
+/// null for `satisfied` and `unsatisfied` and one of [`UNKNOWN_REASONS`] for
+/// `unknown`, as the driver pairs them. The overall `status` must be the
+/// driver's aggregate (any unsatisfied, else any unknown, else satisfied),
+/// and a satisfied one must be `stable` after at least `stable_samples` samples.
 /// Postcondition: `Ok` carries `status: satisfied` only when every predicate
 /// outcome said satisfied; no image part and no `observed_json` is kept.
 /// Test: `report_passes_each_status_through`, `report_refuses_each_malformed_reply`.
-pub fn report(result: &Value, predicates: usize) -> Result<Value, String> {
+pub fn report(result: &Value, predicates: usize, stable_samples: u64) -> Result<Value, String> {
     let sc = result
         .get("structuredContent")
         .and_then(Value::as_object)
@@ -273,12 +340,15 @@ pub fn report(result: &Value, predicates: usize) -> Result<Value, String> {
             return Err(format!("outcome {i} has another index"));
         }
         let st = status_of(p.get("status"), &format!("predicates[{i}].status"))?;
-        let reason = match p.get("unknown_reason") {
-            Some(Value::Null) => Value::Null,
-            Some(Value::String(r)) if UNKNOWN_REASONS.contains(&r.as_str()) => json!(r),
+        // #13167: the driver gives a reason to unknown, and only to unknown.
+        let reason = match (st, p.get("unknown_reason")) {
+            ("satisfied" | "unsatisfied", Some(Value::Null)) => Value::Null,
+            ("unknown", Some(Value::String(r))) if UNKNOWN_REASONS.contains(&r.as_str()) => {
+                json!(r)
+            }
             _ => {
                 return Err(format!(
-                    "predicates[{i}].unknown_reason is not a known reason"
+                    "predicates[{i}]: {st} with this unknown_reason is not a driver outcome"
                 ));
             }
         };
@@ -294,8 +364,10 @@ pub fn report(result: &Value, predicates: usize) -> Result<Value, String> {
             "status {status} disagrees with its predicates ({want})"
         ));
     }
-    if status == "satisfied" && !(stable && samples >= 1) {
-        return Err("satisfied without a stable sample".into());
+    if status == "satisfied" && !(stable && samples >= stable_samples.max(1)) {
+        return Err(format!(
+            "satisfied after {samples} sample(s); {stable_samples} stable sample(s) were asked for"
+        ));
     }
     let sc = json!({"status": status, "stable": stable, "samples": samples,
         "elapsed_ms": elapsed, "predicates": outcomes});

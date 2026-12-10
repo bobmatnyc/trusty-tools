@@ -225,9 +225,9 @@ takes `pid`, `window_id`, `expect`, and optionally `timeout_ms` and
 
 - `window`: `exists` (boolean) and/or `bounds` (`x`, `y`, `width`,
   `height`, optional `tolerance_px` 0 to 100, default 1).
-- `element`: a `selector` with `role` and/or `label_contains` (non-blank, at
-  most 200 characters; `label_contains` is a case-insensitive substring of
-  the element's label), plus optional `exists` (`true` only: the driver's
+- `element`: a `selector` with a required `role` and an optional
+  `label_contains` (non-blank, at most 200 characters; `label_contains` is a
+  case-insensitive substring of the element's label), plus optional `exists` (`true` only: the driver's
   element walk is not exhaustive, so absence cannot be proven),
   `value_equals` (exact match, at most 2000 characters), `enabled` and
   `selected` (booleans).
@@ -253,6 +253,13 @@ the call's predicates is refused `verify_reply_malformed`, never passed as
 satisfied. No image is returned. The call is read-only, uncounted by the
 action cap, and audited with its argument keys only.
 
+The driver matches a selector against every element of the app, the menu
+bar included, although `computer_read` removes the menu bar. So a selector
+must name a `role`, and a menu role (`AXMenuBar`, `AXMenuBarItem`, `AXMenu`,
+`AXMenuItem`, compared as the driver compares roles: case, punctuation and an
+`AX` prefix ignored) is refused `bad_args` unless the grant names
+`invoke_menu`, which already lists the menu paths.
+
 Two limits apply to a recipient check, such as "is the chat open on Alice":
 
 - **Web content is never satisfied.** A match inside a web area, a document
@@ -262,7 +269,7 @@ Two limits apply to a recipient check, such as "is the chat open on Alice":
 - **A bare `exists` proves presence, not position.** `label_contains: "Alice"`
   with `exists: true` is satisfied when the name appears anywhere in the
   window, a sidebar row included; it does not prove the name is the chat
-  header. Narrow it with `value_equals`, `selected` or a `role` selector.
+  header. Narrow it with `value_equals`, `selected` or a specific `role`.
   Several matches with `value_equals`, `enabled` or `selected` set return
   `unknown` with `multi_match`.
 

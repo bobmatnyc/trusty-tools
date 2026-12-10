@@ -10,7 +10,8 @@ use trusty_computer::action_cap::is_counted;
 use trusty_computer::mcp::{declared_args, tools};
 use trusty_computer::policy::{Scope, check_call};
 use trusty_computer::verify::{
-    ARG_KEYS, DRIVER_TOOL, MALFORMED, MAX_PREDICATES, MAX_STABLE_SAMPLES, MAX_TIMEOUT_MS, report,
+    ARG_KEYS, DRIVER_TOOL, MALFORMED, MAX_PREDICATES, MAX_STABLE_SAMPLES, MAX_TIMEOUT_MS,
+    menu_roles, normalized_role, report, requested_samples,
 };
 
 const README: &str = include_str!("../README.md");
@@ -39,7 +40,7 @@ fn verify_args_refuse_each_bad_shape() {
     let el = |e: Value| json!([{"element": e}]);
     let win = |w: Value| json!([{"window": w}]);
     let bounds = |b: Value| win(json!({"bounds": b}));
-    let ok_sel = json!({"label_contains": "Alice"});
+    let ok_sel = json!({"role": "AXStaticText", "label_contains": "Alice"});
     let nine: Vec<Value> = (0..=MAX_PREDICATES).map(|_| header("Alice")).collect();
     let long = "x".repeat(201);
     let cases = [
@@ -88,9 +89,23 @@ fn verify_args_refuse_each_bad_shape() {
         args(el(json!({"selector": "Alice"})), json!({})),
         args(el(json!({"selector": {"title": "Alice"}})), json!({})),
         args(el(json!({"selector": {"role": ""}})), json!({})),
-        args(el(json!({"selector": {"label_contains": "  "}})), json!({})),
-        args(el(json!({"selector": {"label_contains": 5}})), json!({})),
-        args(el(json!({"selector": {"label_contains": long}})), json!({})),
+        args(
+            el(json!({"selector": {"role": "AXRow", "label_contains": "  "}})),
+            json!({}),
+        ),
+        args(
+            el(json!({"selector": {"role": "AXRow", "label_contains": 5}})),
+            json!({}),
+        ),
+        args(
+            el(json!({"selector": {"role": "AXRow", "label_contains": long}})),
+            json!({}),
+        ),
+        // #13167 round 2: every selector names a role.
+        args(
+            el(json!({"selector": {"label_contains": "Alice"}})),
+            json!({}),
+        ),
         args(el(json!({"selector": ok_sel, "exists": false})), json!({})),
         args(el(json!({"selector": ok_sel, "exists": "true"})), json!({})),
         args(
@@ -208,7 +223,7 @@ fn report_passes_each_status_through() {
         let n = d["structuredContent"]["predicates"]
             .as_array()
             .map_or(0, Vec::len);
-        let out = report(&d, n).expect("well formed");
+        let out = report(&d, n, 2).expect("well formed");
         let sc = &out["structuredContent"];
         assert_eq!(sc["status"], d["structuredContent"]["status"], "{d}");
         for (i, p) in sc["predicates"]
@@ -299,8 +314,97 @@ fn report_refuses_each_malformed_reply() {
         (no_reason, 1),
     ];
     for (d, n) in cases {
-        assert!(report(&d, n).is_err(), "{d} for {n} predicates passed");
+        assert!(report(&d, n, 2).is_err(), "{d} for {n} predicates passed");
     }
+    // #13167 round 2: a reason goes with unknown, and only with unknown.
+    for (status, reason) in [
+        ("satisfied", json!("untrusted_source")),
+        ("unsatisfied", json!("target_missing")),
+        ("unknown", Value::Null),
+    ] {
+        let d = driver(
+            status,
+            status == "satisfied",
+            vec![outcome(0, status, reason)],
+        );
+        assert!(report(&d, 1, 2).is_err(), "{d} passed");
+    }
+    // #13167 round 2: satisfied needs the stable samples the call asked for.
+    let mut one = driver("satisfied", true, vec![sat(0)]);
+    one["structuredContent"]["samples"] = json!(1);
+    assert!(report(&one, 1, 5).is_err(), "1 sample for stable_samples 5");
+    assert!(report(&one, 1, 2).is_err(), "1 sample for the default 2");
+    assert!(report(&one, 1, 1).is_ok(), "1 sample for timeout_ms 0");
+    let at = |extra: Value| {
+        requested_samples(args(json!([header("A")]), extra).as_object().expect("args"))
+    };
+    assert_eq!(
+        [
+            at(json!({})),
+            at(json!({"timeout_ms": 0})),
+            at(json!({"stable_samples": 5})),
+            at(json!({"timeout_ms": 0, "stable_samples": 1})),
+        ],
+        [2, 1, 5, 1]
+    );
+}
+
+#[test]
+fn menu_roles_refused_without_invoke_menu() {
+    for role in [
+        "AXMenuBar",
+        "AXMenuBarItem",
+        "AXMenu",
+        "AXMenuItem",
+        "menu_item",
+        "ax-menu-bar",
+        "MENUITEM",
+    ] {
+        assert!(
+            ["menubar", "menubaritem", "menu", "menuitem"]
+                .contains(&normalized_role(role).as_str()),
+            "{role}"
+        );
+        let a = args(
+            json!([header("A"), {"element": {"selector": {"role": role}}}]),
+            json!({}),
+        );
+        let err = menu_roles(a.as_object().expect("args")).expect_err(role);
+        assert_eq!(err.code, "bad_args", "{role}");
+    }
+    for role in ["AXMenuButton", "AXButton", "AXPushButton", "AXStaticText"] {
+        let a = args(
+            json!([{"element": {"selector": {"role": role}}}]),
+            json!({}),
+        );
+        assert!(menu_roles(a.as_object().expect("args")).is_ok(), "{role}");
+    }
+    // Through the broker: refused before the daemon, audited.
+    let mut rig = Rig::new();
+    let a = args(
+        json!([{"element": {"selector": {"role": "AXMenuItem", "label_contains": "Recent"}}}]),
+        json!({}),
+    );
+    let reply = rig.call(DRIVER_TOOL, "menu1", a);
+    assert_eq!(reply["code"], "bad_args", "{reply}");
+    let last = rig.audit().last().cloned().expect("line");
+    assert_eq!(last["refused"], "bad_args", "{last}");
+    assert!(
+        verify_calls(&rig).is_empty(),
+        "no menu verify reached the daemon"
+    );
+}
+
+#[test]
+fn menu_role_verify_allowed_with_invoke_menu() {
+    let mut rig = Rig::with(&["invoke_menu"], WINDOW);
+    let a = args(
+        json!([{"element": {"selector": {"role": "AXMenuItem", "label_contains": "New"}}}]),
+        json!({}),
+    );
+    let reply = rig.call(DRIVER_TOOL, "menu2", a);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(verify_calls(&rig).len(), 1);
 }
 
 #[test]
@@ -322,6 +426,7 @@ fn verify_schema_matches_the_handler_and_readme() {
     assert_eq!(p["stable_samples"]["maximum"], json!(MAX_STABLE_SAMPLES));
     let el = &p["expect"]["items"]["properties"]["element"]["properties"];
     assert_eq!(el["exists"]["enum"], json!([true]));
+    assert_eq!(el["selector"]["required"], json!(["role"]));
     let desc = tool["description"].as_str().expect("description");
     let section = README
         .split("### computer_verify")
@@ -468,7 +573,7 @@ fn verify_refusals_never_reach_the_driver() {
         ),
         (
             args(
-                json!([{"element": {"selector": {"label_contains": "A"}, "exists": false}}]),
+                json!([{"element": {"selector": {"role": "AXRow", "label_contains": "A"}, "exists": false}}]),
                 json!({}),
             ),
             "bad_args",
