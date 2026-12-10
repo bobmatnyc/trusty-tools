@@ -278,3 +278,47 @@ async fn second_unchanged_reindex_downloads_nothing() {
     }
     assert_eq!(skips(&handle).await.get("budget").map(|t| t.files), Some(1));
 }
+
+/// The opt-in names one exact root: a dataless file in one of the index's
+/// additional roots is never fetched and stays reported as `cloud_only`.
+#[tokio::test]
+#[serial_test::parallel]
+async fn additional_root_file_is_not_downloaded() {
+    let (_dir, root) = canonical_tempdir();
+    let (_extra_dir, extra) = canonical_tempdir();
+    std::fs::write(root.join("local.md"), "# here").expect("write");
+    let remote = extra.join("remote.md");
+    std::fs::write(&remote, "# elsewhere").expect("write");
+    let _mark = mark_dataless_for_test(&remote);
+    crate::allowlist::test_fixtures::approve_with_download(&root, 1 << 20);
+    let calls = Arc::new(AtomicUsize::new(0));
+    set_test_hooks(
+        &root,
+        (
+            unmarking_fetch(&calls),
+            plenty(),
+            limits(Duration::from_secs(60)),
+        ),
+    );
+    let id = format!("hydrate-13170-extra-{}", std::process::id());
+    let indexer = Arc::new(RwLock::new(CodeIndexer::new(&id, &root)));
+    let mut bare = IndexHandle::bare(IndexId::new(&id), indexer, root.clone());
+    bare.additional_roots = vec![extra.clone()];
+    let handle = Arc::new(bare);
+
+    let (walk, verdict) = walk_and_budget(Arc::clone(&handle))
+        .await
+        .ok()
+        .expect("walk");
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "an additional root downloaded"
+    );
+    assert_eq!(walk.files, vec![root.join("local.md")]);
+    assert_eq!(
+        skips(&handle).await.get("cloud_only").map(|t| t.files),
+        Some(1)
+    );
+}

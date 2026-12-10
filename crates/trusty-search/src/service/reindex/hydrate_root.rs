@@ -62,6 +62,9 @@ pub(super) struct RootHydrate {
     pub(super) outcome: HydrateOutcome,
     /// Dataless files over a size cap: (files, bytes); never downloaded.
     pub(super) over_cap: (u64, u64),
+    /// Dataless files outside the allowlisted root (an additional root):
+    /// (files, bytes); never downloaded, still reported as `cloud_only`.
+    pub(super) other_roots: (u64, u64),
     /// Where the record lives and what it held, for [`update_record`].
     pub(super) record: Option<(PathBuf, HydrateRecord)>,
 }
@@ -138,13 +141,21 @@ pub(super) async fn hydrate_root(
     let selected = crate::core::bounded_io::run_bounded(
         move || {
             let record = rp.as_deref().map(load_record).unwrap_or_default();
-            let (cands, over_cap) = select(&h, &cloud, &indexed, &record);
-            (cands, over_cap, record)
+            let (cands, skipped) = select(&h, &cloud, &indexed, &record);
+            (cands, skipped, record)
         },
         Some(Duration::from_secs(300)),
     )
     .await;
-    let Ok((candidates, over_cap, record)) = selected else {
+    let Ok((
+        candidates,
+        Skipped {
+            over_cap,
+            other_roots,
+        },
+        record,
+    )) = selected
+    else {
         tracing::warn!(
             "hydrate[{}]: candidate selection did not finish (#13170)",
             handle.id
@@ -172,23 +183,52 @@ pub(super) async fn hydrate_root(
         ran: true,
         outcome,
         over_cap,
+        other_roots,
         record: record_path.map(|p| (p, record)),
     }
 }
 
-/// Split `cloud` into download candidates and over-cap files.
+/// Dataless files [`select`] set aside: (files, bytes) per reason.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Skipped {
+    pub(super) over_cap: (u64, u64),
+    pub(super) other_roots: (u64, u64),
+}
+
+fn tally(slot: &mut (u64, u64), len: u64) {
+    *slot = (slot.0 + 1, slot.1.saturating_add(len));
+}
+
+/// Split `cloud` into download candidates and the files set aside.
+///
+/// What: only files under the canonical primary root, and under none of the
+/// index's additional roots, are candidates (#13170: the opt-in names one
+/// exact root). Over-cap files and indexed files unchanged since the record
+/// are not candidates either.
+/// Test: `additional_root_file_is_not_downloaded`,
+/// `unchanged_evicted_file_is_not_downloaded_again`.
 pub(super) fn select(
     handle: &IndexHandle,
     cloud: &[(PathBuf, u64)],
     indexed: &HashSet<String>,
     record: &HydrateRecord,
-) -> (Vec<Candidate>, (u64, u64)) {
+) -> (Vec<Candidate>, Skipped) {
     let opts = crate::service::index_admission::walk_options(handle);
     let root = canonical_root(handle);
-    let (mut cands, mut over_cap) = (Vec::new(), (0u64, 0u64));
+    let extra: Vec<PathBuf> = handle
+        .additional_roots
+        .iter()
+        .map(|r| std::fs::canonicalize(r).unwrap_or_else(|_| r.clone()))
+        .collect();
+    let (mut cands, mut skipped) = (Vec::new(), Skipped::default());
     for (path, len) in cloud {
+        // #13170: the download opt-in covers the exact allowlisted root only.
+        if !path.starts_with(&root) || extra.iter().any(|r| path.starts_with(r)) {
+            tally(&mut skipped.other_roots, *len);
+            continue;
+        }
         if crate::service::walker::len_exceeds_caps(path, *len, &opts) {
-            over_cap = (over_cap.0 + 1, over_cap.1.saturating_add(*len));
+            tally(&mut skipped.over_cap, *len);
             continue;
         }
         let key = key_for(handle, &root, path);
@@ -204,7 +244,7 @@ pub(super) fn select(
             size: *len,
         });
     }
-    (cands, over_cap)
+    (cands, skipped)
 }
 
 pub(super) fn load_record(path: &Path) -> HydrateRecord {

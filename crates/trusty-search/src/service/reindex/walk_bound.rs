@@ -202,6 +202,8 @@ async fn record_hydrate_skips(handle: &IndexHandle, hydrated: &super::hydrate_ro
     if hydrated.ran {
         let mut diag = handle.walk_diagnostics.write().await;
         diag.skipped_by_reason.remove("cloud_only");
+        let (files, bytes) = hydrated.other_roots;
+        diag.add_skip("cloud_only", files, bytes);
         diag.add_skip(
             "exceeds_size_limit",
             hydrated.over_cap.0,
