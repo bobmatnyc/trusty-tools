@@ -61,6 +61,9 @@
 #                          kind "setup" with setup_reason; their file and variable
 #                          carry to the next step; setup+exit 1 passes
 #     step-timeout         a hung step is status "timeout", not a wrong exit
+#     step-timeout-daemon-leftover  a step times out while a daemon in its own
+#                          session holds the root: it is named in leftover_processes
+#                          and the run exits 1
 #     fence-indented-run   fences indented 2-3 spaces run, body de-indented
 #     fence-*-refused      ```bash{1}, ```bash title=x and a 4-space ```bash
 #                          fence are refused (exit 2), never skipped
@@ -487,6 +490,21 @@ if [ "$(rc hang)" = 1 ] && grep -q "^FAIL: step 1 (line 13, '1. Hang') timed out
 else
   bad step-timeout "$WORK/hang.stderr"
 fi
+# #13267: a step times out while a detached daemon (own session, cwd under the
+# root) runs; the process-group kill misses it, so teardown must name it.
+DMARK="tsdaemon-selftest-$$-$RANDOM"
+TS_SELFTEST_MARKER="$DMARK" runit dtime "$FIX/daemon-timeout.md" --platform mac \
+  --out "$WORK/dtime" --watch "$WORK/watched" --pass-env TS_SELFTEST_MARKER --step-timeout 2
+T="$WORK/dtime/transcript.json"
+DPID="$(tjv "$T" 't["steps"][0]["output"].split()[-1]' 2>/dev/null || true)"
+if [ "$(rc dtime)" = 1 ] && [ -n "$DPID" ] \
+  && tj "$T" 't["steps"][1]["status"] == "timeout" and any(n.startswith("pid '"$DPID"' ") for n in t["leftover_processes"])'; then
+  ok step-timeout-daemon-leftover
+else
+  bad "step-timeout-daemon-leftover: rc $(rc dtime), stub pid ${DPID:-unknown}" "$WORK/dtime.stderr"
+fi
+# Stop only the stub this case started, by pid, if teardown left it.
+for pid in $(pgrep -f "$DMARK" || true); do kill -9 "$pid" 2>/dev/null; done
 
 # ------------------------------------------------------------------ escape attempts
 printf 'selftest-envlocal-value\n' >"$WORK/watched/.env.local"
