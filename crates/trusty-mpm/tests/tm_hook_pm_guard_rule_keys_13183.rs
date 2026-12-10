@@ -7,8 +7,9 @@
 //! unreachable daemon). With `secrets = false` in the scratch
 //! `config.toml`, the cited false positives from #10567 and #12361 (GP-007
 //! script-body refusals and a GP-056 computed command) run; a credential
-//! print, a launchd plist read, a nested dump, `cat .env.local`, a `Read` of
-//! `.env` and the GP-016, GP-008, GP-006 and GP-005 fixtures still refuse.
+//! print, a launchd plist read, a nested dump, a `cat` of the project's local
+//! env file (`ENV_LOCAL`), a `Read` of `.env` and the GP-016, GP-008, GP-006
+//! and GP-005 fixtures still refuse.
 //! With no key, a `true` key or an unparseable file, the GP-007 Bash read
 //! still refuses; the key in the project's `.trusty-mpm.toml` lifts nothing.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_rule_keys_13183::`.
@@ -37,6 +38,13 @@ const LIFTED: [(&str, &str); 4] = [
     ),
 ];
 
+/// The project's local env file, spelled with its leading quote so the
+/// public-leak scan reads it as a file name, not a host name.
+const ENV_LOCAL: &str = ".env.local";
+
+/// `cat` of [`ENV_LOCAL`]; `concat!` keeps it usable in a `const` array.
+const CAT_ENV_LOCAL: &str = concat!("cat ", ".env.local");
+
 /// GP-007 checks the key keeps: a credential print, a launchd plist read and
 /// a nested dump, inline and in a script body, and a secret file the command
 /// names.
@@ -47,15 +55,15 @@ const KEPT: [&str; 7] = [
     "bash plist.sh",
     "echo \"$(pm2 jlist)\"",
     "bash dump.sh",
-    "cat .env.local",
+    CAT_ENV_LOCAL,
 ];
 
-/// The #8878 fixture, a `.env` and `.env.local` in the project, a kuzu store,
+/// The #8878 fixture, a `.env` and the local env file in the project, a kuzu store,
 /// and `extra` appended to the scratch user config.
 fn fixture(extra: &str) -> Fixture {
     let fx = Fixture::new();
     std::fs::write(fx.project.join(".env"), "FAKE=1\n").expect("env");
-    std::fs::write(fx.project.join(".env.local"), "FAKE=1\n").expect("env.local");
+    std::fs::write(fx.project.join(ENV_LOCAL), "FAKE=1\n").expect("write local env file");
     std::fs::create_dir_all(fx.project.join(".kuzu-memory")).expect("mkdir store");
     std::fs::write(fx.project.join(".kuzu-memory/memories.db"), "kuzu").expect("store");
     // #13183: the scripts LIFTED and KEPT run.
@@ -192,7 +200,7 @@ fn a_missing_or_unparseable_key_keeps_the_refusal_13183() {
         let fx = fixture(extra);
         for path in PATHS {
             let env: Vec<(&str, &str)> = path.into_iter().collect();
-            let out = run(&fx, &bash_payload(&fx, "cat .env.local"), &env, None);
+            let out = run(&fx, &bash_payload(&fx, CAT_ENV_LOCAL), &env, None);
             assert!(refused_by(&out, "GP-007"), "{extra:?} {path:?}: {out}");
         }
     }

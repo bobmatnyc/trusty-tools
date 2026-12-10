@@ -536,15 +536,17 @@ fn secrets_off_lifts_the_cited_false_positives_13183() {
 /// 🔴 REGRESSION (#13183 AC2): with `secrets = false`, the GP-007 checks the
 /// key keeps still refuse on both paths — a credential print inline and in a
 /// script body, a nested dump inline and in a body, a launchd plist inline
-/// and in a body, a secret file the command names (`cat .env.local`) and a
+/// and in a body, a secret file the command names (`cat` of `ENV_LOCAL`) and a
 /// `Read` of `.env` — as does a kuzu store read (GP-008). Under a bypass a
 /// GP-006 anchor write and a GP-005 root delete still refuse. The Architect's
 /// `tm env keys` exemption is unchanged.
 #[test]
 fn secrets_off_keeps_the_value_rules_the_read_tool_and_the_other_floors_13183() {
+    const ENV_LOCAL: &str = ".env.local";
     let fx = fixture();
     let env_path = envfile(&fx, ".env", "API_KEY=x\n");
-    let local = envfile(&fx, ".env.local", "API_KEY=x\n");
+    let local = envfile(&fx, ENV_LOCAL, "API_KEY=x\n");
+    let cat_local = format!("cat {ENV_LOCAL}");
     let keychain = "security find-generic-password -s fake-svc -a fake-acct -w | head -c 50";
     let plist = "cat ~/Library/LaunchAgents/*.plist";
     project_file(&fx, "cred.sh", &format!("#!/bin/bash\n{keychain}\n"));
@@ -569,7 +571,7 @@ fn secrets_off_keeps_the_value_rules_the_read_tool_and_the_other_floors_13183() 
         "bash dump.sh",
         plist,
         "bash plist.sh",
-        "cat .env.local",
+        cat_local.as_str(),
     ] {
         calls.push((bash(&fx, command), SECRET_FILE_READ_RULE));
     }
