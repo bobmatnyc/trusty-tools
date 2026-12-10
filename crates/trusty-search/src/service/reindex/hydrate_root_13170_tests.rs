@@ -69,6 +69,7 @@ fn limits(phase: Duration) -> HydrateLimits {
         phase,
         disk_floor: 0,
         in_flight: Default::default(),
+        cancel: None,
     }
 }
 

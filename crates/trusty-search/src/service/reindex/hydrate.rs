@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -125,6 +125,8 @@ pub(crate) struct HydrateLimits {
     pub(crate) disk_floor: u64,
     /// In-flight bytes shared by every phase using these limits.
     pub(crate) in_flight: Arc<AtomicU64>,
+    /// The index's cancel flag (#13170: a DELETE stops the phase).
+    pub(crate) cancel: Option<Arc<AtomicBool>>,
 }
 
 impl HydrateLimits {
@@ -136,6 +138,7 @@ impl HydrateLimits {
             phase: PHASE_DEADLINE,
             disk_floor: DISK_FLOOR_BYTES,
             in_flight: Arc::clone(&IN_FLIGHT_BYTES),
+            cancel: None,
         }
     }
 }
@@ -168,7 +171,8 @@ type Settled = (Candidate, Result<Result<io::Result<u64>, ()>, ()>);
 /// passes, is `download_timeout`; its thread keeps its slot until the
 /// filesystem answers, and its bytes stay counted against the budget for the
 /// rest of the phase.
-/// Test: `phase_deadline_caps_the_final_wait`,
+/// A set cancel flag defers the rest like the phase deadline does.
+/// Test: `cancel_flag_stops_the_phase`, `phase_deadline_caps_the_final_wait`,
 /// `timed_out_download_keeps_its_budget_share`,
 /// `budget_stops_at_the_limit_and_reports_the_rest`,
 /// `disk_floor_skips_a_file`, `stalled_fetch_is_released_at_its_deadline`,
@@ -211,7 +215,11 @@ pub(crate) async fn hydrate_until(
         while let Some(done) = joins.try_join_next() {
             settle(&mut out, &mut pending, &mut waiting, done);
         }
-        if Instant::now() >= phase_end {
+        let cancelled = limits
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Acquire));
+        if cancelled || Instant::now() >= phase_end {
             out.skip(HydrateSkip::NotYetDownloaded, cand.size);
             for later in rest.by_ref() {
                 out.skip(HydrateSkip::NotYetDownloaded, later.size);

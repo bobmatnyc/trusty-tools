@@ -33,6 +33,7 @@ fn limits(slots: usize, per_file_ms: u64, phase_ms: u64) -> HydrateLimits {
         phase: Duration::from_millis(phase_ms),
         disk_floor: 1000,
         in_flight: Default::default(),
+        cancel: None,
     }
 }
 
@@ -473,4 +474,33 @@ async fn timed_out_download_keeps_its_budget_share() {
         "a timed-out download's bytes were freed while it may still run"
     );
     assert_eq!(names(&out.downloaded), vec!["m.md"]);
+}
+
+/// A set cancel flag (a DELETE of the index) stops the phase before the next
+/// file: nothing more is fetched and the rest wait for a later run.
+#[tokio::test]
+#[serial_test::parallel]
+async fn cancel_flag_stops_the_phase() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = Arc::clone(&calls);
+    let fetch: FetchFn = Arc::new(move |_: &Path| {
+        c.fetch_add(1, Ordering::SeqCst);
+        Ok(1)
+    });
+    let mut lim = limits(2, 5000, 60_000);
+    lim.cancel = Some(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let out = hydrate(
+        Path::new("/cloud"),
+        cands(&[("a.md", 1), ("b.md", 1)]),
+        u64::MAX,
+        &lim,
+        fetch,
+        plenty(),
+    )
+    .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a cancelled phase fetched");
+    assert_eq!(
+        out.skipped.get(&HydrateSkip::NotYetDownloaded),
+        Some(&(2, 2))
+    );
 }

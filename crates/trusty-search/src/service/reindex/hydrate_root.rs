@@ -120,9 +120,10 @@ pub(super) async fn hydrate_root(
 ) -> RootHydrate {
     let root = canonical_root(handle);
     let hooks = test_hooks(&root);
-    let limits = hooks
+    let mut limits = hooks
         .as_ref()
         .map_or_else(HydrateLimits::production, |(_, _, l)| l.clone());
+    limits.cancel = Some(super::semaphore::index_cancel_flag(&handle.id));
     // #13170: candidate selection counts against the phase deadline.
     let phase_end = tokio::time::Instant::now() + limits.phase;
     if !cfg!(target_os = "macos") && hooks.is_none() {
