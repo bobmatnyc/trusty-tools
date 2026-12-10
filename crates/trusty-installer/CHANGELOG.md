@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.17.8] — 2026-12-09
+
+### Fixed
+
+- On Linux, `tctl install` no longer exits 2 when nothing failed. Each launchd-only bootstrap step now reads "not applicable on Linux", and a daemon that only launchd starts (trusty-search, trusty-memory, trusty-console, the trusty-mpm supervisor) is reported "not applicable on Linux" by the verify step instead of failing it, with no kickstart wait. Only a daemon with nothing listening is excused; one that answers with an error still fails the install ([#12875](https://github.com/bobmatnyc/trusty-tools/issues/12875))
+- While trusty-search is not reachable, `tctl install` no longer starts trusty-analyze to read its version: the check is reported as not checked, names trusty-search as the reason, and does not fail the install. A trusty-analyze failure while trusty-search is reachable still fails the install and is named ([#12875](https://github.com/bobmatnyc/trusty-tools/issues/12875))
+- On a host with no cargo on PATH, the skipped trusty-browser part of the Architect setup prints as info and no longer makes `tctl install` exit 2 ([#12894](https://github.com/bobmatnyc/trusty-tools/issues/12894))
+- When tm's deployment check finds a gap, `tctl install` now runs `tm validate --repair` once, with the placed `tm` and the directory the check ran in, and prints each settings file the repair wrote and the `outputStyle` it holds, read back from disk. A repair that exits 0 and is followed by a passing `tm validate` is a clean install; when the file it wrote is outside the checked locations (inside a git repository, tm writes under the repository top level), the install says so, names the locations it checked, and names no file. A repair that cannot run, fails, or leaves the gap still exits 2 and prints the exact repair command ([#12893](https://github.com/bobmatnyc/trusty-tools/issues/12893))
+
 ## [0.17.7] — 2026-12-07
 
 ### Fixed
