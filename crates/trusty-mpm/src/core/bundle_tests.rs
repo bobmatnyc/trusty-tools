@@ -235,6 +235,8 @@ fn tm_skills_are_in_bundle() {
         "skills/tm-architect-setup.md",
         // #8625: kuzu import with the masked refused-row review.
         "skills/tm-memory-import.md",
+        // #13268: guard refusals and switches.
+        "skills/tm-guards.md",
         // #8376: entry file plus its four reference files.
         "skills/tm-epic.md",
         "skills/tm-epic/references/tracker-template.md",
@@ -679,6 +681,7 @@ fn tm_skills_have_frontmatter() {
         ),
         ("tm-epic", skill_text("skills/tm-epic.md")),
         ("tm-memory-import", skill_text("skills/tm-memory-import.md")),
+        ("tm-guards", skill_text("skills/tm-guards.md")),
     ];
     for (name, content) in skills {
         assert!(
