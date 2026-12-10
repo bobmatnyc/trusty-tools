@@ -426,7 +426,7 @@ pub fn build_registry_bound(
     if memory_write::owner_may_write(&turn) {
         // #12453 M47: refused when another instance claims the palace.
         let own_for_writes = memory_write::write_palace(home, own_for_writes);
-        memory_write::register(&mut registry, assistant, own_for_writes);
+        memory_write::register(&mut registry, home, own_for_writes);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.

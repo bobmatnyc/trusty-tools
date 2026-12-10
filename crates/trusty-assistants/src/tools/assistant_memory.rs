@@ -82,6 +82,22 @@ fn forget_granted(config: &crate::agents::AgentConfig, name: &str) -> bool {
     operation_granted(config, &format!("{prefix}memory_forget"))
 }
 
+/// What a remember's `replaces` may do with the drawers it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Replaces {
+    /// No forget grant: a `replaces` is refused before any write (#13138).
+    Refused,
+    /// Removed right after the new fact is stored (#13138).
+    Now,
+    /// Kept, and listed under [`REPLACES_QUEUED`] for the ask turn's end to
+    /// settle beside its queued forgets (#13152).
+    AtTurnEnd,
+}
+
+/// The remember result key naming the drawers a correction left for the
+/// ask turn's end to remove.
+pub(crate) const REPLACES_QUEUED: &str = "replaces_queued";
+
 /// Whether `[tools].allow` `patterns` grant the memory tool `name`.
 ///
 /// Why (#11632): this was `ctrl::pm_task::tool_authz::allow_patterns_grant_tool`,
@@ -265,20 +281,26 @@ impl ToolExecutor for BoundMemory {
                 Err(e) => return ToolResult::err(e.to_string()),
             };
         let socket = crate::memory::trusty_client::default_trusty_socket();
-        run_in_policy(&socket, &policy, &self.name, args, forget).await
+        let replaces = if forget {
+            Replaces::Now
+        } else {
+            Replaces::Refused
+        };
+        run_in_policy(&socket, &policy, &self.name, args, replaces).await
     }
 }
 
 /// `tool` with `args` under `policy`'s namespace: [`arguments`], then [`call`].
-/// A remember with `replaces` runs only when `forget_granted` (#13138).
+/// A remember's `replaces` is handled as `replaces` says ([`Replaces`]).
 /// Test: `fact_key_writes_replace_and_plain_writes_accumulate`,
-/// `replaces_needs_the_forget_grant_and_is_refused_before_any_write`.
+/// `replaces_needs_the_forget_grant_and_is_refused_before_any_write`,
+/// `crate::ask::tests::memory_forget_tests::a_replaces_of_two_drawers_deletes_nothing_and_asks`.
 async fn run_in_policy(
     socket: &std::path::Path,
     policy: &MemoryPolicy,
     tool: &str,
     args: Value,
-    forget_granted: bool,
+    replaces: Replaces,
 ) -> ToolResult {
     // #13138: what a remember asked for, so its result states what was done.
     let plan = args::write_plan(&args);
@@ -289,7 +311,7 @@ async fn run_in_policy(
     let plan = match plan {
         _ if method != "memory_remember" => None,
         // #13138: removing drawers needs the forget grant; refused before any write.
-        Ok(plan) if !plan.replaces.is_empty() && !forget_granted => {
+        Ok(plan) if !plan.replaces.is_empty() && replaces == Replaces::Refused => {
             return ToolResult::err(
                 "refused: replaces removes drawers, which needs the memory_forget permission; \
                  nothing was saved",
@@ -311,6 +333,13 @@ async fn run_in_policy(
             .to_string();
         // The new drawer is never removed as an "earlier" one.
         plan.replaces.retain(|id| *id != drawer);
+        // #13152: on the ask path the turn's end removes them, under the
+        // one-drawer rule its queued forgets follow.
+        if replaces == Replaces::AtTurnEnd {
+            result[REPLACES_QUEUED] = json!(plan.replaces);
+            result["outcome"] = json!(plan.outcome(&drawer, false));
+            return ToolResult::ok(result.to_string());
+        }
         // #13138: a correction removes the drawers it names, in the own palace.
         for id in &plan.replaces {
             let forget = json!({"palace": policy.namespace, "drawer_id": id});
@@ -321,7 +350,7 @@ async fn run_in_policy(
                 ));
             }
         }
-        result["outcome"] = json!(plan.outcome(&drawer));
+        result["outcome"] = json!(plan.outcome(&drawer, true));
     }
     ToolResult::ok(result.to_string())
 }
@@ -352,7 +381,8 @@ pub(crate) async fn execute_in_palace(
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
     // for the same owner-channel turn (`ask::memory_write`), so it may replace.
-    run_in_policy(socket, &policy, tool, args, true).await
+    // #13152: the turn's end removes the drawers, as it settles forgets.
+    run_in_policy(socket, &policy, tool, args, Replaces::AtTurnEnd).await
 }
 
 /// [`BoundMemory`]'s schema for `tool` with no palace-selecting argument.

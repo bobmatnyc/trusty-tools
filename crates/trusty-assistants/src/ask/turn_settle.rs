@@ -26,8 +26,8 @@ use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
-    approval, artifact_claims, live_state, owner_turns, replay_window, save_markdown, threads,
-    turn_for, turn_prompt_in, writing, writing_flow,
+    approval, artifact_claims, live_state, memory_forget, owner_turns, replay_window,
+    save_markdown, threads, turn_for, turn_prompt_in, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -154,7 +154,7 @@ impl AskEngine {
                     writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session);
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
-                self.with_pending_action(answer, pending_turn)
+                self.with_pending_action(answer, pending_turn, &turn.calls)
                     .await
                     .map(|answer| (answer, saved))
             }
@@ -197,14 +197,20 @@ impl AskEngine {
     /// is appended as [`approval::pending_block`] after every answer check,
     /// so no check or model text edits it. Only the newest proposal is open,
     /// so only it is shown. A failed read is [`AskError::PendingAction`]: the
-    /// caller logs no question, so no later yes can match the anchor.
+    /// caller logs no question, so no later yes can match the anchor. Before
+    /// that, [`memory_forget::settle`] settles the turn's queued forgets in
+    /// `calls` (#13152).
     /// Test: `tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`,
-    /// `tests::mail_tests::an_unreadable_pending_action_fails_the_ask_and_logs_nothing`.
+    /// `tests::mail_tests::an_unreadable_pending_action_fails_the_ask_and_logs_nothing`,
+    /// `tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`.
     pub(super) async fn with_pending_action(
         &self,
         answer: String,
         turn: owner_turns::AskTurn,
+        calls: &[ToolCallRecord],
     ) -> Result<String, AskError> {
+        // #13152: settled first, so a "forget all of them" proposal shows below.
+        let answer = memory_forget::settle(answer, &self.home, &turn, calls).await;
         // See #12453: fail closed; the owner never approves an unseen action.
         let home = self.home.path().to_path_buf();
         let instance = self.home.id().as_str().to_string();
