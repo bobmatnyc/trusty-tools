@@ -8,7 +8,8 @@ What: each case is a list of steps run in order on one fresh copy of base_datg (
 [verb, block, epoch, stdout, exit code, metrics.jsonl after the step or null]. `gap` names the #13005 item it pins.
 Test: `tests/il_ilio.rs` (`check_prints_every_grammar_reject_and_the_planning_lines`,
 `dry_run_refusals_report_through_the_reject_path`, `rejects_are_logged_to_metrics`, `a_repeated_field_is_labelled`,
-`a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`).
+`a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`,
+`a_dashboard_refusal_writes_nothing`).
 """
 import json
 import os
@@ -28,7 +29,11 @@ SRC = freeze_source.extract(CHECKOUT, FREEZE)
 FROZEN = os.path.join(TESTS, "support", "frozen_py.py")
 EPOCH = 1795200000
 # The scripts the subprocesses load (they run outside this process, so `source` cannot see them).
-RAN = ["ilio.py", "datg.py", "datg_store.py", "msg_limits.py", "owner_item_check.py", "il_remind.py", "ids36.py"]
+RAN = ["ilio.py", "datg.py", "datg_store.py", "msg_limits.py", "owner_item_check.py", "il_remind.py", "ids36.py",
+       # dashboard_validate runs dashboard-db.py, which loads these.
+       "dashboard-db.py", "architect_config.py", "brief_ids.py", "dashboard_derive.py", "dashboard_ids.py",
+       "dashboard_jsonl.py", "dashboard_qual.py", "dashboard_schema.py", "dashboard_store.py", "level_lint.py",
+       "owner_answers.py", "rc_urls.py", "technical_level.py"]
 
 
 def blk(body):
@@ -72,6 +77,18 @@ DETAIL_CMD = ("First sentence of the context is here. Second sentence carries mo
 # A valid block that grows the state by more than the prune of the base ledger frees.
 GROW = blk("task: fx-T01\ndone: " + "d" * 380 + "\npct: 41\nremaining: " + "r" * 70 + "\nnew: T \"Big task\" done_when=\""
            + "w" * 290 + "\"\nnext: " + "n" * 380)
+DETAIL_OK = ("The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes "
+             "how dense the view reads for a person.")
+
+
+def new_d(stars):
+    """A valid `new: D` block whose two options carry the given `*` marks."""
+    return blk("task: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"" + DETAIL_OK + "\" opts \"Plain :: keep the page "
+               "short and calm\"" + stars[0] + "|\"Rich :: add colour and more density\"" + stars[1] + "\nnext: y")
+
+
+NEW_D2 = new_d(("*", "*"))
+NEW_D0 = new_d(("", ""))
 CASES = {
     # 1: every grammar reject, then the planning lines (`check_all`).
     "grammar_rejects_then_planning": (1, None, [("check", blk("task: fx-T01\ndone: x\npct: 101\nnew: T \"First\"\nnext: password = abcdefgh1"))]),
@@ -83,6 +100,9 @@ CASES = {
                                                              + "\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y"))]),
     "new_a_command_in_title_apply": (2, None, [("apply", blk("task: fx-T01\ndone: asked again\npct: 25\nnew: A \"Run: cargo test -p widget first\" opts yes*|no\nnext: wait"))]),
     "state_over_the_size_bar": (2, "big", [("check", GROW), ("apply", GROW)]),
+    # 2 (dashboard validation): the store's create rule refuses a D whose options carry two `recommended`, or none.
+    "new_d_two_recommended": (2, None, [("check", NEW_D2), ("apply", NEW_D2)]),
+    "new_d_no_recommended": (2, None, [("check", NEW_D0), ("apply", NEW_D0)]),
     # 2 (fix round): a session record of about 3 KB is under the freeze's 8192 B cap: check and apply accept it.
     "session_record_3k_accepted": (8, "session3k", [("check", blk("task: fx-T01\ndone: x\npct: 41\nnext: y")),
                                                     ("apply", blk("task: fx-T01\ndone: x\npct: 41\nnext: y"))]),

@@ -4,13 +4,26 @@
   "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
   "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
   "scripts": {
+   "architect_config.py": "9063b12b6c69983078f8fe9d1c2da7b6efbd7a71",
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard-db.py": "32374efd4fb6c1ae36c6e68b36fa6aae8ca8f613",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
    "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
    "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
    "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
    "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
    "ilio.py": "7d340ee6425006dd299d1c4217d344d010eb7685",
+   "level_lint.py": "efac4af349b29bdea1812c16056465a3907ac770",
    "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
-   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce"
+   "owner_answers.py": "535081648b6aa231a37d584acb329dcfb6ff419b",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "rc_urls.py": "c73a9ab4e019d29ead146ed19f24f18a9d31c7b5",
+   "technical_level.py": "91732a1bc39c9c227edf251b5b4dd1bb6a32860d"
   }
  },
  "cases": {
@@ -117,6 +130,50 @@
      "IL-REJECT SIZE state: state.json would be 71073 B (> 65536 B bar); goals 66439 B (4 entries: 3 active, 1 parked); tasks 2754 B (8 entries: 7 open, 1 parked); biggest field goals[].finish 66017 B; session.next 382 B; largest: fx-G0z (66098 B\n",
      1,
      "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SIZE\", \"code\": \"SIZE\", \"field\": \"state\", \"chars\": 1208, \"fields\": 6}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SIZE\", \"code\": \"SIZE\", \"field\": \"state\", \"chars\": 1208, \"fields\": 6}\n"
+    ]
+   ]
+  },
+  "new_d_two_recommended": {
+   "gap": 2,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain :: keep the page short and calm\"*|\"Rich :: add colour and more density\"*\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: 2 options have recommended: true; exactly one is allowed\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 311, \"fields\": 5}\n"
+    ],
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain :: keep the page short and calm\"*|\"Rich :: add colour and more density\"*\nnext: y\n```\n",
+     1795200060,
+     "IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: 2 options have recommended: true; exactly one is allowed\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 311, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 311, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "new_d_no_recommended": {
+   "gap": 2,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain :: keep the page short and calm\"|\"Rich :: add colour and more density\"\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: open decision has no option with recommended: true and no option labelled \"(Recommended)\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 309, \"fields\": 5}\n"
+    ],
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which layout?\" detail=\"The owner picks how the status page looks. Both ways keep the same data on the page. The choice only changes how dense the view reads for a person.\" opts \"Plain :: keep the page short and calm\"|\"Rich :: add colour and more density\"\nnext: y\n```\n",
+     1795200060,
+     "IL-REJECT DASH new: dashboard-db: invalid_argument: item D01: open decision has no option with recommended: true and no option labelled \"(Recommended)\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 309, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"DASH\", \"code\": \"DASH\", \"field\": \"new\", \"chars\": 309, \"fields\": 5}\n"
     ]
    ]
   },

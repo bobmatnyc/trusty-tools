@@ -15,7 +15,7 @@
 //! (`check_prints_every_grammar_reject_and_the_planning_lines`, `dry_run_refusals_report_through_the_reject_path`,
 //! `rejects_are_logged_to_metrics`, `a_repeated_field_is_labelled`,
 //! `a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`,
-//! `a_3k_session_record_is_accepted`;
+//! `a_3k_session_record_is_accepted`, `a_dashboard_refusal_writes_nothing`;
 //! `tests/fixtures/il/generate_13005.py`).
 
 mod il_support;
@@ -192,12 +192,44 @@ fn check_prints_every_grammar_reject_and_the_planning_lines() {
 /// Why: #13005 gap 2: the dry run of the apply path (datg's own field and owner-text
 /// checks, then the commit on a copy of the ledger) refuses through `IL-REJECT`, rc 1.
 /// What: the gap-2 cases: a bare command in a D detail (check), a command in an A title
-/// (apply), and a state over the 64 KiB bar (check, then apply).
+/// (apply), a state over the 64 KiB bar (check, then apply), and a D with two or no
+/// recommended options (`DASH`, check then apply).
 /// Test: this test.
 #[test]
 fn dry_run_refusals_report_through_the_reject_path() {
     let bad = replay_13005(2, false);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005: a `DASH` refusal of `apply` leaves the ledger as it was, as `ilio.py`
+/// refuses before `dashboard_create` and `write_ops_ev`.
+/// What: the `apply` step of `new_d_two_recommended` and `new_d_no_recommended` exits 1
+/// with an `IL-REJECT DASH new:` line and `state.json` is byte-for-byte unchanged.
+/// Test: this test.
+#[test]
+fn a_dashboard_refusal_writes_nothing() {
+    let doc: serde_json::Value =
+        serde_json::from_str(&read(&fixture("."), "reject_parity_13005.json")).unwrap();
+    for name in ["new_d_two_recommended", "new_d_no_recommended"] {
+        let r = rig();
+        let state = datg_dir(&r.project).join("state.json");
+        let before = fs::read(&state).unwrap();
+        let step = &doc["cases"][name]["steps"][1];
+        assert_eq!(step[0], "apply", "{name}");
+        let out = run_at(
+            &["ilio", "apply"],
+            step[1].as_str().unwrap(),
+            &r.env,
+            step[2].as_i64().unwrap(),
+        );
+        assert_eq!(out.code, 1, "{name}: {}", out.stderr);
+        assert!(
+            out.stdout.starts_with("IL-REJECT DASH new: "),
+            "{name}: {}",
+            out.stdout
+        );
+        assert_eq!(fs::read(&state).unwrap(), before, "{name}: wrote the ledger");
+    }
 }
 
 /// Why: #13005 gap 3: `ilio.py` writes one `reject` metrics row per reject line of
