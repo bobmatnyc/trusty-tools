@@ -33,7 +33,8 @@ export const DELIVERY_ORDER: readonly string[] = [
 	'trusty-assistants',
 	'using-chatgpt-with-the-architect',
 	'install-trusty-tools',
-	'set-up-a-project'
+	'set-up-a-project',
+	'sdlc-with-github'
 ];
 
 export interface ArticleSource {
