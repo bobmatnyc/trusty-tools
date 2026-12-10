@@ -10,6 +10,7 @@ import secrets
 import sys
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -31,6 +32,57 @@ def public(encoded):
 
 def verify(key, signature, message):
     key.verify(base64.b64decode(signature, validate=True), message.encode(), ec.ECDSA(hashes.SHA256()))
+
+
+# #13125: the hard cap from the last Face ID or sign-in. Renew and grace never reset it.
+SIGN_IN_CAP = 12 * 60 * 60
+# #13125: the Mac verifier stops this long after the cap, even if its stdin stays open.
+VERIFIER_MARGIN = 5 * 60
+# #13125: a clock that keeps counting while the Mac sleeps. time.monotonic() on macOS is
+# mach_absolute_time (== CLOCK_UPTIME_RAW) and stops in sleep, so a cap on it alone stretches
+# across a sleeping Mac. CLOCK_MONOTONIC_RAW is mach_continuous_time: it counts sleep and no
+# wall-clock step or slew moves it (man clock_gettime). Linux spells the same clock BOOTTIME.
+# Its sleep counting is taken from the man page and is unmeasured: the Mac it was checked on
+# had not slept since boot (kern.sleeptime 0), so it read the same as CLOCK_UPTIME_RAW. The
+# wall-clock arm still catches an honest sleep, since the wall clock advances through it.
+SLEEP_CLOCK = time.CLOCK_MONOTONIC_RAW if sys.platform == "darwin" else time.CLOCK_BOOTTIME
+
+
+def sign_in_clocks():
+    """Return (wall seconds, sleep-counting seconds): the two arms of every cap check."""
+    return time.time(), time.clock_gettime(SLEEP_CLOCK)
+
+
+def within_cap(start, now, limit=SIGN_IN_CAP):
+    """Why: a wall clock set back defeats a wall-only cap; a clock that stops in sleep defeats
+    a monotonic-only one (#13125).
+    What: True only while max(wall elapsed, sleep-counting elapsed) < limit, written as two
+    comparisons so a NaN on either arm refuses. A clock set forward trips early, which fails safe.
+    Test: `test_cap_trips_on_larger_arm_and_refuses_nan`, `test_wall_clock_set_back_still_trips_cap`.
+    """
+    return now[0] - start[0] < limit and now[1] - start[1] < limit
+
+
+def hold(stream, start, limit, clocks=sign_in_clocks, tick=30.0):
+    """Why: stdin EOF ends the verifier on app exit, lock and sleep, but a hung app that keeps
+    the pipe open would leave it serving past the sign-in cap (#13125, A-1).
+    What: waits for one byte or EOF on `stream`; returns "eof" then, or "deadline" once
+    `within_cap(start, clocks(), limit)` fails. A read error counts as EOF.
+    Test: `test_verifier_main_exits_at_deadline_with_stdin_open`, `test_hold_deadline_counts_sleep_arm`.
+    """
+    ended = threading.Event()
+
+    def watch():
+        try:
+            stream.read(1)
+        finally:
+            ended.set()
+
+    threading.Thread(target=watch, daemon=True).start()
+    while not ended.wait(min(tick, limit)):
+        if not within_cap(start, clocks(), limit):
+            return "deadline"
+    return "eof"
 
 
 segment = r"[A-Za-z0-9_.-]+"
@@ -323,6 +375,7 @@ def main():
     enrolled = json.loads(enrollment.read_text())
     if enrolled["uid"] != str(os.getuid()) or pwd.getpwuid(os.getuid()).pw_name != enrolled["user"]:
         raise SystemExit("Enrollment belongs to a different Mac account")
+    started = sign_in_clocks()
     challenge = secrets.token_hex(32)
     print(challenge, flush=True)
     grant = json.loads(sys.stdin.buffer.readline(4096))
@@ -341,7 +394,8 @@ def main():
         worker.start()
         print(server.server_port, flush=True)
         # EOF, on lock or app exit, ends the verifier and invalidates the grant.
-        sys.stdin.buffer.read(1)
+        # #13125: so does the sign-in cap plus a margin, counted from the verifier's start.
+        hold(sys.stdin.buffer, started, SIGN_IN_CAP + VERIFIER_MARGIN)
         server.shutdown()
 
 

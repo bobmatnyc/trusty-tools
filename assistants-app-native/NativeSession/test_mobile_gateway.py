@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import sqlite3
 import tempfile
 import threading
 import time
@@ -20,7 +21,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.exceptions import InvalidSignature
 
+from gateway import SIGN_IN_CAP
 from mobile_gateway import MobileGateway, MobileServer, Store, fingerprint
+from mobile_sessions import OPEN_DOMAIN, RENEW_DOMAIN
 
 
 def encode(key):
@@ -43,14 +46,34 @@ class Upstream(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"event: connected\n\n")
             self.wfile.flush()
-            self.server.release.wait(5)
+            if self.server.release.wait(5):
+                # #13125: a stream that outlived a retire still receives this.
+                self.wfile.write(b"event: done\n\n")
             return
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b'{"threads":[]}')
 
 
-class MobilePairing(unittest.TestCase):
+class FakeClock:
+    """Test-only (wall, sleep-counting) clock pair for Sessions.clock."""
+
+    def __init__(self, wall=1_800_000_000.0, awake=1000.0):
+        self.wall, self.awake, self.error = wall, awake, None
+
+    def advance(self, seconds):
+        self.wall += seconds
+        self.awake += seconds
+
+    def __call__(self):
+        if self.error:
+            raise self.error
+        return self.wall, self.awake
+
+
+class GatewayHarness(unittest.TestCase):
+    """A live MobileServer over a fake TA upstream; holds no tests of its own."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -124,6 +147,8 @@ class MobilePairing(unittest.TestCase):
         )
         return {"X-TA-Session": session, "X-TA-Nonce": nonce, "X-TA-Signature": proof}
 
+
+class MobilePairing(GatewayHarness):
     def test_runner_warmup_requires_current_signed_session(self):
         path = "/api/assistants/izzie/runner/warm"
         with patch("mobile_gateway.warm_runner", return_value=True) as warm:
@@ -277,6 +302,201 @@ class MobilePairing(unittest.TestCase):
         self.assertEqual(
             self.request("GET", "/api/threads", headers=self.headers(session, "/api/threads"))[0], 401
         )
+
+
+class SignInCap(GatewayHarness):
+    """#13125 Part B: the 12 h cap, renew, retire and the per-phone session limit."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = FakeClock()
+        self.server.sessions.clock = self.clock
+        self.enroll()
+
+    def challenge(self):
+        code, data = self.request("POST", "/mobile/challenge", {"key": self.key})
+        self.assertEqual(code, 200)
+        return data["challenge"]
+
+    def renew(self, old, domain=RENEW_DOMAIN, route="/mobile/renew", challenge=None):
+        challenge = challenge or self.challenge()
+        fields = [domain, old, challenge, self.key] if domain == RENEW_DOMAIN else [domain, challenge, self.key]
+        payload = dict(key=self.key, session=old, challenge=challenge, proof=sign(self.phone, "\n".join(fields)))
+        code, data = self.request("POST", route, payload)
+        return code, (data or {}).get("session")
+
+    def threads(self, session):
+        return self.request("GET", "/api/threads", headers=self.headers(session, "/api/threads"))[0]
+
+    def stream(self, session):
+        path = "/api/assistants/assistant/chat/stream/test"
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=2)
+        self.addCleanup(conn.close)
+        self.addCleanup(self.backend.release.set)
+        conn.request("GET", path, headers=self.headers(session, path))
+        response = conn.getresponse()
+        self.assertEqual(response.readline(), b"event: connected\n")
+        self.assertEqual(response.readline(), b"\n")
+        return response
+
+    def test_open_stamps_sign_in_server_side(self):
+        challenge = self.challenge()
+        proof = sign(self.phone, "\n".join([OPEN_DOMAIN, challenge, self.key]))
+        payload = dict(key=self.key, challenge=challenge, proof=proof, signed_in_at="0")
+        code, data = self.request("POST", "/mobile/session", payload)
+        self.assertEqual(code, 200)
+        row = self.server.sessions.sessions[data["session"]]
+        self.assertEqual(row["signed_in_at"], (self.clock.wall, self.clock.awake))
+
+    def test_open_clock_failure_answers_503_and_spends_nothing(self):
+        challenge = self.challenge()
+        proof = sign(self.phone, "\n".join([OPEN_DOMAIN, challenge, self.key]))
+        payload = dict(key=self.key, challenge=challenge, proof=proof)
+        self.clock.error = OSError("clock unavailable")
+        self.assertEqual(self.request("POST", "/mobile/session", payload)[0], 503)
+        self.assertIn(challenge, self.server.sessions.challenges)
+        self.assertEqual(self.server.sessions.sessions, {})
+        self.clock.error = None
+        self.assertEqual(self.request("POST", "/mobile/session", payload)[0], 200)
+
+    def test_renew_at_cap_minus_one_minute_still_dies_at_cap(self):
+        first = self.unlock()
+        self.clock.advance(SIGN_IN_CAP - 60)
+        code, renewed = self.renew(first)
+        self.assertEqual(code, 200)
+        rows = self.server.sessions.sessions
+        self.assertEqual(rows[renewed]["signed_in_at"], rows[first]["signed_in_at"])
+        self.assertEqual(self.threads(renewed), 200)
+        self.clock.advance(60)
+        self.assertEqual(self.threads(renewed), 401)
+        self.assertEqual(self.renew(renewed)[0], 401)
+
+    def test_wall_clock_set_back_still_trips_cap(self):
+        session = self.unlock()
+        self.clock.awake += SIGN_IN_CAP - 1
+        self.clock.wall += SIGN_IN_CAP - 1 - 3600
+        self.assertEqual(self.threads(session), 200)
+        self.clock.advance(1)
+        self.assertEqual(self.threads(session), 401)
+        # A clock set forward trips early; that fails safe.
+        forward = self.unlock()
+        self.clock.wall += SIGN_IN_CAP
+        self.assertEqual(self.threads(forward), 401)
+
+    def test_open_and_renew_proofs_are_not_interchangeable(self):
+        session = self.unlock()
+        challenge = self.challenge()
+        self.assertEqual(self.renew(session, OPEN_DOMAIN, challenge=challenge)[0], 403)
+        self.assertEqual(self.renew(session, RENEW_DOMAIN, "/mobile/session", challenge=challenge)[0], 403)
+        # A renew proof over one handle does not renew another.
+        proof = sign(self.phone, "\n".join([RENEW_DOMAIN, session, challenge, self.key]))
+        replayed = dict(key=self.key, session="0" * 64, challenge=challenge, proof=proof)
+        self.assertEqual(self.request("POST", "/mobile/renew", replayed)[0], 403)
+        self.assertEqual(self.renew(session, challenge=challenge)[0], 200)
+
+    def test_renew_refused_for_retired_capped_or_revoked_handle(self):
+        first = self.unlock()
+        code, second = self.renew(first)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.renew(first)[0], 401)
+        self.assertEqual(self.threads(first), 401)
+        self.clock.advance(SIGN_IN_CAP)
+        self.assertEqual(self.renew(second)[0], 401)
+        fresh = self.unlock()
+        challenge = self.challenge()
+        self.assertTrue(self.store.revoke(fingerprint(self.key)))
+        self.assertEqual(self.renew(fresh, challenge=challenge)[0], 403)
+        self.assertEqual(self.threads(fresh), 401)
+
+    def test_stream_survives_retire_but_dies_at_cap(self):
+        first = self.unlock()
+        response = self.stream(first)
+        code, second = self.renew(first)
+        self.assertEqual(code, 200)
+        time.sleep(0.3)
+        self.backend.release.set()
+        self.assertEqual(response.read(), b"event: done\n\n")
+        self.backend.release.clear()
+        response = self.stream(second)
+        self.assertEqual(self.renew(second)[0], 200)
+        self.clock.advance(SIGN_IN_CAP)
+        self.assertEqual(response.read(), b"")
+
+    def test_revocation_shuts_retired_handle_stream(self):
+        first = self.unlock()
+        response = self.stream(first)
+        self.assertEqual(self.renew(first)[0], 200)
+        self.assertTrue(self.store.revoke(fingerprint(self.key)))
+        self.assertEqual(response.read(), b"")
+
+    def test_kept_alive_connection_reusing_retired_handle_gets_401(self):
+        # The production handler speaks HTTP/1.0; HTTP/1.1 here holds the socket open.
+        self.server.RequestHandlerClass = type(
+            "KeepAlive", (self.server.RequestHandlerClass,), {"protocol_version": "HTTP/1.1"})
+        session = self.unlock()
+        path = "/api/assistants/izzie/runner/warm"
+        with patch("mobile_gateway.warm_runner", return_value=True), closing(
+                http.client.HTTPConnection(*self.server.server_address, timeout=2)) as conn:
+            conn.request("POST", path, headers=self.headers(session, path, "POST"))
+            first = conn.getresponse()
+            self.assertEqual((first.status, first.read()), (200, b'{"ready": true}'))
+            kept = conn.sock
+            self.assertIsNotNone(kept)
+            self.assertEqual(self.renew(session)[0], 200)
+            conn.request("POST", path, headers=self.headers(session, path, "POST"))
+            self.assertIs(conn.sock, kept)
+            self.assertEqual(conn.getresponse().status, 401)
+
+    def test_third_session_evicts_oldest_and_renew_is_never_refused(self):
+        sessions = self.server.sessions
+        first = self.unlock()
+        second = self.renew(first)[1]
+        response = self.stream(second)
+        third = self.renew(second)[1]
+        self.assertEqual(set(sessions.sessions), {second, third})
+        self.assertTrue(sessions.sessions[second]["retired"])
+        with sessions.lock:
+            self.assertTrue(sessions.stream_alive(second))
+        fourth = self.renew(third)[1]
+        self.assertEqual(set(sessions.sessions), {third, fourth})
+        self.assertEqual(response.read(), b"")
+        for n in range(64):
+            sessions.sessions[f"{n:064x}"] = dict(
+                key="other", grant="other", expires=time.monotonic() + 60, nonces=set(),
+                signed_in_at=self.clock(), retired=False, serial=next(sessions.serial))
+        code, fifth = self.renew(fourth)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.threads(fifth), 200)
+        challenge = self.challenge()
+        proof = sign(self.phone, "\n".join([OPEN_DOMAIN, challenge, self.key]))
+        code, _ = self.request("POST", "/mobile/session", dict(key=self.key, challenge=challenge, proof=proof))
+        self.assertEqual(code, 429)
+        self.assertEqual(self.threads(fifth), 200)
+
+    def test_running_turn_leaves_sign_in_and_expiry_stamps(self):
+        session = self.unlock()
+        row = self.server.sessions.sessions[session]
+        before = (row["signed_in_at"], row["expires"], row["retired"])
+        response = self.stream(session)
+        time.sleep(0.2)
+        self.backend.release.set()
+        self.assertEqual(response.read(), b"event: done\n\n")
+        self.assertEqual((row["signed_in_at"], row["expires"], row["retired"]), before)
+
+    def test_failed_stream_check_shuts_stream_and_server_keeps_serving(self):
+        session = self.unlock()
+        response = self.stream(session)
+        with patch.object(self.store, "grant", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(response.read(), b"")
+        self.assertEqual(self.threads(session), 200)
+
+    def test_cap_clock_failure_refuses_request_and_stream(self):
+        session = self.unlock()
+        response = self.stream(session)
+        self.clock.error = OSError("clock unavailable")
+        self.assertEqual(response.read(), b"")
+        self.assertEqual(self.threads(session), 401)
+        self.assertEqual(self.renew(session)[0], 401)
 
 
 if __name__ == "__main__":

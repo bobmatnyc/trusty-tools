@@ -2,20 +2,27 @@
 import base64
 import hashlib
 import http.client
+import io
 import json
+import math
+import os
+import pwd
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import threading
+import time
 import unittest
 import uuid
 from unittest.mock import patch
 
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from http.server import ThreadingHTTPServer
 
-from gateway import Gateway, administer_device, local_console_port, workspace_target
+import gateway
+from gateway import (SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
+                     within_cap, workspace_target)
 
 Client = http.client.HTTPConnection
 
@@ -232,6 +239,68 @@ class SessionRequests(unittest.TestCase):
         self.assertEqual(self.request("POST", path, self.headers("POST", path, b"a"), b"b"), 401)
         self.assertEqual(self.request("GET", "/api/threads", self.headers("GET", "/api/assistants")), 401)
         self.upstream.assert_not_called()
+
+
+class VerifierDeadline(unittest.TestCase):
+    """#13125: the Mac verifier stops at the sign-in cap plus a margin, stdin open or not."""
+
+    def pipe(self):
+        read, write = os.pipe()
+        reader = os.fdopen(read, "rb")
+        self.addCleanup(reader.close)
+        self.addCleanup(os.close, write)
+        return reader, write
+
+    def test_cap_trips_on_larger_arm_and_refuses_nan(self):
+        start = (1000.0, 50.0)
+        self.assertTrue(within_cap(start, (1000.0 + SIGN_IN_CAP - 1, 50.0 + SIGN_IN_CAP - 1)))
+        self.assertFalse(within_cap(start, (1000.0 - 3600, 50.0 + SIGN_IN_CAP)))
+        self.assertFalse(within_cap(start, (1000.0 + SIGN_IN_CAP, 50.0)))
+        self.assertFalse(within_cap(start, (math.nan, 50.0)))
+        self.assertFalse(within_cap(start, (1000.0, math.nan)))
+
+    def test_hold_returns_on_eof(self):
+        reader, write = self.pipe()
+        os.write(write, b"x")
+        self.assertEqual(hold(reader, sign_in_clocks(), 5, tick=0.01), "eof")
+
+    def test_hold_deadline_counts_sleep_arm(self):
+        reader, _ = self.pipe()
+        later = iter([(0.0, 10.0), (-3600.0, 101.0)])
+        self.assertEqual(hold(reader, (0.0, 0.0), 100, clocks=lambda: next(later), tick=0.01), "deadline")
+
+    def test_verifier_main_exits_at_deadline_with_stdin_open(self):
+        owner, phone = (ec.generate_private_key(ec.SECP256R1()) for _ in range(2))
+
+        def encode(key):
+            raw = key.public_key().public_bytes(serialization.Encoding.X962,
+                                                serialization.PublicFormat.UncompressedPoint)
+            return base64.b64encode(raw).decode()
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        enrollment = Path(folder.name) / "phone.json"
+        enrollment.write_text(json.dumps({"uid": str(os.getuid()), "user": pwd.getpwuid(os.getuid()).pw_name,
+                                          "publicKey": encode(owner)}))
+        reader, write = self.pipe()
+        printed = io.StringIO()
+        argv = ["gateway.py", "--phone-enrollment", str(enrollment)]
+        with patch("sys.argv", argv), patch("sys.stdin", SimpleNamespace(buffer=reader)), \
+                patch("sys.stdout", printed), patch("gateway.SIGN_IN_CAP", 0.2), \
+                patch("gateway.VERIFIER_MARGIN", 0.1):
+            worker = threading.Thread(target=gateway.main, daemon=True)
+            worker.start()
+            for _ in range(200):
+                if printed.getvalue().endswith("\n"):
+                    break
+                time.sleep(0.01)
+            challenge = printed.getvalue().strip()
+            text = "\n".join(["ta-session-v1", challenge, str(os.getuid()), encode(phone)])
+            proof = base64.b64encode(owner.sign(text.encode(), ec.ECDSA(hashes.SHA256()))).decode()
+            os.write(write, json.dumps({"key": encode(phone), "proof": proof}).encode() + b"\n")
+            worker.join(3)
+            self.assertFalse(worker.is_alive(), "verifier still serving with stdin open")
+        self.assertEqual(len(printed.getvalue().split()), 2)
 
 
 if __name__ == "__main__":
