@@ -10,6 +10,7 @@ use std::fs;
 use common::{key, record};
 use sched_support::{T0, layout};
 use trusty_architect::classify::{PaneState, evaluate, parse_pane};
+use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::sched::parity;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -143,17 +144,23 @@ fn window8_owner_kinds_join_as_matched_or_one_sided_rows() -> TestResult {
     Ok(())
 }
 
+/// The poller-only `c` row's id and its `pm-messages.jsonl` line (#13234).
+const C: &str = "49e725834175";
+const C_MSG: &str =
+    r#"{"ts": "2023-11-15T00:01:20Z", "session": "mcp:c", "kind": "decision", "text": "c"}"#;
+
 /// Writes the window-8 ack race. Scheduler-only `pm_message` alerts at T0,
 /// each held by the live triage as answered except `f`: `a`'s ack comes
 /// 500 s after the cycle start; `b`'s earliest ack or reply 45 s after (a
 /// reply, its ack later); `e`'s earliest 60 s before (a reply), though its
 /// ack is 50 s after; `f` has an ack 20 s after but no held row. Poller-only
-/// `c` is held 40 s after its window starts. `raced` false writes no held,
-/// ack or reply rows.
+/// `c` is held 40 s after its window starts; its message arrived at
+/// 00:01:20, after that window's 00:01:00 start (#13234), and its id is
+/// `sha1(C_MSG)[:12]`. `raced` false writes no held, ack or reply rows.
 fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Report> {
     let l = layout(dir);
     fs::create_dir_all(dir.join("inbox"))?;
-    let (a, b, c) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc");
+    let (a, b, c) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb", C);
     let (e, f) = ("eeeeeeeeeeee", "ffffffffffff");
     let mut first = vec![key("tm-a", "ctx", "31")];
     for (s, id) in [("mcp:a", a), ("mcp:b", b), ("mcp:e", e), ("mcp:f", f)] {
@@ -200,6 +207,13 @@ fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Re
     fs::write(dir.join("inbox/triage.jsonl"), triage)?;
     fs::write(dir.join("inbox/pm-acks.jsonl"), acks)?;
     fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
+    // #13234: the poller-only arm joins `c` to its message's arrival.
+    fs::write(dir.join("inbox/pm-messages.jsonl"), format!("{C_MSG}\n"))?;
+    let inbox = Inbox {
+        dir: dir.join("inbox"),
+    };
+    let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, [C], "C is sha1(C_MSG)[:12]");
     Ok(parity::load(&l, T0)?)
 }
 
@@ -253,13 +267,13 @@ fn window8_ack_raced_pm_messages_are_excluded_with_a_proof_record() -> TestResul
         "{full}"
     );
     assert!(
-        full.contains("  alerts poller-only cccccccccccc@"),
+        full.contains(&format!("  alerts poller-only {C}@")),
         "{full}"
     );
     // #11826 Architect ruling (b): sched-only observed, poller-only inferred.
     let label = |id: &str| full.lines().find(|l| l.contains(id)).map(str::to_owned);
     let b = label("bbbbbbbbbbbb@").unwrap_or_default();
-    let c = label("cccccccccccc@").unwrap_or_default();
+    let c = label(&format!("{C}@")).unwrap_or_default();
     assert!(b.contains(": observed: "), "{full}");
     assert!(
         c.contains(": inferred: ") && !c.contains("observed"),

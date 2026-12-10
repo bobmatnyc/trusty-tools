@@ -10,6 +10,7 @@ use std::path::Path;
 
 use common::{key, record};
 use sched_support::{T0, layout};
+use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::sched::cutover::Thresholds;
 use trusty_architect::sched::parity;
 
@@ -18,10 +19,40 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const A: &str = "aaaaaaaaaaaa"; // raced: held by the live triage, acked +45 s
 const N: &str = "nnnnnnnnnnnn"; // acked +20 s, but no held row: no evidence
 const L: &str = "llllllllllll"; // held, but acked +500 s: no evidence
-const P: &str = "pppppppppppp"; // #13234: live raised, acked before the next shadow read
+// #13234: live raised, arrived after its shadow window start, acked before
+// the next shadow read. Its id is `sha1(P_MSG)[:12]`, checked by `messages`.
+const P: &str = "74ad1434c1c9";
+const P_MSG: &str =
+    r#"{"ts": "2023-11-15T00:01:20Z", "session": "mcp:p", "kind": "decision", "text": "p"}"#;
 const Q: &str = "qqqqqqqqqqqq"; // live raised, acked after the next shadow read
 const R: &str = "rrrrrrrrrrrr"; // live raised, never acked
-const T: &str = "tttttttttttt"; // #13234: non-MCP (`tm-a`), acked like P
+// #13234: non-MCP (`tm-a`), arrived and acked like P.
+const T: &str = "7623c7e21791";
+const T_MSG: &str =
+    r#"{"ts": "2023-11-15T00:01:20Z", "session": "tm-a", "kind": "decision", "text": "t"}"#;
+// #13234: MCP, acked like P, but arrived before its shadow window start.
+const U: &str = "14738b67f9d7";
+const U_MSG: &str =
+    r#"{"ts": "2023-11-15T00:00:50Z", "session": "mcp:u", "kind": "decision", "text": "u"}"#;
+
+/// Appends `lines` to `inbox/pm-messages.jsonl` and checks each id against
+/// the inbox's own `sha1(line)[:12]` (#13234: the poller arm joins on it).
+fn messages(dir: &Path, lines: &[(&str, &str)]) -> TestResult {
+    let path = dir.join("inbox/pm-messages.jsonl");
+    let mut text = fs::read_to_string(&path).unwrap_or_default();
+    for (line, _) in lines {
+        text += &format!("{line}\n");
+    }
+    fs::write(&path, text)?;
+    let inbox = Inbox {
+        dir: dir.join("inbox"),
+    };
+    let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
+    for (_, id) in lines {
+        assert!(ids.iter().any(|i| i == id), "{id} not in {ids:?}");
+    }
+    Ok(())
+}
 
 fn iso(hms: &str) -> String {
     format!("2023-11-15T{hms}Z")
@@ -86,6 +117,9 @@ fn fixture(dir: &Path, evidence: bool, poller: bool) -> TestResult<parity::Repor
         }
     }
     fs::write(l.alerts(), rows)?;
+    if poller {
+        messages(dir, &[(P_MSG, P)])?;
+    }
     // The live rule wake for ctx, keyed by its alert id.
     let id = parity::alert_id("tm-a", "ctx", "31", &iso("00:00:30"));
     let mut triage = format!(
@@ -231,7 +265,7 @@ fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
     );
     let record = proof(&rep);
     // #11826 Architect ruling (b): the poller-only arm infers the hold.
-    let line = "  alerts poller-only pppppppppppp@2023-11-15T00:01:30Z mcp:p: inferred: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake would hold it as answered\n";
+    let line = "  alerts poller-only 74ad1434c1c9@2023-11-15T00:01:30Z mcp:p: inferred: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake would hold it as answered\n";
     assert!(record.contains(line), "{record}");
     for l in record.lines().filter(|l| l.contains(" poller-only ")) {
         assert!(l.contains(": inferred: ") && !l.contains("observed"), "{l}");
@@ -257,6 +291,8 @@ fn poller_only_non_mcp_acked_row_stays_in_the_counts() -> TestResult {
     let acks_path = dir.path().join("inbox/pm-acks.jsonl");
     let acks = fs::read_to_string(&acks_path)? + &ack_row("00:01:50", T);
     fs::write(&acks_path, acks)?;
+    // #13234: T arrived after its window start, so only the session keeps it.
+    messages(dir.path(), &[(T_MSG, T)])?;
     let rep = parity::load(&l, T0)?;
     assert_eq!(
         rep.alerts.poller_only, 3,
@@ -264,6 +300,38 @@ fn poller_only_non_mcp_acked_row_stays_in_the_counts() -> TestResult {
     );
     let record = proof(&rep);
     assert!(!record.contains(T), "{record}");
+    let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
+    assert!(record.starts_with(head), "{record}");
+    Ok(())
+}
+
+/// #13234: the shadow reads each queue line once. A poller-only MCP
+/// `pm_message` (`U`) that arrived at 00:00:50, before the 00:01:00 start of
+/// the shadow window holding its 00:01:30 live row, was read by an earlier
+/// shadow cycle that did not raise it, so the ack at 00:01:50 explains
+/// nothing: it stays in the counts and out of the proof record.
+/// Red on dd8475e17b and c68b4f71bd: the poller-only arm checked the ack
+/// against the next shadow cycle only (and, on c68b4f71bd, the `mcp:*`
+/// session, which `U` has), so `U` was excluded like `P`.
+#[test]
+fn poller_only_row_that_arrived_before_its_shadow_window_stays_in() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true, true)?;
+    let l = layout(dir.path());
+    let alerts = fs::read_to_string(l.alerts())? + &alert_row("00:01:30", "mcp:u", "pm_message", U);
+    fs::write(l.alerts(), alerts)?;
+    let acks_path = dir.path().join("inbox/pm-acks.jsonl");
+    let acks = fs::read_to_string(&acks_path)? + &ack_row("00:01:50", U);
+    fs::write(&acks_path, acks)?;
+    messages(dir.path(), &[(U_MSG, U)])?;
+    let rep = parity::load(&l, T0)?;
+    assert_eq!(
+        rep.alerts.poller_only, 3,
+        "P left out, Q, R and U kept: {rep:?}"
+    );
+    let record = proof(&rep);
+    assert!(!record.contains(U), "{record}");
+    assert!(record.contains(P), "{record}");
     let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
     assert!(record.starts_with(head), "{record}");
     Ok(())

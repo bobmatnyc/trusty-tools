@@ -434,8 +434,10 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     let inbox = layout.root.join("inbox");
     let acked =
         parity_ack::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
+    // #13234: the poller-only arm needs each message's arrival.
+    let arrived = parity_ack::arrivals(&inbox);
     // #11826: Dfp ruling: ack-raced rows leave the comparison, with proof.
-    parity_ack::apply(&mut rep, &answered, &acked, &windows);
+    parity_ack::apply(&mut rep, &answered, &acked, &arrived, &windows);
     Ok(rep)
 }
 
