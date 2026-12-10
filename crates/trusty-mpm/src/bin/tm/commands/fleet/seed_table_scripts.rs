@@ -65,6 +65,8 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     // siblings from its own directory, and dashboard_schema.py reads
     // `schemas/dashboard/` beside `scripts/`, so all of them ship together.
     script!("dashboard_store.py", true),
+    // #12717: the list reads dashboard_store.py imports (shared read, list memo).
+    script!("dashboard_list_memo.py", false),
     script!("dashboard_jsonl.py", false),
     script!("dashboard_schema.py", false),
     script!("dashboard_derive.py", false),
