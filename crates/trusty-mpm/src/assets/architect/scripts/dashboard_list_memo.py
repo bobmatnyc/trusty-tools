@@ -5,10 +5,16 @@ GIL, one request took seconds (#12717, dashboard views p95 under 2 s). dashboard
 directory reads live here.
 What: plain_docs(store, coll) is the plain read, a fresh parse of every file. ListMemo(store).docs(coll) is the shared
 read: a per-file parse cache keyed on each file's (mtime_ns, size, inode), so an unchanged file is not read again. The
-returned doc dicts are the cache's own objects; a caller must not mutate them.
-Test: tests/test_dashboard_shared_read.py
+returned doc dicts are the cache's own objects; a caller must not mutate them. The whole list is also memoised against
+the collection directory's (mtime_ns, inode), so an unchanged poll costs one stat; invalidate() drops the memo,
+and the Store calls it on each of its own writes.
+Test: tests/test_dashboard_shared_read.py, tests/test_dashboard_items_list_memo.py
 """
 import os
+import time
+
+LIST_SETTLE_NS = 2_000_000_000     # a listing is memoised only when the directory had been quiet this long when the scan began
+LIST_MAX_AGE_NS = 30_000_000_000   # and for at most this long, the bound on how stale a hand edit (no directory mtime change) can be
 
 
 def plain_docs(store, coll):
@@ -32,14 +38,32 @@ class ListMemo:
     def __init__(self, store):
         self._store = store
         self._fcache = {}    # coll -> {file name: ((mtime_ns, size, inode), doc or None)}
+        self._lcache = {}    # coll -> ((dir mtime_ns, dir inode), doc list, scan start ns)
 
     def docs(self, coll):
         """plain_docs through the per-file parse cache; a file is read and parsed again only when its
         (mtime_ns, size, inode) moved. The stat comes BEFORE the read, so a write that lands in between leaves an older
         stamp on newer content and costs one re-read, never a stale doc. An atomic write (new inode), an in-place write
-        (mtime) and a delete (name gone) all move the stamp. The docs are shared between callers: read-only."""
+        (mtime) and a delete (name gone) all move the stamp.
+        The scan stats every file (3 ms idle, 2-7 s when other threads hold the GIL, 1.6k files). So the whole list is
+        memoised against the directory's (mtime_ns, inode): every store write is an atomic replace or an unlink in that
+        directory, which moves its mtime. The memo is kept only when the directory had been quiet for LIST_SETTLE_NS when the
+        scan began (a write inside the same clock tick would otherwise be missed) and is used for at most LIST_MAX_AGE_NS (an
+        in-place hand edit does not move the directory mtime). The docs are shared between callers: read-only."""
         cdir = os.path.join(self._store.root, coll)
         cache = self._fcache.setdefault(coll, {})
+        try:
+            dst = os.stat(cdir)
+        except FileNotFoundError:
+            cache.clear()
+            self._lcache.pop(coll, None)
+            return []
+        stamp = (dst.st_mtime_ns, dst.st_ino)
+        begin = time.time_ns()
+        memo = self._lcache.get(coll)
+        if memo is not None and memo[0] == stamp and begin - memo[2] < LIST_MAX_AGE_NS:
+            return list(memo[1])
+        self._lcache.pop(coll, None)
         try:
             with os.scandir(cdir) as it:
                 ents = sorted((e for e in it if e.name.endswith(".json") and not e.name.startswith(".")), key=lambda e: e.name)
@@ -64,4 +88,10 @@ class ListMemo:
         for n in list(cache):
             if n not in seen:
                 cache.pop(n, None)
+        if begin - dst.st_mtime_ns > LIST_SETTLE_NS:
+            self._lcache[coll] = (stamp, list(out), begin)
         return out
+
+    def invalidate(self):
+        """Drop every memoised list: the next shared read scans. The Store calls it on each of its own writes."""
+        self._lcache.clear()

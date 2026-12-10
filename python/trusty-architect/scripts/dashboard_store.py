@@ -351,6 +351,7 @@ class Store:
             try:
                 yield
             finally:
+                self._lists.invalidate()   # #12717: this store's own write (or a rolled-back one) drops the memoised lists
                 fcntl.flock(lf, fcntl.LOCK_UN)
 
     def _current(self, coll, doc_id, fresh):
