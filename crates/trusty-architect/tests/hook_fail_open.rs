@@ -18,8 +18,8 @@
 //! `a_slow_read_under_the_lock_fails_open_and_writes_nothing`,
 //! `every_stop_skip_is_logged_and_writes_nothing`,
 //! `a_bounded_stop_on_a_quick_store_writes_as_run_hook_does`.
-//! The slow store is a FIFO at `state.json`: each read blocks until the test
-//! writes the state into it, so the delay is the test's to choose (#12298 AC3).
+//! The slow store is a FIFO at `state.json` or `stamp.json`: its read blocks
+//! until the test writes into it, so the delay is the test's to choose (#12298 AC3).
 
 mod il_support;
 
@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use il_support::{fixture, project_with, run_at};
 use trusty_architect::FakeClock;
 use trusty_architect::il::hook::{HOOK_LOCK_WAIT, HookEnv, HookFault, HookOut, run_hook};
-use trusty_architect::il::hook_stop::{BoundedRun, HOOK_BUDGET, run_hook_bounded};
+use trusty_architect::il::hook_stop::{BoundedRun, HOOK_BUDGET, StopAnswer, run_hook_bounded};
 use trusty_architect::il::{Env, IlError};
 use trusty_architect::install_paths::config_dir;
 
@@ -321,21 +321,33 @@ fn mkfifo(path: &Path) -> R {
     Ok(())
 }
 
-/// Writes `text` into the FIFO once a reader has it open; `false` when none comes within `bound`.
-fn feed(path: &Path, text: &str, bound: Duration) -> bool {
+/// The FIFO's write end once a reader has it open; `None` when none comes within `bound`.
+fn writer(path: &Path, bound: Duration) -> Option<File> {
     let end = Instant::now() + bound;
     while Instant::now() < end {
         // O_NONBLOCK: the open fails with ENXIO, not blocks, while nobody reads.
-        match OpenOptions::new()
+        if let Ok(f) = OpenOptions::new()
             .write(true)
             .custom_flags(libc::O_NONBLOCK)
             .open(path)
         {
-            Ok(mut f) => return f.write_all(text.as_bytes()).is_ok(),
-            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            return Some(f);
         }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    false
+    None
+}
+
+/// The late worker's answer once it finishes; `None` when it outlives `bound`.
+fn join_within(h: std::thread::JoinHandle<StopAnswer>, bound: Duration) -> Option<StopAnswer> {
+    let end = Instant::now() + bound;
+    while !h.is_finished() {
+        if Instant::now() > end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.join().ok()
 }
 
 /// The ledger directory's entries other than `.lock`, with their bytes (a FIFO reads as `fifo`).
@@ -360,27 +372,25 @@ fn snapshot(dir: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// A slow `state.json` read: the first read (`run_hook`'s load) or the second
-/// (under the lock) blocks until the test feeds it.
-fn slow_read_case(slow_under_lock: bool) -> R {
+/// A slow store read: `state.json` (`run_hook`'s load, before the lock) or
+/// `stamp.json` (under the lock, the last read before the writes) is a FIFO
+/// that answers only after the hook gave up.
+fn slow_read_case(slow_stamp: bool) -> R {
     let t = tempfile::tempdir()?;
     let (proj, dir) = project(t.path(), STATE)?;
     fs::write(proj.join("t.jsonl"), EDIT_TURN)?;
-    fs::remove_file(dir.join("state.json"))?;
-    mkfifo(&dir.join("state.json"))?;
-    let feeder = {
-        let fifo = dir.join("state.json");
-        std::thread::spawn(move || !slow_under_lock || feed(&fifo, STATE, Duration::from_secs(10)))
-    };
+    let slow = dir.join(if slow_stamp {
+        "stamp.json"
+    } else {
+        "state.json"
+    });
+    let _ = fs::remove_file(&slow);
+    mkfifo(&slow)?;
     let budget = Duration::from_millis(300);
     let bound = budget + Duration::from_secs(5);
     let (run, took) = bounded_within(&proj, stop_payload(&proj), HOOK_LOCK_WAIT, budget, bound)
         .ok_or("the bounded hook outlived its bound")?;
     assert!(took < bound, "{took:?}");
-    assert!(
-        feeder.join().map_err(|_| "feeder")?,
-        "the first read never came"
-    );
     assert_eq!(run.out.stdout, "");
     assert!(
         matches!(run.out.skipped, Some(HookFault::Budget(b)) if b == budget),
@@ -391,21 +401,29 @@ fn slow_read_case(slow_under_lock: bool) -> R {
         run.out.stderr,
         "datg hook: Stop skipped: no answer from the ledger store within 300ms; nothing written\n"
     );
-    // The late worker gets its reads now, and must still write nothing.
-    let fifo = dir.join("state.json");
-    if !slow_under_lock {
-        assert!(feed(&fifo, STATE, Duration::from_secs(10)), "no first read");
+    // The late worker gets its read now; every later read of the file is a plain one.
+    let mut w = writer(&slow, Duration::from_secs(10)).ok_or("the worker never read")?;
+    let body = if slow_stamp { "{}" } else { STATE };
+    if !slow_stamp {
+        fs::write(dir.join("state.json.new"), STATE)?;
+        fs::rename(dir.join("state.json.new"), &slow)?;
     }
-    assert!(
-        feed(&fifo, STATE, Duration::from_secs(10)),
-        "no read under the lock"
-    );
+    w.write_all(body.as_bytes())?;
+    drop(w);
     let straggler = run.straggler.ok_or("no straggler")?;
-    let (late, _) = straggler.join().map_err(|_| "worker panicked")?;
+    let (late, _) = join_within(straggler, Duration::from_secs(10)).ok_or("the worker hung")?;
     assert!(matches!(late, Err(HookFault::Abandoned)), "{late:?}");
+    let want = if slow_stamp {
+        vec![
+            ("stamp.json".to_owned(), "fifo".to_owned()),
+            ("state.json".to_owned(), STATE.to_owned()),
+        ]
+    } else {
+        vec![("state.json".to_owned(), STATE.to_owned())]
+    };
     assert_eq!(
         snapshot(&dir),
-        vec![("state.json".to_owned(), "fifo".to_owned())],
+        want,
         "a write landed after the hook gave up"
     );
     Ok(())
@@ -419,8 +437,8 @@ fn a_slow_state_read_fails_the_stop_hook_open_and_writes_nothing() -> R {
     slow_read_case(false)
 }
 
-/// #12298 AC3: the same with the slow read under the ledger lock, the step
-/// right before the writes.
+/// #12298 AC3: the same with the slow read under the ledger lock (`stamp.json`),
+/// the step right before the writes.
 #[test]
 fn a_slow_read_under_the_lock_fails_open_and_writes_nothing() -> R {
     slow_read_case(true)
