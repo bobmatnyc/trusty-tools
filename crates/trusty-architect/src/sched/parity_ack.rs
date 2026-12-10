@@ -40,11 +40,13 @@ pub const ACK_RACE_KIND: &str = "pm_message";
 /// The evidence that one unmatched row was ack-raced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evidence {
-    /// Scheduler-only: the live triage held the message as [`ANSWERED`] at
-    /// `held` (every such time), and its earliest ack or reply came
-    /// `ack - slot` seconds after the shadow cycle start.
+    /// Scheduler-only: the live cycles starting at `held` (every such
+    /// cycle) held the message as [`ANSWERED`], and its earliest ack or
+    /// reply came `ack - slot` seconds after the shadow cycle start.
+    // #11826: a triage `ts` is the live cycle start, a lower bound on the
+    // time the intake read the queue, not the moment of the hold.
     LiveHeld {
-        /// The live triage's held-as-answered times for the id.
+        /// The start times of the live cycles that held the id as answered.
         held: Vec<i64>,
         /// The earliest ack or reply.
         ack: i64,
@@ -86,7 +88,7 @@ impl AckRace {
             Evidence::LiveHeld { held, ack } => {
                 let held: Vec<String> = held.iter().map(|t| iso(*t as f64)).collect();
                 format!(
-                    "the live triage held it as answered at {}; earliest ack or reply {}, {} s after the shadow cycle start",
+                    "live cycle starting {} held it as answered; earliest ack or reply {}, {} s after the shadow cycle start",
                     held.join(", "),
                     iso(*ack as f64),
                     ack - u.ts
@@ -132,7 +134,8 @@ pub fn earliest_acks(paths: &[PathBuf]) -> HashMap<String, i64> {
 /// kind (#11826); #13234: a poller-only row was tested against the live
 /// triage's held rows, which never hold a row the live side raised.
 /// What: only [`ACK_RACE_KIND`] rows with an id. A scheduler-only row
-/// counts when `held` (the live triage's held-as-answered times by id) has
+/// counts when `held` (the live triage's held-as-answered cycle start times
+/// by id; #11826: a triage `ts` is the cycle start, not the hold time) has
 /// its id and its earliest ack or reply in `acked` lies 0 to [`ACK_RACE_S`]
 /// s after its cycle start. A poller-only row counts when its earliest ack
 /// or reply lies 0 to [`ACK_RACE_S`] s after the live row and no later than

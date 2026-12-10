@@ -204,7 +204,7 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true, false)?;
     let record = proof(&rep);
-    let evidence = "aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: the live triage held it as answered at 2023-11-15T00:00:30Z; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start";
+    let evidence = "aaaaaaaaaaaa@2023-11-15T00:00:00Z mcp:a: live cycle starting 2023-11-15T00:00:30Z held it as answered; earliest ack or reply 2023-11-15T00:00:45Z, 45 s after the shadow cycle start";
     let want = format!(
         "ack-raced proof record (#11826 Dfp): 2 rows excluded\n  alerts scheduler-only {evidence}\n  wakes scheduler-only {evidence}\n"
     );
