@@ -110,7 +110,7 @@
  },
  {
   "name": "computer_read",
-  "description": "AX tree of a granted window, menu bar removed, element tokens included; with an invoke_menu grant, also the allowed menu paths.",
+  "description": "AX tree of a granted window, menu bar removed, element tokens included; with an invoke_menu grant, also the allowed menu paths. With diff true, only what changed since this grant's previous read.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -119,6 +119,10 @@
     },
     "window_id": {
      "type": "integer"
+    },
+    "diff": {
+     "type": "boolean",
+     "description": "true: added and removed elements and tree lines since this grant's previous read, plus the unchanged count; a full read (diff.baseline false) when there is none. Tokens held for unchanged elements stay valid until an action re-reads the window."
     },
     "request_id": {
      "type": "string",

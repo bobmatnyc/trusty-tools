@@ -188,7 +188,7 @@ stops the daemon and exits the broker.
 | `computer_grants` | This session's grants (app, tools, expiry, action cap and actions remaining), never other sessions' grants. |
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
-| `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
+| `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. `diff: true` returns only the elements and tree lines added or removed since the grant's previous read (a full read when there is none); tokens held for unchanged elements stay valid. |
 | `computer_verify` | Check 1 to 8 predicates on the granted window with the driver's `verify_state`; `satisfied`, `unsatisfied` or `unknown`, with a reason per predicate. Uncounted. See "computer_verify" below. |
 | `computer_screenshot` | Image of the granted window only (PNG or JPEG, at most 8 MiB base64), when the grant names `screenshot_window`. Returns `window_id`, `pid`, `mime_type`, `width`, `height` and `image`, with no element, token or markdown. Refused when the AX tree is incomplete, a secure text field or a text field with a `value_description` shows, the capture is not proven to be the granted window, or the image is too large. A replay from the journal returns a note, not the image. |
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |

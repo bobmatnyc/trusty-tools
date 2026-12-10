@@ -182,6 +182,9 @@ struct Shared {
     readback_broken_after_zoom: bool,
     /// #13167: `structuredContent` of every later `verify_state`.
     verify: Option<Value>,
+    /// #13168: when set, the snapshot counter: tokens are `s<n>:<tok>` and
+    /// only the newest snapshot's are accepted, as cua-driver 0.23.2 does.
+    token_seq: Option<u32>,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -209,6 +212,7 @@ impl FakeDaemon {
             zoom_refused: false,
             readback_broken_after_zoom: false,
             verify: None,
+            token_seq: None,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -286,6 +290,11 @@ impl FakeDaemon {
     /// Answer every later `verify_state` with `structured` (#13167).
     pub fn set_verify(&self, structured: Value) {
         self.lock().verify = Some(structured);
+    }
+
+    /// Mint per-snapshot tokens and refuse stale ones from now on (#13168).
+    pub fn fresh_tokens(&self) {
+        self.lock().token_seq = Some(0);
     }
 
     /// The fixture's current state.
@@ -408,6 +417,15 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
             }
             _ => {}
         }
+        if let Some(seq) = state.token_seq.as_mut() {
+            *seq += 1;
+            for e in sc["elements"].as_array_mut().expect("elements") {
+                e["element_token"] = json!(format!(
+                    "s{seq}:{}",
+                    e["element_token"].as_str().unwrap_or("")
+                ));
+            }
+        }
         return json!({"ok": true, "result": snap});
     }
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
@@ -457,7 +475,15 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
         }
         return json!({"ok": true, "result": {"content": content, "structuredContent": sc}});
     }
-    let token = args.get("element_token").and_then(Value::as_str);
+    let mut token = args.get("element_token").and_then(Value::as_str);
+    if let (Some(seq), Some(t)) = (state.token_seq, token) {
+        // #13168: the cua-driver 0.23.2 stale-token refusal.
+        token = t.strip_prefix(&format!("s{seq}:"));
+        if token.is_none() {
+            let text = "element_token is stale; call get_window_state again to refresh";
+            return json!({"ok": true, "result": {"content": [{"type": "text", "text": text}], "isError": true}});
+        }
+    }
     if let Some(fixture) = state.fixture.as_mut() {
         if name == "click" && token == Some("tok-button") {
             fixture.press();

@@ -74,6 +74,8 @@ pub struct Inner<L: Launcher> {
     /// (pid, window_id) -> (tokens, fingerprint, allowed menu paths) of the
     /// last redacted snapshot (#11695: the menu paths gate `invoke_menu`).
     pub(crate) snaps: HashMap<(u32, u64), Snap>,
+    /// #13168: grant id -> its previous `get_window_state`, the diff baseline.
+    pub(crate) ax_bases: HashMap<String, crate::ax_diff::Base>,
     /// False after a failed rescope or restart; a call then rescopes first.
     pub(crate) scope_ready: bool,
     pub(crate) consent: ConsentState,
@@ -129,6 +131,7 @@ impl<L: Launcher> Broker<L> {
                 lease: DesktopLease::new(),
                 journals: HashMap::new(),
                 snaps: HashMap::new(),
+                ax_bases: HashMap::new(),
                 scope_ready: false,
                 consent,
                 lockout_marker,

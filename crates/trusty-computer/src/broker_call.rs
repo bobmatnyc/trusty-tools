@@ -37,6 +37,8 @@
 //! refused `action_cap_reached` after the scope gates; one that passes every
 //! gate writes its count to `grants.json` just before `forward`, and a failed
 //! write refuses it. A replay answers before this point, so it never counts.
+//! A `get_window_state` naming `diff: true` (#13168) is answered as
+//! [`ax_diff`] says, and a token gate first maps a token that read kept.
 //! A manifest idle-timeout lockout restarts the daemon; a read-only call is
 //! then retried once and a mutating one is answered `driver_restarted`, not run.
 //! Test: `tests/broker_spike.rs`, `tests/broker_fail_closed.rs`.
@@ -49,6 +51,7 @@ use crate::action_cap;
 use crate::app_identity::check_same;
 use crate::app_quit;
 use crate::audit::summarize_args;
+use crate::ax_diff;
 use crate::broker::{Ctx, Inner, refusal};
 use crate::clipboard;
 use crate::driver::{DriverError, is_manifest_idle};
@@ -126,6 +129,7 @@ fn driver_request(tool: &str, args: &Map<String, Value>) -> (&'static str, Value
     let mut args = args.clone();
     if IMAGE_READ_TOOLS.contains(&tool) {
         args.insert("include_screenshot".into(), json!(false));
+        args.remove(ax_diff::DIFF_ARG);
     }
     let name = policy::rule(tool).map_or("", |r| r.tool);
     (name, Value::Object(args))
@@ -239,7 +243,7 @@ impl<L: Launcher> Inner<L> {
             return self.refuse(rec, "bad_request", "tool must be a string");
         };
         let args = req.get("args").cloned().unwrap_or_else(|| json!({}));
-        let Some(args_map) = args.as_object().cloned() else {
+        let Some(mut args_map) = args.as_object().cloned() else {
             return self.refuse(rec, "bad_args", "args must be an object");
         };
         rec.insert("args".into(), summarize_args(&args_map));
@@ -328,6 +332,10 @@ impl<L: Launcher> Inner<L> {
         // 4. Token gate against the last redacted snapshot of this window.
         let key = window_key(&args_map);
         if TOKEN_TOOLS.contains(&tool.as_str()) {
+            // #13168: a token a diff read kept names the element in the newest snapshot.
+            if self.ax_remap(grant_id, key, &mut args_map) {
+                rec.insert("token_remapped".into(), json!(true));
+            }
             let snap = key.and_then(|k| self.snaps.get(&k));
             let detail = match (snap, named_token(&args_map)) {
                 (None, _) => Some("take get_window_state of this pid and window_id first"),
@@ -475,6 +483,11 @@ impl<L: Launcher> Inner<L> {
                 let red = redact_reply(&reply["result"]);
                 rec.insert("redacted".into(), json!(red.removed));
                 reply["result"] = red.result;
+                let diff = ax_diff::requested(&args_map);
+                let ax = self.ax_read(grant_id, key, diff, &mut reply["result"], now);
+                if !ax.is_null() {
+                    rec.insert("ax_diff".into(), ax);
+                }
                 if let (Some(menu), Some(sc)) =
                     (menu, reply["result"]["structuredContent"].as_object_mut())
                 {
