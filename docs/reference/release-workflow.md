@@ -50,7 +50,7 @@ gate set only, not what a release must prove.
 | **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
 | **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: `--include-ignored` integration coverage for the crate, a bare `cargo test --workspace --no-fail-fast` publish gate, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA, and live checks for every rung-5/6 issue in the release before the tag is announced. |
 
-Owner ruling: item 47, 2026-09-30.
+The SMALL/LARGE classification above is the current release gate.
 
 ## Release Steps
 
@@ -181,7 +181,7 @@ Owner ruling: item 47, 2026-09-30.
 ### iOS app: internal TestFlight (#13125)
 
 Every numbered build of the iOS app in `assistants-app-native/` goes to internal
-TestFlight (owner ruling). It runs on a Mac with a team in Local.xcconfig; CI has none.
+TestFlight. It runs on a Mac with a team in Local.xcconfig; CI has none.
 
 1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
    PR, then run `xcodegen generate` on the release Mac after it merges.
