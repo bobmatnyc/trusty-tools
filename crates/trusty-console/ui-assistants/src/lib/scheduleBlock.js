@@ -9,7 +9,9 @@
  * `{ ok: true, plan }` with `plan = { instruction, rule, title? }` in the
  * shape of the console's create body (`plans_cli.rs` `CreateBody`), or
  * `{ ok: false, refused, reason }` for a block that does not parse or
- * validate (`refused` is true for a multi-day request). `describeRule` says
+ * validate (`refused` is true for a multi-day request). `stripSchedule(text)`
+ * is the answer as printed, with every ```schedule fence removed (#13175).
+ * `describeRule` says
  * the rule in plain words; `mentionsMessages` says whether the instruction
  * touches mail or messages to other people. `findScheduled(plans, plan)`
  * finds a plan in any state but deleted with the same instruction and an
@@ -188,6 +190,39 @@ export function parseSchedule(text) {
     if (block.title.trim() !== '') plan.title = block.title.trim();
   }
   return { ok: true, plan };
+}
+
+/**
+ * The answer as the page prints it: every ```schedule fence removed, from
+ * its open line through its close line, and an unclosed one to the end.
+ * Trailing blank lines left by a cut go too; text with no fence comes back
+ * unchanged. Applies whether or not the turn may carry a card.
+ * @param {unknown} text  the final answer text of one turn
+ */
+// #13175: the card stands for the block; the raw JSON never shows.
+export function stripSchedule(text) {
+  const s = String(text ?? '');
+  const lines = s.split('\n');
+  const kept = [];
+  let cut = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!FENCE_OPEN.test(lines[i])) {
+      kept.push(lines[i]);
+      continue;
+    }
+    cut = true;
+    let end = lines.length - 1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (FENCE_CLOSE.test(lines[j])) {
+        end = j;
+        break;
+      }
+    }
+    i = end;
+  }
+  if (!cut) return s;
+  while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+  return kept.join('\n');
 }
 
 const ORDINAL = (n) => {

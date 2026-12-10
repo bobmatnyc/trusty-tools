@@ -20,7 +20,8 @@
    * A finished scheduled run (`origin: "scheduled"`) carries the text label
    * "Sent by scheduled task". Slice 4: an owner turn whose answer carries
    * one ```schedule block shows a confirm card under it (`ScheduleCard`);
-   * a scheduled or plan-thread turn never does (`scheduleAllowed`).
+   * a scheduled or plan-thread turn never does (`scheduleAllowed`). #13175:
+   * the printed answer drops every ```schedule fence (`stripSchedule`).
    * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
@@ -28,7 +29,7 @@
   import ScheduleCard from './ScheduleCard.svelte';
   import { createApi, errorLines } from './lib/api.js';
   import { dayRows } from './lib/day.js';
-  import { parseSchedule, scheduleAllowed } from './lib/scheduleBlock.js';
+  import { parseSchedule, scheduleAllowed, stripSchedule } from './lib/scheduleBlock.js';
 
   const VIEWS = [
     ['ask', 'Ask'],
@@ -232,7 +233,7 @@
                         <p class="turn-origin text-xs text-muted" data-testid="turn-origin">Sent by scheduled task</p>
                       {/if}
                       <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
-                      <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{turn.answer}</p></div>
+                      <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{stripSchedule(turn.answer)}</p></div>
                       {#if schedule}<ScheduleCard {api} instance={history.id} {schedule} />{/if}
                     </li>
                     {/if}
@@ -267,7 +268,7 @@
                 <p class="text-mono text-xs">Q</p>
                 <p class="text">{askAnswer.question}</p>
                 <p class="text-mono text-xs mt-3">A</p>
-                <p class="text">{askAnswer.answer}</p>
+                <p class="text" data-testid="ask-answer-text">{stripSchedule(askAnswer.answer)}</p>
                 {#if askSchedule}<ScheduleCard {api} instance={selected} schedule={askSchedule} />{/if}
               </div>
             {/if}

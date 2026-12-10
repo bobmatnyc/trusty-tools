@@ -10,6 +10,7 @@ import {
   parseSchedule,
   scheduleAllowed,
   scheduledStatus,
+  stripSchedule,
 } from './scheduleBlock.js';
 
 const block = (rule, extra = {}) => scheduleAnswer({ instruction: 'Check the build', rule, ...extra });
@@ -162,4 +163,35 @@ describe('scheduledStatus', () => {
 // See #13112 fix round: the same input ta-chat's parity test sends to its inline parser.
 test('a non-string time is not understood', () => {
   expect(parseSchedule(block({ kind: 'daily', at: ['08:00'] }))).toEqual({ ok: false, refused: false, reason: NOT_UNDERSTOOD });
+});
+
+// See #13175: the printed answer drops every ```schedule fence; the card stands for it.
+describe('stripSchedule', () => {
+  const lead = 'I can set that up. Confirm it below.';
+
+  test('removes a closed schedule fence and keeps the prose', () => {
+    expect(stripSchedule(block({ kind: 'daily', at: '08:00' }))).toBe(lead);
+    expect(stripSchedule('Before.\n\n```schedule\n{"a": 1}\n```\n\nAfter.')).toBe('Before.\n\n\nAfter.');
+  });
+
+  test('removes an unclosed fence to the end', () => {
+    expect(stripSchedule('Sure.\n\n```schedule\n{"instruction": "x",\n\nmore')).toBe('Sure.');
+  });
+
+  test('removes an invalid block and every one of two blocks', () => {
+    expect(stripSchedule(scheduleAnswer('{"instruction": '))).toBe(lead);
+    const two = `${block({ kind: 'hourly' })}\n${block({ kind: 'hourly' })}`;
+    expect(stripSchedule(two)).toBe(`${lead}\n\n${lead}`);
+  });
+
+  test('leaves text with no schedule fence unchanged', () => {
+    for (const text of ['Plain answer.\n\n', 'a\n```js\n{"rule": 1}\n```\n', '', 'schedule ```schedule inline']) {
+      expect(stripSchedule(text)).toBe(text);
+    }
+    expect(stripSchedule(undefined)).toBe('');
+  });
+
+  test('a block-only answer becomes empty text', () => {
+    expect(stripSchedule('```schedule\n{"instruction": "x"}\n```\n')).toBe('');
+  });
 });
