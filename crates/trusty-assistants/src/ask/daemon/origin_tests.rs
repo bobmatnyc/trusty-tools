@@ -164,7 +164,7 @@ async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
         ),
     ] {
         for via in VIAS {
-            let (replies, decided) = gate_for(&[line.clone()], via).await;
+            let (replies, decided) = gate_for(std::slice::from_ref(&line), via).await;
             assert_all_refused(&replies, &decided, &format!("{case} {via:?}"));
         }
     }
