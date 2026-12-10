@@ -3,7 +3,8 @@
 Why: keeps the runner under the 500-SLOC cap; nothing here starts the session
   or the sandbox, so the selftest can drive these functions directly.
 What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
-  classify), secret redaction (secret_values, redact) and the redact-then-
+  classify and reads its tutorial-exit comment), the step verdict (judge),
+  secret redaction (secret_values, redact) and the redact-then-
   truncate step output reader (step_output), the --keep scrub of the
   runner's files (scrub_runner), the macOS sandbox profile (PROFILE), the
   session prelude (PRELUDE), the --set-env parser (parse_set_env), the
@@ -33,6 +34,9 @@ MIN_SECRET_LEN = 4
 # The session prelude. __ts_step sources one step file under set -e: a failing
 # command ends the shell with its status, which the runner reads as the step's
 # exit code. A step that turns set -e off still reports its last status.
+# __ts_step_sub runs a step that declares its exit (#12896) in a subshell under
+# set -e, so a non-zero exit ends the step, not the session; the subshell dumps
+# its own environment, so a secret it exports is still redacted.
 PRELUDE = """__ts_envdump() {
   local n
   for n in $(compgen -e); do printf '%s=%s\\0' "$n" "${!n}"; done > "$1"
@@ -45,6 +49,14 @@ __ts_step() {
   __ts_envdump "$3"
   printf '__TS_DONE__ %s\\n' "$__ts_rc"
 }
+__ts_step_sub() {
+  set +e
+  rm -f "$3"
+  ( trap '__ts_envdump "$3"' EXIT; set -e; . "$1" ) >"$2" 2>&1 </dev/null
+  __ts_rc=$?
+  [ -e "$3" ] || __ts_envdump "$3"
+  printf '__TS_DONE__ %s\\n' "$__ts_rc"
+}
 trap '__ts_envdump "RUNNER/env-exit"' EXIT
 printf '__TS_DONE__ 0\\n'
 """
@@ -54,6 +66,9 @@ printf '__TS_DONE__ 0\\n'
 FENCE_OPEN = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 BASH_LIKE = re.compile(r"^\s*(`{3,}|~{3,})\s*bash", re.IGNORECASE)
 PLATFORM_MARKERS = {"On macOS:": "mac", "On Linux:": "linux"}
+# #12896: `<!-- tutorial-exit: 1 -->` (or `0,1`) directly above a ```bash fence.
+EXPECT_EXIT = re.compile(r"^\s*<!--\s*tutorial-exit\b(.*)$")
+EXPECT_BODY = re.compile(r":\s*(\d{1,3}(?:\s*,\s*\d{1,3})*)\s*-->\s*$")
 LSOF = "/usr/sbin/lsof"
 LSOF_TIMEOUT = 120.0
 
@@ -85,13 +100,72 @@ class FenceError(ValueError):
 
 @dataclass
 class Block:
-    """One ```bash fence: its 1-based line, governing heading and platform."""
+    """One ```bash fence: its 1-based line, governing heading, platform and declared exits."""
 
     index: int
     line: int
     heading: str
     platform: str | None
     code: str
+    expect_exit: tuple[int, ...] | None = None
+
+
+@dataclass
+class StepResult:
+    """One step's transcript record; exit_code is the actual exit, None on a timeout."""
+
+    index: int
+    line: int
+    heading: str
+    platform: str | None
+    status: str
+    command: str
+    expected_exit: list[int] | None = None
+    exit_code: int | None = None
+    duration_s: float | None = None
+    output: str = ""
+    output_truncated_bytes: int = 0
+    note: str = ""
+
+
+def record(b: Block, status: str) -> StepResult:
+    """A step's transcript record, before it runs."""
+    expect = list(b.expect_exit) if b.expect_exit else None
+    return StepResult(b.index, b.line, b.heading, b.platform, status, b.code, expect)
+
+
+def judge(res: StepResult) -> None:
+    """Fail a "pass" step whose exit is not its declared exit (0 when undeclared).
+
+    A "timeout" or an already-"fail" step is left as it is.
+    Test: tutorial_sandbox_selftest.sh `expect-exit-match`, `expect-exit-mismatch`.
+    """
+    allowed = res.expected_exit or [0]
+    if res.status == "pass" and res.exit_code not in allowed:
+        res.status = "fail"
+        if res.expected_exit:
+            res.note = (f"expected exit {','.join(map(str, allowed))}, "
+                        f"got {res.exit_code}")
+
+
+def parse_expect(line: str, lineno: int) -> tuple[int, ...] | None:
+    """The exit codes a `<!-- tutorial-exit: N[,N] -->` line declares; None for other lines.
+
+    Raises FenceError for a malformed declaration or a code above 255.
+    """
+    if not (m := EXPECT_EXIT.match(line)):
+        return None
+    body = EXPECT_BODY.fullmatch(m.group(1))
+    codes = tuple(int(c) for c in body.group(1).split(",")) if body else ()
+    if not codes or max(codes) > 255:
+        raise FenceError(f"line {lineno}: expected '<!-- tutorial-exit: N -->' or "
+                         f"'<!-- tutorial-exit: N,M -->' with N in 0-255, got {line.strip()!r}")
+    return codes
+
+
+def orphan(line: int) -> FenceError:
+    """The error for a tutorial-exit comment that no ```bash fence follows."""
+    return FenceError(f"line {line}: a tutorial-exit comment not directly above a ```bash fence")
 
 
 def parse_blocks(text: str) -> list[Block]:
@@ -103,14 +177,21 @@ def parse_blocks(text: str) -> list[Block]:
     FenceError for a fence whose info string starts with `bash` but is not
     exactly `bash` (```bash{1}, ```bash title=x) and for a ```bash fence
     indented 4+ columns. The platform is set when the last non-blank line
-    before the fence is exactly a PLATFORM_MARKERS key.
+    before the fence is exactly a PLATFORM_MARKERS key. A tutorial-exit comment
+    (parse_expect) applies to the next ```bash fence; any other non-blank line or
+    fence after it first is a FenceError, so a declaration is never dropped.
     """
     lines = text.splitlines()
-    i, blocks, heading, prev = 0, [], "", ""
+    i, blocks, heading, prev, expect = 0, [], "", "", None
     if lines and lines[0].strip() == "---":
         i = next((k + 1 for k in range(1, len(lines)) if lines[k].strip() == "---"), 0)
     while i < len(lines):
         line = lines[i]
+        if (codes := parse_expect(line, i + 1)) is not None:
+            if expect:
+                raise orphan(expect[0])
+            expect, i = (i + 1, codes), i + 1
+            continue
         m = FENCE_OPEN.match(line)
         if m and m.group(2)[0] == "`" and "`" in m.group(3):
             m = None  # a backtick fence's info string cannot hold a backtick
@@ -118,6 +199,8 @@ def parse_blocks(text: str) -> list[Block]:
             if BASH_LIKE.match(line):
                 raise FenceError(f"line {i + 1}: a ```bash fence indented 4+ columns (or by a "
                                  "tab) cannot be classified; indent it 0-3 spaces")
+            if expect and line.strip():
+                raise orphan(expect[0])
             if line.startswith("## "):
                 heading = line[3:].strip()
             if line.strip():
@@ -129,6 +212,8 @@ def parse_blocks(text: str) -> list[Block]:
         if lang.startswith("bash") and lang != "bash":
             raise FenceError(f"line {start}: fence info string {info!r} is not exactly 'bash'; "
                              "the runner runs only ```bash fences")
+        if expect and lang != "bash":
+            raise orphan(expect[0])
         close = re.compile(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$")
         dedent = re.compile(r"^ {0,%d}" % indent)
         i += 1
@@ -138,9 +223,11 @@ def parse_blocks(text: str) -> list[Block]:
             i += 1
         i += 1
         if lang == "bash":
-            blocks.append(Block(len(blocks) + 1, start, heading,
-                                PLATFORM_MARKERS.get(prev), "\n".join(body) + "\n"))
-        prev = ""
+            blocks.append(Block(len(blocks) + 1, start, heading, PLATFORM_MARKERS.get(prev),
+                                "\n".join(body) + "\n", expect[1] if expect else None))
+        prev, expect = "", None
+    if expect:
+        raise orphan(expect[0])
     return blocks
 
 

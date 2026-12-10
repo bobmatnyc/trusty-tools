@@ -13,7 +13,13 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   parser cannot classify (```bash{1}, ```bash title=x, a ```bash fence indented 4+
   columns) is refused, never skipped, and so is a tutorial with no step to run on
   --platform. The run stops at the first step that exits non-zero, that ends the shell,
-  or that outlives --step-timeout.
+  or that outlives --step-timeout (status "timeout", not a wrong exit).
+  Expected exit (#12896): an HTML comment `<!-- tutorial-exit: 1 -->` (or `0,1`, codes
+  0-255) as the last non-blank line above a ```bash fence, or above its `On macOS:` line,
+  declares the exits that pass; the site renders nothing for it. Such a step runs in a
+  subshell under set -e: its exit ends the step, not the session, so a `cd`, variable or
+  function it sets does not carry to later steps. Any other exit fails the run. A comment
+  that no ```bash fence follows, or a malformed one, is refused (exit 2).
   Environment: a fresh root from mkdtemp, HOME <root>/h: /Users/Shared/.tsb/t.XXXXXXXX on
   macOS (HOME's length never depends on the user's home), ~/.tsb/t.XXXXXXXX on Linux (~ is
   the password-database home). .tsb is made 0700 and must be this user's own directory.
@@ -76,7 +82,8 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   cannot be removed is reported with its path.
   Output: <out>/transcript.json (every path under the password-database home is written as
   ~/..., so the file carries no account name) with, per step, the heading, command, exit
-  code, combined stdout+stderr (head and tail kept, --max-output bytes), and duration. Every
+  code (exit_code, null on a timeout), its declared expected_exit (null: only 0 passes),
+  combined stdout+stderr (head and tail kept, --max-output bytes), and duration. Every
   --pass-env value, whatever its name, and the value of every variable whose name matches
   TOKEN|SECRET|KEY|PASSWORD (any case, value of 4+ chars) is replaced with [REDACTED:<name>]
   in the full output BEFORE it is cut to --max-output; the runner's env dumps are deleted
@@ -85,7 +92,8 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   and no process outlived the run does stdout get its one line:
     Checked on tm <version|n/a>, <OS name> <OS version> <arch>
   where the version is `tm --version` of a `tm` installed inside the root.
-  --plan prints which fences would run on --platform and runs nothing.
+  --plan prints which fences would run on --platform, with each one's expected exit, and
+  runs nothing.
 Usage: tutorial_sandbox.py TUTORIAL.md --platform mac|linux --out DIR
          [--pass-env NAME]... [--set-env NAME=VALUE]... [--watch PATH]... [--step-timeout S]
          [--max-output BYTES] [--keep] [--plan]
@@ -116,8 +124,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import tutorial_steps as steps  # noqa: E402
 from tutorial_steps import (  # noqa: E402
-    MIN_SECRET_LEN, PRELUDE, PROFILE, Block, FenceError, diff_snapshots, home_relative, os_label,
-    parse_blocks, parse_set_env, read_envdump, redact, scrub_runner, secret_values, snapshot, step_output,
+    MIN_SECRET_LEN, PRELUDE, PROFILE, Block, FenceError, StepResult, diff_snapshots, home_relative,
+    judge, os_label, parse_blocks, parse_set_env, read_envdump, record, redact, scrub_runner,
+    secret_values, snapshot, step_output,
 )
 
 DONE = "__TS_DONE__"
@@ -149,21 +158,6 @@ ROOT_PREFIX = "t."
 
 class Refusal(Exception):
     """A usage or environment problem: exit 2."""
-
-
-@dataclass
-class StepResult:
-    index: int
-    line: int
-    heading: str
-    platform: str | None
-    status: str
-    command: str
-    exit_code: int | None = None
-    duration_s: float | None = None
-    output: str = ""
-    output_truncated_bytes: int = 0
-    note: str = ""
 
 
 @dataclass
@@ -311,10 +305,11 @@ class Session:
         n = block.index
         script, out, envf = (self.sb.runner / f"step-{n}.{s}" for s in ("sh", "out", "env"))
         script.write_text(block.code)
-        res = StepResult(n, block.line, block.heading, block.platform, "pass", block.code)
+        res = record(block, "pass")
         start = time.monotonic()
         try:
-            self._send(f"__ts_step {script} {out} {envf}\n")
+            fn = "__ts_step_sub" if block.expect_exit else "__ts_step"  # #12896: session survives
+            self._send(f"{fn} {script} {out} {envf}\n")
             res.exit_code = self._wait_done(timeout)
             if res.exit_code is None:
                 res.exit_code = self.proc.wait(timeout=10)
@@ -323,14 +318,13 @@ class Session:
                     res.status, res.note = "fail", "the step ended the shell (exit or exec)"
         except TimeoutError:
             self.kill()
-            res.exit_code, res.note = 124, f"timed out after {timeout:g}s"
+            res.status, res.note = "timeout", f"timed out after {timeout:g}s"
         except BrokenPipeError:
             res.exit_code = self.proc.wait(timeout=10)
             res.note = "the shell had already exited"
             res.status = "fail"
         res.duration_s = round(time.monotonic() - start, 3)
-        if res.exit_code != 0:
-            res.status = "fail"
+        judge(res)
         return res
 
     def kill(self) -> None:
@@ -467,7 +461,9 @@ def run(args: argparse.Namespace) -> int:
     if args.plan:
         for b in blocks:
             verdict = "run" if b in runnable else "skip"
-            print(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] {b.heading}")
+            exits = ",".join(map(str, b.expect_exit or (0,)))
+            print(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] "
+                  f"exit {exits} {b.heading}")
         return 0
     check_host(args)
     try:
@@ -499,7 +495,7 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb
     session = Session(sb)
     try:
         for b in blocks:
-            base = StepResult(b.index, b.line, b.heading, b.platform, "", b.code)
+            base = record(b, "")
             if b.platform not in (None, args.platform):
                 base.status = "skipped-platform"
             elif failed is not None:
@@ -507,7 +503,7 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb
             else:
                 base = session.run(b, args.step_timeout)
                 secrets_seen.update(secret_values(read_envdump(sb.runner / f"step-{b.index}.env")))
-                failed = base if base.status == "fail" else None
+                failed = base if base.status in ("fail", "timeout") else None
             results.append(base)
     finally:
         session.close()
@@ -520,7 +516,7 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb
     summary = f"Checked on tm {version}, {os_label(args.platform)}"
     for r in results:
         r.command = redact(r.command, secrets_seen)
-        if r.status in ("pass", "fail"):
+        if r.status in ("pass", "fail", "timeout"):
             r.output, r.output_truncated_bytes = step_output(
                 sb.runner / f"step-{r.index}.out", secrets_seen, args.max_output)
     scrub_runner(sb.runner, secrets_seen)
@@ -538,8 +534,9 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb
     transcript = home_relative(transcript, real_home())  # no account name in the file
     (args.out / "transcript.json").write_text(json.dumps(transcript, indent=2) + "\n")
     if failed is not None:
+        how = failed.note if failed.status == "timeout" else f"exited {failed.exit_code}. {failed.note}"
         print(f"FAIL: step {failed.index} (line {failed.line}, '{failed.heading}') "
-              f"exited {failed.exit_code}. {failed.note}".rstrip(), file=sys.stderr)
+              f"{how}".rstrip(), file=sys.stderr)
     if changed:
         print(f"FAIL: {len(changed)} watched host path(s) changed, first: {changed[0]}",
               file=sys.stderr)
