@@ -346,7 +346,7 @@ The repository in the run had no CI, so the first merge was refused:
 tm pr merge: refusing to merge #2 — no checks have registered yet — a merge now would land unchecked, and only `--auto` can wait for a required check (#8614); re-run `tm pr merge 2` once CI registers, or pass `--allow-no-checks` for a repo with no CI; `gh pr merge` was not called
 ```
 
-Before the merge, take the clone off the pull request branch. `tm pr merge` cleans up right after the merge, and that clean-up keeps a branch that a checkout still holds and exits `1`. This is a known bug, tracked in [issue 13251](https://github.com/bobmatnyc/trusty-tools/issues/13251):
+Before the merge, take the clone off the pull request branch. `tm pr merge` merges, then its clean-up keeps a branch that a checkout still holds and exits `1`:
 
 ```bash
 git switch --detach
