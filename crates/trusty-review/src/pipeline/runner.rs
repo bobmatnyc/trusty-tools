@@ -610,6 +610,7 @@ async fn run_pipeline(
             input.caller_context.author_intent.as_deref(),
             applied.prompt_sections(),
         ),
+        config.role_models.reviewer_max_tokens_configured, // #13226
     );
     debug!(model = %input.reviewer_model, "calling LLM reviewer");
 
@@ -675,11 +676,12 @@ async fn run_pipeline(
             max_tokens = requested_max_tokens,
             "LLM output hit the token ceiling — treating as truncated → UNKNOWN (fail-closed, #1241)"
         );
-        result.verdict = Verdict::Unknown;
-        result.error = Some(format!(
-            "review output truncated at token ceiling ({}/{} tokens) — could not review",
-            llm_resp.output_tokens, requested_max_tokens
-        ));
+        // #13226: a named partial result (Degraded), never `no_reviewer_output`.
+        truncation::mark_truncated_partial(
+            &mut result,
+            llm_resp.output_tokens,
+            requested_max_tokens,
+        );
         return abort_dry(result, config, &input, &deps, DedupClaim::Held).await;
     }
 

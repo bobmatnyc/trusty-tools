@@ -109,8 +109,8 @@ async fn an_unparsed_reply_reads_parse_failed() {
     assert!(error.starts_with("review not parsed"), "{error}");
 }
 
-/// #9310 item 1: no reviewer reply — a transport error, an empty reply, or a
-/// reply cut at the token ceiling — reads `no_reviewer_output` and UNKNOWN.
+/// #9310 item 1: no reviewer reply — a transport error or an empty reply —
+/// reads `no_reviewer_output` and UNKNOWN. #13226: a truncated reply does not.
 #[tokio::test]
 async fn no_reviewer_reply_reads_no_reviewer_output() {
     let failing = FakeLlm {
@@ -118,10 +118,9 @@ async fn no_reviewer_reply_reads_no_reviewer_output() {
         error: Some("connection refused".to_string()),
         output_tokens: None,
     };
-    let cases: [(&str, Arc<dyn LlmProvider>); 3] = [
+    let cases: [(&str, Arc<dyn LlmProvider>); 2] = [
         ("transport error", Arc::new(failing)),
         ("empty reply", text_llm("  \n")),
-        ("truncated", Arc::new(FakeLlm::truncated_at_ceiling())),
     ];
     for (case, llm) in cases {
         let json = json_of(&review_with(llm).await);
@@ -134,17 +133,79 @@ async fn no_reviewer_reply_reads_no_reviewer_output() {
 }
 
 /// #9310 D2: a reply cut at the token ceiling aborts, and its body is the
-/// verified summary for `no_reviewer_output`, never the truncated reply.
+/// verified summary, never the truncated reply. #13226: that summary names the
+/// partial result, not "no reviewer reply".
 #[tokio::test]
 async fn a_truncated_reply_body_is_the_template() {
     let result = review_with(Arc::new(FakeLlm::truncated_at_ceiling())).await;
-    assert_eq!(
-        result.verdict_status,
-        Some(crate::models::VerdictStatus::NoReviewerOutput)
-    );
+    let json = json_of(&result);
+    assert_eq!(json["verdict"], "UNKNOWN", "{json}");
+    assert_eq!(json["status"], "degraded", "{json}");
+    assert_eq!(json["verdict_status"], "parse_failed", "{json}");
     let summary = crate::pipeline::summary_template::verified_summary(&result);
     assert_eq!(result.review_body, summary);
     assert!(!result.review_body.contains("looks fine"), "{summary}");
+    assert!(
+        result
+            .review_body
+            .starts_with("Partial result, no findings: "),
+        "{summary}"
+    );
+    assert!(
+        !result.review_body.contains("no reviewer reply"),
+        "{summary}"
+    );
+}
+
+/// A reviewer that records the output-token ceiling of every request (#13226).
+struct CeilingLlm {
+    seen: std::sync::Mutex<Vec<u32>>,
+}
+
+#[async_trait]
+impl LlmProvider for CeilingLlm {
+    fn name(&self) -> &str {
+        "fake-ceiling"
+    }
+
+    async fn complete(&self, req: LlmRequest) -> Result<LlmResponse, LlmError> {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.push(req.max_tokens);
+        }
+        FakeLlm::approves().complete(req).await
+    }
+}
+
+/// #13226: `[models.reviewer].max_tokens` reaches the reviewer request; unset,
+/// the per-model default (4096 for this non-Gemini model) stays.
+#[tokio::test]
+async fn configured_max_tokens_reaches_the_reviewer_call() {
+    for (configured, expected) in [(Some(16_000), 16_000), (None, 4096)] {
+        let llm = Arc::new(CeilingLlm {
+            seen: std::sync::Mutex::new(Vec::new()),
+        });
+        let (source, _tmp) = local_diff_source(&billing_diff());
+        let input = ReviewInput {
+            diff_source: source,
+            reviewer_model: "openai/gpt-5.4-mini-20260317".to_string(),
+            write_log: false,
+            print_result: false,
+            trigger: TriggerDecision::None,
+            run_mode: RunMode::Cli,
+            allow_posting: false,
+            caller_context: CallerContext::default(),
+            surface: InvocationSurface::default(),
+        };
+        let mut config = default_config();
+        config.role_models.reviewer_max_tokens_configured = configured;
+        let verifier: Arc<dyn LlmProvider> = Arc::new(FakeVerifier {
+            judgment: "CONFIRMED",
+        });
+        let deps = ready_deps(llm.clone(), Some(verifier));
+        let _ = run_review(&config, input, deps).await;
+        let seen = llm.seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert_eq!(seen, vec![expected], "configured {configured:?}");
+    }
 }
 
 /// #9310 D2: an unparsed reply reads `parse_failed`, and its text never

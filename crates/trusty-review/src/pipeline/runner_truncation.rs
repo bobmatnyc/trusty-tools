@@ -96,4 +96,30 @@ pub(super) fn is_truncated(
     output_tokens >= threshold
 }
 
+/// Record a reply cut at the token ceiling as a named partial result (#13226).
+///
+/// Why: a truncated reply used to abort as `no_reviewer_output`, an empty
+/// result that hid why the review was missing.
+/// What: verdict `Unknown` (never APPROVE, #1241), status `Degraded`,
+/// `verdict_status` `ParseFailed` (a reply arrived; it was not parsed), and
+/// the error `partial: truncated at token ceiling (n/m), 0 findings parsed`.
+/// The summary template reads that error prefix to name the partial result.
+/// Test: `run_review_truncated_output_is_unknown`,
+/// `a_truncated_reply_body_is_the_template`.
+pub(super) fn mark_truncated_partial(
+    result: &mut crate::models::ReviewResult,
+    output_tokens: u32,
+    max_tokens: u32,
+) {
+    use crate::models::{ReviewStatus, Verdict, VerdictStatus};
+    use crate::pipeline::summary_template::TRUNCATED_PARTIAL;
+    result.verdict = Verdict::Unknown;
+    result.status = ReviewStatus::Degraded;
+    result.verdict_status = Some(VerdictStatus::ParseFailed);
+    // No salvage parser (#13226 scope): nothing from the cut reply is parsed.
+    result.error = Some(format!(
+        "{TRUNCATED_PARTIAL} ({output_tokens}/{max_tokens}), 0 findings parsed"
+    ));
+}
+
 // ─── Dedup claim gate (#5064) ────────────────────────────────────────────────

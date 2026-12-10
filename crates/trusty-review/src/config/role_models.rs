@@ -74,6 +74,10 @@ pub struct RoleModels {
     /// CLI, manifest, env, or config-file model named (#11527). Only then may
     /// the startup liveness gate fall back to `FALLBACK_VERIFIER_MODEL`.
     pub verifier_from_builtin_default: bool,
+    /// `[models.reviewer].max_tokens` when the config file sets it (#13226).
+    /// `None` leaves the reviewer call on its per-model ceiling
+    /// (`prompt::reviewer_max_tokens`); `reviewer.max_tokens` always holds a value.
+    pub reviewer_max_tokens_configured: Option<u32>,
     /// Model slugs the operator's account is authorized to invoke (#10757).
     /// Empty when neither `TRUSTY_REVIEW_AUTHORIZED_MODELS` nor
     /// `[models] authorized` names any; see [`resolve_authorized_models`].
@@ -213,6 +217,10 @@ impl RoleModels {
             verifier,
             summarizer,
             verifier_from_builtin_default,
+            // #13226: the reviewer call honors an explicit ceiling only.
+            reviewer_max_tokens_configured: file_models
+                .and_then(|f| f.reviewer.as_ref())
+                .and_then(|r| r.max_tokens),
             // #10757: model access comes from config, not a hard-coded list.
             authorized_models: resolve_authorized_models(
                 env.authorized_models.as_deref(),

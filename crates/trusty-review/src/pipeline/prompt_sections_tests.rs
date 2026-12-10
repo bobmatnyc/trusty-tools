@@ -53,6 +53,7 @@ fn user(extra: &str) -> String {
         &stock_voice(),
         false,
         extra,
+        None,
     );
     req.messages[0].content.clone()
 }

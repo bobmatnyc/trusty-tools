@@ -433,8 +433,11 @@ pub fn build_review_prompt_with_coverage(
 /// What: `extra_sections` is rendered markdown placed after `## Referenced
 /// Code` and before `## Related code`; an empty string renders nothing, so
 /// the request equals the public builder's.
+/// #13226: `configured_max_tokens` is `[models.reviewer].max_tokens`; see
+/// [`reviewer_max_tokens`].
 /// Test: `an_empty_extra_section_renders_nothing`,
-/// `supplied_issue_doc_reaches_the_reviewer_prompt`.
+/// `supplied_issue_doc_reaches_the_reviewer_prompt`,
+/// `configured_max_tokens_reaches_the_reviewer_request`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_review_prompt_with_sections(
     prompts: &ReviewerPrompts,
@@ -448,8 +451,9 @@ pub(crate) fn build_review_prompt_with_sections(
     voice_config: &VoiceConfig,
     coverage_gating_enabled: bool,
     extra_sections: &str,
+    configured_max_tokens: Option<u32>,
 ) -> LlmRequest {
-    build_review_prompt_inner(
+    let mut req = build_review_prompt_inner(
         prompts,
         owner,
         repo,
@@ -461,7 +465,10 @@ pub(crate) fn build_review_prompt_with_sections(
         voice_config,
         coverage_gating_enabled,
         extra_sections,
-    )
+    );
+    // #13226: the configured reviewer ceiling wins over the per-model default.
+    req.max_tokens = reviewer_max_tokens(configured_max_tokens, reviewer_model);
+    req
 }
 
 /// Internal implementation shared by both `build_review_prompt` variants.
@@ -522,6 +529,20 @@ fn max_tokens_for_model(reviewer_model: &str) -> u32 {
     } else {
         REVIEWER_MAX_TOKENS
     }
+}
+
+/// The reviewer call's output-token ceiling (#13226).
+///
+/// Why: `[models.reviewer].max_tokens` was ignored, so a large diff hit the
+/// fixed 4096 ceiling and the review came back truncated.
+/// What: `configured` when it is set and non-zero, else
+/// [`max_tokens_for_model`]. A zero ceiling would disable the truncation guard,
+/// so it reads as unset.
+/// Test: `reviewer_max_tokens_prefers_the_configured_ceiling`.
+pub(crate) fn reviewer_max_tokens(configured: Option<u32>, reviewer_model: &str) -> u32 {
+    configured
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| max_tokens_for_model(reviewer_model))
 }
 
 /// Minimal PR metadata needed for prompt construction.
