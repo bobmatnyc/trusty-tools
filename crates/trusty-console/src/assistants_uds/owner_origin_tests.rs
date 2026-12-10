@@ -3,7 +3,8 @@
 //! What: the production loopback guard and tailnet gate in front of the real
 //! router, and a fake ask daemon that records the request line it read, so
 //! each case asserts on the `origin` the daemon actually received. The pure
-//! decision, arm by arm, is in `owner_token_tests.rs`.
+//! decision, arm by arm, is in `owner_token_tests.rs`. #13193: the cases also
+//! assert the `owner` flag the console reply carries.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::PermissionsExt;
@@ -71,8 +72,13 @@ impl PeerResolver for OneLogin {
 
 /// Serve `state`'s router through the production tailnet gate, whose whois
 /// answers `login`, and POST one ask for `id` with `token` as the owner token
-/// header when given; the status.
-async fn post_tailnet(state: AppState, id: &str, login: &'static str, token: Option<&str>) -> u16 {
+/// header when given; the status and the reply body.
+async fn post_tailnet(
+    state: AppState,
+    id: &str,
+    login: &'static str,
+    token: Option<&str>,
+) -> (u16, Value) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr: SocketAddr = listener.local_addr().expect("addr");
     let gate = Arc::new(TailnetPeerGate::new(Arc::new(OneLogin(login)), HOST_IP));
@@ -90,7 +96,9 @@ async fn post_tailnet(state: AppState, id: &str, login: &'static str, token: Opt
     if let Some(token) = token {
         req = req.header(OWNER_TOKEN_HEADER, token);
     }
-    req.send().await.expect("ask").status().as_u16()
+    let resp = req.send().await.expect("ask");
+    let status = resp.status().as_u16();
+    (status, resp.json().await.expect("reply is JSON"))
 }
 
 /// A root holding instance `id`, a `0700` data dir, and a one-shot fake
@@ -144,8 +152,14 @@ impl Seeded {
 }
 
 /// POST `body` to `id`'s ask route on a loopback listener, with this
-/// listener's own Host and Origin plus `extra` headers; the status.
-async fn post_loopback(state: AppState, id: &str, body: &str, extra: &[(&str, &str)]) -> u16 {
+/// listener's own Host and Origin plus `extra` headers; the status and the
+/// reply body.
+async fn post_loopback(
+    state: AppState,
+    id: &str,
+    body: &str,
+    extra: &[(&str, &str)],
+) -> (u16, Value) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let host = listener.local_addr().expect("addr").to_string();
     let router = guard_loopback_listener(build_router(state), &listener).expect("guard");
@@ -160,7 +174,14 @@ async fn post_loopback(state: AppState, id: &str, body: &str, extra: &[(&str, &s
         .oneshot(req.body(Body::from(body.to_owned())).expect("request"))
         .await
         .expect("response");
-    resp.status().as_u16()
+    let status = resp.status().as_u16();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    (
+        status,
+        serde_json::from_slice(&bytes).expect("reply is JSON"),
+    )
 }
 
 /// The headers a `tailscale serve` front end, or a client forging one, adds,
@@ -183,10 +204,12 @@ async fn a_loopback_ask_with_forged_owner_headers_is_not_owner() {
     let file = TokenFile::new(0o600);
     let state = seeded.state().with_assistants_owner(Some(file.owner()));
     let body = json!({ "question": "send it" }).to_string();
-    let status = post_loopback(state, "loopcase", &body, FORGED_OWNER_HEADERS).await;
+    let (status, reply) = post_loopback(state, "loopcase", &body, FORGED_OWNER_HEADERS).await;
     assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
     assert!(seen.get("origin").is_none(), "loopback forwarded {seen}");
+    // #13193: the reply says the ask ran without the owner's write tools.
+    assert_eq!(reply["owner"], false, "{reply}");
 }
 
 /// Control 2 (test c): a client-supplied `origin` body field is refused
@@ -198,7 +221,7 @@ async fn a_client_supplied_origin_field_is_refused_and_never_dials() {
     for origin in ["cli", "console"] {
         let state = seeded.state().with_assistants_owner(Some(file.owner()));
         let body = json!({ "question": "send it", "origin": origin }).to_string();
-        let status = post_loopback(state, "fieldcase", &body, &[]).await;
+        let (status, _) = post_loopback(state, "fieldcase", &body, &[]).await;
         assert_eq!(status, 400, "origin {origin}");
     }
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -214,12 +237,12 @@ async fn the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner() {
     let seeded = Seeded::new("ownercase");
     let file = TokenFile::new(0o600);
     let state = seeded.state().with_assistants_owner(Some(file.owner()));
-    assert_eq!(
-        post_tailnet(state, "ownercase", OWNER, Some(TOKEN)).await,
-        200
-    );
+    let (status, reply) = post_tailnet(state, "ownercase", OWNER, Some(TOKEN)).await;
+    assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
     assert_eq!(seen["origin"], "cli", "{seen}");
+    // #13193: the reply says the ask ran as the owner's.
+    assert_eq!(reply["owner"], true, "{reply}");
 }
 
 /// #13070: the owner's own login on the tailnet with no token header — any
@@ -229,9 +252,12 @@ async fn the_owner_login_without_the_token_is_not_owner() {
     let seeded = Seeded::new("notokencase");
     let file = TokenFile::new(0o600);
     let state = seeded.state().with_assistants_owner(Some(file.owner()));
-    assert_eq!(post_tailnet(state, "notokencase", OWNER, None).await, 200);
+    let (status, reply) = post_tailnet(state, "notokencase", OWNER, None).await;
+    assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
     assert!(seen.get("origin").is_none(), "no token forwarded {seen}");
+    // #13193: the tailnet without the token is non-owner in the reply too.
+    assert_eq!(reply["owner"], false, "{reply}");
 }
 
 /// Control 1 (test b): a tailnet login other than the configured owner's is
@@ -243,7 +269,7 @@ async fn another_tailnet_login_is_not_owner() {
     let file = TokenFile::new(0o600);
     let state = seeded.state().with_assistants_owner(Some(file.owner()));
     assert_eq!(
-        post_tailnet(state, "othercase", OTHER, Some(TOKEN)).await,
+        post_tailnet(state, "othercase", OTHER, Some(TOKEN)).await.0,
         200
     );
     let seen = seeded.daemon.await.expect("daemon task");
@@ -260,7 +286,7 @@ async fn no_owner_config_marks_nothing() {
     let seeded = Seeded::new("unsetcase");
     let state = seeded.state().with_assistants_owner(None);
     assert_eq!(
-        post_tailnet(state, "unsetcase", OWNER, Some(TOKEN)).await,
+        post_tailnet(state, "unsetcase", OWNER, Some(TOKEN)).await.0,
         200
     );
     let seen = seeded.daemon.await.expect("daemon task");

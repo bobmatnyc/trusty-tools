@@ -206,9 +206,10 @@ async fn ask_returns_the_answer_and_holds_the_write_half_open() {
     let (status, body) =
         post_ask(fx.state(), "izzie", &question("what is it?"), Some(ORIGIN)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // #13193: a loopback ask is never the owner's, and the reply says so.
     assert_eq!(
         body,
-        json!({ "instance": "izzie", "answer": "forty-two", "files": [] })
+        json!({ "instance": "izzie", "answer": "forty-two", "files": [], "owner": false })
     );
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
@@ -236,7 +237,10 @@ async fn ask_with_a_thread_id_forwards_it_and_returns_the_files() {
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(
         got,
-        json!({ "instance": "izzie", "answer": "saved", "files": ["article.md", "teaser.md"] })
+        json!({
+            "instance": "izzie", "answer": "saved", "files": ["article.md", "teaser.md"],
+            "owner": false
+        })
     );
     let seen = daemon.await.expect("daemon task");
     assert_eq!(

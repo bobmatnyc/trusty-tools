@@ -217,6 +217,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev.brief .bubble { border-style: solid; border-left: 3px solid var(--trusty-success); }
 .failure { display: block; color: var(--trusty-danger); font-size: 14px; white-space: pre-wrap; }
 .interrupted { display: block; color: var(--trusty-text-muted); font-size: 14px; font-style: italic; } /* issue 12984 */
+.no-write { margin: 4px 0 0; color: var(--trusty-text-muted); font-size: 13px; } /* issue 13193 */
 .brief h3 { margin: 0 0 var(--trusty-space-1); font-size: 15px; }
 .targets { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 .preview { margin-top: var(--trusty-space-2); padding: var(--trusty-space-2); border: 1.5px dashed var(--trusty-border-strong); border-radius: var(--trusty-radius-lg); background: var(--trusty-surface-raised); }
@@ -1133,6 +1134,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     bubble.append(f);
   }
   // #12984: a stopped turn keeps the text it stored and says it was interrupted; not a failure.
+  // #13193: the console said this turn ran without the owner's write tools; outside the reply text.
+  function noWriteNote(ev) {
+    const n = el("p", "no-write"); n.setAttribute("role", "note");
+    n.textContent = "No write tools this turn: nothing could be saved to memory.";
+    (ev.extra || ev).append(n);
+  }
   function interruptedIn(bubble) {
     const f = document.createElement("span");
     f.className = "interrupted"; f.textContent = "Interrupted: this answer was stopped before it finished.";
@@ -2243,6 +2250,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     };
     es.addEventListener("delegation", delegated);
     es.addEventListener("handoff", delegated);
+    es.addEventListener("no_write_tools", () => noWriteNote(ev)); // #13193: sent only for owner false
     const finish = (msg) => {
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
