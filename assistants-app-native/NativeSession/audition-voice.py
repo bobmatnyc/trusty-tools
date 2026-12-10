@@ -12,14 +12,23 @@ import wave
 from websockets.sync.client import connect
 
 MODEL = "gpt-realtime-2.1-mini"
+TOOLS_DIR = ".trusty-tools"
 SAMPLE = "Here’s what I found. The Mac build is ready. Would you like me to walk you through the changes?"
+
+
+def credentials_path():
+    # #13125: install_paths.py cannot be imported from an installed .app, so this
+    # applies its env rung (TRUSTY_MPM_CONFIG_DIR, else the user's base directory).
+    base = os.environ.get("TRUSTY_MPM_CONFIG_DIR", "").strip()
+    root = Path(base).expanduser() if base else Path.home()
+    return root / TOOLS_DIR / "credentials.toml"
 
 
 def credential():
     key = os.environ.get("OPENAI_API_KEY")
     if key:
         return key
-    store = Path.home() / ".trusty-tools/credentials.toml"
+    store = credentials_path()
     if store.exists() and store.stat().st_mode & 0o077 == 0:
         with store.open("rb") as f:
             key = tomllib.load(f).get("keys", {}).get("openai")
