@@ -599,7 +599,8 @@ impl AskEngine {
         let answer = self
             .with_pending_action(answer, pending_turn, &turn.calls)
             .await?;
-        let record = TurnRecord::now(question, &answer)
+        // #13225: log the question without the window's naming request.
+        let record = TurnRecord::now(owner_turns::owner_part(question), &answer)
             .with_asked_at(asked_at)
             .with_thread_key(self.thread_key.clone())
             // #13138: the origin the daemon parsed from the request, never client text.

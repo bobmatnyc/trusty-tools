@@ -373,7 +373,15 @@ pub fn replay_window(turns: &[TurnRecord], max_turns: usize, max_chars: usize) -
 /// A transcript holding `turns` (the replay window), then `question` as the
 /// new user turn. #12881: moved here from `ask/mod.rs` to keep that file
 /// under the SLOC cap.
-/// Test: `super::tests::engine_tests::a_second_ask_sees_the_first_turn`.
+///
+/// Why: #13225 — a replayed window turn taught the model to end a plain
+/// `ta ask` reply with a `thread-name:` line.
+/// What: each stored question loses the window's naming request
+/// ([`super::owner_turns::owner_part`]) and each stored answer its closing
+/// name line ([`super::writing::split_name`]); the log is not rewritten.
+/// `question` goes in unchanged, so a window turn is still asked for a name.
+/// Test: `super::tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `super::tests::turn_log_tests::replay_drops_the_naming_request_and_name_line`.
 pub(crate) fn replay(
     system: &str,
     turns: &[TurnRecord],
@@ -383,12 +391,26 @@ pub(crate) fn replay(
     let Some((first, rest)) = turns.split_first() else {
         return Transcript::seed(system, question);
     };
-    let mut transcript = Transcript::seed(system, &first.question);
-    transcript.push_assistant(Some(first.answer.clone()), &[]);
+    let mut transcript = Transcript::seed(system, replayed_question(first));
+    transcript.push_assistant(Some(replayed_answer(first)), &[]);
     for turn in rest {
-        transcript.push_user(&turn.question);
-        transcript.push_assistant(Some(turn.answer.clone()), &[]);
+        transcript.push_user(replayed_question(turn));
+        transcript.push_assistant(Some(replayed_answer(turn)), &[]);
     }
     transcript.push_user(question);
     transcript
+}
+
+/// #13225: `turn`'s question without the window's naming request.
+fn replayed_question(turn: &TurnRecord) -> &str {
+    super::owner_turns::owner_part(&turn.question)
+}
+
+/// #13225: `turn`'s answer without its closing `thread-name:` line; an answer
+/// with no name line is replayed byte for byte.
+fn replayed_answer(turn: &TurnRecord) -> String {
+    match super::writing::split_name(&turn.answer) {
+        (body, Some(_)) => body.to_string(),
+        (_, None) => turn.answer.clone(),
+    }
 }
