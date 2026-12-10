@@ -271,26 +271,53 @@ pub fn harness_dir(dir: &Path) -> PathBuf {
 /// N records in one workspace forked about 4N times, and the forks stalled the
 /// daemon's socket handlers.
 /// What: the caller owns the memo and passes it down for one pass, then drops
-/// it. A per-pass miss consults `root_cache` before probing, so a later pass
-/// forks nothing for a checkout that is still there. A `None` (a failed probe)
-/// is memoized as `None` for the pass only, and the `dir` fallback of
-/// [`harness_root`] is applied per call, so a failure reads exactly as it did
-/// when every record probed for itself.
+/// it. A `Default` memo has no static state, so a later pass probes afresh;
+/// only [`HarnessRootMemo::across_passes`] reads `root_cache`. A `None` (a
+/// failed probe) is memoized as `None` for the pass only, and the `dir`
+/// fallback of [`harness_root`] is applied per call, so a failure reads
+/// exactly as it did when every record probed for itself.
 /// Test: `one_workspace_probes_git_once_per_pass_13115`,
 /// `a_failed_probe_is_memoized_as_the_unmemoized_fallback_13115`,
 /// `memoized_harness_dir_matches_harness_dir_in_a_repo_13115`,
-/// `harness_root_probes_once_across_passes_13115`.
+/// `a_default_memo_probes_git_on_every_pass_13115`.
 #[derive(Debug, Default)]
-pub struct HarnessRootMemo(HashMap<PathBuf, Option<PathBuf>>);
+pub struct HarnessRootMemo {
+    roots: HashMap<PathBuf, Option<PathBuf>>,
+    across_passes: bool,
+}
 
 impl HarnessRootMemo {
+    /// A memo that also reads and fills the process-wide `root_cache`.
+    ///
+    /// Why: #13115. Each managed session is a linked worktree with its own key,
+    /// so the `tm health` staleness pass forked git for every session on every
+    /// read. ONLY that read-only health pass may use this. A launch must not:
+    /// a worktree path re-created as a different repository passes the cache's
+    /// stat re-check, so a new session could read another project's manifest.
+    /// What: a [`HarnessRootMemo`] whose per-pass misses consult `root_cache`
+    /// before probing, and store a probed `Some` root there.
+    /// Test: `harness_root_probes_once_across_passes_13115`,
+    /// `a_removed_worktree_is_reprobed_not_answered_stale_13115`,
+    /// `a_deleted_main_root_is_reprobed_13115`,
+    /// `a_none_answer_is_not_cached_across_passes_13115`.
+    pub fn across_passes() -> Self {
+        Self {
+            roots: HashMap::new(),
+            across_passes: true,
+        }
+    }
+
     /// [`harness_root`] for `dir`, probing git at most once per `dir`.
     pub fn harness_root(&mut self, dir: &Path) -> PathBuf {
-        // #13115: one probe set per workspace per pass, and none on a later
-        // pass while the checkout and its root are still on disk.
-        self.0
+        let across_passes = self.across_passes;
+        // #13115: one probe set per workspace per pass; an `across_passes`
+        // memo also skips the probe while the checkout and root are on disk.
+        self.roots
             .entry(dir.to_path_buf())
             .or_insert_with(|| {
+                if !across_passes {
+                    return harness_root_for(dir);
+                }
                 root_cache::get(dir).or_else(|| {
                     let root = harness_root_for(dir);
                     if let Some(root) = &root {
@@ -314,8 +341,8 @@ impl HarnessRootMemo {
 /// Why: every managed session is a linked worktree with its own key, so a
 /// per-pass memo still forked about three `git rev-parse` probes per session on
 /// every `tm health` read. The answer only changes when the checkout changes.
-/// What: a map from queried dir to root, consulted only by
-/// [`HarnessRootMemo`]; writers keep the uncached [`harness_root_for`]. Only a
+/// What: a map from queried dir to root, consulted only by a memo built with
+/// [`HarnessRootMemo::across_passes`]; every other caller probes uncached. Only a
 /// `Some` answer for a dir holding `.git` is stored, so a `git init` is seen at
 /// once. A hit is re-checked without a fork: `dir/.git` and the root must both
 /// still exist, else the entry is evicted and the caller probes. The map is
@@ -323,6 +350,7 @@ impl HarnessRootMemo {
 /// the map holds only paths, and every hit is re-checked anyway.
 /// Test: `harness_root_probes_once_across_passes_13115`,
 /// `a_removed_worktree_is_reprobed_not_answered_stale_13115`,
+/// `a_deleted_main_root_is_reprobed_13115`,
 /// `a_none_answer_is_not_cached_across_passes_13115`.
 mod root_cache {
     use std::collections::HashMap;

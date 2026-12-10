@@ -134,7 +134,7 @@ fn a_removed_worktree_is_reprobed_not_answered_stale_13115() {
 
     probe_seam::reset(false);
     assert_eq!(
-        canon(&HarnessRootMemo::default().harness_root(gone)),
+        canon(&HarnessRootMemo::across_passes().harness_root(gone)),
         canon(&main)
     );
     git(
@@ -144,7 +144,7 @@ fn a_removed_worktree_is_reprobed_not_answered_stale_13115() {
     std::fs::create_dir_all(gone).unwrap();
 
     probe_seam::reset(false);
-    let root = HarnessRootMemo::default().harness_root(gone);
+    let root = HarnessRootMemo::across_passes().harness_root(gone);
     assert!(
         probe_seam::count() > 0,
         "the removed worktree was not re-probed"
@@ -160,10 +160,10 @@ fn a_none_answer_is_not_cached_across_passes_13115() {
     let wt = &worktrees[0];
 
     probe_seam::reset(true);
-    assert_eq!(HarnessRootMemo::default().harness_root(wt), *wt);
+    assert_eq!(HarnessRootMemo::across_passes().harness_root(wt), *wt);
 
     probe_seam::reset(false);
-    let root = HarnessRootMemo::default().harness_root(wt);
+    let root = HarnessRootMemo::across_passes().harness_root(wt);
     assert!(
         probe_seam::count() > 0,
         "the failed answer was served from cache"
@@ -194,4 +194,27 @@ fn a_default_memo_probes_git_on_every_pass_13115() {
         probe_seam::count() > 0,
         "a Default memo read a root cached by an earlier pass"
     );
+}
+
+/// Test: deleting the cached main root forces a re-probe, not a stale answer.
+#[test]
+fn a_deleted_main_root_is_reprobed_13115() {
+    let base = fake_base();
+    let (main, worktrees) = repo_with_worktrees(base.path(), 1);
+    let wt = &worktrees[0];
+
+    probe_seam::reset(false);
+    assert_eq!(
+        canon(&HarnessRootMemo::across_passes().harness_root(wt)),
+        canon(&main)
+    );
+    std::fs::remove_dir_all(&main).unwrap();
+
+    probe_seam::reset(false);
+    let root = HarnessRootMemo::across_passes().harness_root(wt);
+    assert!(
+        probe_seam::count() > 0,
+        "the deleted root was not re-probed"
+    );
+    assert_eq!(root, *wt, "a deleted main root was answered from cache");
 }
