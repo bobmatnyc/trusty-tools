@@ -131,3 +131,43 @@ def test_c3_urgent_text_is_checked_and_only_the_flag_is_exempt(tmp_path, flags, 
         assert out.returncode == 0 and stub.sends() == sent(text), out
     else:
         assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout and stub.sends() == [], out
+
+
+# --- the steering hook's budget (the Architect's GO, 2026-12-10 00:00Z) ----------------
+
+# Logs each dashboard-db.py `list` and `update` call the relay's python children make.
+TRACE_SITE = """import sys, os
+a = getattr(sys, "argv", None) or []
+if a and a[0].endswith("dashboard-db.py"):
+    verb = next((v for v in a[1:] if v in ("list", "update")), None)
+    if verb:
+        with open(os.environ["STEER_TRACE"], "a") as f:
+            f.write(verb + "\\n")
+"""
+
+
+def test_a_relay_lists_items_once_and_steers_at_most_five_refs(tmp_path):
+    root = os.environ["DASHBOARD_ROOT"]
+    refs = [f"zz-Ta{i}" for i in range(1, 8)]          # 7 distinct ledger ids, each an open task
+    for i, ref in enumerate(refs, 1):
+        doc = {"kind": "task", "status": "open", "il": ref, "title": "t", "progress": {"pct": 0}}
+        r = subprocess.run([sys.executable, DB, "--root", root, "set", "items", f"T0{i}", "--json", json.dumps(doc)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(TRACE_SITE)
+    trace = tmp_path / "trace.log"
+    text = f"{TEXT} " + " ".join(refs)
+    stub = SendStub(tmp_path, [box(), box(text)])
+    out = stub.send("tm-api", text, env_extra={"PYTHONPATH": str(site), "STEER_TRACE": str(trace)})
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    calls = trace.read_text().splitlines() if trace.exists() else []
+    assert calls.count("list") == 1 and calls.count("update") == 5, calls
+    steered = []
+    for i in range(1, 8):
+        got = json.loads(subprocess.run([sys.executable, DB, "--root", root, "get", "items", f"T0{i}"],
+                                        capture_output=True, text=True).stdout)
+        if (got.get("data") or got).get("steer_requests"):
+            steered.append(refs[i - 1])
+    assert steered == refs[:5]                          # the first five, in order of appearance

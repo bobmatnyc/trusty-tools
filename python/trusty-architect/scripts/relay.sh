@@ -49,8 +49,8 @@
 # never failing the relay: one JSON line {ts, session, kind: relay, text (first
 # 400 characters), task (the last Task id, or null)} is appended to
 # <inbox>/relays.jsonl (ARCHITECT_INBOX_DIR, else <root>/inbox) for the
-# dashboard Live view, and each ledger task id in the text gets a steering entry
-# through scripts/task_steer.py.
+# dashboard Live view, and the first 5 distinct ledger task ids in the text get a
+# steering entry through scripts/task_steer.py (one item list per relay).
 # Usage: scripts/relay.sh [--no-task] [--owner] [--urgent] [--kind KIND]
 #          [--queue-ok] [--stamp] [--task ID] [--no-wait] [--wait-max SECS]
 #          [--check] <session|=session:> <text>
@@ -300,7 +300,8 @@ if ! "${T[@]}" send-keys -t "=$s:" Enter; then
 fi
 echo "$s sent $(date -u +%H:%M:%SZ)"
 # #13061: the Architect's relays.jsonl line (dashboard Live view) and task_steer
-# entry for each ledger task id. Both read the full text; best effort, never fail the relay.
+# entry for the first 5 distinct ledger task ids, from one item list per relay.
+# Both read the full text; best effort, never fail the relay.
 python3 -c 'import json, os, re, sys, time
 sys.path.insert(0, sys.argv[1])
 import task_tag
@@ -314,9 +315,13 @@ try:
         f.write(json.dumps(rec) + "\n")
 except OSError:
     pass
-refs = dict.fromkeys(re.findall(r"\b[a-z][a-z0-9]{1,7}-T[0-9a-z]{2,3}\b", x))
+refs = list(dict.fromkeys(re.findall(r"\b[a-z][a-z0-9]{1,7}-T[0-9a-z]{2,3}\b", x)))[:5]
 if refs:
     import task_steer
-    for r in refs:
-        task_steer.append(r, "relayed to %s: %s" % (s, x[:120]), "tm-architect")' \
+    try:
+        items = task_steer.list_items()
+    except Exception:
+        items = None
+    for r in refs if items is not None else []:
+        task_steer.append(r, "relayed to %s: %s" % (s, x[:120]), "tm-architect", items=items)' \
   "$HERE" "$s" "$text" >/dev/null 2>&1 || true
