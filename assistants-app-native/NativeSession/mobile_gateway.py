@@ -31,12 +31,12 @@ from gateway import (
     upload_route,
     workspace_route,
 )
+# #13125: session rules live in mobile_sessions.py, shared with the prototype gateway.
+from mobile_sessions import Sessions
 
 DEFAULT_STATE = Path.home() / "Library/Application Support/Trusty Mobile Gateway"
 HEX = re.compile(r"[a-f0-9]{64}")
-NONCE = re.compile(r"[0-9a-fA-F-]{36}")
 INVITE_LIFETIME = 300
-SESSION_LIFETIME = 3600
 
 
 
@@ -225,80 +225,6 @@ class Store:
             return db.execute("DELETE FROM devices WHERE id=?", (device,)).rowcount > 0
 
 
-class Sessions:
-    """All challenges and sessions disappear on service restart; approval survives."""
-
-    def __init__(self, store):
-        self.store = store
-        self.lock = threading.Lock()
-        self.challenges = {}
-        self.sessions = {}
-
-    def prune(self):
-        now = time.monotonic()
-        for table in (self.challenges, self.sessions):
-            for token in [token for token, row in table.items() if row["expires"] <= now]:
-                del table[token]
-
-    def issue(self, key):
-        grant = self.store.grant(key)
-        if not grant:
-            return 403, {}
-        with self.lock:
-            self.prune()
-            if len(self.challenges) >= 128:
-                return 429, {}
-            challenge = secrets.token_hex(32)
-            self.challenges[challenge] = dict(key=key, grant=grant, expires=time.monotonic() + 60)
-        return 200, {"challenge": challenge}
-
-    def open(self, key, challenge, proof):
-        with self.lock:
-            self.prune()
-            row = self.challenges.get(challenge)
-            if not row or row["key"] != key or row["grant"] != self.store.grant(key):
-                return 403, {}
-            verify(public(key), proof, "\n".join(["ta-mobile-session-v1", challenge, key]))
-            del self.challenges[challenge]
-            # A new unlock replaces the preceding connection for this phone.
-            for handle in [h for h, s in self.sessions.items() if s["key"] == key]:
-                del self.sessions[handle]
-            if len(self.sessions) >= 64:
-                return 429, {}
-            handle = secrets.token_hex(32)
-            self.sessions[handle] = dict(
-                key=key, grant=row["grant"], expires=time.monotonic() + SESSION_LIFETIME, nonces=set()
-            )
-        return 200, {"session": handle, "identity": self.store.enrollment["publicKey"]}
-
-    def active(self, handle, workspace=False):
-        row = self.sessions.get(handle)
-        return (
-            row
-            and row["expires"] > time.monotonic()
-            and self.store.grant(row["key"]) == row["grant"]
-            and (not workspace or self.store.workspace_allowed(row["key"], row["grant"]))
-        )
-
-    def authorize(self, handle, nonce, method, path, body, proof):
-        with self.lock:
-            if not NONCE.fullmatch(nonce) or not self.active(handle):
-                return 401
-            row = self.sessions[handle]
-            verify(
-                public(row["key"]),
-                proof,
-                "\n".join(["ta-request-v1", handle, nonce, method, path, hashlib.sha256(body).hexdigest()]),
-            )
-            if nonce in row["nonces"]:
-                return 409
-            if len(row["nonces"]) >= 32768:
-                del self.sessions[handle]
-                return 401
-            row["nonces"].add(nonce)
-            return 200
-
-
 class MobileGateway(Gateway):
     timeout = 15
     speech_limit = 64 * 1024
@@ -330,14 +256,16 @@ class MobileGateway(Gateway):
     def workspace_allowed(self):
         handle = self.headers.get("X-TA-Session", "")
         with self.server.sessions.lock:
-            if not self.server.sessions.active(handle, workspace=True):
+            # #13125: a workspace call is a new request; a retired handle is refused.
+            if not self.server.sessions.active_for_new(handle, workspace=True):
                 return False
         self.server.track(self.connection, handle, workspace=True)
         return True
 
     def may_deliver(self):
+        # #13125: an authorized stream outlives a retire; cap and revocation still end it.
         with self.server.sessions.lock:
-            return self.server.sessions.active(
+            return self.server.sessions.stream_alive(
                 self.headers.get("X-TA-Session", ""), workspace=bool(workspace_route.fullmatch(self.path))
             )
 
@@ -376,7 +304,7 @@ class MobileGateway(Gateway):
             self.end_headers()
             self.wfile.write(body)
             return
-        mobile_paths = ("/mobile/enroll", "/mobile/challenge", "/mobile/session")
+        mobile_paths = ("/mobile/enroll", "/mobile/challenge", "/mobile/session", "/mobile/renew")
         if self.path not in mobile_paths or self.command != "POST":
             chat_route = routes.get(self.command)
             if not (chat_route and chat_route.fullmatch(self.path)) and not (
@@ -402,6 +330,10 @@ class MobileGateway(Gateway):
                 status, result = self.server.sessions.store.enroll(data["token"], data["key"])
             elif self.path == "/mobile/challenge":
                 status, result = self.server.sessions.issue(data["key"])
+            elif self.path == "/mobile/renew":
+                # #13125: renew keeps the sign-in time of the handle it replaces.
+                status, result = self.server.sessions.renew(
+                    data["key"], data["session"], data["challenge"], data["proof"])
             else:
                 status, result = self.server.sessions.open(data["key"], data["challenge"], data["proof"])
         except (KeyError, ValueError, TypeError, InvalidSignature):
@@ -455,7 +387,11 @@ class MobileServer(ThreadingHTTPServer):
             active = list(self.connections.items())
         with self.sessions.lock:
             for conn, (handle, workspace) in active:
-                if not self.sessions.active(handle, workspace):
+                try:
+                    alive = self.sessions.stream_alive(handle, workspace)
+                except Exception:  # noqa: BLE001 - #13125: a failed check shuts the stream
+                    alive = False
+                if not alive:
                     with contextlib.suppress(OSError):
                         conn.shutdown(socket.SHUT_RDWR)
 
