@@ -256,12 +256,14 @@ secrets = false   # default: true
 ```
 
 A key switches off only the checks of the policy entries that declare it; the
-rest of the guard stays on. `secrets = false` switches off the Bash-command
-checks of GP-007 (`secret-file-read`: a named secret file, a credential print,
-a pod/launchd/pm2 env dump, a launchd env plist, a computed or substituted
-read, a script body that reads a secret) and all of GP-056
-(`computed-command`). A `Read`-tool open of a secret file such as `.env`,
-GP-016, GP-008, GP-009, GP-006 and GP-005 stay on. The
+rest of the guard stays on. `secrets = false` switches off only the checks
+the cited false positives (#10567, #12361) hit: in a script a Bash command
+runs, a secret-file name in its body, a body the guard cannot read or parse,
+and a script path computed at run time (GP-007 `secret-file-read`); and all
+of GP-056 (`computed-command`). These stay on: the credential-print,
+nested-read/env-dump and launchd-plist checks, inline and in a script body; a
+secret file the command itself names (`cat .env`); a `Read`-tool open of a
+secret file; and GP-016, GP-008, GP-009, GP-006 and GP-005. The
 [guard policy table](guard-policies.md#rule-keys) lists every key and what it
 lifts.
 

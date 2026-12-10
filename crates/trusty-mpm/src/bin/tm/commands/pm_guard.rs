@@ -601,7 +601,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #8878 D8: under a bypass `pm_guard_floor` runs this same rule instead.
     // #8939: one gated decision on both paths; the Architect's `tm env` shapes pass.
     // #8625: the deny names its own audit label (`kuzu-store-read`, ruling Q7).
-    // #13183: an operator `[pm_guard.rules]` key may lift its Bash arms.
+    // #13183: an operator `[pm_guard.rules]` key may lift its script-body
+    // file-word, unread-body and computed-command arms only.
     if let Some(deny) =
         gate_secret_file_read(&refused, tool_name, tool_input, &hook_cwd, &architect).await
     {

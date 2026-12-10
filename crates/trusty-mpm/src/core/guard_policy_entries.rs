@@ -28,7 +28,8 @@ const SECRET_LOCATIONS: Option<&str> = Some("secret locations only");
 const EXACT_PANE_TARGETS: Option<&str> = Some("exact pane targets");
 const CHECKPOINT_FIRST: Option<&str> = Some("checkpoint first");
 const SHARED_TARGETS: Option<&str> = Some("shared target directories");
-// #13183: the one declaration of the `[pm_guard.rules]` key GP-007 and GP-056 share.
+// #13183: the one declaration of the `[pm_guard.rules]` key GP-007 and GP-056 share;
+// it lifts only the arms the cited false positives (#10567, #12361) hit.
 const SECRETS_KEY: &str = "secrets";
 
 /// A refusal whose audit label has no entry; still a refusal (#10641).
@@ -114,7 +115,7 @@ pub static SECRET_FILE_READ: GuardPolicy = policy(
 )
 .lifted_by(
     SECRETS_KEY,
-    "every Bash check: a named secret file, a credential print, a pod/launchd/pm2 env dump, a launchd env plist, a computed or substituted read, a script body that reads a secret; the Read-tool check stays on",
+    "in a script the Bash command runs, only: a secret-file name in its body, a body the guard cannot read or parse, a script path computed at run time. Still on: credential print, nested read and env dump, launchd plist (inline and in a script body), a secret file the command itself names, and the Read-tool check",
 );
 
 pub static KUZU_STORE_READ: GuardPolicy = policy(
@@ -507,7 +508,10 @@ pub static COMPUTED_COMMAND: GuardPolicy = policy(
     true,
     SECRET_LOCATIONS,
 )
-.lifted_by(SECRETS_KEY, "the whole check");
+.lifted_by(
+    SECRETS_KEY,
+    "the whole check: a computed command word in an sh -c, bash -c or eval string. GP-007's credential-print and launchd-plist checks stay on",
+);
 
 /// Every entry once, in id order.
 pub static POLICIES: &[&GuardPolicy] = &[

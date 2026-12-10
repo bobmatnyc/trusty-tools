@@ -142,13 +142,13 @@ mod tests {
             let on = home_with(&format!("[pm_guard.rules]\n{key} = true\n"));
             assert_eq!(check_pm_guard(on.path()).status, CheckStatus::Ok);
         }
-        // GP-007's Bash checks include the credential print.
+        // #13183 narrowing: the row says the credential print stays on.
         let key = guard_policy::rule_keys()[0];
         let home = home_with(&format!("[pm_guard.rules]\n{key} = false\n"));
         assert!(
             check_pm_guard(home.path())
                 .message
-                .contains("credential print")
+                .contains("Still on: credential print")
         );
     }
 

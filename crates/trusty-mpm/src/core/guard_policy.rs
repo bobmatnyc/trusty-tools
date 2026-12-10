@@ -216,11 +216,15 @@ pub fn render_markdown() -> String {
     ));
     for p in POLICIES {
         let roles: Vec<&str> = p.applies.iter().map(|r| r.label()).collect();
-        // #13183: an absolute rule a rule key lifts says so.
+        // #13183: an absolute rule a rule key lifts says so; the lifted
+        // checks are named under Rule keys.
         let absolute = match (p.absolute, p.rule_key) {
             (false, _) => "no".to_string(),
             (true, None) => "yes".to_string(),
-            (true, Some(k)) => format!("yes, bar rule key `{}`", k.key),
+            (true, Some(k)) => format!(
+                "yes, bar the checks rule key `{}` lifts (see Rule keys)",
+                k.key
+            ),
         };
         out.push_str(&format!(
             "| {} | `{}` | {} | {} | {} | {} | {} |\n",

@@ -45,10 +45,21 @@ fn the_table_declares_each_key_on_its_entries_only_13183() {
             p.id
         );
     }
-    // The GP-007 row names the credential-print check and keeps the Read tool.
+    // #13183 narrowing: the GP-007 row lifts only script-body arms and says
+    // the credential-print, plist and Read-tool checks stay on.
     let lifts = SECRET_FILE_READ.rule_key.expect("keyed").lifts;
-    assert!(lifts.contains("credential print"), "{lifts}");
-    assert!(lifts.contains("Read-tool check stays on"), "{lifts}");
+    assert!(
+        lifts.contains("in a script the Bash command runs, only"),
+        "{lifts}"
+    );
+    assert!(lifts.contains("Still on: credential print"), "{lifts}");
+    assert!(lifts.contains("launchd plist"), "{lifts}");
+    assert!(lifts.contains("Read-tool check"), "{lifts}");
+    let lifts = COMPUTED_COMMAND.rule_key.expect("keyed").lifts;
+    assert!(
+        lifts.contains("credential-print and launchd-plist checks stay on"),
+        "{lifts}"
+    );
 }
 
 /// #13183 AC2/AC3: only an explicit `false` lifts; a missing table, a missing

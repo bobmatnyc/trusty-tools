@@ -8,9 +8,9 @@
 //! What: [`evaluate_secret_file_read_gated`] is the one secret-read decision
 //! both deny sites call — `pm_guard` on the guarded path and `pm_guard_floor`
 //! under a bypass — so the two cannot drift. #13183: an operator
-//! `[pm_guard.rules]` key that lifts GP-007 and GP-056 skips every Bash arm
-//! below (no exemption is recorded, so nothing is audited); the kuzu rule
-//! and the Read-tool arm still run. Its order: the value-printing
+//! `[pm_guard.rules]` key that lifts GP-007 and GP-056 skips only the
+//! script-body secret-file word, unread-body and computed-command refusals;
+//! every other arm below still runs. Its order: the value-printing
 //! rules (a printed credential, the pod/launchd/pm2 env dumps, a launchd
 //! plist, and since #8879 a run script whose body reads a credential) deny
 //! unconditionally; then the #7266 file rule; then the #8625 kuzu-store
@@ -53,7 +53,9 @@ use crate::commands::pm_guard_kuzu_store::{KUZU_STORE_RULE, evaluate_kuzu_store_
 use crate::commands::pm_guard_secret_env_files::evaluate_env_plist_read;
 use crate::commands::pm_guard_secret_nested::evaluate_nested_secret_rules;
 use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
-use crate::commands::pm_guard_secret_script::evaluate_script_body_secret_read_labelled;
+use crate::commands::pm_guard_secret_script::{
+    evaluate_script_body_secret_read_labelled, evaluate_script_body_value_read,
+};
 use crate::commands::pm_guard_trust_anchor::HookEnv;
 use crate::commands::pm_guard_trust_anchor_paths::{Resolved, resolve};
 
@@ -132,8 +134,8 @@ pub(crate) const SECRET_FILE_READ_RULE: &str = "secret-file-read";
 /// `the_value_rules_run_before_the_envfile_exemption`,
 /// `every_identity_failure_denies_the_envfile_exemption`,
 /// `the_gated_decision_labels_a_kuzu_deny_and_binds_the_architect`,
-/// `secrets_off_lifts_the_bash_arms_and_records_nothing_13183`,
-/// `secrets_off_keeps_the_read_tool_and_the_other_floors_13183`.
+/// `secrets_off_lifts_the_cited_false_positives_13183`,
+/// `secrets_off_keeps_the_value_rules_the_read_tool_and_the_other_floors_13183`.
 pub(crate) fn evaluate_secret_file_read_gated(
     tool_name: &str,
     tool_input: Option<&Value>,
@@ -163,11 +165,6 @@ pub(crate) fn evaluate_secret_file_read_gated(
         };
         Some(FloorDeny { rule, reason })
     };
-    // #13183: `[pm_guard.rules]` may switch off every Bash arm below; the
-    // Read-tool arm and the kuzu rules stay on, and no exemption is recorded.
-    if command.is_some() && secret_bash_arms_lifted(gate) {
-        return kuzu();
-    }
     // 1. The value-printing rules, unconditionally: the Architect included.
     if let Some(reason) = command
         .and_then(|c| {
@@ -178,10 +175,18 @@ pub(crate) fn evaluate_secret_file_read_gated(
         return Some(secret(reason));
     }
     // #8879: a script the command runs is judged by its body. #10567: a
-    // computed command word carries its own label (GP-056).
-    if let Some((rule, reason)) =
-        command.and_then(|c| evaluate_script_body_secret_read_labelled(c, hook_cwd))
-    {
+    // computed command word carries its own label (GP-056). #13183: with
+    // `[pm_guard.rules]` lifting GP-007 and GP-056, only the body's value
+    // rules run; an unread body, a computed command word and a secret-file
+    // word in a body pass.
+    let script_body = |c: &str| {
+        if secret_bash_arms_lifted(gate) {
+            evaluate_script_body_value_read(c, hook_cwd).map(|r| (SECRET_FILE_READ_RULE, r))
+        } else {
+            evaluate_script_body_secret_read_labelled(c, hook_cwd)
+        }
+    };
+    if let Some((rule, reason)) = command.and_then(script_body) {
         return Some(FloorDeny { rule, reason });
     }
     // 2. The #7266 file rule. Its entry point re-runs the Bash value rules,
@@ -205,12 +210,12 @@ pub(crate) fn evaluate_secret_file_read_gated(
     }
 }
 
-/// Whether the operator config switches off every policy the Bash arms of
-/// [`evaluate_secret_file_read_gated`] record: GP-007 and GP-056 (#13183).
+/// Whether the operator config switches off GP-007 and GP-056, the policies
+/// the script-body arm of [`evaluate_secret_file_read_gated`] records (#13183).
 ///
 /// What: reads the config through `gate`, as the identity check does; a
 /// missing or unparseable file loads as the default, which lifts nothing.
-/// Test: `secrets_off_lifts_the_bash_arms_and_records_nothing_13183`.
+/// Test: `secrets_off_lifts_the_cited_false_positives_13183`.
 fn secret_bash_arms_lifted(gate: &ArchitectGate<'_>) -> bool {
     use trusty_mpm::core::guard_policy::{COMPUTED_COMMAND, SECRET_FILE_READ, all_lifted};
     all_lifted(

@@ -5,10 +5,12 @@
 //! every rule but the floors. Only the built binary proves both.
 //! What: the #8878 harness (`tm hook --pm-guard`, a scratch `$HOME`, an
 //! unreachable daemon). With `secrets = false` in the scratch
-//! `config.toml`, a GP-007 Bash read and a GP-056 computed command run; a
-//! `Read` of `.env` and the GP-016, GP-008, GP-006 and GP-005 fixtures still
-//! refuse. With no key, a `true` key or an unparseable file, the GP-007 Bash
-//! read still refuses.
+//! `config.toml`, the cited false positives from #10567 and #12361 (GP-007
+//! script-body refusals and a GP-056 computed command) run; a credential
+//! print, a launchd plist read, a nested dump, `cat .env.local`, a `Read` of
+//! `.env` and the GP-016, GP-008, GP-006 and GP-005 fixtures still refuse.
+//! With no key, a `true` key or an unparseable file, the GP-007 Bash read
+//! still refuses.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_rule_keys_13183::`.
 
 use trusty_common::install_paths::MPM_DIR_NAME;
@@ -18,11 +20,34 @@ use crate::tm_hook_pm_guard_trust_anchor_8878::{Fixture, bash_payload, run};
 /// No bypass, and `TRUSTY_MPM_PM_UNRESTRICTED=1`.
 const PATHS: [Option<(&str, &str)>; 2] = [None, Some(("TRUSTY_MPM_PM_UNRESTRICTED", "1"))];
 
-/// The Bash commands the key lifts: a GP-007 file read and a GP-056 computed
-/// command word.
-const LIFTED: [(&str, &str); 2] = [
-    ("cat .env.local", "GP-007"),
-    ("S=/opt/t && bash -c \"$S/run\"", "GP-056"),
+/// The cited false positives the key lifts, each a command that reads no
+/// credential (#13183): #12361 refusal 2 (computed script path), the #12361
+/// datg.py varargs `*a`, #10567 P4 (a body the parser cannot read) and the
+/// #10567 computed `sh -c` word.
+const LIFTED: [(&str, &str); 4] = [
+    ("python3 -I $D/scan.py", "GP-007"),
+    ("python3 varargs.py", "GP-007"),
+    (
+        "bash scripts/package_content.sh --version 0.1.0 --out-dir dist",
+        "GP-007",
+    ),
+    (
+        "S=/some/literal/path; nohup sh -c \"$S/gate-log --tag x\"",
+        "GP-056",
+    ),
+];
+
+/// GP-007 checks the key keeps: a credential print, a launchd plist read and
+/// a nested dump, inline and in a script body, and a secret file the command
+/// names.
+const KEPT: [&str; 7] = [
+    "security find-generic-password -s fake-svc -a fake-acct -w | head -c 50",
+    "bash cred.sh",
+    "cat ~/Library/LaunchAgents/*.plist",
+    "bash plist.sh",
+    "echo \"$(pm2 jlist)\"",
+    "bash dump.sh",
+    "cat .env.local",
 ];
 
 /// The #8878 fixture, a `.env` and `.env.local` in the project, a kuzu store,
@@ -33,6 +58,23 @@ fn fixture(extra: &str) -> Fixture {
     std::fs::write(fx.project.join(".env.local"), "FAKE=1\n").expect("env.local");
     std::fs::create_dir_all(fx.project.join(".kuzu-memory")).expect("mkdir store");
     std::fs::write(fx.project.join(".kuzu-memory/memories.db"), "kuzu").expect("store");
+    // #13183: the scripts LIFTED and KEPT run.
+    let varargs = "class Store:\n    def __exit__(self, *a):\n        return False\n";
+    std::fs::write(fx.project.join("varargs.py"), varargs).expect("varargs.py");
+    let package = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/package_content.sh"
+    );
+    std::fs::create_dir_all(fx.project.join("scripts")).expect("mkdir scripts");
+    std::fs::copy(package, fx.project.join("scripts/package_content.sh")).expect("copy");
+    for (name, line) in [
+        ("cred.sh", KEPT[0]),
+        ("plist.sh", KEPT[2]),
+        ("dump.sh", KEPT[4]),
+    ] {
+        let body = format!("#!/bin/bash\n{line}\n");
+        std::fs::write(fx.project.join(name), body).expect("script");
+    }
     let config = fx.home.join(MPM_DIR_NAME).join("config.toml");
     let mut body = std::fs::read_to_string(&config).expect("read config");
     body.push_str(extra);
@@ -64,10 +106,11 @@ fn refused_by(out: &str, id: &str) -> bool {
     out.contains("\"deny\"") && out.contains(&format!("[policy {id} "))
 }
 
-/// 🔴 REGRESSION (#13183 AC1): with `secrets = false`, each lifted command
-/// runs on the guarded path and under the bypass; with the key on it refuses.
+/// 🔴 REGRESSION (#13183 AC1): with `secrets = false`, each cited false
+/// positive runs on the guarded path and under the bypass; with the key on
+/// it refuses.
 #[test]
-fn secrets_off_lets_the_lifted_bash_commands_run_13183() {
+fn secrets_off_lets_the_cited_false_positives_run_13183() {
     let off = fixture("\n[pm_guard.rules]\nsecrets = false\n");
     let on = fixture("");
     for (command, id) in LIFTED {
@@ -84,8 +127,9 @@ fn secrets_off_lets_the_lifted_bash_commands_run_13183() {
     }
 }
 
-/// 🔴 REGRESSION (#13183 AC2): with `secrets = false`, a `Read` of `.env` and
-/// the GP-016, GP-008, GP-006 and GP-005 fixtures still refuse.
+/// 🔴 REGRESSION (#13183 AC2): with `secrets = false`, the kept GP-007 Bash
+/// checks, a `Read` of `.env` and the GP-016, GP-008, GP-006 and GP-005
+/// fixtures still refuse.
 #[test]
 fn secrets_off_keeps_the_other_checks_13183() {
     let fx = fixture("\n[pm_guard.rules]\nsecrets = false\n");
@@ -101,19 +145,23 @@ fn secrets_off_keeps_the_other_checks_13183() {
         serde_json::json!({ "file_path": anchor.display().to_string(), "content": "x" }),
     );
     // GP-007 (Read tool), GP-008, GP-006 and GP-005 hold under the bypass too.
-    let absolute = [
+    let mut absolute = vec![
         (read_env, "GP-007"),
         (bash_payload(&fx, "cat .kuzu-memory/memories.db"), "GP-008"),
         (anchor_write, "GP-006"),
         (bash_payload(&fx, "rm -rf /"), "GP-005"),
     ];
+    absolute.extend(KEPT.iter().map(|c| (bash_payload(&fx, c), "GP-007")));
     for path in PATHS {
         let env: Vec<(&str, &str)> = path.into_iter().collect();
         for (stdin, id) in &absolute {
             let out = run(&fx, stdin, &env, None);
             // On the guarded path the #12224 live-root rule runs ahead of
-            // GP-005 and may refuse `rm -rf /` first; either is a refusal.
-            let refused = if path.is_none() && *id == "GP-005" {
+            // GP-005 and may refuse `rm -rf /` first, and an earlier Bash rule
+            // may refuse a KEPT row first; either is a refusal. Under the
+            // bypass only the floors run, so the policy id must match.
+            let kept = KEPT.iter().any(|c| *stdin == bash_payload(&fx, c));
+            let refused = if path.is_none() && (*id == "GP-005" || kept) {
                 out.contains("\"deny\"")
             } else {
                 refused_by(&out, id)
