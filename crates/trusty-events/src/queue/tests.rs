@@ -10,19 +10,20 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 use super::database::{DATABASE_FILE, MESSAGES, RedbStore};
-use super::store::{AckOutcome, Published, QueueError, QueueStore};
+use super::store::{AckOutcome, Expired, Published, QueueError, QueueStore, RedriveOutcome};
 use super::wire::{
     METHOD_QUEUE_ACK, METHOD_QUEUE_PUBLISH, METHOD_QUEUE_STREAM, MessageStatus, QueuedMessage,
+    RecipientState,
 };
 use super::{MAX_QUEUE_STREAMS, Queue, STREAM_BUSY};
 use crate::bus::{EventBus, EventBusConfig};
 use crate::serve::{Connection, ServeLimits, handle_connection};
 
 const BOUND: Duration = Duration::from_secs(5);
-const ALICE: &str = "assistant:alice";
+pub(super) const ALICE: &str = "assistant:alice";
 
 /// A connection whose router serves `queue`.
-fn served(queue: Queue) -> Arc<Connection> {
+pub(super) fn served(queue: Queue) -> Arc<Connection> {
     let bus = Arc::new(EventBus::new(EventBusConfig::default()));
     Arc::new(Connection::with_queue(
         bus,
@@ -51,7 +52,11 @@ async fn reopened(dir: &Path) -> Queue {
 }
 
 /// Write one request line on a fresh connection; the reader of its answer.
-async fn request(shared: &Arc<Connection>, method: &str, params: Value) -> BufReader<UnixStream> {
+pub(super) async fn request(
+    shared: &Arc<Connection>,
+    method: &str,
+    params: Value,
+) -> BufReader<UnixStream> {
     let (mut client, served) = UnixStream::pair().expect("socket pair");
     let shared = Arc::clone(shared);
     tokio::spawn(async move { handle_connection(served, &shared).await });
@@ -64,7 +69,7 @@ async fn request(shared: &Arc<Connection>, method: &str, params: Value) -> BufRe
     BufReader::new(client)
 }
 
-async fn frame(reader: &mut BufReader<UnixStream>) -> Value {
+pub(super) async fn frame(reader: &mut BufReader<UnixStream>) -> Value {
     let mut line = String::new();
     let read = tokio::time::timeout(BOUND, reader.read_line(&mut line))
         .await
@@ -75,7 +80,7 @@ async fn frame(reader: &mut BufReader<UnixStream>) -> Value {
 }
 
 /// A unary call's whole response frame.
-async fn call(shared: &Arc<Connection>, method: &str, params: Value) -> Value {
+pub(super) async fn call(shared: &Arc<Connection>, method: &str, params: Value) -> Value {
     frame(&mut request(shared, method, params).await).await
 }
 
@@ -89,11 +94,11 @@ async fn ack(shared: &Arc<Connection>, id: &str) -> Value {
     call(shared, METHOD_QUEUE_ACK, params).await
 }
 
-async fn stream(shared: &Arc<Connection>, recipient: &str) -> BufReader<UnixStream> {
+pub(super) async fn stream(shared: &Arc<Connection>, recipient: &str) -> BufReader<UnixStream> {
     request(shared, METHOD_QUEUE_STREAM, json!({"recipient": recipient})).await
 }
 
-async fn next_message(reader: &mut BufReader<UnixStream>) -> QueuedMessage {
+pub(super) async fn next_message(reader: &mut BufReader<UnixStream>) -> QueuedMessage {
     let frame = frame(reader).await;
     assert_eq!(frame["stream"], "item", "expected an item frame: {frame}");
     serde_json::from_value(frame["result"].clone()).expect("a QueuedMessage")
@@ -123,18 +128,18 @@ async fn first_message_retrying(
 }
 
 /// No frame arrives on `reader` within a short wait.
-async fn assert_quiet(reader: &mut BufReader<UnixStream>) {
+pub(super) async fn assert_quiet(reader: &mut BufReader<UnixStream>) {
     let mut line = String::new();
     let read = tokio::time::timeout(Duration::from_millis(200), reader.read_line(&mut line)).await;
     assert!(read.is_err(), "expected no frame, got {line}");
 }
 
-fn result(response: &Value) -> &Value {
+pub(super) fn result(response: &Value) -> &Value {
     assert!(response.get("error").is_none(), "{response}");
     &response["result"]
 }
 
-fn error_message(response: &Value) -> String {
+pub(super) fn error_message(response: &Value) -> String {
     assert!(
         response.get("result").is_none(),
         "expected an error: {response}"
@@ -147,7 +152,7 @@ fn error_message(response: &Value) -> String {
 
 fn pending(store: &RedbStore) -> Vec<String> {
     store
-        .pending(ALICE, 0, 100)
+        .queued_ok(ALICE)
         .expect("read pending")
         .into_iter()
         .map(|m| m.message_id)
@@ -217,7 +222,7 @@ async fn publish_returns_only_after_durable_commit() {
 async fn kill_between_commit_and_stream_send_delivers_once_after_restart() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
-    store.publish(ALICE, "m1", json!(1)).expect("publish");
+    store.put(ALICE, "m1", json!(1)).expect("publish");
     drop(store); // the daemon dies before any stream sends it
 
     let shared = served(database_queue(tmp.path()));
@@ -256,7 +261,7 @@ async fn backlog_drains_in_order_on_reconnect() {
     // More than one stream batch.
     let ids: Vec<String> = (0..150).map(|n| format!("m{n:03}")).collect();
     for id in &ids {
-        store.publish(ALICE, id, json!(id)).expect("publish");
+        store.put(ALICE, id, json!(id)).expect("publish");
     }
     drop(store);
 
@@ -315,20 +320,20 @@ async fn a_message_published_while_streaming_arrives_live() {
 fn a_restart_keeps_an_unacked_message() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
-    store.publish(ALICE, "kept", json!("p")).expect("publish");
-    store.publish(ALICE, "done", json!("q")).expect("publish");
+    store.put(ALICE, "kept", json!("p")).expect("publish");
+    store.put(ALICE, "done", json!("q")).expect("publish");
     assert_eq!(
-        store.ack(ALICE, "done").expect("ack"),
+        store.acked(ALICE, "done").expect("ack"),
         AckOutcome::Delivered
     );
     drop(store);
 
     let reopened = RedbStore::open(tmp.path()).expect("reopen");
     assert_eq!(pending(&reopened), ["kept"]);
-    let next = reopened.publish(ALICE, "new", json!(0)).expect("publish");
+    let next = reopened.put(ALICE, "new", json!(0)).expect("publish");
     assert!(!next.duplicate);
     let seqs: Vec<u64> = reopened
-        .pending(ALICE, 0, 10)
+        .queued_ok(ALICE)
         .expect("pending")
         .iter()
         .map(|m| m.seq)
@@ -340,17 +345,17 @@ fn a_restart_keeps_an_unacked_message() {
 fn a_duplicate_publish_is_stored_once() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
-    let first = store.publish(ALICE, "m", json!("first")).expect("publish");
+    let first = store.put(ALICE, "m", json!("first")).expect("publish");
     assert!(matches!(
-        store.publish(ALICE, "m", json!("second")),
+        store.put(ALICE, "m", json!("second")),
         Err(QueueError::Conflict)
     ));
-    let second = store.publish(ALICE, "m", json!("first")).expect("publish");
+    let second = store.put(ALICE, "m", json!("first")).expect("publish");
     assert_eq!(
         (first.duplicate, second.duplicate, second.status),
         (false, true, MessageStatus::Queued)
     );
-    let stored = store.pending(ALICE, 0, 10).expect("pending");
+    let stored = store.queued_ok(ALICE).expect("pending");
     assert_eq!((stored.len(), &stored[0].payload), (1, &json!("first")));
 }
 
@@ -359,7 +364,7 @@ fn the_queue_dir_is_0700_and_the_database_0600() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let dir = tmp.path().join("trusty-events").join("queue");
     let store = RedbStore::open(&dir).expect("open");
-    store.publish(ALICE, "m", json!(1)).expect("publish");
+    store.put(ALICE, "m", json!(1)).expect("publish");
     let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&dir.join(DATABASE_FILE)), 0o600);
@@ -394,10 +399,21 @@ async fn an_ack_of_an_unknown_id_is_an_error_and_changes_nothing() {
 }
 
 /// A store whose every write fails.
-struct FailingStore;
+pub(super) struct FailingStore;
+
+fn refused() -> QueueError {
+    QueueError::Database(anyhow::anyhow!("refused writes"))
+}
 
 impl QueueStore for FailingStore {
-    fn publish(&self, _: &str, _: &str, _: Value) -> Result<Published, QueueError> {
+    fn publish(
+        &self,
+        _: &str,
+        _: &str,
+        _: Value,
+        _: Option<i64>,
+        _: i64,
+    ) -> Result<Published, QueueError> {
         Err(QueueError::Io {
             action: "append to",
             path: "queue.redb".into(),
@@ -405,12 +421,53 @@ impl QueueStore for FailingStore {
         })
     }
 
-    fn pending(&self, _: &str, _: u64, _: usize) -> Result<Vec<QueuedMessage>, QueueError> {
-        Err(QueueError::Database(anyhow::anyhow!("refused writes")))
+    fn take_due(&self, _: &str, _: i64, _: usize) -> Result<Vec<QueuedMessage>, QueueError> {
+        Err(refused())
     }
 
-    fn ack(&self, _: &str, _: &str) -> Result<AckOutcome, QueueError> {
-        Err(QueueError::Database(anyhow::anyhow!("refused writes")))
+    fn release(&self, _: &str, _: i64) -> Result<(), QueueError> {
+        Err(refused())
+    }
+
+    fn ack(&self, _: &str, _: &str, _: i64) -> Result<AckOutcome, QueueError> {
+        Err(refused())
+    }
+
+    fn redrive(&self, _: &str, _: &str, _: i64) -> Result<RedriveOutcome, QueueError> {
+        Err(refused())
+    }
+
+    fn expire(&self, _: i64) -> Result<Expired, QueueError> {
+        Err(refused())
+    }
+
+    fn list(&self, _: Option<&str>, _: i64) -> Result<Vec<RecipientState>, QueueError> {
+        Err(refused())
+    }
+}
+
+/// The P1a store calls at the system clock, with no `not_before`.
+pub(super) trait AtNow {
+    fn put(&self, recipient: &str, id: &str, payload: Value) -> Result<Published, QueueError>;
+    fn acked(&self, recipient: &str, id: &str) -> Result<AckOutcome, QueueError>;
+    fn queued_ok(&self, recipient: &str) -> Result<Vec<QueuedMessage>, QueueError>;
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+impl AtNow for RedbStore {
+    fn put(&self, recipient: &str, id: &str, payload: Value) -> Result<Published, QueueError> {
+        self.publish(recipient, id, payload, None, now_ms())
+    }
+
+    fn acked(&self, recipient: &str, id: &str) -> Result<AckOutcome, QueueError> {
+        self.ack(recipient, id, now_ms())
+    }
+
+    fn queued_ok(&self, recipient: &str) -> Result<Vec<QueuedMessage>, QueueError> {
+        Ok(self.queued(recipient))
     }
 }
 
@@ -434,7 +491,7 @@ async fn a_store_write_error_is_an_rpc_error_not_a_success() {
 fn corrupt_database_is_refused() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
-    store.publish(ALICE, "kept", json!(1)).expect("publish");
+    store.put(ALICE, "kept", json!(1)).expect("publish");
     drop(store);
     let path = tmp.path().join(DATABASE_FILE);
     let mut bytes = std::fs::read(&path).expect("read");
@@ -489,12 +546,10 @@ async fn full_recipient_keeps_duplicate_receipts_and_other_recipients_available(
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
     for n in 0..super::database::MAX_PENDING {
-        store
-            .publish(ALICE, &n.to_string(), json!(0))
-            .expect("publish");
+        store.put(ALICE, &n.to_string(), json!(0)).expect("publish");
     }
     assert!(matches!(
-        store.publish(ALICE, "overflow", json!(1)),
+        store.put(ALICE, "overflow", json!(1)),
         Err(QueueError::Full)
     ));
     drop(store);
@@ -551,12 +606,12 @@ fn an_acked_record_keeps_no_payload() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
     store
-        .publish(ALICE, "m", json!({"prompt": MARKER}))
+        .put(ALICE, "m", json!({"prompt": MARKER}))
         .expect("publish");
     store
-        .publish(ALICE, "kept", json!({"prompt": MARKER}))
+        .put(ALICE, "kept", json!({"prompt": MARKER}))
         .expect("publish");
-    assert_eq!(store.ack(ALICE, "m").expect("ack"), AckOutcome::Delivered);
+    assert_eq!(store.acked(ALICE, "m").expect("ack"), AckOutcome::Delivered);
     drop(store);
 
     assert_receipt_without_payload(tmp.path(), "m");
@@ -569,9 +624,9 @@ fn a_same_content_republish_after_ack_is_delivered_without_its_payload() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
     let payload = json!({"prompt": MARKER, "n": 1});
-    store.publish(ALICE, "m", payload.clone()).expect("publish");
-    store.ack(ALICE, "m").expect("ack");
-    let again = store.publish(ALICE, "m", payload).expect("republish");
+    store.put(ALICE, "m", payload.clone()).expect("publish");
+    store.acked(ALICE, "m").expect("ack");
+    let again = store.put(ALICE, "m", payload).expect("republish");
     assert_eq!(
         again,
         Published {
@@ -589,22 +644,22 @@ fn a_different_content_republish_after_ack_is_a_conflict_across_a_reopen() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let store = RedbStore::open(tmp.path()).expect("open");
     store
-        .publish(ALICE, "m", json!({"prompt": MARKER}))
+        .put(ALICE, "m", json!({"prompt": MARKER}))
         .expect("publish");
-    store.ack(ALICE, "m").expect("ack");
+    store.acked(ALICE, "m").expect("ack");
     assert!(matches!(
-        store.publish(ALICE, "m", json!({"prompt": "other"})),
+        store.put(ALICE, "m", json!({"prompt": "other"})),
         Err(QueueError::Conflict)
     ));
     drop(store);
 
     let reopened = RedbStore::open(tmp.path()).expect("reopen");
     assert!(matches!(
-        reopened.publish(ALICE, "m", json!({"prompt": "other"})),
+        reopened.put(ALICE, "m", json!({"prompt": "other"})),
         Err(QueueError::Conflict)
     ));
     let same = reopened
-        .publish(ALICE, "m", json!({"prompt": MARKER}))
+        .put(ALICE, "m", json!({"prompt": MARKER}))
         .expect("same");
     assert_eq!(same.status, MessageStatus::Delivered);
     drop(reopened);

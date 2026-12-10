@@ -122,6 +122,8 @@ pub mod state_block;
 pub mod memory_read;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
+// #13152: forget queued per turn; several drawers ask first.
+mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
 // #12518: per-request provider usage as JSON Lines.
@@ -589,7 +591,9 @@ impl AskEngine {
         // #12832 crit 10: a handoff without the article and teaser is not done.
         let session = self.file_session();
         let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
-        let answer = self.with_pending_action(answer, pending_turn).await?;
+        let answer = self
+            .with_pending_action(answer, pending_turn, &turn.calls)
+            .await?;
         let record = TurnRecord::now(question, &answer)
             .with_asked_at(asked_at)
             .with_thread_key(self.thread_key.clone())

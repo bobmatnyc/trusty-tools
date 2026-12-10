@@ -161,7 +161,7 @@ async fn replaces_needs_the_forget_grant_and_is_refused_before_any_write() {
         &one,
         "memory_remember",
         correction.clone(),
-        false,
+        Replaces::Refused,
     )
     .await;
     assert!(refused.is_error(), "{}", refused.content());
@@ -180,7 +180,14 @@ async fn replaces_needs_the_forget_grant_and_is_refused_before_any_write() {
         [(one.namespace.clone(), "Marker is A".to_string())]
     );
 
-    let replaced = run_in_policy(daemon.socket(), &one, "memory_remember", correction, true).await;
+    let replaced = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        correction,
+        Replaces::Now,
+    )
+    .await;
     assert!(!replaced.is_error(), "{}", replaced.content());
     assert_eq!(
         texts(&drawers),
@@ -221,7 +228,7 @@ async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
         &one,
         "memory_remember",
         json!({"text": "One's fact", "replaces": [foreign]}),
-        true,
+        Replaces::Now,
     )
     .await;
     assert!(result.is_error(), "{}", result.content());
@@ -254,7 +261,7 @@ async fn an_oversized_or_blank_replaces_is_refused_before_any_write() {
             &one,
             "memory_remember",
             json!({"text": "Marker is B", "replaces": replaces}),
-            true,
+            Replaces::Now,
         )
         .await;
         assert!(result.is_error(), "{replaces}: {}", result.content());

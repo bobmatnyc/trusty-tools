@@ -114,7 +114,12 @@ fn refresh_one(state_root: &Path, dir: &Path) -> Result<bool, String> {
     if shim_dir(state_root, &parsed.verified) != dir {
         return Err("its login, host and config dir do not match its dir name".into());
     }
-    let script = shim_script(&parsed.verified, &parsed.real_gh, SHIM_TOKEN_BOUND_SECS)?;
+    let script = shim_script(
+        &parsed.verified,
+        &parsed.real_gh,
+        &shim_root(state_root),
+        SHIM_TOKEN_BOUND_SECS,
+    )?;
     if script == text {
         return Ok(false);
     }

@@ -554,7 +554,8 @@ async fn a_paraphrased_correction_is_recalled_after_the_original() {
     )
     .await;
 
-    let system = system_for(&home, &tmp, "What day do we meet?").await;
+    // #13181: drop the wall-clock date line; on a Thursday it names "Thursday" first.
+    let system = without_date_line(&system_for(&home, &tmp, "What day do we meet?").await);
     let old = system.find("Tuesday").expect("original recalled");
     let new = system.find("Thursday").expect("correction recalled");
     assert!(
@@ -589,7 +590,8 @@ async fn a_newer_correction_in_the_replay_window_leaves_no_stale_current() {
     )
     .await;
 
-    let system = system_for(&home, &tmp, "When is the meeting?").await;
+    // #13181: drop the wall-clock date line; on a Monday it names "Monday".
+    let system = without_date_line(&system_for(&home, &tmp, "When is the meeting?").await);
     assert!(!system.contains("Monday"), "Monday is replayed: {system}");
     for needle in ["Tuesday", "Thursday"] {
         assert!(
