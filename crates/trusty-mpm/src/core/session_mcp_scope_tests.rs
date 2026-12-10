@@ -558,7 +558,7 @@ impl Drop for HomeOverride {
     }
 }
 
-/// #11795 (owner ruling D51): a default session gets exactly three tm servers.
+/// #11795: a default session gets exactly three tm servers.
 ///
 /// Why: each stdio MCP server is one process per session; the default set is
 /// memory, search and mpm, and review is opt-in.

@@ -28,8 +28,8 @@ A session therefore loads:
 ### Opting in to `trusty-review` (#11795)
 
 `trusty-review` is not a default server. Each stdio MCP server is one process
-per session, so the default set is the three above (owner ruling D51). To load
-review, declare it like any other server:
+per session, so the default set is the three above. To load review, declare it
+like any other server:
 
 ```bash
 tm mcp add trusty-review -- trusty-review serve --stdio            # every session (user scope)
@@ -40,9 +40,11 @@ The entry is the same launch command tm used to add by default, so the review
 tools are unchanged. tm's launch seed never removes it. `tm mcp remove
 trusty-review` turns it off again.
 
-A host seeded by a tm release before #11795 already has a `trusty-review` entry
-in its user scope, and that entry keeps loading. Run `tm mcp remove
-trusty-review` once to drop it; tm no longer re-seeds it.
+A host seeded by a tm release before #11795 has a `trusty-review` entry in its
+user scope. On the first launch after the upgrade, tm removes that entry once,
+only when it is exactly the entry tm seeded, and logs one line. An edited
+entry stays. A marker file, `.tm-11795-review-unseeded` in the config dir,
+records that the check ran, so an opt-in added later is never removed.
 
 **`--strict-mcp-config` is not passed.** That flag makes Claude Code ignore
 every MCP source except the `--mcp-config` file, and it is what made #7422's

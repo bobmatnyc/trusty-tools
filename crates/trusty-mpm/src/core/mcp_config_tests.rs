@@ -475,6 +475,87 @@ fn seed_builtin_servers_errors_when_claude_json_is_unreadable() {
     );
 }
 
+// ─── #11795: the one-time removal of the review entry an older tm seeded ──
+
+/// Write a `.claude.json` holding the three defaults plus `review` under
+/// `trusty-review`, the shape a pre-#11795 seed left behind.
+fn plant_review(config_dir: &std::path::Path, review: Value) {
+    let mut servers = Map::new();
+    for name in BUILTIN_MANAGED_MCP_SERVERS {
+        servers.insert((*name).to_string(), builtin_server_entry(name).unwrap());
+    }
+    servers.insert(OPT_IN_BUILTIN_TRUSTY_REVIEW.to_string(), review);
+    std::fs::create_dir_all(config_dir).unwrap();
+    std::fs::write(
+        config_dir.join(CLAUDE_JSON),
+        serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": servers })).unwrap(),
+    )
+    .unwrap();
+}
+
+/// #11795: the exact old seed is removed once; a later opt-in survives.
+///
+/// Why: an upgraded host otherwise keeps starting review in every session.
+/// What: plants the old seeded entry, seeds, and asserts it is gone and the
+/// marker is written; then opts back in with the identical entry, seeds again,
+/// and asserts the opt-in stays. Fails on the pre-#11795 build, whose seed
+/// never removes an entry.
+/// Test: itself.
+#[test]
+fn seed_removes_the_old_seeded_review_entry_once_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+    plant_review(tmp.path(), canonical.clone());
+
+    let seeded = seed_builtin_servers(tmp.path()).unwrap();
+
+    assert!(seeded.is_empty(), "the three defaults were already present");
+    assert!(
+        !read_servers(tmp.path()).contains_key(review),
+        "the entry an older tm seeded must be removed on upgrade"
+    );
+    assert!(tmp.path().join(REVIEW_UNSEED_MARKER).is_file());
+
+    // The operator opts back in with the same bytes the old seed wrote.
+    add_server(tmp.path(), review, canonical.clone()).unwrap();
+    seed_builtin_servers(tmp.path()).unwrap();
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&canonical),
+        "the removal runs once; a later opt-in must survive every launch"
+    );
+}
+
+/// #11795: a review entry that differs from the old seed is the operator's.
+///
+/// Why: only the exact seeded copy is tm's to remove.
+/// What: plants a review entry with an extra env var, seeds, and asserts the
+/// entry is unchanged and the one-time check is recorded as done. Fails on the
+/// pre-#11795 build, which writes no marker.
+/// Test: itself.
+#[test]
+fn seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let mut env = Map::new();
+    env.insert("TRUSTY_REVIEW_MODEL".into(), Value::String("x".into()));
+    let edited = build_stdio_entry(review, &strings(&["serve", "--stdio"]), &env);
+    plant_review(tmp.path(), edited.clone());
+
+    seed_builtin_servers(tmp.path()).unwrap();
+
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&edited),
+        "an edited review entry must survive verbatim"
+    );
+    assert!(
+        tmp.path().join(REVIEW_UNSEED_MARKER).is_file(),
+        "the one-time check must be recorded even when it removes nothing"
+    );
+}
+
 // ─── #7422: `tm mcp add --project` writes the project's own `.mcp.json` ────
 
 /// A project with no `.mcp.json` gets one, holding just this server.
