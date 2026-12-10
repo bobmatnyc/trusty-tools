@@ -1086,18 +1086,13 @@ fn prepare_managed_config_writes_no_mcp_json_and_no_approval() {
         "no MCP name may be pre-approved on the daemon path: {entry}"
     );
 
-    // The four builtins stay reachable — declared once in the user-scope map
+    // The three default builtins (#11795) stay reachable — declared once in the user-scope map
     // `seed_builtin_servers` writes (#5406), which is what the relocated spawn
     // reads under `--setting-sources user,project,local`.
     let servers = value["mcpServers"]
         .as_object()
         .expect("the user-scope mcpServers map is seeded");
-    for name in [
-        "trusty-mpm",
-        "trusty-review",
-        "trusty-memory",
-        "trusty-search",
-    ] {
+    for name in ["trusty-mpm", "trusty-memory", "trusty-search"] {
         assert!(
             servers.contains_key(name),
             "{name} must be declared in user scope: {servers:?}"

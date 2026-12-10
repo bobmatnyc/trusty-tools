@@ -23,7 +23,9 @@ use crate::core::mcp_config::BUILTIN_MANAGED_MCP_SERVERS;
 /// `the_floor_names_the_registered_trusty_browser_mcp_server`.
 // #11933: `trusty-browser-mcp` is the key `tm install` registers; the bare
 // crate name `trusty-browser` matched no registered server.
-pub const EXTRA_FLOOR: &[&str] = &["claude-in-chrome", "trusty-browser-mcp"];
+// #11795: `trusty-review` left the default builtins but code-critic and
+// version-control still grant it, so an opted-in review stays undeniable.
+pub const EXTRA_FLOOR: &[&str] = &["claude-in-chrome", "trusty-browser-mcp", "trusty-review"];
 
 /// Whether `name` is a never-deny MCP server.
 ///

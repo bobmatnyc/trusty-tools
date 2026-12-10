@@ -237,15 +237,7 @@ fn builtin_mcp_server_split_unions_to_full_set() {
 #[test]
 fn managed_mcp_server_names_defaults_to_builtin() {
     let names = managed_mcp_server_names(&serde_json::json!({}));
-    assert_eq!(
-        names,
-        vec![
-            "trusty-memory",
-            "trusty-mpm",
-            "trusty-review",
-            "trusty-search"
-        ]
-    );
+    assert_eq!(names, vec!["trusty-memory", "trusty-mpm", "trusty-search"]);
 }
 
 #[test]
@@ -257,17 +249,11 @@ fn managed_mcp_server_names_unions_builtin_with_configured() {
         }
     });
     let names = managed_mcp_server_names(&config);
-    // Built-in four + the custom server, sorted + deduped (trusty-memory
+    // Built-in three (#11795) + the custom server, sorted + deduped (trusty-memory
     // appears once despite being in both the builtin list and the config).
     assert_eq!(
         names,
-        vec![
-            "aaa-custom",
-            "trusty-memory",
-            "trusty-mpm",
-            "trusty-review",
-            "trusty-search"
-        ]
+        vec!["aaa-custom", "trusty-memory", "trusty-mpm", "trusty-search"]
     );
 }
 
@@ -303,7 +289,7 @@ fn mcp_server_names_empty_when_absent() {
 // these tests pin: it inserts what is missing, it never touches what is already
 // there, and it never destroys the file it reads — which also holds OAuth state.
 
-/// The four builtin names, sorted, as `seed_builtin_servers` reports them.
+/// The default builtin names (#11795: three), sorted, as `seed_builtin_servers` reports them.
 fn all_builtins() -> Vec<String> {
     let mut names: Vec<String> = BUILTIN_MANAGED_MCP_SERVERS
         .iter()
@@ -347,7 +333,7 @@ fn seed_builtin_servers_never_overwrites_an_existing_entry() {
 
     assert_eq!(
         seeded,
-        strings(&["trusty-memory", "trusty-mpm", "trusty-review"]),
+        strings(&["trusty-memory", "trusty-mpm"]),
         "the occupied name must not be reported as seeded"
     );
     assert_eq!(

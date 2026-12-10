@@ -490,7 +490,7 @@ mod tests {
         );
     }
 
-    // WI-3 + WI-8 + #3918, retargeted by #4181: the four framework builtins
+    // WI-3 + WI-8 + #3918, retargeted by #4181: the default framework builtins (#11795: three)
     // must be declared in `.claude.json`'s user-scope `mcpServers` map — the
     // map that reaches a session without an approval prompt. This assertion
     // used to read the `.mcp.json` `ensure_mcp_config` wrote, which no session
@@ -514,36 +514,17 @@ mod tests {
         }
     }
 
-    // WI-8, retargeted: the trusty-review entry keeps its stdio transport and
-    // canonical command/args in its new home.
+    // #11795: trusty-review is opt-in, so the per-launch seed never declares it.
     #[test]
-    fn test_seeded_review_server_entry() {
+    fn test_seed_leaves_review_undeclared_11795() {
         let tmp = TempDir::new().unwrap();
         let cfg = tmp.path().to_path_buf();
         seed_builtin_mcp_servers(&cfg);
         let text = std::fs::read_to_string(cfg.join(".claude.json")).unwrap();
         let val: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let review = &val["mcpServers"]["trusty-review"];
-        assert_eq!(
-            review["type"].as_str(),
-            Some("stdio"),
-            "trusty-review transport must be stdio"
-        );
-        assert_eq!(
-            review["command"].as_str(),
-            Some("trusty-review"),
-            "trusty-review command must be 'trusty-review'"
-        );
-        let args: Vec<&str> = review["args"]
-            .as_array()
-            .expect("args must be an array")
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert_eq!(
-            args,
-            vec!["serve", "--stdio"],
-            "trusty-review args must be [\"serve\", \"--stdio\"]"
+        assert!(
+            val["mcpServers"].get("trusty-review").is_none(),
+            "trusty-review must not be seeded without an opt-in: {val}"
         );
     }
 

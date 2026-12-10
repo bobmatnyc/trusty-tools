@@ -19,11 +19,30 @@ with `claude mcp add --scope user` under that `CLAUDE_CONFIG_DIR` — or with
 A session therefore loads:
 
 1. every user-scope server in the protected `.claude.json`;
-2. tm's trusty-* builtins — `trusty-memory`, `trusty-mpm`, `trusty-review`,
+2. tm's default trusty-* builtins — `trusty-memory`, `trusty-mpm` and
    `trusty-search` — added **on top**, through the file tm passes with
    `--mcp-config`;
 3. the project's own `<workspace>/.mcp.json`, subject to Claude Code's own
    approval.
+
+### Opting in to `trusty-review` (#11795)
+
+`trusty-review` is not a default server. Each stdio MCP server is one process
+per session, so the default set is the three above (owner ruling D51). To load
+review, declare it like any other server:
+
+```bash
+tm mcp add trusty-review -- trusty-review serve --stdio            # every session (user scope)
+tm mcp add trusty-review --project -- trusty-review serve --stdio  # this project only
+```
+
+The entry is the same launch command tm used to add by default, so the review
+tools are unchanged. tm's launch seed never removes it. `tm mcp remove
+trusty-review` turns it off again.
+
+A host seeded by a tm release before #11795 already has a `trusty-review` entry
+in its user scope, and that entry keeps loading. Run `tm mcp remove
+trusty-review` once to drop it; tm no longer re-seeds it.
 
 **`--strict-mcp-config` is not passed.** That flag makes Claude Code ignore
 every MCP source except the `--mcp-config` file, and it is what made #7422's
@@ -35,7 +54,7 @@ relocated spawn) is what makes the protected dir's map count as user scope.
 
 Every spawn that relocates `CLAUDE_CONFIG_DIR` writes
 `~/.trusty-tools/trusty-mpm/session-mcp/<hash of the workspace path>.json` and
-passes it with `--mcp-config`. It holds **the four builtins and nothing else**,
+passes it with `--mcp-config`. It holds **the three default builtins and nothing else**,
 so it is identical for every project and cannot vary with trust state,
 `.mcp.json` content, or `.trusty-mpm.toml`. It is never written inside the
 repository: it lives at mode `0600` under a `0700` directory beside tm's other

@@ -59,8 +59,8 @@ fn map(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
 
 #[test]
 fn select_bare_unions_builtins() {
-    // A single user server plus the four built-ins (#3918: trusty-mpm joined
-    // the framework constant), deduped + sorted.
+    // A single user server plus the three default built-ins (#3918: trusty-mpm
+    // joined; #11795: trusty-review left), deduped + sorted.
     let servers = map(json!({
         "aaa-custom": { "type": "stdio", "command": "x", "args": [] }
     }));
@@ -68,13 +68,7 @@ fn select_bare_unions_builtins() {
     let names: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
-        vec![
-            "aaa-custom",
-            "trusty-memory",
-            "trusty-mpm",
-            "trusty-review",
-            "trusty-search"
-        ]
+        vec!["aaa-custom", "trusty-memory", "trusty-mpm", "trusty-search"]
     );
     // A built-in absent from the user config resolves via builtin_server_entry.
     let mem = targets.iter().find(|t| t.name == "trusty-memory").unwrap();

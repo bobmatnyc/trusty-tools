@@ -66,22 +66,32 @@ pub const MCP_JSON: &str = ".mcp.json";
 /// unchanged) — do NOT use it to derive an approval/trust list.** For that,
 /// see [`UNCONDITIONAL_BUILTIN_MCP_SERVERS`] / [`CONDITIONAL_BUILTIN_MCP_SERVERS`]
 /// and [`managed_mcp_server_names`].
-/// What: the sorted list `["trusty-memory","trusty-mpm","trusty-review","trusty-search"]`,
-/// matching the keys `standalone::global_config::ensure_mcp_config` writes into
-/// the managed `.mcp.json`.
-/// Test: `managed_mcp_server_names_unions_builtin_with_configured`,
+/// What: the sorted list `["trusty-memory","trusty-mpm","trusty-search"]` — the
+/// default session set [`seed_builtin_servers`] declares and
+/// `session_mcp_scope::resolve_scope` composes. `trusty-review` is opt-in; see
+/// [`OPT_IN_BUILTIN_TRUSTY_REVIEW`].
+/// Test: `default_session_mcp_set_is_exactly_memory_search_mpm_11795`,
+/// `managed_mcp_server_names_unions_builtin_with_configured`,
 /// `builtin_mcp_server_split_unions_to_full_set` (drift guard).
-pub const BUILTIN_MANAGED_MCP_SERVERS: &[&str] = &[
-    "trusty-memory",
-    "trusty-mpm",
-    "trusty-review",
-    "trusty-search",
-];
+// #11795: owner ruling D51 trims the default to three; review left this list.
+pub const BUILTIN_MANAGED_MCP_SERVERS: &[&str] = &["trusty-memory", "trusty-mpm", "trusty-search"];
+
+/// The `trusty-review` builtin, which a session loads only on opt-in.
+///
+/// Why (#11795, owner ruling D51): each stdio MCP server is one process per
+/// session, and review is the one builtin most sessions never call. It keeps a
+/// canonical [`builtin_server_entry`] so the opt-in and `tm mcp test
+/// trusty-review` launch the same command as before.
+/// What: the name. The opt-in is the standard user-scope declaration,
+/// `tm mcp add trusty-review -- trusty-review serve --stdio` (add `--project`
+/// for one project's `.mcp.json`); see `docs/reference/session-mcp-plugin-scope.md`.
+/// Test: `review_opt_in_declares_the_canonical_entry_and_survives_seeding_11795`.
+pub const OPT_IN_BUILTIN_TRUSTY_REVIEW: &str = "trusty-review";
 
 /// The builtins whose `.mcp.json` entry is force-overwritten to the canonical
 /// framework command UNCONDITIONALLY, on every `prepare_session` run — no
-/// manifest toggle can disable them (`inject_trusty_mpm_mcp` /
-/// `inject_trusty_review_mcp`).
+/// manifest toggle can disable them (`inject_trusty_mpm_mcp`). #11795 removed
+/// `trusty-review`, which is now opt-in ([`OPT_IN_BUILTIN_TRUSTY_REVIEW`]).
 ///
 /// Why (issue #3934): [`managed_mcp_server_names`]'s content-blind
 /// `enabledMcpjsonServers` approval is safe for a builtin name ONLY when
@@ -95,16 +105,11 @@ pub const BUILTIN_MANAGED_MCP_SERVERS: &[&str] = &[
 /// caller-supplied bool (`trusty_mpm_pinned` / `trusty_review_pinned`)
 /// rather than assuming success unconditionally.
 /// Test: `builtin_mcp_server_split_unions_to_full_set`.
-pub const UNCONDITIONAL_BUILTIN_MCP_SERVERS: &[&str] = &[
-    UNCONDITIONAL_BUILTIN_TRUSTY_MPM,
-    UNCONDITIONAL_BUILTIN_TRUSTY_REVIEW,
-];
+// #11795: review is opt-in, so it is no longer an unconditional builtin.
+pub const UNCONDITIONAL_BUILTIN_MCP_SERVERS: &[&str] = &[UNCONDITIONAL_BUILTIN_TRUSTY_MPM];
 
 /// The `trusty-mpm` builtin name — see [`UNCONDITIONAL_BUILTIN_MCP_SERVERS`].
 pub const UNCONDITIONAL_BUILTIN_TRUSTY_MPM: &str = "trusty-mpm";
-
-/// The `trusty-review` builtin name — see [`UNCONDITIONAL_BUILTIN_MCP_SERVERS`].
-pub const UNCONDITIONAL_BUILTIN_TRUSTY_REVIEW: &str = "trusty-review";
 
 /// The `trusty-memory` builtin name — see [`CONDITIONAL_BUILTIN_MCP_SERVERS`].
 pub const CONDITIONAL_BUILTIN_TRUSTY_MEMORY: &str = "trusty-memory";
@@ -374,6 +379,7 @@ pub fn seed_builtin_servers(config_dir: &Path) -> Result<Vec<String>> {
         .expect("mcpServers is an object — checked immediately above");
 
     let mut seeded: Vec<String> = Vec::new();
+    // #11795: trusty-review is not seeded; an entry the operator added stays.
     for name in BUILTIN_MANAGED_MCP_SERVERS {
         if servers.contains_key(*name) {
             continue;
