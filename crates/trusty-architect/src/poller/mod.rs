@@ -82,7 +82,7 @@ pub use crate::error::{CycleError, RunError};
 pub use band::{
     BAND_HOLD_FREE_GIB, BAND_HOLD_LOAD_FACTOR, BAND_OPEN_LOAD_FACTOR, BAND_REHOLD_LOAD_FACTOR,
     BAND_STOP_FREE_GIB, BAND_STOP_LOAD_FACTOR, BAND_STOP_MEM_FREE_PCT, BAND_SWAP_ACTIVE_PAGES,
-    Band, BandConfig, band_alerts, builder_band,
+    BAND_SWAP_MEM_FREE_PCT, Band, BandConfig, band_alerts, builder_band,
 };
 pub use completion::{COMPLETE_MIN_CTX_PCT, completion_alerts, il_task_complete_for};
 pub use config::{
