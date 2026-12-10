@@ -21,6 +21,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use reqwest::Url;
 use reqwest::header::HeaderValue;
 
 use super::TuiError;
@@ -49,6 +50,26 @@ pub fn token_file(env: Option<OsString>, home: Option<PathBuf>) -> Option<PathBu
 /// [`token_file`] over this process's environment and home directory.
 pub fn token_file_from_env() -> Option<PathBuf> {
     token_file(std::env::var_os(TOKEN_FILE_ENV), dirs::home_dir())
+}
+
+/// `Ok` when the owner token may go to `url`: an `https` URL, or a loopback host.
+///
+/// Why: `ta tui --url` takes any host, and plain http to another machine puts
+/// the token on the network in cleartext (#13159).
+/// What: `https` passes; otherwise `trusty_common::daemon_token::url_targets_loopback`
+/// decides: `localhost`, 127.0.0.0/8 or `::1`, and no userinfo. Anything else
+/// is [`TuiError::OwnerToken`] naming the host, so the write is never sent.
+/// Test: `owner_token::tests::the_token_goes_only_to_https_or_loopback`,
+/// `client::tests::a_write_to_a_non_loopback_http_host_sends_nothing`.
+pub fn check_target(url: &Url) -> Result<(), TuiError> {
+    // #13159: never the token in cleartext off this machine.
+    if url.scheme() == "https" || trusty_common::daemon_token::url_targets_loopback(url.as_str()) {
+        return Ok(());
+    }
+    Err(TuiError::OwnerToken(format!(
+        "refusing to send the owner token over plain http to non-loopback host {}",
+        url.host_str().unwrap_or_default()
+    )))
 }
 
 /// The [`OWNER_TOKEN_HEADER`] value read from `path`, marked sensitive.
@@ -93,5 +114,33 @@ mod tests {
         );
         assert_eq!(token_file(None, Some(home)), Some(default));
         assert_eq!(token_file(None, None), None);
+    }
+
+    // #13159: plain http only to this machine; https to any host.
+    #[test]
+    fn the_token_goes_only_to_https_or_loopback() {
+        let rows = [
+            ("http://127.0.0.1:47617/api/x", true),
+            ("http://127.9.9.9:47617/api/x", true),
+            ("http://localhost:47617/api/x", true),
+            ("http://[::1]:47617/api/x", true),
+            ("https://chat.example.test/api/x", true),
+            ("https://192.168.1.20:47617/api/x", true),
+            ("http://192.168.1.20:47617/api/x", false),
+            ("http://chat.example.test/api/x", false),
+            ("http://localhost.example.test/api/x", false),
+            ("http://127.0.0.1:47617@chat.example.test/api/x", false),
+            ("http://user@127.0.0.1:47617/api/x", false),
+        ];
+        for (url, allowed) in rows {
+            let parsed = Url::parse(url).expect("url");
+            match check_target(&parsed) {
+                Ok(()) => assert!(allowed, "{url} must be refused"),
+                Err(e) => {
+                    assert!(!allowed, "{url} must be allowed: {e}");
+                    assert!(e.to_string().contains("plain http"), "{e}");
+                }
+            }
+        }
     }
 }
