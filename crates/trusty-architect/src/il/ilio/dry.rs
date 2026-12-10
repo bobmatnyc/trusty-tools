@@ -180,8 +180,14 @@ fn dashboard_validate(op: &Json) -> Result<(), String> {
         if marked == 1 {
             return Ok(());
         }
-        let which = if marked == 0 { "no option" } else { "several options" };
-        format!("open decision has no option with recommended: true and {which} labelled \"(Recommended)\"")
+        let which = if marked == 0 {
+            "no option"
+        } else {
+            "several options"
+        };
+        format!(
+            "open decision has no option with recommended: true and {which} labelled \"(Recommended)\""
+        )
     };
     let line = format!("dashboard-db: invalid_argument: item D01: {why}");
     Err(line.chars().take(200).collect())

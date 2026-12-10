@@ -228,7 +228,11 @@ fn a_dashboard_refusal_writes_nothing() {
             "{name}: {}",
             out.stdout
         );
-        assert_eq!(fs::read(&state).unwrap(), before, "{name}: wrote the ledger");
+        assert_eq!(
+            fs::read(&state).unwrap(),
+            before,
+            "{name}: wrote the ledger"
+        );
     }
 }
 
