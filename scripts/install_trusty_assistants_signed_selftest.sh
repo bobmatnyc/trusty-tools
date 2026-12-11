@@ -42,6 +42,10 @@
 #                       and a non-zero exit (#11733)
 #     dry-run           runs neither stub and creates nothing; the printed
 #                       command shows git-CLI fetch and the fresh target dir
+#     plan-agent        (#13141) a cargo-home install runs the new
+#                       `ta plan install-agent --load` with its bin dir first
+#                       on PATH; a failing one exits 1; a scratch root skips
+#                       it; a dry run prints it and runs no ta
 #   slack-mcp mode (#12453), with stub `codesign` and `security`:
 #     slack-install     `--slack-mcp-root R --git-rev SHA` runs cargo with
 #                       trusty-channels, the feature and `--bin slack-mcp`,
@@ -152,6 +156,16 @@ if [ "${STUB_CARGO_TERM:-0}" = "1" ]; then kill -TERM "$PPID"; exit 0; fi
 mkdir -p "$root/bin"
 rm -f "$root/bin/$bin"
 printf '%s-binary\n' "$bin" > "$root/bin/$bin"
+# #13141: STUB_CARGO_TA_SCRIPT=1 installs a `ta` that records its argv and
+# first PATH entry, and exits STUB_TA_EXIT (the sign line lands after exit).
+if [ "${STUB_CARGO_TA_SCRIPT:-0}" = "1" ] && [ "$bin" = "ta" ]; then
+  cat > "$root/bin/ta" <<'TA'
+#!/bin/sh
+printf '%s\n' "$*" >> "$STUB_LOG/ta.argv"
+printf '%s\n' "${PATH%%:*}" > "$STUB_LOG/ta.path"
+exit "${STUB_TA_EXIT:-0}"
+TA
+fi
 chmod +x "$root/bin/$bin"
 if [ "$bin" = "slack-mcp" ]; then
   # #12453: the record cargo keeps, with the rev padded to a full sha.
@@ -459,6 +473,30 @@ dry_line="$(grep '\[DRY RUN\] .*cargo install --git' "$WORK/dry.out" || true)"
 [ -n "$dry_line" ] || fail "dry-run: install command not printed"
 case "$dry_line" in *"CARGO_NET_GIT_FETCH_WITH_CLI=true"*) ;; *) fail "dry-run: no git-CLI fetch [$dry_line]" ;; esac
 case "$dry_line" in *"-u CARGO_TARGET_DIR"*"--target-dir <"*) ;; *) fail "dry-run: no fresh target dir [$dry_line]" ;; esac
+
+# --- plan-agent (#13141) -------------------------------------------------
+# An install into the cargo home runs the new ta's `plan install-agent --load`
+# with its bin dir first on PATH; a failing one exits 1; a scratch root and a
+# dry run run no ta.
+chome="$(cd "$WORK/cargo-home" && pwd -P)"
+STUB_CARGO_TA_SCRIPT=1 run plan-agent --git-rev 0123abcd
+[ "$RC" -eq 0 ] || fail "plan-agent: exit $RC: $(cat "$WORK/plan-agent.out")"
+[ "$(cat "$WORK/plan-agent/ta.argv" 2>/dev/null)" = "plan install-agent --load" ] \
+  || fail "plan-agent: ta argv [$(cat "$WORK/plan-agent/ta.argv" 2>/dev/null)]"
+[ "$(cat "$WORK/plan-agent/ta.path" 2>/dev/null)" = "$chome/bin" ] \
+  || fail "plan-agent: PATH did not start with $chome/bin [$(cat "$WORK/plan-agent/ta.path" 2>/dev/null)]"
+STUB_CARGO_TA_SCRIPT=1 STUB_TA_EXIT=1 run plan-agent-fails --git-rev 0123abcd
+[ "$RC" -eq 1 ] || fail "plan-agent-fails: exit $RC, want 1"
+grep -q 'ERROR: the plan runner agent was not installed or loaded' "$WORK/plan-agent-fails.out" \
+  || fail "plan-agent-fails: no ERROR line"
+grep -q 'skipped: --root .* is not the cargo home' "$WORK/tagent-absent.out" \
+  || fail "plan-agent: a scratch root was not skipped"
+[ ! -e "$WORK/tagent-absent/ta.argv" ] || fail "plan-agent: a scratch root ran ta"
+run plan-agent-dry --git-rev 0123abcd --dry-run
+[ "$RC" -eq 0 ] || fail "plan-agent-dry: exit $RC"
+grep -q "\[DRY RUN\] PATH=$chome/bin:\$PATH $chome/bin/ta plan install-agent --load" "$WORK/plan-agent-dry.out" \
+  || fail "plan-agent-dry: command not printed"
+[ ! -e "$WORK/plan-agent-dry/ta.argv" ] && [ ! -e "$WORK/plan-agent-dry/cargo.argv" ] || fail "plan-agent-dry: a stub ran"
 
 # --- slack-mcp mode (#12453) ---------------------------------------------
 sroot="$WORK/slack/root"

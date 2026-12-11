@@ -12,6 +12,12 @@
 # `tctl sign trusty-assistants`, the single source of truth for codesign
 # flags and identifiers (#2558). This script holds no codesign logic.
 #
+#   Plan runner (#13141): an install into the cargo home then runs the new
+#   `<root>/bin/ta plan install-agent --load` (with `<root>/bin` first on
+#   PATH), which writes the plan runner's LaunchAgent with the live ask
+#   agents' TA_ASSISTANTS_DIR and loads it once. Its failure exits 1. A
+#   scratch `--root` skips this step; `--dry-run` prints the command.
+#
 #   The `tagent` guard (#11650 slice 3d): the crate still builds a one-release
 #   `tagent` alias, but this script never installs it. A launchd Slack bot
 #   runs the `tagent` that is already in the install root, and that file
@@ -109,8 +115,8 @@
 #                              scratch root.
 #
 # Exit: 0 installed (signed or not) or unchanged; 1 install failed, signer
-# could not be built, slack-mcp not signed, or `tagent` changed;
-# 2 usage error or refused argument.
+# could not be built, slack-mcp not signed, `tagent` changed, or the plan
+# runner agent was not installed or loaded; 2 usage error or refused argument.
 
 # #7812: re-exec under bash when started from zsh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
@@ -412,6 +418,30 @@ run_sign_ta() {
     info "$BIN_NAME signed (identifier=$TA_IDENTIFIER)"
 }
 
+# #13141: the plan runner's LaunchAgent goes in, and is loaded, with every real
+# install, so `ta plan` schedules run without a hand-loaded job. The installed
+# `ta` writes the plist with the live ask agents' TA_ASSISTANTS_DIR and data
+# dir, and `--load` bootstraps it once (bootout + bootstrap on a changed
+# plist). A scratch --root is skipped: its `ta` must not replace the live job.
+load_plan_agent() {
+    section "Step 3: install and load the plan runner agent ('$BIN_NAME plan install-agent --load')"
+    local cargo_home
+    cargo_home="$(physical "$CARGO_HOME_DIR")"
+    if [ "$ROOT" != "${cargo_home:-$CARGO_HOME_DIR}" ]; then
+        info "skipped: --root $ROOT is not the cargo home; a scratch $BIN_NAME must not replace the live plan job"
+        return 0
+    fi
+    if [ "$DRY_RUN" = "1" ]; then
+        info "[DRY RUN] PATH=$BIN_DIR:\$PATH $BIN_DIR/$BIN_NAME plan install-agent --load"
+        return 0
+    fi
+    if ! PATH="$BIN_DIR:$PATH" "$BIN_DIR/$BIN_NAME" plan install-agent --load; then
+        error "the plan runner agent was not installed or loaded; see the output above."
+        error "Re-run '$BIN_DIR/$BIN_NAME plan install-agent --load' once the cause is fixed."
+        exit 1
+    fi
+}
+
 main() {
     parse_args "$@"
     check_git_url
@@ -443,6 +473,7 @@ main() {
         exit 1
     fi
     info "$GUARDED_BIN guard: $guarded unchanged ($after)"
+    load_plan_agent
     info "Restart any running $BIN_NAME process to pick up the new binary."
     # #11683 (Architect ruling on AC3): an unsigned run's last line, on stdout
     # and on stderr, where the other final status lines go.
