@@ -72,6 +72,8 @@ mod source_lookup_tests;
 mod source_labels_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
+// #13322: the untrusted fence on outside tool results.
+mod tool_fence_tests;
 mod tools_tests;
 mod turn_log_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.

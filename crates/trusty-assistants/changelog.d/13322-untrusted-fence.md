@@ -1,0 +1,2 @@
+Security
+- `ta ask` now shows the model every outside tool result (Slack, Notion, mail, web pages, any MCP server) inside an `<outside_tool_result>` fence with a preamble that marks it as data, not instructions. A line of the result naming the fence tag has its `<` escaped, so content cannot close the fence early. One table, `ask::tool_fence::UNFENCED_TOOLS`, names the system tools left unfenced; any other tool, including a new one, is fenced ([#13322](https://github.com/bobmatnyc/trusty-tools/issues/13322)).
