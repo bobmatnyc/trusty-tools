@@ -501,8 +501,13 @@ const SLACK_FAILURE_A: &str = "The call failed. A Slack user token (`SLACK_USER_
 
 /// A `slack_search_messages` call as the turn's call log records it.
 fn slack_search(ok: bool) -> ToolCallRecord {
+    slack_call("slack_search_messages", ok)
+}
+
+/// A `slack-mcp` call of `tool` as the turn's call log records it.
+fn slack_call(tool: &str, ok: bool) -> ToolCallRecord {
     ToolCallRecord {
-        name: "mcp__slack-mcp__slack_search_messages".to_string(),
+        name: format!("mcp__slack-mcp__{tool}"),
         server: "slack-mcp".to_string(),
         ok,
         text: String::from(if ok { "[]" } else { "error" }),
@@ -621,4 +626,64 @@ fn a_slack_refusal_with_no_call_is_unchanged() {
     ] {
         assert_eq!(checked_for(reply, SLACK_COUNT_Q, &[]), reply);
     }
+}
+
+/// The line a Slack search count gets when only other Slack calls succeeded
+/// (#13309, pinned user text).
+const NO_SLACK_SEARCH: &str = "No Slack message search ran successfully in this turn; no search \
+     result in this reply came from Slack.";
+
+/// Why: #13309 — a result sentence naming Slack only in inline code is still
+/// a Slack result; quoted text still states no result of its own.
+/// What: the Slack name is read inside inline code, the result words are not
+/// read inside quotes or code.
+#[test]
+fn a_slack_name_in_inline_code_still_names_a_slack_result() {
+    let question = "What did the search find?";
+    for reply in [
+        "`slack_search_messages` returned 3 messages.",
+        "The `slack` search returned 0 messages.",
+    ] {
+        for calls in [vec![], vec![slack_search(false)]] {
+            let answer = checked_for(reply, question, &calls);
+            assert!(answer.starts_with(reply), "{answer}");
+            assert!(answer.ends_with(NO_SLACK), "{reply} -> {answer}");
+            assert_eq!(answer.matches(NO_SLACK).count(), 1, "{answer}");
+        }
+    }
+    let reply = "I can call `slack_read_channel`; a message saying \"the build failed\" would \
+                 show there.";
+    assert_eq!(checked_for(reply, question, &[]), reply);
+}
+
+/// Why: #13309 — when the owner asked about Slack, a message count that does
+/// not repeat the word Slack is still a Slack result.
+/// What: the same count is unchanged when the question names no Slack.
+#[test]
+fn a_message_count_in_a_slack_turn_gets_the_no_slack_line() {
+    let reply = "The search returned 3 messages.";
+    let answer = checked_for(reply, SLACK_COUNT_Q, &[]);
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(answer.ends_with(NO_SLACK), "{answer}");
+    let email = "Search my email for the launch thread.";
+    assert_eq!(checked_for(reply, email, &[]), reply);
+}
+
+/// Why: #13309 — a successful channel list backs no search count, so a
+/// failed search beside it leaves "returned 5 messages" unbacked.
+/// What: a search count after a failed search and an ok channel list gets
+/// the search line, not the no-Slack line; a non-search Slack result after
+/// the ok list, and the count after an ok search, are unchanged.
+#[test]
+fn a_slack_search_count_needs_a_successful_slack_search() {
+    let calls = [slack_search(false), slack_call("slack_list_channels", true)];
+    let reply = "Slack search returned 5 messages.";
+    let answer = checked_for(reply, SLACK_COUNT_Q, &calls);
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(answer.ends_with(NO_SLACK_SEARCH), "{answer}");
+    assert!(!answer.contains(NO_SLACK), "{answer}");
+    let listed = "Slack returned 12 channels; #launch is the busiest.";
+    assert_eq!(checked_for(listed, "List my Slack channels.", &calls), listed);
+    let searched = [slack_call("slack_list_channels", true), slack_search(true)];
+    assert_eq!(checked_for(reply, SLACK_COUNT_Q, &searched), reply);
 }
