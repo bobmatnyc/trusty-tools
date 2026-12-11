@@ -10,8 +10,10 @@
 //! daemon's credential door (`secret_source`), and
 //! refuses every key but [`SLACK_BOT_REF`]; [`SlackBot`] posts to
 //! [`SLACK_API_BASE`], a constant (never an env var); [`classify`] turns a
-//! reply into [`Posted`] or a [`SendFailure`].
-//! Test: `slack_bot_tests` in `ask_owner_tests.rs`.
+//! reply into [`Posted`] or a [`SendFailure`]. [`SlackBot::post_result`] is
+//! the `ta` result post, unfurls off (#13316).
+//! Test: `slack_bot_tests` in `ask_owner_tests.rs`; `slack_result_tests` in
+//! `result_send_tests.rs`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -47,8 +49,9 @@ pub struct Posted {
 /// tell the asker whether the owner may have seen the message.
 /// What: `Rejected` — Slack or the connection proves nothing was posted;
 /// `Unknown` — a timeout, a 5xx or an unreadable reply, so it may have been;
-/// `Unrecorded` — Slack accepted it, but the reply names no DM thread.
-/// Test: `classify_maps_status_and_body`.
+/// `Unrecorded` — Slack accepted it, but the reply names no DM thread;
+/// `RateLimited` — Slack answered 429, so nothing was posted (#13316).
+/// Test: `classify_maps_status_and_body`, `a_429_reads_retry_after_and_posts_nothing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendFailure {
     /// Nothing was posted; the text is a content-free code.
@@ -57,6 +60,12 @@ pub enum SendFailure {
     Unknown(String),
     /// It was posted, but no DM thread can be recorded.
     Unrecorded(String),
+    /// Slack answered 429: nothing was posted; retry after this many
+    /// seconds, clamped to `1..=60` (#13316).
+    RateLimited {
+        /// Seconds from `Retry-After`; 1 when the header is absent or bad.
+        retry_after_s: u64,
+    },
 }
 
 /// Posts one message. The daemon's is [`SlackBot`]; tests count calls.
@@ -96,15 +105,45 @@ impl SlackPost for SlackBot {
         channel: &str,
         text: &str,
     ) -> Result<Posted, SendFailure> {
+        self.send(
+            token,
+            &serde_json::json!({ "channel": channel, "text": text }),
+        )
+    }
+}
+
+impl SlackBot {
+    /// Post a `ta` result `text` to `channel` with every unfurl and name
+    /// link off (#13316). Blocking.
+    ///
+    /// Why: a result body is model-written; a link in it must not expand
+    /// into a preview, and no `@name` may notify anyone.
+    /// What: `chat.postMessage` with `unfurl_links`, `unfurl_media` and
+    /// `link_names` false and `parse: none`, then the [`classify`] outcome.
+    /// Test: `the_result_post_turns_every_unfurl_off`.
+    pub fn post_result(
+        &self,
+        token: &Secret<String>,
+        channel: &str,
+        text: &str,
+    ) -> Result<Posted, SendFailure> {
+        self.send(token, &result_body(channel, text))
+    }
+
+    /// One `chat.postMessage` with `body`; a 429 reads `Retry-After`.
+    fn send(
+        &self,
+        token: &Secret<String>,
+        body: &serde_json::Value,
+    ) -> Result<Posted, SendFailure> {
         let client = reqwest::blocking::Client::builder()
             .timeout(POST_TIMEOUT)
             .build()
             .map_err(|_| SendFailure::Rejected("client_build".into()))?;
-        let body = serde_json::json!({ "channel": channel, "text": text });
         let sent = client
             .post(format!("{}/chat.postMessage", self.base))
             .bearer_auth(token.expose())
-            .json(&body)
+            .json(body)
             .send();
         let resp = match sent {
             Ok(resp) => resp,
@@ -114,11 +153,45 @@ impl SlackPost for SlackBot {
             Err(_) => return Err(SendFailure::Unknown("transport".into())),
         };
         let status = resp.status().as_u16();
+        // #13316: a 429 posted nothing; the caller retries, never the daemon.
+        if status == 429 {
+            let header = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok());
+            return Err(SendFailure::RateLimited {
+                retry_after_s: retry_after_secs(header),
+            });
+        }
         let text = resp
             .text()
             .map_err(|_| SendFailure::Unknown("body".into()))?;
         classify(status, &text)
     }
+}
+
+/// The `chat.postMessage` body for a `ta` result (#13316).
+///
+/// Test: `the_result_post_turns_every_unfurl_off`.
+pub fn result_body(channel: &str, text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "channel": channel,
+        "text": text,
+        "unfurl_links": false,
+        "unfurl_media": false,
+        "link_names": false,
+        "parse": "none",
+    })
+}
+
+/// Seconds from a `Retry-After` header, clamped to `1..=60`; 1 when absent
+/// or not a whole number of seconds (#13316).
+/// Test: `a_429_reads_retry_after_and_posts_nothing`.
+pub fn retry_after_secs(header: Option<&str>) -> u64 {
+    header
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(1)
+        .clamp(1, 60)
 }
 
 /// The outcome of one `chat.postMessage` reply.
