@@ -683,7 +683,10 @@ fn a_slack_search_count_needs_a_successful_slack_search() {
     assert!(answer.ends_with(NO_SLACK_SEARCH), "{answer}");
     assert!(!answer.contains(NO_SLACK), "{answer}");
     let listed = "Slack returned 12 channels; #launch is the busiest.";
-    assert_eq!(checked_for(listed, "List my Slack channels.", &calls), listed);
+    assert_eq!(
+        checked_for(listed, "List my Slack channels.", &calls),
+        listed
+    );
     let searched = [slack_call("slack_list_channels", true), slack_search(true)];
     assert_eq!(checked_for(reply, SLACK_COUNT_Q, &searched), reply);
 }
