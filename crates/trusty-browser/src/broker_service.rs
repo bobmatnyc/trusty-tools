@@ -202,6 +202,7 @@ pub async fn browser(core: Arc<Core>, stream: UnixStream) {
         }
     };
     let stop = serve_peer(&core, &peer, &mut reader).await;
+    core.panel.deactivate(&peer.generation); // #13300
     if let Stop::Refused(r) = stop {
         let _ = peer.send(&relayed(&r)).await;
     }
@@ -240,6 +241,8 @@ async fn serve_peer(core: &Arc<Core>, peer: &Arc<Peer>, reader: &mut OwnedReadHa
     if let Err(e) = peer.send(&ack).await {
         return e.into();
     }
+    // #13300: only an acknowledged port may send panel ops or receive `panel_reply`.
+    core.panel.activate(&peer.generation);
     loop {
         let reply = tokio::select! {
             r = read_frame(reader) => r,
@@ -249,6 +252,14 @@ async fn serve_peer(core: &Arc<Core>, peer: &Arc<Peer>, reader: &mut OwnedReadHa
             Ok(r) => r,
             Err(e) => return e.into(),
         };
+        // #13300: a frame with `op` is a worker request (the side panel), not a command reply.
+        if reply.get("op").is_some() {
+            let answer = crate::panel::request(core, peer, &reply);
+            if let Err(e) = peer.send(&answer).await {
+                return e.into();
+            }
+            continue;
+        }
         let id = match request_string(&reply, "id") {
             Ok(id) => id.to_owned(),
             Err(r) => return Stop::Refused(r),

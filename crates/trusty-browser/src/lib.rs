@@ -55,8 +55,14 @@ mod pages_frames;
 mod pages_ops;
 mod pages_orphans;
 mod pages_shapes;
+// #13300: the Architect side panel on the paired extension port.
 pub mod pages_url;
 pub mod pairing;
+mod panel;
+mod panel_owner;
+mod panel_replies;
+mod panel_send;
+mod panel_state;
 pub mod peer;
 pub mod peer_conn;
 pub mod peer_darwin;

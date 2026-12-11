@@ -232,6 +232,8 @@ pub struct Core {
     pub(crate) store_stale: AtomicBool,
     /// #11371: emulated tabs, reset when their lease ends.
     pub(crate) emulation: crate::emulation::State,
+    /// #13300: the Architect side panel (threads, row records, reply queue).
+    pub(crate) panel: crate::panel::Panel,
     /// Self, for spawned tasks.
     pub this: Weak<Core>,
     inner: Mutex<Inner>,
@@ -323,6 +325,7 @@ impl Broker {
             store_io,
             store_stale: AtomicBool::new(false),
             emulation: Default::default(),
+            panel: crate::panel::Panel::open(&state),
             this: this.clone(),
             inner: Mutex::new(inner),
         });
@@ -350,6 +353,10 @@ impl Broker {
             let core = Arc::clone(&broker.core);
             broker.tasks.spawn(accept_loop(core, listener, name));
         }
+        // #13300: the panel reply tailer; stopped with the listeners in `close`.
+        broker
+            .tasks
+            .spawn(crate::panel_replies::run(Arc::clone(&broker.core)));
         Ok(broker)
     }
 
