@@ -58,7 +58,8 @@
 //!   path, no "handed off" without a done record (#12832).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `save_markdown` — [`SaveMarkdownTool`], the one write: markdown into the
-//!   thread's own file store (#12832).
+//!   thread's own file store (#12832); #12795: into a project category, or a
+//!   kept revision restored, only after the owner's yes.
 //! - `turn_settle` — the thread ask, the files session, the pending-action
 //!   block and the one save settlement of an answer (#12832).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each

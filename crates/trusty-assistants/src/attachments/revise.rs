@@ -98,8 +98,9 @@ impl AttachmentStore {
     /// not lose the bytes it replaces.
     /// What: the same row rules as [`Self::revise_markdown`]; the revision must
     /// be listed in the row and its kept bytes must match the recorded
-    /// SHA-256. The current bytes become a new revision. There is no model
-    /// tool for this.
+    /// SHA-256. The current bytes become a new revision. #12795: the model
+    /// reaches it only through `save_markdown` `restore`, after the owner's
+    /// yes (`crate::ask::save_markdown::gated`).
     /// Test: `super::tests::revise_tests::a_kept_revision_is_restored_as_a_new_revision`,
     /// `super::tests::revise_tests::a_restore_refuses_a_revision_name_that_climbs_out`.
     pub fn restore_revision(
@@ -107,6 +108,26 @@ impl AttachmentStore {
         session_id: &str,
         name: &str,
         revision: &str,
+    ) -> Result<Attachment, AttachmentError> {
+        self.restore_revision_bound(session_id, name, revision, None)
+    }
+
+    /// [`Self::restore_revision`], refused unless the file's recorded SHA-256
+    /// and the revision's recorded SHA-256 are still `expected` (current,
+    /// revision) when the lock is held.
+    ///
+    /// Why: #12795 — an owner approves one restore of one known state; a
+    /// revise between the approval and the restore must not be overwritten
+    /// by a restore the owner never saw.
+    /// What: `None` checks nothing, as [`Self::restore_revision`]; a mismatch
+    /// is [`AttachmentError::NotRevisable`] and changes nothing.
+    /// Test: `crate::ask::tests::approved_save_tests::a_restore_after_a_newer_revise_is_refused`.
+    pub fn restore_revision_bound(
+        &self,
+        session_id: &str,
+        name: &str,
+        revision: &str,
+        expected: Option<(&str, &str)>,
     ) -> Result<Attachment, AttachmentError> {
         let locked = self.lock_revisable(session_id, name)?;
         let row = &locked.document.attachments[locked.index];
@@ -116,6 +137,15 @@ impl AttachmentStore {
                 "no revision of that name is kept for it",
             ));
         };
+        // #12795: the approved state, checked under the lock.
+        if let Some((current, kept_sha)) = expected
+            && (row.sha256 != current || kept.sha256 != kept_sha)
+        {
+            return Err(not_revisable(
+                name,
+                "it changed after the restore was approved; nothing was restored",
+            ));
+        }
         let dir = revisions_dir(&locked.session_dir, &row.id);
         // #12795: the manifest is editable; only a `<n>.md` name is joined.
         let Some(stored) = kept_name(&kept.stored) else {
