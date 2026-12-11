@@ -69,7 +69,7 @@ impl Serialize for Pct {
     }
 }
 
-fn wrong(key: &str, value: &Value, want: &'static str) -> UsageError {
+pub(crate) fn wrong(key: &str, value: &Value, want: &'static str) -> UsageError {
     UsageError::WrongType {
         key: key.to_owned(),
         value: value.to_string(),

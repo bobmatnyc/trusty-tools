@@ -17,7 +17,7 @@ use std::cmp::Ordering;
 use serde_json::Value;
 
 use super::display::{dur, in_text};
-use super::ledger::{Pct, Reading, latest, latest_by_account};
+use super::ledger::{Pct, Reading, latest, latest_by_account, truthy, wrong};
 use super::utc::UtcTime;
 use crate::error::UsageError;
 use crate::poller::pyfmt::py_g;
@@ -468,8 +468,63 @@ fn iso_or_none(t: Option<UtcTime>) -> String {
     t.map_or_else(|| "None".to_owned(), UtcTime::iso)
 }
 
+/// `FABLE_SWITCH`: the Fable weekly meter that alerts "switch to Opus" (owner 2026-12-07).
+pub const FABLE_SWITCH: f64 = 95.0;
+/// `FABLE_RESET_TOL`: reset times this close are the same weekly window.
+const FABLE_RESET_TOL: f64 = 10.0 * 60.0;
+
+/// Why: only a `/usage` capture records the Fable weekly figure, so the
+/// alert reads the newest row that has one (#12294 C3, freeze 2b2096bf06).
+/// What: `fable_pct(rows, account, cur)`: `None` when the current weekly
+/// reset is unknown or passed; else the newest `account` row whose
+/// `weekly_models.fable` is not null, provided its `resetwk` lies within
+/// [`FABLE_RESET_TOL`] of the current one (else `None`, no older row read).
+/// Test: `fable_alert_matches_the_freeze_goldens`.
+///
+/// # Errors
+/// What the script raises: a truthy non-object `weekly_models` or non-string
+/// `resetwk` (`WrongType`), an unparsable `resetwk` (`BadTime`).
+fn fable_pct(
+    rows: &[Reading],
+    account: &str,
+    cur: &Effective,
+) -> Result<Option<Value>, UsageError> {
+    let Some(rw) = cur.resetwk.filter(|_| !cur.inferredwk) else {
+        return Ok(None);
+    };
+    for r in rows.iter().rev() {
+        let v = match r.get("weekly_models") {
+            Value::Object(m) => m.get("fable").unwrap_or(&Value::Null),
+            w if truthy(w) => return Err(wrong("weekly_models", w, "an object")),
+            _ => &Value::Null,
+        };
+        if r.account != account || v.is_null() {
+            continue;
+        }
+        let rr = match r.get("resetwk") {
+            Value::String(s) if !s.is_empty() => Some(UtcTime::parse_iso(s)?),
+            w if truthy(w) => return Err(wrong("resetwk", w, "a string")),
+            _ => None,
+        };
+        let same = rr.is_some_and(|rr| rr.seconds_since(rw).abs() <= FABLE_RESET_TOL);
+        return Ok(same.then(|| v.clone()));
+    }
+    Ok(None)
+}
+
+/// `fab >= FABLE_SWITCH` and `f"{fab:g}"`: a number (a bool as 0/1) compares;
+/// anything else raises `TypeError` in the comparison.
+fn fable_over(fab: &Value) -> Result<Option<String>, UsageError> {
+    let x = match fab {
+        Value::Number(n) => n.as_f64().unwrap_or(f64::INFINITY),
+        Value::Bool(b) => f64::from(u8::from(*b)),
+        other => return Err(wrong("weekly_models.fable", other, "a number")),
+    };
+    Ok((x >= FABLE_SWITCH).then(|| py_g(x)))
+}
+
 /// `usage_alerts(rows, now, current)`: `(fingerprint, detail)` for the
-/// current account: weekly 80/90% and cutover recommended (no 5h alert since
+/// current account: weekly 80/90%, Fable 95% (#12294 C3) and cutover recommended (no 5h alert since
 /// fad85e6a7a). The fingerprint carries the ISO reset time, so each window
 /// alerts once; the detail gives times relative to `now` (653462c481).
 ///
@@ -502,6 +557,17 @@ pub fn usage_alerts(
                     ),
                 ));
             }
+        }
+    }
+    // #12294 C3: the Fable 95% alert, between the weekly and cutover alerts.
+    if let Some(fab) = fable_pct(rows, current, &cur)? {
+        if let Some(shown) = fable_over(&fab)? {
+            out.push((
+                format!("fable>=95:{current}:{}", iso_or_none(cur.resetwk)),
+                format!(
+                    "{current} Fable weekly usage {shown}%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+                ),
+            ));
         }
     }
     if p.need {
