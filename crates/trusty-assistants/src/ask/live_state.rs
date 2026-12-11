@@ -111,7 +111,9 @@ impl ToolCalls {
 /// What one ask turn read, for [`guard_answer`].
 #[derive(Debug, Clone, Default)]
 pub struct Turn {
-    /// The tool the engine read successfully before the model ran, if any.
+    /// The tool the engine read before the model ran, if any. #13309: a
+    /// failed read is named too; its record has `ok == false` and the turn
+    /// ends with [`failed_reply`].
     pub engine_read: Option<String>,
     /// Every tool call of the turn, the engine read included.
     pub calls: Vec<ToolCallRecord>,

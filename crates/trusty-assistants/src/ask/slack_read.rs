@@ -49,7 +49,8 @@ pub const SLACK_READ_TOOLS: &[&str] = &[
     "slack_get_user",
 ];
 
-const SEARCH_MESSAGES: &str = "slack_search_messages";
+/// The message search; only its success backs a Slack search count (#13309).
+pub(crate) const SEARCH_MESSAGES: &str = "slack_search_messages";
 const READ_CHANNEL: &str = "slack_read_channel";
 const READ_THREAD: &str = "slack_read_thread";
 const SEARCH_CHANNELS: &str = "slack_search_channels";
