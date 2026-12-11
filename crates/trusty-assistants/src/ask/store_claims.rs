@@ -307,10 +307,23 @@ pub(crate) fn checked_for<'a>(
     question: &str,
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
+    qualified(answer, question, calls).0
+}
+
+/// [`checked_for`], and whether it added [`NO_SLACK_CALL`] to `answer`.
+///
+/// Why: #13309 — a plain-ask turn the guard gave its no-Slack line stays out
+/// of the turn log, read from the guard's own decision, never from the text.
+/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
+pub(crate) fn qualified<'a>(
+    answer: &'a str,
+    question: &str,
+    calls: &[ToolCallRecord],
+) -> (Cow<'a, str>, bool) {
     // #13237: the checks and the line go before a closing thread-name line.
     let (kept, _) = super::writing::split_name(answer);
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
-        return Cow::Borrowed(answer);
+        return (Cow::Borrowed(answer), false);
     }
     let own = own_words(answer);
     let succeeded = |names: &[&str]| {
@@ -340,11 +353,11 @@ pub(crate) fn checked_for<'a>(
     // #13309: a Slack result or failure needs a successful slack-mcp call.
     let slack = !kept.contains(NO_SLACK_CALL) && unbacked_slack_result(&own, calls);
     if line.is_none() && !slack {
-        return Cow::Borrowed(answer);
+        return (Cow::Borrowed(answer), false);
     }
     let mut out = answer.to_string();
     for note in [slack.then_some(NO_SLACK_CALL), line].into_iter().flatten() {
         super::writing::append_note(&mut out, note);
     }
-    Cow::Owned(out)
+    (Cow::Owned(out), slack)
 }

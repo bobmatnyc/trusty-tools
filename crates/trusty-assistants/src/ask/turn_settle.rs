@@ -26,8 +26,9 @@ use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
-    approval, artifact_claims, live_state, memory_forget, owner_turns, replay_window,
-    save_markdown, store_claims, threads, turn_for, turn_prompt_in, writing, writing_flow,
+    TurnLog, TurnRecord, approval, artifact_claims, live_state, memory_forget, owner_turns,
+    replay_window, save_markdown, store_claims, threads, turn_for, turn_prompt_in, writing,
+    writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -55,6 +56,18 @@ pub(crate) fn settle_turn_saves(
     home: &AssistantHome,
     calls: &[ToolCallRecord],
 ) -> String {
+    settled_saves(answer, question, home, calls).0
+}
+
+/// [`settle_turn_saves`], and whether the claim guard added its no-Slack
+/// line ([`store_claims::qualified`], #13309).
+/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
+pub(crate) fn settled_saves(
+    answer: &str,
+    question: &str,
+    home: &AssistantHome,
+    calls: &[ToolCallRecord],
+) -> (String, bool) {
     let answer = if calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
         let answer = save_markdown::settle_files(answer, calls);
         artifact_claims::checked_with(&answer, home, calls, save_markdown::NO_FILE_SAVED)
@@ -63,7 +76,17 @@ pub(crate) fn settle_turn_saves(
         artifact_claims::checked(answer, home, calls).into_owned()
     };
     // #13178: last, so a claim the checks above kept still needs a write.
-    store_claims::checked_for(&answer, question, calls).into_owned()
+    let (answer, slack) = store_claims::qualified(&answer, question, calls);
+    (answer.into_owned(), slack)
+}
+
+/// Whether a plain-ask turn stays out of the turn log (#13309): a call in
+/// `calls` failed, or the claim guard added its no-Slack line (`slack`).
+/// Read from the call records and the guard's decision, never the text.
+/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+/// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`.
+pub(crate) fn left_out(calls: &[ToolCallRecord], slack: bool) -> bool {
+    slack || calls.iter().any(|c| !c.ok)
 }
 
 impl AskEngine {
@@ -208,6 +231,65 @@ impl AskEngine {
             Some(thread) => threads::thread_id(thread.origin, &thread.key),
             None => crate::handoff::architect::ask_thread_id(self.home.id()),
         }
+    }
+
+    /// Append this plain-ask turn to `log`, unless it must not be replayed.
+    ///
+    /// Why: #13309 — a turn whose Slack call failed was logged, and replay
+    /// and recall fed its answer to the next Slack asks, which made no call
+    /// and copied it.
+    /// What: the record of `question` (without the window's naming request,
+    /// #13225), `answer`, `asked_at`, the window key and the origin, unless
+    /// [`left_out`] holds for `calls` and `slack`. Such a turn is still
+    /// logged while a write action of its thread is open at it
+    /// ([`approval::open_at_turn`]), or that cannot be read, so no proposal's
+    /// owner-turn position moves.
+    /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+    /// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
+    /// `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`.
+    pub(super) async fn log_plain_turn(
+        &self,
+        log: &TurnLog,
+        question: &str,
+        answer: &str,
+        asked_at: String,
+        calls: &[ToolCallRecord],
+        slack: bool,
+    ) -> Result<(), AskError> {
+        // #13309: a failed or Slack-qualified turn is never replayed or recalled.
+        if left_out(calls, slack) && !self.action_open_at(question).await {
+            tracing::info!(
+                instance = %self.home.id(),
+                calls = calls.len(),
+                slack,
+                "ask: turn not logged: a tool call failed or the reply was qualified",
+            );
+            return Ok(());
+        }
+        let record = TurnRecord::now(owner_turns::owner_part(question), answer)
+            .with_asked_at(asked_at)
+            .with_thread_key(self.thread_key.clone())
+            // #13138: the origin the daemon parsed from the request, never client text.
+            .with_origin(self.origin);
+        log.append(&record)
+    }
+
+    /// Whether a write action of this plain-ask thread is open at the turn
+    /// asking `question` ([`approval::open_at_turn`]); `true` when that
+    /// cannot be read, so the turn is logged as before (#13309).
+    async fn action_open_at(&self, question: &str) -> bool {
+        let key = self.thread_key.as_deref();
+        let turn = turn_for(self.home.id(), None, key, question, self.origin);
+        let home = self.home.path().to_path_buf();
+        let instance = self.home.id().as_str().to_string();
+        tokio::task::spawn_blocking(move || approval::open_at_turn(&home, &instance, &turn))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "ask: open write actions unreadable; turn logged");
+                true
+            })
     }
 
     /// `answer`, then the engine's block for the action proposed in `turn`.

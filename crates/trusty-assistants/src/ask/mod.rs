@@ -593,20 +593,17 @@ impl AskEngine {
         // #12832: each saved file is named in the reply the log records.
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         // #13178: the owner's request is read too.
-        let answer = turn_settle::settle_turn_saves(&answer, question, &self.home, &turn.calls);
+        // #13309: and whether the claim guard added its no-Slack line.
+        let (answer, slack) =
+            turn_settle::settled_saves(&answer, question, &self.home, &turn.calls);
         // #12832 crit 10: a handoff without the article and teaser is not done.
         let session = self.file_session();
         let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
         let answer = self
             .with_pending_action(answer, pending_turn, &turn.calls)
             .await?;
-        // #13225: log the question without the window's naming request.
-        let record = TurnRecord::now(owner_turns::owner_part(question), &answer)
-            .with_asked_at(asked_at)
-            .with_thread_key(self.thread_key.clone())
-            // #13138: the origin the daemon parsed from the request, never client text.
-            .with_origin(self.origin);
-        log.append(&record)?;
+        // #13309: a turn whose call failed or whose reply was qualified is not logged.
+        self.log_plain_turn(&log, question, &answer, asked_at, &turn.calls, slack).await?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))
     }
 

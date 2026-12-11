@@ -464,6 +464,44 @@ pub fn pending_in_turn(
         }))
 }
 
+/// Whether an open action of `turn`'s thread is anchored at `turn` or at the
+/// owner turn just before it.
+///
+/// Why: #13309 — a plain-ask turn left out of `ask-turns.jsonl` must not move
+/// a proposal's owner-turn position: a proposing turn left out makes the
+/// owner's yes miss it, and an interrupting turn left out lets a later yes
+/// grant a proposal the owner moved past.
+/// What: `false` when the store file does not exist (nothing is created).
+/// Otherwise, under the store lock, `true` when a not voided, not consumed
+/// proposal of `instance` and the thread was made at this position or the
+/// one before it, with the anchor the turns before it still give. Errors as
+/// [`pending_in_turn`] reports them.
+/// Test: `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`.
+pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool, ApprovalError> {
+    let exists = store_path(home)
+        .try_exists()
+        .map_err(|e| ApprovalError::Store {
+            reason: e.to_string(),
+        })?;
+    if !exists {
+        return Ok(false);
+    }
+    let log = open_store(home).map_err(|reason| ApprovalError::Store { reason })?;
+    let turns =
+        owner_turns(home, instance, turn).map_err(|reason| ApprovalError::Thread { reason })?;
+    let len = turns.len();
+    Ok(fold(log.records()).values().any(|e| {
+        !e.voided
+            && !e.consumed
+            && e.instance == instance
+            && e.thread_id == turn.thread_id()
+            && (e.owner_turns == len || e.owner_turns + 1 == len)
+            && turns
+                .get(..e.owner_turns)
+                .is_some_and(|before| position(before).1 == e.anchor_sha256)
+    }))
+}
+
 /// The engine's pending-action block: a constant header naming the id, then
 /// `action.display` verbatim inside a code fence longer than any backtick
 /// run in it, so markdown renders it literally.

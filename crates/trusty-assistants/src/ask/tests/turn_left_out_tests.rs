@@ -7,7 +7,8 @@
 //! What: real plain asks through [`AskEngine`] with a scripted model. A turn
 //! with a failed tool call, or whose answer the guard gave its no-Slack line,
 //! is answered but not logged; a turn with a successful call and an answer
-//! the guard left alone is logged.
+//! the guard left alone is logged, and so is a failed turn at an open write
+//! proposal, so the owner's yes still matches it.
 //! Test: this module IS the test surface.
 
 use std::sync::Arc;
@@ -15,8 +16,11 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::approval::{ApprovalCtx, AskTurn, propose};
+use crate::ask::mail::SEND_MAIL_KIND;
 use crate::ask::{AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog};
 use crate::assistants::AssistantHome;
+use crate::handoff::architect::ask_thread_id;
 
 /// The 08:43Z archived turn (#13309): its Slack search failed with
 /// `invalid_arguments`.
@@ -113,4 +117,38 @@ async fn a_successful_call_and_an_unqualified_answer_is_logged() {
     let answer = plain_ask(&home, &tmp, question, script).await;
     assert_eq!(answer, reply);
     assert_eq!(logged(&home), [question]);
+}
+
+/// Why: #13309 — leaving a turn out must not move a write proposal's
+/// owner-turn position. The proposing turn and the turn right after it are
+/// logged even when a call failed, so the owner's next yes still matches.
+#[tokio::test]
+async fn a_failed_turn_at_an_open_proposal_is_still_logged() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let hook_home = home.clone();
+    let reply = text("The draft is ready for your approval.");
+    let llm = Scripted::new(vec![failing_call(), reply]).on_call(move || {
+        let ctx = ApprovalCtx {
+            home: hook_home.path().to_path_buf(),
+            instance: hook_home.id().as_str().to_string(),
+            turn: AskTurn::current_or(ask_thread_id(hook_home.id())),
+            account: "ada@example.com".to_string(),
+        };
+        let payload = json!({ "to": ["bob@example.com"], "subject": "Lunch" });
+        propose(&ctx, SEND_MAIL_KIND, &payload).expect("proposed in the turn");
+    });
+    let proposing = "Email bob about lunch";
+    AskEngine::new(home.clone(), Arc::new(llm))
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
+        .ask(proposing)
+        .await
+        .expect("the ask answers");
+    assert_eq!(logged(&home), [proposing]);
+
+    let interrupting = "Find my notes about the release.";
+    let script = vec![failing_call(), text("I found no notes about the release.")];
+    plain_ask(&home, &tmp, interrupting, script).await;
+    assert_eq!(logged(&home), [proposing, interrupting]);
 }
