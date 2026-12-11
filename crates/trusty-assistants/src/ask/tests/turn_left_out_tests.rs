@@ -20,7 +20,9 @@ use serde_json::json;
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::approval::{ApprovalCtx, AskTurn, propose};
 use crate::ask::mail::SEND_MAIL_KIND;
-use crate::ask::{ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog};
+use crate::ask::{
+    ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord,
+};
 use crate::assistants::AssistantHome;
 use crate::handoff::architect::ask_thread_id;
 
@@ -178,6 +180,68 @@ async fn a_failure_recovered_by_the_same_tool_is_logged() {
         let expected: Vec<&str> = if kept { vec![question] } else { vec![] };
         assert_eq!(logged(&home), expected, "{case}");
     }
+}
+
+/// Why: #13309 criterion 2 — a log written before this fix still holds the
+/// 08:43Z failed turn and the 09:57Z qualified turn, and replay feeds both
+/// to the next ask. An answer that copies the replayed failure with no call
+/// gets the no-Slack line and is not logged, so the history does not grow;
+/// a tool the model calls after the same replay is offered and runs.
+/// What: a fixture history of both archived turns, then two plain asks.
+#[tokio::test]
+async fn a_replayed_failed_turn_adds_no_turn_and_suppresses_no_call() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let log = TurnLog::for_home(&home);
+    for (question, answer) in [(FAILED_Q, FAILED_A), (GUARDED_Q, GUARDED_A)] {
+        log.append(&TurnRecord::now(question, answer))
+            .expect("fixture turn");
+    }
+
+    // The model copies the replayed failure and makes no call.
+    let copied = plain_ask(&home, &tmp, GUARDED_Q, vec![text(FAILED_A)]).await;
+    assert!(copied.contains("invalid_arguments"), "{copied}");
+    assert!(copied.ends_with(NO_SLACK), "{copied}");
+    assert_eq!(logged(&home), [FAILED_Q, GUARDED_Q]);
+
+    // After the same replay the model calls an offered tool, and it runs.
+    let question = "Find my notes about the release.";
+    let reply = "Your notes say nothing about the release yet.";
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "release" })),
+        text(reply),
+    ]));
+    let answer = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
+        .ask(question)
+        .await
+        .expect("the ask answers");
+    let requests = llm.requests();
+    let first = &requests[0];
+    assert!(
+        first
+            .messages
+            .iter()
+            .filter_map(|m| m.content.as_deref())
+            .any(|c| c.contains("invalid_arguments")),
+        "the failed turn was replayed"
+    );
+    assert!(
+        first
+            .tools
+            .iter()
+            .flatten()
+            .any(|t| t.function.name == OKG_SEARCH_TOOL_NAME),
+        "the tool was offered"
+    );
+    assert_eq!(
+        requests.len(),
+        2,
+        "the call ran and its result reached the model"
+    );
+    assert_eq!(answer, reply);
+    assert_eq!(logged(&home), [FAILED_Q, GUARDED_Q, question]);
 }
 
 /// What a failing fixture `list_tasks` returns, in-band.
