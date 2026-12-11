@@ -181,7 +181,8 @@ pub(super) async fn resolve_or_load_index(
 }
 
 /// The `503 index_loading` body: the index is arriving, retry after the hint.
-fn index_loading_response(
+// #13265: `pub(super)` so a create during a restore answers the same body.
+pub(super) fn index_loading_response(
     index_id: &IndexId,
     retry_after_secs: u64,
 ) -> (StatusCode, Json<serde_json::Value>) {

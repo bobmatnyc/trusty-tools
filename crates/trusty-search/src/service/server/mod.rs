@@ -18,6 +18,8 @@ mod admin;
 mod components;
 mod contrib_graph;
 mod create_layout;
+// #13265: create on a registered id that is resident, parked, or restoring.
+mod create_parked;
 // #11655: size-cap validation and the not-applied signal on create.
 mod create_size_caps;
 // #12936: `extra_extensions` is set at registration only; never drop it silently.
@@ -191,6 +193,9 @@ mod tests_schema_stamp_8777;
 // #8499 round 3: enclosing work tree, busy store, relocate under the claim.
 #[cfg(test)]
 mod work_tree_8499_tests;
+// #13265: a create on a parked id, and the refusal naming a lazy load.
+#[cfg(test)]
+mod parked_create_13265_tests;
 // #8148: `PATCH …/config {"vector": true}` is the embed-only catch-up trigger.
 #[cfg(test)]
 mod tests_8148;

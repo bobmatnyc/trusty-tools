@@ -17,8 +17,7 @@ use crate::core::registry::{IndexHandle, IndexId};
 
 use super::helpers::{
     embedder_error_response, embedder_initializing_response, find_root_path_collision,
-    identifies_same_root, root_path_collision_response, root_path_mismatch_response,
-    validate_root_path,
+    identifies_same_root, root_path_collision_response, validate_root_path,
 };
 use super::router::{CreateIndexRequest, IndexDetailEntry};
 use super::state::{DaemonEvent, SearchAppState};
@@ -373,43 +372,14 @@ pub(crate) async fn create_index_report(
     // that tree, so there is no wrong answer to prevent — see
     // `create_index_reaps_stale_cold_entry_for_recreated_id`. A resident handle
     // IS serving, which is the whole difference.
+    // #13265: the cold store is read BEFORE the registry; a restore registers
+    // before it reaps its cold entry, so one of the two is always seen.
+    let parked = super::create_parked::parked_answer(state, &id, &req);
     if let Some(registered) = state.registry.get(&id) {
-        let registered_root = registered.root_path.clone();
-        if !identifies_same_root(&registered_root, &req.root_path) {
-            tracing::warn!(
-                "create_index: refusing to re-register '{}' at {} — that id already \
-                 identifies the tree at {}",
-                req.id,
-                req.root_path.display(),
-                registered_root.display(),
-            );
-            return Err(root_path_mismatch_response(
-                &id,
-                &registered_root,
-                &req.root_path,
-            ));
-        }
-        // #8147: `colocated: false` never silently joins a colocated index.
-        super::create_layout::refuse_layout_change(&req, Some(&*registered)).await?;
-        // #7434: `roots` the index does not hold are refused, never dropped.
-        super::indexes_roots::refuse_unapplied_roots(&req, &registered)?;
-        let mut body = serde_json::json!({
-            "id": req.id,
-            "created": false,
-            "reason": "already exists",
-            // Reported so the caller can verify which tree it was joined to
-            // rather than inferring success from a 2xx alone. Lossy for the
-            // same reason as `root_path_mismatch_response` — serializing a raw
-            // `Path` through `json!` panics on a non-UTF-8 path (#5827).
-            "root_path": registered_root.display().to_string(),
-        });
-        // #11655: caps apply at registration; say so when these were ignored.
-        super::create_size_caps::report_unapplied(&req, &registered, &mut body);
-        // #12936: so do the extra extensions.
-        super::create_extra_extensions::report_unapplied(&req, &registered, &mut body);
-        // #12587: Full Disk Access is named only for an external root.
-        crate::service::warm_boot::fda::attach_notice(&registered_root, &mut body);
-        return Ok(body);
+        return super::create_parked::registered_answer(&req, &registered).await;
+    }
+    if let Some(answer) = parked {
+        return answer;
     }
     // Issue #2336: reject a second live index over the same canonical
     // root_path. Two registrations sharing one colocated root resolve to the
@@ -562,6 +532,10 @@ pub(crate) async fn create_index_report(
         skip_vector,
         ..Default::default()
     };
+    // #13265: a restore may have registered `id` since the check above.
+    if let Some(registered) = state.registry.get(&id) {
+        return super::create_parked::registered_answer(&req, &registered).await;
+    }
     // Issue #954: propagate HNSW alloc failure (OOM) as a 500 response
     // rather than a panic so the daemon continues serving other requests.
     let mut indexer =
@@ -607,6 +581,8 @@ pub(crate) async fn create_index_report(
             &req.id,
             &req.root_path,
             indexer.corpus_open_failure,
+            // #13265: a lazy load in flight is the holder to name.
+            state.cold_store.is_restore_in_flight(&id),
         ));
     }
     // #8777: a new, empty corpus is already current; unstamped, it migrated on

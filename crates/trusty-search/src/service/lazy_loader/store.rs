@@ -613,6 +613,18 @@ impl ColdIndexStore {
             .or_else(|| self.failed_entries.get(id).map(|kv| kv.value().clone()))
     }
 
+    /// The root of `id`'s pending cold entry; `None` for a failed or absent one.
+    ///
+    /// Why (#13265): a create on a parked id compares roots, and a failed entry
+    /// must keep the re-create path, so [`Self::get_persisted`] does not fit.
+    /// Test: `create_on_a_parked_id_answers_created_false_and_opens_no_second_indexer`,
+    /// `create_over_a_failed_cold_entry_still_registers`.
+    pub(crate) fn pending_root(&self, id: &IndexId) -> Option<PathBuf> {
+        self.entries
+            .get(id)
+            .map(|kv| kv.value().persisted.root_path.clone())
+    }
+
     /// Snapshot the identity token of `id`'s current cold entry, if any
     /// (issue #3995 round 5).
     ///

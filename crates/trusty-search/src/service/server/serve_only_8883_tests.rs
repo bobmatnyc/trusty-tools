@@ -216,10 +216,13 @@ async fn no_watcher_starts_for_a_serve_only_index() {
 /// routinely, so one idempotent create must not make a shipped index
 /// reindexable.
 /// What: a serve-only entry in `indexes.toml` and the cold store, then a create
-/// with the same id and root. The record keeps `serve_only = true`, the new
-/// live handle carries it, and a reindex is still refused with 403. Against
-/// code that builds the record with `serve_only: false` the record is cleared
-/// and the reindex is queued.
+/// with the same id and root. The cold entry is marked failed: since #13265 a
+/// create on a pending cold entry at the same root answers `created: false`
+/// and rewrites nothing, so the failed entry (which re-create still remedies)
+/// is the cold record a create rewrites. The record keeps `serve_only = true`,
+/// the new live handle carries it, and a reindex is still refused with 403.
+/// Against code that builds the record with `serve_only: false` the record is
+/// cleared and the reindex is queued.
 /// Test: this function IS the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
@@ -238,6 +241,8 @@ async fn a_create_over_a_cold_serve_only_index_keeps_the_mark() {
         .install_embedder(Arc::new(MockEmbedder::new(DIM)))
         .await;
     state.cold_store.register_cold_entries(vec![entry]);
+    // #13265: a failed cold entry still takes the re-create path.
+    state.cold_store.mark_failed(&IndexId::new(id));
     assert!(
         state.registry.get(&IndexId::new(id)).is_none(),
         "precondition: cold"

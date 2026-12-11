@@ -126,13 +126,17 @@ pub(super) async fn claim_registration(id: &str, root: &Path) -> RegistrationCla
 /// index_corpus_unavailable` with `index_id`, `failure_kind`, `transient` and
 /// `retryable: true`, the index-scoped contract's shape. Any other kind keeps
 /// the #2336 `500`, which also carries `failure_kind` (`null` when the open
-/// failure was not classified). Nothing is registered either way.
+/// failure was not classified). Nothing is registered either way. With
+/// `restore_in_flight` (#13265) the `503` message names the in-flight lazy
+/// load as the holder; every other field is unchanged.
 /// Test: `re_register_while_an_earlier_handle_holds_the_store_is_retryable`,
-/// `corpus_open_refusal_names_the_failure_kind_on_both_arms`.
+/// `corpus_open_refusal_names_the_failure_kind_on_both_arms`,
+/// `corpus_open_refusal_names_an_in_flight_lazy_load_as_the_holder`.
 pub(super) fn corpus_open_refusal(
     id: &str,
     root: &Path,
     kind: Option<crate::core::corpus::CorpusOpenFailure>,
+    restore_in_flight: bool,
 ) -> (StatusCode, serde_json::Value) {
     tracing::error!(
         "create_index: corpus open failed for '{id}' at {} ({kind:?}) — refusing to register \
@@ -151,10 +155,16 @@ pub(super) fn corpus_open_refusal(
             serde_json::json!({ "error": error, "failure_kind": failure_kind }),
         );
     };
+    // #13265: a lazy load in flight is the holder; do not blame an embed pass.
+    let holder = if restore_in_flight {
+        "an on-demand restore (lazy load) of that index that is still in flight; nothing was \
+         registered — retry once the restore finishes (#13265)"
+    } else {
+        "an earlier registration of that index (a background embed pass, or a delete whose \
+         close has not finished); nothing was registered — retry once it is released (#8499)"
+    };
     let message = format!(
-        "the store of index '{id}' is still open under an earlier registration of that index \
-         (a background embed pass, or a delete whose close has not finished); nothing was \
-         registered — retry once it is released (#8499). {}",
+        "the store of index '{id}' is still open under {holder}. {}",
         kind.stage_reason()
     );
     (
