@@ -112,6 +112,45 @@ fn event_id(args: &Value) -> Result<String, String> {
     Ok(id.to_string())
 }
 
+/// Most guests one event call may name.
+const MAX_ATTENDEES: usize = 50;
+
+/// The guest addresses of `args`, or `None` for none (absent, null or `[]`).
+///
+/// Why: #13317 — an event with guests is a write the owner approves; the
+/// approved call must add the guests it was approved with, not drop them.
+/// What: an array of at most [`MAX_ATTENDEES`] strings, each one address
+/// with one `@`, no space or control character, at most 254 characters.
+/// Any other shape is an error, so a malformed list never reaches Google.
+/// Test: `crate::ask::calendar::tests::an_approved_guest_event_keeps_its_guests`.
+fn attendees(args: &Value) -> Result<Option<Vec<String>>, String> {
+    let list = match args.get("attendees") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(list)) if list.is_empty() => return Ok(None),
+        Some(Value::Array(list)) if list.len() <= MAX_ATTENDEES => list,
+        Some(Value::Array(_)) => {
+            return Err(format!(
+                "`attendees` may name at most {MAX_ATTENDEES} guests"
+            ));
+        }
+        Some(_) => return Err("`attendees` must be a list of email addresses".into()),
+    };
+    let mut guests = Vec::with_capacity(list.len());
+    for entry in list {
+        let address = entry.as_str().map(str::trim).unwrap_or_default();
+        let shaped = address.len() <= 254
+            && address.matches('@').count() == 1
+            && !address.starts_with('@')
+            && !address.ends_with('@')
+            && !address.chars().any(|c| c.is_whitespace() || c.is_control());
+        if !shaped {
+            return Err("`attendees` must be a list of email addresses".into());
+        }
+        guests.push(address.to_string());
+    }
+    Ok(Some(guests))
+}
+
 /// The event fields `create` and `update` send, from validated arguments.
 fn event_fields(args: &Value, require_all: bool) -> Result<Value, String> {
     let start = time(args, "start")?;
@@ -148,6 +187,11 @@ fn event_fields(args: &Value, require_all: bool) -> Result<Value, String> {
     }
     if let Some(location) = text(args, "location") {
         fields.insert("location".into(), json!(location));
+    }
+    // #13317: guests make the call approve-class in the wrapper; no email.
+    if let Some(guests) = attendees(args)? {
+        fields.insert("attendees".into(), json!(guests));
+        fields.insert("send_updates".into(), json!("none"));
     }
     if !event.is_empty() {
         let key = if require_all { "event" } else { "updates" };
@@ -332,7 +376,11 @@ impl ToolExecutor for CalendarTool {
                         "location": words("create, update: the place."),
                         "start": when("create (required), update: the start"),
                         "end": when("create (required), update: the end, after start"),
-                        "time_zone": words("create, update: IANA zone for the event, e.g. Europe/Berlin.")
+                        "time_zone": words("create, update: IANA zone for the event, e.g. Europe/Berlin."),
+                        "attendees": {"type": "array", "items": {"type": "string"},
+                            "description": "create, update: guest email addresses. A call \
+                                            with guests waits for the owner's approval. \
+                                            No invitation email is sent."}
                     },
                     "required": ["action"]
                 }

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use super::classes::{WriteClass, class_now};
+use super::classes::{WriteClass, class_now_for};
 use super::is_gated_write;
 use super::runner::ActionRunner;
 use crate::ask::approval::payload_hash;
@@ -338,7 +338,7 @@ fn review(home: &AssistantHome, action: &StoredAction) -> String {
          Nothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
         id = shown(&action.id),
         tool = shown(&action.tool),
-        class = class_now(home, &action.tool).as_str(),
+        class = class_now_for(home, &action.tool, &action.args).as_str(),
         status = shown(&status),
         args = args.join("\n"),
         bin = env!("TA_BIN_NAME"),
@@ -389,7 +389,8 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
     if payload_hash(&action.args) != action.args_sha256 {
         return Err(ActionError::ArgsChanged { id });
     }
-    if class_now(home, &action.tool) == WriteClass::Refused {
+    // #13317: classed by the stored arguments, as the proposal was.
+    if class_now_for(home, &action.tool, &action.args) == WriteClass::Refused {
         return Err(ActionError::ClassRefused {
             id,
             tool: action.tool.clone(),

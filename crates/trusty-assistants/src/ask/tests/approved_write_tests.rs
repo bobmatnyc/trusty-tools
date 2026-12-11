@@ -15,7 +15,7 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use trusty_common::presence_local::PresenceOutcome;
 
-use super::{instance, unbound};
+use super::{bound_to, instance, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::approval::payload_hash;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
@@ -43,9 +43,9 @@ use crate::handoff::tests::TestGate;
 const THREAD: &str = "ta-ask:izzie";
 
 /// A write tool that records every call and answers `wrote`.
-struct CountingWrite {
-    name: &'static str,
-    calls: Arc<Mutex<Vec<Value>>>,
+pub(super) struct CountingWrite {
+    pub(super) name: &'static str,
+    pub(super) calls: Arc<Mutex<Vec<Value>>>,
 }
 
 #[async_trait]
@@ -72,18 +72,18 @@ impl ToolExecutor for CountingWrite {
 }
 
 /// A runner that records each action and answers `done`.
-struct FakeRunner {
+pub(super) struct FakeRunner {
     seen: Mutex<Vec<Value>>,
 }
 
 impl FakeRunner {
-    fn ok() -> Self {
+    pub(super) fn ok() -> Self {
         Self {
             seen: Mutex::new(Vec::new()),
         }
     }
 
-    fn seen(&self) -> Vec<Value> {
+    pub(super) fn seen(&self) -> Vec<Value> {
         self.seen.lock().expect("seen").clone()
     }
 }
@@ -105,7 +105,10 @@ fn wrapped(home: &AssistantHome) -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
         name: TASKS_TOOL_NAME,
         calls: Arc::clone(&calls),
     }));
-    (wrap(registry, home, "ta-ask:test"), calls)
+    (
+        wrap(registry, home, "ta-ask:test", bound_to("acct-a")),
+        calls,
+    )
 }
 
 /// `home`'s config.toml as `seeded` plus a `[write_classes]` table of `rows`.
@@ -153,8 +156,9 @@ fn stored(home: &AssistantHome, id: &str) -> StoredAction {
     fold(&records(home)).remove(id).expect("stored action")
 }
 
+/// #13317: a `delete`, approve-class by default (a `create` now runs free).
 fn milk() -> Value {
-    json!({ "action": "create", "fields": { "title": "Buy milk", "due": "2026-12-12" } })
+    json!({ "action": "delete", "fields": { "title": "Buy milk", "due": "2026-12-12" } })
 }
 
 /// Default approve: the call records its exact arguments, runs nothing, and
@@ -247,7 +251,7 @@ async fn changed_arguments_are_refused_before_any_prompt() {
     assert!(gate.asked().is_empty());
     assert!(runner.seen().is_empty());
 
-    let other = json!({ "action": "create", "fields": { "title": "Buy bread" } });
+    let other = json!({ "action": "delete", "fields": { "title": "Buy bread" } });
     assert_ne!(propose(&registry, other).await, id);
 }
 
@@ -497,10 +501,11 @@ async fn only_outside_writes_are_wrapped_and_send_email_keeps_its_gate() {
         origin: Some(AskOrigin::Cli),
         ..AboutTurn::default()
     };
+    // #13317: a Google write runs or is proposed only for a bound instance.
     let registry = build_registry_bound(
         &home,
         &McpToolSet::default(),
-        unbound(),
+        bound_to("acct-a"),
         turn,
         "ta-ask:test",
     )
@@ -509,7 +514,8 @@ async fn only_outside_writes_are_wrapped_and_send_email_keeps_its_gate() {
     for name in [TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME] {
         assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
     }
-    let out = call(&registry, json!({ "action": "list" })).await;
+    // #13317: `delete` is approve-class by default; `list` now runs free.
+    let out = call(&registry, json!({ "action": "delete", "task_id": "t1" })).await;
     assert!(
         out.content().contains("pending_approval"),
         "{}",
@@ -561,7 +567,7 @@ async fn args_rewritten_during_the_prompt_are_refused() {
     let id = propose(&registry, milk()).await;
     let old_hash = stored(&home, &id).args_sha256;
     let beer =
-        json!({ "action": "create", "fields": { "title": "Buy beer", "due": "2026-12-12" } });
+        json!({ "action": "delete", "fields": { "title": "Buy beer", "due": "2026-12-12" } });
     let new_hash = payload_hash(&beer);
     let path = store_path(&home);
     // The prompt's `show` step is the moment the owner looks at the screen.

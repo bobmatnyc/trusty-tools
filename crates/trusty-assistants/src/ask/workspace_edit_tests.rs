@@ -1160,3 +1160,32 @@ fn document_text_reads_paragraphs_and_tables() {
     assert_eq!(document_text(&doc).as_deref(), Some("One\nCell\n"));
     assert_eq!(document_text(&json!({"error": "x"})), None);
 }
+
+/// #13317: behind the approved-write wrapper the tool has no gate of its
+/// own: an append writes once with no approval id and no approval-store
+/// line, a stray `approval_id` writes nothing, and the schema offers none.
+#[tokio::test]
+async fn an_approved_workspace_edit_writes_once_without_its_own_gate() {
+    let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
+    let base = rig(fake.clone());
+    let (_dir, source) = alpha_source(&alpha_row(""), Ok(true));
+    let tool =
+        WorkspaceEditTool::new(source, fake.clone(), base.scope.clone()).behind_approved_write();
+    assert!(
+        tool.schema()
+            .pointer("/function/parameters/properties/approval_id")
+            .is_none()
+    );
+
+    let mut stray = append_args();
+    stray["approval_id"] = json!("ap-0000000000");
+    assert!(tool.execute(stray).await.is_error());
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+
+    let done = ok_json(&tool.execute(append_args()).await);
+    assert_eq!(done["status"], "written_verified", "{done}");
+    let writes = fake.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].account, ALPHA_ACCOUNT);
+    assert!(!store_path(&base.scope.home).exists());
+}

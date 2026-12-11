@@ -22,7 +22,7 @@
 //! delegate, finish) is ever registered.
 //! #12453: every gworkspace path of the registry (the wrapped reads, the own
 //! calendar, conflict and task tools, and `send_email`) acts as the account
-//! bound in the home's `config.toml`; `workspace_edit` is not registered.
+//! bound in the home's `config.toml`; `workspace_edit` is not registered (#13317: see below).
 //! #12921: `own_calendar` and `own_tasks` are registered only when the home's
 //! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
 //! #12453: `send_email` is registered only on `[grants] send_email = "approve"`.
@@ -33,6 +33,9 @@
 //! instance; the copy writes only after the owner's yes, not by `[grants]`.
 //! #13321: each outside write tool is then put behind [`approved_write::wrap`],
 //! which runs it by its `[write_classes]` row (default `approve`).
+//! #13317: `gmail_draft`, `drive_create` and `workspace_edit` are registered
+//! only for an instance with a bound account whose `[write_classes]` names
+//! them; every Google write is classed per call and held to that account.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -40,13 +43,20 @@ use std::sync::Arc;
 // #13321: declared here, not in `ask/mod.rs`, which sits at the SLOC cap.
 #[path = "approved_write.rs"]
 pub mod approved_write;
+// #13317: the Gmail draft and new Doc or folder tools; same reason.
+#[path = "google_create.rs"]
+pub mod google_create;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use self::approved_write::WriteClasses;
+use self::google_create::register_google_creates;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
+use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::conflicts::register_conflicts;
+use super::gw_backend::GWORKSPACE_PROVIDER;
 use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
@@ -63,6 +73,7 @@ use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
 use super::web_search::WebSearchTool;
+use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
@@ -435,7 +446,7 @@ fn build_registry_with(
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
     registry.register(Arc::new(WebSearchTool::live()));
-    // See #12453: the conflict read; `workspace_edit` stays held.
+    // See #12453: the conflict read; `workspace_edit` only by `register_google_writes`.
     register_conflicts(&mut registry, home);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
@@ -453,7 +464,7 @@ fn build_registry_with(
         let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
         registry.register(Arc::new(SendEmailTool::new(
             home.clone(),
-            Some(binding),
+            Some(Arc::clone(&binding)),
             sender,
         )));
     }
@@ -464,9 +475,11 @@ fn build_registry_with(
         let own_for_writes = memory_write::write_palace(home, own_for_writes);
         memory_write::register(&mut registry, home, own_for_writes);
     }
+    // #13317: the other Google writes, only where the class table names them.
+    register_google_writes(&mut registry, home, &binding);
     // #13321: every outside write runs by its `[write_classes]` row.
     if gate_writes {
-        registry = approved_write::wrap(registry, home, session);
+        registry = approved_write::wrap(registry, home, session, binding);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
@@ -487,6 +500,34 @@ fn build_registry_with(
         excluded,
         diagnostics,
         calls,
+    }
+}
+
+/// Register the Google writes `[grants]` does not cover: `gmail_draft`,
+/// `drive_create` and `workspace_edit`.
+///
+/// Why: #13317 — they write as the instance's bound account, so an instance
+/// with none gets none; and like `[grants]` (#12921) the default is deny:
+/// the owner opts an instance in by naming the tool in `[write_classes]`.
+/// What: nothing when [`forced_account`] over `binding` refuses or the class
+/// table is refused; otherwise each tool a row names, whole-tool or
+/// `<tool>.<action>` ([`WriteClasses::names_tool`]). The wrapper then classes
+/// every call.
+/// Test: `super::tests::google_writes_tests::a_google_write_is_registered_only_where_a_row_names_it`.
+fn register_google_writes(
+    registry: &mut ToolRegistry,
+    home: &AssistantHome,
+    binding: &SharedBinding,
+) {
+    if forced_account(&**binding, home.id().as_str(), GWORKSPACE_PROVIDER).is_err() {
+        return;
+    }
+    let Ok(classes) = WriteClasses::read(home) else {
+        return;
+    };
+    register_google_creates(registry, home, &|name| classes.names_tool(name));
+    if classes.names_tool(WORKSPACE_EDIT_TOOL_NAME) {
+        register_workspace_edit_approved(registry, home);
     }
 }
 

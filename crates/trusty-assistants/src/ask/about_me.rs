@@ -42,7 +42,9 @@ use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
 use super::threads::Origin;
+use super::tools::google_create::{DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME};
 use super::tools::{AskTools, build_registry_bound, is_read_only};
+use super::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 use crate::agents::FALLBACK_MODEL;
 use crate::assistants::AssistantHome;
 use crate::build_info;
@@ -467,6 +469,8 @@ fn listed_class(name: &str) -> Option<&'static str> {
         // #12974: the private invite copy writes only after the owner's yes.
         COPY_TOOL_NAME => Some("writes_after_approval"),
         CALENDAR_TOOL_NAME | TASKS_TOOL_NAME | SAVE_MARKDOWN_TOOL_NAME => Some("write"),
+        // #13317: Google writes, each behind the approved-write wrapper.
+        GMAIL_DRAFT_TOOL_NAME | DRIVE_CREATE_TOOL_NAME | WORKSPACE_EDIT_TOOL_NAME => Some("write"),
         // #12453 M47: own-palace memory, owner-channel turns only.
         MEMORY_REMEMBER_TOOL_NAME | MEMORY_FORGET_TOOL_NAME => Some("write"),
         // #12453 F1: every read is named; the default below is deny.
