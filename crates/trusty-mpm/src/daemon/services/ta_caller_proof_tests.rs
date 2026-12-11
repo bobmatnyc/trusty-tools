@@ -53,7 +53,9 @@ impl FakeProbe {
             facts_calls: RefCell::new(0),
         };
         probe.spawn(TA_PID, Some(1), 900, TA);
-        probe.argvs.insert(TA_PID, argv(&[TA, "ask-daemon", "inst-1"]));
+        probe
+            .argvs
+            .insert(TA_PID, argv(&[TA, "ask-daemon", "inst-1"]));
         probe.hashes.insert(PathBuf::from(TA), TA_HASH.to_string());
         probe
     }
@@ -249,7 +251,13 @@ fn a_signature_mismatch_is_refused_caller_unproven() {
     probe.signs = false;
     let (caller, _) = prove_audited(kernel(TA_PID), registry(), &probe);
     assert!(
-        matches!(caller, TaCaller::Proven(ProvenTa { identity: TaIdentity::Sha256(_), .. })),
+        matches!(
+            caller,
+            TaCaller::Proven(ProvenTa {
+                identity: TaIdentity::Sha256(_),
+                ..
+            })
+        ),
         "{caller:?}"
     );
 }
@@ -310,7 +318,10 @@ fn a_recheck_of_the_same_process_stays_proven() {
         recheck_with(&proven, &probe, &audit),
         TaCaller::Proven(proven.clone())
     );
-    assert!(lines.into_inner().is_empty(), "no audit line on a passing recheck");
+    assert!(
+        lines.into_inner().is_empty(),
+        "no audit line on a passing recheck"
+    );
 }
 
 /// #13316: entries that could escape a code requirement, or pin nothing,
@@ -328,14 +339,18 @@ fn a_malformed_registry_entry_is_refused() {
         let text = format!("[[binary]]\n{body}\n");
         assert!(parse_registry(&text).is_err(), "accepted: {text}");
     }
-    assert!(parse_registry("binary = []\n").is_err(), "an empty registry");
+    assert!(
+        parse_registry("binary = []\n").is_err(),
+        "an empty registry"
+    );
 }
 
 /// #13316 D2: a Team ID alone admits every trusty-signed binary (tm too),
 /// so the registry refuses one without its signing identifier.
 #[test]
 fn a_team_id_without_identifier_is_refused_in_the_registry() {
-    let text = format!("[[binary]]\npath = \"{TA}\"\nteam_id = \"4JH68XUHC5\"\nsha256 = \"{TA_HASH}\"\n");
+    let text =
+        format!("[[binary]]\npath = \"{TA}\"\nteam_id = \"4JH68XUHC5\"\nsha256 = \"{TA_HASH}\"\n");
     let err = parse_registry(&text).expect_err("team_id alone must be refused");
     assert!(err.contains("team_id needs an identifier"), "{err}");
 }
@@ -345,7 +360,9 @@ fn a_team_id_without_identifier_is_refused_in_the_registry() {
 #[test]
 fn a_peer_running_ta_ask_is_refused() {
     let mut probe = FakeProbe::ta();
-    probe.argvs.insert(TA_PID, argv(&[TA, "ask", "send the result"]));
+    probe
+        .argvs
+        .insert(TA_PID, argv(&[TA, "ask", "send the result"]));
     let reason = refused(prove_audited(kernel(TA_PID), hash_registry(), &probe));
     assert_eq!(reason, UnprovenReason::ArgvMismatch);
 
@@ -367,8 +384,14 @@ fn argv0_must_resolve_to_the_pinned_exe() {
             _ => Err("no such file".to_string()),
         }
     };
-    assert_eq!(ta_argv_ok(&argv(&[TA, "ask-daemon", "i"]), pinned, resolve), Ok(()));
-    assert_eq!(ta_argv_ok(&argv(&[link, "ask-daemon", "i"]), pinned, resolve), Ok(()));
+    assert_eq!(
+        ta_argv_ok(&argv(&[TA, "ask-daemon", "i"]), pinned, resolve),
+        Ok(())
+    );
+    assert_eq!(
+        ta_argv_ok(&argv(&[link, "ask-daemon", "i"]), pinned, resolve),
+        Ok(())
+    );
     for bad in [
         argv(&["ta", "ask-daemon", "i"]),
         argv(&["/tmp/evil/ta", "ask-daemon", "i"]),
@@ -378,7 +401,10 @@ fn argv0_must_resolve_to_the_pinned_exe() {
         argv(&[TA, "ask-daemon", "i", "extra"]),
         argv(&[TA, "ask", "i"]),
     ] {
-        assert!(ta_argv_ok(&bad, pinned, resolve).is_err(), "accepted {bad:?}");
+        assert!(
+            ta_argv_ok(&bad, pinned, resolve).is_err(),
+            "accepted {bad:?}"
+        );
     }
 }
 
@@ -422,7 +448,9 @@ fn a_codesign_timeout_refuses() {
 /// #13316 D2 (a): a codesign that cannot start (missing binary) refuses.
 #[test]
 fn a_codesign_spawn_error_refuses() {
-    let reason = signed_outcome(CodesignRun::SpawnFailed("/usr/bin/codesign: not found".into()));
+    let reason = signed_outcome(CodesignRun::SpawnFailed(
+        "/usr/bin/codesign: not found".into(),
+    ));
     assert_eq!(reason, UnprovenReason::CodesignUnavailable);
 }
 
@@ -431,10 +459,22 @@ fn a_codesign_spawn_error_refuses() {
 #[test]
 fn a_codesign_nonzero_exit_refuses() {
     for (run, want) in [
-        (CodesignRun::Exited(Some(1), String::new()), UnprovenReason::SignatureMismatch),
-        (CodesignRun::Exited(Some(2), "usage".into()), UnprovenReason::CodesignFailed),
-        (CodesignRun::Exited(Some(255), String::new()), UnprovenReason::CodesignFailed),
-        (CodesignRun::Exited(None, String::new()), UnprovenReason::CodesignFailed),
+        (
+            CodesignRun::Exited(Some(1), String::new()),
+            UnprovenReason::SignatureMismatch,
+        ),
+        (
+            CodesignRun::Exited(Some(2), "usage".into()),
+            UnprovenReason::CodesignFailed,
+        ),
+        (
+            CodesignRun::Exited(Some(255), String::new()),
+            UnprovenReason::CodesignFailed,
+        ),
+        (
+            CodesignRun::Exited(None, String::new()),
+            UnprovenReason::CodesignFailed,
+        ),
     ] {
         assert_eq!(signed_outcome(run), want);
     }
@@ -461,8 +501,14 @@ fn run_bounded_reaps_a_child_past_its_timeout() {
         std::time::Duration::from_millis(100),
     );
     assert!(matches!(run, CodesignRun::TimedOut(_)), "{run:?}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(10), "did not wait out sleep");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "did not wait out sleep"
+    );
 
     let missing = run_bounded(Path::new("/nonexistent/codesign"), &[], CODESIGN_TIMEOUT);
-    assert!(matches!(missing, CodesignRun::SpawnFailed(_)), "{missing:?}");
+    assert!(
+        matches!(missing, CodesignRun::SpawnFailed(_)),
+        "{missing:?}"
+    );
 }
