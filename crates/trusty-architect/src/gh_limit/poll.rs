@@ -47,11 +47,23 @@ pub fn quota_path(root: &Path, env: Env<'_>) -> PathBuf {
         .map_or_else(|| root.join("local/usage/gh-quota.json"), PathBuf::from)
 }
 
-/// The daemon log directory: `TM_DAEMON_LOG_DIR`, else `<home>/.trusty-mpm/logs`.
-pub fn log_dir(home: &Path, env: Env<'_>) -> PathBuf {
-    env("TM_DAEMON_LOG_DIR")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| home.join(".trusty-mpm/logs"), PathBuf::from)
+/// The daemon log directory: `TM_DAEMON_LOG_DIR`, else `<config dir>/.trusty-mpm/logs`.
+///
+/// Why: the default moves with `TRUSTY_MPM_CONFIG_DIR` and `install.toml`, as
+/// tm's does (path-literal gate, #11821; #12294 C4a).
+/// What: the env override first; otherwise [`crate::install_paths::config_dir`]
+/// over `home` plus `.trusty-mpm/logs`. With no override that is `<home>/.trusty-mpm/logs`.
+/// `Err` only when the config dir does not resolve (relative env, broken `install.toml`).
+/// Test: `log_dir_env_beats_config_dir_default`.
+pub fn log_dir(
+    home: &Path,
+    env: Env<'_>,
+) -> Result<PathBuf, crate::install_paths::InstallPathsError> {
+    if let Some(v) = env("TM_DAEMON_LOG_DIR").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(v));
+    }
+    let base = crate::install_paths::config_dir(home, env)?;
+    Ok(base.path.join(".trusty-mpm").join("logs"))
 }
 
 /// `load(path)`: the stamp's object, empty when it is missing, unreadable,
@@ -110,4 +122,26 @@ pub fn poll(now: f64, dry_run: bool, io: &mut PollIo<'_>) -> Result<Vec<Alert>, 
         atomic_write(io.stamp, &ascii(&state.dump_spaced()), false)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod log_dir_tests {
+    use super::*;
+
+    #[test]
+    fn log_dir_env_beats_config_dir_default() {
+        let base = Path::new("/nonexistent-home-for-log-dir-test");
+        let none = |_: &str| None;
+        assert_eq!(
+            log_dir(base, &none).expect("default"),
+            base.join(".trusty-mpm/logs")
+        );
+        let over = |k: &str| (k == "TM_DAEMON_LOG_DIR").then(|| "/x/l".to_string());
+        assert_eq!(log_dir(base, &over).expect("env"), PathBuf::from("/x/l"));
+        let cfg = |k: &str| (k == "TRUSTY_MPM_CONFIG_DIR").then(|| "/c".to_string());
+        assert_eq!(
+            log_dir(base, &cfg).expect("cfg"),
+            PathBuf::from("/c/.trusty-mpm/logs")
+        );
+    }
 }
