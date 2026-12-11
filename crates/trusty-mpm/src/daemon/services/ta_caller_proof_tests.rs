@@ -21,23 +21,39 @@ struct FakeProbe {
     procs: HashMap<u32, (Option<u32>, u64, PathBuf)>,
     /// executable -> sha256.
     hashes: HashMap<PathBuf, String>,
+    /// pid -> argv.
+    argvs: HashMap<u32, Vec<String>>,
     signs: bool,
-    signature: Result<bool, String>,
+    signature: CodesignRun,
     /// Every pid whose executable was read, in order.
     exe_reads: RefCell<Vec<u32>>,
+    /// `(n, start)`: from the n-th `facts` call on (0-based), every pid
+    /// reports `start` — a pid reused mid-proof.
+    restart: Option<(usize, u64)>,
+    facts_calls: RefCell<usize>,
+}
+
+/// An argv of `parts`.
+fn argv(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| (*s).to_string()).collect()
 }
 
 impl FakeProbe {
-    /// The registered `ta` running as `TA_PID`, started before `SEEN_AT`.
+    /// The registered `ta ask-daemon` running as `TA_PID`, started before
+    /// `SEEN_AT`.
     fn ta() -> Self {
         let mut probe = Self {
             procs: HashMap::new(),
             hashes: HashMap::new(),
+            argvs: HashMap::new(),
             signs: false,
-            signature: Ok(true),
+            signature: CodesignRun::Exited(Some(0), String::new()),
             exe_reads: RefCell::new(Vec::new()),
+            restart: None,
+            facts_calls: RefCell::new(0),
         };
         probe.spawn(TA_PID, Some(1), 900, TA);
+        probe.argvs.insert(TA_PID, argv(&[TA, "ask-daemon", "inst-1"]));
         probe.hashes.insert(PathBuf::from(TA), TA_HASH.to_string());
         probe
     }
@@ -49,13 +65,26 @@ impl FakeProbe {
 
 impl TaProbe for FakeProbe {
     fn facts(&self, pid: u32) -> Result<ProcessFacts, String> {
+        let call = {
+            let mut calls = self.facts_calls.borrow_mut();
+            *calls += 1;
+            *calls - 1
+        };
+        let restarted = self.restart.filter(|(n, _)| call >= *n).map(|(_, s)| s);
         self.procs
             .get(&pid)
             .map(|(parent, start_time, _)| ProcessFacts {
                 parent: *parent,
-                start_time: *start_time,
+                start_time: restarted.unwrap_or(*start_time),
             })
             .ok_or_else(|| format!("no process {pid}"))
+    }
+
+    fn argv(&self, pid: u32) -> Result<Vec<String>, String> {
+        self.argvs
+            .get(&pid)
+            .cloned()
+            .ok_or_else(|| format!("no argv for {pid}"))
     }
 
     fn exe(&self, pid: u32) -> Result<PathBuf, String> {
@@ -81,7 +110,7 @@ impl TaProbe for FakeProbe {
         self.signs
     }
 
-    fn signature_matches(&self, _pid: u32, _requirement: &str) -> Result<bool, String> {
+    fn signature(&self, _pid: u32, _requirement: &str) -> CodesignRun {
         self.signature.clone()
     }
 }
@@ -213,7 +242,7 @@ fn a_signature_mismatch_is_refused_caller_unproven() {
     let registry = || Ok(parse_registry(&text).expect("valid registry"));
     let mut probe = FakeProbe::ta();
     probe.signs = true;
-    probe.signature = Ok(false);
+    probe.signature = CodesignRun::Exited(Some(3), "test-requirement: failed".to_string());
     let reason = refused(prove_audited(kernel(TA_PID), registry(), &probe));
     assert_eq!(reason, UnprovenReason::SignatureMismatch);
 
@@ -291,12 +320,149 @@ fn a_malformed_registry_entry_is_refused() {
     for body in [
         format!("path = \"relative/ta\"\nsha256 = \"{TA_HASH}\""),
         format!("path = \"{TA}\""),
-        format!("path = \"{TA}\"\nteam_id = \"4JH68XUHC5\""),
         format!("path = \"{TA}\"\nteam_id = \"4JH68XUHC5\"\nidentifier = \"a\\\" or true\""),
         format!("path = \"{TA}\"\nsha256 = \"abc\""),
+        // #13316 D2: `tagent` gets no entry.
+        format!("path = \"/opt/trusty/bin/tagent\"\nsha256 = \"{TA_HASH}\""),
     ] {
         let text = format!("[[binary]]\n{body}\n");
         assert!(parse_registry(&text).is_err(), "accepted: {text}");
     }
     assert!(parse_registry("binary = []\n").is_err(), "an empty registry");
+}
+
+/// #13316 D2: a Team ID alone admits every trusty-signed binary (tm too),
+/// so the registry refuses one without its signing identifier.
+#[test]
+fn a_team_id_without_identifier_is_refused_in_the_registry() {
+    let text = format!("[[binary]]\npath = \"{TA}\"\nteam_id = \"4JH68XUHC5\"\nsha256 = \"{TA_HASH}\"\n");
+    let err = parse_registry(&text).expect_err("team_id alone must be refused");
+    assert!(err.contains("team_id needs an identifier"), "{err}");
+}
+
+/// #13316 D2: the real `ta` binary in another role (`ta ask`, which a model
+/// tool can run) is refused; only `ta ask-daemon <id>` passes.
+#[test]
+fn a_peer_running_ta_ask_is_refused() {
+    let mut probe = FakeProbe::ta();
+    probe.argvs.insert(TA_PID, argv(&[TA, "ask", "send the result"]));
+    let reason = refused(prove_audited(kernel(TA_PID), hash_registry(), &probe));
+    assert_eq!(reason, UnprovenReason::ArgvMismatch);
+
+    probe.argvs.remove(&TA_PID);
+    let reason = refused(prove_audited(kernel(TA_PID), hash_registry(), &probe));
+    assert_eq!(reason, UnprovenReason::ArgvUnreadable);
+}
+
+/// #13316 D2: `argv[0]` must be absolute and resolve to the pinned exe;
+/// the argv must be exactly `<exe> ask-daemon <id>`.
+#[test]
+fn argv0_must_resolve_to_the_pinned_exe() {
+    let pinned = Path::new(TA);
+    let link = "/usr/local/bin/ta";
+    let resolve = |p: &Path| -> Result<PathBuf, String> {
+        match p.to_str() {
+            Some("/usr/local/bin/ta") => Ok(PathBuf::from(TA)),
+            Some("/tmp/evil/ta") => Ok(PathBuf::from("/tmp/evil/ta")),
+            _ => Err("no such file".to_string()),
+        }
+    };
+    assert_eq!(ta_argv_ok(&argv(&[TA, "ask-daemon", "i"]), pinned, resolve), Ok(()));
+    assert_eq!(ta_argv_ok(&argv(&[link, "ask-daemon", "i"]), pinned, resolve), Ok(()));
+    for bad in [
+        argv(&["ta", "ask-daemon", "i"]),
+        argv(&["/tmp/evil/ta", "ask-daemon", "i"]),
+        argv(&["/opt/trusty/bin/python3", "ask-daemon", "i"]),
+        argv(&["/gone/ta", "ask-daemon", "i"]),
+        argv(&[TA, "ask-daemon"]),
+        argv(&[TA, "ask-daemon", "i", "extra"]),
+        argv(&[TA, "ask", "i"]),
+    ] {
+        assert!(ta_argv_ok(&bad, pinned, resolve).is_err(), "accepted {bad:?}");
+    }
+}
+
+/// #13316 D2: the post-read recheck re-runs the argv check.
+#[test]
+fn a_recheck_after_the_argv_changed_is_refused_caller_unproven() {
+    let mut probe = FakeProbe::ta();
+    let TaCaller::Proven(proven) = prove_audited(kernel(TA_PID), hash_registry(), &probe).0 else {
+        panic!("expected proven");
+    };
+    probe.argvs.insert(TA_PID, argv(&[TA, "ask", "i"]));
+    let lines = RefCell::new(Vec::new());
+    let audit = |r: &Refusal| lines.borrow_mut().push(r.reason);
+    let caller = recheck_with(&proven, &probe, &audit);
+    assert!(
+        matches!(&caller, TaCaller::Unproven(r) if r.reason == UnprovenReason::RecheckMismatch),
+        "{caller:?}"
+    );
+    assert_eq!(lines.into_inner(), vec![UnprovenReason::RecheckMismatch]);
+}
+
+/// The signed-pin registry with the codesign outcome `run`.
+fn signed_outcome(run: CodesignRun) -> UnprovenReason {
+    let text = format!(
+        "[[binary]]\npath = \"{TA}\"\nteam_id = \"4JH68XUHC5\"\nidentifier = \"com.trusty.ta\"\n"
+    );
+    let mut probe = FakeProbe::ta();
+    probe.signs = true;
+    probe.signature = run;
+    let registry = Ok(parse_registry(&text).expect("valid registry"));
+    refused(prove_audited(kernel(TA_PID), registry, &probe))
+}
+
+/// #13316 D2 (a): a codesign that runs past its bound refuses.
+#[test]
+fn a_codesign_timeout_refuses() {
+    let reason = signed_outcome(CodesignRun::TimedOut(CODESIGN_TIMEOUT));
+    assert_eq!(reason, UnprovenReason::CodesignTimeout);
+}
+
+/// #13316 D2 (a): a codesign that cannot start (missing binary) refuses.
+#[test]
+fn a_codesign_spawn_error_refuses() {
+    let reason = signed_outcome(CodesignRun::SpawnFailed("/usr/bin/codesign: not found".into()));
+    assert_eq!(reason, UnprovenReason::CodesignUnavailable);
+}
+
+/// #13316 D2 (a): every non-zero exit refuses — 1 and 3 as a mismatch,
+/// any other code or a signal as a failure.
+#[test]
+fn a_codesign_nonzero_exit_refuses() {
+    for (run, want) in [
+        (CodesignRun::Exited(Some(1), String::new()), UnprovenReason::SignatureMismatch),
+        (CodesignRun::Exited(Some(2), "usage".into()), UnprovenReason::CodesignFailed),
+        (CodesignRun::Exited(Some(255), String::new()), UnprovenReason::CodesignFailed),
+        (CodesignRun::Exited(None, String::new()), UnprovenReason::CodesignFailed),
+    ] {
+        assert_eq!(signed_outcome(run), want);
+    }
+}
+
+/// #13316 D2: a pid that names another process after the identity check —
+/// reused while codesign or the hash ran — is refused.
+#[test]
+fn a_pid_reused_during_the_identity_check_is_refused() {
+    let mut probe = FakeProbe::ta();
+    probe.restart = Some((1, 950));
+    let reason = refused(prove_audited(kernel(TA_PID), hash_registry(), &probe));
+    assert_eq!(reason, UnprovenReason::ReusedPid);
+}
+
+/// #13316 D2 (a): the runner stops and reaps a child past its timeout, and
+/// reports a missing program as a spawn error — with no codesign involved.
+#[test]
+fn run_bounded_reaps_a_child_past_its_timeout() {
+    let started = std::time::Instant::now();
+    let run = run_bounded(
+        Path::new("/bin/sleep"),
+        &["30".to_string()],
+        std::time::Duration::from_millis(100),
+    );
+    assert!(matches!(run, CodesignRun::TimedOut(_)), "{run:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "did not wait out sleep");
+
+    let missing = run_bounded(Path::new("/nonexistent/codesign"), &[], CODESIGN_TIMEOUT);
+    assert!(matches!(missing, CodesignRun::SpawnFailed(_)), "{missing:?}");
 }
