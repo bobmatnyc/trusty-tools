@@ -434,7 +434,8 @@ fn test_error_alerts_only_for_lines_new_since_last_cycle() {
     assert!(kinds(&run(&screen(&new, agents_x()), &mut ps, 0.0).1).is_empty());
 }
 
-// Python: test_exit_code_lines_raise_no_error_alert_but_tracebacks_do (#12294 C4a)
+// #12294 C4a: the post-freeze drift test of the same name in the freeze's
+// tests/test_fleet_poll.py (not on the A3 name lists).
 #[test]
 fn test_exit_code_lines_raise_no_error_alert_but_tracebacks_do() {
     let mut ps = PaneState::default();
