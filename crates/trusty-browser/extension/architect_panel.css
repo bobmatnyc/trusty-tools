@@ -1,0 +1,33 @@
+/* #13300: the Architect side panel. */
+:root { font: 14px/1.45 system-ui, sans-serif; color: #38281e; background: #fffaf3; }
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+[hidden] { display: none !important; }
+header { padding: 10px 12px 6px; border-bottom: 1px solid #ead9c8; }
+h1 { margin: 0 0 6px; font-size: 15px; font-weight: 650; }
+.status { padding: 6px 8px; border-radius: 6px; color: white; font-size: 12px; }
+.status strong { display: block; }
+.status.online { background: #2f6b2f; }
+.status.architect_unknown { background: #6f6157; }
+.status.architect_down { background: #8a5a00; }
+.status.unconfigured { background: #7a3b6b; }
+.status.disconnected { background: #902f0a; }
+nav { padding: 6px 12px; border-bottom: 1px solid #ead9c8; }
+#threads { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.thread { width: auto; min-height: 26px; padding: 2px 8px; font-weight: 500; }
+.thread.selected { background: #a73b0d; color: white; }
+main { flex: 1; overflow-y: auto; padding: 8px 12px; }
+#messages { list-style: none; margin: 0; padding: 0; }
+.message { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: #f1e7da; }
+.message.architect { background: #e6eef6; }
+.message.failed { outline: 1px solid #902f0a; }
+.meta { font-size: 11px; color: #6f6157; }
+.body { white-space: pre-wrap; overflow-wrap: anywhere; }
+form { padding: 8px 12px 12px; border-top: 1px solid #ead9c8; }
+textarea { box-sizing: border-box; width: 100%; font: inherit; resize: vertical; }
+output { display: block; font-size: 12px; color: #902f0a; }
+button {
+  display: block; width: 100%; min-height: 30px; margin-top: 4px; padding: 4px 10px; border: 1px solid #93360d;
+  border-radius: 7px; color: white; background: #a73b0d; font: inherit; font-weight: 650; cursor: pointer;
+}
+button:disabled { opacity: .65; cursor: default; }
+.secondary { background: transparent; color: #68361d; border-color: #cdb6a4; }

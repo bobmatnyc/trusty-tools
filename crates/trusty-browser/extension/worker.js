@@ -1,4 +1,4 @@
-importScripts("indicator.js", "pages.js", "codes.js");
+importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
 const origin = "chrome-extension://" + chrome.runtime.id;
 let connection = null;
 let connecting = false;
@@ -10,6 +10,13 @@ let timer;
 let readyWaiters = [];
 
 const storageReady = chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"});
+// #13300: the Architect side panel rides the active native port; `send` refuses until the broker acknowledged.
+const panel = TrustyPanelLink({origin, storageReady,
+  send:frame => { if (!ready || !connection) return false; connection.postMessage(frame); return true; },
+  architect:tab => TrustyControlIndicator.architect(tab)});
+// #13300: the side panel is off by default and enabled per tab by the popup's Open Architect click, so it
+//   shows only in the tab the owner opened it for, never in every tab of every window.
+void chrome.sidePanel?.setOptions({enabled:false}).catch(() => {});
 // #11371: an attachment a previous worker run held (its emulation) is released at start; connect waits for
 // it, so no act() attachment made under the new connection is swept.
 const swept = TrustyEmulation.sweep().catch(() => {});
@@ -53,7 +60,7 @@ function transcript(role, hello, nonce) {
 }
 function settleReady(ok) {
   ready = ok;
-  if (!ok) return;
+  if (!ok) { panel.closed(); return; } // #13300: open panel requests fail as NotConnected.
   for (const resolve of readyWaiters.splice(0)) resolve();
 }
 // Resolves once the broker acknowledged this worker's hello; refuses after `ms` without one.
@@ -197,6 +204,13 @@ async function connect() {
           await checkAssets(msg.assets);
           return;
         }
+        // #13300: a `panel_reply` push carries op and no id; a frame with an id and no op answers a panel request
+        //   (an unmatched one is dropped, since echoing it would make the broker refuse the port).
+        if (phase === "active" && msg?.op === "panel_reply" && !("id" in msg)) { panel.push(msg); return; }
+        if (phase === "active" && msg && typeof msg === "object" && !("op" in msg) && "id" in msg) {
+          panel.response(msg);
+          return;
+        }
         if (phase !== "active" || !["string","number"].includes(typeof msg.id)) throw new Error("Unexpected message");
         let reply;
         // #11239: the workflow adapter ops (inspect, snapshot, click, lease_*) are gone with content.js.
@@ -279,6 +293,7 @@ const pageOps = () => pageCommands ||= TrustyPages.commands({identity, ended:(gr
 const codes = TrustyCodes({bootstrap, identity, online, reconnect:() => reconnect()});
 const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants"];
 chrome.runtime.onMessage.addListener((msg,sender,reply) => {
+  if (panel.claims(msg, sender)) return panel.message(msg, reply); // #13300
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};

@@ -72,24 +72,29 @@ globalThis.TrustyControlIndicator = (() => {
   //   `a grouping that never answers does not hold the next page_open_tab`.
   const GROUP = {title:"trusty-browser", color:"orange"}, GROUP_RETRY_MS = 300;
   let grouping = Promise.resolve();
-  async function place(tabId) {
+  async function place(tabId, spec = GROUP) {
     if (typeof chrome.tabs.group !== "function" || typeof chrome.tabGroups?.query !== "function") return;
     const tab = await chrome.tabs.get(tabId);
     if (tab.pinned) return;
-    const [mine] = await chrome.tabGroups.query({windowId:tab.windowId, title:GROUP.title});
+    const [mine] = await chrome.tabGroups.query({windowId:tab.windowId, title:spec.title});
     if (mine && tab.groupId === mine.id) return;
     const groupId = await chrome.tabs.group(mine ? {tabIds:[tabId], groupId:mine.id}
       : {tabIds:[tabId], createProperties:{windowId:tab.windowId}});
-    if (!mine) await chrome.tabGroups.update(groupId, GROUP);
+    if (!mine) await chrome.tabGroups.update(groupId, spec);
   }
-  function group(tabId) {
+  function group(tabId, spec = GROUP) {
     // `bounded` never rejects, so the chain never breaks.
-    grouping = grouping.then(() => bounded(place(tabId).catch(async () => {
+    grouping = grouping.then(() => bounded(place(tabId, spec).catch(async () => {
       await new Promise(done => setTimeout(done, GROUP_RETRY_MS));
-      await place(tabId);
+      await place(tabId, spec);
     })));
     return grouping;
   }
+  // #13300: the tab the owner opened the Architect side panel in joins this window's "Architect" group, the
+  //   same find-or-create as the agent's group. Test: tests/js/architect_panel.test.mjs
+  //   `Open Architect groups the panel's tab under Architect and reuses the group`.
+  const ARCHITECT = {title:"Architect", color:"blue"};
+  const architect = tabId => group(tabId, ARCHITECT);
   // Why: the page itself must say an agent is working in it, not only the toolbar badge (#12983).
   // What: injects indicator_content.js into the tab's top document and shows its border and banner under
   //   `claim` for `ttl` ms (WORK_MS, the broker's lease TTL, refreshed by each op). A page the extension cannot
@@ -145,5 +150,5 @@ globalThis.TrustyControlIndicator = (() => {
     await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"point", claim:item.claim,
       x:at.x, y:at.y}, {documentId}));
   }
-  return {update, clear, clearAll, grants, working, ended, conceal, point};
+  return {update, clear, clearAll, grants, working, ended, conceal, point, architect};
 })();

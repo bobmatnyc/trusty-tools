@@ -14,5 +14,6 @@ permissions	identity
 permissions	identity.email
 permissions	nativeMessaging
 permissions	scripting
+permissions	sidePanel
 permissions	storage
 permissions	tabGroups
