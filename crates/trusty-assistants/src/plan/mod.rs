@@ -21,6 +21,8 @@ pub mod agent;
 pub mod catchup;
 pub mod cli;
 pub(crate) mod cli_run;
+// #13141: load the written agent into launchd, once.
+pub mod load;
 pub mod rule;
 pub mod run;
 pub mod store;

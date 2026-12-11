@@ -12,7 +12,7 @@
 //! [`choose_root`] (#13141) and [`choose_data_dir`] take from the live ask
 //! agents' plists ([`ask_agent_roots`], [`ask_agent_data_dirs`]). [`install`] writes
 //! the plist under `<home>/Library/LaunchAgents/` and nothing else; loading
-//! it (`launchctl bootstrap`) is the operator's step.
+//! it is `super::load` (#13141), run by `install-agent --load`.
 //! Test: `super::tests::agent_tests` — the whole module;
 //! `tests/plan_cli.rs` (`install_agent_writes_the_plist_under_home_only`).
 

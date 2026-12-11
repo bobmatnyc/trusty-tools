@@ -255,6 +255,49 @@ fn install_agent_refuses_ask_agents_that_disagree() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("data dir"));
 }
 
+/// #13141: `--dry-run --load` prints the plist and the launchctl steps for
+/// each state, and writes and loads nothing.
+#[test]
+fn install_agent_load_dry_run_prints_the_steps_and_runs_nothing() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let out = common::ta(&home)
+        .args(["plan", "install-agent", "--dry-run", "--load"])
+        .env("PATH", &path)
+        .output()
+        .expect("dry run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        !home.path().join("Library").exists(),
+        "--dry-run writes nothing"
+    );
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    let bootstrap = format!("launchctl bootstrap gui/{}", id_u());
+    assert!(
+        stderr.contains(&format!("if not loaded: {bootstrap} {}", plist.display())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("if loaded: launchctl bootout gui/"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("the plist on disk is changed"), "{stderr}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("<key>Label</key>"));
+}
+
+/// This process's uid, read from `id -u`.
+fn id_u() -> String {
+    let out = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .expect("id -u");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 /// #13141: the runner's `TA_ASSISTANTS_DIR` is the live ask agents' one, so
 /// it reads the plan stores the ask daemons (and the console) write, and a
 /// different one in the installer's environment is refused.

@@ -20,6 +20,9 @@ use super::agent::{
     install_unit, render_unit_plist, resolve_ta,
 };
 use super::cli::{Flags, no_positional, root};
+use super::load::{
+    LoadTarget, SystemLaunchctl, current_uid, dry_run_lines, load as load_agent, plist_changed,
+};
 use super::run::{RESCAN, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
 use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
@@ -94,10 +97,16 @@ fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
     }
 }
 
-/// `ta plan install-agent [--dry-run]` and (#12951) `ta runner
-/// install-agent [--dry-run]`: write (or print) `unit`'s launchd plist.
+/// `ta plan install-agent [--dry-run] [--load]` and (#12951) `ta runner
+/// install-agent [--dry-run] [--load]`: write (or print) `unit`'s launchd
+/// plist. #13141: `--load` then loads it through [`load_agent`] (bootstrap
+/// when not loaded, nothing when loaded from the same plist, bootout and
+/// bootstrap when the plist changed); with `--dry-run` it prints those
+/// steps on stderr and runs no launchctl.
 /// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
-/// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`).
+/// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`),
+/// `install_agent_load_dry_run_prints_the_steps_and_runs_nothing`
+/// (`tests/plan_runner.rs`), `super::tests::load_tests`.
 pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     no_positional(flags)?;
     let ta = resolve_ta(std::env::var_os("PATH").as_deref()).ok_or_else(|| {
@@ -129,17 +138,41 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
         home,
         data_dir,
     };
+    let load = flags.has("--load");
+    // #13141: whether the plist on disk changes decides bootout + bootstrap.
+    let plist = spec.plist_path_of(unit);
+    let target = LoadTarget {
+        uid: current_uid(),
+        label: unit.label(),
+        changed: plist_changed(&plist, &render_unit_plist(&spec, unit)),
+        plist,
+    };
     if flags.has("--dry-run") {
         eprintln!("data dir: {shown}");
+        if load {
+            for line in dry_run_lines(&target) {
+                eprintln!("{line}");
+            }
+        }
         print!("{}", render_unit_plist(&spec, unit));
         return Ok(());
     }
     let path = install_unit(&spec, unit)?;
     println!("data dir: {shown}");
     println!("wrote {}", path.display());
-    println!(
-        "not loaded; to start it: launchctl bootstrap gui/$(id -u) {}",
-        path.display()
-    );
+    if !load {
+        println!(
+            "not loaded; to start it: launchctl bootstrap gui/$(id -u) {} (or re-run with --load)",
+            path.display()
+        );
+        return Ok(());
+    }
+    let steps = load_agent(&SystemLaunchctl, &target)?;
+    if steps.is_empty() {
+        println!("already loaded from this plist; nothing to do");
+    }
+    for step in &steps {
+        println!("ran {}", step.command_line());
+    }
     Ok(())
 }
