@@ -7,7 +7,8 @@
 //! [`timing_line`] per phase, at info, in the log the ask daemon already
 //! writes. [`wrap`] puts a [`TimedAdapter`] around the ask's adapter, which
 //! marks `request_sent`, `first_byte` and `first_token` for each model
-//! request. Timing never changes an ask's result and has no error path.
+//! request, and logs its [`offered_tools_line`] (#12798). Timing never
+//! changes an ask's result and has no error path.
 //! Test: `tests::ask_timing_tests`.
 
 use std::sync::Arc;
@@ -45,6 +46,30 @@ pub fn timing_line(instance: &str, phase: &str, ms: u128, extra: &str) -> String
     } else {
         format!("ask timing: instance={instance} phase={phase} ms={ms} {extra}")
     }
+}
+
+/// One offered-tools line:
+/// `ask tools: instance=<id> request=<n> offered=<count> names=<a,b,...>`.
+///
+/// Why: #12798, a request's tool list was not logged, so "the model ignored
+/// an offered tool" could not be told from "the tool never reached the wire".
+/// What: the count and the sorted, comma-joined tool names of `request`, as
+/// handed to the provider adapter. Names only: no description, schema or
+/// argument. A request with no tools reads `offered=0 names=`.
+/// Test: `tests::ask_timing_tests::each_request_logs_the_offered_tool_names_only`.
+pub fn offered_tools_line(instance: &str, index: u32, request: &ChatRequest) -> String {
+    let mut names: Vec<&str> = request
+        .tools
+        .iter()
+        .flatten()
+        .map(|t| t.function.name.as_str())
+        .collect();
+    names.sort_unstable();
+    format!(
+        "ask tools: instance={instance} request={index} offered={} names={}",
+        names.len(),
+        names.join(",")
+    )
 }
 
 /// The clock of one ask, started at its `ask: instance=` line.
@@ -85,6 +110,12 @@ impl AskClock {
     /// Claim the index of the next model request of this ask (0-based).
     fn claim_request(&self) -> u32 {
         self.next_request.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Log the [`offered_tools_line`] of request `index`, at info.
+    fn offered(&self, index: u32, request: &ChatRequest) {
+        let line = offered_tools_line(&self.instance, index, request);
+        tracing::info!("{line}");
     }
 }
 
@@ -127,6 +158,8 @@ impl InferenceAdapter for TimedAdapter {
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
         let index = self.clock.claim_request();
+        // #12798: the tool names this request hands the provider adapter.
+        self.clock.offered(index, request);
         self.clock.mark(
             PHASE_REQUEST_SENT,
             &format!("request={index} mode=non_streaming"),
@@ -145,6 +178,8 @@ impl InferenceAdapter for TimedAdapter {
 
     async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, InferenceError> {
         let index = self.clock.claim_request();
+        // #12798: the tool names this request hands the provider adapter.
+        self.clock.offered(index, request);
         self.clock.mark(
             PHASE_REQUEST_SENT,
             &format!("request={index} mode=streaming"),

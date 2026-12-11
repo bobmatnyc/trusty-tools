@@ -112,7 +112,7 @@ pub(super) fn fixture(dir: &Path, tag: &str, tools: &[&str]) -> Fixture {
 }
 
 /// The nine reads plus the control tool.
-fn things_tools() -> Vec<&'static str> {
+pub(super) fn things_tools() -> Vec<&'static str> {
     let mut tools = NINE_READS.to_vec();
     tools.push(CONTROL);
     tools
@@ -148,7 +148,7 @@ pub(super) fn home(root: &Path, id: &str) -> AssistantHome {
 }
 
 /// Give `home` an `[mcp]` table defining `trusty-things` as `script`.
-fn define_things(home: &AssistantHome, script: &Path) {
+pub(super) fn define_things(home: &AssistantHome, script: &Path) {
     std::fs::write(home.config_path(), entry("mcp.", SERVER, script)).expect("write config.toml");
 }
 
