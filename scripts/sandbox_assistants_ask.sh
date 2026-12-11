@@ -97,8 +97,8 @@
 #   model) needs the AWS chain, which is several variables or a profile file,
 #   not one key: use --aws-profile instead.
 #   --ingest PATH (#13322): before the ask, copy the regular file PATH into
-#   <dir>/home/ingest-fixtures/ and run the installed `ta okg ingest <instance>
-#   --root <dir>/home/ingest-fixtures --source-id fixture` with the same env -i
+#   the `ingest-fixtures` directory of the sandbox HOME and run the installed `ta okg ingest <instance>
+#   --root <that directory> --source-id fixture` with the same env -i
 #   (no key: ingest takes no model turn), so the sandbox's own OKG
 #   (<home>/okg) holds it. A failed ingest stops the run before the ask.
 #   No connector: no Slack, Gmail, Notion or Drive credential is on the
@@ -417,7 +417,8 @@ if [ "${EXPORTED#* TCODE_MOCK_LLM }" != "$EXPORTED" ] && [ "${TCODE_MOCK_LLM:-}"
   ENV_WORDS+=("TCODE_MOCK_LLM_RECORD_LOG=$RECORD_LOG")
 fi
 ARGV=("$BIN" ask "$INSTANCE" "$QUESTION")
-INGEST_ROOT="$SANDBOX/home/ingest-fixtures"
+SBX_HOME="$SANDBOX/home"
+INGEST_ROOT="$SBX_HOME/ingest-fixtures"
 INGEST_ARGV=("$BIN" okg ingest "$INSTANCE" --root "$INGEST_ROOT" --source-id fixture)
 
 echo "sandbox_assistants_ask: sandbox dir: $SANDBOX"
