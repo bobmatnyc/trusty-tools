@@ -251,8 +251,9 @@ async fn a_long_saved_file_is_cut_at_a_character_boundary_with_a_marker() {
 }
 
 /// Why: #12832 crit 7 — a revision built from the reread article still
-/// saves: `retyped_document` does not treat a saved file as a known document.
-/// #12795: the revision replaces the same file in place.
+/// saves. What: #12795: a `replace` save rewrites the same file in place and
+/// keeps the edited bytes as one revision (`revised_in_place`). The
+/// `retyped_document` half is `a_new_title_save_of_the_reread_article_saves`.
 #[tokio::test]
 async fn a_revision_reusing_the_reread_article_saves() {
     let tmp = tempfile::tempdir().unwrap();
@@ -271,6 +272,47 @@ async fn a_revision_reusing_the_reread_article_saves() {
     assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(EDIT)));
     let saved = revised_in_place(&home, &path, &prior);
     assert!(saved.contains(EDIT), "{saved}");
+}
+
+/// Why: #12832 crit 7 — `retyped_document` does not treat a saved file as a
+/// known document. What: after the engine reread the edited `article.md`, a
+/// plain `content` save of the reread text under a new title returns status
+/// `saved` and adds a second row, `article-notes.md`, holding those bytes.
+#[tokio::test]
+async fn a_new_title_save_of_the_reread_article_saves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let path = save_article(&tmp, &home).await;
+    let reread = format!("{ARTICLE}\n{EDIT}\n");
+    std::fs::write(&path, &reread).unwrap();
+
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": reread, "title": "article notes" }),
+        ),
+        text("Saved the notes."),
+    ]));
+    revise(&tmp, &home, llm.clone()).await;
+
+    assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(EDIT)));
+    let last = llm.requests().pop().expect("a request");
+    let results: Vec<String> = last
+        .messages
+        .iter()
+        .filter(|m| m.role == "tool")
+        .filter_map(|m| m.content.clone())
+        .collect();
+    assert!(
+        results.iter().any(|r| r.contains("\"status\":\"saved\"")),
+        "{results:?}"
+    );
+    let rows = AttachmentStore::for_home(&home).list(SESSION).unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].stored_path, path);
+    assert_eq!(rows[1].file_name, "article-notes.md");
+    let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
+    assert_eq!(saved, format!("{ASSISTANT_WRITTEN}\n\n{reread}"));
 }
 
 /// The tool messages of `transcript`.
