@@ -80,13 +80,39 @@ pub(crate) fn settled_saves(
     (answer.into_owned(), slack)
 }
 
-/// Whether a plain-ask turn stays out of the turn log (#13309): a call in
-/// `calls` failed, or the claim guard added its no-Slack line (`slack`).
-/// Read from the call records and the guard's decision, never the text.
+/// Whether a plain-ask turn stays out of the turn log (#13309).
+///
+/// Why: replay and recall must never feed a later ask an answer built on a
+/// failed model call or on a Slack result no Slack call backs.
+/// What: true when the claim guard added its no-Slack line (`slack`), or a
+/// call in `turn` failed that is not the engine's own read
+/// ([`engine_read_at`]) and that no later call of the same tool name
+/// succeeded. Read from the call records and the guard's decision, never
+/// the text.
 /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
-/// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`.
-pub(crate) fn left_out(calls: &[ToolCallRecord], slack: bool) -> bool {
-    slack || calls.iter().any(|c| !c.ok)
+/// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
+/// `super::tests::turn_left_out_tests::a_failure_recovered_by_the_same_tool_is_logged`,
+/// `super::tests::turn_left_out_tests::a_failed_engine_read_alone_is_logged_but_a_failed_model_call_is_not`.
+pub(crate) fn left_out(turn: &live_state::Turn, slack: bool) -> bool {
+    let calls = &turn.calls;
+    // #13309: the engine's own read is not a model call, and a later
+    // success of the same tool recovers a failure.
+    let stays_failed = |(i, call): (usize, &ToolCallRecord)| {
+        !call.ok
+            && !engine_read_at(turn, i)
+            && !calls[i + 1..].iter().any(|c| c.ok && c.name == call.name)
+    };
+    slack || calls.iter().enumerate().any(stays_failed)
+}
+
+/// Whether `turn.calls[i]` is the engine's own connector read: the first
+/// record of the tool [`live_state::Turn::engine_read`] names, since that
+/// read runs before the model's first call (#13309).
+/// Test: `super::tests::turn_left_out_tests::a_failed_engine_read_alone_is_logged_but_a_failed_model_call_is_not`.
+fn engine_read_at(turn: &live_state::Turn, i: usize) -> bool {
+    turn.engine_read
+        .as_deref()
+        .is_some_and(|tool| turn.calls.iter().position(|c| c.name == tool) == Some(i))
 }
 
 impl AskEngine {
@@ -240,27 +266,28 @@ impl AskEngine {
     /// and copied it.
     /// What: the record of `question` (without the window's naming request,
     /// #13225), `answer`, `asked_at`, the window key and the origin, unless
-    /// [`left_out`] holds for `calls` and `slack`. Such a turn is still
+    /// [`left_out`] holds for `turn` and `slack`. Such a turn is still
     /// logged while a write action of its thread is open at it
     /// ([`approval::open_at_turn`]), or that cannot be read, so no proposal's
     /// owner-turn position moves.
     /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
     /// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
-    /// `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`.
+    /// `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`,
+    /// `super::tests::turn_left_out_tests::a_failure_recovered_by_the_same_tool_is_logged`.
     pub(super) async fn log_plain_turn(
         &self,
         log: &TurnLog,
         question: &str,
         answer: &str,
         asked_at: String,
-        calls: &[ToolCallRecord],
+        turn: &live_state::Turn,
         slack: bool,
     ) -> Result<(), AskError> {
         // #13309: a failed or Slack-qualified turn is never replayed or recalled.
-        if left_out(calls, slack) && !self.action_open_at(question).await {
+        if left_out(turn, slack) && !self.action_open_at(question).await {
             tracing::info!(
                 instance = %self.home.id(),
-                calls = calls.len(),
+                calls = turn.calls.len(),
                 slack,
                 "ask: turn not logged: a tool call failed or the reply was qualified",
             );

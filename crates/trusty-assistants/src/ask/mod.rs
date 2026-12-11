@@ -603,7 +603,7 @@ impl AskEngine {
             .with_pending_action(answer, pending_turn, &turn.calls)
             .await?;
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
-        self.log_plain_turn(&log, question, &answer, asked_at, &turn.calls, slack).await?;
+        self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack).await?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))
     }
 
@@ -690,7 +690,8 @@ impl AskEngine {
                 }
                 live_state::Read::Failed(tool) => {
                     let turn = live_state::Turn {
-                        engine_read: None,
+                        // #13309: named, so the turn log tells it from a model call.
+                        engine_read: Some(tool.clone()),
                         calls: calls.snapshot(),
                     };
                     return Ok((live_state::failed_reply(&tool), turn));

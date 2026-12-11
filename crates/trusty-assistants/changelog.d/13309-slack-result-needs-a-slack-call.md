@@ -9,6 +9,9 @@ Fixed
 - A plain ask whose tool call failed, or whose reply got the no-Slack line, is
   no longer written to `ask-turns.jsonl`, so later asks never replay or
   recall its answer and the console plain-ask history no longer shows it. A
-  turn that proposed a still-open write action, or directly follows one, is
-  logged as before, so the owner's yes still matches the proposal
+  failed call that a later call of the same tool recovers does not count, nor
+  does a failed engine read of a named connector (its reply only says the
+  read failed). A turn that proposed a still-open write action, or directly
+  follows one, is logged as before, so the owner's yes still matches the
+  proposal
   ([#13309](https://github.com/bobmatnyc/trusty-tools/issues/13309)).
