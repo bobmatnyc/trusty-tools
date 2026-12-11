@@ -8,7 +8,7 @@
   }
  },
  "base_env": {
-  "HOME": "/home/h",
+  "HOME": "/home/user",
   "ARCHITECT_PROJECTS_ROOT": "/p",
   "CLAUDE_CONFIG_DIR": "/c"
  },
@@ -40,7 +40,7 @@
    "name": "file-tilde",
    "file": "{\"briefs_archive_root\": \"~/arch\"}",
    "expect": {
-    "briefs_archive_root": "/home/h/arch",
+    "briefs_archive_root": "/home/user/arch",
     "unknown": []
    }
   },
@@ -89,7 +89,7 @@
     "ARCHITECT_BRIEFS_ARCHIVE": "~/e"
    },
    "expect": {
-    "briefs_archive_root": "/home/h/e",
+    "briefs_archive_root": "/home/user/e",
     "unknown": []
    }
   },

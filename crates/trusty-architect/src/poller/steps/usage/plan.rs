@@ -468,7 +468,7 @@ fn iso_or_none(t: Option<UtcTime>) -> String {
     t.map_or_else(|| "None".to_owned(), UtcTime::iso)
 }
 
-/// `FABLE_SWITCH`: the Fable weekly meter that alerts "switch to Opus" (owner 2026-12-07).
+/// `FABLE_SWITCH`: the Fable weekly meter that alerts "switch to Opus". See #12294.
 pub const FABLE_SWITCH: f64 = 95.0;
 /// `FABLE_RESET_TOL`: reset times this close are the same weekly window.
 const FABLE_RESET_TOL: f64 = 10.0 * 60.0;

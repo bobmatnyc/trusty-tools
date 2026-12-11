@@ -1,7 +1,7 @@
 //! `account_change_alerts` of `fleet-poll.py` (#12294 C3, freeze 2b2096bf06).
 //!
 //! Why: after a `/login` the Architect must hear of the new Claude account
-//! within one cycle, without being asked (Bob 2026-12-05, ar-Tdj@1205).
+//! within one cycle, without being asked. See #12294.
 //! What: [`account_change_alerts`] reads the machine's account through the
 //! caller's `detect` (the script's `usage.detect_account`); first sight only
 //! records it in `state["account_seen"]`, a change moves the record and

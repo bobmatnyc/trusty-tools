@@ -3,7 +3,7 @@
 Usage: python3 -I gen.py <architect checkout> <freeze sha> <out.json>
 Exports `scripts/` at the freeze commit (git archive, read-only; freeze_source.extract), imports the frozen
 architect_config.py and runs load(root, environ) on one temp root per case. `file` is the exact text of
-<root>/local/architect.json (absent: no file); `env` is the environ mapping, always with HOME=/home/h,
+<root>/local/architect.json (absent: no file); `env` is the environ mapping, always with HOME=/home/user,
 ARCHITECT_PROJECTS_ROOT and CLAUDE_CONFIG_DIR set (os.environ HOME too: _abs expands with it).
 `expect` is {"briefs_archive_root", "unknown"} or {"error"} with the temp root written `$ROOT`.
 Every value is synthetic.
@@ -19,10 +19,10 @@ import freeze_source  # noqa: E402
 CHECKOUT, FREEZE, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 SRC = freeze_source.extract(CHECKOUT, FREEZE)
 sys.path.insert(0, SRC)
-os.environ["HOME"] = "/home/h"
+os.environ["HOME"] = "/home/user"
 import architect_config as ac  # noqa: E402
 
-BASE_ENV = {"HOME": "/home/h", "ARCHITECT_PROJECTS_ROOT": "/p", "CLAUDE_CONFIG_DIR": "/c"}
+BASE_ENV = {"HOME": "/home/user", "ARCHITECT_PROJECTS_ROOT": "/p", "CLAUDE_CONFIG_DIR": "/c"}
 
 CASES = [
     {"name": "no-file"},
