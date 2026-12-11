@@ -7,7 +7,7 @@
 //! that static line is gone, so the tools that write are named only here.
 //! What: [`write_tools_line`] names the turn's write tools, read from the
 //! registry the model is given and classed by [`is_write_class`], and says a
-//! save claim needs one of them to succeed. [`checked_for`] qualifies an answer
+//! save claim needs one of them to succeed. [`qualified`] qualifies an answer
 //! whose own words claim a store, update or correction ([`MEMORY_CLAIM`])
 //! with no successful `memory_remember` (issue criterion 1), or a save
 //! ([`SAVE_CLAIM`]) with no successful [`SAVE_TOOLS`] call: it appends
@@ -322,9 +322,19 @@ fn blanked(text: &str, spans: &Regex) -> String {
 
 /// [`checked_for`] with no owner request, for the tests that check a bare
 /// answer.
-#[cfg(test)] // #13178: the asks call `checked_for` with the request.
+#[cfg(test)] // #13178: the asks call `qualified` with the request.
 pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, str> {
     checked_for(answer, "", calls)
+}
+
+/// [`qualified`]'s answer alone, for the tests that check the text.
+#[cfg(test)] // #13309: the asks call `qualified`, which also reports the Slack line.
+pub(crate) fn checked_for<'a>(
+    answer: &'a str,
+    question: &str,
+    calls: &[ToolCallRecord],
+) -> Cow<'a, str> {
+    qualified(answer, question, calls).0
 }
 
 /// `answer`, with [`NOT_SAVED`] or [`NOT_REMEMBERED`] appended when it
@@ -380,21 +390,12 @@ pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, 
 /// `super::tests::store_claims_tests::a_save_request_is_backed_by_a_file_save_but_a_remember_request_is_not`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
 /// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
-/// `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`.
-pub(crate) fn checked_for<'a>(
-    answer: &'a str,
-    question: &str,
-    calls: &[ToolCallRecord],
-) -> Cow<'a, str> {
-    qualified(answer, question, calls).0
-}
-
-/// [`checked_for`], and whether it added [`NO_SLACK_CALL`] or
-/// [`NO_SLACK_SEARCH`] to `answer`.
-///
-/// Why: #13309 — a plain-ask turn the guard gave its no-Slack line stays out
-/// of the turn log, read from the guard's own decision, never from the text.
-/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
+/// The second value is true when the guard added [`NO_SLACK_CALL`] or
+/// [`NO_SLACK_SEARCH`]: #13309 — a plain-ask turn the guard gave its
+/// no-Slack line stays out of the turn log, read from the guard's own
+/// decision, never from the text.
+/// Test: `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`,
+/// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
 pub(crate) fn qualified<'a>(
     answer: &'a str,
     question: &str,

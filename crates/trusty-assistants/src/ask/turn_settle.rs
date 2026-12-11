@@ -45,7 +45,7 @@ pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCall
 /// [`save_markdown::settle_files`], then [`artifact_claims::checked_with`]
 /// under [`save_markdown::NO_FILE_SAVED`]; a turn without one gets
 /// [`artifact_claims::checked`], as on main. #13178: then
-/// [`store_claims::checked_for`] over the answer and the owner's `question`,
+/// [`store_claims::qualified`] over the answer and the owner's `question`,
 /// so no save claim or save request stands without a write.
 /// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 /// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
