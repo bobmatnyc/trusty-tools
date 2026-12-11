@@ -843,15 +843,17 @@ fn gate7_fails_closed_on_a_live_row_without_a_parsable_ts() {
     );
 }
 
-/// The stub datg that writes [`BAD_TS_ROW`] on its second `fresh` call,
-/// the re-gate before `/clear`.
+/// The stub datg that writes [`BAD_TS_ROW`] on its third `fresh` call, the
+/// re-gate before `/clear`: the first is gate 1, the second
+/// `write_checkpoint`'s own freshness check (`steps.rs`).
 struct RegateDatg<'a>(&'a World, Cell<usize>);
 
 impl CycleDatg for RegateDatg<'_> {
     fn datg(&self, project: &str, args: &[&str], state_dir: &Path) -> (i32, String) {
         if args == ["fresh"] {
             self.1.set(self.1.get() + 1);
-            if self.1.get() == 2 {
+            // #12289: call 3 is the re-gate's gate 1, so only the re-gate sees the row.
+            if self.1.get() == 3 {
                 self.0.write("cycle.jsonl", BAD_TS_ROW, true);
             }
         }
@@ -893,7 +895,7 @@ fn gate7_fails_closed_at_the_regate_before_clear() {
         },
     );
     assert_eq!(sent_keys(&world), 0, "{}{}", out.stdout, out.stderr);
-    assert_eq!(datg.1.get(), 2, "the re-gate ran");
+    assert_eq!(datg.1.get(), 3, "gate 1, the checkpoint, then the re-gate");
     assert_eq!(out.code, 3, "{}", out.stderr);
     assert!(
         out.stdout
