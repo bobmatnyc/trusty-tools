@@ -30,7 +30,7 @@ use crate::pystr::{is_digit, parse_digits};
 use crate::sched::slot::parse_iso;
 
 /// Kinds that always wake (`WAKE_KINDS`), besides `owner_*` and `architect_*`.
-pub const WAKE_KINDS: [&str; 19] = [
+pub const WAKE_KINDS: [&str; 22] = [
     "permission_prompt",
     "dialog",
     "question",
@@ -51,6 +51,10 @@ pub const WAKE_KINDS: [&str; 19] = [
     "dream",
     // PR-B2: memory or search down, urgent.
     "dep_degraded",
+    // #12294 C3: alert_triage.py at freeze 2b2096bf06.
+    "svc_error",
+    "ids_low",
+    "account_change",
 ];
 /// `token` sub-kinds that only feed the optimizer (`TOKEN_LOG`).
 const TOKEN_LOG: [&str; 4] = ["hit_low", "miss_idle", "miss_unexpected", "ctx_sub"];

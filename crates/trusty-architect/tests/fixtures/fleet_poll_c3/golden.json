@@ -1,0 +1,1212 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "fleet-poll.py": "9e51089d7ad7b57ccbba6997c7781d5d8b2ffae2",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "token_watch.py": "a4b4b909eddfa490d0ede52011b7c1a5085ef04f"
+  }
+ },
+ "now": 1791600000.0,
+ "tailscale": [
+  {
+   "name": "running-clears-state",
+   "state": {
+    "tailscale": {
+     "attempts": 2,
+     "fp": "repair-failed-2"
+    }
+   },
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Running\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "starting",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Starting\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "cli-missing",
+   "state": {},
+   "seq": [
+    {
+     "raise": "FileNotFoundError"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "cli",
+      "detail": "tailscale status could not run (FileNotFoundError); not treated as stopped, no repair",
+      "display": "tailscale: tailscale status could not run (FileNotFoundError); not treated as stopped, no repair"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "cli-timeout",
+   "state": {},
+   "seq": [
+    {
+     "raise": "TimeoutExpired"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "cli",
+      "detail": "tailscale status could not run (TimeoutExpired); not treated as stopped, no repair",
+      "display": "tailscale: tailscale status could not run (TimeoutExpired); not treated as stopped, no repair"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "unreadable",
+   "state": {},
+   "seq": [
+    {
+     "out": "garbage"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "unreadable",
+      "detail": "tailscale status gave unreadable output; not treated as stopped, no repair",
+      "display": "tailscale: tailscale status gave unreadable output; not treated as stopped, no repair"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "json-list-unreadable",
+   "state": {},
+   "seq": [
+    {
+     "out": "[1, 2]"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "unreadable",
+      "detail": "tailscale status gave unreadable output; not treated as stopped, no repair",
+      "display": "tailscale: tailscale status gave unreadable output; not treated as stopped, no repair"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "needs-login",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"NeedsLogin\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "login",
+      "detail": "Tailscale needs login (key expired or logged out); cannot repair, owner action needed",
+      "display": "tailscale: Tailscale needs login (key expired or logged out); cannot repair, owner action needed"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "needs-machine-auth",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"NeedsMachineAuth\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "login",
+      "detail": "Tailscale needs login (key expired or logged out); cannot repair, owner action needed",
+      "display": "tailscale: Tailscale needs login (key expired or logged out); cannot repair, owner action needed"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "off-file",
+   "state": {},
+   "off": true,
+   "seq": [
+    {
+     "out": "Tailscale is stopped."
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "stopped-norepair",
+      "detail": "Tailscale is stopped; repair skipped because $TMP/tailscale-repair.off exists (remove it to allow repair)",
+      "display": "tailscale: Tailscale is stopped; repair skipped because $TMP/tailscale-repair.off exists (remove it to allow repair)"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "dry-run",
+   "state": {},
+   "dry_run": true,
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "stopped",
+      "detail": "Tailscale is stopped (dry run: no repair run)",
+      "display": "tailscale: Tailscale is stopped (dry run: no repair run)"
+     }
+    ],
+    "state": {
+     "tailscale": {}
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "repair-ok",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Running\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "stopped",
+      "detail": "Tailscale was stopped; ran open -a Tailscale then tailscale up; status now running",
+      "display": "tailscale: Tailscale was stopped; ran open -a Tailscale then tailscale up; status now running"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791600000.0,
+      "attempts": 1,
+      "fp": "stopped",
+      "detail": "Tailscale was stopped; ran open -a Tailscale then tailscale up; status now running"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "up"
+      ],
+      15
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "repair-waits-then-fails",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": 5}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale then tailscale up; status after: stopped); retry in 5 min",
+      "display": "tailscale: Tailscale was stopped; repair failed (ran open -a Tailscale then tailscale up; status after: stopped); retry in 5 min"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791600000.0,
+      "attempts": 1,
+      "fp": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale then tailscale up; status after: stopped); retry in 5 min"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "up"
+      ],
+      15
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "name": "repair-wait-timeout",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    },
+    {
+     "out": "failed to connect to local tailscaled; Is Tailscale running?"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale; status after: error TimeoutExpired); retry in 5 min",
+      "display": "tailscale: Tailscale was stopped; repair failed (ran open -a Tailscale; status after: error TimeoutExpired); retry in 5 min"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791600000.0,
+      "attempts": 1,
+      "fp": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale; status after: error TimeoutExpired); retry in 5 min"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": [
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "name": "repair-up-timeout",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Running\"}"
+    },
+    {
+     "raise": "TimeoutExpired"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale; status after: error TimeoutExpired); retry in 5 min",
+      "display": "tailscale: Tailscale was stopped; repair failed (ran open -a Tailscale; status after: error TimeoutExpired); retry in 5 min"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791600000.0,
+      "attempts": 1,
+      "fp": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale; status after: error TimeoutExpired); retry in 5 min"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "up"
+      ],
+      15
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "repair-open-missing",
+   "state": {},
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "raise": "FileNotFoundError"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran nothing; status after: error FileNotFoundError); retry in 5 min",
+      "display": "tailscale: Tailscale was stopped; repair failed (ran nothing; status after: error FileNotFoundError); retry in 5 min"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791600000.0,
+      "attempts": 1,
+      "fp": "repair-failed-1",
+      "detail": "Tailscale was stopped; repair failed (ran nothing; status after: error FileNotFoundError); retry in 5 min"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "retry-held",
+   "state": {
+    "tailscale": {
+     "last_repair": 1791599900.0,
+     "attempts": 1,
+     "fp": "repair-failed-1",
+     "detail": "held detail"
+    }
+   },
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "repair-failed-1",
+      "detail": "held detail",
+      "display": "tailscale: held detail"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791599900.0,
+      "attempts": 1,
+      "fp": "repair-failed-1",
+      "detail": "held detail"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  },
+  {
+   "name": "retry-due",
+   "state": {
+    "tailscale": {
+     "last_repair": 1791599600.0,
+     "attempts": 1,
+     "fp": "repair-failed-1",
+     "detail": "old"
+    }
+   },
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{}"
+    },
+    {
+     "out": "{\"BackendState\": \"NoState\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "repair-failed-2",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale then tailscale up; status after: stopped); retry in 5 min",
+      "display": "tailscale: Tailscale was stopped; repair failed (ran open -a Tailscale then tailscale up; status after: stopped); retry in 5 min"
+     }
+    ],
+    "state": {
+     "tailscale": {
+      "last_repair": 1791600000.0,
+      "attempts": 2,
+      "fp": "repair-failed-2",
+      "detail": "Tailscale was stopped; repair failed (ran open -a Tailscale then tailscale up; status after: stopped); retry in 5 min"
+     }
+    },
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "up"
+      ],
+      15
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": [
+     2
+    ]
+   }
+  },
+  {
+   "name": "no-state",
+   "state": null,
+   "seq": [
+    {
+     "out": "{\"BackendState\": \"Stopped\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Running\"}"
+    },
+    {
+     "out": ""
+    },
+    {
+     "out": "{\"BackendState\": \"Running\"}"
+    }
+   ],
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "tailscale",
+      "fingerprint": "stopped",
+      "detail": "Tailscale was stopped; ran open -a Tailscale then tailscale up; status now running",
+      "display": "tailscale: Tailscale was stopped; ran open -a Tailscale then tailscale up; status now running"
+     }
+    ],
+    "state": null,
+    "calls": [
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "open",
+       "-a",
+       "Tailscale"
+      ],
+      10
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ],
+     [
+      [
+       "/ts",
+       "up"
+      ],
+      15
+     ],
+     [
+      [
+       "/ts",
+       "status",
+       "--json"
+      ],
+      5
+     ]
+    ],
+    "sleeps": []
+   }
+  }
+ ],
+ "account_change": [
+  {
+   "name": "first-sight",
+   "state": {},
+   "acct": "a@x",
+   "expect": {
+    "alerts": [],
+    "state": {
+     "account_seen": "a@x"
+    }
+   }
+  },
+  {
+   "name": "same",
+   "state": {
+    "account_seen": "a@x"
+   },
+   "acct": "a@x",
+   "expect": {
+    "alerts": [],
+    "state": {
+     "account_seen": "a@x"
+    }
+   }
+  },
+  {
+   "name": "changed",
+   "state": {
+    "account_seen": "a@x"
+   },
+   "acct": "b@y",
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "account_change",
+      "fingerprint": "5afed3af3469",
+      "detail": "Claude account changed a@x -> b@y: confirm tm-architect is renamed, then run scripts/fleet-relaunch.sh --dry-run and scripts/fleet-relaunch.sh",
+      "display": "account_change: Claude account changed a@x -> b@y: confirm tm-architect is renamed, then run scripts/fleet-relaunch.sh --dry-run and scripts/fleet-relaunch.sh"
+     }
+    ],
+    "state": {
+     "account_seen": "b@y"
+    }
+   }
+  },
+  {
+   "name": "none-found",
+   "state": {
+    "account_seen": "a@x"
+   },
+   "acct": null,
+   "expect": {
+    "alerts": [],
+    "state": {
+     "account_seen": "a@x"
+    }
+   }
+  },
+  {
+   "name": "empty-found",
+   "state": {
+    "account_seen": "a@x"
+   },
+   "acct": "",
+   "expect": {
+    "alerts": [],
+    "state": {
+     "account_seen": "a@x"
+    }
+   }
+  },
+  {
+   "name": "stored-null",
+   "state": {
+    "account_seen": null
+   },
+   "acct": "b@y",
+   "expect": {
+    "alerts": [],
+    "state": {
+     "account_seen": "b@y"
+    }
+   }
+  },
+  {
+   "name": "stored-number",
+   "state": {
+    "account_seen": 5
+   },
+   "acct": "b@y",
+   "expect": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "account_change",
+      "fingerprint": "4f7e5eb27814",
+      "detail": "Claude account changed 5 -> b@y: confirm tm-architect is renamed, then run scripts/fleet-relaunch.sh --dry-run and scripts/fleet-relaunch.sh",
+      "display": "account_change: Claude account changed 5 -> b@y: confirm tm-architect is renamed, then run scripts/fleet-relaunch.sh --dry-run and scripts/fleet-relaunch.sh"
+     }
+    ],
+    "state": {
+     "account_seen": "b@y"
+    }
+   }
+  }
+ ]
+}
