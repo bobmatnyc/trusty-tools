@@ -20,7 +20,7 @@ use crate::pyjson_load::{PyInt, PyValue, loads};
 
 // See #12294 C4a: the poll half (log tail, REST quota meter, quota file).
 pub mod poll;
-mod pyconv;
+pub(crate) mod pyconv;
 pub mod quota;
 pub mod tail;
 

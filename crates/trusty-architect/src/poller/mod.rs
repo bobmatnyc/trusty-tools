@@ -71,6 +71,7 @@ pub mod slack;
 mod state;
 // #12294 C3: fleet-poll.py tailscale_alerts, unwired until the cutover (#12301).
 pub mod steps;
+pub mod svc_probe; // See #12294 C4a: unwired until the poller cutover (#12301).
 pub mod tailscale;
 pub mod token;
 mod triage;
