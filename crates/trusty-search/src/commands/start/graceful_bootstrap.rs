@@ -89,7 +89,14 @@ const DEFAULT_BOOTSTRAP_RETRIES: u32 = 2;
 /// single probe for 50 minutes. Capped, every attempt is at most 3x the base
 /// no matter how many are configured, while the default 2-retry case is
 /// unchanged (30 s + 60 s).
-const MAX_PROBE_TIMEOUT_MULTIPLIER: u32 = 3;
+pub(super) const MAX_PROBE_TIMEOUT_MULTIPLIER: u32 = 3;
+
+/// #12582: the multiplier ceiling for background retry rounds. A cold start
+/// slower than the startup cap failed every round, because each round reused
+/// the 3x cap and each timeout killed the child. Rounds now grow the budget by
+/// one base per attempt up to 8x (240 s at the default base), so a broken
+/// sidecar still ends each round in a bounded fallback to ort.
+const BACKGROUND_PROBE_MULTIPLIER_CEILING: u32 = 8;
 
 /// #9949: delays before each background retry, once the startup attempts are
 /// spent. The last entry repeats for as long as the daemon runs.
@@ -326,30 +333,33 @@ pub(super) fn adapter_supervisor_config(
 pub(super) struct ProbeBudget {
     /// The budget actually handed to `tokio::time::timeout`.
     pub timeout: Duration,
-    /// The multiplier applied to the base — always in `1..=MAX_PROBE_TIMEOUT_MULTIPLIER`.
+    /// The multiplier applied to the base — always in `1..=ceiling`.
     pub multiplier: u32,
-    /// True when `attempt` exceeded [`MAX_PROBE_TIMEOUT_MULTIPLIER`] and the
-    /// ceiling, rather than the attempt number, decided the budget.
+    /// True when `attempt` exceeded the ceiling and the ceiling, rather than
+    /// the attempt number, decided the budget.
     pub capped: bool,
 }
 
-/// Scale the readiness-probe budget by attempt number, bounded by
-/// [`MAX_PROBE_TIMEOUT_MULTIPLIER`].
+/// Scale the readiness-probe budget by attempt number, bounded by `ceiling`:
+/// [`MAX_PROBE_TIMEOUT_MULTIPLIER`] for startup attempts,
+/// [`BACKGROUND_PROBE_MULTIPLIER_CEILING`] for background rounds (#12582).
 ///
 /// Why: see [`MAX_PROBE_TIMEOUT_MULTIPLIER`] for the ceiling's justification.
-/// What: multiplier = `attempt` clamped to `1..=MAX_PROBE_TIMEOUT_MULTIPLIER`;
+/// What: multiplier = `attempt` clamped to `1..=ceiling`;
 /// the product is computed with `checked_mul` so a pathologically large
 /// operator base cannot panic on `Duration` overflow (which `Duration * u32`
 /// does, in release as well as debug) — an un-multipliable base is already
 /// effectively unbounded, so it is used as-is.
 /// Test: `probe_budget_is_capped_at_the_multiplier_ceiling`,
-/// `probe_budget_saturates_instead_of_overflowing` in `start/tests.rs`.
-pub(super) fn probe_budget(base: Duration, attempt: u32) -> ProbeBudget {
-    let multiplier = attempt.clamp(1, MAX_PROBE_TIMEOUT_MULTIPLIER);
+/// `probe_budget_saturates_instead_of_overflowing` in `start/tests.rs`;
+/// `background_retry_probe_budget_stops_at_its_ceiling_and_stays_retrying` in
+/// `start/probe_budget_12582_tests.rs`.
+pub(super) fn probe_budget(base: Duration, attempt: u32, ceiling: u32) -> ProbeBudget {
+    let multiplier = attempt.clamp(1, ceiling.max(1));
     ProbeBudget {
         timeout: base.checked_mul(multiplier).unwrap_or(base),
         multiplier,
-        capped: attempt > MAX_PROBE_TIMEOUT_MULTIPLIER,
+        capped: attempt > multiplier,
     }
 }
 
@@ -481,7 +491,8 @@ pub(super) async fn drive_bootstrap(
 
     loop {
         attempt += 1;
-        match run_attempt(&switchable, &state, &ops, attempt, &cancel).await {
+        let ceiling = MAX_PROBE_TIMEOUT_MULTIPLIER;
+        match run_attempt(&switchable, &state, &ops, attempt, ceiling, &cancel).await {
             Ok(python_teardown) => return Some(python_teardown),
             Err(AttemptError::Cancelled) => return None,
             // #9468: a permanent failure ends the bootstrap at once; another
@@ -527,16 +538,19 @@ pub(super) async fn drive_bootstrap(
 /// What: each round records `next_retry_at`, sets `waiting` as the bootstrap
 /// state (`Retrying` for #9949, `FellBackToOrt` for a #12582 re-arm), sleeps
 /// [`background_retry_delay`]`(*round)` and makes one attempt numbered after
-/// the report's `attempts`. `round` is the caller's, so a re-arm after a
-/// later death resumes the backoff where the last one stopped instead of
-/// restarting it. A permanent failure ends a #9949 retry (state `Failed`);
+/// the report's `attempts`, its probe budget capped at
+/// [`BACKGROUND_PROBE_MULTIPLIER_CEILING`] (#12582). `round` is the caller's,
+/// so a re-arm after a later death resumes the backoff where the last one
+/// stopped instead of restarting it. A permanent failure ends a #9949 retry (state `Failed`);
 /// in a #12582 re-arm python has already run in this daemon, so it is
 /// retried like a transient one. Returns the python teardown handle on a
 /// swap, `None` on a terminal failure or a shutdown. ort serves throughout.
 /// Test: `graceful_bootstrap_transient_failure_keeps_retrying`,
 /// `graceful_bootstrap_background_decided_failure_is_terminal` in
 /// `start/tests_9949.rs`; `rearm_failure_stays_on_ort_with_the_error_and_backs_off`,
-/// `rearm_permanent_failure_stays_on_ort_and_retries` in `start/tests_12582.rs`.
+/// `rearm_permanent_failure_stays_on_ort_and_retries` in `start/tests_12582.rs`;
+/// `background_retry_probe_budget_grows_until_a_slow_cold_start_fits` in
+/// `start/probe_budget_12582_tests.rs`.
 pub(super) async fn retry_in_background(
     switchable: &SwitchableEmbedder,
     state: &SearchAppState,
@@ -566,7 +580,9 @@ pub(super) async fn retry_in_background(
             return None;
         }
         attempt = attempt.saturating_add(1);
-        match run_attempt(switchable, state, ops, attempt, &cancel).await {
+        // #12582: background rounds get a higher, still bounded, budget ceiling.
+        let ceiling = BACKGROUND_PROBE_MULTIPLIER_CEILING;
+        match run_attempt(switchable, state, ops, attempt, ceiling, &cancel).await {
             Ok(python_teardown) => return Some(python_teardown),
             Err(AttemptError::Cancelled) => return None,
             // #12582: a re-arm never gives up; the fallback is never permanent.
@@ -634,6 +650,7 @@ async fn run_attempt(
     state: &SearchAppState,
     ops: &Arc<dyn PythonBootstrap>,
     attempt: u32,
+    ceiling: u32,
     cancel: &CancellationToken,
 ) -> std::result::Result<Arc<dyn PythonAdapterTeardown>, AttemptError> {
     let control = switchable.bootstrap_control();
@@ -647,7 +664,7 @@ async fn run_attempt(
     } else {
         VenvCheck::Liveness
     };
-    let outcome = try_bootstrap_once(switchable, state, ops, attempt, check, cancel).await;
+    let outcome = try_bootstrap_once(switchable, state, ops, attempt, ceiling, check, cancel).await;
     match &outcome {
         // #9970: the attempt is over, so no step is running.
         Ok(_) => control.update_report(|r| BootstrapReport {
@@ -683,7 +700,8 @@ async fn run_attempt(
 /// that self-inflicted load. The budget grows with the retry, bounded by
 /// [`MAX_PROBE_TIMEOUT_MULTIPLIER`]; see [`probe_budget`]. #9949: the same
 /// budget now reaches the supervisor through `build_adapter`, so the spawn is
-/// not cut off at the flat base first.
+/// not cut off at the flat base first. #12582: `ceiling` bounds the
+/// multiplier; background rounds pass a higher one than startup attempts.
 ///
 /// Errors are classified for the retry loop by [`AttemptError::at`], and
 /// `cancel` firing is [`AttemptError::Cancelled`]. A cancel during the probe
@@ -694,6 +712,7 @@ async fn try_bootstrap_once(
     state: &SearchAppState,
     ops: &Arc<dyn PythonBootstrap>,
     attempt: u32,
+    ceiling: u32,
     check: VenvCheck,
     cancel: &CancellationToken,
 ) -> std::result::Result<Arc<dyn PythonAdapterTeardown>, AttemptError> {
@@ -736,7 +755,7 @@ async fn try_bootstrap_once(
     // #4125: attempt N gets N x the base budget, bounded by
     // MAX_PROBE_TIMEOUT_MULTIPLIER. #9949: the supervisor gets it too.
     let base = ops.probe_timeout();
-    let budget = probe_budget(base, attempt);
+    let budget = probe_budget(base, attempt, ceiling);
     let (adapter, pid_slot, teardown) = ops.build_adapter(launcher, budget.timeout);
 
     // Step d: readiness probe — force the lazy spawn + torch import + model
@@ -776,7 +795,7 @@ async fn try_bootstrap_once(
                 budget.multiplier,
                 base.as_secs(),
                 if budget.capped {
-                    format!(", capped at the {MAX_PROBE_TIMEOUT_MULTIPLIER}x ceiling")
+                    format!(", capped at the {ceiling}x ceiling")
                 } else {
                     String::new()
                 }

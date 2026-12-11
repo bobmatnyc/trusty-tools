@@ -1206,7 +1206,7 @@ fn resolve_bootstrap_retries_malformed_or_zero_falls_back_to_default() {
 
 // ── #4125 follow-up: the probe-budget multiplier has a ceiling ─────────────
 
-use super::graceful_bootstrap::probe_budget;
+use super::graceful_bootstrap::{probe_budget, MAX_PROBE_TIMEOUT_MULTIPLIER};
 
 /// Why (#4125 follow-up, review finding 1 on PR #4771): the per-attempt probe
 /// budget scaled by `attempt` with no upper bound, so an operator-raised
@@ -1224,7 +1224,7 @@ fn probe_budget_is_capped_at_the_multiplier_ceiling() {
     let base = std::time::Duration::from_secs(30);
 
     for (attempt, want_secs) in [(0, 30), (1, 30), (2, 60), (3, 90)] {
-        let got = probe_budget(base, attempt);
+        let got = probe_budget(base, attempt, MAX_PROBE_TIMEOUT_MULTIPLIER);
         assert_eq!(
             got.timeout.as_secs(),
             want_secs,
@@ -1234,7 +1234,7 @@ fn probe_budget_is_capped_at_the_multiplier_ceiling() {
     }
 
     for attempt in [4, 10, 100] {
-        let got = probe_budget(base, attempt);
+        let got = probe_budget(base, attempt, MAX_PROBE_TIMEOUT_MULTIPLIER);
         assert_eq!(
             got.timeout.as_secs(),
             90,
@@ -1259,7 +1259,7 @@ fn probe_budget_is_capped_at_the_multiplier_ceiling() {
 #[test]
 fn probe_budget_saturates_instead_of_overflowing() {
     let base = std::time::Duration::from_secs(u64::MAX);
-    let got = probe_budget(base, 3);
+    let got = probe_budget(base, 3, MAX_PROBE_TIMEOUT_MULTIPLIER);
     assert_eq!(
         got.timeout, base,
         "an un-multipliable base is already effectively unbounded — use it as-is"
