@@ -1,6 +1,6 @@
-//! #12795: `save_markdown` writes into a named category of the project tree,
-//! and restores a kept revision, only after the owner's yes, through the one
-//! approval gate (`crate::ask::approval`).
+//! #12795: `save_markdown` writes one file at `media/<kind>/<doc-id>.md` of
+//! the project tree, and restores a kept revision, only after the owner's
+//! yes, through the one approval gate (`crate::ask::approval`).
 //!
 //! The tool-level tests use only APIs that exist before this slice (the tool,
 //! the engine turn seam and the attachment store), and read every result as
@@ -21,9 +21,10 @@ use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::save_markdown::ASSISTANT_WRITTEN;
+use crate::ask::save_markdown::category::{MAX_CATEGORY_CHARS, doc_id, validate_category};
 use crate::ask::{AskEngine, AskOrigin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use crate::assistants::AssistantHome;
-use crate::assistants::home::STORES_DIR;
+use crate::assistants::home::{AGENTS_DIR, STORES_DIR};
 use crate::attachments::AttachmentStore;
 use crate::handoff::architect::ask_thread_id;
 
@@ -114,6 +115,17 @@ fn brief_args() -> Value {
     json!({ "category": "briefs", "title": "Q4 brief", "content": BRIEF })
 }
 
+/// The doc id `brief_args` saves under: title slug plus the first 8 hex of
+/// the saved bytes' SHA-256 (#12795).
+fn brief_id() -> String {
+    format!("q4-brief-{}", &sha(labelled(BRIEF).as_bytes())[..8])
+}
+
+/// `<root>/media/<kind>/<brief_id>.md`.
+fn brief_path(root: &Path, kind: &str) -> PathBuf {
+    root.join("media").join(kind).join(format!("{}.md", brief_id()))
+}
+
 /// Why: #12795 (a) — with no yes the category save writes nothing anywhere,
 /// and the turn's answer says no file was saved and shows the pending action.
 #[tokio::test]
@@ -136,11 +148,13 @@ async fn a_category_save_without_approval_writes_nothing() {
     assert_eq!((snapshot(&project), snapshot(&attachments)), before);
     assert!(answer.contains(NOT_SAVED), "{answer}");
     assert!(answer.contains("Pending action wa-"), "{answer}");
-    assert!(answer.contains("path: briefs/q4-brief.md"), "{answer}");
+    let path = format!("path: media/briefs/{}.md", brief_id());
+    assert!(answer.contains(&path), "{answer}");
 }
 
 /// Why: #12795 criterion 1 — after the owner's yes the exact approved bytes
-/// land at `<project>/<category>/<file>`, once; the used id grants nothing.
+/// land at `<project>/media/<kind>/<doc-id>.md`, once; the used id grants
+/// nothing.
 #[tokio::test]
 async fn an_approved_category_save_writes_the_approved_bytes_once() {
     let tmp = tempfile::tempdir().unwrap();
@@ -151,8 +165,9 @@ async fn an_approved_category_save_writes_the_approved_bytes_once() {
     let result = call(&home, "yes", with_id(&brief_args(), &id)).await;
     let out = body(&result);
     assert_eq!(out["status"], "saved", "{}", result);
-    let path = project.join("briefs").join("q4-brief.md");
+    let path = brief_path(&project, "briefs");
     assert_eq!(out["path"], path.display().to_string());
+    assert_eq!(out["doc_id"], brief_id());
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(bytes, labelled(BRIEF).as_bytes());
     assert_eq!(out["sha256"], sha(&bytes));
@@ -188,15 +203,15 @@ async fn a_changed_path_category_or_content_after_approval_is_refused() {
     }
 }
 
-/// Why: #12795 (c) — a category that climbs out, is absolute, nests, hides
-/// or names the home's own stores is refused before any proposal or write.
+/// Why: #12795 (c) — a kind that climbs out, is absolute, nests, hides or
+/// is not lower case is refused before any proposal or write.
 #[tokio::test]
 async fn a_traversal_or_absolute_category_is_refused_and_nothing_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let before = snapshot(tmp.path());
     for category in [
-        "../x", "..", "/tmp/x", "a/b", ".hidden", "~", "stores", "Stores", "", "x\\y",
+        "../x", "..", "/tmp/x", "a/b", ".hidden", "~", "Stores", "Briefs", "", "x\\y",
     ] {
         let args = json!({ "category": category, "title": "Q4 brief", "content": BRIEF });
         for args in [args.clone(), with_id(&args, "wa-0123456789")] {
@@ -214,24 +229,30 @@ async fn a_traversal_or_absolute_category_is_refused_and_nothing_is_written() {
     );
 }
 
-/// Why: #12795 — a category directory swapped for a symlink after the yes
-/// is never written through; the outside directory stays empty.
+/// Why: #12795 — a `media` or kind directory that is a symlink is refused
+/// before a proposal, and one swapped in after the yes is never written
+/// through; the outside directory stays empty.
 #[tokio::test]
 async fn a_symlinked_category_is_refused_after_approval() {
     let tmp = tempfile::tempdir().unwrap();
     let (home, project) = project_home(&tmp);
     let outside = tmp.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, project.join("briefs")).unwrap();
+    let media = project.join("media");
+    std::os::unix::fs::symlink(&outside, &media).unwrap();
     let result = call(&home, DRAFT_ASK, brief_args()).await;
     assert!(result.contains("not saved"), "{}", result);
+    std::fs::remove_file(&media).unwrap();
 
-    std::fs::remove_file(project.join("briefs")).unwrap();
-    let id = proposed(&home, brief_args()).await;
-    std::os::unix::fs::symlink(&outside, project.join("briefs")).unwrap();
-    let result = call(&home, "yes", with_id(&brief_args(), &id)).await;
-    assert!(result.contains("not saved"), "{}", result);
-    assert!(snapshot(&outside).is_empty());
+    for link in [media.clone(), media.join("briefs")] {
+        let id = proposed(&home, brief_args()).await;
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let result = call(&home, "yes", with_id(&brief_args(), &id)).await;
+        assert!(result.contains("not saved"), "{}: {}", link.display(), result);
+        assert!(snapshot(&outside).is_empty(), "{}", link.display());
+        std::fs::remove_file(&link).unwrap();
+    }
 }
 
 /// Why: #12795 fail-open check — when the gate itself fails (an unusable
@@ -333,4 +354,118 @@ async fn a_restore_after_a_newer_revise_is_refused() {
     let stale = store.restore_revision_bound(SESSION, "qa-note.md", "1.md", Some(("0", &kept)));
     assert!(stale.is_err(), "{stale:?}");
     assert_eq!(std::fs::read(&path).unwrap(), labelled(v3).as_bytes());
+}
+
+/// Approve and save `args` in `home`; the saved reply.
+async fn approved(home: &AssistantHome, args: Value) -> Value {
+    let id = proposed(home, args.clone()).await;
+    let result = call(home, "yes", with_id(&args, &id)).await;
+    let out = body(&result);
+    assert_eq!(out["status"], "saved", "{}", result);
+    out
+}
+
+/// Why: #12795 — with no `project_dir` the approved save leaves exactly one
+/// file at `<home>/media/<kind>/<doc-id>.md` and none at `<home>/<kind>/`;
+/// the reply names the doc id. Fails on the pre-change tree, which wrote
+/// `<home>/briefs/q4-brief.md`.
+#[tokio::test]
+async fn an_approved_save_lands_in_the_home_media_kind_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let out = approved(&home, brief_args()).await;
+    let root = home.path().canonicalize().unwrap();
+    let path = brief_path(&root, "briefs");
+    assert_eq!(out["doc_id"], brief_id());
+    assert_eq!(out["path"], path.display().to_string());
+    assert_eq!(std::fs::read(&path).unwrap(), labelled(BRIEF).as_bytes());
+    assert_eq!(snapshot(&root.join("media")).len(), 1);
+    assert!(!root.join("briefs").exists());
+}
+
+/// Why: #12795 — a kind is one lower-case folder name; every kind sits
+/// under `media/`, so a name like `agents` is allowed and never touches the
+/// home's own `agents/` directory.
+#[tokio::test]
+async fn kind_names_are_one_lower_case_folder() {
+    for ok in ["briefs", "agents", "q4_notes-2"] {
+        assert_eq!(validate_category(ok).as_deref(), Ok(ok));
+    }
+    let longest = "a".repeat(MAX_CATEGORY_CHARS);
+    assert!(validate_category(&longest).is_ok());
+    let too_long = format!("{longest}a");
+    for bad in ["Briefs", "BRIEFS", "-x", "_x", "", "a.b", too_long.as_str()] {
+        assert!(validate_category(bad).is_err(), "{bad}");
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let agents = home.path().join(AGENTS_DIR);
+    let before = snapshot(&agents);
+    let args = json!({ "category": "agents", "title": "Q4 brief", "content": BRIEF });
+    approved(&home, args).await;
+    let root = home.path().canonicalize().unwrap();
+    assert!(brief_path(&root, "agents").is_file());
+    assert_eq!(snapshot(&agents), before);
+}
+
+/// Why: #12795 — the doc id is `<title-slug>-<sha8>`: the same bytes always
+/// give the same id, other bytes another; a blank title uses the default
+/// stem; anything but a lower-case hex digest is refused.
+#[test]
+fn a_doc_id_is_the_title_slug_and_a_stable_content_hash() {
+    let one = sha(b"one");
+    let two = sha(b"two");
+    let id = doc_id(Some("Q4 brief"), &one).unwrap();
+    assert_eq!(id, format!("q4-brief-{}", &one[..8]));
+    assert_eq!(doc_id(Some("Q4 brief"), &one).unwrap(), id);
+    assert_ne!(doc_id(Some("Q4 brief"), &two).unwrap(), id);
+    assert_eq!(doc_id(None, &one).unwrap(), format!("note-{}", &one[..8]));
+    let (stem, hash) = id.rsplit_once('-').unwrap();
+    assert!(stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    assert!(hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+    let upper = one.to_uppercase();
+    for bad in ["", "abc", upper.as_str()] {
+        assert!(doc_id(Some("x"), bad).is_err(), "{bad}");
+    }
+}
+
+/// Why: #12795 — two documents with one title but other text get two files
+/// with different doc ids under one kind folder.
+#[tokio::test]
+async fn the_same_title_with_other_text_saves_a_second_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    let other = json!({ "category": "briefs", "title": "Q4 brief", "content": "# Q4\n\nB.\n" });
+    let first = approved(&home, brief_args()).await;
+    let second = approved(&home, other).await;
+    assert_ne!(first["doc_id"], second["doc_id"]);
+    let files = snapshot(&project.join("media").join("briefs"));
+    assert_eq!(files.len(), 2);
+    assert!(files.keys().all(|f| f.contains("/q4-brief-")), "{files:?}");
+}
+
+/// Why: #12795 — the same text saved twice in one kind is the same doc id:
+/// the second call is refused before any proposal, names the path, adds no
+/// approval record and leaves the first file's bytes and mtime alone.
+#[tokio::test]
+async fn a_second_save_of_the_same_text_is_refused_before_any_proposal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    approved(&home, brief_args()).await;
+    let path = brief_path(&project, "briefs");
+    let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let store = home.path().join(STORES_DIR).join("write_approvals.jsonl");
+    let lines = std::fs::read_to_string(&store).unwrap().lines().count();
+
+    let again = call(&home, DRAFT_ASK, brief_args()).await;
+    let named = format!("media/briefs/{}.md", brief_id());
+    assert!(again.contains("not saved"), "{again}");
+    assert!(again.contains("already saved with this exact text"), "{again}");
+    assert!(again.contains(&named), "{again}");
+    let after = std::fs::read_to_string(&store).unwrap().lines().count();
+    assert_eq!(after, lines);
+    assert_eq!(std::fs::read(&path).unwrap(), labelled(BRIEF).as_bytes());
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+    assert_eq!(snapshot(&project).len(), 1);
 }

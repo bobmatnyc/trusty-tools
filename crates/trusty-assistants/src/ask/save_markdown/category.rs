@@ -1,17 +1,19 @@
 //! Where an approved `save_markdown` `category` save lands (#12795).
 //!
-//! Why: #12795 criterion 1 — a finished answer is saved as a file in a named
-//! category of the instance's project tree, not only in the conversation's
-//! file store. The model names the category; it must never name a place
-//! outside that tree.
+//! Why: #12795 criterion 1 — after the owner's yes the assistant writes one
+//! markdown file at `<assistant>/media/<kind>/<doc-id>.md`. The model names
+//! the kind (the `category` argument); it must never name a place outside
+//! that tree, and the doc id comes from code, never from the model.
 //! What: [`project_root`] is the instance's `config.toml` `project_dir`, else
 //! the instance home (the ask engine's own rule), canonicalised.
-//! [`validate_category`] admits one plain directory name and refuses a
-//! traversal, an absolute path, a hidden name and the home's own directories.
-//! [`ProjectTarget`] is `<root>/<category>/<file>.md`; [`write_new`] creates
-//! the category directory, refuses a symlink there, checks the directory
-//! still sits directly under the root, and writes the file create-new with
-//! `O_NOFOLLOW`, so an existing file or a symlink is never written through.
+//! [`validate_category`] admits one plain lower-case directory name and
+//! refuses a traversal, an absolute path, a hidden or an upper-case name.
+//! [`doc_id`] is `<title-slug>-<first 8 hex of the SHA-256 of the saved
+//! bytes>`. [`ProjectTarget`] is `<root>/media/<kind>/<doc-id>.md`;
+//! [`write_new`] creates `media` and the kind directory, refuses a symlink at
+//! either, checks each still sits directly under its parent, and writes the
+//! file create-new with `O_NOFOLLOW`, so an existing file or a symlink is
+//! never written through.
 //! Test: `crate::ask::tests::approved_save_tests` — the whole module.
 
 use std::io::Write as _;
@@ -19,50 +21,68 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::assistants::AssistantHome;
-use crate::assistants::home::{AGENTS_DIR, ATTACHMENTS_DIR, OKG_DIR, STORES_DIR};
 use crate::assistants::project::read_home_config;
 use crate::attachments::markdown::file_name_for;
 
-/// Longest category name accepted.
+/// Longest category (kind) name accepted.
 pub const MAX_CATEGORY_CHARS: usize = 64;
 
-/// Directory names a category may never take: the instance home's own
-/// directories, which are the project root when no `project_dir` is set.
-const RESERVED: &[&str] = &[AGENTS_DIR, OKG_DIR, ATTACHMENTS_DIR, STORES_DIR, "skills"];
+/// The directory under the project root that holds every kind directory.
+pub const MEDIA_DIR: &str = "media";
 
-/// `raw` when it is one plain directory name for a category.
+/// Hex characters of the content hash a doc id carries.
+pub const DOC_ID_HASH_CHARS: usize = 8;
+
+/// `raw` when it is one plain lower-case directory name for a kind.
 ///
-/// Why: #12795 — the category is the only part of the path the model names,
-/// so it must not climb out of the project tree or into the home's stores.
-/// What: 1 to [`MAX_CATEGORY_CHARS`] ASCII letters, digits, `-` or `_`,
-/// starting with a letter or digit, and not a [`RESERVED`] name in any case
-/// (a macOS volume ignores case). `..`, `/x`, `a/b`, `.hidden` and `~` all
-/// fail the character rule. Nothing is changed or slugified.
-/// Test: `crate::ask::tests::approved_save_tests::a_traversal_or_absolute_category_is_refused_and_nothing_is_written`.
+/// Why: #12795 — the kind is the only part of the path the model names, so
+/// it must not climb out of `media/`; one case only, so `Briefs` and
+/// `briefs` never become two folders on a case-insensitive volume.
+/// What: 1 to [`MAX_CATEGORY_CHARS`] lower-case ASCII letters, digits, `-`
+/// or `_`, starting with a letter or digit. `..`, `/x`, `a/b`, `.hidden`,
+/// `~` and `Briefs` all fail. Every kind lives under `media/`, so a name
+/// such as `agents` never meets the home's own directories (#12795: the
+/// reserved-name list is gone). Nothing is changed or slugified.
+/// Test: `crate::ask::tests::approved_save_tests::a_traversal_or_absolute_category_is_refused_and_nothing_is_written`,
+/// `crate::ask::tests::approved_save_tests::kind_names_are_one_lower_case_folder`.
 pub fn validate_category(raw: &str) -> Result<String, String> {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    // #12795: lower-case only; `RESERVED` is dropped because kinds sit under `media/`.
     let ok_chars = !raw.is_empty()
         && raw.len() <= MAX_CATEGORY_CHARS
-        && raw.as_bytes()[0].is_ascii_alphanumeric()
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        && plain(raw.as_bytes()[0])
+        && raw.bytes().all(|b| plain(b) || b == b'-' || b == b'_');
     if !ok_chars {
         return Err(format!(
-            "`category` `{raw}` is not a category name: use 1 to {MAX_CATEGORY_CHARS} letters, \
-             digits, `-` or `_`, starting with a letter or digit; never a path"
-        ));
-    }
-    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(raw)) {
-        return Err(format!(
-            "`category` `{raw}` is reserved for the assistant's own files; choose another name"
+            "`category` `{raw}` is not a kind name: use 1 to {MAX_CATEGORY_CHARS} lower-case \
+             letters, digits, `-` or `_`, starting with a letter or digit; never a path"
         ));
     }
     Ok(raw.to_string())
 }
 
+/// The doc id of a save: `<title-slug>-<sha8>`.
+///
+/// Why: #12795 — two documents with one title must not collide, and the
+/// same bytes must always get the same id, with no counter or store.
+/// What: the slug is `file_name_for(title)` without `.md` (a blank title
+/// gives `DEFAULT_STEM`); `sha8` is the first [`DOC_ID_HASH_CHARS`]
+/// characters of `sha256_hex`, which must be lower-case hex. The result
+/// matches `^[a-z0-9-]+-[0-9a-f]{8}$`.
+/// Test: `crate::ask::tests::approved_save_tests::a_doc_id_is_the_title_slug_and_a_stable_content_hash`.
+pub fn doc_id(title: Option<&str>, sha256_hex: &str) -> Result<String, String> {
+    let file = file_name_for(title)?;
+    let stem = file.strip_suffix(".md").unwrap_or(&file);
+    let sha8 = sha256_hex
+        .get(..DOC_ID_HASH_CHARS)
+        .filter(|h| h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .ok_or("the content hash is not a SHA-256 hex digest")?;
+    Ok(format!("{stem}-{sha8}"))
+}
+
 /// The instance's project root, canonical: `config.toml`'s `project_dir`,
 /// else the home itself.
-/// Test: `crate::ask::tests::approved_save_tests::an_approved_category_save_writes_the_approved_bytes_once`.
+/// Test: `crate::ask::tests::approved_save_tests::an_approved_save_lands_in_the_home_media_kind_folder`.
 pub fn project_root(home: &AssistantHome) -> Result<PathBuf, String> {
     let config = read_home_config(home).map_err(|e| e.to_string())?;
     let root = config
@@ -80,35 +100,57 @@ pub fn project_root(home: &AssistantHome) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-/// One category file: `<root>/<category>/<file>`.
+/// One saved document: `<root>/media/<kind>/<doc-id>.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectTarget {
     /// The canonical project root.
     pub root: PathBuf,
-    /// A [`validate_category`] name.
+    /// A [`validate_category`] name: the kind.
     pub category: String,
-    /// The file name `file_name_for` made from the title.
+    /// The [`doc_id`] of the saved bytes.
+    pub doc_id: String,
+    /// `<doc_id>.md`.
     pub file: String,
 }
 
 impl ProjectTarget {
-    /// The target for `category` and `title` under `root`; validates both.
-    pub fn new(root: PathBuf, category: &str, title: Option<&str>) -> Result<Self, String> {
+    /// The target for kind `category`, `title` and the saved bytes'
+    /// SHA-256 hex under `root`; validates all three.
+    pub fn new(
+        root: PathBuf,
+        category: &str,
+        title: Option<&str>,
+        sha256_hex: &str,
+    ) -> Result<Self, String> {
+        let category = validate_category(category)?;
+        let doc_id = doc_id(title, sha256_hex)?;
+        let file = format!("{doc_id}.md");
         Ok(Self {
             root,
-            category: validate_category(category)?,
-            file: file_name_for(title)?,
+            category,
+            doc_id,
+            file,
         })
     }
 
-    /// `<category>/<file>`, the path the owner approves.
-    pub fn relative(&self) -> String {
-        format!("{}/{}", self.category, self.file)
+    /// `media/<kind>`, the kind directory relative to the root.
+    fn relative_dir(&self) -> String {
+        format!("{MEDIA_DIR}/{}", self.category)
     }
 
-    /// The category directory.
+    /// `media/<kind>/<doc-id>.md`, the path the owner approves.
+    pub fn relative(&self) -> String {
+        format!("{}/{}", self.relative_dir(), self.file)
+    }
+
+    /// The `media` directory.
+    pub fn media_dir(&self) -> PathBuf {
+        self.root.join(MEDIA_DIR)
+    }
+
+    /// The kind directory.
     pub fn dir(&self) -> PathBuf {
-        self.root.join(&self.category)
+        self.media_dir().join(&self.category)
     }
 
     /// The absolute file path.
@@ -116,60 +158,67 @@ impl ProjectTarget {
         self.dir().join(&self.file)
     }
 
-    /// `Err` when something is already at the file path or the category is
-    /// not a plain directory; checked before a proposal, so the owner is
-    /// never asked to approve a save that cannot land.
+    /// `Err` when something is already at the file path, or `media` or the
+    /// kind is not a plain directory; checked before a proposal, so the
+    /// owner is never asked to approve a save that cannot land.
     pub fn check_free(&self) -> Result<(), String> {
-        match std::fs::symlink_metadata(self.dir()) {
-            Ok(meta) if !meta.is_dir() => {
+        for (dir, label) in [
+            (self.media_dir(), MEDIA_DIR.to_string()),
+            (self.dir(), self.relative_dir()),
+        ] {
+            if let Ok(meta) = std::fs::symlink_metadata(&dir)
+                && !meta.is_dir()
+            {
                 return Err(format!(
-                    "`{}` in the project is not a plain directory; nothing was saved",
-                    self.category
+                    "`{label}` in the project is not a plain directory; nothing was saved"
                 ));
             }
-            Ok(_) | Err(_) => {}
         }
         match std::fs::symlink_metadata(self.path()) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("`{}` cannot be checked: {e}", self.relative())),
+            // #12795: the doc id carries the content hash, so a clash means identical bytes.
             Ok(_) => Err(format!(
-                "`{}` already exists in the project; use another title. Nothing was saved",
+                "`{}` is already saved with this exact text. Nothing was saved",
                 self.relative()
             )),
         }
     }
 }
 
+/// Create `dir` if absent and return it canonical; refuse a symlink or
+/// non-directory there, and a directory whose canonical parent is not
+/// `parent`.
+fn plain_dir_under(dir: &Path, parent: &Path, label: &str) -> Result<PathBuf, String> {
+    match std::fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("`{label}` could not be created: {e}")),
+    }
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    // #12795: a symlinked `media` or kind directory could point anywhere; never followed.
+    if !meta.is_dir() {
+        return Err(format!("`{label}` in the project is not a plain directory"));
+    }
+    let real = dir.canonicalize().map_err(|e| e.to_string())?;
+    if real.parent() != Some(parent) {
+        return Err(format!("`{label}` resolves outside the project root"));
+    }
+    Ok(real)
+}
+
 /// Write `bytes` as a new file at `target`; never overwrites.
 ///
-/// What: creates the category directory if absent; refuses it when it is a
-/// symlink or its canonical parent is not the root; opens the file
-/// create-new with `O_NOFOLLOW` and mode 0644, writes and syncs it, and
-/// removes it again when the write fails.
+/// What: creates `<root>/media` and then `<root>/media/<kind>` if absent
+/// (#12795); refuses either when it is a symlink or its canonical parent is
+/// not the root (for `media`) or the canonical `media` (for the kind); opens
+/// the file create-new with `O_NOFOLLOW` and mode 0644, writes and syncs it,
+/// and removes it again when the write fails.
 /// Test: `crate::ask::tests::approved_save_tests::an_approved_category_save_writes_the_approved_bytes_once`,
 /// `crate::ask::tests::approved_save_tests::a_symlinked_category_is_refused_after_approval`.
 pub fn write_new(target: &ProjectTarget, bytes: &[u8]) -> Result<PathBuf, String> {
-    let dir = target.dir();
-    match std::fs::create_dir(&dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(format!("`{}` could not be created: {e}", target.category)),
-    }
-    let meta = std::fs::symlink_metadata(&dir).map_err(|e| e.to_string())?;
-    // #12795: a symlinked category could point anywhere; never followed.
-    if !meta.is_dir() {
-        return Err(format!(
-            "`{}` in the project is not a plain directory",
-            target.category
-        ));
-    }
-    let real = dir.canonicalize().map_err(|e| e.to_string())?;
-    if real.parent() != Some(target.root.as_path()) {
-        return Err(format!(
-            "`{}` resolves outside the project root",
-            target.category
-        ));
-    }
+    let media = plain_dir_under(&target.media_dir(), &target.root, MEDIA_DIR)?;
+    let real = plain_dir_under(&media.join(&target.category), &media, &target.relative_dir())?;
     let path = real.join(&target.file);
     let mut file = std::fs::OpenOptions::new()
         .write(true)

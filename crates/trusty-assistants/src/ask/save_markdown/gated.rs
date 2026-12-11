@@ -1,5 +1,6 @@
-//! The approval-gated writes of `save_markdown` (#12795): a save into a
-//! named category of the project tree, and a restore of a kept revision.
+//! The approval-gated writes of `save_markdown` (#12795): a save to
+//! `media/<kind>/<doc-id>.md` of the project tree (`category` names the
+//! kind), and a restore of a kept revision.
 //!
 //! Why: #12795 criteria 1 and 3 — a finished answer may land in the
 //! instance's project tree only after the owner's yes, and an operation
@@ -250,7 +251,10 @@ fn gate(
     }
 }
 
-/// A category save: propose, or write after permission.
+/// A category save to `media/<kind>/<doc-id>.md`: propose, or write after
+/// permission (#12795).
+/// Test: `crate::ask::tests::approved_save_tests::an_approved_save_lands_in_the_home_media_kind_folder`,
+/// `crate::ask::tests::approved_save_tests::a_second_save_of_the_same_text_is_refused_before_any_proposal`.
 fn project(
     ctx: &ApprovalCtx,
     root: std::path::PathBuf,
@@ -259,13 +263,14 @@ fn project(
     text: &str,
     approval: Option<String>,
 ) -> Result<Value, String> {
-    let target = ProjectTarget::new(root, category, title)?;
     if text.len() as u64 > MAX_MARKDOWN_BYTES {
         return Err(format!("the file is over {MAX_MARKDOWN_BYTES} bytes"));
     }
     check_markdown(text)?;
-    target.check_free()?;
     let sha = sha256_hex(text.as_bytes());
+    // #12795: the doc id is minted from the saved bytes, so it is in the approved path.
+    let target = ProjectTarget::new(root, category, title, &sha)?;
+    target.check_free()?;
     // #12795: the payload binds the tool, root, category, path and bytes.
     let payload = json!({
         "action": "save_project_file",
@@ -282,8 +287,10 @@ fn project(
     let path = write_new(&target, text.as_bytes())
         .map_err(|e| format!("{e}; the permission was used; a new approval is needed"))?;
     tracing::info!(category = %target.category, file = %target.file, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote an approved project file");
+    // #12795: the reply names the doc id, the saved file's stem.
     Ok(json!({
         "status": "saved",
+        "doc_id": target.doc_id,
         "file": target.file,
         "category": target.category,
         "path": path.display().to_string(),
