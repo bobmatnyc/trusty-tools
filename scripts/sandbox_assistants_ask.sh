@@ -76,12 +76,43 @@
 #   forwarded by name, only when the caller exported them non-empty; an unset
 #   one stays unset. No value is written in this script, and the --dry-run and
 #   env listing print `NAME=<set; value not printed>`, never the value.
+#   --provider-key REF (#13322, off by default): ONE provider key by vault
+#   reference, for a live turn. The ask's default model, anthropic/claude-sonnet-4-6,
+#   routes through OpenRouter, so the variable is OPENROUTER_API_KEY and it is
+#   the only one forwarded. REF is `<vault>/<key>` (sent as secret://<vault>/<key>),
+#   a `secret://...` reference, or a bare key of the caller's project vault.
+#   The launcher runs, from the caller's cwd (the checkout whose vault REF
+#   names) and with the caller's environment:
+#     <tm> secrets exec --env OPENROUTER_API_KEY=<ref> -- \
+#          scripts/lib/sandbox_ta_exec.sh <dir> <env words> -- <bin> ask ...
+#   `tm secrets exec` puts the value in the wrapper's environment, never on an
+#   argv or in a file. The wrapper unsets every other exported variable, sets
+#   the same allowlisted words `env -i` would, and execs `ta`; the on-demand
+#   daemon inherits the key from that client, nowhere else. The value is not
+#   echoed, logged or printed under --dry-run (names only: the reference and
+#   OPENROUTER_API_KEY), and xtrace is forced off here and in the wrapper. `tm` is `$SANDBOX_TM_BIN`
+#   or `tm` on PATH. An exported OPENROUTER_API_KEY is dropped when the flag is
+#   given. Not with --warm or --runner. A key name that reads as a connector
+#   (slack, gmail, google, notion, drive) is refused. Bedrock (`bedrock/...`
+#   model) needs the AWS chain, which is several variables or a profile file,
+#   not one key: use --aws-profile instead.
+#   --ingest PATH (#13322): before the ask, copy the regular file PATH into
+#   <dir>/home/ingest-fixtures/ and run the installed `ta okg ingest <instance>
+#   --root <dir>/home/ingest-fixtures --source-id fixture` with the same env -i
+#   (no key: ingest takes no model turn), so the sandbox's own OKG
+#   (<home>/okg) holds it. A failed ingest stops the run before the ask.
+#   No connector: no Slack, Gmail, Notion or Drive credential is on the
+#   allowlist (names above), `env -i` and the wrapper's unset loop drop every
+#   other exported variable, and the sandbox HOME holds no MCP server config
+#   (unless --mcp-stubs, whose servers are local stubs). The dry run prints a
+#   `connectors: none` line to say so.
 #   Binary freshness (#10755): a cargo build artifact older than the
 #   trusty-assistants sources refuses (scripts/lib/bin_fresh.sh).
 #
 # Usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR]
 #            [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale]
-#            [--aws-profile NAME --aws-region REGION] [--dry-run]
+#            [--aws-profile NAME --aws-region REGION]
+#            [--provider-key REF] [--ingest PATH] [--dry-run]
 #            INSTANCE QUESTION
 #   --bin PATH     the ta binary (default: the build lease's slot binary,
 #                  $CARGO_TARGET_DIR/debug/ta; refuses when absent, no PATH
@@ -96,6 +127,9 @@
 #   --aws-profile NAME  with --aws-region REGION (both or neither): pass them
 #                  plus AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
 #                  (paths to the real ~/.aws files) to the child; see above
+#   --provider-key REF  forward OPENROUTER_API_KEY from vault reference REF
+#                  through `tm secrets exec`; see above
+#   --ingest PATH  ingest the file PATH into the sandbox's own OKG first
 #   --dry-run      print the exact env and argv, then exit 0; runs nothing
 #   OPENROUTER_API_KEY, TCODE_OPENROUTER_BASE_URL  forwarded by name when
 #                  exported (values never printed)
@@ -108,6 +142,8 @@
 # #7812: re-exec under bash when started from zsh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
+# #13322: never trace; an exported credential's expansion would print.
+set +x
 # #11821 P6a: --projects-root / --config-dir, shared by every sandbox launcher.
 # Builtins only: a selftest runs this launcher on a PATH with no dirname.
 case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. ;; esac
@@ -133,7 +169,7 @@ die() {
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--provider-key REF] [--ingest PATH] [--dry-run] INSTANCE QUESTION" >&2
   exit 2
 }
 
@@ -208,6 +244,10 @@ DRY_RUN=0
 ALLOW_STALE=0
 AWS_PROFILE_OPT=""
 AWS_REGION_OPT=""
+PROVIDER_KEY_REF=""
+INGEST_PATH=""
+# #13322: `tm secrets exec` derives the vault from the caller's checkout.
+CALLER_CWD="$(pwd -P)"
 POSITIONAL=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -218,6 +258,8 @@ while [ "$#" -gt 0 ]; do
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
     --aws-profile) [ "$#" -ge 2 ] || usage; AWS_PROFILE_OPT="$2"; shift 2 ;;
     --aws-region) [ "$#" -ge 2 ] || usage; AWS_REGION_OPT="$2"; shift 2 ;;
+    --provider-key) [ "$#" -ge 2 ] || usage; PROVIDER_KEY_REF="$2"; shift 2 ;;
+    --ingest) [ "$#" -ge 2 ] || usage; INGEST_PATH="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --mcp-stubs) MCP_STUBS=1; shift ;;
     --warm) WARM=1; shift ;;
@@ -238,6 +280,27 @@ if [ -n "$AWS_PROFILE_OPT$AWS_REGION_OPT" ]; then
   [ -n "$AWS_PROFILE_OPT" ] && [ -n "$AWS_REGION_OPT" ] || die "--aws-profile and --aws-region go together"
   case "$AWS_PROFILE_OPT" in *[!A-Za-z0-9._-]*) die "--aws-profile must be [A-Za-z0-9._-]" ;; esac
   case "$AWS_REGION_OPT" in *[!a-z0-9-]*) die "--aws-region must be [a-z0-9-]" ;; esac
+fi
+# #13322: one provider key by reference; only the reference is ever printed.
+PROVIDER_KEY_NAME=OPENROUTER_API_KEY
+TM_BIN=""
+if [ -n "$PROVIDER_KEY_REF" ]; then
+  case "$PROVIDER_KEY_REF" in
+    *[!A-Za-z0-9._/:-]*) die "--provider-key must be <vault>/<key> or secret://..., [A-Za-z0-9._/:-] only" ;;
+    secret://?*) ;;
+    */*) PROVIDER_KEY_REF="secret://$PROVIDER_KEY_REF" ;;
+    *) ;;
+  esac
+  case "$PROVIDER_KEY_REF" in
+    *[Ss][Ll][Aa][Cc][Kk]*|*[Gg][Mm][Aa][Ii][Ll]*|*[Gg][Oo][Oo][Gg][Ll][Ee]*|*[Nn][Oo][Tt][Ii][Oo][Nn]*|*[Dd][Rr][Ii][Vv][Ee]*)
+      die "--provider-key names a connector credential (slack, gmail, google, notion, drive); only a model provider key is admitted" ;;
+  esac
+  [ "$WARM" -eq 0 ] && [ -z "$RUNNER_OTHER" ] || die "--provider-key does not combine with --warm or --runner"
+  TM_BIN="${SANDBOX_TM_BIN:-$(command -v tm || true)}"
+  [ -n "$TM_BIN" ] && [ -x "$TM_BIN" ] && [ -f "$TM_BIN" ] || die "--provider-key needs the tm binary: set SANDBOX_TM_BIN or put tm on PATH"
+fi
+if [ -n "$INGEST_PATH" ]; then
+  { [ -f "$INGEST_PATH" ] && [ ! -L "$INGEST_PATH" ]; } || die "--ingest takes one regular file (not a symlink or directory): $INGEST_PATH"
 fi
 if [ -n "$RUNNER_OTHER" ]; then
   case "$RUNNER_OTHER" in
@@ -325,6 +388,8 @@ for name in $FORWARDED; do
   fi
 done
 for name in $FORWARDED_SECRET; do
+  # #13322: with --provider-key the key comes only from `tm secrets exec`.
+  [ -z "$PROVIDER_KEY_REF" ] || [ "$name" != "$PROVIDER_KEY_NAME" ] || continue
   if [ "${EXPORTED#* "$name" }" != "$EXPORTED" ] && [ -n "${!name:-}" ]; then
     ENV_WORDS+=("$name=${!name}")
   fi
@@ -352,6 +417,8 @@ if [ "${EXPORTED#* TCODE_MOCK_LLM }" != "$EXPORTED" ] && [ "${TCODE_MOCK_LLM:-}"
   ENV_WORDS+=("TCODE_MOCK_LLM_RECORD_LOG=$RECORD_LOG")
 fi
 ARGV=("$BIN" ask "$INSTANCE" "$QUESTION")
+INGEST_ROOT="$SANDBOX/home/ingest-fixtures"
+INGEST_ARGV=("$BIN" okg ingest "$INSTANCE" --root "$INGEST_ROOT" --source-id fixture)
 
 echo "sandbox_assistants_ask: sandbox dir: $SANDBOX"
 echo "sandbox_assistants_ask: instance home: $INSTANCE_HOME"
@@ -363,7 +430,16 @@ for w in "${ENV_WORDS[@]}"; do
     *) echo "  $w" ;;
   esac
 done
-echo "sandbox_assistants_ask: argv: ${ARGV[*]}"
+[ -z "$PROVIDER_KEY_REF" ] || echo "  $PROVIDER_KEY_NAME=<from vault reference $PROVIDER_KEY_REF; value not printed>"
+[ -z "$INGEST_PATH" ] || echo "sandbox_assistants_ask: ingest: copy $INGEST_PATH to $INGEST_ROOT/, then (same env -i, no key): ${INGEST_ARGV[*]}"
+if [ -n "$PROVIDER_KEY_REF" ]; then
+  echo "sandbox_assistants_ask: ask: $TM_BIN secrets exec --env $PROVIDER_KEY_NAME=<ref> -- $SCRIPT_DIR/lib/sandbox_ta_exec.sh $SANDBOX <env names above> -- ${ARGV[*]}"
+else
+  echo "sandbox_assistants_ask: argv: ${ARGV[*]}"
+fi
+STUBS_NOTE=""
+[ "$MCP_STUBS" -eq 0 ] || STUBS_NOTE="; --mcp-stubs adds local stub servers only"
+echo "sandbox_assistants_ask: connectors: none (no Slack, Gmail, Notion or Drive credential on the allowlist; the sandbox HOME holds no MCP config$STUBS_NOTE)"
 [ "$WARM" -eq 0 ] || echo "sandbox_assistants_ask: --warm: daemon argv: $BIN ask-daemon $INSTANCE; the ask runs twice"
 [ -z "$RUNNER_OTHER" ] || echo "sandbox_assistants_ask: --runner: runner argv: $BIN runner run; asks $INSTANCE and $RUNNER_OTHER"
 
@@ -418,7 +494,13 @@ seed_mcp_stubs() {
 run_ask() {
   local rc=0
   echo "sandbox_assistants_ask: ask $1 start_ms=$(now_ms)"
-  (cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${ARGV[@]}") || rc=$?
+  if [ -n "$PROVIDER_KEY_REF" ]; then
+    # #13322: the wrapper clears the environment; the value is never on an argv.
+    (cd "$CALLER_CWD" && exec "$TM_BIN" secrets exec --env "$PROVIDER_KEY_NAME=$PROVIDER_KEY_REF" -- \
+      "$SCRIPT_DIR/lib/sandbox_ta_exec.sh" "$SANDBOX" "${ENV_WORDS[@]}" -- "${ARGV[@]}") || rc=$?
+  else
+    (cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${ARGV[@]}") || rc=$?
+  fi
   echo "sandbox_assistants_ask: ask $1 end_ms=$(now_ms) exit=$rc"
   [ "$rc" -eq 0 ] || STATUS=$rc
 }
@@ -494,7 +576,18 @@ check_runner_logs() {
   done
 }
 
+# #13322: put INGEST_PATH into the sandbox's own OKG, no model turn, no key.
+run_ingest() {
+  local rc=0
+  mkdir -p "$INGEST_ROOT"
+  cp "$INGEST_PATH" "$INGEST_ROOT/${INGEST_PATH##*/}"
+  echo "sandbox_assistants_ask: ingest: ${INGEST_ARGV[*]}"
+  (cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${INGEST_ARGV[@]}") || rc=$?
+  [ "$rc" -eq 0 ] || die "ingest of $INGEST_PATH failed (exit $rc); the ask did not run"
+}
+
 [ "$MCP_STUBS" -eq 0 ] || seed_mcp_stubs
+[ -z "$INGEST_PATH" ] || run_ingest
 
 STATUS=0
 if [ -n "$RUNNER_OTHER" ]; then
