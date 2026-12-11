@@ -269,3 +269,26 @@ fn a_slot_missed_while_no_runner_was_up_fires_once_when_one_starts() {
     runner.stop();
     env.wait_idle();
 }
+
+/// Why (#13175): two runners on one store wake at the same instant for a due
+/// slot; the claim under the store lock must let only one of them post it.
+/// What: add a once plan due in 6 s, start two runners, wait for the result.
+/// The store holds one claim, one `done` result and one thread turn, and
+/// exactly one runner printed a run line.
+/// Test: itself.
+#[test]
+fn two_runners_on_one_store_post_a_due_slot_once() {
+    let env = Env::new();
+    let due = env.add_once(TimeDelta::seconds(6));
+    let (one, two) = (env.runner(), env.runner());
+    env.wait_settled();
+    env.assert_posted_once(due);
+    let printed = [one.stop(), two.stop()].concat();
+    assert_eq!(printed.matches(": done").count(), 1, "{printed}");
+    assert_eq!(
+        printed.matches("slot ").count(),
+        1,
+        "one run line: {printed}"
+    );
+    env.wait_idle();
+}
