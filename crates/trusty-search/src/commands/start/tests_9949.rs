@@ -99,6 +99,9 @@ struct ContendedBootstrap {
     venv_fails_before: AtomicUsize,
     /// #9971: the error a failing `ensure_venv` returns.
     venv_error: Mutex<fn() -> anyhow::Error>,
+    /// #12582: when set, a probe passes only if its adapter's budget covers
+    /// this cold-start time, as the supervisor's startup timeout would.
+    cold_start: Mutex<Option<Duration>>,
 }
 
 impl ContendedBootstrap {
@@ -115,6 +118,7 @@ impl ContendedBootstrap {
             venv_fails_from: AtomicUsize::new(usize::MAX),
             venv_fails_before: AtomicUsize::new(0),
             venv_error: Mutex::new(|| anyhow::anyhow!("fake venv rebuild failure")),
+            cold_start: Mutex::new(None),
         })
     }
 
@@ -166,7 +170,12 @@ impl PythonBootstrap for ContendedBootstrap {
             .expect("budgets lock")
             .push(startup_budget);
         let built_before = self.adapters_built.fetch_add(1, Ordering::SeqCst);
-        let probe = match (built_before < self.probe_failures, self.hang) {
+        let too_slow = self
+            .cold_start
+            .lock()
+            .expect("cold_start lock")
+            .is_some_and(|cold| startup_budget < cold);
+        let probe = match (built_before < self.probe_failures || too_slow, self.hang) {
             (false, _) => Probe::Ok,
             (true, false) => Probe::Fail,
             (true, true) => Probe::Hang,
@@ -592,3 +601,6 @@ fn outer_probe_timeout_scales_with_host_load() {
 // #9971: the venv-build retry tests reuse this file's fakes.
 #[path = "venv_retry_9971_tests.rs"]
 mod venv_retry_9971;
+
+#[path = "probe_budget_12582_tests.rs"]
+mod probe_budget_12582;
