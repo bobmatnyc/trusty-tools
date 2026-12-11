@@ -25,7 +25,7 @@ use crate::plan::agent::Unit;
 
 /// `ta runner`'s usage text.
 // #13141: install-agent shares `ta plan install-agent`'s flags, `--load` too.
-pub const RUNNER_USAGE: &str = "usage: ta runner run | install-agent [--dry-run] [--data-dir <dir>] [--load]\n\n\
+pub const RUNNER_USAGE: &str = "usage: ta runner run | install-agent [--dry-run] [--data-dir <dir>] [--load [--restart]]\n\n\
   run            Serve every configured, non-stopped assistant instance in this one process\n\
   install-agent  Write the LaunchAgent plist; --load also loads it into launchd\n";
 

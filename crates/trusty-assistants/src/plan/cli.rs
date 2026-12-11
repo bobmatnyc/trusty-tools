@@ -42,7 +42,7 @@ pub const PLAN_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan run                       Tick until SIGTERM; wakes at the next run\n  ",
     env!("TA_BIN_NAME"),
-    " plan install-agent [--data-dir <dir>] [--dry-run] [--load]\n                                 Write the macOS launchd agent for `plan run`\n\n\
+    " plan install-agent [--data-dir <dir>] [--dry-run] [--load [--restart]]\n                                 Write the macOS launchd agent for `plan run`\n\n\
 Schedule an instruction for an assistant. Exactly one rule:\n  \
 --once YYYY-MM-DDTHH:MM   One run at that local time\n  \
 --every <N>m | <N>h       Every N minutes or hours, counted from creation\n  \
@@ -65,7 +65,8 @@ A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist with the data dir and\n\
 TA_ASSISTANTS_DIR of the live ask agents (--data-dir must match them).\n\
 With --load it also loads the job: bootstrap when not loaded, nothing when\n\
-loaded from the same plist, bootout then bootstrap when the plist changed;\n\
+loaded from the same plist, bootout then bootstrap when the plist changed\n\
+or --restart is given (the install replaced ta);\n\
 --dry-run --load prints those launchctl steps and runs none.\n",
 );
 
@@ -93,8 +94,10 @@ const SWITCHES: &[&str] = &[
     "-h",
     "--dry-run",
     "--monitor",
-    // #13141: install-agent loads the plist it wrote.
+    // #13141: install-agent loads the plist it wrote; --restart restarts a
+    // loaded job whose plist is unchanged (the install replaced `ta`).
     "--load",
+    "--restart",
 ];
 
 /// The rule flags; exactly one is required on `add`.

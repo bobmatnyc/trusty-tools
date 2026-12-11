@@ -6,8 +6,9 @@
 //! path or environment) needs `bootout` then `bootstrap`; `kickstart` would
 //! restart the job with its old environment.
 //! What: [`plan_steps`] is the decision: not loaded → bootstrap; loaded and
-//! the plist unchanged → nothing; loaded and changed → bootout, wait until
-//! launchd drops the job, bootstrap. [`Launchctl`] is the seam over
+//! the plist unchanged → nothing; loaded and changed, or `restart` set (the
+//! install replaced the `ta` binary) → bootout, wait until launchd drops the
+//! job, bootstrap. [`Launchctl`] is the seam over
 //! `launchctl print|bootout|bootstrap`; [`SystemLaunchctl`] runs the real
 //! one. [`load`] probes, decides and runs the steps; [`dry_run_lines`]
 //! describes them without running anything.
@@ -67,13 +68,17 @@ impl Step {
     }
 }
 
-/// Which job to load, from which plist, and whether the plist just changed.
+/// Which job to load, from which plist, whether the plist just changed, and
+/// whether a loaded job must restart anyway.
 #[derive(Debug, Clone)]
 pub struct LoadTarget {
     pub uid: u32,
     pub label: String,
     pub plist: PathBuf,
     pub changed: bool,
+    /// `--restart`: the `ta` binary was replaced, so a loaded job restarts
+    /// even when the plist is unchanged.
+    pub restart: bool,
 }
 
 impl LoadTarget {
@@ -140,13 +145,15 @@ impl Launchctl for SystemLaunchctl {
 }
 
 /// The steps that leave `target` loaded from its plist exactly once.
-/// Test: `super::tests::load_tests::the_three_cases_decide_the_steps`.
+/// Test: `super::tests::load_tests::the_three_cases_decide_the_steps`,
+/// `loaded_unchanged_and_restart_boots_out_then_bootstraps`.
 pub fn plan_steps(loaded: bool, target: &LoadTarget) -> Vec<Step> {
     let bootstrap = Step::Bootstrap {
         domain: target.domain(),
         plist: target.plist.clone(),
     };
-    match (loaded, target.changed) {
+    // #13141: a replaced binary restarts the job the same way; never kickstart.
+    match (loaded, target.changed || target.restart) {
         (false, _) => vec![bootstrap],
         (true, false) => Vec::new(),
         (true, true) => vec![
@@ -215,7 +222,7 @@ pub fn dry_run_lines(target: &LoadTarget) -> Vec<String> {
             .collect::<Vec<_>>()
             .join(", then "),
     };
-    vec![
+    let mut lines = vec![
         format!("load: would probe `launchctl print {}`", target.service()),
         format!(
             "load: the plist on disk is {}",
@@ -225,9 +232,19 @@ pub fn dry_run_lines(target: &LoadTarget) -> Vec<String> {
                 "unchanged"
             }
         ),
-        format!("load: if not loaded: {}", line(plan_steps(false, target))),
-        format!("load: if loaded: {}", line(plan_steps(true, target))),
-    ]
+    ];
+    if target.restart {
+        lines.push("load: --restart: a loaded job restarts even if the plist is unchanged".into());
+    }
+    lines.push(format!(
+        "load: if not loaded: {}",
+        line(plan_steps(false, target))
+    ));
+    lines.push(format!(
+        "load: if loaded: {}",
+        line(plan_steps(true, target))
+    ));
+    lines
 }
 
 /// This process's real user id, for the `gui/<uid>` domain.

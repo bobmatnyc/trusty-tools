@@ -101,8 +101,8 @@ fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
 /// install-agent [--dry-run] [--load]`: write (or print) `unit`'s launchd
 /// plist. #13141: `--load` then loads it through [`load_agent`] (bootstrap
 /// when not loaded, nothing when loaded from the same plist, bootout and
-/// bootstrap when the plist changed); with `--dry-run` it prints those
-/// steps on stderr and runs no launchctl.
+/// bootstrap when the plist changed or `--restart` is given); with
+/// `--dry-run` it prints those steps on stderr and runs no launchctl.
 /// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
 /// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`),
 /// `install_agent_load_dry_run_prints_the_steps_and_runs_nothing`
@@ -139,13 +139,19 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
         data_dir,
     };
     let load = flags.has("--load");
-    // #13141: whether the plist on disk changes decides bootout + bootstrap.
+    let restart = flags.has("--restart");
+    if restart && !load {
+        return Err(PlanError::Usage("--restart needs --load".to_string()).into());
+    }
+    // #13141: a changed plist, or --restart (the install replaced `ta`),
+    // decides bootout + bootstrap.
     let plist = spec.plist_path_of(unit);
     let target = LoadTarget {
         uid: current_uid(),
         label: unit.label(),
         changed: plist_changed(&plist, &render_unit_plist(&spec, unit)),
         plist,
+        restart,
     };
     if flags.has("--dry-run") {
         eprintln!("data dir: {shown}");

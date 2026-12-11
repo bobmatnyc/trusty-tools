@@ -15,7 +15,9 @@
 #   Plan runner (#13141): an install into the cargo home then runs the new
 #   `<root>/bin/ta plan install-agent --load` (with `<root>/bin` first on
 #   PATH), which writes the plan runner's LaunchAgent with the live ask
-#   agents' TA_ASSISTANTS_DIR and loads it once. Its failure exits 1. A
+#   agents' TA_ASSISTANTS_DIR and loads it once. When `cargo install`
+#   replaced the `ta` binary it adds `--restart`, so a loaded job is booted
+#   out and bootstrapped onto the new binary. Its failure exits 1. A
 #   scratch `--root` skips this step; `--dry-run` prints the command.
 #
 #   The `tagent` guard (#11650 slice 3d): the crate still builds a one-release
@@ -214,6 +216,8 @@ readonly TCTL_SIGN_NO_CERT_RC=3
 readonly NO_CERT_SOFT_PASS=1
 # #11683: set by the no-cert soft-pass; `main` then ends with `NOT SIGNED`.
 NOT_SIGNED=0
+# #13141: 1 once `cargo install` replaced (or created) $BIN_DIR/$BIN_NAME.
+BIN_REPLACED=0
 
 resolve_tctl() {
     local candidate help values
@@ -348,11 +352,16 @@ run_cargo_install() {
     target="$(mktemp -d "$tmp/ta-install-target.XXXXXX")"
     TARGET_DIR="$target"
     install_argv "$target"
+    # #13141: whether cargo replaced the binary decides the plan job restart.
+    local before after
+    before="$(fingerprint "$BIN_DIR/$BIN_NAME")" || exit 1
     info "${INSTALL[*]}"
     "${INSTALL[@]}" || rc=$?
     cleanup_target
     [ "$rc" -eq 0 ] || exit "$rc"
     [ -f "$BIN_DIR/$BIN_NAME" ] || { error "$BIN_DIR/$BIN_NAME missing after cargo install"; exit 1; }
+    after="$(fingerprint "$BIN_DIR/$BIN_NAME")" || exit 1
+    if [ "$after" != "$before" ]; then BIN_REPLACED=1; fi
     info "installed $BIN_DIR/$BIN_NAME"
 }
 
@@ -435,9 +444,14 @@ load_plan_agent() {
         info "[DRY RUN] PATH=$BIN_DIR:\$PATH $BIN_DIR/$BIN_NAME plan install-agent --load"
         return 0
     fi
-    if ! PATH="$BIN_DIR:$PATH" "$BIN_DIR/$BIN_NAME" plan install-agent --load; then
+    # #13141: a replaced binary restarts the job (bootout, wait, bootstrap)
+    # even when the plist is unchanged; an unchanged one is left running.
+    local load="--load"
+    if [ "$BIN_REPLACED" = "1" ]; then load="--load --restart"; fi
+    # shellcheck disable=SC2086  # $load is fixed flag words, split on purpose
+    if ! PATH="$BIN_DIR:$PATH" "$BIN_DIR/$BIN_NAME" plan install-agent $load; then
         error "the plan runner agent was not installed or loaded; see the output above."
-        error "Re-run '$BIN_DIR/$BIN_NAME plan install-agent --load' once the cause is fixed."
+        error "Re-run '$BIN_DIR/$BIN_NAME plan install-agent $load' once the cause is fixed."
         exit 1
     fi
 }
