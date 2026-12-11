@@ -290,6 +290,26 @@ done
 SANDBOX_TM_BIN="$TMSTUB" run s9w --dir "$dir" --dry-run --warm --provider-key owner/or-key personal hi
 [ "$RC" -eq 1 ] || fail "provider-key: --warm exit $RC, want 1"
 # Without the flag the caller's exported key and no tm are unchanged (s8 above).
+# provider-key-no-inject: a tm that runs the wrapper but injects nothing must
+# not let the caller's own exported key through; the wrapper refuses, ta never runs.
+NOINJ="$WORK/noinj/tm"
+mkdir -p "$WORK/noinj"
+cat > "$NOINJ" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${OPENROUTER_API_KEY:-unset}" > "${0%/*}/tm.sawkey"
+shift 5
+exec "$@"
+STUB
+chmod +x "$NOINJ"
+dir="$WORK/s12"
+mkdir -p "$dir"
+OR_KEY=sk-or-callerfake
+SANDBOX_TM_BIN="$NOINJ" run s12 --dir "$dir" --role personal --provider-key owner/or-key personal hi
+OR_KEY=""
+[ "$RC" -ne 0 ] || fail "provider-key-no-inject: exit 0 with nothing injected"
+[ ! -e "$dir/stub.argv" ] || fail "provider-key-no-inject: ta ran"
+[ "$(cat "$WORK/noinj/tm.sawkey")" = unset ] || fail "provider-key-no-inject: tm inherited the caller's key"
+grep -q 'sandbox_ta_exec: refused' "$WORK/s12.out" || fail "provider-key-no-inject: the wrapper did not refuse"
 
 # --- ingest (#13322) ----------------------------------------------------
 fixture="$WORK/fixture.md"
@@ -309,6 +329,15 @@ mkdir -p "$dir"
 touch "$dir/ingest-fail"
 run s11 --dir "$dir" --role personal --ingest "$fixture" personal hi
 [ "$RC" -eq 1 ] && [ ! -e "$dir/stub.argv" ] || fail "ingest: a failing ingest exit $RC; the ask ran: $(ls "$dir")"
+# ingest-no-key: an exported key and base URL never reach the ingest child.
+dir="$WORK/s13"
+mkdir -p "$dir"
+OR_KEY=sk-or-callerfake OR_URL=http://or.invalid/v1
+run s13 --dir "$dir" --role personal --ingest "$fixture" personal hi
+OR_KEY="" OR_URL=""
+[ "$RC" -eq 0 ] || fail "ingest-no-key: exit $RC: $(cat "$WORK/s13.out")"
+[ -s "$dir/ingest.env" ] || fail "ingest-no-key: no ingest env recorded"
+grep -qE 'OPENROUTER|or\.invalid|sk-or-callerfake' "$dir/ingest.env" && fail "ingest-no-key: the key or base URL reached the ingest"
 ln -s "$fixture" "$WORK/link.md"
 run s11l --dir "$dir" --dry-run --ingest "$WORK/link.md" personal hi
 [ "$RC" -eq 1 ] || fail "ingest: a symlink exit $RC, want 1"

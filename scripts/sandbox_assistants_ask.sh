@@ -496,7 +496,8 @@ run_ask() {
   echo "sandbox_assistants_ask: ask $1 start_ms=$(now_ms)"
   if [ -n "$PROVIDER_KEY_REF" ]; then
     # #13322: the wrapper clears the environment; the value is never on an argv.
-    (cd "$CALLER_CWD" && exec "$TM_BIN" secrets exec --env "$PROVIDER_KEY_NAME=$PROVIDER_KEY_REF" -- \
+    # env -u: tm must not inherit the caller's own key as a fallback source.
+    (cd "$CALLER_CWD" && exec env -u "$PROVIDER_KEY_NAME" "$TM_BIN" secrets exec --env "$PROVIDER_KEY_NAME=$PROVIDER_KEY_REF" -- \
       "$SCRIPT_DIR/lib/sandbox_ta_exec.sh" "$SANDBOX" "${ENV_WORDS[@]}" -- "${ARGV[@]}") || rc=$?
   else
     (cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${ARGV[@]}") || rc=$?
@@ -576,13 +577,24 @@ check_runner_logs() {
   done
 }
 
+# #13322: the ingest takes no model turn, so it never sees the provider key or
+# base URL, whether the caller exported them or --provider-key is given.
+INGEST_ENV_WORDS=()
+for w in "${ENV_WORDS[@]}"; do
+  case "$w" in
+    OPENROUTER_API_KEY=*|TCODE_OPENROUTER_BASE_URL=*) ;;
+    *) INGEST_ENV_WORDS+=("$w") ;;
+  esac
+done
+
 # #13322: put INGEST_PATH into the sandbox's own OKG, no model turn, no key.
 run_ingest() {
   local rc=0
   mkdir -p "$INGEST_ROOT"
-  cp "$INGEST_PATH" "$INGEST_ROOT/${INGEST_PATH##*/}"
+  [ ! -L "$INGEST_PATH" ] || die "--ingest: $INGEST_PATH became a symlink"
+  cp -- "$INGEST_PATH" "$INGEST_ROOT/${INGEST_PATH##*/}"
   echo "sandbox_assistants_ask: ingest: ${INGEST_ARGV[*]}"
-  (cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${INGEST_ARGV[@]}") || rc=$?
+  (cd "$SANDBOX/home" && env -i "${INGEST_ENV_WORDS[@]}" "${INGEST_ARGV[@]}") || rc=$?
   [ "$rc" -eq 0 ] || die "ingest of $INGEST_PATH failed (exit $rc); the ask did not run"
 }
 
