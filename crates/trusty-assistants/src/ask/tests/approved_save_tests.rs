@@ -123,7 +123,9 @@ fn brief_id() -> String {
 
 /// `<root>/media/<kind>/<brief_id>.md`.
 fn brief_path(root: &Path, kind: &str) -> PathBuf {
-    root.join("media").join(kind).join(format!("{}.md", brief_id()))
+    root.join("media")
+        .join(kind)
+        .join(format!("{}.md", brief_id()))
 }
 
 /// Why: #12795 (a) — with no yes the category save writes nothing anywhere,
@@ -249,7 +251,12 @@ async fn a_symlinked_category_is_refused_after_approval() {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         let result = call(&home, "yes", with_id(&brief_args(), &id)).await;
-        assert!(result.contains("not saved"), "{}: {}", link.display(), result);
+        assert!(
+            result.contains("not saved"),
+            "{}: {}",
+            link.display(),
+            result
+        );
         assert!(snapshot(&outside).is_empty(), "{}", link.display());
         std::fs::remove_file(&link).unwrap();
     }
@@ -422,7 +429,10 @@ fn a_doc_id_is_the_title_slug_and_a_stable_content_hash() {
     assert_ne!(doc_id(Some("Q4 brief"), &two).unwrap(), id);
     assert_eq!(doc_id(None, &one).unwrap(), format!("note-{}", &one[..8]));
     let (stem, hash) = id.rsplit_once('-').unwrap();
-    assert!(stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    assert!(
+        stem.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    );
     assert!(hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
     let upper = one.to_uppercase();
     for bad in ["", "abc", upper.as_str()] {
@@ -461,7 +471,10 @@ async fn a_second_save_of_the_same_text_is_refused_before_any_proposal() {
     let again = call(&home, DRAFT_ASK, brief_args()).await;
     let named = format!("media/briefs/{}.md", brief_id());
     assert!(again.contains("not saved"), "{again}");
-    assert!(again.contains("already saved with this exact text"), "{again}");
+    assert!(
+        again.contains("already saved with this exact text"),
+        "{again}"
+    );
     assert!(again.contains(&named), "{again}");
     let after = std::fs::read_to_string(&store).unwrap().lines().count();
     assert_eq!(after, lines);

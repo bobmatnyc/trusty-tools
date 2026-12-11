@@ -75,7 +75,10 @@ pub fn doc_id(title: Option<&str>, sha256_hex: &str) -> Result<String, String> {
     let stem = file.strip_suffix(".md").unwrap_or(&file);
     let sha8 = sha256_hex
         .get(..DOC_ID_HASH_CHARS)
-        .filter(|h| h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .filter(|h| {
+            h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
         .ok_or("the content hash is not a SHA-256 hex digest")?;
     Ok(format!("{stem}-{sha8}"))
 }
@@ -218,7 +221,11 @@ fn plain_dir_under(dir: &Path, parent: &Path, label: &str) -> Result<PathBuf, St
 /// `crate::ask::tests::approved_save_tests::a_symlinked_category_is_refused_after_approval`.
 pub fn write_new(target: &ProjectTarget, bytes: &[u8]) -> Result<PathBuf, String> {
     let media = plain_dir_under(&target.media_dir(), &target.root, MEDIA_DIR)?;
-    let real = plain_dir_under(&media.join(&target.category), &media, &target.relative_dir())?;
+    let real = plain_dir_under(
+        &media.join(&target.category),
+        &media,
+        &target.relative_dir(),
+    )?;
     let path = real.join(&target.file);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
