@@ -26,8 +26,9 @@ use crate::architect_config::Env;
 /// The setting the line names, as the operator writes it.
 pub const SETTING: &str = "[pm] task_ref_mode";
 
-/// The compiled default (`TaskRefMode::default()` in trusty-mpm).
-// #13308: the release after 2.0.0 refuses by default, as tm does.
+/// The compiled default; trusty-mpm's `TaskRefMode::default()` agrees once
+/// #13311 lands.
+// #13308: the release after 2.0.0 refuses by default, matching tm once #13311 lands.
 pub const DEFAULT_MODE: &str = "refuse";
 
 /// The two values the key takes.
