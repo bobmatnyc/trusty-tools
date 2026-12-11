@@ -16,3 +16,6 @@ Security
   than Granted run nothing. Without `--yes` it shows the action.
   `send_email`, `propose_handoff`, the private invite copy, `save_markdown`
   and the own-palace memory writes keep their own gates.
+- Behaviour change: an instance with `[grants] own_tasks = "free"` now gets
+  approval-gated task writes unless `[write_classes] own_tasks = "free"` is
+  also set (no row = approve).
