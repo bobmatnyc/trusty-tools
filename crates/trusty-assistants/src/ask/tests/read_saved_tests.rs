@@ -20,7 +20,7 @@ use crate::ask::save_markdown::ASSISTANT_WRITTEN;
 use crate::ask::threads::thread_id;
 use crate::ask::{AskEngine, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef};
 use crate::assistants::AssistantHome;
-use crate::attachments::AttachmentStore;
+use crate::attachments::{AttachmentStore, REVISIONS_DIR};
 use crate::handoff::architect::ask_thread_id;
 use crate::untrusted::SAVED_FILE_FENCE;
 
@@ -85,6 +85,32 @@ fn fenced(body: &str) -> Option<&str> {
     Some(&body[start..end])
 }
 
+/// The `save_markdown` call that revises `article.md` in place with `content`.
+/// #12795: a new save under the title of a file read this ask is refused.
+fn replace_article(content: &str) -> trusty_code::llm::ChatResponse {
+    tool_call(
+        SAVE_MARKDOWN_TOOL_NAME,
+        json!({ "replace": "article.md", "content": content }),
+    )
+}
+
+/// The text now at `path` after a turn-2 replace: the one turn-1 row at
+/// `path`, revised in place, its prior bytes `prior` kept as one revision.
+fn revised_in_place(home: &AssistantHome, path: &PathBuf, prior: &str) -> String {
+    let rows = AttachmentStore::for_home(home).list(SESSION).unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(&rows[0].stored_path, path);
+    let [kept] = rows[0].revisions.as_slice() else {
+        panic!("one revision: {rows:?}")
+    };
+    let dir = path.parent().unwrap().join(REVISIONS_DIR).join(&rows[0].id);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(&kept.stored)).unwrap(),
+        prior
+    );
+    std::fs::read_to_string(path).unwrap()
+}
+
 /// Why: #12832 crit 7 — an edit the author made to the saved article was
 /// invisible to the next turn. With no scripted read, the turn-2 request
 /// holds the edited text inside the untrusted fence.
@@ -120,7 +146,13 @@ async fn an_unedited_saved_article_adds_no_pre_read() {
     let offered = serde_json::to_string(&request.tools).unwrap();
     assert!(offered.contains(READ_SAVED_MARKDOWN_TOOL_NAME), "{offered}");
     assert!(first_request_tools(&llm).is_empty());
-    let messages = serde_json::to_string(&request.messages).unwrap();
+    // #12795: the system prompt names the tool; no turn message may.
+    let turn: Vec<_> = request
+        .messages
+        .iter()
+        .filter(|m| m.role != "system")
+        .collect();
+    let messages = serde_json::to_string(&turn).unwrap();
     assert!(
         !messages.contains(READ_SAVED_MARKDOWN_TOOL_NAME),
         "{messages}"
@@ -220,28 +252,24 @@ async fn a_long_saved_file_is_cut_at_a_character_boundary_with_a_marker() {
 
 /// Why: #12832 crit 7 — a revision built from the reread article still
 /// saves: `retyped_document` does not treat a saved file as a known document.
+/// #12795: the revision replaces the same file in place.
 #[tokio::test]
 async fn a_revision_reusing_the_reread_article_saves() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let path = save_article(&tmp, &home).await;
-    std::fs::write(&path, format!("{ARTICLE}\n{EDIT}\n")).unwrap();
+    let prior = format!("{ARTICLE}\n{EDIT}\n");
+    std::fs::write(&path, &prior).unwrap();
     let revision = format!("# River article\n\nThe river runs past the mill.\n\n{EDIT}\n");
 
     let llm = Arc::new(Scripted::new(vec![
-        tool_call(
-            SAVE_MARKDOWN_TOOL_NAME,
-            json!({ "content": revision, "title": "article" }),
-        ),
+        replace_article(&revision),
         text("Saved the revision."),
     ]));
     revise(&tmp, &home, llm.clone()).await;
 
     assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(EDIT)));
-    let session = SESSION.to_string();
-    let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
+    let saved = revised_in_place(&home, &path, &prior);
     assert!(saved.contains(EDIT), "{saved}");
 }
 
@@ -431,10 +459,7 @@ async fn an_edited_file_reaches_the_model_and_the_save_byte_exact() {
     let path = save_article(&tmp, &home).await;
     std::fs::write(&path, MARKDOWN).unwrap();
     let llm = Arc::new(Scripted::new(vec![
-        tool_call(
-            SAVE_MARKDOWN_TOOL_NAME,
-            json!({ "content": MARKDOWN, "title": "article" }),
-        ),
+        replace_article(MARKDOWN),
         text("Saved the revision."),
     ]));
     revise(&tmp, &home, llm.clone()).await;
@@ -445,9 +470,8 @@ async fn an_edited_file_reaches_the_model_and_the_save_byte_exact() {
     let start = tools[0].rfind(&open).expect("open") + open.len();
     let end = tools[0].rfind(&close).expect("close");
     assert_eq!(&tools[0][start..end], MARKDOWN);
-    let session = SESSION.to_string();
-    let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
-    let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
+    // #12795: the save replaces the same file; the edited bytes are kept.
+    let saved = revised_in_place(&home, &path, MARKDOWN);
     // `save_markdown` prefixes its provenance line; the body is the file's bytes.
     assert_eq!(saved, format!("{ASSISTANT_WRITTEN}\n\n{MARKDOWN}"));
 }
@@ -512,18 +536,14 @@ async fn a_reread_article_saved_back_keeps_one_provenance_line() {
     assert!(edited.starts_with(ASSISTANT_WRITTEN));
     std::fs::write(&path, &edited).unwrap();
     let llm = Arc::new(Scripted::new(vec![
-        tool_call(
-            SAVE_MARKDOWN_TOOL_NAME,
-            json!({ "content": edited, "title": "article" }),
-        ),
+        replace_article(&edited),
         text("Saved the revision."),
     ]));
     revise(&tmp, &home, llm.clone()).await;
 
     assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(&edited)));
-    let session = SESSION.to_string();
-    let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
-    let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
+    // #12795: the save replaces the same file; the edited bytes are kept.
+    let saved = revised_in_place(&home, &path, &edited);
     assert_eq!(saved, edited);
     assert_eq!(saved.matches(ASSISTANT_WRITTEN).count(), 1);
 }
