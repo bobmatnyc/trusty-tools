@@ -12,7 +12,9 @@ Added
   overrides a default, and an action with neither a row nor a default is
   refused. Every Google write is refused, and nothing is run or recorded,
   when the instance has no usable bound account or the call names an account
-  or calendar.
+  or calendar. An approve-class Google proposal records the account id it
+  was proposed under, and `ta approve` refuses it, running nothing, when the
+  instance's binding has changed since.
 - `gmail_draft` saves a draft on the bound account and `drive_create` makes a
   new Doc or folder in its Drive. They and `workspace_edit` are registered
   only for a bound instance whose `[write_classes]` names them.

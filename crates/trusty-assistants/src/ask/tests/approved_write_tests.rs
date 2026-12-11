@@ -74,12 +74,21 @@ impl ToolExecutor for CountingWrite {
 /// A runner that records each action and answers `done`.
 pub(super) struct FakeRunner {
     seen: Mutex<Vec<Value>>,
+    /// #13317: the Google account the instance is bound to at approve time.
+    account: Option<&'static str>,
 }
 
 impl FakeRunner {
+    /// Bound to `acct-a`, the account [`wrapped`] proposes under.
     pub(super) fn ok() -> Self {
+        Self::bound(Some("acct-a"))
+    }
+
+    /// Bound to `account` at approve time; `None` is no binding.
+    pub(super) fn bound(account: Option<&'static str>) -> Self {
         Self {
             seen: Mutex::new(Vec::new()),
+            account,
         }
     }
 
@@ -93,6 +102,12 @@ impl ActionRunner for FakeRunner {
     async fn run(&self, _home: &AssistantHome, action: &StoredAction) -> ToolResult {
         self.seen.lock().expect("seen").push(action.args.clone());
         ToolResult::ok("done")
+    }
+
+    fn bound_account(&self, _home: &AssistantHome) -> Result<String, String> {
+        self.account
+            .map(str::to_string)
+            .ok_or_else(|| "no account bound".to_string())
     }
 }
 
@@ -660,6 +675,7 @@ async fn a_stored_line_naming_a_self_gated_tool_is_refused() {
             instance: home.id().to_string(),
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
+            account: None,
         })
         .expect("append");
     let gate = TestGate::granted();

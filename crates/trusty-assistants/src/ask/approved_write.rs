@@ -144,13 +144,13 @@ impl ToolExecutor for ApprovedWriteTool {
 
     /// Why: the one place a wrapped write decides free, approve or refused.
     /// What: #13317: a Google write is first held to the instance's bound
-    /// account ([`google::binding_refusal`]); a refusal runs and records
+    /// account ([`google::bound_account`]); a refusal runs and records
     /// nothing. Then reads the class of this call now ([`class_now_for`]);
     /// `free` dispatches the inner tool; `refused` answers an error and runs
     /// nothing; `approve` refuses a turn the engine did not make or one off
-    /// the owner channel, then records the exact `args` on a blocking task
-    /// and answers the pending id and the `ta approve` line. Nothing runs on
-    /// the approve path.
+    /// the owner channel, then records the exact `args` (and, for a Google
+    /// write, the bound account) on a blocking task and answers the pending
+    /// id and the `ta approve` line. Nothing runs on the approve path.
     /// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`,
     /// `crate::ask::tests::approved_write_tests::a_config_change_flips_a_write_between_free_and_approve`,
     /// `crate::ask::tests::approved_write_tests::a_refused_class_runs_nothing_and_records_nothing`,
@@ -158,12 +158,15 @@ impl ToolExecutor for ApprovedWriteTool {
     /// `crate::ask::tests::google_writes_tests::each_class_path_runs_proposes_or_refuses`,
     /// `crate::ask::tests::google_writes_tests::a_binding_of_another_instance_is_refused_before_dispatch`.
     async fn execute(&self, args: Value) -> ToolResult {
-        if google::is_google_write(&self.name)
-            && let Some(refusal) =
-                google::binding_refusal(&*self.binding, self.home.id().as_str(), &self.name, &args)
-        {
-            return ToolResult::err(refusal);
-        }
+        let account = if google::is_google_write(&self.name) {
+            let assistant = self.home.id().as_str();
+            match google::bound_account(&*self.binding, assistant, &self.name, &args) {
+                Ok(account) => Some(account),
+                Err(refusal) => return ToolResult::err(refusal),
+            }
+        } else {
+            None
+        };
         match class_now_for(&self.home, &self.name, &args) {
             WriteClass::Free => self.inner.dispatch(&self.name, args).await,
             WriteClass::Refused => ToolResult::err(format!(
@@ -171,14 +174,15 @@ impl ToolExecutor for ApprovedWriteTool {
                  config.toml; nothing was run",
                 self.name
             )),
-            WriteClass::Approve => self.propose(args).await,
+            WriteClass::Approve => self.propose(args, account).await,
         }
     }
 }
 
 impl ApprovedWriteTool {
-    /// The approve path of [`ToolExecutor::execute`].
-    async fn propose(&self, args: Value) -> ToolResult {
+    /// The approve path of [`ToolExecutor::execute`]; `account` is the bound
+    /// account of a Google write, recorded for `ta approve` (#13317).
+    async fn propose(&self, args: Value, account: Option<String>) -> ToolResult {
         // The turn is task-local: read it here, before `spawn_blocking`.
         let turn = AskTurn::current_or(ask_thread_id(self.home.id()));
         if !turn.from_engine() {
@@ -196,6 +200,7 @@ impl ApprovedWriteTool {
             args,
             thread_id: turn.thread_id().to_string(),
             session: self.session.clone(),
+            account,
         };
         let proposed =
             tokio::task::spawn_blocking(move || store::propose_blocking(&home, request)).await;

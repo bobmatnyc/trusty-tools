@@ -11,7 +11,7 @@
 //! `workspace_edit.<action>`, or the bare tool name for a one-action tool.
 //! [`DEFAULT_CLASSES`] gives each known key its class when `[write_classes]`
 //! has no row for it; a key it does not name is refused
-//! ([`super::classes::WriteClasses::class_of_call`]). [`binding_refusal`]
+//! ([`super::classes::WriteClasses::class_of_call`]). [`bound_account`]
 //! refuses, before any dispatch or proposal, a call that names an account or
 //! calendar and a call for an instance with no usable bound account.
 //! Test: `crate::ask::tests::google_writes_tests` — the whole module.
@@ -132,36 +132,36 @@ pub fn class_key(tool: &str, args: &Value) -> Option<String> {
     }
 }
 
-/// Why a Google write call by `assistant` is refused before it is run or
-/// proposed, or `None` when it may go on.
+/// The account a Google write call by `assistant` runs or is proposed
+/// under, or why it is refused before it is run or proposed.
 ///
 /// Why: #13317 (per-instance account binding) — a write runs only as the
 /// account bound to this instance; the model names no account, and an
-/// instance with no usable binding writes nothing and records nothing.
+/// instance with no usable binding writes nothing and records nothing. The
+/// account is recorded on a proposal so `ta approve` can refuse a rebind.
 /// What: refuses any [`STEERING_KEYS`] argument, then any error of
 /// [`forced_account`] over `binding` for `assistant` (a binding read for
-/// another instance answers no binding).
+/// another instance answers no binding); else the bound account id.
 /// Test: `crate::ask::tests::google_writes_tests::a_call_naming_an_account_is_refused_before_dispatch`,
 /// `crate::ask::tests::google_writes_tests::a_binding_of_another_instance_is_refused_before_dispatch`,
-/// `crate::ask::tests::google_writes_tests::an_unbound_instance_records_and_runs_nothing`.
-pub fn binding_refusal(
+/// `crate::ask::tests::google_writes_tests::an_unbound_instance_records_and_runs_nothing`,
+/// `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`.
+pub fn bound_account(
     binding: &dyn AccountBinding,
     assistant: &str,
     tool: &str,
     args: &Value,
-) -> Option<String> {
+) -> Result<String, String> {
     if let Some(key) = STEERING_KEYS.iter().find(|k| args.get(**k).is_some()) {
-        return Some(format!(
+        return Err(format!(
             "`{tool}`: `{key}` is not an argument; this assistant writes only as its own \
              bound Google account; nothing was run or proposed"
         ));
     }
-    forced_account(binding, assistant, GWORKSPACE_PROVIDER)
-        .err()
-        .map(|e| {
-            format!(
-                "`{tool}`: no usable Google account is bound to this assistant ({e}); \
-                 nothing was run or proposed"
-            )
-        })
+    forced_account(binding, assistant, GWORKSPACE_PROVIDER).map_err(|e| {
+        format!(
+            "`{tool}`: no usable Google account is bound to this assistant ({e}); \
+             nothing was run or proposed"
+        )
+    })
 }

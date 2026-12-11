@@ -35,9 +35,9 @@ use crate::ask::tool_fence::{fenced, is_fenced};
 use crate::ask::tools::approved_write::google::{
     DEFAULT_CLASSES, GOOGLE_WRITE_TOOLS, default_class,
 };
-use crate::ask::tools::approved_write::store::store_path;
+use crate::ask::tools::approved_write::store::{ActionRecord, ActionState, fold, store_path};
 use crate::ask::tools::approved_write::{
-    ActionStep, WriteClass, WriteClasses, approve_action_step, is_gated_write, wrap,
+    ActionError, ActionStep, WriteClass, WriteClasses, approve_action_step, is_gated_write, wrap,
 };
 use crate::ask::tools::build_registry_bound;
 use crate::ask::tools::google_create::{
@@ -471,6 +471,54 @@ async fn an_approve_class_call_never_dispatches_without_ta_approve() {
         .expect("approve");
     assert!(matches!(step, ActionStep::Ran { .. }), "{step:?}");
     assert_eq!(runner.seen(), vec![guests]);
+}
+
+/// A proposal records the account it was proposed under. Rebound to
+/// another account, or to none, `ta approve` refuses with `BindingChanged`
+/// before any prompt: nothing runs, no `approved` line is written and the
+/// action stays pending. Under the recorded account it then runs once.
+#[tokio::test]
+async fn an_approve_after_a_rebind_is_refused_and_runs_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let (registry, records) = wrapped(&home, bound_to("acct-a"));
+    let delete = json!({"action": "delete", "task_id": "t1"});
+    let out = call(&registry, TASKS_TOOL_NAME, delete.clone()).await;
+    let body: Value = serde_json::from_str(out.content()).expect("pending json");
+    let id = body["id"].as_str().expect("id").to_string();
+    let stored = || {
+        let log =
+            crate::handoff::ledger::LockedJsonl::<ActionRecord>::open_blocking(&store_path(&home))
+                .expect("open store");
+        let records = log.records().to_vec();
+        (fold(&records).remove(&id).expect("stored"), records)
+    };
+    assert_eq!(stored().0.account.as_deref(), Some("acct-a"));
+
+    let gate = TestGate::granted();
+    for rebound in [FakeRunner::bound(Some("acct-b")), FakeRunner::bound(None)] {
+        let out = approve_action_step(&home, &id, true, &gate.gate(), &rebound).await;
+        assert!(
+            matches!(out, Err(ActionError::BindingChanged { .. })),
+            "{out:?}"
+        );
+        assert!(rebound.seen().is_empty(), "a rebound approve ran the write");
+    }
+    assert!(gate.asked().is_empty(), "a rebound approve prompted");
+    let (action, lines) = stored();
+    assert_eq!(action.state, ActionState::Pending);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| matches!(line, ActionRecord::Approved { .. }))
+    );
+    assert_eq!(reached_any(&records), 0);
+
+    // The check can pass: the recorded account approves and runs it once.
+    let same = FakeRunner::bound(Some("acct-a"));
+    let step = approve_action_step(&home, &id, true, &gate.gate(), &same).await;
+    assert!(matches!(step, Ok(ActionStep::Ran { .. })), "{step:?}");
+    assert_eq!(same.seen(), vec![delete]);
 }
 
 /// The other Google writes are registered only for a bound instance whose
