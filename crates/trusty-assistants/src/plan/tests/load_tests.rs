@@ -70,6 +70,15 @@ fn target(changed: bool) -> LoadTarget {
         label: "com.trusty.assistants.plan".to_string(),
         plist: PathBuf::from("/h/Library/LaunchAgents/com.trusty.assistants.plan.plist"),
         changed,
+        restart: false,
+    }
+}
+
+/// The plist is unchanged but the `ta` binary was replaced (`--restart`).
+fn restart_target() -> LoadTarget {
+    LoadTarget {
+        restart: true,
+        ..target(false)
     }
 }
 
@@ -129,6 +138,26 @@ fn loaded_and_changed_boots_out_then_bootstraps() {
     assert!(*ctl.loaded.borrow());
 }
 
+/// #13141: a reinstall that replaced the binary restarts a loaded job with
+/// an unchanged plist through the same bootout, wait, bootstrap path.
+#[test]
+fn loaded_unchanged_and_restart_boots_out_then_bootstraps() {
+    let ctl = FakeLaunchctl::loaded();
+    let steps = load_with(&ctl, &restart_target(), Duration::ZERO).expect("load");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(ctl.calls(), [PRINT, BOOTOUT, PRINT, BOOTSTRAP]);
+    assert!(*ctl.loaded.borrow());
+}
+
+/// #13141: `--restart` on a job that is not loaded is one bootstrap.
+#[test]
+fn not_loaded_and_restart_bootstraps_once() {
+    let ctl = FakeLaunchctl::default();
+    let steps = load_with(&ctl, &restart_target(), Duration::ZERO).expect("load");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(ctl.calls(), [PRINT, BOOTSTRAP]);
+}
+
 #[test]
 fn a_job_still_loaded_after_bootout_is_not_bootstrapped() {
     let ctl = FakeLaunchctl {
@@ -174,4 +203,11 @@ fn dry_run_names_every_step() {
     );
     let unchanged = dry_run_lines(&target(false)).join("\n");
     assert!(unchanged.contains("if loaded: nothing"), "{unchanged}");
+    // #13141: `--dry-run --restart` prints the restart steps.
+    let restart = dry_run_lines(&restart_target()).join("\n");
+    assert!(restart.contains("--restart"), "{restart}");
+    assert!(
+        restart.contains(&format!("if loaded: {BOOTOUT}, then {BOOTSTRAP}")),
+        "{restart}"
+    );
 }

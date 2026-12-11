@@ -45,7 +45,8 @@
 #     plan-agent        (#13141) a cargo-home install runs the new
 #                       `ta plan install-agent --load` with its bin dir first
 #                       on PATH; a failing one exits 1; a scratch root skips
-#                       it; a dry run prints it and runs no ta
+#                       it; a dry run prints it and runs no ta; `--restart`
+#                       is passed only when the run replaced the ta binary
 #   slack-mcp mode (#12453), with stub `codesign` and `security`:
 #     slack-install     `--slack-mcp-root R --git-rev SHA` runs cargo with
 #                       trusty-channels, the feature and `--bin slack-mcp`,
@@ -153,6 +154,9 @@ done
 # TERM to the script (our parent) as a Ctrl-C / kill would, then exits 0.
 if [ -n "${STUB_CARGO_FAIL:-}" ]; then exit "$STUB_CARGO_FAIL"; fi
 if [ "${STUB_CARGO_TERM:-0}" = "1" ]; then kill -TERM "$PPID"; exit 0; fi
+# #13141: STUB_CARGO_UNCHANGED=1 is cargo's "already installed": exit 0 and
+# leave the binary as it was.
+if [ "${STUB_CARGO_UNCHANGED:-0}" = "1" ]; then exit 0; fi
 mkdir -p "$root/bin"
 rm -f "$root/bin/$bin"
 printf '%s-binary\n' "$bin" > "$root/bin/$bin"
@@ -481,10 +485,16 @@ case "$dry_line" in *"-u CARGO_TARGET_DIR"*"--target-dir <"*) ;; *) fail "dry-ru
 chome="$(cd "$WORK/cargo-home" && pwd -P)"
 STUB_CARGO_TA_SCRIPT=1 run plan-agent --git-rev 0123abcd
 [ "$RC" -eq 0 ] || fail "plan-agent: exit $RC: $(cat "$WORK/plan-agent.out")"
-[ "$(cat "$WORK/plan-agent/ta.argv" 2>/dev/null)" = "plan install-agent --load" ] \
+# #13141: this run installed a new ta, so the job restarts (--restart).
+[ "$(cat "$WORK/plan-agent/ta.argv" 2>/dev/null)" = "plan install-agent --load --restart" ] \
   || fail "plan-agent: ta argv [$(cat "$WORK/plan-agent/ta.argv" 2>/dev/null)]"
 [ "$(cat "$WORK/plan-agent/ta.path" 2>/dev/null)" = "$chome/bin" ] \
   || fail "plan-agent: PATH did not start with $chome/bin [$(cat "$WORK/plan-agent/ta.path" 2>/dev/null)]"
+# #13141: cargo left the installed ta as it was, so no --restart.
+STUB_CARGO_UNCHANGED=1 run plan-agent-unchanged --git-rev 0123abcd
+[ "$RC" -eq 0 ] || fail "plan-agent-unchanged: exit $RC: $(cat "$WORK/plan-agent-unchanged.out")"
+[ "$(cat "$WORK/plan-agent-unchanged/ta.argv" 2>/dev/null)" = "plan install-agent --load" ] \
+  || fail "plan-agent-unchanged: ta argv [$(cat "$WORK/plan-agent-unchanged/ta.argv" 2>/dev/null)]"
 STUB_CARGO_TA_SCRIPT=1 STUB_TA_EXIT=1 run plan-agent-fails --git-rev 0123abcd
 [ "$RC" -eq 1 ] || fail "plan-agent-fails: exit $RC, want 1"
 grep -q 'ERROR: the plan runner agent was not installed or loaded' "$WORK/plan-agent-fails.out" \
