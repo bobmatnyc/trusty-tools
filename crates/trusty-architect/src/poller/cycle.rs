@@ -54,7 +54,7 @@ use super::steps::ledger_shim::ledger_shim_step;
 use super::steps::live_reminders::shadow_reminder_step;
 use super::steps::scripts::ScriptSteps;
 use super::steps::usage::{ProbeLauncher, probe_idle, usage_step};
-use super::token::token_alerts;
+use super::token::{live_tmux_sessions, token_alerts};
 use super::user_state::{USER_STATE_KEY, user_state_step};
 use super::watchdog::Relauncher;
 use super::watchdog::wiring::watchdog_alerts;
@@ -284,7 +284,8 @@ pub fn collect<T: Tmux + ?Sized>(
     candidates.extend(found);
     log.extend(lines);
     // MB1595 fix round: fleet-poll.py's token_alerts, after usage and effort.
-    let (found, lines) = token_alerts(s.config, now, s.dry_run);
+    let live = live_tmux_sessions(s.tmux);
+    let (found, lines) = token_alerts(s.config, now, s.dry_run, &live);
     candidates.extend(found);
     log.extend(lines);
     // df-T7i P1b: queued ctx-cycle failures; the run_* scripts; selftest.

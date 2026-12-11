@@ -8,8 +8,12 @@
 //! `*.jsonl` mains modified within [`LOOKBACK`] and `agent-*.jsonl` files in
 //! `<session>/subagents/` (the directory itself touched within 6 h), sorted
 //! by path. [`agent_type`] reads the sibling `.meta.json`; [`session_names`]
-//! maps `sessionId` to its tmux session from the live-session registry.
-//! Test: `ctx_sub_uses_subagent_buckets`, `fanout` (token/tests.rs).
+//! maps `sessionId` to its tmux session from the live-session registry, a
+//! name cut at 23 characters restored from the injected live tmux list
+//! ([`full_session_name`], [`live_tmux_sessions`]).
+//! Test: `ctx_sub_uses_subagent_buckets`, `fanout` (token/tests.rs),
+//! `session_names_match_the_freeze_goldens`,
+//! `live_tmux_sessions_reads_list_sessions_and_fails_empty`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,6 +21,8 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
+
+use crate::tmux::Tmux;
 
 /// `LOOKBACK`: first-sight lookback and file mtime cutoff, seconds.
 pub const LOOKBACK: f64 = 3600.0;
@@ -125,8 +131,38 @@ pub fn agent_type(path: &str) -> String {
     }
 }
 
-/// `session_names(dir)`: `sessionId` to the tmux session before `:`.
-pub fn session_names(dir: &Path) -> BTreeMap<String, String> {
+/// `live_tmux_sessions()`: `tmux list-sessions -F #{session_name}`, each line
+/// trimmed and blank lines dropped; `[]` when tmux cannot be asked.
+// The script caches the list 10 s; the poller asks once per cycle.
+pub fn live_tmux_sessions<T: Tmux + ?Sized>(tmux: &T) -> Vec<String> {
+    match tmux.run(&["list-sessions", "-F", "#{session_name}"]) {
+        Ok(out) => out
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// `full_session_name(name, live)`: the registry cuts `tmux` at 23
+/// characters, so a name that is not live but is the prefix of exactly one
+/// live session becomes that session; anything else is unchanged.
+// #12294 C4a: architect e9549f0413.
+pub fn full_session_name(name: &str, live: &[String]) -> String {
+    if name.is_empty() || live.iter().any(|l| l == name) {
+        return name.to_owned();
+    }
+    let mut m = live.iter().filter(|l| l.starts_with(name));
+    match (m.next(), m.next()) {
+        (Some(full), None) => full.clone(),
+        _ => name.to_owned(),
+    }
+}
+
+/// `session_names(dir, live)`: `sessionId` to the tmux session before `:`.
+pub fn session_names(dir: &Path, live: &[String]) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return names;
@@ -150,7 +186,7 @@ pub fn session_names(dir: &Path) -> BTreeMap<String, String> {
         if let (Some(sid), Some((sess, _))) = (d["sessionId"].as_str(), tmux.split_once(':'))
             && !sid.is_empty()
         {
-            names.insert(sid.to_owned(), sess.to_owned());
+            names.insert(sid.to_owned(), full_session_name(sess, live));
         }
     }
     names
