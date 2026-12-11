@@ -406,6 +406,32 @@ fn every_intake_failure_goes_to_stderr_only() {
     }
 }
 
+/// Why: #12291: a corrupt `intake:<session>` dedupe entry failed the throttle
+/// with no stderr line, so every intake failure was not one stderr line.
+/// What: `smoke` (intake succeeds) with `"intake:s1": 5` seeded: stdout has no
+/// intake line and stderr is exactly one `hooks: live:` line naming the error.
+/// Test: this test.
+#[test]
+fn a_corrupt_intake_throttle_entry_goes_to_stderr_only() {
+    let g = golden();
+    let c = case(&g, "smoke");
+    let wd = world(c);
+    let vars = vars(c, &wd, Some("live"));
+    let state = shadow_dir(&wd.w).join("pending-hook-state.json");
+    std::fs::create_dir_all(state.parent().expect("shadow")).expect("shadow");
+    std::fs::write(&state, "{\"intake:s1\": 5}").expect("seed");
+    let step = &c["steps"][0];
+    let out = run_step(&wd, &vars, &step["d"], step["now"].as_f64().expect("now"));
+    assert!(
+        !out.stdout.contains("INSTRUCTIONS INTAKE"),
+        "{}",
+        out.stdout
+    );
+    let lines: Vec<&str> = out.stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "{}", out.stderr);
+    assert!(lines[0].starts_with(LIVE_PREFIX), "{}", out.stderr);
+}
+
 /// Why: the owner-signal write is shadowed, so a later call must still see
 /// it, as the script sees its own store write.
 /// What: `signal-sequence`: the owner turn writes the overlay under the

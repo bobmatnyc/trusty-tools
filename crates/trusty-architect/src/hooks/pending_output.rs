@@ -288,17 +288,23 @@ pub(crate) fn build_output(
             parts.push(names);
         }
     }
-    match src.intake().and_then(|t| {
-        throttle(
+    // #12291: an `intake()` failure is already one stderr line from the live
+    // source; a failed throttle (a corrupt `intake:<session>` entry) has none.
+    match src.intake() {
+        Ok(t) => match throttle(
             ctx.state_path,
             &format!("intake:{session}"),
             &t,
             false,
             ctx.now,
-        )
-    }) {
-        Ok(Some(t)) => parts.push(t),
-        Ok(None) => {}
+        ) {
+            Ok(Some(t)) => parts.push(t),
+            Ok(None) => {}
+            Err(e) if src.quiet_intake_failure() => out
+                .stderr
+                .push(format!("hooks: live: intake throttle: {}", e.line())),
+            Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
+        },
         Err(_) if src.quiet_intake_failure() => {}
         Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
     }
