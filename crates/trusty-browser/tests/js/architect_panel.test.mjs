@@ -221,7 +221,7 @@ test("Open Architect enables and opens the panel in the click, then groups the t
   const elements = new Map();
   const element = () => ({hidden:false, disabled:false, textContent:"", on:{}, addEventListener(t, fn) { this.on[t] = fn; }});
   const chrome = {
-    runtime:{getManifest:() => ({version:"0.2.2"}), sendMessage:msg => { calls.push(["message", msg]);
+    runtime:{getManifest:() => ({version:"0.2.3"}), sendMessage:msg => { calls.push(["message", msg]);
       return msg.type === "status" ? new Promise(() => {}) : Promise.resolve({ok:true}); }},
     permissions:{}, tabs:{query:async () => [{id:42}]},
     sidePanel:{setOptions:async o => { calls.push(["setOptions", o]); }, open:async o => { calls.push(["open", o]); }},
