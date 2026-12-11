@@ -39,7 +39,7 @@ pub const PENDING_ACTIONS_FILE: &str = "pending_actions.jsonl";
 /// Record format version written by this build.
 pub const PENDING_ACTION_RECORD_VERSION: u32 = 1;
 
-/// The proof audience of an approved assistant action (ruling Di4).
+/// The second proof audience under the one tier rule (see #13321).
 pub const ACTION_AUDIENCE: &str = "assistant-action";
 
 /// The prefix of every pending-action id: `pa-<10 hex>`.
@@ -401,8 +401,8 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
 /// `ta approve <instance> <id> [--yes]` for a pending write action.
 ///
 /// Why: #13321 — the owner's one step from a proposed write to its run;
-/// Touch ID per approval (Dgw), audience `assistant-action` (Di4), the
-/// assistant process asks and non-Granted approves nothing (Djb).
+/// Touch ID per approval, second proof audience `assistant-action`; the
+/// assistant process asks, and a non-Granted result approves nothing.
 /// What: an id without [`ACTION_ID_PREFIX`], no store file, or an id the
 /// store does not hold is [`ActionStep::NotAnAction`]. An id the handoff
 /// approvals also hold is [`ActionError::Ambiguous`]. Without `yes`, the

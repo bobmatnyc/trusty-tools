@@ -1,7 +1,7 @@
 //! The approved-write wrapper: one gate in front of every outside write tool
 //! of the ask path (#13321).
 //!
-//! Why: rulings Dgw and Di4 — a write that leaves the assistant's own stores
+//! Why: #13321 — a write that leaves the assistant's own stores
 //! runs free, after the owner's Touch ID approval, or not at all, and which
 //! of the three applies is the owner's runtime choice per tool, never a
 //! rebuild. Each write tool used to carry its own rule (`[grants]` rows,
