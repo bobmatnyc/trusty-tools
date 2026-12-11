@@ -14,14 +14,19 @@
 //! `proc_pidpath` on macOS, `/proc/<pid>/exe` on Linux), canonicalised, must
 //! EXACTLY equal a binary in the pin registry `channels/ta-caller.toml`. No
 //! ancestor walk: a shell or interpreter `ta` spawns is another executable
-//! and is refused. The pinned identity is then checked: the macOS
-//! code-signature requirement (Team ID + identifier) when the entry names
-//! one and the host checks signatures, else the sha256 of the running
-//! executable. [`recheck`] repeats the checks after a request body is read
-//! (TOCTOU). Every miss is [`TaCaller::Unproven`] with a distinct
-//! [`UnprovenReason`] and exactly one audit line. No route calls this yet
-//! (S1 adds the routes); every function here blocks, so a caller runs it on
-//! the blocking pool.
+//! and is refused. The kernel-read argv must be `<that exe> ask-daemon <id>`
+//! ([`ta_argv_ok`]); that pins the role only, not the attacker (see
+//! `ta_caller_argv`). The pinned identity is then checked: the macOS
+//! code-signature requirement (signing identifier AND Team ID — the Team ID
+//! alone admits every trusty-signed binary, `tm` included) when the entry
+//! names one and the host checks signatures, else the sha256 of the running
+//! executable; then the pid's start time is read again (see
+//! `ta_caller_codesign` for the pid race this bounds). The registry names
+//! `ta` only; `tagent` gets no entry. [`recheck`] repeats every check,
+//! argv included, after a request body is read (TOCTOU). Every miss is
+//! [`TaCaller::Unproven`] with a distinct [`UnprovenReason`] and exactly one
+//! audit line. No route calls this yet (S1 adds the routes); every function
+//! here blocks, so a caller runs it on the blocking pool.
 //! Test: `ta_caller_proof_tests.rs`.
 
 use std::io::Read as _;
@@ -32,7 +37,14 @@ use trusty_common::uds::server::RequestPeer;
 use trusty_secrets::ancestry::{OsProcessTable, ProcessTable as _};
 
 use super::delegation_repair_caller::RepairPeer;
+use super::ta_caller_argv::ta_argv_ok;
+use super::ta_caller_codesign::{
+    CODESIGN, CODESIGN_TIMEOUT, CodesignRun, codesign_verdict, run_bounded,
+};
 use crate::core::twin_arming::{PeerPidError, ProcessFacts, peer_start_time, process_facts};
+
+/// The file name every registered binary must carry: `ta`, never `tagent`.
+const TA_FILE_NAME: &str = "ta";
 
 /// The pin registry's file name, under the daemon's `channels/` directory.
 pub const REGISTRY_FILE: &str = "ta-caller.toml";
@@ -77,10 +89,21 @@ pub enum UnprovenReason {
     PathMismatch,
     /// The running executable's sha256 differs from the pin.
     HashMismatch,
-    /// The running code does not satisfy the pinned signature requirement.
+    /// The running code does not satisfy the pinned signature requirement
+    /// (`codesign` exit 1 or 3).
     SignatureMismatch,
+    /// `codesign` did not finish within [`CODESIGN_TIMEOUT`].
+    CodesignTimeout,
+    /// `codesign` could not be started or waited on.
+    CodesignUnavailable,
+    /// `codesign` exited with any other non-zero status, or a signal.
+    CodesignFailed,
     /// The pinned identity could not be checked on this host.
     IdentityUnavailable,
+    /// The peer's argv could not be read from the kernel.
+    ArgvUnreadable,
+    /// The peer's argv is not `<pinned exe> ask-daemon <id>`.
+    ArgvMismatch,
     /// The post-read recheck no longer matches the proven caller.
     RecheckMismatch,
 }
@@ -99,7 +122,12 @@ impl UnprovenReason {
             Self::PathMismatch => "path_mismatch",
             Self::HashMismatch => "hash_mismatch",
             Self::SignatureMismatch => "signature_mismatch",
+            Self::CodesignTimeout => "codesign_timeout",
+            Self::CodesignUnavailable => "codesign_unavailable",
+            Self::CodesignFailed => "codesign_failed",
             Self::IdentityUnavailable => "identity_unavailable",
+            Self::ArgvUnreadable => "argv_unreadable",
+            Self::ArgvMismatch => "argv_mismatch",
             Self::RecheckMismatch => "recheck_mismatch",
         }
     }
@@ -224,8 +252,16 @@ impl TaBinary {
         if !self.path.is_absolute() {
             return Err(format!("binary path {at} is not absolute"));
         }
-        if self.team_id.is_some() != self.identifier.is_some() {
-            return Err(format!("{at}: team_id and identifier go together"));
+        // #13316 D2: the registry names `ta` only; `tagent` gets no entry.
+        if self.path.file_name().is_none_or(|n| n != TA_FILE_NAME) {
+            return Err(format!("{at}: only a binary named `{TA_FILE_NAME}` may be registered"));
+        }
+        // #13316 D2: a Team ID alone admits every trusty-signed binary.
+        if self.team_id.is_some() && self.identifier.is_none() {
+            return Err(format!("{at}: team_id needs an identifier"));
+        }
+        if self.identifier.is_some() && self.team_id.is_none() {
+            return Err(format!("{at}: identifier needs a team_id"));
         }
         if self.team_id.is_none() && self.sha256.is_none() {
             return Err(format!("{at}: names neither a signature nor a sha256 pin"));
@@ -335,10 +371,12 @@ pub trait TaProbe {
     fn canonical(&self, path: &Path) -> Result<PathBuf, String>;
     /// The lowercase hex sha256 of the executable `pid` runs from `exe`.
     fn exe_sha256(&self, pid: u32, exe: &Path) -> Result<String, String>;
+    /// The argv of `pid`, as the kernel reports it.
+    fn argv(&self, pid: u32) -> Result<Vec<String>, String>;
     /// Whether this host checks code signatures (macOS only).
     fn checks_signatures(&self) -> bool;
-    /// Whether the running code of `pid` satisfies `requirement`.
-    fn signature_matches(&self, pid: u32, requirement: &str) -> Result<bool, String>;
+    /// Run the bounded `codesign -v -R=<requirement> <pid>` check.
+    fn signature(&self, pid: u32, requirement: &str) -> CodesignRun;
 }
 
 /// The production [`TaProbe`] over this host's process table and files.
@@ -369,36 +407,23 @@ impl TaProbe for OsTaProbe {
         sha256_file(&source)
     }
 
+    fn argv(&self, pid: u32) -> Result<Vec<String>, String> {
+        // #13316 D2: KERN_PROCARGS2 on macOS, /proc/<pid>/cmdline on Linux.
+        OsProcessTable.argv(pid).map_err(|e| e.to_string())
+    }
+
     fn checks_signatures(&self) -> bool {
         cfg!(target_os = "macos")
     }
 
-    #[cfg(target_os = "macos")]
-    fn signature_matches(&self, pid: u32, requirement: &str) -> Result<bool, String> {
-        // #13316: `codesign -v <pid>` validates the RUNNING code dynamically
-        // (Security.framework `SecCodeCopyGuestWithAttributes`), with no new
-        // dependency; exit 1 or 3 is a failed validation or requirement.
-        let out = std::process::Command::new("/usr/bin/codesign")
-            .current_dir("/")
-            .arg("-v")
-            .arg(format!("-R={requirement}"))
-            .arg(pid.to_string())
-            .output()
-            .map_err(|e| format!("codesign could not run: {e}"))?;
-        match out.status.code() {
-            Some(0) => Ok(true),
-            Some(1 | 3) => Ok(false),
-            _ => Err(format!(
-                "codesign failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            )),
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn signature_matches(&self, _pid: u32, _requirement: &str) -> Result<bool, String> {
-        Err("code signatures are checked on macOS only".to_string())
+    fn signature(&self, pid: u32, requirement: &str) -> CodesignRun {
+        // #13316 D2 (a): the absolute codesign, argv only, no shell, bounded.
+        let args = [
+            "-v".to_string(),
+            format!("-R={requirement}"),
+            pid.to_string(),
+        ];
+        run_bounded(Path::new(CODESIGN), &args, CODESIGN_TIMEOUT)
     }
 }
 
@@ -450,7 +475,8 @@ pub fn recheck(proven: &ProvenTa) -> TaCaller {
 ///
 /// What: `Proven` only when the peer is a kernel pid not reused since
 /// accept, its canonical executable equals a registry entry's canonical
-/// path, and that entry's pin (see [`TaBinary::pin`]) verifies. Otherwise
+/// path, its argv passes [`ta_argv_ok`], that entry's pin (see
+/// [`TaBinary::pin`]) verifies, and the start time is unchanged. Otherwise
 /// `Unproven` with the failed check's reason; `audit` is called exactly
 /// once per refusal and never on success. Registry errors are reported only
 /// after the peer checks, so an HTTP request is always `Http`.
@@ -463,7 +489,9 @@ pub fn recheck(proven: &ProvenTa) -> TaCaller {
 /// `a_sha256_mismatch_is_refused_caller_unproven`,
 /// `a_signature_mismatch_is_refused_caller_unproven`,
 /// `a_missing_registry_is_refused_caller_unproven`,
-/// `an_unknown_registry_key_is_refused_caller_unproven`.
+/// `an_unknown_registry_key_is_refused_caller_unproven`,
+/// `a_peer_running_ta_ask_is_refused`, `a_codesign_timeout_refuses`,
+/// `a_pid_reused_during_the_identity_check_is_refused`.
 pub(crate) fn prove_with(
     peer: TaPeer,
     registry: Result<TaCallerRegistry, Refusal>,
@@ -483,9 +511,11 @@ pub(crate) fn prove_with(
 ///
 /// What: `Proven(proven)` again only when the pid still names the process
 /// with `proven.start_time`, its canonical executable is still
-/// `proven.exe`, and `proven.identity` still verifies. Any difference is
-/// `RecheckMismatch`, audited once.
+/// `proven.exe`, its argv still passes [`ta_argv_ok`] (#13316 D2), and
+/// `proven.identity` still verifies, followed by one more start-time read.
+/// Any difference is `RecheckMismatch`, audited once.
 /// Test: `a_recheck_after_the_exe_changed_is_refused_caller_unproven`,
+/// `a_recheck_after_the_argv_changed_is_refused_caller_unproven`,
 /// `a_recheck_of_the_same_process_stays_proven`.
 pub(crate) fn recheck_with(
     proven: &ProvenTa,
@@ -494,15 +524,14 @@ pub(crate) fn recheck_with(
 ) -> TaCaller {
     let pid = proven.pid;
     let check = || -> Result<(), String> {
-        let started = probe.facts(pid)?.start_time;
-        if started != proven.start_time {
-            return Err(format!("pid {pid} now names another process"));
-        }
+        same_process(pid, proven.start_time, probe)?;
         let exe = probe.exe(pid).and_then(|e| probe.canonical(&e))?;
         if exe != proven.exe {
             return Err(format!("pid {pid} now runs {}", exe.display()));
         }
-        verify_identity(pid, &exe, &proven.identity, probe).map_err(|r| r.detail)
+        ta_argv_ok(&probe.argv(pid)?, &exe, |p| probe.canonical(p))?;
+        verify_identity(pid, &exe, &proven.identity, probe).map_err(|r| r.detail)?;
+        same_process(pid, proven.start_time, probe)
     };
     match check() {
         Ok(()) => TaCaller::Proven(proven.clone()),
@@ -555,16 +584,35 @@ fn verify(
                 format!("pid {pid} runs {}, which is not a registered ta binary", exe.display()),
             )
         })?;
+    // #13316 D2: the role pin, `<exe> ask-daemon <id>`.
+    let argv = probe
+        .argv(pid)
+        .map_err(|why| Refusal::new(R::ArgvUnreadable, at, why))?;
+    ta_argv_ok(&argv, &exe, |p| probe.canonical(p))
+        .map_err(|why| Refusal::new(R::ArgvMismatch, at, why))?;
     let identity = entry
         .pin(probe.checks_signatures())
         .map_err(|why| Refusal::new(R::IdentityUnavailable, at, why))?;
     verify_identity(pid, &exe, &identity, probe)?;
+    // #13316 D2: codesign and the hash re-resolve the pid; the same start
+    // time afterwards bounds the pid-reuse window (see ta_caller_codesign).
+    same_process(pid, start_time, probe).map_err(|why| Refusal::new(R::ReusedPid, at, why))?;
     Ok(ProvenTa {
         pid,
         exe,
         identity,
         start_time,
     })
+}
+
+/// `Ok` when `pid` still names the process that started at `start_time`.
+fn same_process(pid: u32, start_time: u64, probe: &dyn TaProbe) -> Result<(), String> {
+    let now = probe.facts(pid)?.start_time;
+    if now == start_time {
+        Ok(())
+    } else {
+        Err(format!("pid {pid} now names another process (started {now}, not {start_time})"))
+    }
 }
 
 /// `Ok` when the running `pid` (executable `exe`) carries `identity`.
@@ -596,15 +644,9 @@ fn verify_identity(
             identifier,
         } => {
             let requirement = TaIdentity::requirement(team_id, identifier);
-            match probe.signature_matches(pid, &requirement) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(Refusal::new(
-                    R::SignatureMismatch,
-                    at,
-                    format!("pid {pid} does not satisfy `{requirement}`"),
-                )),
-                Err(why) => Err(Refusal::new(R::IdentityUnavailable, at, why)),
-            }
+            codesign_verdict(probe.signature(pid, &requirement)).map_err(|(reason, why)| {
+                Refusal::new(reason, at, format!("pid {pid}, `{requirement}`: {why}"))
+            })
         }
     }
 }
