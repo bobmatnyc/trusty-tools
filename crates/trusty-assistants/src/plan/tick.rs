@@ -11,7 +11,8 @@
 //! of a key answer once. Each post ends in one `settled` record, `done` or
 //! `failed`, so a failure is reported by the tick that ran it and never again.
 //! #12837: which due slot runs, and which are skipped, is
-//! [`super::catchup::decide`].
+//! [`super::catchup::decide`]. #12453: a plan deleted or paused after its
+//! claim is not posted; see [`tick_store_hooked`].
 //! Test: `super::tests::tick_tests` — the whole module.
 
 use std::path::Path;
@@ -21,7 +22,9 @@ use serde::Serialize;
 
 use super::PlanError;
 use super::catchup::{Decision, decide};
-use super::store::{PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanStore, RunState};
+use super::store::{
+    PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
+};
 use crate::ask::{Origin, ThreadRef};
 use crate::assistants::AssistantHome;
 
@@ -33,6 +36,16 @@ pub const RETRY_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 /// The error a slot is settled with when the next slot fires first.
 /// Test: `super::tests::tick_tests::an_unsettled_slot_is_failed_and_counted_when_the_next_slot_fires`.
 pub const NOT_SETTLED: &str = "not settled before the next slot fired";
+
+/// The error a claimed slot is settled with when its plan was deleted or
+/// paused before the post (#12453).
+/// Test: `super::tests::tick_tests::a_plan_paused_after_its_claim_is_not_posted_and_resumes_at_the_next_slot`.
+pub const CANCELLED: &str = "plan deleted or paused after its claim; not posted";
+
+/// The error prefix a claimed slot is settled with when the pre-post
+/// re-read of the store fails (#12453).
+/// Test: `super::tests::tick_tests::a_failed_recheck_posts_nothing_and_leaves_the_slot_for_retry`.
+pub const RECHECK_FAILED: &str = "could not re-check the plan before its post";
 
 /// The longest one plan post may take: the ask daemon's start budget, its
 /// 120 s turn budget, and a margin. A post past it is settled `failed`.
@@ -242,6 +255,33 @@ pub(crate) async fn tick_store_within(
     now: DateTime<Utc>,
     limit: std::time::Duration,
 ) -> Result<Vec<RunOutcome>, PlanError> {
+    tick_store_hooked(store, poster, now, limit, &|_: &str| {}).await
+}
+
+/// [`tick_store_within`] that calls `before_check` with each claim's plan id
+/// after the claim and before its re-check.
+///
+/// Why: a `ta plan delete` or `ta plan pause` can land between the claim and
+/// the post, and a turn for a plan the owner just cancelled must not run
+/// (#12453 R5). `before_check` is the test seam for that window.
+/// What: claims under one lock (`claims_in`). Then, per claim, re-reads the
+/// store through [`PlanStore::fold`]. A plan now deleted or paused is not
+/// posted; its slot is settled `failed` with [`CANCELLED`], so neither the
+/// [`RETRY_AFTER`] replay nor a restart posts it, and no run is reported.
+/// A re-read that fails is not posted either: the slot is settled `failed`
+/// like a failed post, and if that write fails too the error is returned and
+/// the slot stays `running` for the replay, which re-checks again. Other
+/// claims post as before.
+/// Test: `super::tests::tick_tests::a_plan_deleted_after_its_claim_is_not_posted`,
+/// `super::tests::tick_tests::a_plan_paused_after_its_claim_is_not_posted_and_resumes_at_the_next_slot`,
+/// `super::tests::tick_tests::a_failed_recheck_posts_nothing_and_leaves_the_slot_for_retry`.
+pub(crate) async fn tick_store_hooked(
+    store: &PlanStore,
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+    limit: std::time::Duration,
+    before_check: &(dyn Fn(&str) + Sync),
+) -> Result<Vec<RunOutcome>, PlanError> {
     if !store.path().exists() {
         return Ok(Vec::new());
     }
@@ -255,31 +295,33 @@ pub(crate) async fn tick_store_within(
         .await?;
     let mut outcomes = Vec::new();
     for claim in claims {
-        let thread_ref = ThreadRef {
-            origin: Origin::Task,
-            key: claim.key.clone(),
+        before_check(&claim.plan.id);
+        // #12453: re-read the plan between claim and post; a delete or pause
+        // that landed in between cancels the turn, and a failed read posts nothing.
+        let result = match still_wanted(store, &claim.plan.id).await {
+            Ok(true) => {
+                let thread_ref = ThreadRef {
+                    origin: Origin::Task,
+                    key: claim.key.clone(),
+                };
+                let text = turn_text(&claim.plan, claim.slot);
+                let post = poster.post(&claim.plan.assistant, &text, &thread_ref);
+                tokio::time::timeout(limit, post)
+                    .await
+                    .unwrap_or_else(|_| Err(format!("no reply within {} s", limit.as_secs_f32())))
+            }
+            Ok(false) => {
+                tracing::info!(plan = %claim.plan.id, slot = %claim.slot, "plan: {CANCELLED}");
+                settle(store, &claim, RunState::Failed, Some(CANCELLED.to_string())).await?;
+                continue;
+            }
+            Err(e) => Err(format!("{RECHECK_FAILED}: {e}")),
         };
-        let text = turn_text(&claim.plan, claim.slot);
-        let post = poster.post(&claim.plan.assistant, &text, &thread_ref);
-        let result = tokio::time::timeout(limit, post)
-            .await
-            .unwrap_or_else(|_| Err(format!("no reply within {} s", limit.as_secs_f32())));
         let (state, error) = match result {
             Ok(_) => (RunState::Done, None),
             Err(e) => (RunState::Failed, Some(e)),
         };
-        store
-            .apply_many(|_| {
-                Ok(vec![PlanRecord::Settled {
-                    v: PLAN_RECORD_VERSION,
-                    id: claim.plan.id.clone(),
-                    at: Utc::now(),
-                    slot: claim.slot,
-                    state,
-                    error: error.clone(),
-                }])
-            })
-            .await?;
+        settle(store, &claim, state, error.clone()).await?;
         outcomes.push(RunOutcome {
             id: claim.plan.id,
             assistant: claim.plan.assistant,
@@ -291,6 +333,35 @@ pub(crate) async fn tick_store_within(
         });
     }
     Ok(outcomes)
+}
+
+/// Whether plan `id` may still post: present in a fresh read of the store,
+/// not deleted and not paused. A read error is returned, never read as `true`.
+async fn still_wanted(store: &PlanStore, id: &str) -> Result<bool, PlanError> {
+    let fold = store.fold().await?;
+    Ok(fold.get(id).is_some_and(|p| p.state != PlanState::Paused))
+}
+
+/// Append the one `settled` record that closes `claim`.
+async fn settle(
+    store: &PlanStore,
+    claim: &Claim,
+    state: RunState,
+    error: Option<String>,
+) -> Result<(), PlanError> {
+    store
+        .apply_many(|_| {
+            Ok(vec![PlanRecord::Settled {
+                v: PLAN_RECORD_VERSION,
+                id: claim.plan.id.clone(),
+                at: Utc::now(),
+                slot: claim.slot,
+                state,
+                error,
+            }])
+        })
+        .await?;
+    Ok(())
 }
 
 /// [`tick_store`] over every home; a home whose store fails is reported in
