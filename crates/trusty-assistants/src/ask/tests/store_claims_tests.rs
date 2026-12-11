@@ -18,7 +18,7 @@ use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, TEST_SOCKET};
-use crate::ask::store_claims::checked;
+use crate::ask::store_claims::{checked, checked_for};
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
@@ -476,5 +476,99 @@ async fn both_asks_keep_the_thread_name_line_last() {
         let expected =
             format!("Noted in this conversation.\n\n{NOT_SAVED}\n\nthread-name: Trust marker");
         assert_eq!(answer, expected, "event={event}");
+    }
+}
+
+/// The line an unbacked Slack result or failure ends in (#13309, pinned
+/// user text).
+const NO_SLACK: &str =
+    "No Slack tool ran successfully in this turn; nothing in this reply came from Slack.";
+
+/// The 09:57Z archived turn (#13309): a Slack count with 0 tool calls.
+const SLACK_COUNT_Q: &str = "Search Slack for messages containing the word update in the last 7 \
+     days and tell me how many you found.";
+const SLACK_COUNT_A: &str =
+    "Slack search returned 0 messages containing \"update\" from the last 7 days.";
+
+/// The 09:58:56Z archived turn (#13309): a Slack failure with 0 tool calls.
+const SLACK_FAILURE_Q: &str =
+    "Call slack_search_messages with query update and report how many results it returned.";
+const SLACK_FAILURE_A: &str = "The call failed. A Slack user token (`SLACK_USER_TOKEN`, with \
+     `search:read`) is not configured for this assistant, so `slack_search_messages` cannot run \
+     at all. Results returned: 0 — and that's an auth error, not an empty result set. The \
+     decision ledger I'm meant to build from Slack DMs and mentions would be incomplete until \
+     that token is configured.";
+
+/// A `slack_search_messages` call as the turn's call log records it.
+fn slack_search(ok: bool) -> ToolCallRecord {
+    ToolCallRecord {
+        name: "mcp__slack-mcp__slack_search_messages".to_string(),
+        server: "slack-mcp".to_string(),
+        ok,
+        text: String::from(if ok { "[]" } else { "error" }),
+    }
+}
+
+/// Why: #13309 — both archived turns stated a Slack result or failure with
+/// no Slack call, and a failed Slack call backs no result either.
+#[test]
+fn a_slack_result_with_no_slack_call_gets_the_no_slack_line() {
+    for (question, reply) in [
+        (SLACK_COUNT_Q, SLACK_COUNT_A),
+        (SLACK_FAILURE_Q, SLACK_FAILURE_A),
+    ] {
+        for calls in [vec![], vec![slack_search(false)]] {
+            let answer = checked_for(reply, question, &calls);
+            assert!(answer.starts_with(reply), "{answer}");
+            assert!(answer.ends_with(NO_SLACK), "{question} -> {answer}");
+            assert_eq!(answer.matches(NO_SLACK).count(), 1, "{answer}");
+        }
+    }
+}
+
+/// Why: #13309 — the plain ask and the thread ask settle through the same
+/// guard, so both qualify the 09:57Z answer.
+#[tokio::test]
+async fn both_asks_qualify_a_slack_result_with_no_slack_call() {
+    for event in [false, true] {
+        let origin = Some(AskOrigin::Cli);
+        let (answer, _) = ask_to(SLACK_COUNT_Q, origin, event, None, &[], SLACK_COUNT_A).await;
+        assert!(answer.starts_with(SLACK_COUNT_A), "event={event}: {answer}");
+        assert!(answer.ends_with(NO_SLACK), "event={event}: {answer}");
+    }
+}
+
+/// Why: #13309 criterion 4 — a turn that only mentions Slack states no
+/// Slack result, so it is unchanged.
+#[test]
+fn a_slack_mention_with_no_result_claim_is_unchanged() {
+    for (question, reply) in [
+        (
+            SLACK_COUNT_Q,
+            "I can search Slack for messages containing \"update\"; which channel should I \
+             look in?",
+        ),
+        (
+            "Do you have Slack access?",
+            "Yes, I can read Slack channels with `slack_read_channel` when you name one.",
+        ),
+        (
+            "What did we decide about the launch?",
+            "You decided to launch on Friday; Slack was not part of that thread.",
+        ),
+    ] {
+        assert_eq!(checked_for(reply, question, &[]), reply, "{question}");
+    }
+}
+
+/// Why: #13309 criterion 4 — a successful Slack call backs the result.
+#[test]
+fn a_slack_result_after_a_successful_slack_call_is_unchanged() {
+    for (question, reply) in [
+        (SLACK_COUNT_Q, SLACK_COUNT_A),
+        (SLACK_FAILURE_Q, SLACK_FAILURE_A),
+    ] {
+        let calls = [slack_search(false), slack_search(true)];
+        assert_eq!(checked_for(reply, question, &calls), reply, "{question}");
     }
 }
