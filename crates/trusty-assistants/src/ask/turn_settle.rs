@@ -5,7 +5,7 @@
 //! What: the thread ask ([`AskEngine::ask_thread`]), the files session
 //! ([`AskEngine::with_files_session`], [`AskEngine::file_session`]), the
 //! pending-action block ([`AskEngine::with_pending_action`]), the timeout log
-//! line ([`timeout_log_line`]) and round count, and [`settled_saves`], the one
+//! line ([`timeout_log_line`]) and round count, and [`settle_turn_saves`], the one
 //! save settlement of an answer: a turn that called `save_markdown` gets
 //! [`save_markdown::settle_files`] and then [`artifact_claims::checked_with`]
 //! under [`save_markdown::NO_FILE_SAVED`], so a failed save shows one notice
@@ -32,15 +32,14 @@ use super::{
 };
 use crate::assistants::AssistantHome;
 
-/// [`settled_saves`]'s answer with no owner request, for the tests that
-/// settle a bare answer.
-#[cfg(test)] // #13178: the asks call `settled_saves` with the request.
+/// [`settle_turn_saves`] with no owner request, for the tests that settle a
+/// bare answer.
+#[cfg(test)] // #13178: the asks call `settle_turn_saves` with the request.
 pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
-    settled_saves(answer, "", home, calls).0
+    settle_turn_saves(answer, "", home, calls)
 }
 
-/// `answer` with this turn's saves settled (#12832 D1), and whether the
-/// claim guard added its no-Slack line (#13309).
+/// `answer` with this turn's saves settled (#12832 D1).
 ///
 /// What: a turn with a `save_markdown` call gets
 /// [`save_markdown::settle_files`], then [`artifact_claims::checked_with`]
@@ -50,8 +49,19 @@ pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCall
 /// so no save claim or save request stands without a write.
 /// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 /// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
-/// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
-/// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
+/// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`.
+pub(crate) fn settle_turn_saves(
+    answer: &str,
+    question: &str,
+    home: &AssistantHome,
+    calls: &[ToolCallRecord],
+) -> String {
+    settled_saves(answer, question, home, calls).0
+}
+
+/// [`settle_turn_saves`], and whether the claim guard added its no-Slack
+/// line ([`store_claims::qualified`], #13309).
+/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
 pub(crate) fn settled_saves(
     answer: &str,
     question: &str,
@@ -70,8 +80,7 @@ pub(crate) fn settled_saves(
     (answer.into_owned(), slack)
 }
 
-/// Whether an ask turn stays out of the turn log, or out of its thread's
-/// replay (#13309).
+/// Whether a plain-ask turn stays out of the turn log (#13309).
 ///
 /// Why: replay and recall must never feed a later ask an answer built on a
 /// failed model call or on a Slack result no Slack call backs.
@@ -147,14 +156,11 @@ impl AskEngine {
     /// are replayed under the system prompt plus
     /// [`threads::instruction_block`]; no recall, no ask-turns.jsonl. An
     /// answer settles the turn `done`; any error settles it `failed` and is
-    /// returned, so a failed turn never reads as answered. #13309: a turn
-    /// [`left_out`] holds for settles `done` marked `left_out`, so later
-    /// turns never replay it.
+    /// returned, so a failed turn never reads as answered.
     /// Test: `tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`,
     /// `tests::thread_tests::an_architect_turn_carries_the_instruction_block`,
     /// `tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`,
-    /// `tests::thread_tests::a_lost_failed_write_is_recovered_as_an_orphan`,
-    /// `tests::turn_left_out_tests::a_left_out_thread_turn_is_shown_but_never_replayed`.
+    /// `tests::thread_tests::a_lost_failed_write_is_recovered_as_an_orphan`.
     #[allow(clippy::too_many_arguments)] // #12453 M48: the ask clock.
     pub(super) async fn ask_thread(
         &self,
@@ -211,9 +217,7 @@ impl AskEngine {
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
                 // #12832, #12841: as in a plain ask.
                 // #13178: the owner's request is read too.
-                let (answer, slack) = settled_saves(&answer, &text, &self.home, &turn.calls);
-                // #13309: as in a plain ask, such a turn is never replayed.
-                let unreplayed = left_out(&turn, slack);
+                let answer = settle_turn_saves(&answer, &text, &self.home, &turn.calls);
                 // #12832 crit 10: as in a plain ask.
                 let session = self.file_session();
                 let answer =
@@ -222,14 +226,13 @@ impl AskEngine {
                 let saved = save_markdown::saved_names(&turn.calls);
                 self.with_pending_action(answer, pending_turn, &turn.calls)
                     .await
-                    .map(|answer| (answer, saved, unreplayed))
+                    .map(|answer| (answer, saved))
             }
             Err(e) => Err(e),
         };
         match settled {
-            Ok((answer, saved, unreplayed)) => {
-                // #13309: kept in the thread file for display, out of replay.
-                open.done(&answer, unreplayed)?;
+            Ok((answer, saved)) => {
+                open.done(&answer)?;
                 Ok((answer, saved))
             }
             Err(e) => {

@@ -111,11 +111,6 @@ pub struct ThreadTurn {
     /// an orphaned `open` turn was recovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    // #13309: a reply built on a failed call or an unbacked Slack claim.
-    /// True when this `done` turn's reply is kept for display but never
-    /// replayed into a later turn ([`OpenTurn::history`]); absent when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub left_out: bool,
 }
 
 /// The reason recorded on an `open` turn recovered as an orphan.
@@ -365,15 +360,12 @@ impl OpenTurn {
         self.thread.turns.last().map_or("", |t| t.text.as_str())
     }
 
-    /// The thread's earlier `done` turns not marked `left_out`, as replayable
-    /// records.
-    /// Test: `super::tests::turn_left_out_tests::a_left_out_thread_turn_is_shown_but_never_replayed`.
+    /// The thread's earlier `done` turns, as replayable records.
     pub fn history(&self) -> Vec<TurnRecord> {
         let earlier = &self.thread.turns[..self.thread.turns.len().saturating_sub(1)];
         earlier
             .iter()
-            // #13309: a left-out turn stays in the file, out of replay.
-            .filter(|t| t.state == TurnState::Done && !t.left_out)
+            .filter(|t| t.state == TurnState::Done)
             .filter_map(|t| {
                 t.reply.as_ref().map(|reply| TurnRecord {
                     v: TURN_RECORD_VERSION,
@@ -388,15 +380,14 @@ impl OpenTurn {
             .collect()
     }
 
-    /// Record `reply` and mark the turn `done`; `left_out` keeps it out of
-    /// later turns' replay (#13309).
-    pub fn done(mut self, reply: &str, left_out: bool) -> Result<(), AskError> {
-        self.settle(TurnState::Done, Some(reply), None, left_out)
+    /// Record `reply` and mark the turn `done`.
+    pub fn done(mut self, reply: &str) -> Result<(), AskError> {
+        self.settle(TurnState::Done, Some(reply), None)
     }
 
     /// Record `error` and mark the turn `failed`.
     pub fn failed(mut self, error: &str) -> Result<(), AskError> {
-        self.settle(TurnState::Failed, None, Some(error), false)
+        self.settle(TurnState::Failed, None, Some(error))
     }
 
     fn settle(
@@ -404,13 +395,11 @@ impl OpenTurn {
         state: TurnState,
         reply: Option<&str>,
         error: Option<&str>,
-        left_out: bool,
     ) -> Result<(), AskError> {
         if let Some(last) = self.thread.turns.last_mut() {
             last.state = state;
             last.reply = reply.map(str::to_string);
             last.error = error.map(str::to_string);
-            last.left_out = left_out;
             last.at = now();
         }
         replace(&self.path, &self.thread)?;
@@ -429,7 +418,6 @@ impl Drop for OpenTurn {
             TurnState::Failed,
             None,
             Some("the ask ended before an answer"),
-            false,
         ) {
             tracing::error!(path = %self.path.display(), error = %e, "thread turn left open");
         }
@@ -449,7 +437,6 @@ fn open_turn(n: usize, text: &str, at: String) -> ThreadTurn {
         state: TurnState::Open,
         error: None,
         note: None,
-        left_out: false,
     }
 }
 

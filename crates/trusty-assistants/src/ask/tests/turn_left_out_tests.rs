@@ -10,8 +10,7 @@
 //! the guard left alone is logged, and so is a failed turn at an open write
 //! proposal, so the owner's yes still matches it. A failure that a later call
 //! of the same tool recovers does not count, and neither does the engine's
-//! own connector read: only a model-issued call that stays failed does. A
-//! thread turn of either kind stays in its thread file but is never replayed.
+//! own connector read: only a model-issued call that stays failed does.
 //! Test: this module IS the test surface.
 
 use std::sync::Arc;
@@ -21,10 +20,8 @@ use serde_json::json;
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::approval::{ApprovalCtx, AskTurn, propose};
 use crate::ask::mail::SEND_MAIL_KIND;
-use crate::ask::threads::{TurnState, thread_id};
 use crate::ask::{
-    ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin, ThreadRef, ThreadStore,
-    TurnLog, TurnRecord,
+    ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::architect::ask_thread_id;
@@ -245,92 +242,6 @@ async fn a_replayed_failed_turn_adds_no_turn_and_suppresses_no_call() {
     );
     assert_eq!(answer, reply);
     assert_eq!(logged(&home), [FAILED_Q, GUARDED_Q, question]);
-}
-
-/// The Architect thread of `key`.
-fn architect(key: &str) -> ThreadRef {
-    ThreadRef {
-        origin: Origin::Architect,
-        key: key.into(),
-    }
-}
-
-/// Why: #13309 — a thread turn whose call failed, or whose reply got the
-/// no-Slack line, settled `done` and was replayed into the thread's later
-/// turns. It stays in the thread file with its reply, but no later turn
-/// replays it; a turn the guard left alone is replayed as before.
-/// What: one thread ask, then a fixture `failed` second turn appended to the
-/// file so `begin` re-runs it with history; the re-run's first model request
-/// holds the first question only when the first turn was kept.
-#[tokio::test]
-async fn a_left_out_thread_turn_is_shown_but_never_replayed() {
-    let kept_q = "Find my notes about the release.";
-    let kept = vec![
-        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "release" })),
-        text("Your notes say nothing about the release yet."),
-    ];
-    let cases = [
-        (
-            "08:43Z",
-            FAILED_Q,
-            vec![failing_call(), text(FAILED_A)],
-            false,
-        ),
-        ("09:57Z", GUARDED_Q, vec![text(GUARDED_A)], false),
-        ("kept", kept_q, kept, true),
-    ];
-    let next = "Unblock the deploy.";
-    for (case, question, script, replayed) in cases {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let home = instance(&tmp);
-        let thread = architect("d-13309");
-        let first = AskEngine::new(home.clone(), Arc::new(Scripted::new(script)))
-            .with_mcp_config(empty_servers(&tmp))
-            .with_thread(Some(thread.clone()))
-            .ask(question)
-            .await
-            .expect("the first turn answers");
-        let store = ThreadStore::for_home(&home);
-        let shown = store.load(&thread).expect("thread").expect("thread file");
-        assert_eq!(shown.turns[0].state, TurnState::Done, "{case}");
-        assert_eq!(
-            shown.turns[0].reply.as_deref(),
-            Some(first.as_str()),
-            "{case}: the reply is still shown"
-        );
-
-        // Fixture: a second turn left `failed`, which `begin` re-runs.
-        let path = store.path_of(&thread_id(thread.origin, &thread.key));
-        let raw = std::fs::read(&path).expect("thread file");
-        let mut file: serde_json::Value = serde_json::from_slice(&raw).expect("thread json");
-        file["turns"].as_array_mut().expect("turns").push(json!({
-            "turn_id": "turn_2",
-            "text": next,
-            "at": "2026-12-11T09:58:00Z",
-            "reply": null,
-            "state": "failed",
-            "error": "fixture",
-        }));
-        let body = serde_json::to_vec_pretty(&file).expect("encode");
-        std::fs::write(&path, body).expect("fixture turn");
-
-        let llm = Arc::new(Scripted::new(vec![text(
-            "Blocker: the deploy key expired.",
-        )]));
-        AskEngine::new(home.clone(), llm.clone())
-            .with_mcp_config(empty_servers(&tmp))
-            .with_thread(Some(thread.clone()))
-            .ask(next)
-            .await
-            .expect("the second turn answers");
-        let requests = llm.requests();
-        let saw = requests[0]
-            .messages
-            .iter()
-            .filter_map(|m| m.content.as_deref())
-            .any(|c| c.contains(question));
-        assert_eq!(saw, replayed, "{case}: the first turn replayed: {saw}");
-    }
 }
 
 /// What a failing fixture `list_tasks` returns, in-band.
