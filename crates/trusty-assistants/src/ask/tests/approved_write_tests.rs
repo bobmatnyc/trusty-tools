@@ -29,7 +29,7 @@ use crate::ask::tools::approved_write::store::{
 };
 use crate::ask::tools::approved_write::{
     ACTION_AUDIENCE, ActionError, ActionRunner, ActionStep, StoredAction, WriteClass, WriteClasses,
-    approve_action_step, class_now, is_gated_write, wrap,
+    approve_action_step, class_now, class_now_for, is_gated_write, wrap,
 };
 use crate::ask::tools::{build_registry_bound, build_registry_direct};
 use crate::ask::{AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME};
@@ -360,19 +360,25 @@ async fn a_config_change_flips_a_write_between_free_and_approve() {
     let (registry, calls) = wrapped(&home);
     let count = || calls.lock().expect("calls").len();
 
-    set_classes(&home, &seeded, "own_tasks = \"free\"");
-    assert_eq!(class_now(&home, TASKS_TOOL_NAME), WriteClass::Free);
+    set_classes(&home, &seeded, "own_tasks.delete = \"free\"");
+    assert_eq!(
+        class_now_for(&home, TASKS_TOOL_NAME, &milk()),
+        WriteClass::Free
+    );
     let out = call(&registry, milk()).await;
     assert_eq!(out.content(), "wrote");
     assert_eq!(count(), 1);
     assert!(!store_path(&home).exists(), "a free write proposes nothing");
 
-    set_classes(&home, &seeded, "own_tasks = \"approve\"");
-    assert_eq!(class_now(&home, TASKS_TOOL_NAME), WriteClass::Approve);
+    set_classes(&home, &seeded, "own_tasks.delete = \"approve\"");
+    assert_eq!(
+        class_now_for(&home, TASKS_TOOL_NAME, &milk()),
+        WriteClass::Approve
+    );
     propose(&registry, milk()).await;
     assert_eq!(count(), 1);
 
-    set_classes(&home, &seeded, "own_tasks = \"free\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"free\"");
     let out = call(&registry, milk()).await;
     assert_eq!(out.content(), "wrote");
     assert_eq!(count(), 2);
@@ -386,16 +392,16 @@ async fn a_refused_class_runs_nothing_and_records_nothing() {
     let home = instance(&tmp);
     let seeded = seeded(&home);
     let (registry, calls) = wrapped(&home);
-    set_classes(&home, &seeded, "own_tasks = \"refused\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"refused\"");
     let out = call(&registry, milk()).await;
     assert!(out.is_error());
     assert!(out.content().contains("refused"), "{}", out.content());
     assert!(calls.lock().expect("calls").is_empty());
     assert!(!store_path(&home).exists());
 
-    set_classes(&home, &seeded, "own_tasks = \"approve\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"approve\"");
     let id = propose(&registry, milk()).await;
-    set_classes(&home, &seeded, "own_tasks = \"refused\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"refused\"");
     let gate = TestGate::granted();
     let runner = FakeRunner::ok();
     let out = approve_action_step(&home, &id, true, &gate.gate(), &runner).await;
@@ -418,14 +424,14 @@ fn an_unknown_write_tool_defaults_to_approve() {
     for raw in [
         "",
         "[write_classes]",
-        "[write_classes]\nown_calendar = \"free\"",
+        "[write_classes]\ngmail_draft = \"free\"",
     ] {
         let classes = WriteClasses::parse(raw).expect("a valid table");
         assert_eq!(classes.class_of("notion_page_create"), WriteClass::Approve);
         assert_eq!(classes.class_of(TASKS_TOOL_NAME), WriteClass::Approve);
     }
-    let classes = WriteClasses::parse("[write_classes]\nown_calendar = \"free\"").expect("valid");
-    assert_eq!(classes.class_of(CALENDAR_TOOL_NAME), WriteClass::Free);
+    let classes = WriteClasses::parse("[write_classes]\ngmail_draft = \"free\"").expect("valid");
+    assert_eq!(classes.class_of("gmail_draft"), WriteClass::Free);
 }
 
 /// A table that does not parse, is not a table, holds a non-string row or

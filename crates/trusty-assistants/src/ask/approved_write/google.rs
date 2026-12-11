@@ -42,7 +42,10 @@ pub const GOOGLE_WRITE_TOOLS: &[&str] = &[
 ///
 /// The rows after `workspace_edit` name writes no tool runs yet (send,
 /// share, rename, upload, filters), so their class is set before they ship.
-/// Test: `crate::ask::tests::google_writes_tests::the_default_rows_follow_the_owner_proposal`.
+/// Such a row, default or written, is inert: registration reads rows only
+/// for [`GOOGLE_WRITE_TOOLS`], and the wrapper wraps only registered tools.
+/// Test: `crate::ask::tests::google_writes_tests::the_default_rows_follow_the_owner_proposal`,
+/// `crate::ask::tests::google_writes_tests::a_row_with_no_tool_behind_it_is_inert`.
 pub const DEFAULT_CLASSES: &[(&str, WriteClass)] = &[
     ("own_tasks.list", WriteClass::Free),
     ("own_tasks.create", WriteClass::Free),
@@ -73,6 +76,28 @@ pub const DEFAULT_CLASSES: &[(&str, WriteClass)] = &[
     ("gmail_filters", WriteClass::Refused),
     ("gmail_forwarding", WriteClass::Refused),
 ];
+
+/// The Google write tools classed per `action`; `[write_classes]` refuses a
+/// whole-tool row for any of them (#13317), so no single row can free, say,
+/// a guest event along with a plain one.
+/// Test: `crate::ask::tests::google_writes_tests::a_whole_tool_row_for_a_tool_with_actions_refuses_the_table`.
+pub const ACTION_TOOLS: &[&str] = &[
+    TASKS_TOOL_NAME,
+    CALENDAR_TOOL_NAME,
+    WORKSPACE_EDIT_TOOL_NAME,
+];
+
+/// The default `<tool>.<action>` rows of `tool`, comma separated, for a
+/// refusal that names the rows to write instead.
+pub fn action_rows(tool: &str) -> String {
+    let prefix = format!("{tool}.");
+    DEFAULT_CLASSES
+        .iter()
+        .map(|(key, _)| *key)
+        .filter(|key| key.starts_with(&prefix))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// Argument keys that put guests or notifications on a calendar call.
 pub const GUEST_KEYS: &[&str] = &[

@@ -304,13 +304,16 @@ async fn the_attendee_boundary_moves_a_calendar_call_to_approve() {
     assert_eq!(reached(&records, CALENDAR_TOOL_NAME), 2, "a guest call ran");
 }
 
-/// An action no row and no default names is refused, even under a
-/// whole-tool `free` row, and nothing runs.
+/// An action no row and no default names is refused, beside free rows for
+/// the tool's known actions, and nothing runs.
 #[tokio::test]
 async fn an_unknown_action_of_a_google_tool_is_refused() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
-    set_rows(&home, "own_tasks = \"free\"\nown_calendar = \"free\"");
+    set_rows(
+        &home,
+        "own_tasks.delete = \"free\"\nown_calendar.delete = \"free\"",
+    );
     let (registry, records) = wrapped(&home, bound_to("acct-a"));
     for (tool, args) in [
         (TASKS_TOOL_NAME, json!({"action": "move"})),
@@ -324,9 +327,9 @@ async fn an_unknown_action_of_a_google_tool_is_refused() {
     assert!(!store_path(&home).exists());
 }
 
-/// A key's own row beats the default and the whole-tool row; a whole-tool
-/// row beats a default. A key row may be written quoted or dotted; one row
-/// written both ways refuses the whole table.
+/// A key's own row beats the default, in either direction. A key row may
+/// be written quoted or dotted; one row written both ways refuses the whole
+/// table.
 #[tokio::test]
 async fn a_key_row_overrides_the_default() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -336,7 +339,7 @@ async fn a_key_row_overrides_the_default() {
     assert!(WriteClasses::parse(both).is_err());
     set_rows(
         &home,
-        "own_calendar = \"refused\"\n\"own_calendar.create_with_guests\" = \"free\"\n\
+        "own_calendar.create = \"refused\"\n\"own_calendar.create_with_guests\" = \"free\"\n\
          own_tasks.create = \"approve\"",
     );
     let (registry, records) = wrapped(&home, bound_to("acct-a"));
@@ -352,6 +355,86 @@ async fn a_key_row_overrides_the_default() {
         &call(&registry, TASKS_TOOL_NAME, task_create()).await
     ));
     assert_eq!(reached_any(&records), 1);
+}
+
+/// A whole-tool row for a tool classed per action refuses the whole table,
+/// naming the per-action rows to write instead, so every write is refused:
+/// `own_calendar = "free"` never frees a guest event, and does not even run
+/// a plain one. A whole-tool row for a one-action tool stays valid.
+#[tokio::test]
+async fn a_whole_tool_row_for_a_tool_with_actions_refuses_the_table() {
+    for tool in ["own_tasks", "own_calendar", "workspace_edit"] {
+        let raw = format!("[write_classes]\n{tool} = \"free\"\n");
+        let error = WriteClasses::parse(&raw).expect_err(tool).to_string();
+        assert!(error.contains(&format!("{tool}.")), "{error}");
+        assert!(error.contains("per-action rows"), "{error}");
+    }
+    assert!(WriteClasses::parse("[write_classes]\ngmail_draft = \"free\"\n").is_ok());
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    set_rows(&home, "own_calendar = \"free\"");
+    let (registry, records) = wrapped(&home, bound_to("acct-a"));
+    let mut guests = event_create();
+    guests["attendees"] = json!(["guest@example.com"]);
+    for (tool, args) in [
+        (CALENDAR_TOOL_NAME, guests),
+        (CALENDAR_TOOL_NAME, event_create()),
+        (TASKS_TOOL_NAME, task_create()),
+    ] {
+        let out = call(&registry, tool, args.clone()).await;
+        assert!(out.is_error(), "{tool} {args}: {}", out.content());
+    }
+    assert_eq!(reached_any(&records), 0);
+    assert!(!store_path(&home).exists());
+}
+
+/// A row naming a write no tool runs (a planned send, an upload, an unknown
+/// name) registers nothing and runs nothing.
+#[tokio::test]
+async fn a_row_with_no_tool_behind_it_is_inert() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let inert = [
+        "gmail_send",
+        "drive_upload",
+        "drive_share",
+        "notion_page_create",
+    ];
+    set_rows(
+        &home,
+        &inert
+            .iter()
+            .map(|tool| format!("{tool} = \"free\""))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let turn = AboutTurn {
+        origin: Some(AskOrigin::Cli),
+        ..AboutTurn::default()
+    };
+    let registry = build_registry_bound(
+        &home,
+        &McpToolSet::default(),
+        bound_to("acct-a"),
+        turn,
+        "ta-ask:test",
+    )
+    .registry;
+    let names = tool_names(&registry);
+    for tool in inert {
+        assert!(!names.iter().any(|n| n == tool), "{tool}: {names:?}");
+        let out = call(&registry, tool, json!({})).await;
+        assert!(out.is_error(), "{tool}: {}", out.content());
+    }
+    for tool in [
+        GMAIL_DRAFT_TOOL_NAME,
+        DRIVE_CREATE_TOOL_NAME,
+        WORKSPACE_EDIT_TOOL_NAME,
+    ] {
+        assert!(!names.iter().any(|n| n == tool), "{tool}: {names:?}");
+    }
+    assert!(!store_path(&home).exists());
 }
 
 /// A call naming an account or a calendar is refused before anything runs

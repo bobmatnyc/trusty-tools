@@ -5,16 +5,17 @@
 //! approval, or is refused, and changes that without a rebuild or a daemon
 //! restart.
 //! What: the `[write_classes]` table of the instance's `config.toml`, one row
-//! per tool: `own_tasks = "free"`. Classes are [`WriteClass`]. A tool with
+//! per tool: `gmail_draft = "free"`. Classes are [`WriteClass`]. A tool with
 //! no row is [`WriteClass::Approve`], so an unset table, and a write tool the
 //! table does not know, needs the owner's approval. Rows may name any tool,
 //! so a row can be written before its tool ships. [`class_now`] reads the
 //! file on every call; a file that cannot be read or parsed, a value that is
 //! not a table, a non-string row or an unknown class refuses every write.
 //! #13317: a Google write is classed per call ([`class_now_for`]): by the
-//! row of its call key ([`super::google::class_key`]), else its whole-tool
-//! row, else the key's default ([`super::google::DEFAULT_CLASSES`]); a key
-//! with neither a row nor a default is refused.
+//! row of its call key ([`super::google::class_key`]), else the key's
+//! default ([`super::google::DEFAULT_CLASSES`]); a key with neither is
+//! refused. A whole-tool row for a tool with actions
+//! ([`super::google::ACTION_TOOLS`]) refuses the whole table.
 //! Test: `crate::ask::tests::approved_write_tests` — the class tests;
 //! `crate::ask::tests::google_writes_tests` — the per-call classes.
 
@@ -78,6 +79,17 @@ pub enum ClassError {
     /// One `<tool>.<action>` row is written both quoted and dotted (#13317).
     #[error("`write_classes.{0}` is set twice")]
     Duplicate(String),
+    /// A whole-tool row names a tool classed per action (#13317).
+    #[error(
+        "`write_classes.{tool}` sets a whole tool that is classed per action; write \
+         per-action rows instead: {rows}"
+    )]
+    WholeToolRow {
+        /// The tool the row names.
+        tool: String,
+        /// Its per-action rows, comma separated.
+        rows: String,
+    },
     /// A row's string is not `free`, `approve` or `refused`.
     #[error("`write_classes.{tool}` has the unknown class `{class}`")]
     UnknownClass {
@@ -106,9 +118,8 @@ impl WriteClasses {
     /// Why: #13317 — the class of a Google write follows its arguments (an
     /// event with guests needs approval where one without runs free).
     /// What: a tool [`google::class_key`] does not key is [`Self::class_of`].
-    /// Otherwise the key's own row wins; a key with no default is refused,
-    /// whatever the whole-tool row says (an unknown action stays refused);
-    /// else the whole-tool row, else the key's default.
+    /// Otherwise the key's own row, else the key's default; a key with
+    /// neither is refused (an unknown action stays refused).
     /// Test: `crate::ask::tests::google_writes_tests::the_attendee_boundary_moves_a_calendar_call_to_approve`,
     /// `crate::ask::tests::google_writes_tests::an_unknown_action_of_a_google_tool_is_refused`,
     /// `crate::ask::tests::google_writes_tests::a_key_row_overrides_the_default`.
@@ -116,13 +127,11 @@ impl WriteClasses {
         let Some(key) = google::class_key(tool, args) else {
             return self.class_of(tool);
         };
-        if let Some(class) = self.rows.get(&key) {
-            return *class;
-        }
-        let Some(default) = google::default_class(&key) else {
-            return WriteClass::Refused;
-        };
-        self.rows.get(tool).copied().unwrap_or(default)
+        self.rows
+            .get(&key)
+            .copied()
+            .or_else(|| google::default_class(&key))
+            .unwrap_or(WriteClass::Refused)
     }
 
     /// Whether a row names `tool` or one of its `<tool>.<action>` keys.
@@ -140,9 +149,12 @@ impl WriteClasses {
     /// whole table, so no partial table survives. #13317: a row whose value
     /// is a table of strings (the bare dotted key `own_tasks.delete = ...`
     /// parses so) is one `<tool>.<action>` row per entry; the quoted key
-    /// `"own_tasks.delete" = ...` is the same row.
+    /// `"own_tasks.delete" = ...` is the same row. A whole-tool row for a
+    /// tool classed per action is [`ClassError::WholeToolRow`], naming the
+    /// rows to write instead.
     /// Test: `crate::ask::tests::approved_write_tests::a_bad_class_table_refuses_every_write`,
-    /// `crate::ask::tests::google_writes_tests::a_key_row_overrides_the_default`.
+    /// `crate::ask::tests::google_writes_tests::a_key_row_overrides_the_default`,
+    /// `crate::ask::tests::google_writes_tests::a_whole_tool_row_for_a_tool_with_actions_refuses_the_table`.
     pub fn parse(raw: &str) -> Result<Self, ClassError> {
         let doc: toml::Table = toml::from_str(raw).map_err(|e| {
             // The first line names the position, never a value from the file.
@@ -169,6 +181,13 @@ impl WriteClasses {
                     for (action, class) in actions {
                         add(format!("{tool}.{action}"), class)?;
                     }
+                }
+                // #13317: fail closed; a whole row could loosen guest events.
+                None if google::ACTION_TOOLS.contains(&tool.as_str()) => {
+                    return Err(ClassError::WholeToolRow {
+                        tool: tool.clone(),
+                        rows: google::action_rows(tool),
+                    });
                 }
                 None => add(tool.clone(), class)?,
             }

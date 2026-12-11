@@ -115,6 +115,38 @@ timeout, RPC error, or a reply that does not decode. The output says when the
 data directory is overridden, and names a socket only relative to the data
 directory. The "may do" part lists the turn's registered tools for that service.
 
+### Write classes
+
+The `[write_classes]` table of an instance's `config.toml` decides how each
+outside write runs: `free` runs it, `approve` records it until the owner runs
+`ta approve <instance> <id> --yes` (with Touch ID), and `refused` never runs it.
+The file is read on every call, so a change applies to the next one.
+
+`own_tasks`, `own_calendar` and `workspace_edit` are classed per action, with a
+row for each action. A whole-tool row such as `own_calendar = "free"` refuses
+the whole table, and every write with it; the error names the rows to write
+instead. An action with no row takes its default, and an action with neither a
+row nor a default is refused.
+
+```toml
+[write_classes]
+gmail_draft = "free"
+own_tasks.delete = "free"
+"own_calendar.create_with_guests" = "approve"
+```
+
+- An `own_calendar` create or update with `attendees` (or any notification
+  argument) is the `create_with_guests` or `update_with_guests` action. Guests
+  are added to the event, but no invitation email is sent.
+- `gmail_draft`, `drive_create` and `workspace_edit` are offered only to an
+  instance with a bound `[gworkspace] account` whose `[write_classes]` names
+  the tool. `own_tasks` and `own_calendar` still need their `[grants]` row.
+- Every Google write runs only as the instance's bound account. An approve-class
+  write records that account, and `ta approve` refuses it if the binding has
+  changed since.
+- A row for a write no tool runs yet (`gmail_send`, `drive_share`,
+  `drive_upload`) does nothing.
+
 ## `ta runner`
 
 `ta runner run` serves every assistant instance in one process (#12951). It
