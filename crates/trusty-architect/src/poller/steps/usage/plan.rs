@@ -560,15 +560,15 @@ pub fn usage_alerts(
         }
     }
     // #12294 C3: the Fable 95% alert, between the weekly and cutover alerts.
-    if let Some(fab) = fable_pct(rows, current, &cur)? {
-        if let Some(shown) = fable_over(&fab)? {
-            out.push((
-                format!("fable>=95:{current}:{}", iso_or_none(cur.resetwk)),
-                format!(
-                    "{current} Fable weekly usage {shown}%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
-                ),
-            ));
-        }
+    if let Some(fab) = fable_pct(rows, current, &cur)?
+        && let Some(shown) = fable_over(&fab)?
+    {
+        out.push((
+            format!("fable>=95:{current}:{}", iso_or_none(cur.resetwk)),
+            format!(
+                "{current} Fable weekly usage {shown}%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+            ),
+        ));
     }
     if p.need {
         let next = p.next.as_ref().map(|(a, _)| a.as_str());

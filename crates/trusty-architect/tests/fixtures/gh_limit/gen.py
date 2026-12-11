@@ -28,7 +28,7 @@ for k in ("GH_COOLDOWN_FILE", "SUPERVISOR_INBOX_DIR"):
     os.environ.pop(k, None)
 import gh_limit  # noqa: E402
 
-NOW = 1_791_600_000.0   # 2026-10-10T00:00:00Z
+NOW = 1_791_600_000.0   # 2026-10-10T02:40:00Z
 HELD = 4_102_448_523.0  # 2100-01-01T01:02:03Z
 
 STAMP = [
