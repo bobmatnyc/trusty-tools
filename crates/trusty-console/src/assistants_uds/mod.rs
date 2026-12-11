@@ -37,6 +37,8 @@ pub mod routes;
 // #13112: finished `ta plan` runs, read from their thread files.
 pub mod scheduled;
 pub mod turns;
+// #13133: the same-origin guard and the plan-write owner guard.
+pub(crate) mod write_guard;
 
 #[cfg(test)]
 mod ask_tests;
@@ -46,6 +48,8 @@ mod gate_tests;
 mod owner_origin_tests;
 #[cfg(all(test, unix))]
 mod owner_token_tests;
+#[cfg(all(test, unix))]
+mod plan_writer_tests;
 #[cfg(all(test, unix))]
 mod plans_tests;
 #[cfg(test)]
