@@ -19,5 +19,6 @@ Fixed
   does a failed engine read of a named connector (its reply only says the
   read failed). A turn that proposed a still-open write action, or directly
   follows one, is logged as before, so the owner's yes still matches the
-  proposal
+  proposal. A thread turn of either kind keeps its reply in the thread file
+  but is no longer replayed into that thread's later turns
   ([#13309](https://github.com/bobmatnyc/trusty-tools/issues/13309)).
