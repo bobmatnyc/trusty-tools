@@ -51,7 +51,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// pointer at each click and type point; tab grouping is bounded and retried once;
 /// #13300: the manifest adds sidePanel, the popup opens the Architect side panel (architect_panel.*), and
 /// worker.js carries its requests and replies over the native port through panel_link.js.
-const EMBEDDED_SIGNATURE: &str = "58e88fe78150adb9ff2123710a1dde768df044fead7480c0517a297351b403ba";
+const EMBEDDED_SIGNATURE: &str = "22f4bd3c4ede5b428b1664422224fa6e69aa3eef35aa3d464ac6f74fbb3fb827";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -2,7 +2,7 @@
 // Why: the panel talks to the live Architect over the already paired, HMAC-authenticated native port, so the
 //   worker, which owns that port, carries the panel's requests and the broker's replies; no new secret.
 // What: request() sends `{id, op, ...}` with a fresh `p-<n>` id and resolves with the response of that id;
-//   push() takes a `panel_reply` push (op, no id), stores it in chrome.storage.local under KEY, then acks it.
+//   push() takes a `panel_reply` push (op, no id), stores it under KEY in the extension's local storage, then acks it.
 //   The worker is the one writer of KEY; the panel page reads it and re-renders on storage.onChanged. Message
 //   text is never logged.
 // Test: tests/js/architect_panel.test.mjs.
