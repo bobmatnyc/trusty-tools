@@ -146,7 +146,8 @@ fn stop_within(proj: &Path, wait: Duration, bound: Duration) -> Option<(HookOut,
 }
 
 /// #12298 #12897: `[pm] task_ref_mode` decides a dispatch with no task token;
-/// `$TASK_TAG_MODE` is named on stderr and ignored.
+/// `$TASK_TAG_MODE` is named on stderr and ignored. #13308: with no key the
+/// dispatch is denied; only an explicit `warn` lets it through.
 #[test]
 fn hook_reads_the_task_mode_from_the_config() -> R {
     let t = tempfile::tempdir()?;
@@ -154,10 +155,10 @@ fn hook_reads_the_task_mode_from_the_config() -> R {
     let home = t.path().join("home");
     let stdin = r#"{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"prompt":"Goal: zq-G01 do it"}}"#;
     let unset = hook(&proj, &home, &[], HOOK_LOCK_WAIT, stdin);
+    // #13308: no config, no key: the refuse default denies.
     assert!(
-        unset
-            .stdout
-            .contains(r#""additionalContext":"DATG: dispatch names no task id."#),
+        unset.stdout.contains(r#""permissionDecision":"deny""#)
+            && unset.stdout.contains("DATG: dispatch names no task id."),
         "{}",
         unset.stdout
     );

@@ -117,9 +117,10 @@ fn cli_w3d2_verbs_write_only_under_the_shadow_dir() {
         (&["factory-tasks", "seed", "--dry-run"], 0),
         (&["factory-tasks", "seed"], 0),
         (&["task-tag", "has-tag", "Task: T93"], 0),
+        // #13308: no tm config, so the refuse default refuses; the miss is still logged.
         (
             &["task-tag", "relay-check", "--kind", "task-assign", "go"],
-            0,
+            3,
         ),
         (&["task-pulse", "run", "--dry-run"], 0),
         (&["task-pulse", "run"], 0),
@@ -185,14 +186,15 @@ fn cli_w3d2_usage_errors_exit_2() {
             text(&out.stderr)
         );
     }
-    let refused = tasks(
-        &root,
-        &co,
-        &["task-tag", "relay-check", "--kind", "task-assign", "go"],
-    );
-    assert_eq!(refused.status.code(), Some(0), "warn mode sends");
-    // #12897: refuse comes from `[pm] task_ref_mode` in tm's config.toml.
+    let relay = ["task-tag", "relay-check", "--kind", "task-assign", "go"];
+    // #13308: with no config the default refuses; only an explicit warn sends.
+    let refused = tasks(&root, &co, &relay);
+    assert_eq!(refused.status.code(), Some(3), "the default refuses");
     let config = root.join("home/.trusty-mpm/config.toml");
+    w(&config, "[pm]\ntask_ref_mode = \"warn\"\n");
+    let sent = tasks(&root, &co, &relay);
+    assert_eq!(sent.status.code(), Some(0), "warn mode sends");
+    // #12897: refuse comes from `[pm] task_ref_mode` in tm's config.toml.
     w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
     let refused = tasks(
         &root,
@@ -368,6 +370,9 @@ fn cli_task_tag_mode_is_the_tm_config_key() {
     let root = std::fs::canonicalize(tmp.path()).expect("realpath");
     let co = bare_factory(&root);
     w(&co.join("local/task-mode"), "refuse\n");
+    // #13308: the config says warn, so a removed file that were read would refuse.
+    let config = root.join("home/.trusty-mpm/config.toml");
+    w(&config, "[pm]\ntask_ref_mode = \"warn\"\n");
     let relay = |flag: &str, t: &str| {
         let mut args = vec!["task-tag", "relay-check", "--kind", "task-assign"];
         if !flag.is_empty() {
@@ -383,7 +388,6 @@ fn cli_task_tag_mode_is_the_tm_config_key() {
         err.starts_with("task_tag: local/task-mode is removed and ignored; "),
         "{err}"
     );
-    let config = root.join("home/.trusty-mpm/config.toml");
     w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
     for refused in ["[Sample via Codex 12:00] go", "URGENT go", "Task: T93 go"] {
         let out = relay("", refused);
