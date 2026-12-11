@@ -16,12 +16,13 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use super::PlanError;
 use super::agent::{
-    AgentSpec, Unit, ask_agent_data_dirs, choose_data_dir, install_unit, render_unit_plist,
-    resolve_ta,
+    AgentSpec, Unit, ask_agent_data_dirs, ask_agent_roots, choose_data_dir, choose_root,
+    install_unit, render_unit_plist, resolve_ta,
 };
 use super::cli::{Flags, no_positional, root};
 use super::run::{RESCAN, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
+use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
 
 /// Print a tick's runs on stdout and its store errors on stderr.
 fn print_report(report: &TickReport) {
@@ -75,6 +76,24 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
     Ok(())
 }
 
+/// The root the runner's plist sets: the live ask agents' `TA_ASSISTANTS_DIR`
+/// when they set one, else this process's root. An explicit root in this
+/// process's environment that differs from theirs is refused.
+/// Test: `install_agent_takes_the_live_ask_agents_root` (`tests/plan_runner.rs`).
+fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
+    // #13141: the runner must read the plan stores the ask daemons use.
+    let live = ask_agent_roots(home)
+        .map_err(|e| PlanError::Homes(format!("read the ask agent plists: {e}")))?;
+    let explicit = [ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()));
+    let env = if explicit { Some(root()?) } else { None };
+    match choose_root(env, &live).map_err(PlanError::DataDir)? {
+        Some(theirs) => Ok(theirs),
+        None => Ok(root()?),
+    }
+}
+
 /// `ta plan install-agent [--dry-run]` and (#12951) `ta runner
 /// install-agent [--dry-run]`: write (or print) `unit`'s launchd plist.
 /// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
@@ -106,8 +125,8 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     );
     let spec = AgentSpec {
         ta,
+        assistants_root: agreed_root(&home)?,
         home,
-        assistants_root: root()?,
         data_dir,
     };
     if flags.has("--dry-run") {

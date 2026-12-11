@@ -78,7 +78,8 @@ pub enum PlanError {
     /// The assistants root could not be found or read.
     #[error("assistant homes: {0}")]
     Homes(String),
-    /// The runner's data dir conflicts with the live ask agents' (#12836).
+    /// The runner's data dir (#12836) or assistants root (#13141) conflicts
+    /// with the live ask agents'.
     #[error("{0}")]
     DataDir(String),
 }
