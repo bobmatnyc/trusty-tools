@@ -16,10 +16,11 @@ What: two shapes, one module.
 Structured block (#11133, DOC-89 v1): one fenced `il` block of `key: value` lines; parse_block reads it and
   rejects on the first violation (never repairs, never masks a secret). parse_handback returns the block
   result when a block is present, else parse_pulse: the block wins, the legacy line stays accepted.
-Mode: warn (default) or refuse: `[pm] task_ref_mode` in tm's config.toml, the one setting (#12897); tm's daemon and PM
-  guard read it through the Rust tag_mode::mode_in, whose rules mode_in follows. $TASK_TAG_MODE and local/task-mode
-  are removed: relay-check names each one still present on stderr and ignores it. A config.toml that cannot be read,
-  or a setting mode_in refuses, is warn with one stderr line naming the fault.
+Mode: refuse (default, #13308) or warn: `[pm] task_ref_mode` in tm's config.toml, the one setting (#12897); tm's daemon
+  and PM guard read it through the Rust tag_mode::mode_in, whose rules mode_in follows. $TASK_TAG_MODE and
+  local/task-mode are removed: relay-check names each one still present on stderr and ignores it. A config.toml that
+  cannot be read, or a setting mode_in refuses, is refuse with one stderr line naming the fault; only an explicit
+  "warn" warns.
 Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (scripts/relay.sh calls it before typing),
   `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`; not `T93`) and exempts by
   flag only: --urgent, --no-task (a framework cue) and --owner (the owner's own words). No text exempts a relay (#12897).
@@ -49,7 +50,7 @@ STRICT_RE = re.compile(
 IL_REF_RE = re.compile(rf"(?<![\w-])Task:[ \t]*{IL_ID}(?:@\d{{4}})?(?![\w@-])")
 GRAMMAR = "Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>"
 MODES = ("warn", "refuse")
-DEFAULT_MODE = "warn"   # #12897: TaskRefMode's compiled default in trusty-mpm
+DEFAULT_MODE = "refuse"   # #13308: TaskRefMode's compiled default in trusty-mpm (2.0.0 shipped warn)
 SETTING = "[pm] task_ref_mode"
 REFUSE_EXIT = 3   # relay-check exits 3 only for an explicit refusal; on any other failure relay.sh types nothing in refuse mode
 
@@ -253,8 +254,8 @@ def mode_read():
     """(mode, notes): `[pm] task_ref_mode` from tm's config.toml, and the stderr lines the read owes (#12897).
 
     notes holds one line per removed setting present ($TASK_TAG_MODE non-empty, then local/task-mode), then one line
-    for a config dir that does not resolve, a file that cannot be read or a malformed value; each of those is warn.
-    An absent file or key is warn, silently.
+    for a config dir that does not resolve, a file that cannot be read or a malformed value; each of those is refuse.
+    An absent file or key is refuse, silently (#13308).
     """
     notes = []
     if os.environ.get("TASK_TAG_MODE"):
@@ -282,7 +283,7 @@ def config_file():
 
 
 def mode(override=None):
-    """warn (default) or refuse: a caller's override (relay-check passes the mode it already read), else
+    """refuse (default) or warn: a caller's override (relay-check passes the mode it already read), else
     `[pm] task_ref_mode` (mode_read; its notes are dropped here)."""
     if override in MODES:
         return override

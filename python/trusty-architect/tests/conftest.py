@@ -45,11 +45,13 @@ def _no_caller_architect_session(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_caller_task_mode(monkeypatch, tmp_path_factory):
     """#11101, #12897: neither the caller's TASK_TAG_MODE nor the operator's tm config.toml (`[pm] task_ref_mode`)
-    turns a test's Task check or WIP cap into refuse mode; a test that wants a mode writes its own file."""
+    turns a test's Task check or WIP cap into refuse mode; a test that wants a mode writes its own file.
+    #13308: the default is now refuse, so the stand-in file sets warn explicitly; test_task_tag.py checks the default."""
     monkeypatch.delenv("TASK_TAG_MODE", raising=False)
     import task_tag
-    cfg = str(tmp_path_factory.mktemp("tm-config") / "config.toml")
-    monkeypatch.setattr(task_tag, "config_file", lambda: cfg)
+    cfg = tmp_path_factory.mktemp("tm-config") / "config.toml"
+    cfg.write_text('[pm]\ntask_ref_mode = "warn"\n', encoding="utf-8")
+    monkeypatch.setattr(task_tag, "config_file", lambda: str(cfg))
 
 
 @pytest.fixture(autouse=True)

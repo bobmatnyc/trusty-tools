@@ -1256,7 +1256,9 @@ sandbox `HOME` (`.trusty-mpm/config.toml`), name a removed `TASK_TAG_MODE` or
 `local/task-mode`, and exempt a relay by flag only. The `task_tag` cases
 were rewritten by hand to that rule, not recorded: the #12897 build ran
 nothing on its host. A recording round against the bundled `task_tag.py`
-replaces them.
+replaces them. #13308 edited them by hand the same way: the default is
+`refuse`, so `relay-no-config` and `relay-bad-config` refuse (exit 3), and
+the warn and removed-setting cases set `task_ref_mode = "warn"`.
 
 The five differences the first recording round found (#12471) are fixed in
 the port and recorded: `add-long-text` (1300 characters of steering text),

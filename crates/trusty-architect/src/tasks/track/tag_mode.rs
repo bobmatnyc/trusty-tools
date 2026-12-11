@@ -11,11 +11,13 @@
 //! key, and it is the ONE reader: tm's daemon and PM hook call
 //! [`mode_of_file`] too, and the Python twin `task_tag.mode_in` follows the
 //! same rules, so one file gives one mode everywhere. An absent file or key is
-//! the compiled default, `warn`. An unreadable file, an unresolvable config
-//! dir or a malformed setting is also `warn`, and the fault is named.
+//! the compiled default, `refuse` (#13308). An unreadable file, an
+//! unresolvable config dir or a malformed setting is also `refuse`, and the
+//! fault is named; only an explicit `warn` warns.
 //! Test: `mode_in_reads_the_pm_key_only`, `mode_in_refuses_a_malformed_value`,
 //! `read_mode_agrees_with_the_daemon_on_every_form`,
-//! `read_mode_names_each_removed_setting` (`tests/tasks_w3d2_tag.rs`).
+//! `read_mode_names_each_removed_setting`,
+//! `relay_refuses_by_default_on_an_empty_config` (`tests/tasks_w3d2_tag.rs`).
 
 use std::path::Path;
 
@@ -25,7 +27,8 @@ use crate::architect_config::Env;
 pub const SETTING: &str = "[pm] task_ref_mode";
 
 /// The compiled default (`TaskRefMode::default()` in trusty-mpm).
-pub const DEFAULT_MODE: &str = "warn";
+// #13308: the release after 2.0.0 refuses by default, as tm does.
+pub const DEFAULT_MODE: &str = "refuse";
 
 /// The two values the key takes.
 const MODES: [&str; 2] = ["warn", "refuse"];
@@ -242,7 +245,8 @@ fn word(value: &str) -> Result<&'static str, String> {
 /// an unresolvable config dir, an unreadable file or a malformed value gives
 /// [`DEFAULT_MODE`] and one line.
 /// Test: `read_mode_names_each_removed_setting`,
-/// `read_mode_falls_back_on_a_broken_config`.
+/// `read_mode_falls_back_on_a_broken_config`,
+/// `relay_refuses_by_default_on_an_empty_config`.
 pub fn read_mode(env: Env<'_>, checkout: &Path) -> ModeRead {
     let mut notes = Vec::new();
     if env("TASK_TAG_MODE").is_some_and(|v| !v.is_empty()) {
