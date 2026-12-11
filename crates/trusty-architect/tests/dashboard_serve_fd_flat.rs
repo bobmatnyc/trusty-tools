@@ -8,7 +8,10 @@
 //! of the synthetic `tests/fixtures/serve/tree`. The real readers run on the
 //! synthetic `tests/fixtures/views` goldens, materialized the way
 //! `tests/views_parity.rs` does it, `tasks.db` included. The production
-//! items annotation (#12717 step 4) runs over the same store and `tasks.db`.
+//! items annotation (#12717 step 4) runs over the same store and `tasks.db`,
+//! and so does the production `LiveViews` behind the handler (#12717 PR1).
+
+mod live_views_support;
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -18,6 +21,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use trusty_architect::dashboard::serve::annotated::AnnotatingViews;
+use trusty_architect::dashboard::serve::live_views::production_views;
 use trusty_architect::dashboard::serve::{
     Attachment, DashRequest, Dashboard, DiskSwr, Exchange, OwnRoute, PaneOutcome, ServeOptions,
     ViewError, Views,
@@ -355,7 +359,8 @@ fn assert_flat(phase: &str, mut call: impl FnMut()) {
 /// `tasks::build` over the `main` golden's `tasks.db`, one `sqlite3` child
 /// per query; and the production [`AnnotatingViews::annotate_items`] (#12717
 /// step 4) over the server's store and that `tasks.db`, one messages scan per
-/// call. `/api/fleet` is not in the routed phase: its cache holds a
+/// call; and (#12717 PR1) `GET /api/viz/tasks` through a [`Dashboard`] over
+/// [`production_views`] on that `tasks.db`. `/api/fleet` is not in the routed phase: its cache holds a
 /// snapshot for 4 s on the wall clock, so repeat calls would not rebuild;
 /// the `fleet_il` phase drives the real fleet builder instead.
 /// Test: `dashboard_serve_fd_count_stays_flat`.
@@ -431,5 +436,21 @@ fn dashboard_serve_fd_count_stays_flat() {
         views
             .annotate_items(items.to_owned())
             .expect("annotate_items answers");
+    });
+
+    // #12717 PR1: the production views behind the handler, over the same
+    // `tasks.db`; each request runs the Tasks view's `sqlite3` children.
+    let mut src = live_views_support::sources(&tasks_root);
+    src.docs = Arc::new(CaseStore(c["store"].clone()));
+    src.architect_il = inp.il_dir.clone();
+    src.tasks_db = inp.db.clone();
+    src.repos_root = inp.repos_root.clone();
+    src.architect_root = PathBuf::from(&inp.architect_root);
+    let mut live_opts = options(&dir.path().join("tree"));
+    live_opts.inbox = inp.inbox.clone();
+    let live = production_views(&live_opts, src).expect("production views build");
+    let live_dash = Dashboard::new(live_opts, live).expect("handler builds");
+    assert_flat("LiveViews GET /api/viz/tasks", || {
+        get(&live_dash, &format!("/api/viz/tasks?days={days}"));
     });
 }

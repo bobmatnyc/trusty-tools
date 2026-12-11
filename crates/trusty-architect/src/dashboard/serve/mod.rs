@@ -40,6 +40,7 @@ mod harness_cache;
 mod http;
 mod items;
 mod live;
+pub mod live_views; // #12717: PR1, the production `Views` and `production()`
 pub(crate) mod page;
 mod reader;
 mod route;
