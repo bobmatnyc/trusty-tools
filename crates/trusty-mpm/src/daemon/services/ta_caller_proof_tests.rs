@@ -512,3 +512,56 @@ fn run_bounded_reaps_a_child_past_its_timeout() {
         "{missing:?}"
     );
 }
+
+/// #13316: the codesign child inherits no environment, so no `PATH`,
+/// `DYLD_*` or `CODESIGN_ALLOCATE` of the daemon reaches it. The child
+/// prints its environment to stderr, which the runner captures.
+#[test]
+fn run_bounded_gives_the_child_an_empty_environment() {
+    assert!(
+        std::env::var_os("HOME").is_some(),
+        "the test process needs HOME set to show it is not inherited"
+    );
+    let run = run_bounded(
+        Path::new("/bin/sh"),
+        &["-c".to_string(), "/usr/bin/env 1>&2".to_string()],
+        CODESIGN_TIMEOUT,
+    );
+    let CodesignRun::Exited(Some(0), env) = run else {
+        panic!("expected a clean exit, got {run:?}");
+    };
+    assert!(!env.contains("HOME="), "HOME was inherited: {env}");
+    assert!(!env.contains("CARGO"), "cargo's env was inherited: {env}");
+}
+
+/// #13316: `ta ask-daemon ""` names no instance and is refused.
+#[test]
+fn an_empty_ask_daemon_id_is_refused() {
+    let err = ta_argv_ok(&argv(&[TA, "ask-daemon", ""]), Path::new(TA), |p| {
+        Ok(p.to_path_buf())
+    })
+    .expect_err("an empty id must be refused");
+    assert!(err.contains("instance id"), "{err}");
+}
+
+/// #13316: the post-read recheck re-verifies the identity, so the pinned
+/// path now running other bytes is refused.
+#[test]
+fn a_recheck_after_the_identity_changed_is_refused() {
+    let mut probe = FakeProbe::ta();
+    let TaCaller::Proven(proven) = prove_audited(kernel(TA_PID), hash_registry(), &probe).0 else {
+        panic!("expected proven");
+    };
+    probe
+        .hashes
+        .insert(PathBuf::from(TA), OTHER_HASH.to_string());
+    let lines = RefCell::new(Vec::new());
+    let audit = |r: &Refusal| lines.borrow_mut().push(r.reason);
+    let caller = recheck_with(&proven, &probe, &audit);
+    assert!(
+        matches!(&caller, TaCaller::Unproven(r)
+            if r.reason == UnprovenReason::RecheckMismatch && r.detail.contains("sha256")),
+        "{caller:?}"
+    );
+    assert_eq!(lines.into_inner(), vec![UnprovenReason::RecheckMismatch]);
+}

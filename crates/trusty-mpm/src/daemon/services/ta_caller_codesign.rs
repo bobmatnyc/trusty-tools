@@ -55,13 +55,17 @@ pub enum CodesignRun {
 
 /// Run `program` with `args`, no shell, for at most `timeout`.
 ///
-/// What: stdin and stdout null, stderr piped and read after exit. Polls
-/// `try_wait` every 10 ms. Past `timeout`, or on a wait error, the child is
-/// killed and reaped (`kill` then `wait` on the handle) before returning.
-/// Test: `run_bounded_reaps_a_child_past_its_timeout`.
+/// What: an empty environment, cwd `/`, stdin and stdout null, stderr piped
+/// and read after exit. Polls `try_wait` every 10 ms. Past `timeout`, or on
+/// a wait error, the child is killed and reaped (`kill` then `wait` on the
+/// handle) before returning.
+/// Test: `run_bounded_reaps_a_child_past_its_timeout`,
+/// `run_bounded_gives_the_child_an_empty_environment`.
 pub fn run_bounded(program: &Path, args: &[String], timeout: Duration) -> CodesignRun {
     let spawned = Command::new(program)
         .args(args)
+        // #13316: no inherited env (PATH, DYLD_*, CODESIGN_ALLOCATE) reaches it.
+        .env_clear()
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
