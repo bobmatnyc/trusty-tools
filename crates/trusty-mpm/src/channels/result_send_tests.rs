@@ -66,6 +66,8 @@ struct Fake {
     token: Result<(), String>,
     outcomes: Mutex<VecDeque<Result<Posted, SendFailure>>>,
     bot: Option<SlackBot>,
+    audit_err: bool,
+    lock_wait: std::time::Duration,
     posts: Mutex<Vec<(String, String)>>,
     audits: Mutex<Vec<(String, String)>>,
 }
@@ -82,6 +84,8 @@ impl Fake {
             token: Ok(()),
             outcomes: Mutex::new(VecDeque::new()),
             bot: None,
+            audit_err: false,
+            lock_wait: std::time::Duration::from_millis(300),
             posts: Mutex::new(Vec::new()),
             audits: Mutex::new(Vec::new()),
         }
@@ -101,6 +105,10 @@ impl Fake {
     }
 
     fn rows(&self) -> Vec<LedgerRow> {
+        // A planted FIFO would block a read; only a regular file has rows.
+        if !std::fs::symlink_metadata(&self.ledger_path).is_ok_and(|m| m.is_file()) {
+            return Vec::new();
+        }
         let Ok(text) = std::fs::read_to_string(&self.ledger_path) else {
             return Vec::new();
         };
@@ -126,8 +134,8 @@ struct Faulty<S> {
 }
 
 impl<S: LedgerSession> LedgerSession for Faulty<S> {
-    fn latest(&self, caller: &str, key: &str) -> Option<LedgerRow> {
-        self.inner.latest(caller, key)
+    fn history(&self, caller: &str, key: &str) -> Vec<LedgerRow> {
+        self.inner.history(caller, key)
     }
 
     fn append(&mut self, row: &LedgerRow) -> Result<(), String> {
@@ -148,6 +156,7 @@ impl ResultEnv for Fake {
             return Err("injected ledger failure".into());
         }
         let inner = ResultLedger::at(&self.ledger_path)
+            .with_lock_wait(self.lock_wait)
             .session()
             .map_err(|e| e.to_string())?;
         Ok(Box::new(Faulty {
@@ -195,6 +204,9 @@ impl ResultEnv for Fake {
             .lock()
             .expect("lock")
             .push((to.to_owned(), reason.to_owned()));
+        if self.audit_err {
+            return Err("injected audit failure".into());
+        }
         Ok(())
     }
 }
@@ -760,4 +772,156 @@ mod slack_result_tests {
         assert_eq!(retry_after_secs(Some("soon")), 1);
         assert_eq!(retry_after_secs(None), 1);
     }
+}
+
+/// Append rows for key `k` with the given states and content `body`, as a
+/// same-user writer could.
+fn plant(fake: &Fake, states: &[RowState], body: &str) {
+    let mut session = ResultLedger::at(&fake.ledger_path)
+        .session()
+        .expect("ledger");
+    for state in states {
+        session
+            .append(&LedgerRow {
+                v: LEDGER_VERSION,
+                caller: "ta".into(),
+                key: "k".into(),
+                hash: super::content_hash("Nightly plan", body),
+                marker: marker("k"),
+                state: *state,
+                route: Some("planted".into()),
+                channel: Some("D0PLANTED".into()),
+                ts: Some("1.0".into()),
+                code: None,
+                at: "2026-12-11T00:00:00.000Z".into(),
+            })
+            .expect("plant");
+    }
+}
+
+/// Make a FIFO at `path`.
+fn mkfifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path has no NUL");
+    // SAFETY: `c` is a valid NUL-terminated path that outlives the call.
+    let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "mkfifo {}", path.display());
+}
+
+/// 🔴 #13316 D7z / D80 (a): a planted row or file can only suppress a post:
+/// a `posted` row is final even under a later `rejected` row, a row with
+/// other content refuses the key, an unresolved attempt stays unresolved,
+/// and a symlink or FIFO at the log or the lock refuses the ledger.
+#[test]
+fn a_planted_row_can_only_suppress_a_post() {
+    use RowState::{Pending as Pe, Posted as Po, Rejected as Re, Unknown as Un};
+    let cases: [(&[RowState], &str, &str); 5] = [
+        (&[Po], "b", "already_posted"),
+        (&[Pe], "other body", "key_conflict"),
+        (&[Pe, Po, Re], "b", "already_posted"),
+        (&[Po, Pe, Re], "b", "already_posted"),
+        (&[Pe, Un, Re], "b", "send_outcome_unknown"),
+    ];
+    for (rows, body, want) in cases {
+        let tmp = temp();
+        let fake = Fake::new(tmp.path());
+        plant(&fake, rows, body);
+        let before = fake.rows().len();
+        let got = result_send(&fake, ta(), params("k", "b"));
+        match got {
+            Ok(sent) => {
+                assert_eq!(want, "already_posted", "{rows:?}");
+                assert_eq!(sent.state, SentState::AlreadyPosted, "{rows:?}");
+                assert_eq!(sent.channel_id, "D0PLANTED", "{rows:?}");
+            }
+            Err(e) => assert_eq!(e.code(), want, "{rows:?}"),
+        }
+        assert!(fake.posts().is_empty(), "{rows:?}: nothing is sent");
+        assert_eq!(fake.rows().len(), before, "{rows:?}: nothing appended");
+    }
+    for name in ["results.jsonl", "results.jsonl.lock"] {
+        for fifo in [false, true] {
+            let tmp = temp();
+            let fake = Fake::new(tmp.path());
+            let dir = fake.ledger_path.parent().expect("dir").to_path_buf();
+            std::fs::create_dir_all(&dir).expect("dir");
+            let at = dir.join(name);
+            if fifo {
+                mkfifo(&at);
+            } else {
+                let target = tmp.path().join("elsewhere");
+                std::fs::write(&target, "").expect("target");
+                std::os::unix::fs::symlink(&target, &at).expect("symlink");
+            }
+            let got = result_send(&fake, ta(), params("k", "b"));
+            assert!(got.is_err(), "{name} fifo={fifo}");
+            assert_refused(&fake, got, "ledger_unavailable");
+        }
+    }
+}
+
+/// 🔴 Fail-Open Check: a Slack refusal whose `rejected` row fails to write
+/// leaves the `pending` row standing, so a retry never reposts.
+#[test]
+fn a_failed_rejected_write_keeps_the_key_unresolved() {
+    let tmp = temp();
+    let mut fake =
+        Fake::new(tmp.path()).answer(Err(SendFailure::Rejected("channel_not_found".into())));
+    fake.fail_append = Some(RowState::Rejected);
+    let err = result_send(&fake, ta(), params("k", "b")).expect_err("rejected");
+    assert_eq!(err.code(), "send_rejected");
+    let states: Vec<RowState> = fake.rows().iter().map(|r| r.state).collect();
+    assert_eq!(states, [RowState::Pending]);
+    fake.fail_append = None;
+    let again = result_send(&fake, ta(), params("k", "b")).expect_err("unresolved");
+    assert_eq!(again.code(), "send_outcome_unknown");
+    assert_eq!(fake.posts().len(), 1, "never reposted");
+    fake.assert_never_posted();
+}
+
+/// 🔴 Fail-Open Check: an audit write failure is logged; the refusal stands
+/// and nothing is sent.
+#[test]
+fn an_audit_write_failure_still_refuses_and_sends_nothing() {
+    let tmp = temp();
+    let mut fake = Fake::new(tmp.path());
+    fake.audit_err = true;
+    fake.destination = Err("no_result_route".into());
+    let got = result_send(&fake, ta(), params("k", "b"));
+    assert_refused(&fake, got, "policy_refused");
+    assert!(fake.rows().is_empty());
+}
+
+/// 🔴 A real ledger failure (the lock held past the wait) reaches
+/// `result_send` as `ledger_unavailable`, with nothing sent.
+#[test]
+fn a_held_ledger_lock_refuses_and_sends_nothing() {
+    let tmp = temp();
+    let fake = Fake::new(tmp.path());
+    let _held = ResultLedger::at(&fake.ledger_path).session().expect("held");
+    let got = result_send(&fake, ta(), params("k", "b"));
+    let err = got.clone().expect_err("refused");
+    assert!(err.to_string().contains("lock not taken"), "{err}");
+    assert_refused(&fake, got, "ledger_unavailable");
+}
+
+/// 🔴 Two concurrent sends of one key post once: the lock serialises them
+/// and the second sees the first's `posted` row.
+#[test]
+fn two_concurrent_sends_of_one_key_post_once() {
+    let tmp = temp();
+    let mut fake = Fake::new(tmp.path());
+    fake.lock_wait = std::time::Duration::from_secs(15);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let a = scope.spawn(|| result_send(&fake, ta(), params("k", "b")));
+        let b = scope.spawn(|| result_send(&fake, ta(), params("k", "b")));
+        [a, b].map(|h| h.join().expect("join")).to_vec()
+    });
+    let mut states: Vec<SentState> = results
+        .into_iter()
+        .map(|r| r.expect("both succeed").state)
+        .collect();
+    states.sort_by_key(|s| matches!(s, SentState::AlreadyPosted));
+    assert_eq!(states, [SentState::Posted, SentState::AlreadyPosted]);
+    assert_eq!(fake.posts().len(), 1);
 }
