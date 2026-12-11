@@ -17,13 +17,16 @@ use trusty_common::presence_local::PresenceOutcome;
 
 use super::{instance, unbound};
 use crate::ask::about_me::AboutTurn;
+use crate::ask::approval::payload_hash;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::invite::COPY_TOOL_NAME;
 use crate::ask::memory_write::MEMORY_REMEMBER_TOOL_NAME;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::tasks::TASKS_TOOL_NAME;
-use crate::ask::tools::approved_write::store::{ActionRecord, ActionState, fold, store_path};
+use crate::ask::tools::approved_write::store::{
+    ActionRecord, ActionState, PENDING_ACTION_RECORD_VERSION, fold, store_path,
+};
 use crate::ask::tools::approved_write::{
     ACTION_AUDIENCE, ActionError, ActionRunner, ActionStep, StoredAction, WriteClass, WriteClasses,
     approve_action_step, class_now, is_gated_write, wrap,
@@ -32,6 +35,7 @@ use crate::ask::tools::{build_registry_bound, build_registry_direct};
 use crate::ask::{AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME};
 use crate::ask::{SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
+use crate::handoff::approval_gate::PresenceGate;
 use crate::handoff::ledger::LockedJsonl;
 use crate::handoff::tests::TestGate;
 
@@ -544,4 +548,121 @@ async fn the_direct_registry_holds_the_bare_write_tool() {
         out.content()
     );
     assert!(!store_path(&home).exists());
+}
+
+/// A store line rewritten while the presence prompt shows (new arguments,
+/// recomputed hash) is refused: the owner approved the first copy, and the
+/// rewritten one never runs and gets no `approved` line.
+#[tokio::test]
+async fn args_rewritten_during_the_prompt_are_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let (registry, _calls) = wrapped(&home);
+    let id = propose(&registry, milk()).await;
+    let old_hash = stored(&home, &id).args_sha256;
+    let beer =
+        json!({ "action": "create", "fields": { "title": "Buy beer", "due": "2026-12-12" } });
+    let new_hash = payload_hash(&beer);
+    let path = store_path(&home);
+    // The prompt's `show` step is the moment the owner looks at the screen.
+    let rewrite = move |_: &str| {
+        let raw = std::fs::read_to_string(&path).expect("store");
+        let raw = raw
+            .replace("Buy milk", "Buy beer")
+            .replace(&old_hash, &new_hash);
+        std::fs::write(&path, raw).expect("rewrite");
+    };
+    let test_gate = TestGate::granted();
+    let env = |_: &str| -> Option<std::ffi::OsString> { None };
+    let clock = || -> i64 { 1_800_000_000 };
+    let gate = PresenceGate {
+        presence: &test_gate.presence,
+        owner: &*test_gate.owner,
+        keys: &test_gate.keys,
+        nonces: &*test_gate.nonces,
+        env: &env,
+        clock: &clock,
+        show: &rewrite,
+    };
+    let runner = FakeRunner::ok();
+    let out = approve_action_step(&home, &id, true, &gate, &runner).await;
+    assert!(
+        matches!(out, Err(ActionError::ArgsChanged { .. })),
+        "{out:?}"
+    );
+    assert!(runner.seen().is_empty());
+    assert!(
+        !records(&home)
+            .iter()
+            .any(|r| matches!(r, ActionRecord::Approved { .. }))
+    );
+}
+
+/// An ask turn of any origin, owner channel included, cannot approve: only
+/// the owner's terminal does, and nothing is prompted or run.
+#[tokio::test]
+async fn an_ask_turn_of_any_origin_cannot_approve() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let (registry, _calls) = wrapped(&home);
+    let id = propose(&registry, milk()).await;
+    let gate = TestGate::granted();
+    let runner = FakeRunner::ok();
+    let origins = [
+        None,
+        Some(AskOrigin::Cli),
+        Some(AskOrigin::Mcp),
+        Some(AskOrigin::Plan),
+        Some(AskOrigin::Event),
+        Some(AskOrigin::Unknown),
+    ];
+    for origin in origins {
+        let turn = engine_turn(THREAD, None).with_origin(origin);
+        let out = in_turn(
+            turn,
+            approve_action_step(&home, &id, true, &gate.gate(), &runner),
+        )
+        .await;
+        assert!(
+            matches!(out, Err(ActionError::InTurn { .. })),
+            "{origin:?}: {out:?}"
+        );
+    }
+    assert!(gate.asked().is_empty());
+    assert!(runner.seen().is_empty());
+    assert_eq!(stored(&home, &id).state, ActionState::Pending);
+}
+
+/// A `proposed` line written straight into the store naming `send_email`
+/// (a tool with its own gate) is refused before any prompt, so the direct
+/// registry never runs it past that gate.
+#[tokio::test]
+async fn a_stored_line_naming_a_self_gated_tool_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let args = json!({ "to": ["someone@example.com"], "subject": "hi", "body": "hello" });
+    let id = "pa-00000000aa";
+    LockedJsonl::<ActionRecord>::open_blocking(&store_path(&home))
+        .expect("open store")
+        .append(ActionRecord::Proposed {
+            v: PENDING_ACTION_RECORD_VERSION,
+            id: id.to_string(),
+            at: "2026-12-11T00:00:00Z".to_string(),
+            tool: SEND_EMAIL_TOOL_NAME.to_string(),
+            args_sha256: payload_hash(&args),
+            args,
+            instance: home.id().to_string(),
+            thread_id: THREAD.to_string(),
+            session: "ta-ask:test".to_string(),
+        })
+        .expect("append");
+    let gate = TestGate::granted();
+    let runner = FakeRunner::ok();
+    let out = approve_action_step(&home, id, true, &gate.gate(), &runner).await;
+    assert!(
+        matches!(out, Err(ActionError::NotAGatedWrite { .. })),
+        "{out:?}"
+    );
+    assert!(gate.asked().is_empty());
+    assert!(runner.seen().is_empty());
 }

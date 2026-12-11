@@ -22,8 +22,10 @@ use serde_json::Value;
 use thiserror::Error;
 
 use super::classes::{WriteClass, class_now};
+use super::is_gated_write;
 use super::runner::ActionRunner;
 use crate::ask::approval::payload_hash;
+use crate::ask::owner_turns::AskTurn;
 use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
 use crate::handoff::approvals::Approvals;
@@ -151,6 +153,14 @@ pub enum ActionError {
     /// The stored arguments no longer match their recorded hash.
     #[error("write action `{id}`: the arguments changed since they were proposed; nothing was run")]
     ArgsChanged { id: String },
+    /// The stored tool is not a wrapped write; a tampered line could name a
+    /// tool with its own gate (`send_email`) and skip that gate.
+    #[error("write action `{id}`: `{tool}` is not an approved-write tool; nothing was run")]
+    NotAGatedWrite { id: String, tool: String },
+    /// `ta approve` was called from inside an ask turn; only the owner's
+    /// terminal approves.
+    #[error("write action `{id}` cannot be approved from inside an ask turn; nothing was approved")]
+    InTurn { id: String },
     /// The tool's class is now `refused`.
     #[error("write action `{id}`: `{tool}` is now refused by `[write_classes]`; nothing was run")]
     ClassRefused { id: String, tool: String },
@@ -369,6 +379,13 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
     if action.instance != home.id().as_str() {
         return Err(ActionError::InstanceMismatch { id });
     }
+    // #13321: the direct registry would skip a self-gated tool's own gate.
+    if !is_gated_write(&action.tool) {
+        return Err(ActionError::NotAGatedWrite {
+            id,
+            tool: action.tool.clone(),
+        });
+    }
     if payload_hash(&action.args) != action.args_sha256 {
         return Err(ActionError::ArgsChanged { id });
     }
@@ -389,20 +406,26 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
 /// What: an id without [`ACTION_ID_PREFIX`], no store file, or an id the
 /// store does not hold is [`ActionStep::NotAnAction`]. An id the handoff
 /// approvals also hold is [`ActionError::Ambiguous`]. Without `yes`, the
-/// review; nothing runs and no prompt shows. With `yes`: a stopped instance
-/// is refused; under the lock, `check` refuses an action already
-/// approved, of another instance, whose arguments no longer match their
-/// hash, or whose tool is now `refused`; the lock is released; `gate`
-/// seals a proof (any [`GateError`] is [`ActionError::NotApproved`] and
-/// records nothing); under the lock again, `check` runs again and an
-/// `approved` line with the proof is appended; `runner` runs the stored
-/// arguments; a `decided` line records the outcome. One approval asks for
+/// review; nothing runs and no prompt shows. With `yes`: a call from inside
+/// an ask turn is [`ActionError::InTurn`]; a stopped instance is refused;
+/// `check` refuses an action already approved, of another instance, whose
+/// tool is not an [`is_gated_write`] tool, whose arguments no longer match
+/// their hash, or whose tool is now `refused`; `gate` seals a proof for that
+/// copy (any [`GateError`] is [`ActionError::NotApproved`] and records
+/// nothing); under the lock, `check` runs again on the stored line and any
+/// change of tool, argument hash, thread or session against the approved
+/// copy is [`ActionError::ArgsChanged`]; an `approved` line with the proof
+/// is appended; `runner` runs the approved copy; a `decided` line records
+/// the outcome. One approval asks for
 /// presence once; a decided action asks none.
 /// Test: `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`,
 /// `crate::ask::tests::approved_write_tests::changed_arguments_are_refused_before_any_prompt`,
 /// `crate::ask::tests::approved_write_tests::a_non_granted_presence_approves_nothing`,
 /// `crate::ask::tests::approved_write_tests::a_review_shows_the_action_and_runs_nothing`,
-/// `crate::ask::tests::approved_write_tests::a_handoff_key_is_not_an_action`.
+/// `crate::ask::tests::approved_write_tests::a_handoff_key_is_not_an_action`,
+/// `crate::ask::tests::approved_write_tests::args_rewritten_during_the_prompt_are_refused`,
+/// `crate::ask::tests::approved_write_tests::an_ask_turn_of_any_origin_cannot_approve`,
+/// `crate::ask::tests::approved_write_tests::a_stored_line_naming_a_self_gated_tool_is_refused`.
 pub async fn approve_action_step(
     home: &AssistantHome,
     id: &str,
@@ -432,21 +455,27 @@ pub async fn approve_action_step(
     if !yes {
         return Ok(ActionStep::Review(review(home, &action)));
     }
+    // #13321: a tool call (any ask turn, any origin) never approves.
+    if AskTurn::current_or(String::new()).from_engine() {
+        return Err(ActionError::InTurn { id: id.to_string() });
+    }
     if let Some(reason) = crate::lifecycle::refusal(home) {
         return Err(ActionError::Stopped(reason));
     }
     check(home, &action)?;
+    // #13321: the presence check approves this copy, and only this copy runs.
+    let approved = action;
     let sender = architect::sender(home.id());
-    let text = sealed_text(&action);
+    let text = sealed_text(&approved);
     let binding = Binding {
         aud: ACTION_AUDIENCE,
         sender: &sender,
-        kind: &action.tool,
+        kind: &approved.tool,
         urgent: false,
         text: &text,
     };
     let proof = gate
-        .seal(home.id().as_str(), id, &request_line(&action), binding)
+        .seal(home.id().as_str(), id, &request_line(&approved), binding)
         .map_err(|source| ActionError::NotApproved {
             id: id.to_string(),
             source,
@@ -455,10 +484,19 @@ pub async fn approve_action_step(
     let mut log = LockedJsonl::<ActionRecord>::open(&path)
         .await
         .map_err(store_err)?;
-    let Some(action) = fold(log.records()).remove(id) else {
+    let Some(again) = fold(log.records()).remove(id) else {
         return Err(store_err(format!("write action `{id}` left the store")));
     };
-    check(home, &action)?;
+    check(home, &again)?;
+    // #13321: a line rewritten during the prompt (new args, recomputed
+    // hash) is not what the owner approved.
+    if again.tool != approved.tool
+        || again.args_sha256 != approved.args_sha256
+        || again.thread_id != approved.thread_id
+        || again.session != approved.session
+    {
+        return Err(ActionError::ArgsChanged { id: id.to_string() });
+    }
     log.append(ActionRecord::Approved {
         v: PENDING_ACTION_RECORD_VERSION,
         id: id.to_string(),
@@ -467,7 +505,7 @@ pub async fn approve_action_step(
     })
     .map_err(store_err)?;
     drop(log);
-    let result = runner.run(home, &action).await;
+    let result = runner.run(home, &approved).await;
     let outcome = if result.is_error() {
         ActionOutcome::Failed {
             error: result.content().chars().take(MAX_RESULT_CHARS).collect(),
@@ -495,12 +533,12 @@ pub async fn approve_action_step(
     match outcome {
         ActionOutcome::Ran { .. } => Ok(ActionStep::Ran {
             id: id.to_string(),
-            tool: action.tool,
+            tool: approved.tool,
             result: result.content().to_string(),
         }),
         ActionOutcome::Failed { error } => Err(ActionError::ToolFailed {
             id: id.to_string(),
-            tool: action.tool,
+            tool: approved.tool,
             error,
         }),
     }

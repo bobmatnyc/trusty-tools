@@ -19,3 +19,7 @@ Security
 - Behaviour change: an instance with `[grants] own_tasks = "free"` now gets
   approval-gated task writes unless `[write_classes] own_tasks = "free"` is
   also set (no row = approve).
+- `ta approve` for a write action runs the exact copy the owner approved: a
+  store line changed during the Touch ID prompt, a call from inside an ask
+  turn of any origin, and a stored line naming a tool outside the wrapper
+  (such as `send_email`) are refused and run nothing.
