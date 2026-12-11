@@ -346,6 +346,66 @@ fn every_live_source_failure_fails_open_with_one_stderr_line() {
     }
 }
 
+/// Why: #12291: the bundled `pending_hook_dedupe.py` has no intake step, so no
+/// intake failure of any kind may reach the hook's stdout (critic HIGH).
+/// What: `e-intake-no-folder` with each other intake failure set up (an
+/// unreadable transcript, an unreadable store): stdout is the golden with no
+/// intake line, stderr is one `instructions intake` line, and a seeded
+/// `intake:s1` dedupe entry in the shadow is left as it was.
+/// Test: this test.
+#[test]
+fn every_intake_failure_goes_to_stderr_only() {
+    let g = golden();
+    let c = case(&g, "e-intake-no-folder");
+    let seeded = "{\"intake:s1\": {\"fp\": \"INSTRUCTIONS UNFILED: old\", \"last\": 1789999000.0}}";
+    // (arm, setup): each leaves a failure other than the missing folder.
+    type Setup<'a> = &'a dyn Fn(&World, &mut Vec<(String, String)>);
+    let arms: [(&str, Setup); 2] = [
+        ("unreadable transcript", &|wd, _| {
+            let bad = wd.w.join("transcripts").join(&wd.proj).join("bad.jsonl");
+            std::fs::create_dir_all(bad).expect("dir named .jsonl");
+        }),
+        ("unreadable store", &|wd, vars| {
+            std::fs::create_dir_all(wd.w.join("transcripts").join(&wd.proj)).expect("folder");
+            let root = wd.w.join("not-a-store");
+            std::fs::write(&root, "a file\n").expect("file root");
+            vars.push(("DASHBOARD_ROOT".into(), root.to_string_lossy().into_owned()));
+        }),
+    ];
+    for (arm, setup) in arms {
+        let wd = world(c);
+        let mut vars = vars(c, &wd, Some("live"));
+        setup(&wd, &mut vars);
+        let state = shadow_dir(&wd.w).join("pending-hook-state.json");
+        std::fs::create_dir_all(state.parent().expect("shadow")).expect("shadow");
+        std::fs::write(&state, seeded).expect("seed");
+        let step = &c["steps"][0];
+        let out = run_step(&wd, &vars, &step["d"], step["now"].as_f64().expect("now"));
+        assert!(
+            !out.stdout.contains("INSTRUCTIONS INTAKE"),
+            "{arm}: {}",
+            out.stdout
+        );
+        assert_eq!(out.stdout, expected_stdout(&wd, step), "{arm}: stdout");
+        let lines: Vec<&str> = out.stderr.lines().collect();
+        assert_eq!(lines.len(), 1, "{arm}: {}", out.stderr);
+        assert!(
+            lines[0].starts_with("hooks: live: instructions intake: ")
+                && !lines[0].contains("transcript folder not found"),
+            "{arm}: {}",
+            out.stderr
+        );
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&state).expect("state")).expect("json");
+        let before: Value = serde_json::from_str(seeded).expect("json");
+        assert_eq!(
+            after["intake:s1"], before["intake:s1"],
+            "{arm}: state advanced"
+        );
+        assert_live_untouched(c, &wd, arm);
+    }
+}
+
 /// Why: the owner-signal write is shadowed, so a later call must still see
 /// it, as the script sees its own store write.
 /// What: `signal-sequence`: the owner turn writes the overlay under the
