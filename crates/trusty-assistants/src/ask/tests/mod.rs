@@ -73,6 +73,7 @@ mod source_labels_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
 // #13322: the untrusted fence on outside tool results.
+mod tool_fence_engine_tests;
 mod tool_fence_tests;
 mod tools_tests;
 mod turn_log_tests;
