@@ -12,7 +12,8 @@
 //! does ([`with_note`], the bundled copy's `_with_note`, #10765); the frozen
 //! derive drops the note there.
 //! Test: `dashboard_derive_recordings_replay_clean_against_the_port` (`pending`),
-//! `answered_text_carries_the_trimmed_answer_note`.
+//! `answered_text_carries_the_trimmed_answer_note`,
+//! `merged_duplicate_cancel_raises_no_event`.
 
 use super::{
     PySnap, building_brief, coll, dict, done, is_selftest, list, relayed, text, text_or, ts,
@@ -128,7 +129,8 @@ fn status_event(d: &PyValue, id: &str) -> Option<Ev> {
         }
         return Some(e);
     }
-    if st(d, "cancelled") && !done(note, &ack) {
+    // #12294 C4a: architect bade80e648, a merged duplicate is no owner cancel.
+    if st(d, "cancelled") && !done(note, &["Relayed", "Acknowledged", "Merged into "]) {
         return Some(ev(&[
             ("id", id.into()),
             ("kind", "cancelled".into()),

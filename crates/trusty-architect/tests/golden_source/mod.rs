@@ -12,7 +12,7 @@ use serde_json::Value;
 /// then the W3c hook baseline); #12302: the W5b server freeze (after the
 /// eea72b4702 harness change and the de6a0707f5 Briefs views); #12502: the W3c
 /// hook baseline after the 400-character IL line change.
-pub const FREEZES: [&str; 9] = [
+pub const FREEZES: [&str; 10] = [
     "60d8a977506d64d4039c20dd184573f2d0916568",
     "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
@@ -27,6 +27,8 @@ pub const FREEZES: [&str; 9] = [
     "2b2096bf0670bc335aa5e5aa77835d1800997d88",
     // #12298: the W4a re-freeze (dispatch, stamp, hook and fresh goldens; `fresh` fails closed).
     "78fc1e288861491591234216a2dc5647ba689f47",
+    // #12294 C4a: the poller-parity freeze (gh_limit.poll, svc_probe.poll, id_headroom.poll, poller drift).
+    "052219389e5421e6a8779e16c99b5eae2273d9db",
 ];
 
 /// #12433: the trusty-tools commits a golden may record the bundled
