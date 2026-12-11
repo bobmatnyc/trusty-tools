@@ -17,7 +17,9 @@
 //! Known gaps: the lock wait is bounded ([`super::LOCK_WAIT`]; the prototype
 //! waits forever, #9758) and ends in [`PyStoreError::Unavailable`]; the
 //! jsonl parse cache is not kept (it only skips re-reading an unchanged
-//! file); a big integer or a non-finite float reaches the schema check as a
+//! file); #12294 C3: likewise the dir per-file parse cache behind
+//! `list_docs(shared=True)` (freeze 2b2096bf06): every read parses, so the
+//! docs equal the shared read's; a big integer or a non-finite float reaches the schema check as a
 //! float or `null`; the pytest live-store refusal has no Rust twin.
 //! Test: `dashboard_store_recordings_replay_clean_against_the_port`,
 //! `a_second_writer_class_on_one_collection_is_refused`, and the error-arm
