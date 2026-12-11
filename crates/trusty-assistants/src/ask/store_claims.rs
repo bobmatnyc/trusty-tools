@@ -15,12 +15,15 @@
 //! absent call record is an empty one, so the claim fails closed. It reads
 //! the owner's request too ([`MEMORY_REQUEST`], [`SAVE_REQUEST`]): "Remember
 //! X" with no backing write gets the same line, whatever the reply says.
+//! #13309: a sentence stating a Slack result or failure ([`SLACK_RESULT`])
+//! with no successful `slack-mcp` call gets [`NO_SLACK_CALL`].
 //! Test: `super::tests::store_claims_tests` — the whole module.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use trusty_code::mcp::composed_name;
 use trusty_code::tools::ToolRegistry;
 
 use super::SAVE_MARKDOWN_TOOL_NAME;
@@ -28,6 +31,7 @@ use super::about_me::is_write_class;
 use super::live_state::{ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
 use super::save_markdown::NO_FILE_SAVED;
+use super::slack_read::SLACK_SERVER;
 
 /// The start of the system-message line naming the turn's write tools.
 pub(crate) const WRITE_LINE_PREFIX: &str = "Write tools in this turn: ";
@@ -40,6 +44,28 @@ pub const NOT_SAVED: &str = "Not saved: no save tool ran successfully in this tu
 /// succeeded in the turn.
 pub const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run successfully in this \
      turn, so no fact in this reply was remembered.";
+
+/// The line appended to an answer stating a Slack result no Slack call backs
+/// (#13309).
+pub const NO_SLACK_CALL: &str =
+    "No Slack tool ran successfully in this turn; nothing in this reply came from Slack.";
+
+/// A sentence naming Slack: the word, or a `slack_*` tool or variable name.
+static SLACK_NAMED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bslack(?:_\w+)?\b").expect("static regex"));
+
+/// The words that make a Slack sentence state a result or a failure (#13309):
+/// "returned", "found <count>", "no messages|results", "failed", "not
+/// configured", "unavailable" or a `SLACK_USER_TOKEN` / `SLACK_BOT_TOKEN`.
+/// "I can search Slack" or "Slack was not part of it" states neither.
+static SLACK_RESULT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:returned|found\s+(?:no|zero|\d+)|no\s+(?:matching\s+)?(?:messages|results)",
+        r"|fail(?:ed|s|ure)|not\s+configured|isn['’]t\s+configured|unavailable",
+        r"|slack_(?:user|bot)_token)\b",
+    ))
+    .expect("static regex")
+});
 
 /// A claim, in the assistant's own words, that this turn stored a fact: only
 /// a successful `memory_remember` backs it (issue criterion 1).
@@ -134,6 +160,19 @@ static SAVE_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:(?:please|also|and|now|ok|okay)\b,?\s+)*save\s+(?:this|that|it)\b")
         .expect("static regex")
 });
+
+/// Whether a sentence of `own` (the answer's own words) states a Slack
+/// result or failure while no `slack-mcp` call in `calls` succeeded.
+/// Test: `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
+/// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
+/// `super::tests::store_claims_tests::a_slack_result_after_a_successful_slack_call_is_unchanged`.
+fn unbacked_slack_result(own: &str, calls: &[ToolCallRecord]) -> bool {
+    let prefix = composed_name(SLACK_SERVER, "");
+    !calls.iter().any(|c| c.ok && c.name.starts_with(&prefix))
+        && own
+            .split(['.', '!', '?', '\n'])
+            .any(|s| SLACK_NAMED.is_match(s) && SLACK_RESULT.is_match(s))
+}
 
 /// Whether a sentence of `question` that is no question matches `request`.
 /// Test: `super::tests::store_claims_tests::an_ordinary_question_is_not_flagged`.
@@ -238,7 +277,14 @@ pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, 
 /// when another write succeeded, and a [`SAVE_REQUEST`] with no successful
 /// [`SAVE_TOOLS`] call gets [`NOT_SAVED`]. An answer that already ends in
 /// `save_markdown`'s no-file notice gets no second line.
-/// Test: `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
+/// #13309: an answer stating a Slack result or failure with no successful
+/// `slack-mcp` call ([`unbacked_slack_result`]) gets [`NO_SLACK_CALL`]
+/// first, once, so a save line still ends the answer.
+/// Test: `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
+/// `super::tests::store_claims_tests::both_asks_qualify_a_slack_result_with_no_slack_call`,
+/// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
+/// `super::tests::store_claims_tests::a_slack_result_after_a_successful_slack_call_is_unchanged`,
+/// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_save_claim_after_a_failed_write_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_save_claim_after_a_successful_memory_write_is_unchanged`,
 /// `super::tests::store_claims_tests::ordinary_uses_of_the_words_are_unchanged`,
@@ -291,8 +337,14 @@ pub(crate) fn checked_for<'a>(
     } else {
         None
     };
-    match line {
-        Some(line) => Cow::Owned(super::writing::with_note(answer, line)),
-        None => Cow::Borrowed(answer),
+    // #13309: a Slack result or failure needs a successful slack-mcp call.
+    let slack = !kept.contains(NO_SLACK_CALL) && unbacked_slack_result(&own, calls);
+    if line.is_none() && !slack {
+        return Cow::Borrowed(answer);
     }
+    let mut out = answer.to_string();
+    for note in [slack.then_some(NO_SLACK_CALL), line].into_iter().flatten() {
+        super::writing::append_note(&mut out, note);
+    }
+    Cow::Owned(out)
 }
