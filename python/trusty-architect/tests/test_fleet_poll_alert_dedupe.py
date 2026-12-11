@@ -241,13 +241,32 @@ def test_a_corrupt_state_entry_fails_open():
 
 def test_clear_for_two_cycles_then_recur_wakes():
     """Case 6: a one-cycle flap does not re-wake; two clear cycles then a recurrence does."""
-    st, a = {}, host("swap", "warn", 3)
+    st, a = {}, host("load", "warn", 3)   # swap is the exception since D0e; see the flapping test below
     assert len(fp.dedup(st, [a], T0)[0]) == 1
     fp.dedup(st, [], T0 + 60)                       # clear 1 cycle
     assert fp.dedup(st, [a], T0 + 120)[0] == []     # flap: no wake
     fp.dedup(st, [], T0 + 180)
     fp.dedup(st, [], T0 + 240)                      # clear 2 cycles
     assert len(fp.dedup(st, [a], T0 + 300)[0]) == 1
+
+
+def test_a_flapping_swap_day_is_one_alert_plus_one_per_severity_step():
+    """D0e: swap flips active/leftover minute to minute with clear runs of 1-5 cycles. Over one day that is
+    one alert, one more at the step up to critical, and none for the step back down or later flaps."""
+    st, wakes, t = {}, [], T0
+    for n in range(24 * 60):
+        phase = n % 7                                   # 3 active minutes, 4 leftover (info, never alerts)
+        active = phase < 3
+        sev = "critical" if n >= 600 and active else "warn"   # critical from minute 600 on, in bursts
+        cands = [host("swap", sev, 14, now=t)] if active else [host("swap", "info", 14, now=t)]
+        new, _ = fp.dedup(st, cands, t)
+        wakes += [(n, a["severity"]) for a in new if a["kind"] == "swap"]
+        t += 60
+    assert [s for _, s in wakes] == ["warn", "critical"], wakes
+    # the 24 h interval still ends the quiet: a recurrence a day after the last wake wakes again
+    fp.dedup(st, [], t)
+    fp.dedup(st, [], t + 60)
+    assert len(fp.dedup(st, [host("swap", "warn", 14, now=t + 86400)], t + 86400)[0]) == 1
 
 
 def test_the_24h_reminder_fires_once_and_never_while_held():
