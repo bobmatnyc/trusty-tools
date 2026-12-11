@@ -25,7 +25,7 @@
 //! rewrites that file in place ([`revise`]) and returns `status: "revised"`;
 //! a new save under the title of a file this ask read is refused and told to
 //! use `replace` ([`revise::use_replace`]).
-//! #12795: `category` saves into a named category of the project tree and
+//! #12795: `category` saves to `media/<kind>/<doc-id>.md` of the project tree and
 //! `restore` (with `replace`) puts a kept revision back; both write only after
 //! the owner's yes through the approval gate ([`gated`]).
 //! Test: `super::tests::save_markdown_tests`, `super::tests::approved_save_tests`.
@@ -374,9 +374,12 @@ impl ToolExecutor for SaveMarkdownTool {
                      file's name and path. To revise a file you saved in this conversation, read \
                      it with `read_saved_markdown`, then pass its name as `replace` with the full \
                      new `content`: the same file is rewritten, never copied; the result lists \
-                     its kept `revisions`. To save into the project instead, add `category` (one \
-                     folder name such as `briefs`): nothing is written until the owner replies \
-                     yes; then call again with the same arguments plus `approval_id`. To put a \
+                     its kept `revisions`. To save into the project instead, add `category` (the \
+                     kind, one lower-case folder name such as `briefs`): the file is saved at \
+                     `media/<kind>/<doc-id>.md`, where the doc id is made from the title and the \
+                     text, and the result returns `doc_id`. Nothing is written until the owner \
+                     replies yes; then call again with the same arguments plus `approval_id`. \
+                     The same text saved twice in one kind is refused. To put a \
                      kept revision back, pass `replace` and `restore` (a revision name such as \
                      `1.md`); it also needs the owner's yes and `approval_id`. {TWO_SAVES}"
                 ),
@@ -400,7 +403,7 @@ impl ToolExecutor for SaveMarkdownTool {
                         // #12795: approval-gated writes.
                         "category": {
                             "type": "string",
-                            "description": "One folder name in the project (letters, digits, `-`, `_`), never a path. Saves a new file there after the owner's yes."
+                            "description": "The kind: one lower-case folder name (letters, digits, `-`, `_`) such as `briefs`, never a path. After the owner's yes the file is saved at `media/<kind>/<doc-id>.md` in the project."
                         },
                         "restore": {
                             "type": "string",
