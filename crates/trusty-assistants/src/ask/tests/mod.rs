@@ -60,6 +60,8 @@ mod read_saved_tests;
 mod save_markdown_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
 mod revise_saved_tests;
+// #12795: approval-gated category saves and revision restores.
+mod approved_save_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.

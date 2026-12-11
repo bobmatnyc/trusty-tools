@@ -25,9 +25,14 @@
 //! rewrites that file in place ([`revise`]) and returns `status: "revised"`;
 //! a new save under the title of a file this ask read is refused and told to
 //! use `replace` ([`revise::use_replace`]).
-//! Test: `super::tests::save_markdown_tests`.
+//! #12795: `category` saves into a named category of the project tree and
+//! `restore` (with `replace`) puts a kept revision back; both write only after
+//! the owner's yes through the approval gate ([`gated`]).
+//! Test: `super::tests::save_markdown_tests`, `super::tests::approved_save_tests`.
 
 // #12795: split out to keep this file under the line cap.
+pub mod category;
+pub mod gated;
 pub mod revise;
 mod source;
 
@@ -50,6 +55,7 @@ use super::save_claims::unsaved_artifacts;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
+use crate::handoff::architect::ask_thread_id;
 
 /// The tool's registered name.
 pub const SAVE_MARKDOWN_TOOL_NAME: &str = "save_markdown";
@@ -173,6 +179,11 @@ pub struct SaveMarkdownTool {
     writes: AtomicUsize,
     /// This ask's tool calls so far, for [`retyped_document`].
     calls: ToolCalls,
+    /// #12795: the home the approval gate and the project root are read from.
+    home: AssistantHome,
+    /// #12795: the thread `AskTurn::current_or` names outside an ask turn,
+    /// which the gate refuses.
+    fallback_thread: String,
 }
 
 impl SaveMarkdownTool {
@@ -185,6 +196,8 @@ impl SaveMarkdownTool {
             session: session.into(),
             writes: AtomicUsize::new(0),
             calls: ToolCalls::default(),
+            home: home.clone(),
+            fallback_thread: ask_thread_id(home.id()),
         }
     }
 
@@ -232,6 +245,8 @@ fn parse_args(args: &Value) -> Result<Parsed, String> {
         .keys()
         .map(String::as_str)
         .filter(|k| !matches!(*k, "content" | "source" | "title" | "replace"))
+        // #12795: the gated keys route to `gated` before this parse.
+        .filter(|k| !matches!(*k, "category" | "restore" | "approval_id"))
         .collect();
     if !ignored.is_empty() {
         tracing::info!(
@@ -358,7 +373,12 @@ impl ToolExecutor for SaveMarkdownTool {
                      chosen for you. Text only: no images or other file types. Returns the saved \
                      file's name and path. To revise a file you saved in this conversation, read \
                      it with `read_saved_markdown`, then pass its name as `replace` with the full \
-                     new `content`: the same file is rewritten, never copied. {TWO_SAVES}"
+                     new `content`: the same file is rewritten, never copied; the result lists \
+                     its kept `revisions`. To save into the project instead, add `category` (one \
+                     folder name such as `briefs`): nothing is written until the owner replies \
+                     yes; then call again with the same arguments plus `approval_id`. To put a \
+                     kept revision back, pass `replace` and `restore` (a revision name such as \
+                     `1.md`); it also needs the owner's yes and `approval_id`. {TWO_SAVES}"
                 ),
                 "parameters": {
                     "type": "object",
@@ -376,6 +396,19 @@ impl ToolExecutor for SaveMarkdownTool {
                         "replace": {
                             "type": "string",
                             "description": "The name of a file you saved in this conversation, as save_markdown or read_saved_markdown named it; that file is rewritten with `content`. Never a path."
+                        },
+                        // #12795: approval-gated writes.
+                        "category": {
+                            "type": "string",
+                            "description": "One folder name in the project (letters, digits, `-`, `_`), never a path. Saves a new file there after the owner's yes."
+                        },
+                        "restore": {
+                            "type": "string",
+                            "description": "With `replace`: the kept revision (such as `1.md`) to put back, after the owner's yes."
+                        },
+                        "approval_id": {
+                            "type": "string",
+                            "description": "The approval id a `category` or `restore` call returned, once the owner replied yes."
                         }
                     }
                 }
@@ -384,6 +417,10 @@ impl ToolExecutor for SaveMarkdownTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        // #12795: a project or restore write runs only through the gate.
+        if gated::wanted(&args) {
+            return gated::execute(self, args).await;
+        }
         let fail = |why: &str| ToolResult::err(format!("{SAVE_MARKDOWN_TOOL_NAME}: {why}"));
         let (body, title, replace) = match parse_args(&args) {
             Ok(parsed) => parsed,
@@ -449,12 +486,16 @@ impl ToolExecutor for SaveMarkdownTool {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 tracing::info!(session = %row.session_id, %file, bytes = row.size, %status, "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote a file");
+                // #12795: the kept revisions `restore` can name.
+                let revisions: Vec<&str> =
+                    row.revisions.iter().map(|r| r.stored.as_str()).collect();
                 ToolResult::ok(
                     json!({
                         "status": status,
                         "file": file,
                         "path": row.stored_path.display().to_string(),
                         "bytes": row.size,
+                        "revisions": revisions,
                     })
                     .to_string(),
                 )
@@ -479,8 +520,8 @@ pub fn saved_files(calls: &[ToolCallRecord]) -> Vec<(String, String)> {
         .iter()
         .filter(|c| c.ok && c.name == SAVE_MARKDOWN_TOOL_NAME)
         .filter_map(|c| serde_json::from_str::<Value>(&c.text).ok())
-        // #12795: a revised file is this turn's write too.
-        .filter(|v| v["status"] == "saved" || v["status"] == "revised")
+        // #12795: a revised or restored file is this turn's write too.
+        .filter(|v| matches!(v["status"].as_str(), Some("saved" | "revised" | "restored")))
         .filter_map(|v| {
             Some((
                 v["file"].as_str()?.to_string(),

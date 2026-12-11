@@ -5,7 +5,8 @@
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
 //! the owner's step. #12832: the one write is [`ASK_WRITE_TOOL`],
-//! `save_markdown`, which saves markdown into the thread's own file store; the
+//! `save_markdown`, which saves markdown into the thread's own file store
+//! (#12795: or, after the owner's yes, into a project category); the
 //! filter admits it by its exact name and nothing else. `send_email` sends mail only after the owner's typed
 //! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
 //! private registry. No MCP write or send tool is registered. The catalog carries no read/write
