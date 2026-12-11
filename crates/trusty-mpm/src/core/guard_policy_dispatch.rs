@@ -32,7 +32,7 @@ pub static FABLE_CAP: GuardPolicy = policy(
 pub static TASK_REF: GuardPolicy = policy(
     "GP-057",
     "task-ref",
-    "With [pm] task_ref_mode = \"refuse\", no PM Agent or Task dispatch whose prompt has no line starting `Task: <id>` with an Intent Ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`).",
+    "Unless [pm] task_ref_mode = \"warn\" (default \"refuse\"), no PM Agent or Task dispatch whose prompt has no line starting `Task: <id>` with an Intent Ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`).",
     "#12897",
     PM,
     false,
