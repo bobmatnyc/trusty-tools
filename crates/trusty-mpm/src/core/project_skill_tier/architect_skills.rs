@@ -208,6 +208,8 @@ const TMUX_OPS: ShippedSkill = ShippedSkill {
         "e38c80da0581139ce727e1650cf6404594b2172de0e32077a7cea17956b02382",
         // #12897: the text before the relay's `Task: <id>` and its two flags.
         "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
+        // #13308: the text that named `warn` the task-ref default.
+        "5147d19e35a954e3ccaa8a87627cac059764855157e3cf6de6fb40fd5548b27d",
     ],
 };
 
