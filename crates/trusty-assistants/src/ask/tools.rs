@@ -31,9 +31,15 @@
 //! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
 //! #12974: the invite read and its private copy are registered for every
 //! instance; the copy writes only after the owner's yes, not by `[grants]`.
+//! #13321: each outside write tool is then put behind [`approved_write::wrap`],
+//! which runs it by its `[write_classes]` row (default `approve`).
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
+
+// #13321: declared here, not in `ask/mod.rs`, which sits at the SLOC cap.
+#[path = "approved_write.rs"]
+pub mod approved_write;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
@@ -375,6 +381,35 @@ pub fn build_registry_bound(
     turn: AboutTurn,
     session: &str,
 ) -> AskTools {
+    build_registry_with(home, set, binding, turn, session, true)
+}
+
+/// [`build_registry_bound`] with no approved-write wrapper: each write tool
+/// runs as registered.
+///
+/// Why: #13321 — `ta approve` runs an approved action through the tool
+/// itself; wrapped, the run would only record a second proposal.
+/// Test: `super::tests::approved_write_tests::the_direct_registry_holds_the_bare_write_tool`.
+pub(crate) fn build_registry_direct(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    binding: SharedBinding,
+    turn: AboutTurn,
+    session: &str,
+) -> AskTools {
+    build_registry_with(home, set, binding, turn, session, false)
+}
+
+/// The builder behind [`build_registry_bound`] and [`build_registry_direct`];
+/// `gate_writes` puts the outside writes behind [`approved_write::wrap`].
+fn build_registry_with(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    binding: SharedBinding,
+    turn: AboutTurn,
+    session: &str,
+    gate_writes: bool,
+) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
     let calls = ToolCalls::default();
@@ -428,6 +463,10 @@ pub fn build_registry_bound(
         // #12453 M47: refused when another instance claims the palace.
         let own_for_writes = memory_write::write_palace(home, own_for_writes);
         memory_write::register(&mut registry, home, own_for_writes);
+    }
+    // #13321: every outside write runs by its `[write_classes]` row.
+    if gate_writes {
+        registry = approved_write::wrap(registry, home, session);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.

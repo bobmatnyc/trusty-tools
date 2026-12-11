@@ -64,7 +64,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " agenda <instance> list|add|done …\n                        Keep an instance's goals and commitments\n  ",
     env!("TA_BIN_NAME"),
-    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed (tc, tm or architect); --yes dispatches it\n  ",
+    " approve <instance> <key> [--yes]\n                        Show a handoff or write action an assistant proposed; --yes runs it\n  ",
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
@@ -390,7 +390,7 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 }
 
 /// `ta approve <instance> <key> [--yes]`: review, then dispatch, a proposed
-/// handoff (#12453).
+/// handoff (#12453) or, #13321, run a pending write action.
 ///
 /// Why: M3.3 — the owner's step between an ask's `propose_handoff` and the
 /// dispatch; the ask path never dispatches, and a bare approve only shows
@@ -404,12 +404,17 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// approver, the login Keychain key, the OS nonce source and the system
 /// clock; the escaped prompt text
 /// ([`crate::handoff::approval_gate::prompt_text`]) goes to stderr. Off
-/// macOS, or over SSH, the gate refuses and nothing is approved.
+/// macOS, or over SSH, the gate refuses and nothing is approved. #13321: an
+/// id the pending-action store holds goes to
+/// [`crate::ask::tools::approved_write::approve_action_step`] behind the same gate
+/// with the [`crate::ask::tools::approved_write::LiveRunner`]; any other key is a
+/// handoff as before.
 /// Test: `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
 /// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
 /// `the_system_gate_refuses_off_macos` (in `handoff::tests::proof_tests`),
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
+    use crate::ask::tools::approved_write::ActionStep;
     use crate::handoff::approval_gate::{KeychainKeys, PresenceGate, process_owner};
     use crate::handoff::approvals::{ApproveStep, approve_step, replayed_notice};
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
@@ -443,6 +448,22 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         clock: &clock,
         show: &show,
     };
+    // #13321: a pending write action id (`pa-...`) runs through its own step.
+    let runner = crate::ask::tools::approved_write::LiveRunner;
+    match crate::ask::tools::approved_write::approve_action_step(&home, key, yes, &gate, &runner)
+        .await?
+    {
+        ActionStep::NotAnAction => {}
+        ActionStep::Review(text) => {
+            print!("{text}");
+            return Ok(());
+        }
+        ActionStep::Ran { id, tool, result } => {
+            let line = serde_json::json!({ "id": id, "tool": tool, "result": result });
+            println!("{}", crate::handoff::approvals::escaped_json(&line)?);
+            return Ok(());
+        }
+    }
     match approve_step(&home, key, yes, clients, &gate).await? {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {

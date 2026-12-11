@@ -1,0 +1,76 @@
+//! Running an approved write action from `ta approve` (#13321).
+//!
+//! Why: the owner approves at his terminal, in a process that holds no ask
+//! engine, so the run rebuilds the instance's own tools there.
+//! What: [`ActionRunner`] is the seam [`super::store::approve_action_step`]
+//! calls. [`LiveRunner`] builds the instance's production engine, loads its
+//! MCP set as an ask does, builds the registry for the action's file session
+//! with no approval wrapper ([`crate::ask::tools::build_registry_direct`]),
+//! and dispatches the stored tool with the stored arguments inside an engine
+//! turn of the action's thread from the `cli` origin, since the approval came
+//! from the owner at this Mac. A tool the registry no longer holds (its
+//! `[grants]` row was removed) answers the registry's unknown-tool error.
+//! Test: the seam, `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`;
+//! the live run is a macOS manual check (Touch ID, #13321).
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use trusty_code::tools::ToolResult;
+
+use super::store::StoredAction;
+use crate::ask::AskEngine;
+use crate::ask::about_me::AboutTurn;
+use crate::ask::owner_turns::{AskOrigin, AskTurn, in_turn};
+use crate::ask::tools::build_registry_direct;
+use crate::assistants::AssistantHome;
+use crate::channels::accounts::ConfigAccountBinding;
+
+/// Runs one approved action and answers the tool's result.
+#[async_trait]
+pub trait ActionRunner: Send + Sync {
+    /// Run `action`'s stored tool with its stored arguments for `home`.
+    async fn run(&self, home: &AssistantHome, action: &StoredAction) -> ToolResult;
+}
+
+/// The production runner: the instance's own tools, built in this process.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LiveRunner;
+
+#[async_trait]
+impl ActionRunner for LiveRunner {
+    async fn run(&self, home: &AssistantHome, action: &StoredAction) -> ToolResult {
+        match AskEngine::production(home.clone()) {
+            Ok(engine) => engine.run_approved(action).await,
+            Err(e) => ToolResult::err(format!("the assistant's tools could not be built: {e}")),
+        }
+    }
+}
+
+impl AskEngine {
+    /// Dispatch `action` through this engine's unwrapped registry.
+    async fn run_approved(&self, action: &StoredAction) -> ToolResult {
+        let root = match self.project_root() {
+            Ok(root) => root,
+            Err(e) => return ToolResult::err(e.to_string()),
+        };
+        let mcp = match self.mcp_tools(&root).await {
+            Ok(mcp) => mcp,
+            Err(e) => return ToolResult::err(e.to_string()),
+        };
+        let turn = AboutTurn {
+            origin: Some(AskOrigin::Cli),
+            ..AboutTurn::default()
+        };
+        let binding = Arc::new(ConfigAccountBinding::for_home(&self.home));
+        let tools = build_registry_direct(&self.home, &mcp, binding, turn, &action.session);
+        // #13321: the owner approved at this Mac, so the run is a `cli` turn.
+        let ask_turn =
+            AskTurn::engine(action.thread_id.clone(), None).with_origin(Some(AskOrigin::Cli));
+        in_turn(
+            ask_turn,
+            tools.registry.dispatch(&action.tool, action.args.clone()),
+        )
+        .await
+    }
+}
