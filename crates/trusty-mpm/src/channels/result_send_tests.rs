@@ -213,7 +213,7 @@ impl ResultEnv for Fake {
 
 fn posted(ts: &str) -> Posted {
     Posted {
-        channel: "D0OWNERDM".into(),
+        channel: "DOWNERDM".into(),
         ts: ts.into(),
     }
 }
@@ -253,7 +253,7 @@ fn a_result_with_a_recipient_field_is_refused() {
         let tmp = temp();
         let fake = Fake::new(tmp.path());
         let mut p = params("inst/task-1", "done");
-        p[field] = json!("U0SOMEONE");
+        p[field] = json!("USOMEONE");
         let err = result_send(&fake, ta(), p);
         assert!(
             matches!(
@@ -279,7 +279,7 @@ fn a_retry_with_the_same_key_posts_once() {
         1,
         "200 OK",
         "",
-        r#"{"ok":true,"channel":"D0OWNERDM","ts":"1.5"}"#,
+        r#"{"ok":true,"channel":"DOWNERDM","ts":"1.5"}"#,
     );
     let mut fake = Fake::new(tmp.path());
     fake.bot = Some(SlackBot::with_base(base));
@@ -287,7 +287,7 @@ fn a_retry_with_the_same_key_posts_once() {
     assert_eq!(first.state, SentState::Posted);
     assert_eq!(
         (first.channel_id.as_str(), first.ts.as_str()),
-        ("D0OWNERDM", "1.5")
+        ("DOWNERDM", "1.5")
     );
     let second = result_send(&fake, ta(), params("inst/task-1", "done")).expect("already");
     assert_eq!(second.state, SentState::AlreadyPosted);
@@ -338,7 +338,7 @@ fn mentions_and_links_are_neutralised() {
     let tmp = temp();
     let fake = Fake::new(tmp.path());
     let body = "hi <@U0BOSS> <!channel> <!here> <!everyone> <!subteam^S0TEAM> \
-                <https://evil.example|click> & <#C0GENERAL>";
+                <https://evil.example|click> & <#CGENERAL>";
     let p = json!({ "key": "k1", "label": "<!channel> done", "body": body });
     result_send(&fake, ta(), p).expect("posted");
     let (to, text) = fake.posts().remove(0);
@@ -744,7 +744,7 @@ mod slack_result_tests {
             1,
             "200 OK",
             "",
-            r#"{"ok":true,"channel":"D0OWNERDM","ts":"9.1"}"#,
+            r#"{"ok":true,"channel":"DOWNERDM","ts":"9.1"}"#,
         );
         let token = Secret::new("xoxb-test".to_owned());
         let got = SlackBot::with_base(base).post_result(&token, OWNER, "hello");
@@ -790,7 +790,7 @@ fn plant(fake: &Fake, states: &[RowState], body: &str) {
                 marker: marker("k"),
                 state: *state,
                 route: Some("planted".into()),
-                channel: Some("D0PLANTED".into()),
+                channel: Some("DPLANTED".into()),
                 ts: Some("1.0".into()),
                 code: None,
                 at: "2026-12-11T00:00:00.000Z".into(),
@@ -832,7 +832,7 @@ fn a_planted_row_can_only_suppress_a_post() {
             Ok(sent) => {
                 assert_eq!(want, "already_posted", "{rows:?}");
                 assert_eq!(sent.state, SentState::AlreadyPosted, "{rows:?}");
-                assert_eq!(sent.channel_id, "D0PLANTED", "{rows:?}");
+                assert_eq!(sent.channel_id, "DPLANTED", "{rows:?}");
             }
             Err(e) => assert_eq!(e.code(), want, "{rows:?}"),
         }
