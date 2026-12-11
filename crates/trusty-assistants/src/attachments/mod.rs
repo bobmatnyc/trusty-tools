@@ -21,6 +21,8 @@
 //!     somewhere they never agreed to.
 //!   - [`markdown`] is the ask path's one write (#12832): markdown text,
 //!     named by code, written atomically into a session's directory.
+//!     `revise` (#12795) rewrites such a file in place and keeps the prior
+//!     bytes as a restorable revision.
 //!   - [`model_input`] turns stored rows into the text a turn hands the model,
 //!     and reads the `[[attachment:<id>]]` markers back out of a persisted
 //!     turn so a reload can rebuild the cards.
@@ -51,14 +53,17 @@ pub mod manifest;
 // #12832: the ask path's one write — markdown into the thread's own folder.
 pub mod markdown;
 pub mod model_input;
+// #12795: in-place revision of the assistant's own markdown file.
+mod revise;
 mod store;
 
 #[cfg(test)]
 mod tests;
 
 pub use error::AttachmentError;
-pub use manifest::Attachment;
+pub use manifest::{ASSISTANT_ORIGIN, Attachment, Revision};
 pub use markdown::{MARKDOWN_MEDIA_TYPE, MAX_MARKDOWN_BYTES};
+pub use revise::{MAX_REVISIONS, REVISIONS_DIR};
 pub use store::{
     AttachmentStore, FALLBACK_MEDIA_TYPE, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TURN,
     UploadedFile,

@@ -74,7 +74,7 @@ impl ReadSavedMarkdownTool {
 }
 
 /// The stored file name of `row`, the name unique within its session.
-fn stored_name(row: &Attachment) -> String {
+pub(super) fn stored_name(row: &Attachment) -> String {
     row.stored_path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -84,7 +84,7 @@ fn stored_name(row: &Attachment) -> String {
 /// #12832: whether `name` is one `save_markdown` can produce; only such names
 /// reach the model outside the fence.
 /// Test: `super::tests::read_saved_tests::an_uploaded_row_with_a_hostile_name_is_never_listed_or_reread`.
-fn is_saved_name(name: &str) -> bool {
+pub(super) fn is_saved_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let plain = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     !bytes.is_empty()
@@ -94,7 +94,7 @@ fn is_saved_name(name: &str) -> bool {
 }
 
 /// Whether `name` is shaped like a path rather than one file name.
-fn path_like(name: &str) -> bool {
+pub(super) fn path_like(name: &str) -> bool {
     name.contains(['/', '\\']) || name == "." || name == ".." || Path::new(name).is_absolute()
 }
 

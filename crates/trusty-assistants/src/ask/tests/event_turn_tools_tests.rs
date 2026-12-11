@@ -661,8 +661,9 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 
 /// The system prompt exactly as `ask/mod.rs` built it at 2fa2f34224, copied
 /// verbatim, except #13178's one change: the static "Apart from ..., your
-/// tools are read-only" line is now "You cannot run commands."; the pin for
-/// `a_full_turn_prompt_is_unchanged`.
+/// tools are read-only" line is now "You cannot run commands.", and #12795's:
+/// "you cannot edit an existing file" became the `replace` revise sentence;
+/// the pin for `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
@@ -696,9 +697,10 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n\
          Apart from that Markdown save, you cannot create or save a canvas, an image or any \
-         file that is not Markdown, and you cannot edit an existing file. Asked for one of \
-         those, give what you can of it (for example a canvas's text) inline in your reply and \
-         say you cannot save it. Never \
+         file that is not Markdown. Asked for one of those, give what you can of it (for \
+         example a canvas's text) inline in your reply and say you cannot save it. You can \
+         revise a file you saved in this conversation with `save_markdown` and `replace`; read \
+         it first with `read_saved_markdown`. Never \
          link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
          Name as a source only a document, file or URL a tool returned in this turn. A fact the \
          user stated or corrected in this conversation is credited to that message, never to a \

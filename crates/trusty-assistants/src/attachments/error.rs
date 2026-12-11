@@ -92,6 +92,31 @@ pub enum AttachmentError {
     /// Test: `super::tests::markdown_tests::a_symlinked_session_or_manifest_is_refused`.
     #[error("refusing to write through the symbolic link at {path}")]
     SymlinkRefused { path: PathBuf },
+
+    /// #12795: a revise or restore naming no assistant-written markdown file
+    /// of this session, or a revision it does not hold.
+    /// Test: `super::tests::revise_tests::a_revise_refuses_paths_uploads_legacy_rows_and_unknown_names`.
+    #[error("`{name}` cannot be revised: {reason}")]
+    NotRevisable { name: String, reason: String },
+
+    /// #12795: the file's bytes no longer match its manifest row and the
+    /// caller did not read them first.
+    /// Test: `super::tests::revise_tests::an_edited_file_is_revised_only_after_a_read`.
+    #[error("`{name}` changed on disk since it was saved; read it before revising it")]
+    EditedSinceSaved { name: String },
+
+    /// #12795: a revise whose manifest write failed after the file was
+    /// replaced, and whose undo failed too; the prior bytes stay at `kept`.
+    /// Test: `super::tests::revise_tests::a_failed_undo_keeps_the_prior_bytes_and_names_where`.
+    #[error(
+        "revising {path} failed and its prior bytes could not be put back; they are kept at {kept}: {source}"
+    )]
+    UndoFailed {
+        path: PathBuf,
+        kept: PathBuf,
+        #[source]
+        source: Box<AttachmentError>,
+    },
 }
 
 impl AttachmentError {
@@ -112,6 +137,8 @@ impl AttachmentError {
                 | Self::InvalidId(_)
                 | Self::NotFound { .. }
                 | Self::NotMarkdown { .. }
+                | Self::NotRevisable { .. }
+                | Self::EditedSinceSaved { .. }
         )
     }
 }

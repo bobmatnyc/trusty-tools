@@ -42,7 +42,34 @@ use super::error::AttachmentError;
 pub const MANIFEST_FILE: &str = "manifest.json";
 
 /// Schema version written into every manifest.
+///
+/// #12795: still 1; the revise fields are optional and default when absent.
 const SCHEMA_VERSION: u32 = 1;
+
+/// The `origin` recorded on a row the assistant's `save_markdown` wrote.
+///
+/// #12795: only a row with this origin can be revised in place; an upload or a
+/// legacy row (no origin) cannot.
+pub const ASSISTANT_ORIGIN: &str = "assistant";
+
+/// One prior version of a revised file (#12795).
+///
+/// Why: a revision overwrites the file in place, so the bytes it replaced must
+/// stay restorable and the change auditable.
+/// What: the prior bytes' SHA-256 and size, when they were replaced, and the
+/// name of the copy kept under `.revisions/<row id>/` in the session directory.
+/// Test: `super::tests::revise_tests::a_revise_rewrites_the_same_file_and_keeps_the_prior_bytes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revision {
+    /// Lowercase hex SHA-256 of the replaced bytes.
+    pub sha256: String,
+    /// Byte length of the replaced bytes.
+    pub size: u64,
+    /// RFC 3339 time the bytes were replaced.
+    pub replaced_at: String,
+    /// The kept copy's file name inside `.revisions/<row id>/` (`<n>.md`).
+    pub stored: String,
+}
 
 /// One stored attachment, as callers see it.
 ///
@@ -72,32 +99,47 @@ pub struct Attachment {
     pub sha256: String,
     /// Absolute path the bytes were written to.
     pub stored_path: PathBuf,
+    /// #12795: who wrote the row; [`ASSISTANT_ORIGIN`] for an assistant save,
+    /// `None` for an upload or a row written before #12795.
+    pub origin: Option<String>,
+    /// #12795: RFC 3339 time of the last in-place revision, if any.
+    pub updated_at: Option<String>,
+    /// #12795: prior versions, oldest first, at most `super::MAX_REVISIONS`.
+    pub revisions: Vec<Revision>,
 }
 
 /// One row as it is written to disk.
 ///
 /// Why separate from [`Attachment`]: see the module doc — the file records a
 /// NAME, never an absolute path, so the home stays movable.
+/// #12795: `origin`, `updated_at` and `revisions` are optional, so a manifest
+/// written before them still loads and one without them is unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Row {
-    id: String,
-    file_name: String,
-    media_type: String,
-    size: u64,
-    sha256: String,
+pub(super) struct Row {
+    pub(super) id: String,
+    pub(super) file_name: String,
+    pub(super) media_type: String,
+    pub(super) size: u64,
+    pub(super) sha256: String,
     /// The file's name inside the session directory. Equal to `file_name`
     /// except when a same-named file with different content already existed
     /// (see `super::store`).
-    stored_name: String,
-    created_at: String,
+    pub(super) stored_name: String,
+    pub(super) created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) revisions: Vec<Revision>,
 }
 
 /// The on-disk document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Document {
+pub(super) struct Document {
     version: u32,
     session_id: String,
-    attachments: Vec<Row>,
+    pub(super) attachments: Vec<Row>,
 }
 
 /// One session's manifest, bound to the directory that holds it.
@@ -244,10 +286,8 @@ impl Manifest {
         stored_name: &str,
         created_at: &str,
     ) -> Result<Attachment, AttachmentError> {
-        let path = guard.path.clone();
-        self.append_locked(
-            &mut guard.file,
-            &path,
+        self.append_row_with(
+            guard,
             Row {
                 id: id.to_string(),
                 file_name: file_name.to_string(),
@@ -256,44 +296,67 @@ impl Manifest {
                 sha256: sha256.to_string(),
                 stored_name: stored_name.to_string(),
                 created_at: created_at.to_string(),
+                origin: None,
+                updated_at: None,
+                revisions: Vec::new(),
             },
         )
     }
 
-    /// The body of an append, with the lock already held.
-    fn append_locked(
+    /// [`Self::append_with`] for a row the caller built (#12795: the markdown
+    /// save records its `origin`).
+    pub(super) fn append_row_with(
         &self,
-        file: &mut File,
-        path: &Path,
+        guard: &mut ManifestGuard,
         row: Row,
     ) -> Result<Attachment, AttachmentError> {
-        let mut raw = String::new();
-        file.read_to_string(&mut raw)
-            .map_err(|source| AttachmentError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        let mut document = self.decode(&raw, path)?;
+        let mut document = self.load_locked(guard)?;
         document
             .attachments
             .retain(|existing| existing.id != row.id);
         document.attachments.push(row.clone());
-        let encoded = serde_json::to_string_pretty(&document).map_err(|source| {
-            AttachmentError::Manifest {
-                path: path.to_path_buf(),
-                source,
-            }
-        })?;
+        self.store_locked(guard, &document)?;
+        self.hydrate(row)
+    }
+
+    /// The whole document, read under a lock the caller holds (#12795).
+    pub(super) fn load_locked(
+        &self,
+        guard: &mut ManifestGuard,
+    ) -> Result<Document, AttachmentError> {
         let io = |source| AttachmentError::Io {
-            path: path.to_path_buf(),
+            path: guard.path.clone(),
             source,
         };
+        let mut raw = String::new();
+        guard.file.seek(SeekFrom::Start(0)).map_err(io)?;
+        guard.file.read_to_string(&mut raw).map_err(io)?;
+        self.decode(&raw, &guard.path)
+    }
+
+    /// Replace the whole document under a lock the caller holds (#12795).
+    pub(super) fn store_locked(
+        &self,
+        guard: &mut ManifestGuard,
+        document: &Document,
+    ) -> Result<(), AttachmentError> {
+        let path = guard.path.clone();
+        let encoded =
+            serde_json::to_string_pretty(document).map_err(|source| AttachmentError::Manifest {
+                path: path.clone(),
+                source,
+            })?;
+        let io = |source| AttachmentError::Io {
+            path: path.clone(),
+            source,
+        };
+        let file: &mut File = &mut guard.file;
         file.seek(SeekFrom::Start(0)).map_err(io)?;
         file.set_len(0).map_err(io)?;
         file.write_all(encoded.as_bytes()).map_err(io)?;
         file.write_all(b"\n").map_err(io)?;
         file.flush().map_err(io)?;
-        self.hydrate(row)
+        Ok(())
     }
 
     /// Decode a manifest body, treating an EMPTY file as a fresh session.
@@ -331,7 +394,7 @@ impl Manifest {
     /// see.
     /// Test: `super::tests::manifest_tests::an_absolute_stored_name_is_refused`,
     /// `super::tests::manifest_tests::a_traversal_stored_name_is_refused`.
-    fn hydrate(&self, row: Row) -> Result<Attachment, AttachmentError> {
+    pub(super) fn hydrate(&self, row: Row) -> Result<Attachment, AttachmentError> {
         let stored_name = super::store::single_segment(&row.stored_name).map_err(|reason| {
             AttachmentError::TamperedManifest {
                 path: self.path(),
@@ -350,6 +413,9 @@ impl Manifest {
             size: row.size,
             sha256: row.sha256,
             stored_path: self.session_dir.join(stored_name),
+            origin: row.origin,
+            updated_at: row.updated_at,
+            revisions: row.revisions,
         })
     }
 }
