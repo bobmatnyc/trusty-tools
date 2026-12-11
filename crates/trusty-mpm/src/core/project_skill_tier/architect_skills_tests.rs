@@ -269,7 +269,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-tmux-ops",
-            "859ae04bd5e6e68ca1b6bf681b920fbd9e69824e81c35a2fe3856307edb38498",
+            "3fa3da7cc4b59236b420753bb1e02201da7b49719e2b413fe19ef31f06224072",
         ),
         (
             "architect-operating-rules",
