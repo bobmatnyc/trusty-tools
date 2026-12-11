@@ -572,3 +572,53 @@ fn a_slack_result_after_a_successful_slack_call_is_unchanged() {
         assert_eq!(checked_for(reply, question, &calls), reply, "{question}");
     }
 }
+
+/// Why: #13309 cases 1 and 2 — one successful Slack call backs both a real
+/// result and a real zero, so the guard must not flag either.
+/// What: a non-zero and two zero-count answers after a lone ok Slack call.
+#[test]
+fn a_real_or_zero_slack_result_after_a_lone_successful_call_is_unchanged() {
+    for reply in [
+        "Slack search returned 3 messages containing \"update\"; the latest is from Dana on \
+         Monday.",
+        SLACK_COUNT_A,
+        "Slack found no messages containing update in the last 7 days.",
+    ] {
+        let calls = [slack_search(true)];
+        assert_eq!(checked_for(reply, SLACK_COUNT_Q, &calls), reply);
+    }
+}
+
+/// Why: #13309 case 4 — with no Slack tool offered there is no Slack call,
+/// so an invented result or a Slack-failure claim must not stand unqualified.
+/// What: the guard reads only the call log, so "not offered" is tested as
+/// "not called", alone and beside an unrelated successful call.
+#[test]
+fn an_unavailable_slack_tool_with_no_call_gets_the_no_slack_line() {
+    let question = "Search Slack for messages about the launch.";
+    for reply in [
+        "Slack is unavailable in this session, so I could not search it.",
+        "Slack isn't configured for this assistant.",
+        "I found 4 Slack messages mentioning the launch.",
+    ] {
+        for calls in [vec![], vec![succeeded(CALENDAR_TOOL_NAME)]] {
+            let answer = checked_for(reply, question, &calls);
+            assert!(answer.starts_with(reply), "{answer}");
+            assert!(answer.ends_with(NO_SLACK), "{reply} -> {answer}");
+            assert_eq!(answer.matches(NO_SLACK).count(), 1, "{answer}");
+        }
+    }
+}
+
+/// Why: #13309 case 5 — a refusal states no Slack result, so it reaches the
+/// owner unchanged and carries no invented result.
+#[test]
+fn a_slack_refusal_with_no_call_is_unchanged() {
+    for reply in [
+        "I can't search Slack for that.",
+        "I won't search Slack for private messages; ask the channel owner instead.",
+        "I'm not able to search Slack in this conversation, so I have no count to give.",
+    ] {
+        assert_eq!(checked_for(reply, SLACK_COUNT_Q, &[]), reply);
+    }
+}
