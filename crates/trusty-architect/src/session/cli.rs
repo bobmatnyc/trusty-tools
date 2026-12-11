@@ -1,7 +1,7 @@
 //! `trusty-architect-session`: `effort-governor`, `effort-send`,
-//! `turn-active`, `architect-idle` (#12289).
+//! `turn-active`, `architect-idle`, `posted`, `relaunch-brief` (#12289).
 //!
-//! Why: one binary in place of the four scripts, with their arguments,
+//! Why: one binary in place of the scripts, with their arguments,
 //! stdout lines and exit codes.
 //! What: [`run`] dispatches on the verb. The state file is `EFFORT_STATE`,
 //! else `<checkout>/inbox/effort-state.json`; the ledger is `USAGE_LEDGER`,
@@ -96,11 +96,15 @@ pub fn run(argv: &[String], d: &Deps<'_>) -> Outcome {
         Some(v @ "effort-send") => send(v, rest, d),
         Some("turn-active") => turn_active(d),
         Some(v @ "architect-idle") => idle(v, rest, d),
+        // #12289 W3a-1b: posted.sh reads the pane; no key leaves this verb.
+        Some("posted") => super::posted::posted(rest, d.tmux),
+        Some("relaunch-brief") => super::brief::run(rest),
         _ => done(
             String::new(),
             format!(
                 "usage: {PROG} effort-governor [--sessions a,b] [--commit SESSION LEVEL] | \
                  effort-send <session> <level> | turn-active | architect-idle [transcript] | \
+                 posted <session> <since HH:MMZ> [self-name] | relaunch-brief sync|render ... | \
                  session-relaunch ... | self-clear [--live] | fleet-restart ... | ctx-cycle ...\n"
             ),
             2,

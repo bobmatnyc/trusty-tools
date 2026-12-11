@@ -24,7 +24,8 @@
 //! own digest record no longer verifies the resume; silent fallbacks warn
 //! (`ctx-cycle: warning: ...`); a crash is one `ctx-cycle: <Class>: <text>`
 //! line, exit 1; a failed tmux call's message carries its exit code, not
-//! tmux's stderr.
+//! tmux's stderr; gate 7 fails closed on an unreadable `ctx-cycle.jsonl` or
+//! a live clear row whose `ts` does not parse (the script counts neither).
 //! Test: `tests/ctxcycle_parity.rs`, `tests/session_dry_run.rs`.
 
 mod args;
@@ -187,16 +188,22 @@ impl Cx<'_> {
     /// file, a bad line or a line that is not an object warns once per read
     /// (the script skips silently, or crashes on a non-object later).
     pub(crate) fn read_jsonl(&self, path: &Path) -> Vec<Json> {
+        self.try_read_jsonl(path).unwrap_or_else(|e| {
+            self.warn(&format!(
+                "{} is unreadable ({e}); read as empty",
+                path.display()
+            ));
+            Vec::new()
+        })
+    }
+
+    /// [`Cx::read_jsonl`] that hands back a read error other than NotFound
+    /// (a missing file is no rows). #12289 D6: gate 7 fails closed on it.
+    pub(crate) fn try_read_jsonl(&self, path: &Path) -> std::io::Result<Vec<Json>> {
         let text = match std::fs::read(path) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-            Err(e) => {
-                self.warn(&format!(
-                    "{} is unreadable ({e}); read as empty",
-                    path.display()
-                ));
-                return Vec::new();
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
         };
         let mut rows = Vec::new();
         let mut bad = 0;
@@ -212,7 +219,7 @@ impl Cx<'_> {
                 path.display()
             ));
         }
-        rows
+        Ok(rows)
     }
 
     /// The ctx-watch readers' warning sink: their lines go to stderr as they are.

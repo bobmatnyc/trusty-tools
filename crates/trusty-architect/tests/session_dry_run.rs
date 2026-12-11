@@ -166,6 +166,35 @@ fn the_binary_wires_the_dry_run_sender() {
     );
 }
 
+/// Why: #12289 W3a-1b D5: `posted` and `relaunch-brief` only read; the AC1
+/// guards must cover their files and find no key path in them.
+/// What: both files are among the scanned session sources; neither names the
+/// sender trait, a send-keys verb, a `.send(` call or `send_line(`, and the
+/// verb table hands `posted` the read seam only.
+/// Test: this test.
+#[test]
+fn the_posted_and_brief_ports_hold_no_key_sender() {
+    let sources = session_sources();
+    for leaf in ["posted.rs", "brief.rs"] {
+        let (_, text) = sources
+            .iter()
+            .find(|(p, _)| p.ends_with(leaf))
+            .unwrap_or_else(|| panic!("{leaf} is not scanned"));
+        // #12289: code shapes of a key path (the trait, the verb, a send call,
+        // ctx-cycle's two-step send), never prose such as "no key sender".
+        for needle in [
+            ["Pane", "Sender"].concat(),
+            ["send", "-keys"].concat(),
+            [".se", "nd("].concat(),
+            ["send", "_line("].concat(),
+        ] {
+            assert!(!text.contains(&needle), "{leaf} names {needle}");
+        }
+    }
+    let cli = crate_file("src/session/cli.rs");
+    assert!(cli.contains("super::posted::posted(rest, d.tmux)"));
+}
+
 /// Every `.rs` file under `src/session`, recursively (#12289 W3a-3: `ctx_cycle/`).
 fn session_sources() -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();

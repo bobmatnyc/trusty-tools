@@ -6,7 +6,7 @@
 //! `ctx-cycle.jsonl` and the schedule; [`pane_gates`] runs gates 4-6 from
 //! three pane captures five seconds apart. Each gate is `{n, name, ok, detail}`.
 //! Test: `tests/ctxcycle_parity.rs` (the `gate-*` and `il-fresh-*` cases),
-//! `owed_exact_names_the_first_vague_entry`.
+//! `owed_exact_names_the_first_vague_entry`, `gate7_fails_closed_on_an_unreadable_cycle_log`.
 
 use crate::classify::parse_pane;
 use crate::ctxwatch::{Thresholds, parse_iso_value, py_str, read_il, state_path_for};
@@ -155,6 +155,56 @@ fn listed(v: Option<&Json>, x: &str) -> Result<bool, Fail> {
     }
 }
 
+/// Gate 7, `rate-limit`: this session's live exit-0 clears in the last hour and day.
+///
+/// Why: #12289 D6: the script read an unreadable log as no clears and a row
+/// whose `ts` does not parse as 1970, so both passed the limit (fail open).
+/// What: counts the rows of `ctx-cycle.jsonl` for `name` with `live` true
+/// and `exit` 0 against `rate_per_hour` and `rate_per_day`. A read error
+/// other than NotFound (warned once), or any such row without a parsable
+/// `ts`, fails the gate. A line that is not a JSON object is still skipped.
+/// Test: `gate7_fails_closed_on_an_unreadable_cycle_log`,
+/// `gate7_fails_closed_on_a_live_row_without_a_parsable_ts`,
+/// `gate7_fails_closed_at_the_regate_before_clear`.
+fn rate_limit(cx: &Cx<'_>, name: &str, th: &Thresholds, now: f64) -> Result<Gate, Fail> {
+    let fail = |detail: String| -> Result<Gate, Fail> { Ok(gate(7, "rate-limit", false, detail)) };
+    let rows = match cx.try_read_jsonl(&cx.p.jsonl) {
+        Ok(rows) => rows,
+        Err(e) => {
+            let shown = cx.p.jsonl.display();
+            cx.warn(&format!(
+                "{shown} is unreadable ({e}); gate 7 rate-limit fails closed"
+            ));
+            return fail(format!("{shown} is unreadable: clears cannot be counted"));
+        }
+    };
+    let (mut stamps, mut bad) = (Vec::new(), 0usize);
+    for r in rows.iter().filter(|r| {
+        r.get("session").and_then(Json::as_str) == Some(name)
+            && r.get("live").is_some_and(Json::truthy)
+            && r.get("exit").and_then(crate::ctxwatch::num) == Some(0.0)
+    }) {
+        match parse_iso_value(r.get("ts")) {
+            Some(t) => stamps.push(t),
+            None => bad += 1,
+        }
+    }
+    if bad > 0 {
+        return fail(format!(
+            "{bad} live clear row(s) without a parsable ts: clears cannot be counted"
+        ));
+    }
+    let hour = stamps.iter().filter(|t| now - **t < 3600.0).count();
+    let day = stamps.iter().filter(|t| now - **t < 86400.0).count();
+    let ok = (hour as f64) < th.num("rate_per_hour")? && (day as f64) < th.num("rate_per_day")?;
+    Ok(gate(
+        7,
+        "rate-limit",
+        ok,
+        format!("{hour} clears in 60 min, {day} in 24 h"),
+    ))
+}
+
 /// `il_gates(entry, sched, th, now, signal)`: gates 1-3, 7 and 8, and the IL.
 pub(crate) fn il_gates(
     cx: &Cx<'_>,
@@ -184,25 +234,7 @@ pub(crate) fn il_gates(
             "session.crons missing"
         },
     ));
-    let stamps: Vec<f64> = cx
-        .read_jsonl(&cx.p.jsonl)
-        .iter()
-        .filter(|r| {
-            r.get("session").and_then(Json::as_str) == Some(name.as_str())
-                && r.get("live").is_some_and(Json::truthy)
-                && r.get("exit").and_then(crate::ctxwatch::num) == Some(0.0)
-        })
-        .map(|r| parse_iso_value(r.get("ts")).unwrap_or(0.0))
-        .collect();
-    let hour = stamps.iter().filter(|t| now - **t < 3600.0).count();
-    let day = stamps.iter().filter(|t| now - **t < 86400.0).count();
-    let ok = (hour as f64) < th.num("rate_per_hour")? && (day as f64) < th.num("rate_per_day")?;
-    g.push(gate(
-        7,
-        "rate-limit",
-        ok,
-        format!("{hour} clears in 60 min, {day} in 24 h"),
-    ));
+    g.push(rate_limit(cx, &name, th, now)?);
     let blocked = listed(sched.get("paused_sessions"), &name)?
         || listed(sched.get("do_not_clear"), &name)?
         || listed(sched.get("do_not_clear"), &project)?;

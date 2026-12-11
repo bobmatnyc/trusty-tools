@@ -1,9 +1,10 @@
 //! `trusty-architect-session effort-governor | effort-send | turn-active |
 //! architect-idle | session-relaunch | self-clear | fleet-restart |
-//! ctx-cycle | init | doctor | architect-start | architect-config`: the Rust
-//! port of `effort-governor.py`, `effort-send.sh`, `turn-active.py`,
-//! `architect-idle.py`, `session-relaunch.sh`, `self-clear.sh`,
-//! `fleet-restart.sh` and `ctx-cycle.py` (#12289), of `init.sh`,
+//! ctx-cycle | posted | relaunch-brief | init | doctor | architect-start |
+//! architect-config`: the Rust port of `effort-governor.py`,
+//! `effort-send.sh`, `turn-active.py`, `architect-idle.py`,
+//! `session-relaunch.sh`, `self-clear.sh`, `fleet-restart.sh`,
+//! `ctx-cycle.py`, `posted.sh` and `relaunch_brief.py` (#12289), of `init.sh`,
 //! `doctor.sh` and `architect-start.sh` (#12290 W3b-1), and of
 //! `architect_config.py`'s command line (#12433).
 //!

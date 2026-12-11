@@ -788,3 +788,119 @@ fn a_bad_cycle_log_line_warns_once() {
         warns[0]
     );
 }
+
+/// The live row a `ctx-cycle.jsonl` must not hide: this session's, exit 0,
+/// with a `ts` that does not parse.
+const BAD_TS_ROW: &str =
+    "{\"ts\": \"not a time\", \"session\": \"tm-x\", \"live\": true, \"exit\": 0}\n";
+
+/// Why: #12289 D6: gate 7 counts this session's live clears; a log it
+/// cannot read must stop the cycle, not read as no clears at all.
+/// What: `ctx-cycle.jsonl` is a directory (a read error other than
+/// NotFound) in the happy live world: no key reaches the recording live
+/// sender, the run fails, and stderr names gate 7 failing closed.
+/// Test: this test.
+#[test]
+fn gate7_fails_closed_on_an_unreadable_cycle_log() {
+    let (_dir, world) = build(&case_named("live-happy"), 1_792_216_800.0);
+    std::fs::create_dir_all(world.path("cycle.jsonl")).expect("mkdir");
+    let out = replay(
+        &world,
+        &live_argv(),
+        &Keys(&world),
+        None,
+        Some(Path::new(CK)),
+    );
+    assert_eq!(sent_keys(&world), 0, "{}{}", out.stdout, out.stderr);
+    assert_ne!(out.code, 0, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("gate 7 rate-limit fails closed"),
+        "{}",
+        out.stderr
+    );
+}
+
+/// Why: #12289 D6: a live clear whose `ts` does not parse was read as
+/// 1970 and dropped from the count, so the rate limit passed.
+/// What: one such row for `tm-x`: exit 3 at gate 7, no key sent.
+/// Test: this test.
+#[test]
+fn gate7_fails_closed_on_a_live_row_without_a_parsable_ts() {
+    let (_dir, world) = build(&case_named("live-happy"), 1_792_216_800.0);
+    world.write("cycle.jsonl", BAD_TS_ROW, false);
+    let out = replay(
+        &world,
+        &live_argv(),
+        &Keys(&world),
+        None,
+        Some(Path::new(CK)),
+    );
+    assert_eq!(sent_keys(&world), 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(out.code, 3, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "EXIT 3 tm-x S1 live: gate failed: 7 rate-limit: 1 live clear row(s) without a parsable ts: clears cannot be counted\n"
+    );
+}
+
+/// The stub datg that writes [`BAD_TS_ROW`] on its third `fresh` call, the
+/// re-gate before `/clear`: the first is gate 1, the second
+/// `write_checkpoint`'s own freshness check (`steps.rs`).
+struct RegateDatg<'a>(&'a World, Cell<usize>);
+
+impl CycleDatg for RegateDatg<'_> {
+    fn datg(&self, project: &str, args: &[&str], state_dir: &Path) -> (i32, String) {
+        if args == ["fresh"] {
+            self.1.set(self.1.get() + 1);
+            // #12289: call 3 is the re-gate's gate 1, so only the re-gate sees the row.
+            if self.1.get() == 3 {
+                self.0.write("cycle.jsonl", BAD_TS_ROW, true);
+            }
+        }
+        StubDatg.datg(project, args, state_dir)
+    }
+}
+
+/// Why: #12289 D6: the re-gate right before `/clear` is the last check;
+/// it must fail closed on gate 7 as the first pass does.
+/// What: the first gate pass sees a clean log; the bad row lands before
+/// the re-gate: exit 3 `gate failed before /clear`, no key sent.
+/// Test: this test.
+#[test]
+fn gate7_fails_closed_at_the_regate_before_clear() {
+    let (_dir, world) = build(&case_named("live-happy"), 1_792_216_800.0);
+    let w = world.w.clone();
+    let env: Vec<(String, String)> = golden()["env"]
+        .as_object()
+        .expect("env")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().expect("v").replace("<W>", &w)))
+        .collect();
+    let lookup = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let owner = || Err("unused: the schedule names the owner".to_owned());
+    let home = PathBuf::from(&w);
+    let datg = RegateDatg(&world, Cell::new(0));
+    let out = run(
+        &live_argv(),
+        &Deps {
+            tmux: &Reads(&world),
+            sender: &Keys(&world),
+            datg: &datg,
+            clock: &Fake(&world),
+            env: &lookup,
+            checkout: Some(Path::new(CK)),
+            home: &home,
+            alive: &live_pid,
+            owner: &owner,
+        },
+    );
+    assert_eq!(sent_keys(&world), 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(datg.1.get(), 3, "gate 1, the checkpoint, then the re-gate");
+    assert_eq!(out.code, 3, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("EXIT 3 tm-x S1 live: gate failed before /clear: 7 rate-limit: "),
+        "{}",
+        out.stdout
+    );
+}
