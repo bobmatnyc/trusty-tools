@@ -14,9 +14,10 @@
 //! every `&`, `<`, `>` escaped, so no `<@U..>`, `<!channel>`, `<!here>`,
 //! `<!subteam^..>` or `<url|text>` span survives) of at most
 //! [`MAX_TEXT_BYTES`]; the post-read caller recheck; the locked ledger
-//! (same key and content posted: `already_posted`; other content:
-//! `key_conflict`; `pending`/`unknown`: `send_outcome_unknown`, never a
-//! blind repost — the DM-history read that resolves it is S2); the one
+//! (any row with other content: `key_conflict`; any `posted` row:
+//! `already_posted`; an unresolved attempt: `send_outcome_unknown`, never a
+//! blind repost — the DM-history read that resolves it is S2; see
+//! `result_ledger::settle`); the one
 //! Slack route listing `result` ([`pick_destination`]); the bot ref and
 //! token; a synced `pending` row; the post (unfurls off); the outcome row.
 //! Each refusal writes one channel audit line and returns a [`ResultError`]
@@ -27,6 +28,11 @@
 //! It does not prove that program wrote the request bytes. That gap is
 //! accepted (#13316); the destination is fixed and the text neutralised, so
 //! a forged request can at most post one labeled DM to the owner.
+//! Ledger guarantee (#13316 D80 (a)): a same-user write to the ledger may
+//! cause at most a duplicate of the caller's own same-key, same-content
+//! result to the same destination; never a redirect, never new content.
+//! Truncating or unlinking `results.jsonl` allows one such duplicate on
+//! retry; sealing it is a follow-up.
 //! Blocking: the daemon runs it on the blocking pool.
 //! Test: `result_send_tests.rs`.
 
@@ -36,7 +42,9 @@ use trusty_channels::policy::{Channel, MessageKind, Route};
 use trusty_common::credentials::Secret;
 use trusty_common::slack_format::mrkdwn_escape;
 
-use crate::channels::result_ledger::{LEDGER_VERSION, LedgerRow, LedgerSession, RowState, now};
+use crate::channels::result_ledger::{
+    KeyState, LEDGER_VERSION, LedgerRow, LedgerSession, RowState, now, settle,
+};
 use crate::channels::slack_bot::{Posted, SendFailure};
 
 /// The JSON-RPC method; socket only, no HTTP route (#13316 ruling).
@@ -256,7 +264,12 @@ pub trait ResultEnv {
 /// `a_pending_or_unknown_key_is_not_reposted`, `every_pre_post_failure_sends_nothing`,
 /// `a_rejected_post_records_rejected_and_a_retry_posts`,
 /// `an_unknown_post_records_unknown_and_never_posted`,
-/// `a_failed_pending_write_sends_nothing`, `an_overlong_final_text_is_refused_untruncated`.
+/// `a_failed_pending_write_sends_nothing`, `an_overlong_final_text_is_refused_untruncated`,
+/// `a_planted_row_can_only_suppress_a_post`,
+/// `a_failed_rejected_write_keeps_the_key_unresolved`,
+/// `an_audit_write_failure_still_refuses_and_sends_nothing`,
+/// `a_held_ledger_lock_refuses_and_sends_nothing`,
+/// `two_concurrent_sends_of_one_key_post_once`.
 pub fn result_send(
     env: &dyn ResultEnv,
     caller: Result<String, String>,
@@ -295,21 +308,22 @@ fn run(
     env.recheck().map_err(ResultError::CallerUnproven)?;
     let mut ledger = env.ledger().map_err(ResultError::LedgerUnavailable)?;
     let hash = content_hash(&req.label, &req.body);
-    if let Some(row) = ledger.latest(&caller, &req.key) {
-        if row.hash != hash {
-            return Err(ResultError::KeyConflict(req.key.clone()));
+    let history = ledger.history(&caller, &req.key);
+    // #13316: any row naming other content refuses the key, never reposts.
+    if history.iter().any(|r| r.hash != hash) {
+        return Err(ResultError::KeyConflict(req.key.clone()));
+    }
+    // #13316 critic D7z: a `posted` row is final whatever follows it.
+    match settle(&history) {
+        KeyState::Posted(row) => return Ok(already_posted(&req.key, *row)),
+        // #13316 Q6: only a DM-history read may resolve this (S2).
+        KeyState::Unresolved => {
+            return Err(ResultError::SendOutcomeUnknown(format!(
+                "key {:?} has an unresolved earlier send; it is not reposted",
+                req.key
+            )));
         }
-        match row.state {
-            RowState::Posted => return Ok(already_posted(&req.key, row)),
-            // #13316 Q6: only a DM-history read may resolve these (S2).
-            RowState::Pending | RowState::Unknown => {
-                return Err(ResultError::SendOutcomeUnknown(format!(
-                    "key {:?} has an unresolved earlier send; it is not reposted",
-                    req.key
-                )));
-            }
-            RowState::Rejected => {}
-        }
+        KeyState::Fresh | KeyState::Reopened => {}
     }
     let route = env.destination().map_err(ResultError::PolicyRefused)?;
     route.recipient().clone_into(to);
