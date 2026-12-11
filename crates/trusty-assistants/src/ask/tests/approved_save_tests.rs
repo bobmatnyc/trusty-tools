@@ -136,9 +136,11 @@ async fn a_category_save_without_approval_writes_nothing() {
     let (home, project) = project_home(&tmp);
     let attachments = home.attachments_dir();
     let before = (snapshot(&project), snapshot(&attachments));
+    // #12795: the model claims the pending path it read in `owner_display`.
+    let claim = format!("I saved the brief to media/briefs/{}.md.", brief_id());
     let steps = vec![
         tool_call(SAVE_MARKDOWN_TOOL_NAME, brief_args()),
-        text("I saved the brief to briefs/q4-brief.md."),
+        text(&claim),
     ];
     let llm = Arc::new(Scripted::new(steps));
     let answer = AskEngine::new(home.clone(), llm)
