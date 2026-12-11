@@ -27,6 +27,14 @@
 //! [`TaCaller::Unproven`] with a distinct [`UnprovenReason`] and exactly one
 //! audit line. No route calls this yet (S1 adds the routes); every function
 //! here blocks, so a caller runs it on the blocking pool.
+//!
+//! Guarantee: `Proven` means the pinned `ta ask-daemon` held the connecting
+//! pid at check and at recheck time. It does NOT prove `ta` wrote the
+//! request bytes: a same-user process can connect, fork a child that keeps
+//! the fd, then exec the real `ta ask-daemon x` in the connecting pid; code
+//! injected through `DYLD_INSERT_LIBRARIES`/`LD_PRELOAD`, or ptrace of an
+//! unsigned dev binary, is the same class. S1 must add a channel-bound
+//! element before this proof authorises result content. See #13316.
 //! Test: `ta_caller_proof_tests.rs`.
 
 use std::io::Read as _;
@@ -523,6 +531,7 @@ pub(crate) fn prove_with(
 /// Any difference is `RecheckMismatch`, audited once.
 /// Test: `a_recheck_after_the_exe_changed_is_refused_caller_unproven`,
 /// `a_recheck_after_the_argv_changed_is_refused_caller_unproven`,
+/// `a_recheck_after_the_identity_changed_is_refused`,
 /// `a_recheck_of_the_same_process_stays_proven`.
 pub(crate) fn recheck_with(
     proven: &ProvenTa,
