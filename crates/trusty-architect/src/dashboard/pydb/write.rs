@@ -19,8 +19,9 @@
 use std::io::Read;
 
 use super::checks::{
-    check_prefix_open, check_question, check_recommended, check_set_new, check_settings_level,
-    check_site, check_steps, check_task_goal_projects, check_task_progress, validate,
+    check_inline_command, check_prefix_open, check_question, check_recommended, check_set_new,
+    check_settings_level, check_site, check_steps, check_task_goal_projects, check_task_progress,
+    validate,
 };
 use super::normalize::{
     default_item_fields, has_specs, normalize_options, normalize_specs, normalize_subs,
@@ -175,6 +176,7 @@ pub(crate) fn set_or_update(
             check_task_goal_projects(ctx, cmd, &idv, &data)?;
             warn_no_task(ctx, cmd, &idv, &data)?;
             check_recommended(ctx, cmd, &idv, &mut data)?;
+            check_inline_command(ctx, cmd, &idv, &data)?; // #12294 C3
             let title = get(&data, "title").map_or(String::new(), crate::pyval::py_str);
             if cmd == "update"
                 && matches!(data, PyValue::Dict(_))
@@ -294,6 +296,7 @@ pub(crate) fn create(
         data = normalize_specs(normalize_subs(normalize_options(data)?)?, &ctx.tail_host);
         warn_level(ctx, &n, &data);
         check_recommended(ctx, "create", &nv, &mut data)?;
+        check_inline_command(ctx, "create", &nv, &data)?; // #12294 C3
         data = stamp_task(ctx, "create", &nv, data)?;
         if matches!(data, PyValue::Dict(_)) && !get(&data, "updated").is_some_and(truthy) {
             let created = get(&data, "created").filter(|v| truthy(v)).cloned();

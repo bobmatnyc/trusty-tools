@@ -8,11 +8,13 @@
 //! What: [`check_steps`], [`check_task_progress`], [`check_task_goal_projects`],
 //! [`check_question`], [`check_settings_level`], [`check_site`],
 //! [`check_recommended`] (sets the one flag a "(Recommended)" label names),
+//! [`check_inline_command`] (#12294 C3: the owner-item text rules),
 //! [`check_prefix_open`], [`check_set_new`], [`check_ops`] (a batch), and the
 //! `validate` readers [`untracked_open_tasks`], [`has_goal_projects`] and
 //! [`task_link_warnings`].
 //! Test: `dashboard_db_recordings_replay_clean_against_the_port` (`refusals`,
-//! `batch-*`), `every_write_refusal_leaves_the_store_unchanged`.
+//! `batch-*`), `every_write_refusal_leaves_the_store_unchanged`,
+//! `dashboard_db_inline_command_matches_the_freeze_goldens`.
 
 use super::{Ctx, Fail, R, dict, has_key, id_digit, merge, refuse, s, set};
 use crate::dashboard::pyqual;
@@ -365,6 +367,73 @@ pub(crate) fn check_set_new(
     }
 }
 
+/// `OWNER_KINDS` of `owner_item_check.py`.
+const OWNER_KINDS: [&str; 4] = ["decision", "action", "blocker", "question"];
+
+/// `item_text_fields(data)`: `(field, text)` for the string fields the owner
+/// reads: `title`, `summary`, `detail`, each step's `title`/`detail` and each
+/// option's `desc`. A non-string value is skipped (the script's rules pass it).
+fn owner_text_fields(data: &PyValue) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = ["title", "summary", "detail"]
+        .into_iter()
+        .filter_map(|k| match get(data, k) {
+            Some(PyValue::Str(t)) => Some((k.to_owned(), t.clone())),
+            _ => None,
+        })
+        .collect();
+    for (key, sub) in [
+        ("steps", &["title", "detail"][..]),
+        ("options", &["desc"][..]),
+    ] {
+        let Some(PyValue::List(xs)) = get(data, key) else {
+            continue;
+        };
+        for (i, x) in xs.iter().enumerate() {
+            for f in sub {
+                if let Some(PyValue::Str(t)) = get(x, f) {
+                    out.push((format!("{key}[{i}].{f}"), t.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Why: a command the owner is asked to run must render as a copy box, and
+/// an owner item's title or summary is never cut (Bob 2026-12-07, #12294 C3).
+/// What: `check_inline_command(store, op, doc_id, data)` at freeze
+/// 2b2096bf06: for a `decision`/`action`/`blocker`/`question` item (the
+/// write's `kind`, else on an `update` the stored one; a missing document
+/// passes), [`crate::il::owner_item::refusal`] over the written fields only.
+/// Test: `dashboard_db_inline_command_matches_the_freeze_goldens`.
+pub(crate) fn check_inline_command(ctx: &Ctx, op: &str, id: &PyValue, data: &PyValue) -> R<()> {
+    if !matches!(data, PyValue::Dict(_)) {
+        return Ok(());
+    }
+    let mut kind = get(data, "kind")
+        .filter(|k| !matches!(k, PyValue::Null))
+        .cloned();
+    if kind.is_none() && op == "update" {
+        match ctx.get("items", id) {
+            Ok(doc) => kind = get(&doc.data, "kind").cloned(),
+            Err(e) if e.http().is_some() => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if !matches!(&kind, Some(PyValue::Str(k)) if OWNER_KINDS.contains(&k.as_str())) {
+        return Ok(());
+    }
+    let fields = owner_text_fields(data);
+    let pairs: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|(f, t)| (f.as_str(), t.as_str()))
+        .collect();
+    match crate::il::owner_item::refusal(&pairs) {
+        Some(why) => refuse(format!("item {}: {why}", id_text(id))),
+        None => Ok(()),
+    }
+}
+
 /// `check_ops(ops, store)`: each `set`/`update` op's collection checks, in order.
 pub(crate) fn check_ops(ctx: &Ctx, ops: &mut PyValue) -> R<()> {
     let PyValue::List(list) = ops else {
@@ -388,6 +457,7 @@ pub(crate) fn check_ops(ctx: &Ctx, ops: &mut PyValue) -> R<()> {
             check_task_goal_projects(ctx, &kind, &id, &data)?;
             super::warn::warn_no_task(ctx, &kind, &id, &data)?;
             check_recommended(ctx, &kind, &id, &mut data)?;
+            check_inline_command(ctx, &kind, &id, &data)?; // #12294 C3
             if has_key(op, "data") {
                 *op = set(op, "data", data);
             }

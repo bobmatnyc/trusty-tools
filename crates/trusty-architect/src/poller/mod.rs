@@ -30,6 +30,8 @@
 //! `tests/cycle_loop.rs`, `tests/state_session.rs`, `tests/watchdog_ported.rs`,
 //! `tests/d5r_shadow.rs`, `tests/p1b_ported.rs`, `tests/parity_p1b.rs`.
 
+// #12294 C3: fleet-poll.py account_change_alerts, unwired until the cutover (#12301).
+pub mod account_change;
 mod architect;
 pub mod auto_sleep; // #12301: the sleep-timer port, unwired until the poller flip.
 mod band;
@@ -67,7 +69,9 @@ mod sink;
 pub mod skip;
 pub mod slack;
 mod state;
+// #12294 C3: fleet-poll.py tailscale_alerts, unwired until the cutover (#12301).
 pub mod steps;
+pub mod tailscale;
 pub mod token;
 mod triage;
 pub mod triage_rules;

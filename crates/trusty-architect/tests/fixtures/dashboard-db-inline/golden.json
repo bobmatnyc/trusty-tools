@@ -1,0 +1,349 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "dashboard-db.py": "32374efd4fb6c1ae36c6e68b36fa6aae8ca8f613",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce"
+  }
+ },
+ "cases": [
+  {
+   "name": "create-detail-inline",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Ship it\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on. To ship, run: git push --force now.\", \"task\": \"T01\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "warning: level_lint [pm]: item D01 detail: tool `git` (line 1)\nwarning: level_lint [pm]: item D01 detail: flag `--force` (line 1)\ndashboard-db: invalid_argument: item D01: detail holds a command outside a copy block: \"run: git push --force now.\" (put it alone in a ``` fenced block)\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "create-title-ellipsis",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Choose the (--dir...\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "warning: level_lint [pm]: item D01 title: flag `--dir` (line 1)\ndashboard-db: invalid_argument: item D01: title ends in an ellipsis (a cut text); write the whole title, or shorten it at a word and put the rest in the detail\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "create-summary-unicode-ellipsis",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Renew\", \"summary\": \"Renew the key \\u2026\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B01: summary ends in an ellipsis (a cut text); write the whole summary, or shorten it at a word and put the rest in the detail\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "create-step-detail",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Fix it\", \"steps\": [{\"title\": \"one\"}, {\"title\": \"two\", \"detail\": \"Run: tm doctor --fix\"}]}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B01: steps[1].detail holds a command outside a copy block: \"Run: tm doctor --fix\" (put it alone in a ``` fenced block)\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "create-option-desc",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Clean up\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\", \"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"use sudo rm -rf /tmp/x first\"}, {\"label\": \"B\", \"desc\": \"leave it\"}]}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\ndashboard-db: invalid_argument: item D01: options[0].desc holds a command outside a copy block: \"rm -rf /tmp/x first\" (put it alone in a ``` fenced block)\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "create-fenced-ok",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Push\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on. Run this:\\n```\\ngit push origin main\\n```\", \"task\": \"T01\", \"options\": [{\"label\": \"Go (Recommended)\"}, {\"label\": \"Wait\"}]}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "warning: level_lint [pm]: item D01 detail: tool `git` (line 3)\nnotice: item D01: set recommended: true on option 'Go (Recommended)' (labelled \"(Recommended)\")\n"
+    }
+   ]
+  },
+  {
+   "name": "create-backtick-ok",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Check\", \"detail\": \"Run `tm doctor --fix` once.\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "warning: level_lint [pm]: item B01 detail: flag `--fix` (line 1)\n"
+    }
+   ]
+  },
+  {
+   "name": "create-non-string-fields-pass",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Check\", \"detail\": 5, \"steps\": [{\"title\": \"a\", \"detail\": [\"git push --force\"]}], \"options\": [{\"label\": \"L\", \"desc\": 7}]}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "update-stored-kind",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Pick a database\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\", \"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"keep it\"}, {\"label\": \"B\", \"desc\": \"move\"}]}"
+    ],
+    [
+     "update",
+     "items",
+     "D01",
+     "--json",
+     "{\"detail\": \"Merge it. gh pr merge 5 --squash when green.\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\n"
+    },
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item D01: detail holds a command outside a copy block: \"gh pr merge 5 --squash when green.\" (put it alone in a ``` fenced block)\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "update-null-kind-reads-stored",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Pick a database\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\", \"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"keep it\"}, {\"label\": \"B\", \"desc\": \"move\"}]}"
+    ],
+    [
+     "update",
+     "items",
+     "D01",
+     "--json",
+     "{\"kind\": null, \"summary\": \"Wait for it...\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\n"
+    },
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item D01: summary ends in an ellipsis (a cut text); write the whole summary, or shorten it at a word and put the rest in the detail\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "update-other-kind-passes",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Pick a database\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\", \"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"keep it\"}, {\"label\": \"B\", \"desc\": \"move\"}]}"
+    ],
+    [
+     "update",
+     "items",
+     "D01",
+     "--json",
+     "{\"kind\": \"info\", \"detail\": \"Merge it. gh pr merge 5 --squash when green.\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\n"
+    },
+    {
+     "rc": 0,
+     "stderr": "warning: level_lint [pm]: item D01 detail: tool `gh` (line 1)\nwarning: level_lint [pm]: item D01 detail: flag `--squash` (line 1)\n"
+    }
+   ]
+  },
+  {
+   "name": "update-checks-only-written-fields",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Pick a database\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\", \"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"keep it\"}, {\"label\": \"B\", \"desc\": \"move\"}]}"
+    ],
+    [
+     "update",
+     "items",
+     "D01",
+     "--json",
+     "{\"title\": \"Pick a database now\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\n"
+    },
+    {
+     "rc": 0,
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "set-question-kind",
+   "steps": [
+    [
+     "set",
+     "items",
+     "Q01",
+     "--allow-id",
+     "--json",
+     "{\"kind\": \"question\", \"title\": \"Which one?\", \"detail\": \"cd ~/src && make\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "warning: item Q01 (kind question) has no `task`; a decision names its T and a blocker names the T it unblocks\ndashboard-db: invalid_argument: item Q01: detail holds a command outside a copy block: \"cd ~/src && make\" (put it alone in a ``` fenced block)\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "batch-update-refused",
+   "steps": [
+    [
+     "create",
+     "items",
+     "D",
+     "--json",
+     "{\"title\": \"Pick a database\", \"detail\": \"The store holds the open items of the owner queue and the page reads them each minute; this choice decides where the queue lives from now on.\", \"task\": \"T01\", \"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"keep it\"}, {\"label\": \"B\", \"desc\": \"move\"}]}"
+    ],
+    {
+     "argv": [
+      "batch",
+      "-"
+     ],
+     "stdin": "[{\"op\": \"update\", \"collection\": \"items\", \"id\": \"D01\", \"data\": {\"options\": [{\"label\": \"A (Recommended)\", \"desc\": \"Then fix. bash ./fix.sh --all when ready\"}]}}]"
+    }
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\n"
+    },
+    {
+     "rc": 2,
+     "stderr": "notice: item D01: set recommended: true on option 'A (Recommended)' (labelled \"(Recommended)\")\ndashboard-db: invalid_argument: item D01: options[0].desc holds a command outside a copy block: \"bash ./fix.sh --all when ready\" (put it alone in a ``` fenced block)\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "batch-set-blocker-refused",
+   "steps": [
+    {
+     "argv": [
+      "batch",
+      "-"
+     ],
+     "stdin": "{\"ops\": [{\"op\": \"set\", \"collection\": \"items\", \"id\": \"B07\", \"data\": {\"kind\": \"blocker\", \"title\": \"Blocked...\"}}]}"
+    }
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B07: title ends in an ellipsis (a cut text); write the whole title, or shorten it at a word and put the rest in the detail\n",
+     "stdout": ""
+    }
+   ]
+  }
+ ]
+}

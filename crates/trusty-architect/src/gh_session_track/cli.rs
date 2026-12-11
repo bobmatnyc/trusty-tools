@@ -8,7 +8,8 @@
 //! default repo (the first `repos` entry), the gh account directory (the
 //! repo owner's `gh_config_dir`, as `verify-claim` reads it, set when it is
 //! a directory) and the project mark (the matching entry's name, else the
-//! slug's repo part). The four gh reads run next; a gh failure is one
+//! slug's repo part). #12294: before the config, a cooldown stamp in force
+//! (`gh_limit::skip_line`) prints its line and exits 0 with no gh call. The four gh reads run next; a gh failure is one
 //! `gh-session-track: <e>` line, exit 1. The store is `--root`, else
 //! `DASHBOARD_ROOT`, else `<checkout>/local/owner-queue`, in
 //! `DASHBOARD_FORMAT`. `--dry-run` plans and writes nothing; otherwise
@@ -29,6 +30,7 @@ use crate::classify::alerts::iso;
 use crate::clock::Clock;
 use crate::dashboard::Store;
 use crate::dashboard::store::Format;
+use crate::gh_limit;
 use crate::il::ilio::secret::looks_secret;
 use crate::pyval::dumps;
 use crate::spec_drift::Outcome;
@@ -160,6 +162,16 @@ pub fn run(args: &[String], opts: &Options) -> Outcome {
     };
     let environ = &opts.environ;
     let env = |k: &str| environ.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    // #12294: no gh call while the cooldown stamp is in force (gh_limit.skip_line, exit 0).
+    match gh_limit::skip_line(
+        TAG,
+        opts.clock.now_unix(),
+        &gh_limit::stamp_path(&checkout, &env),
+    ) {
+        Ok(None) => {}
+        Ok(Some(held)) => return done(String::new(), format!("{held}\n"), 0),
+        Err(e) => return done(String::new(), format!("{e}\n"), 1),
+    }
     let config = match architect_config::load(&checkout, &env) {
         Ok(c) => c,
         Err(e) => return fail(&e.0),
