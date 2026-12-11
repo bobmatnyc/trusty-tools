@@ -1,0 +1,3 @@
+Security
+
+- On the tailnet listener, plan create, pause, resume and delete under `/api/console/assistants/{id}/plans` are accepted only when the whois login equals the configured owner login (`assistants.owner_login`, or `TRUSTY_CONSOLE_OWNER_LOGIN`), from an untagged node; no `Origin` header is needed there. Any other login, a failed whois, or no configured owner gets a `403`, and `ta` runs nothing. Loopback plan writes, which include `tailscale serve` traffic, still need the console's own `Origin`. Plan reads and every other assistants route keep their rules ([#13133](https://github.com/bobmatnyc/trusty-tools/issues/13133)).

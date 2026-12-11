@@ -1,0 +1,268 @@
+//! The plan writes on the tailnet listener (#13133).
+//!
+//! What: the production `serve_tailnet` and its peer gate in front of the
+//! real router, with a scripted whois as in `owner_origin_tests.rs`, and a
+//! fake `ta` that records every call, as in `tests/assistants_plans.rs`. "The
+//! store is unchanged" means `ta` ran no write verb. The loopback rules stay
+//! in `tests/assistants_plans.rs`.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tower::ServiceExt;
+
+use super::owner_config::OwnerConfig;
+use crate::server::{AppState, build_router};
+use crate::tailnet_peer::{
+    AdmittedBy, PeerIdentity, PeerResolver, TailnetPeerGate, WhoisError, serve_tailnet,
+};
+
+const OWNER: &str = "owner@example.com";
+const OTHER: &str = "other@example.com";
+const HOST_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1));
+const PLANS: &str = "/api/console/assistants/izzie/plans";
+const PLAN_ID: &str = "a1b2c3d4e5f6";
+
+/// The fake `ta`, written once before any case spawns it (`ETXTBSY`).
+fn fake_ta() -> &'static Path {
+    static BIN: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    &BIN.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bin = dir.path().join("ta");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\n\
+             d=\"$TA_ASSISTANTS_DIR/.fake-ta\"\n\
+             n=$(ls \"$d/calls\" | wc -l | tr -d ' ')\n\
+             printf '%s\\0' \"$@\" > \"$d/calls/$n\"\n\
+             case \"$2\" in\n list) printf '%s' \"$(cat \"$d/list.json\")\" ;;\n \
+             *) printf '%s' \"$(cat \"$d/one.json\")\" ;;\nesac\n",
+        )
+        .expect("write fake ta");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        (dir, bin)
+    })
+    .1
+}
+
+/// One case: an assistants root holding `izzie` with one plan.
+struct Case {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Case {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("assistants");
+        std::fs::create_dir_all(root.join("izzie")).expect("mkdir");
+        std::fs::write(root.join("izzie/instructions.md"), "be helpful\n").expect("write");
+        let fake = root.join(".fake-ta");
+        std::fs::create_dir_all(fake.join("calls")).expect("mkdir");
+        let plan = json!({"id": PLAN_ID, "assistant": "izzie", "state": "active"});
+        let list = json!({ "plans": [plan.clone()] });
+        std::fs::write(fake.join("list.json"), list.to_string()).expect("write");
+        std::fs::write(fake.join("one.json"), plan.to_string()).expect("write");
+        Self { _dir: dir, root }
+    }
+
+    /// The state, with `owner` as the configured owner login.
+    fn state(&self, owner: Option<&str>) -> AppState {
+        AppState::new(vec![])
+            .with_assistants_root(self.root.clone())
+            .with_assistants_ta_bin(fake_ta().to_path_buf())
+            .with_assistants_owner(owner.map(|login| OwnerConfig {
+                login: login.to_owned(),
+                token_file: self.root.join("no-token-needed"),
+            }))
+    }
+
+    /// The verb (`list`, `add`, `pause`, …) of every `ta` call, in order.
+    fn verbs(&self) -> Vec<String> {
+        let dir = self.root.join(".fake-ta/calls");
+        let mut calls: Vec<(usize, String)> = std::fs::read_dir(&dir)
+            .expect("read calls")
+            .map(|e| {
+                let path = e.expect("entry").path();
+                let n = path.file_name().and_then(|n| n.to_str()).expect("name");
+                let raw = std::fs::read(&path).expect("read call");
+                let verb = raw.split(|b| *b == 0).nth(1).expect("a verb");
+                (
+                    n.parse().expect("number"),
+                    String::from_utf8_lossy(verb).into_owned(),
+                )
+            })
+            .collect();
+        calls.sort();
+        calls.into_iter().map(|(_, verb)| verb).collect()
+    }
+
+    /// Whether `ta` ran any verb other than `list`.
+    fn wrote(&self) -> bool {
+        self.verbs().iter().any(|v| v != "list")
+    }
+}
+
+/// Answers the host and every peer as one untagged `login`, or fails.
+struct Whois(Option<&'static str>);
+
+impl PeerResolver for Whois {
+    fn whois(&self, _ip: IpAddr) -> BoxFuture<'_, Result<PeerIdentity, WhoisError>> {
+        let login = self.0;
+        Box::pin(async move {
+            login
+                .map(|login| PeerIdentity {
+                    login: login.to_owned(),
+                    tagged: false,
+                    node_name: Some("node.example.test".to_owned()),
+                })
+                .ok_or(WhoisError::NoLogin)
+        })
+    }
+}
+
+/// Serve `state` through the production tailnet gate with `whois`; the base URL.
+async fn spawn_tailnet(state: AppState, whois: Whois) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr: SocketAddr = listener.local_addr().expect("addr");
+    let gate = Arc::new(TailnetPeerGate::new(Arc::new(whois), HOST_IP));
+    tokio::spawn(serve_tailnet(
+        listener,
+        build_router(state),
+        gate,
+        std::future::pending(),
+    ));
+    format!("http://{addr}")
+}
+
+/// The four plan writes: method, path, body.
+fn writes() -> [(&'static str, String, Option<String>); 4] {
+    let create = json!({"instruction": "x", "tz": "UTC", "rule": {"kind": "hourly"}});
+    [
+        ("POST", PLANS.to_owned(), Some(create.to_string())),
+        ("POST", format!("{PLANS}/{PLAN_ID}/pause"), None),
+        ("POST", format!("{PLANS}/{PLAN_ID}/resume"), None),
+        ("DELETE", format!("{PLANS}/{PLAN_ID}"), None),
+    ]
+}
+
+/// `method base+path` with `body`, and `origin` when given; the status.
+async fn send(base: &str, method: &str, path: &str, body: Option<&str>, origin: bool) -> u16 {
+    let mut req = reqwest::Client::new()
+        .request(method.parse().expect("method"), format!("{base}{path}"))
+        .header("content-type", "application/json");
+    if origin {
+        req = req.header("origin", base);
+    }
+    if let Some(body) = body {
+        req = req.body(body.to_owned());
+    }
+    req.send().await.expect("send").status().as_u16()
+}
+
+/// Criterion 1: the configured owner's login on the tailnet listener creates,
+/// pauses, resumes and deletes a plan with no `Origin` (a non-browser
+/// client), and with the listener's own `Origin` (the Scheduled Tasks page).
+#[tokio::test]
+async fn the_tailnet_owner_creates_updates_and_deletes_without_an_origin() {
+    for origin in [false, true] {
+        let case = Case::new();
+        let base = spawn_tailnet(case.state(Some(OWNER)), Whois(Some(OWNER))).await;
+        for (method, path, body) in writes() {
+            let status = send(&base, method, &path, body.as_deref(), origin).await;
+            assert!(
+                (200..300).contains(&status),
+                "{method} {path} (origin {origin}) was {status}"
+            );
+        }
+        let verbs = case.verbs();
+        for verb in ["add", "pause", "resume", "delete"] {
+            assert!(verbs.iter().any(|v| v == verb), "no `{verb}` in {verbs:?}");
+        }
+    }
+}
+
+/// Criterion 2: another login, or no configured owner, is `403` on every
+/// write even with the listener's own `Origin`, and `ta` writes nothing.
+/// Reads are unchanged (criterion 4).
+#[tokio::test]
+async fn another_tailnet_login_is_403_and_writes_nothing() {
+    for (login, owner) in [(OTHER, Some(OWNER)), (OWNER, None)] {
+        let case = Case::new();
+        let base = spawn_tailnet(case.state(owner), Whois(Some(login))).await;
+        for (method, path, body) in writes() {
+            let status = send(&base, method, &path, body.as_deref(), true).await;
+            assert_eq!(status, 403, "{method} {path} as {login}, owner {owner:?}");
+        }
+        assert!(!case.wrote(), "a refused write ran ta: {:?}", case.verbs());
+        assert_eq!(send(&base, "GET", PLANS, None, false).await, 200);
+    }
+}
+
+/// Criterion 2: a failed whois, a whois with an empty login, and a tailnet
+/// mark with no identity are each `403`, and `ta` writes nothing. No whois
+/// failure falls through to the `Origin` rule.
+#[tokio::test]
+async fn a_plan_write_without_a_whois_identity_is_403_and_writes_nothing() {
+    for whois in [Whois(None), Whois(Some(""))] {
+        let case = Case::new();
+        let base = spawn_tailnet(case.state(Some(OWNER)), whois).await;
+        for (method, path, body) in writes() {
+            assert_eq!(send(&base, method, &path, body.as_deref(), true).await, 403);
+        }
+        assert!(!case.wrote(), "a refused write ran ta: {:?}", case.verbs());
+    }
+    // The gate admitted the peer but holds no whois result for it.
+    let case = Case::new();
+    let peer: SocketAddr = "192.0.2.9:5555".parse().expect("addr");
+    let router = build_router(case.state(Some(OWNER))).layer(from_fn(
+        move |mut req: Request, next: Next| async move {
+            req.extensions_mut().insert(AdmittedBy::Tailnet {
+                peer,
+                identity: None,
+            });
+            next.run(req).await
+        },
+    ));
+    for (method, path, body) in writes() {
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(&path)
+            .header("origin", "http://127.0.0.1:7788")
+            .header("content-type", "application/json")
+            .body(Body::from(body.unwrap_or_default()))
+            .expect("request");
+        let resp = router.clone().oneshot(req).await.expect("response");
+        assert_eq!(resp.status().as_u16(), 403, "{method} {path}");
+    }
+    assert!(!case.wrote(), "a refused write ran ta: {:?}", case.verbs());
+}
+
+/// Criterion 4: the relaxation is plan writes only. The ask POST, guarded
+/// since #11748 and given its owner rule by #13070, still refuses the tailnet
+/// owner's login when the `Origin` is missing.
+#[tokio::test]
+async fn the_tailnet_owner_still_needs_an_origin_to_ask() {
+    let case = Case::new();
+    let base = spawn_tailnet(case.state(Some(OWNER)), Whois(Some(OWNER))).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/api/console/assistants/izzie/ask"))
+        .json(&json!({ "question": "hello" }))
+        .send()
+        .await
+        .expect("ask");
+    assert_eq!(resp.status().as_u16(), 403);
+    let body: Value = resp.json().await.expect("json");
+    assert_eq!(
+        body["error"],
+        "a write needs the console's own Origin header"
+    );
+}
