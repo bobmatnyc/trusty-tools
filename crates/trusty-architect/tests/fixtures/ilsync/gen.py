@@ -366,9 +366,11 @@ def padded(base):
 
 
 def walk(root):
+    """Every file under root, in sorted path order (#12294 C4a: os.walk's directory order is not stable)."""
     out = {}
-    for d, _, files in os.walk(root):
-        for f in files:
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        for f in sorted(files):
             p = os.path.join(d, f)
             with open(p, encoding="utf-8") as fh:
                 out[os.path.relpath(p, root)] = fh.read()

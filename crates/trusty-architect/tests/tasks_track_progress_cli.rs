@@ -194,3 +194,91 @@ fn progress_cli_fails_closed_on_an_unreadable_db() {
         );
     }
 }
+
+/// Holds an exclusive lock on `db` until dropped (a `sqlite3` child in a
+/// `BEGIN EXCLUSIVE` transaction).
+struct DbLock(std::process::Child);
+
+impl DbLock {
+    /// Returns once the child has printed its marker after `BEGIN EXCLUSIVE`;
+    /// `.bail on` makes a failed `BEGIN` end the child, so no marker comes.
+    fn hold(db: &Path) -> Self {
+        use std::io::{BufRead, Write};
+        let mut child = Command::new("sqlite3")
+            .args(["-bail", "-cmd", ".timeout 10000"])
+            .arg(db)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the host sqlite3 is required");
+        let stdin = child.stdin.as_mut().expect("stdin");
+        stdin
+            .write_all(b"BEGIN EXCLUSIVE;\nSELECT 'held';\n")
+            .expect("begin");
+        stdin.flush().expect("flush");
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.as_mut().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read the marker");
+        if line.trim() != "held" {
+            let _ = child.kill();
+            panic!("the lock was never taken: {line:?}");
+        }
+        Self(child)
+    }
+}
+
+impl Drop for DbLock {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Why: #12294 C1 owed gap: a `tasks.db` another process holds locked is
+/// unreadable too, and must fail the verb closed like a corrupt one.
+/// What: a valid db held under `BEGIN EXCLUSIVE` by a `sqlite3` child; a full
+/// run exits 1 with one `tasks.db unreadable: ...locked...` line, no stdout,
+/// no sync, the live ledger unchanged and no state file.
+/// Test: `progress_cli_fails_closed_on_a_locked_db`.
+#[test]
+fn progress_cli_fails_closed_on_a_locked_db() {
+    let world_g = fixture("progress_run.json");
+    let clock = FakeClock::new(world_g["now"].as_f64().expect("now"));
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let case = json!({"broken_db": false, "state_file": null, "ledger": null});
+    let (co, dash) = world(&root, &world_g, &case);
+    let live = co.join("local/il/.trusty-mpm/datg/state.json");
+    let live_before = std::fs::read(&live).expect("live ledger");
+    let lock = DbLock::hold(&co.join("local/cache/tasks.db"));
+    let dash_s = dash.to_string_lossy().into_owned();
+    let env = move |k: &str| (k == "DASHBOARD_ROOT").then(|| dash_s.clone());
+    let mut syncs: Vec<Vec<String>> = Vec::new();
+    let mut record = |a: &[String]| syncs.push(a.to_vec());
+    let mut stdin = std::io::empty();
+    let mut deps = Deps {
+        clock: &clock,
+        env: &env,
+        checkout: Some(co.as_path()),
+        home: Some(root.join("home")),
+        exe: None,
+        stdin: &mut stdin,
+        sync: &mut record,
+    };
+    let out = run(&["task-progress".to_owned()], &mut deps);
+    drop(lock);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .starts_with("task_progress: tasks.db unreadable: ")
+            && out.stderr.contains("locked"),
+        "{}",
+        out.stderr
+    );
+    assert!(syncs.is_empty(), "no sync: {syncs:?}");
+    assert_eq!(std::fs::read(&live).expect("live ledger"), live_before);
+    assert!(!shadow_of(&co).progress_state().exists(), "no state saved");
+}

@@ -434,6 +434,19 @@ fn test_error_alerts_only_for_lines_new_since_last_cycle() {
     assert!(kinds(&run(&screen(&new, agents_x()), &mut ps, 0.0).1).is_empty());
 }
 
+// Python: test_exit_code_lines_raise_no_error_alert_but_tracebacks_do (#12294 C4a)
+#[test]
+fn test_exit_code_lines_raise_no_error_alert_but_tracebacks_do() {
+    let mut ps = PaneState::default();
+    run(&screen(&PM_TURN, agents_x()), &mut ps, 0.0);
+    let exit = [&PM_TURN[..], &["  ⎿  Error: Exit code 2"]].concat();
+    assert!(kinds(&run(&screen(&exit, agents_x()), &mut ps, 0.0).1).is_empty());
+    let tb = [&exit[..], &["Traceback (most recent call last):"]].concat();
+    let alerts = run(&screen(&tb, agents_x()), &mut ps, 0.0).1;
+    assert_eq!(kinds(&alerts), ["error"]);
+    assert!(alerts[0].detail.contains("Traceback"));
+}
+
 // --- scripts/test_fleet_poll_idle.py: agents anywhere, current_waiting -------
 
 fn r40() -> String {

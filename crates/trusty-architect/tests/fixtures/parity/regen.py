@@ -14,8 +14,9 @@ the quiet/self-ctx cases go to a system tempdir.
 Test: tests/parity.rs reads every file written here.
 
 Regenerate (from the repository root):
-    python3 -B -I crates/trusty-architect/tests/fixtures/parity/regen.py <prototype-dir>
-where <prototype-dir> is the Architect prototype's scripts/ directory.
+    python3 -B -I crates/trusty-architect/tests/fixtures/parity/regen.py <architect checkout> <freeze sha>
+#12294 C4a: the scripts come from the freeze commit (freeze_source.extract, git archive, read-only), and
+source.json records the freeze, its scripts tree and the blob of each script that ran.
 """
 import importlib.util
 import json
@@ -25,9 +26,14 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-if len(sys.argv) != 2:
-    sys.exit("usage: regen.py <prototype-dir>  (the Architect prototype's scripts/ directory)")
-PROTOTYPE = sys.argv[1]
+sys.path.insert(0, os.path.dirname(HERE))
+import freeze_source  # noqa: E402
+
+if len(sys.argv) != 3:
+    sys.exit("usage: regen.py <architect checkout> <freeze sha>")
+CHECKOUT, FREEZE = sys.argv[1], sys.argv[2]
+PROTOTYPE = freeze_source.extract(CHECKOUT, FREEZE)
+sys.path.insert(0, PROTOTYPE)
 
 
 def _load(name, filename):
@@ -365,6 +371,10 @@ def main():
             rows.append(json.dumps({"case": s["case"], "newest": newest and os.path.basename(newest),
                                     "usage": usage, "tokens": sc.self_ctx_tokens(tmp)}, sort_keys=True))
     write("self_ctx.jsonl", rows)
+    ran = ["fleet-poll.py", "input-state.py", "quiet-sessions.py", "self-ctx.py"]
+    with open(os.path.join(HERE, "source.json"), "w", encoding="utf-8", newline="\n") as out:
+        json.dump({"source": freeze_source.source(CHECKOUT, FREEZE, ran, PROTOTYPE)}, out, indent=1)
+        out.write("\n")
 
 
 if __name__ == "__main__":
