@@ -251,7 +251,8 @@ pub async fn read(
     };
     transcript.push_assistant(None, std::slice::from_ref(&call));
     transcript.push_tool_result(LOOKUP_CALL_ID, OKG_SEARCH_TOOL_NAME, &text);
-    let lookup = classify(query, names, &text, ok);
+    // #13322: the model sees the fenced text; the hit lines are its body.
+    let lookup = classify(query, names, super::tool_fence::fenced_body(&text), ok);
     let outcome = match &lookup {
         Lookup::Found { .. } => "found",
         Lookup::NotFound { .. } => "not-found",
