@@ -16,6 +16,9 @@
 //! `citation_check_tests.rs`; `split_backtick_spans_reads_only_explicit_cues`.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::models::Finding;
 use crate::pipeline::citation_check::{collect_delimited, normalize};
@@ -118,10 +121,22 @@ pub(crate) fn split_backtick_spans(f: &Finding, text: &str) -> BacktickSpans {
     out
 }
 
-/// `text` with the info string (language tag) removed from every code-fence
-/// line: a line whose first non-blank characters are three or more backticks
-/// followed by text with no backtick, as CommonMark defines a fence (#13306).
-/// Test: `a_fenced_block_yields_its_code_without_the_language_tag`.
+/// An info string: one language word (`python`, `rust,ignore`, `c++`) with
+/// optional `key=value` or `{…}` attributes, or a lone `{…}` block (#13306).
+/// Code such as `cur = f(x)` does not match, so it stays a checked fragment.
+static INFO_STRING_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"^(?:\{[^`}]*\}|[A-Za-z0-9_+#.,-]+(?:\s+(?:\{[^`}]*\}|[A-Za-z_][\w-]*=(?:"[^"]*"|'[^']*'|[^\s"'`]+)))*)$"#,
+    )
+    .expect("info-string regex is a valid literal")
+});
+
+/// `text` with the info string (language tag) removed from every opening
+/// code-fence line: three or more backticks at the line's first non-blank
+/// character, then text with no backtick that matches [`INFO_STRING_RE`]
+/// (#13306). Anything else after the ticks is code and is kept.
+/// Test: `a_fenced_block_yields_its_code_without_the_language_tag`,
+/// `code_on_a_fence_line_stays_a_checked_span`.
 fn strip_fence_info(text: &str) -> Cow<'_, str> {
     if !text.contains("```") {
         return Cow::Borrowed(text);
@@ -131,7 +146,7 @@ fn strip_fence_info(text: &str) -> Cow<'_, str> {
         let body = line.trim_start();
         let rest = body.trim_start_matches('`');
         let ticks = body.len() - rest.len();
-        if ticks >= 3 && !rest.contains('`') {
+        if ticks >= 3 && !rest.contains('`') && INFO_STRING_RE.is_match(rest.trim()) {
             out.push_str(&line[..line.len() - rest.len()]);
             if line.ends_with('\n') {
                 out.push('\n');
@@ -254,6 +269,23 @@ mod tests {
         }
         // An inline span that opens with three backticks is not a fence.
         assert_eq!(spans("```a``` and `b = c`").file, vec!["a", "b = c"]);
+    }
+
+    /// #13306: only an info-string-shaped token is stripped; code on the
+    /// opening fence line stays in the span.
+    #[test]
+    fn code_on_a_fence_line_stays_a_checked_span() {
+        for (info, kept) in [
+            ("rust,ignore", "x = 1"),
+            ("python title=\"db.py\"", "x = 1"),
+            ("{.python}", "x = 1"),
+            ("c++ {linenos}", "x = 1"),
+            ("cur = fabricated(x)", "cur = fabricated(x) x = 1"),
+            ("foo()", "foo() x = 1"),
+        ] {
+            let s = spans(&format!("See:\n```{info}\nx = 1\n```\n"));
+            assert_eq!(s.file, vec![kept.to_string()], "{info:?}");
+        }
     }
 
     /// #10964: a span equal to the finding's own proposed fix is a fix.

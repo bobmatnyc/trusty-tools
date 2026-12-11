@@ -242,7 +242,13 @@ fn gate_finding(f: &mut Finding, index: &LineIndex) -> Result<Outcome, GateError
     if f.file.trim().is_empty() || f.file == UNKNOWN_FILE_PLACEHOLDER {
         return Ok(Outcome::Drop(DropCause::new("the finding cites no file")));
     }
-    let anchors = finding_anchors(f);
+    // #13306: beside a structured quote, consequence spans are never required,
+    // here or by an excerpt-free bracket on the finding's own file below.
+    let anchors = if f.quoted_snippet.is_some() {
+        required_anchors(f)
+    } else {
+        finding_anchors(f)
+    };
     let removal_ok = is_removal_claim(f);
     let mut moved = false;
     // #10782: a structured quote alone places the finding on its line.
@@ -251,8 +257,7 @@ fn gate_finding(f: &mut Finding, index: &LineIndex) -> Result<Outcome, GateError
     // #9188 B still holds beside a quote: every other snippet is in the file.
     if f.quoted_snippet.is_some()
         && !matches!(check, Check::Drop(_))
-        // #13306: consequence spans name effects, not required file quotes.
-        && let Some(fragment) = first_missing(index, &f.file, &required_anchors(f), removal_ok)?
+        && let Some(fragment) = first_missing(index, &f.file, &anchors, removal_ok)?
     {
         return Ok(Outcome::Drop(DropCause {
             reason: SNIPPET_ABSENT,

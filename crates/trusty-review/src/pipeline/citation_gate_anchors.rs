@@ -185,7 +185,8 @@ pub(super) fn finding_anchors(f: &Finding) -> Anchors {
 /// `[code: …]` excerpts for `f.file` stay required. The gate still places the
 /// finding by its quote, so an absent quote is withheld as before.
 /// Test: `a_consequence_span_absent_from_the_file_does_not_withhold_a_placed_quote`,
-/// `an_absent_quote_is_withheld_whatever_the_consequence_quotes`.
+/// `an_absent_quote_is_withheld_whatever_the_consequence_quotes`,
+/// `an_excerpt_free_bracket_does_not_require_consequence_spans`.
 pub(super) fn required_anchors(f: &Finding) -> Anchors {
     collect_anchors(f, false)
 }
