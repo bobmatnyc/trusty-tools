@@ -45,7 +45,7 @@ use crate::pipeline::diff_analyzer::models::FilteredDiff;
 mod anchors;
 use anchors::{
     Anchors, bracket_anchors, finding_anchors, is_removal_claim, parse_locator, placing_anchors,
-    ref_citations, same_file,
+    ref_citations, required_anchors, same_file,
 };
 pub(crate) use anchors::{is_usable_quote, text_quote}; // #10782: for `quote_admission`
 
@@ -251,7 +251,8 @@ fn gate_finding(f: &mut Finding, index: &LineIndex) -> Result<Outcome, GateError
     // #9188 B still holds beside a quote: every other snippet is in the file.
     if f.quoted_snippet.is_some()
         && !matches!(check, Check::Drop(_))
-        && let Some(fragment) = first_missing(index, &f.file, &anchors, removal_ok)?
+        // #13306: consequence spans name effects, not required file quotes.
+        && let Some(fragment) = first_missing(index, &f.file, &required_anchors(f), removal_ok)?
     {
         return Ok(Outcome::Drop(DropCause {
             reason: SNIPPET_ABSENT,

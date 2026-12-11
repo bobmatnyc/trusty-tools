@@ -15,6 +15,8 @@
 //! Test: the `#10964` sections of `citation_gate_tests.rs` and
 //! `citation_check_tests.rs`; `split_backtick_spans_reads_only_explicit_cues`.
 
+use std::borrow::Cow;
+
 use crate::models::Finding;
 use crate::pipeline::citation_check::{collect_delimited, normalize};
 
@@ -89,10 +91,14 @@ pub(crate) struct BacktickSpans {
 /// Split the closed backtick spans of `text`, one of `f`'s prose fields with
 /// its bracket citations already removed, into file quotes and
 /// illustrations. Spans are whitespace-normalized; an unterminated trailing
-/// backtick opens no span.
-/// Test: `split_backtick_spans_reads_only_explicit_cues`.
+/// backtick opens no span; a fenced block's language tag is dropped first
+/// ([`strip_fence_info`]).
+/// Test: `split_backtick_spans_reads_only_explicit_cues`,
+/// `a_fenced_block_yields_its_code_without_the_language_tag`.
 pub(crate) fn split_backtick_spans(f: &Finding, text: &str) -> BacktickSpans {
     let fixes = own_fixes(f);
+    // #13306: "```python" left `python` at the head of the fenced span.
+    let text = strip_fence_info(text);
     let segments: Vec<&str> = text.split('`').collect();
     // An even segment count means the last backtick is unmatched.
     let closed = segments.len() - usize::from(segments.len().is_multiple_of(2));
@@ -110,6 +116,31 @@ pub(crate) fn split_backtick_spans(f: &Finding, text: &str) -> BacktickSpans {
         }
     }
     out
+}
+
+/// `text` with the info string (language tag) removed from every code-fence
+/// line: a line whose first non-blank characters are three or more backticks
+/// followed by text with no backtick, as CommonMark defines a fence (#13306).
+/// Test: `a_fenced_block_yields_its_code_without_the_language_tag`.
+fn strip_fence_info(text: &str) -> Cow<'_, str> {
+    if !text.contains("```") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_start();
+        let rest = body.trim_start_matches('`');
+        let ticks = body.len() - rest.len();
+        if ticks >= 3 && !rest.contains('`') {
+            out.push_str(&line[..line.len() - rest.len()]);
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// The fix text the finding itself proposes: its whole `suggested_replacement`
@@ -201,6 +232,28 @@ mod tests {
             assert_eq!(s.file, vec!["x = 1".to_string()], "{text}");
             assert!(s.illustrative.is_empty(), "{text}");
         }
+    }
+
+    /// #13306: a fenced block yields its code as one file span; the language
+    /// tag, with or without indentation or a `\r\n` line end, is in no span.
+    #[test]
+    fn a_fenced_block_yields_its_code_without_the_language_tag() {
+        for text in [
+            "Built with:\n\n```python\ncur = conn.execute(q)\n```\n\nthen run.",
+            "Built with:\n  ```python\n  cur = conn.execute(q)\n  ```\n",
+            "Built with:\r\n```python\r\ncur = conn.execute(q)\r\n```\r\n",
+            "Built with:\n```\ncur = conn.execute(q)\n```",
+        ] {
+            let s = spans(text);
+            assert_eq!(
+                s.file,
+                vec!["cur = conn.execute(q)".to_string()],
+                "{text:?}"
+            );
+            assert!(s.illustrative.is_empty(), "{text:?}");
+        }
+        // An inline span that opens with three backticks is not a fence.
+        assert_eq!(spans("```a``` and `b = c`").file, vec!["a", "b = c"]);
     }
 
     /// #10964: a span equal to the finding's own proposed fix is a fix.
