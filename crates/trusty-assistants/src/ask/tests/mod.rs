@@ -62,6 +62,8 @@ mod save_markdown_tests;
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.
 mod approved_save_tests;
+// #13321: the approved-write wrapper and its `ta approve` step.
+mod approved_write_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
@@ -72,6 +74,9 @@ mod source_lookup_tests;
 mod source_labels_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
+// #13322: the untrusted fence on outside tool results.
+mod tool_fence_engine_tests;
+mod tool_fence_tests;
 mod tools_tests;
 // #13309: a failed or Slack-qualified plain-ask turn stays out of the turn log.
 mod turn_left_out_tests;

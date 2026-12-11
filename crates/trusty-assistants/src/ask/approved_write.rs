@@ -1,0 +1,197 @@
+//! The approved-write wrapper: one gate in front of every outside write tool
+//! of the ask path (#13321).
+//!
+//! Why: #13321 — a write that leaves the assistant's own stores
+//! runs free, after the owner's Touch ID approval, or not at all, and which
+//! of the three applies is the owner's runtime choice per tool, never a
+//! rebuild. Each write tool used to carry its own rule (`[grants]` rows,
+//! typed yes); new Google, Slack and Notion writes (#13317, #12798,
+//! #13318) register behind this one wrapper instead.
+//! What: [`wrap`] replaces each [`is_gated_write`] tool of a finished
+//! registry with an [`ApprovedWriteTool`] of the same name and schema. On
+//! every call the wrapper reads the tool's class from `[write_classes]` in
+//! the instance's `config.toml` ([`classes`]): `free` runs the inner tool,
+//! `refused` runs nothing, and `approve` (the default for every write tool
+//! the table does not name) records the exact arguments as a pending action
+//! ([`store::propose_blocking`]) and runs nothing. `ta approve <instance>
+//! <id> --yes` ([`store::approve_action_step`]) then asks for presence with
+//! audience [`store::ACTION_AUDIENCE`] through the existing
+//! [`crate::handoff::approval_gate::PresenceGate`] and runs the stored
+//! arguments once ([`runner`]). Only an engine turn on an owner channel may
+//! propose, as with [`crate::ask::approval`].
+//! Not wrapped: tools with their own owner gate (`send_email`,
+//! `propose_handoff`, the private invite copy) and the writes into the
+//! assistant's own stores ([`OWN_STORE_WRITES`]).
+//! Test: `crate::ask::tests::approved_write_tests` — the whole module.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+
+use crate::ask::about_me::is_write_class;
+use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+use crate::ask::owner_turns::AskTurn;
+use crate::ask::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
+use crate::assistants::AssistantHome;
+use crate::handoff::architect::ask_thread_id;
+
+// #13321: loaded through `#[path]` from `tools.rs`, so each child names its file.
+#[path = "approved_write/classes.rs"]
+pub mod classes;
+#[path = "approved_write/runner.rs"]
+pub mod runner;
+#[path = "approved_write/store.rs"]
+pub mod store;
+
+pub use classes::{WRITE_CLASSES_TABLE, WriteClass, WriteClasses, class_now};
+pub use runner::{ActionRunner, LiveRunner};
+pub use store::{
+    ACTION_AUDIENCE, ActionError, ActionOutcome, ActionStep, PENDING_ACTIONS_FILE, StoredAction,
+    approve_action_step,
+};
+
+/// Write tools that change only the assistant's own stores (its thread file
+/// store and its own palace); each keeps its own rule and is not wrapped.
+pub const OWN_STORE_WRITES: &[&str] = &[
+    SAVE_MARKDOWN_TOOL_NAME,
+    MEMORY_REMEMBER_TOOL_NAME,
+    MEMORY_FORGET_TOOL_NAME,
+];
+
+/// Whether [`wrap`] puts `name` behind the class table.
+///
+/// What: a tool the class table in [`crate::ask::about_me`] names `write`, minus
+/// [`OWN_STORE_WRITES`]. The self-gated tools (`send_email`,
+/// `propose_handoff`, the invite copy) carry other classes there, so they
+/// are never wrapped, and a new write tool added to that table is wrapped
+/// with no change here.
+/// Test: `crate::ask::tests::approved_write_tests::only_outside_writes_are_wrapped_and_send_email_keeps_its_gate`.
+pub fn is_gated_write(name: &str) -> bool {
+    is_write_class(name) && !OWN_STORE_WRITES.contains(&name)
+}
+
+/// `registry` with every [`is_gated_write`] tool behind an
+/// [`ApprovedWriteTool`] for `home`, saving into file session `session`.
+///
+/// What: the other tools are kept as they are; each wrapped tool keeps its
+/// name and schema and dispatches into a registry holding only the inner
+/// write tools. A registry with no such tool is returned unchanged.
+/// Test: `crate::ask::tests::approved_write_tests::only_outside_writes_are_wrapped_and_send_email_keeps_its_gate`.
+pub fn wrap(registry: ToolRegistry, home: &AssistantHome, session: &str) -> ToolRegistry {
+    let names: Vec<String> = registry
+        .schemas()
+        .iter()
+        .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+        .collect();
+    let (gated, plain): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|n| is_gated_write(n));
+    if gated.is_empty() {
+        return registry;
+    }
+    let inner = Arc::new(registry.gated(&gated));
+    let mut out = registry.gated(&plain);
+    for name in gated {
+        if let Some(schema) = inner.schema_for(&name) {
+            out.register(Arc::new(ApprovedWriteTool {
+                name,
+                schema,
+                inner: Arc::clone(&inner),
+                home: home.clone(),
+                session: session.to_string(),
+            }));
+        }
+    }
+    out
+}
+
+/// One write tool behind the class table. Test: see [`wrap`].
+pub struct ApprovedWriteTool {
+    name: String,
+    schema: Value,
+    inner: Arc<ToolRegistry>,
+    home: AssistantHome,
+    session: String,
+}
+
+#[async_trait]
+impl ToolExecutor for ApprovedWriteTool {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        self.schema.clone()
+    }
+
+    /// Why: the one place a wrapped write decides free, approve or refused.
+    /// What: reads the class now ([`class_now`]); `free` dispatches the inner
+    /// tool; `refused` answers an error and runs nothing; `approve` refuses
+    /// a turn the engine did not make or one off the owner channel, then
+    /// records the exact `args` on a blocking task and answers the pending
+    /// id and the `ta approve` line. Nothing runs on the approve path.
+    /// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`,
+    /// `crate::ask::tests::approved_write_tests::a_config_change_flips_a_write_between_free_and_approve`,
+    /// `crate::ask::tests::approved_write_tests::a_refused_class_runs_nothing_and_records_nothing`,
+    /// `crate::ask::tests::approved_write_tests::a_call_off_the_owner_channel_records_nothing`.
+    async fn execute(&self, args: Value) -> ToolResult {
+        match class_now(&self.home, &self.name) {
+            WriteClass::Free => self.inner.dispatch(&self.name, args).await,
+            WriteClass::Refused => ToolResult::err(format!(
+                "`{}` is refused for this assistant by `[{WRITE_CLASSES_TABLE}]` in its \
+                 config.toml; nothing was run",
+                self.name
+            )),
+            WriteClass::Approve => self.propose(args).await,
+        }
+    }
+}
+
+impl ApprovedWriteTool {
+    /// The approve path of [`ToolExecutor::execute`].
+    async fn propose(&self, args: Value) -> ToolResult {
+        // The turn is task-local: read it here, before `spawn_blocking`.
+        let turn = AskTurn::current_or(ask_thread_id(self.home.id()));
+        if !turn.from_engine() {
+            return ToolResult::err("this call is not part of an ask turn; nothing was proposed");
+        }
+        // #13321: the origin check of `super::approval`, unchanged.
+        if !turn.owner_channel() {
+            return ToolResult::err(
+                "this ask did not come from the owner's channel; nothing was proposed",
+            );
+        }
+        let home = self.home.clone();
+        let request = store::ProposeRequest {
+            tool: self.name.clone(),
+            args,
+            thread_id: turn.thread_id().to_string(),
+            session: self.session.clone(),
+        };
+        let proposed =
+            tokio::task::spawn_blocking(move || store::propose_blocking(&home, request)).await;
+        let action = match proposed {
+            Ok(Ok(action)) => action,
+            Ok(Err(e)) => return ToolResult::err(e.to_string()),
+            Err(e) => return ToolResult::err(format!("the proposal did not finish: {e}")),
+        };
+        let approve = format!(
+            "{} approve {} {} --yes",
+            env!("TA_BIN_NAME"),
+            self.home.id(),
+            action.id
+        );
+        ToolResult::ok(
+            json!({
+                "status": "pending_approval",
+                "id": action.id,
+                "tool": self.name,
+                "approve": approve,
+                "note": "Nothing was run. The owner approves this exact call with Touch ID by \
+                         running the `approve` line; changed arguments need a new proposal.",
+            })
+            .to_string(),
+        )
+    }
+}

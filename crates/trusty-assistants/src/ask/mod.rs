@@ -154,6 +154,8 @@ pub mod source_labels;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+// #13322: outside tool results reach the model inside the untrusted fence.
+pub mod tool_fence;
 pub mod tools;
 pub mod turn_log;
 // #12832: split out to keep this file under the SLOC cap.
@@ -678,7 +680,8 @@ impl AskEngine {
         };
         // #12832 crit 7: the record `save_markdown` already holds.
         let calls = tools.calls;
-        let registry = live_state::logged_into(tools.registry, calls.clone());
+        // #13322: fenced outside the call log, so recorded call text stays raw.
+        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #12830: the engine reads a named connector itself, before the model.
         let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
         let engine_read =

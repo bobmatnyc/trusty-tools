@@ -43,7 +43,8 @@ pub(super) const TEST_KEY: [u8; 32] = [7; 32];
 pub(super) const NOW: i64 = 1_800_000_000;
 
 /// A presence check that answers one outcome and records every prompt.
-pub(super) struct FakePresence {
+// #13321: shared with `crate::ask::tests::approved_write_tests`.
+pub(crate) struct FakePresence {
     outcome: PresenceOutcome,
     asked: Mutex<Vec<String>>,
 }
@@ -56,7 +57,7 @@ impl Authenticator for FakePresence {
 }
 
 /// A key source that answers [`TEST_KEY`], or fails like a locked Keychain.
-pub(super) struct FakeKeys {
+pub(crate) struct FakeKeys {
     pub fail: bool,
 }
 
@@ -71,7 +72,7 @@ impl KeySource for FakeKeys {
 
 /// Everything a [`PresenceGate`] borrows, owned, with no real prompt,
 /// account lookup, Keychain, SSH reading or clock.
-pub(super) struct TestGate {
+pub(crate) struct TestGate {
     pub presence: FakePresence,
     /// #13004: the approver's account, in place of the passwd lookup.
     pub owner: Box<OwnerLookup>,

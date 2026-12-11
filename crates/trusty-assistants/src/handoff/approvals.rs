@@ -573,7 +573,15 @@ pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
 /// `super::tests::approval_tests::an_ascii_report_json_is_unchanged`,
 /// `super::tests::approval_tests::a_report_json_escapes_above_u_ffff_as_a_surrogate_pair`.
 pub fn report_json(report: &HandoffReport) -> serde_json::Result<String> {
-    let json = serde_json::to_string(report)?;
+    escaped_json(report)
+}
+
+/// `value` as one JSON line with every [`needs_escape`] character written as
+/// a JSON escape; [`report_json`] for any value (#13321: `ta approve` for a
+/// write action).
+/// Test: `super::tests::approval_tests::a_report_json_escapes_a_bidi_key`.
+pub fn escaped_json<T: Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
+    let json = serde_json::to_string(value)?;
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
         if needs_escape(c) {
