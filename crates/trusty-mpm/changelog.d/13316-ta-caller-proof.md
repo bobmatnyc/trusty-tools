@@ -1,0 +1,2 @@
+Added
+- Daemon: an internal caller proof for the `ta ask-daemon` process. A daemon-socket peer is proven only when its kernel-reported pid still names the process seen at accept, its executable is exactly a binary pinned in `~/.trusty-tools/trusty-mpm/channels/ta-caller.toml`, and that binary's macOS code signature (Team ID and identifier) or sha256 pin matches; HTTP and every other miss are refused with a distinct reason and one audit line. No route uses it yet ([#13316](https://github.com/bobmatnyc/trusty-tools/issues/13316))
