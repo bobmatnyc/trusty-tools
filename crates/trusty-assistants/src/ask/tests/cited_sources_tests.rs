@@ -294,3 +294,83 @@ fn a_failed_call_is_not_evidence_but_a_successful_one_is() {
         answer
     );
 }
+
+// #12795: a project file saved this turn is a real file, cited relative or absolute.
+
+/// The doc id of the live run's save.
+const SAVED_DOC: &str = "12795-save-check-doc-7cd33238";
+
+/// A `save_markdown` record shaped as the gated project save answers.
+fn project_save(ok: bool, root: &std::path::Path) -> ToolCallRecord {
+    let path = root.join("media/docs").join(format!("{SAVED_DOC}.md"));
+    let text = if ok {
+        json!({
+            "status": "saved",
+            "doc_id": SAVED_DOC,
+            "file": format!("{SAVED_DOC}.md"),
+            "category": "docs",
+            "path": path.display().to_string(),
+            "bytes": 12,
+            "sha256": "7cd33238",
+        })
+        .to_string()
+    } else {
+        format!(
+            "save_markdown: not saved: `media/docs/{SAVED_DOC}.md` could not be created. \
+             No file was written"
+        )
+    };
+    ToolCallRecord {
+        name: crate::ask::SAVE_MARKDOWN_TOOL_NAME.into(),
+        server: crate::ask::live_state::BUILTIN_SERVER.into(),
+        ok,
+        text,
+    }
+}
+
+#[test]
+fn a_project_file_saved_this_turn_is_cited_without_a_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let saved = project_save(true, home.path());
+    let relative = format!("media/docs/{SAVED_DOC}.md");
+    let absolute = home.path().join(&relative).display().to_string();
+    // The live run's form: the relative path, in backticks.
+    let answer = format!("Saved at `{relative}`.\n\nFull path: {absolute}");
+
+    let checked = checked(&answer, &home, "yes, save it", &[saved]);
+
+    assert_eq!(checked, answer);
+    assert!(!checked.contains("no file `"), "{checked}");
+}
+
+#[test]
+fn a_media_path_not_saved_this_turn_still_gets_the_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let saved = format!("media/docs/{SAVED_DOC}.md");
+    let other = "media/docs/never-saved-00000000.md";
+    let answer = format!("Saved at `{other}`.");
+
+    // Another file was saved this turn: its path does not cover this one.
+    assert_eq!(
+        checked(
+            &answer,
+            &home,
+            "save it",
+            &[project_save(true, home.path())]
+        ),
+        format!("Saved at {}.", conversation_note(other))
+    );
+    // A failed save that names the path is not evidence the file exists.
+    let failed = format!("Saved at `{saved}`.");
+    assert_eq!(
+        checked(
+            &failed,
+            &home,
+            "save it",
+            &[project_save(false, home.path())]
+        ),
+        format!("Saved at {}.", conversation_note(&saved))
+    );
+}
