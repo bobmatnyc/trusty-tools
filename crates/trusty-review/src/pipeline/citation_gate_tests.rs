@@ -1075,3 +1075,126 @@ fn a_finding_with_no_verifiable_quote_still_withholds() {
         assert_eq!(gate(&mut findings, &login_index()), (1, 0), "{body}");
     }
 }
+
+// ─── #13306: consequence spans and fenced-block language tags ───────────────
+
+/// `app/db.py` from the #13306 repro: line 6 builds the query with an f-string.
+fn db_index() -> LineIndex {
+    let lines = lines(&[
+        "+import sqlite3",
+        "+",
+        "+",
+        "+def get_user(db_path, user_id):",
+        "+    conn = sqlite3.connect(db_path)",
+        "+    cur = conn.execute(f\"SELECT id, name FROM users WHERE id = {user_id}\")",
+        "+    row = cur.fetchone()",
+        "+    return row",
+    ]);
+    let db = file(
+        "app/db.py",
+        FileDisposition::Kept,
+        vec![hunk("@@ -1 +1,8 @@", lines)],
+    );
+    LineIndex::from_filtered(&diff(vec![db]))
+}
+
+/// Line 6 of [`db_index`], verbatim.
+const DB_QUOTE: &str = "cur = conn.execute(f\"SELECT id, name FROM users WHERE id = {user_id}\")";
+
+/// The repro's finding on `app/db.py:6`, quoting `quote`.
+fn db_finding(quote: &str, body: &str, consequence: &str) -> Finding {
+    let mut f = finding("app/db.py", Some(6), body);
+    f.quoted_snippet = Some(quote.to_string());
+    f.consequence = consequence.to_string();
+    f
+}
+
+/// #13306 case A: the consequence backtick-quotes a call the file lacks; the
+/// quote holds its cited line, so the finding is kept.
+#[test]
+fn a_consequence_span_absent_from_the_file_does_not_withhold_a_placed_quote() {
+    let body = format!("`{DB_QUOTE}` formats user_id straight into the SQL text.");
+    let consequence =
+        "the query is injectable, and the connection leaks because `conn.close()` is never called";
+    let mut findings = vec![db_finding(DB_QUOTE, &body, consequence)];
+    let report = enforce_line_citations(&mut findings, &db_index());
+    assert_eq!(report.dropped, 0, "{:?}", report.withheld_findings);
+    assert_eq!(findings[0].line, Some(6));
+}
+
+/// #13306 case B: the body holds the cited code in a ```python fence; the
+/// language tag is not part of the checked fragment.
+#[test]
+fn a_fenced_python_block_of_cited_code_does_not_withhold_the_finding() {
+    let body = format!(
+        "The query is built with an f-string:\n\n```python\n{DB_QUOTE}\n```\n\nuser_id goes straight into the SQL text."
+    );
+    let mut findings = vec![db_finding(
+        DB_QUOTE,
+        &body,
+        "an attacker-controlled user_id rewrites the query",
+    )];
+    let report = enforce_line_citations(&mut findings, &db_index());
+    assert_eq!(report.dropped, 0, "{:?}", report.withheld_findings);
+    assert_eq!(findings[0].line, Some(6));
+}
+
+/// #13306 fail-open guard: a quote absent from the file is withheld, naming
+/// it, whatever the consequence or a fenced body quotes.
+#[test]
+fn an_absent_quote_is_withheld_whatever_the_consequence_quotes() {
+    let fabricated = "cur = conn.execute(query, params, trusted=True)";
+    let fenced = format!("Built as:\n\n```python\n{DB_QUOTE}\n```\n");
+    let mut findings = vec![db_finding(
+        fabricated,
+        &fenced,
+        "the connection leaks because `conn.close()` is never called",
+    )];
+    let report = enforce_line_citations(&mut findings, &db_index());
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        report.withheld_findings[0].missing_fragment.as_deref(),
+        Some(fabricated)
+    );
+}
+
+/// #13306 keeps #9188 B: a fenced body snippet absent from the file still
+/// withholds a finding whose quote holds its line.
+#[test]
+fn a_fenced_body_snippet_absent_from_the_file_still_withholds() {
+    let body = "The fix leaves:\n\n```python\nconn.execute(q, trusted=True)\n```\n";
+    let mut findings = vec![db_finding(DB_QUOTE, body, "the query is injectable")];
+    let report = enforce_line_citations(&mut findings, &db_index());
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        report.withheld_findings[0].missing_fragment.as_deref(),
+        Some("conn.execute(q, trusted=True)")
+    );
+}
+
+/// #13306 (critic round): an excerpt-free `[code: …]` bracket on the finding's
+/// own file does not make the consequence's spans required beside a quote.
+#[test]
+fn an_excerpt_free_bracket_does_not_require_consequence_spans() {
+    let body = format!("`{DB_QUOTE}` formats user_id straight into the SQL text.");
+    let consequence = "the connection leaks because `conn.close()` is never called \
+                       [code: `app/db.py:6` — see the query line]";
+    let mut findings = vec![db_finding(DB_QUOTE, &body, consequence)];
+    let report = enforce_line_citations(&mut findings, &db_index());
+    assert_eq!(report.dropped, 0, "{:?}", report.withheld_findings);
+    assert_eq!(findings[0].line, Some(6));
+}
+
+/// #13306 (critic round) fail-open guard: code on an opening fence line is
+/// not an info string, so code absent from the file still withholds.
+#[test]
+fn code_on_a_fence_line_absent_from_the_file_is_withheld() {
+    let body = "The query runs as:\n\n```cur = conn.execute(q, trusted=True)\n```\n";
+    let mut findings = vec![db_finding(DB_QUOTE, body, "the query is injectable")];
+    let report = enforce_line_citations(&mut findings, &db_index());
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        report.withheld_findings[0].missing_fragment.as_deref(),
+        Some("cur = conn.execute(q, trusted=True)")
+    );
+}
