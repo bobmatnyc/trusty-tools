@@ -292,8 +292,8 @@ pub struct PmConfig {
 
     /// #12897: what a relay or PM dispatch with no `Task: <id>` gets.
     ///
-    /// `warn` (the compiled default) delivers it with a warning; `refuse`
-    /// refuses it. See [`crate::core::task_ref::TaskRefMode`]. The task-id
+    /// `refuse` (the compiled default since #13308) refuses it; `warn`, an
+    /// explicit opt-out for one release, delivers it with a warning. See [`crate::core::task_ref::TaskRefMode`]. The task-id
     /// checks read the key through `task_ref::resolve_mode`, not this field.
     #[serde(default)]
     pub task_ref_mode: crate::core::task_ref::TaskRefMode,

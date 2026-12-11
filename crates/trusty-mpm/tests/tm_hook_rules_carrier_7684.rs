@@ -59,7 +59,8 @@ fn dispatch(cwd: &Path) -> String {
         "hook_event_name": "PreToolUse",
         "cwd": cwd,
         "tool_name": "Agent",
-        "tool_input": {"subagent_type": "research", "prompt": "look"},
+        // #13308: a ledger `Task:` line, so the refuse default (GP-057) passes it.
+        "tool_input": {"subagent_type": "research", "prompt": "Task: zz-T00@0101\nlook"},
     })
     .to_string()
 }
@@ -136,7 +137,7 @@ fn an_unbypassed_dispatch_carries_the_rules() {
         &[],
     );
     let prompt = carried_prompt(&out);
-    assert!(prompt.starts_with("look"), "{prompt}");
+    assert!(prompt.starts_with("Task: zz-T00@0101\nlook"), "{prompt}");
     assert!(prompt.contains(HEADING), "{prompt}");
     assert!(prompt.ends_with(RULE), "{prompt}");
 }
