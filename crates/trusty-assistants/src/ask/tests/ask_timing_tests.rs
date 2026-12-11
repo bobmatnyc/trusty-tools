@@ -135,3 +135,62 @@ async fn a_streamed_request_marks_first_byte_then_first_token() {
     assert!(sent_ms <= byte_ms && byte_ms <= token_ms, "{out}");
     assert_eq!(out.matches("phase=first_token").count(), 1, "{out}");
 }
+
+/// #12798: each model request logs, at info, one line naming the tools it
+/// offers: the count and the sorted names the adapter received, an MCP tool
+/// included, and no description or schema text.
+#[cfg(unix)]
+#[tokio::test]
+async fn each_request_logs_the_offered_tool_names_only() {
+    use super::connector_scope_tests::{define_things, fixture, global, home, things_tools};
+    let (capture, _guard, _second) = capture();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let own = fixture(tmp.path(), "own", &things_tools());
+    let servers = global(tmp.path(), &[]);
+    let a = home(tmp.path(), "izzie");
+    define_things(&a, &own.script);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "x" })),
+        text("Done."),
+    ]));
+    AskEngine::new(a, llm.clone())
+        .with_mcp_config(&servers)
+        .ask("Find x")
+        .await
+        .expect("the ask answers");
+
+    let out = capture.contents();
+    let lines: Vec<&str> = out
+        .lines()
+        .filter(|l| l.contains("ask tools: instance=izzie"))
+        .collect();
+    let requests = llm.requests();
+    assert_eq!(lines.len(), requests.len(), "one line per request: {out}");
+    for (index, request) in requests.iter().enumerate() {
+        let mut names: Vec<String> = request
+            .tools
+            .iter()
+            .flatten()
+            .map(|t| t.function.name.clone())
+            .collect();
+        names.sort();
+        let want = format!(
+            "request={index} offered={} names={}",
+            names.len(),
+            names.join(",")
+        );
+        assert!(
+            lines[index].ends_with(&want),
+            "{}\nwant: {want}",
+            lines[index]
+        );
+    }
+    let first = lines[0];
+    assert!(
+        first.contains("mcp__trusty-things__devices_list"),
+        "{first}"
+    );
+    for leak in ["fixture tool", "inputSchema", "properties", "\"query\""] {
+        assert!(!first.contains(leak), "{leak} in {first}");
+    }
+}
