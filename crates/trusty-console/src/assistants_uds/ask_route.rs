@@ -27,7 +27,6 @@ use serde_json::json;
 use tracing::{info, warn};
 
 use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
-use super::owner_config::OwnerConfig;
 use super::routes::{
     blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
     unknown_instance,
@@ -65,18 +64,18 @@ pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 /// with [`require_gated_listener`] as a route layer over all of them. The ask
 /// POST also carries [`require_same_origin`]; the #12865 plan writes (create,
 /// delete, pause, resume) carry [`require_plan_writer`] instead (#13133),
-/// built from `self_origins` and `owner`. The ask and the create carry a body
+/// built from `self_origins` and `owner_login`. The ask and the create carry a body
 /// limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`),
 /// `plan_writer_tests::the_tailnet_owner_still_needs_an_origin_to_ask`.
 pub(crate) fn router(
     self_origins: WriteOrigins,
-    owner: Option<Arc<OwnerConfig>>,
+    owner_login: Option<Arc<str>>,
 ) -> Router<AppState> {
     // #13133: one guard state for every plan write.
     let plan_guard = PlanWriteGuard {
         origins: self_origins.clone(),
-        owner,
+        owner_login,
     };
     let plan_write = || from_fn_with_state(plan_guard.clone(), require_plan_writer);
     Router::new()

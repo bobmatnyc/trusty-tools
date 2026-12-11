@@ -300,10 +300,10 @@ fn build_router_inner(
         // Analyze on-demand routes — call the analyze stdio MCP directly (no /proxy).
         // #11747/#11748: the Trusty Assistants routes, refused on an ungated
         // listener; the ask POST also needs a same-origin `Origin`.
-        // #13133: the owner config, for the plan-write guard.
+        // #13133: the owner login alone, for the plan-write guard.
         .merge(crate::assistants_uds::ask_route::router(
             self_origins.clone(),
-            state.assistants_owner.clone(),
+            state.assistants_plan_owner_login.clone(),
         ))
         .route(
             "/api/console/metrics/analyze/indexes",

@@ -416,8 +416,9 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
     let connectors = detect::all_connectors();
     // #12453, #13070: owner asks need the configured login AND the owner token;
     // config.yaml survives `service install`. Facts only: never the login or token.
-    let owner = assistants_uds::owner_config::OwnerConfig::load();
-    match owner.as_ref() {
+    // #13133: plus the owner login alone, for the tailnet plan writes.
+    let owner = assistants_uds::owner_config::OwnerConfig::load_settings();
+    match owner.ask.as_ref() {
         Some(o) => tracing::info!(
             "assistants: owner login configured; owner token: configured ({}, {})",
             o.token_file.display(),
@@ -431,7 +432,10 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
             "assistants: owner login or owner token file not configured; no ask goes as the owner's"
         ),
     }
-    let state = server::AppState::new(connectors).with_assistants_owner(owner);
+    if owner.ask.is_none() && owner.plan_login.is_some() {
+        tracing::info!("assistants: owner login configured; tailnet plan writes are the owner's");
+    }
+    let state = server::AppState::new(connectors).with_owner_settings(owner);
     // #9066: a bridge that cannot be built leaves every secrets route refusing.
     #[cfg(unix)]
     let state = match secrets_uds::SecretsBridge::for_home() {

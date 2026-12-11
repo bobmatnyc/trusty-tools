@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use super::owner_config::OwnerConfig;
+use super::owner_config::{OwnerConfig, OwnerSettings};
 use crate::server::{AppState, build_router};
 use crate::tailnet_peer::{
     AdmittedBy, PeerIdentity, PeerResolver, TailnetPeerGate, WhoisError, serve_tailnet,
@@ -75,14 +75,30 @@ impl Case {
     }
 
     /// The state, with `owner` as the configured owner login.
-    fn state(&self, owner: Option<&str>) -> AppState {
+    fn base(&self) -> AppState {
         AppState::new(vec![])
             .with_assistants_root(self.root.clone())
             .with_assistants_ta_bin(fake_ta().to_path_buf())
-            .with_assistants_owner(owner.map(|login| OwnerConfig {
+    }
+
+    /// The state, with `owner` as the configured owner login and token file.
+    fn state(&self, owner: Option<&str>) -> AppState {
+        self.base().with_owner_settings(OwnerSettings {
+            ask: owner.map(|login| OwnerConfig {
                 login: login.to_owned(),
                 token_file: self.root.join("no-token-needed"),
-            }))
+            }),
+            plan_login: owner.map(str::to_owned),
+        })
+    }
+
+    /// The state as startup builds it from a `config.yaml` naming only the
+    /// owner login: no token file.
+    fn login_only_state(&self) -> AppState {
+        let config = self.root.with_file_name("config.yaml");
+        std::fs::write(&config, format!("assistants:\n  owner_login: {OWNER}\n")).expect("write");
+        self.base()
+            .with_owner_settings(OwnerConfig::load_settings_at(&config, None, None, None))
     }
 
     /// The verb (`list`, `add`, `pause`, …) of every `ta` call, in order.
@@ -187,6 +203,25 @@ async fn the_tailnet_owner_creates_updates_and_deletes_without_an_origin() {
         for verb in ["add", "pause", "resume", "delete"] {
             assert!(verbs.iter().any(|v| v == verb), "no `{verb}` in {verbs:?}");
         }
+    }
+}
+
+/// #13133 fix round: a `config.yaml` with the owner login and no token file
+/// admits the owner's tailnet plan writes and still refuses another login.
+#[tokio::test]
+async fn the_owner_login_alone_admits_tailnet_plan_writes() {
+    for login in [OWNER, OTHER] {
+        let case = Case::new();
+        let base = spawn_tailnet(case.login_only_state(), Whois(Some(login))).await;
+        for (method, path, body) in writes() {
+            let status = send(&base, method, &path, body.as_deref(), false).await;
+            if login == OWNER {
+                assert!((200..300).contains(&status), "{method} {path} was {status}");
+            } else {
+                assert_eq!(status, 403, "{method} {path} as {login}");
+            }
+        }
+        assert_eq!(case.wrote(), login == OWNER, "{login}: {:?}", case.verbs());
     }
 }
 

@@ -259,6 +259,25 @@ fn config_without_both_values_is_no_owner() {
     }
 }
 
+/// #13133: the owner login alone resolves for the plan writes and leaves the
+/// ask config off; a blank login is no login.
+#[test]
+fn config_login_alone_resolves_for_plan_writes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.yaml");
+    std::fs::write(&path, "assistants:\n  owner_login: ' y@example.com '\n").expect("write");
+    let got = OwnerConfig::load_settings_at(&path, None, None, None);
+    assert_eq!(got.plan_login.as_deref(), Some("y@example.com"));
+    assert_eq!(got.ask, None, "an ask still needs the token file");
+    std::fs::write(&path, "assistants:\n  owner_login: '  '\n").expect("write");
+    assert_eq!(
+        OwnerConfig::load_settings_at(&path, None, None, None).plan_login,
+        None
+    );
+    let env = OwnerConfig::load_settings_at(&path, None, Some("e@example.com"), None);
+    assert_eq!(env.plan_login.as_deref(), Some("e@example.com"));
+}
+
 /// The YAML keys load; an absent file is env-only; a broken file is no owner.
 #[test]
 fn config_file_round_trip_and_broken_file() {
