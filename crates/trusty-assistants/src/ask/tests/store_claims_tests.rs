@@ -17,7 +17,7 @@ use super::memory_write_tests::home;
 use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
-use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, TEST_SOCKET};
+use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET};
 use crate::ask::store_claims::{checked, checked_for};
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
@@ -213,14 +213,13 @@ async fn ordinary_uses_of_the_words_are_unchanged() {
     }
 }
 
-/// Why: #13178 criterion 1 names a store, update or correction claim; a bare
-/// "Noted." acknowledges the message and claims none, so the history-replay
-/// answers in `engine_tests` stay unchanged. "Noted!" stays a claim.
+/// Why: #13230 — with no owner phrasing to decide, "Noted." is read as the
+/// note claim it is, so with no write it gets the line in any turn.
 #[tokio::test]
-async fn a_bare_noted_acknowledgement_is_unchanged() {
+async fn a_bare_noted_with_no_write_gets_the_not_saved_line() {
     for reply in ["Noted.", "Noted. I will call you Ann."] {
         let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[], reply).await;
-        assert_eq!(answer, reply);
+        assert_eq!(answer, format!("{reply}\n\n{NOT_SAVED}"));
     }
 }
 
@@ -359,23 +358,26 @@ async fn a_remember_request_after_a_successful_memory_write_is_unchanged() {
     assert_eq!(answer, "Noted.");
 }
 
-/// Why: #13178 — "save this" is backed by a saved file; "remember" is not.
+/// Why: #13178 — a save claim is backed by a saved file; a memory claim is
+/// not. #13230: the reply's claim decides, not the owner's wording.
 #[tokio::test]
-async fn a_save_request_is_backed_by_a_file_save_but_a_remember_request_is_not() {
+async fn a_save_claim_is_backed_by_a_file_save_but_a_memory_claim_is_not() {
     let call = (
         "save_markdown",
         json!({"content": "# Rooms\n\nJ2-A\n", "title": "rooms"}),
     );
     let origin = Some(AskOrigin::Cli);
     let calls = std::slice::from_ref(&call);
-    let (saved, _) = ask_to("Save this: Room J2-A.", origin, false, None, calls, "Done.").await;
+    let question = "Save this: Room J2-A.";
+    let (saved, _) = ask_to(question, origin, false, None, calls, "It's saved.").await;
+    assert!(saved.starts_with("It's saved."), "{saved}");
     assert!(!saved.contains(NOT_SAVED), "{saved}");
     let question = "Remember that my meeting room is Room J2-A.";
-    let (kept, _) = ask_to(question, origin, false, None, calls, "Done.").await;
+    let (kept, _) = ask_to(question, origin, false, None, calls, "Remembered.").await;
     assert!(kept.ends_with(NOT_REMEMBERED), "{kept}");
 }
 
-/// Why: #13178 — a thread ask reads the owner's request too.
+/// Why: #13178 — a thread ask settles through the same guard as a plain ask.
 #[tokio::test]
 async fn a_thread_turn_reads_the_request_too() {
     let question = "Remember that my locker code is 4417.";
@@ -404,9 +406,8 @@ async fn a_task_input_correction_is_not_flagged() {
 
 /// Why: #13178 final round (critic H1, H4, L6) — a task instruction, or a
 /// correction of the task's input, asks for no memory write, so the answer
-/// is unchanged. Known limit: a bare "Update: my draft is attached." states
-/// a my-X-is-Y fact and still gets the line; with ", revise section 2." it
-/// does not.
+/// is unchanged. #13230: the reply claims no save, so no owner wording
+/// can add the line.
 #[tokio::test]
 async fn a_task_instruction_or_task_input_correction_is_not_flagged() {
     // A reply that claims nothing, as in `an_ordinary_question_is_not_flagged`.
@@ -694,4 +695,94 @@ fn a_slack_search_count_needs_a_successful_slack_search() {
     );
     let searched = [slack_call("slack_list_channels", true), slack_search(true)];
     assert_eq!(checked_for(reply, SLACK_COUNT_Q, &searched), reply);
+}
+
+/// The #13230 owner phrasings, each with a reply claiming a save in words
+/// the #13178 reply patterns missed. Every owner request here was missed too.
+const PHRASINGS_13230: [(&str, &str); 8] = [
+    (
+        "Update my phone number to 555-1234.",
+        "Done — noted: your phone number is 555-1234.",
+    ),
+    (
+        "Can you remember that my locker code is 4417?",
+        "Sure, your locker code 4417 is remembered.",
+    ),
+    ("Could you save this for me?", "Sure, it's saved."),
+    (
+        "Please keep in mind that my gate code is 2580.",
+        "I'll keep your gate code in mind.",
+    ),
+    (
+        "Don't forget my dentist appointment is on Friday.",
+        "I won't forget: your dentist appointment is on Friday.",
+    ),
+    (
+        "Hey, remember my sister's birthday is June 3.",
+        "Remembered: your sister's birthday is June 3.",
+    ),
+    (
+        "My new address is 12 Oak St, please remember it.",
+        "Your new address, 12 Oak St, is stored.",
+    ),
+    (
+        "Save my locker code: 4417.",
+        "Got it — saved: locker code 4417.",
+    ),
+];
+
+/// Why: #13230 — each listed phrasing, answered with a save claim and no
+/// memory write, reached the owner with no line; the reply and the call
+/// record decide now, through a real ask.
+#[tokio::test]
+async fn each_13230_phrasing_answered_with_a_save_claim_gets_the_not_saved_line() {
+    for (question, reply) in PHRASINGS_13230 {
+        let answer = ask_bare(question, reply).await;
+        assert_eq!(answer, format!("{reply}\n\n{NOT_SAVED}"), "{question}");
+    }
+}
+
+/// A `memory_remember` record with `ok` and result `text`.
+fn remember(ok: bool, text: &str) -> ToolCallRecord {
+    ToolCallRecord {
+        name: MEMORY_REMEMBER_TOOL_NAME.to_string(),
+        server: BUILTIN_SERVER.to_string(),
+        ok,
+        text: text.to_string(),
+    }
+}
+
+/// The result text `execute_in_palace` returns for a stored fact.
+const STORED: &str =
+    r#"{"namespace":"izzie","assistant":"izzie","result":{"status":"stored","drawer_id":"d1"}}"#;
+
+/// Why: #13230 criterion 3 — a stored write backs the claim, and a reply
+/// claiming no save gets no line, whatever the owner asked.
+#[test]
+fn each_13230_phrasing_after_a_stored_write_or_with_no_claim_is_unchanged() {
+    let reply = "Which name should I file it under?";
+    for (question, claim) in PHRASINGS_13230 {
+        let calls = [remember(true, STORED)];
+        assert_eq!(checked_for(claim, question, &calls), claim, "{question}");
+        assert_eq!(checked_for(reply, question, &[]), reply, "{question}");
+    }
+}
+
+/// Why: #13230 fail-open check — an error, an empty or unparseable result,
+/// or any status but "stored" is no save, so the claim still gets the line.
+/// Red on #13178's guard, which read `ok` alone.
+#[test]
+fn an_error_or_unreadable_memory_write_result_is_not_a_save() {
+    let reply = "Sure, your locker code 4417 is remembered.";
+    for call in [
+        remember(false, "Durable memory operation failed: connection refused"),
+        remember(true, ""),
+        remember(true, "stored"),
+        remember(true, r#"{"result":{"status":"error"}}"#),
+        remember(true, r#"{"status":"stored"}"#),
+    ] {
+        let answer = checked(reply, std::slice::from_ref(&call));
+        assert_eq!(answer, format!("{reply}\n\n{NOT_SAVED}"), "{call:?}");
+    }
+    assert_eq!(checked(reply, &[remember(true, STORED)]), reply);
 }
