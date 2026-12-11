@@ -8,7 +8,9 @@
 //! with a failed tool call, or whose answer the guard gave its no-Slack line,
 //! is answered but not logged; a turn with a successful call and an answer
 //! the guard left alone is logged, and so is a failed turn at an open write
-//! proposal, so the owner's yes still matches it.
+//! proposal, so the owner's yes still matches it. A failure that a later call
+//! of the same tool recovers does not count, and neither does the engine's
+//! own connector read: only a model-issued call that stays failed does.
 //! Test: this module IS the test surface.
 
 use std::sync::Arc;
@@ -18,7 +20,7 @@ use serde_json::json;
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::approval::{ApprovalCtx, AskTurn, propose};
 use crate::ask::mail::SEND_MAIL_KIND;
-use crate::ask::{AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog};
+use crate::ask::{ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog};
 use crate::assistants::AssistantHome;
 use crate::handoff::architect::ask_thread_id;
 
@@ -151,4 +153,67 @@ async fn a_failed_turn_at_an_open_proposal_is_still_logged() {
     let script = vec![failing_call(), text("I found no notes about the release.")];
     plain_ask(&home, &tmp, interrupting, script).await;
     assert_eq!(logged(&home), [proposing, interrupting]);
+}
+
+/// Why: #13309 — a failed call that a later call of the same tool recovers
+/// leaves the answer built on that later success, so the turn is logged; a
+/// failure no later call of that tool recovers still leaves it out, whatever
+/// other tool succeeded after it.
+#[tokio::test]
+async fn a_failure_recovered_by_the_same_tool_is_logged() {
+    let question = "Find my notes about the release.";
+    let reply = "Your notes say nothing about the release yet.";
+    let recovered = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "release" }));
+    let other = tool_call(ABOUT_ME_TOOL_NAME, json!({}));
+    let cases = [
+        ("same tool recovers", recovered, true),
+        ("another tool succeeds", other, false),
+    ];
+    for (case, then, kept) in cases {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        let script = vec![failing_call(), then, text(reply)];
+        let answer = plain_ask(&home, &tmp, question, script).await;
+        assert!(!answer.trim().is_empty(), "{case}: no answer");
+        let expected: Vec<&str> = if kept { vec![question] } else { vec![] };
+        assert_eq!(logged(&home), expected, "{case}");
+    }
+}
+
+/// What a failing fixture `list_tasks` returns, in-band.
+#[cfg(unix)]
+const TASKS_FAILED: &str =
+    r#""content":[{"type":"text","text":"task backend unavailable"}],"isError":true"#;
+
+/// Why: #13309 — the engine's own `list_tasks` read is not a model call. When
+/// it fails no model runs and the answer is the engine's fixed
+/// `failed_reply`, which states only that this turn's read failed, so the
+/// turn is logged. The same failed `list_tasks` issued by the model still
+/// leaves its turn out.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_engine_read_alone_is_logged_but_a_failed_model_call_is_not() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let (toml, _calls) = super::live_state_tests::fixture_with(tmp.path(), Some(TASKS_FAILED));
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = super::live_state_tests::ready(&home, &llm, &toml).await;
+    let read = "Check my tasks via list_tasks and tell me the first open task.";
+    let answer = engine.ask(read).await.expect("the ask answers");
+    assert!(answer.contains("cannot read live state"), "{answer}");
+    assert_eq!(llm.requests().len(), 0, "no model request");
+    assert_eq!(logged(&home), [read]);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let (toml, _calls) = super::live_state_tests::fixture_with(tmp.path(), Some(TASKS_FAILED));
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call("mcp__gworkspace__list_tasks", json!({})),
+        text("I found no notes about the release."),
+    ]));
+    let engine = super::live_state_tests::ready(&home, &llm, &toml).await;
+    let model = "Find my notes about the release.";
+    engine.ask(model).await.expect("the ask answers");
+    assert_eq!(llm.requests().len(), 2, "the model called the tool");
+    assert!(logged(&home).is_empty(), "{:?}", logged(&home));
 }
