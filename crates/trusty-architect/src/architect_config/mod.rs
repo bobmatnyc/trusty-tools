@@ -48,7 +48,7 @@ pub const DEFAULT_PROJECTS_ROOT: &str = "~/trusty-mpm-projects"; // path-literal
 /// The frozen copy's `DEFAULT_CLAUDE_CONFIG_DIR`; with no install override, the claude-config dir.
 pub const DEFAULT_CLAUDE_CONFIG_DIR: &str = "~/.trusty-tools/trusty-mpm/claude-config"; // path-literal: allow
 // #12433: `schema_version` (bundled #11002) is known, so it is never `unknown`.
-const KNOWN: [&str; 10] = [
+const KNOWN: [&str; 11] = [
     "owner_name",
     "memory_palace",
     "dashboard_port",
@@ -59,6 +59,8 @@ const KNOWN: [&str; 10] = [
     "claude_config_dir",
     "poll_interval_s",
     "schema_version",
+    // #12294: the briefs archive folder (architect_config.py at 2b2096bf06).
+    "briefs_archive_root",
 ];
 const REPO_FIELDS: [&str; 3] = ["slug", "gh_config_dir", "checkout"];
 
@@ -385,6 +387,28 @@ fn interval(path: &str, value: Option<&PyValue>) -> Result<u64, ConfigError> {
 /// # Errors
 /// [`ConfigError`] as the module doc lists.
 pub fn load(root: &Path, env: Env<'_>) -> Result<Config, ConfigError> {
+    resolve(root, env).map(|(config, _)| config)
+}
+
+/// The script's `Config.briefs_archive_root`: absolute, or `""` (the brief
+/// views' default, `<checkout>/local/briefs-archive`).
+///
+/// Why: `briefs_archive.py` moves old briefs there and the dashboard reads
+/// them back (#12294, freeze 2b2096bf06).
+/// What: `ARCHITECT_BRIEFS_ARCHIVE`, else the file's `briefs_archive_root`
+/// (a string, read only when the variable is unset), made absolute; the
+/// whole [`load`] runs, so its refusals come first, in the script's order.
+/// A separate call, not a [`Config`] field, so the public struct is unchanged.
+/// Test: `briefs_archive_root_matches_the_freeze_goldens`.
+///
+/// # Errors
+/// [`ConfigError`] as [`load`], plus a non-string `briefs_archive_root`.
+pub fn briefs_archive_root(root: &Path, env: Env<'_>) -> Result<String, ConfigError> {
+    resolve(root, env).map(|(_, archive)| archive)
+}
+
+/// `load`, with the briefs archive root beside the [`Config`].
+fn resolve(root: &Path, env: Env<'_>) -> Result<(Config, String), ConfigError> {
     let path = default_path(root, env);
     let data = read(&path, set(env, "ARCHITECT_CONFIG").is_some())?;
     let mut unknown: Vec<String> = data
@@ -437,6 +461,11 @@ pub fn load(root: &Path, env: Env<'_>) -> Result<Config, ConfigError> {
     if claude_dir.is_empty() {
         claude_dir = install::managed_claude_config_dir(env)?;
     }
+    // #12294: `env or _string(...)`: the file value is read only when the variable is unset.
+    let briefs_archive = match set(env, "ARCHITECT_BRIEFS_ARCHIVE") {
+        Some(v) => v,
+        None => string(&path, &data, "briefs_archive_root")?,
+    };
     if let Some(v) = set(env, "LOAD_FACTOR") {
         let x = py_float(&v).ok_or_else(|| fail("environment", "LOAD_FACTOR", "a number"))?;
         if !(x.is_finite() && x > 0.0) {
@@ -448,7 +477,7 @@ pub fn load(root: &Path, env: Env<'_>) -> Result<Config, ConfigError> {
         }
     }
     unknown.sort();
-    Ok(Config {
+    let config = Config {
         path,
         owner_name: owner,
         memory_palace: palace,
@@ -460,5 +489,11 @@ pub fn load(root: &Path, env: Env<'_>) -> Result<Config, ConfigError> {
         projects_root: abs(&projects_root, env)?,
         claude_config_dir: abs(&claude_dir, env)?,
         poll_interval_s,
-    })
+    };
+    let archive = if briefs_archive.is_empty() {
+        String::new()
+    } else {
+        abs(&briefs_archive, env)?
+    };
+    Ok((config, archive))
 }

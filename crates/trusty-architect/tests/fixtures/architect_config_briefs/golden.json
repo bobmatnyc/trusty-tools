@@ -1,0 +1,139 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "architect_config.py": "9063b12b6c69983078f8fe9d1c2da7b6efbd7a71"
+  }
+ },
+ "base_env": {
+  "HOME": "/home/h",
+  "ARCHITECT_PROJECTS_ROOT": "/p",
+  "CLAUDE_CONFIG_DIR": "/c"
+ },
+ "cases": [
+  {
+   "name": "no-file",
+   "expect": {
+    "briefs_archive_root": "",
+    "unknown": []
+   }
+  },
+  {
+   "name": "absent-key",
+   "file": "{\"owner_name\": \"o\"}",
+   "expect": {
+    "briefs_archive_root": "",
+    "unknown": []
+   }
+  },
+  {
+   "name": "file-absolute",
+   "file": "{\"briefs_archive_root\": \"/data/briefs\"}",
+   "expect": {
+    "briefs_archive_root": "/data/briefs",
+    "unknown": []
+   }
+  },
+  {
+   "name": "file-tilde",
+   "file": "{\"briefs_archive_root\": \"~/arch\"}",
+   "expect": {
+    "briefs_archive_root": "/home/h/arch",
+    "unknown": []
+   }
+  },
+  {
+   "name": "file-normalised",
+   "file": "{\"briefs_archive_root\": \"/a/b/../c/\"}",
+   "expect": {
+    "briefs_archive_root": "/a/c",
+    "unknown": []
+   }
+  },
+  {
+   "name": "file-empty",
+   "file": "{\"briefs_archive_root\": \"\"}",
+   "expect": {
+    "briefs_archive_root": "",
+    "unknown": []
+   }
+  },
+  {
+   "name": "env-wins",
+   "file": "{\"briefs_archive_root\": \"/data/briefs\"}",
+   "env": {
+    "ARCHITECT_BRIEFS_ARCHIVE": "/env/b"
+   },
+   "expect": {
+    "briefs_archive_root": "/env/b",
+    "unknown": []
+   }
+  },
+  {
+   "name": "env-empty-is-unset",
+   "file": "{\"briefs_archive_root\": \"/data/briefs\"}",
+   "env": {
+    "ARCHITECT_BRIEFS_ARCHIVE": ""
+   },
+   "expect": {
+    "briefs_archive_root": "/data/briefs",
+    "unknown": []
+   }
+  },
+  {
+   "name": "env-hides-a-bad-file-value",
+   "file": "{\"briefs_archive_root\": 5}",
+   "env": {
+    "ARCHITECT_BRIEFS_ARCHIVE": "~/e"
+   },
+   "expect": {
+    "briefs_archive_root": "/home/h/e",
+    "unknown": []
+   }
+  },
+  {
+   "name": "file-not-string",
+   "file": "{\"briefs_archive_root\": 5}",
+   "expect": {
+    "error": "$ROOT/local/architect.json: briefs_archive_root: must be a string"
+   }
+  },
+  {
+   "name": "file-null",
+   "file": "{\"briefs_archive_root\": null}",
+   "expect": {
+    "error": "$ROOT/local/architect.json: briefs_archive_root: must be a string"
+   }
+  },
+  {
+   "name": "not-string-before-load-factor",
+   "file": "{\"briefs_archive_root\": []}",
+   "env": {
+    "LOAD_FACTOR": "x"
+   },
+   "expect": {
+    "error": "$ROOT/local/architect.json: briefs_archive_root: must be a string"
+   }
+  },
+  {
+   "name": "port-before-not-string",
+   "file": "{\"briefs_archive_root\": [], \"dashboard_port\": 0}",
+   "expect": {
+    "error": "$ROOT/local/architect.json: dashboard_port: must be an integer in 1..65535"
+   }
+  },
+  {
+   "name": "known-not-unknown",
+   "file": "{\"briefs_archive_root\": \"/x\", \"zeta\": 1, \"alpha\": 2}",
+   "expect": {
+    "briefs_archive_root": "/x",
+    "unknown": [
+     "alpha",
+     "zeta"
+    ]
+   }
+  }
+ ]
+}

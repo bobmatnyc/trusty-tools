@@ -1,0 +1,287 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "gh-session-track.py": "14716d738564003035a1e5860f9bb79862a011c8",
+   "gh_limit.py": "b25dfcef6f97344084db834957e21a8e76e7d3c0"
+  }
+ },
+ "now": 1791600000.0,
+ "stamp": [
+  {
+   "name": "missing",
+   "missing": true,
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "held-float",
+   "text": "{\"until\": 1791600600.9}",
+   "expect": [
+    "gh-session-track: GitHub cooldown until 02:50:00Z; gh calls skipped",
+    null
+   ]
+  },
+  {
+   "name": "held-int",
+   "text": "{\"until\": 1791603723}",
+   "expect": [
+    "gh-session-track: GitHub cooldown until 03:42:03Z; gh calls skipped",
+    null
+   ]
+  },
+  {
+   "name": "equal-now",
+   "text": "{\"until\": 1791600000}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "past",
+   "text": "{\"until\": 1791599999.5}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "string-number",
+   "text": "{\"until\": \" 1791600600 \"}",
+   "expect": [
+    "gh-session-track: GitHub cooldown until 02:50:00Z; gh calls skipped",
+    null
+   ]
+  },
+  {
+   "name": "string-underscore",
+   "text": "{\"until\": \"1_791_600_600\"}",
+   "expect": [
+    "gh-session-track: GitHub cooldown until 02:50:00Z; gh calls skipped",
+    null
+   ]
+  },
+  {
+   "name": "string-junk",
+   "text": "{\"until\": \"soon\"}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "empty-string",
+   "text": "{\"until\": \"\"}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "null",
+   "text": "{\"until\": null}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "true",
+   "text": "{\"until\": true}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "list",
+   "text": "{\"until\": [1791600600]}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "object",
+   "text": "{\"until\": {\"t\": 1}}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "repeated-key-last-wins",
+   "text": "{\"until\": 1, \"until\": 1791600060}",
+   "expect": [
+    "gh-session-track: GitHub cooldown until 02:41:00Z; gh calls skipped",
+    null
+   ]
+  },
+  {
+   "name": "top-list",
+   "text": "[1791600600]",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "not-json",
+   "text": "{until",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "bom",
+   "text": "﻿{\"until\": 1791600600}",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "not-utf8",
+   "bytes": [
+    123,
+    34,
+    117,
+    34,
+    58,
+    255,
+    125
+   ],
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "blank",
+   "text": "",
+   "expect": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "nan",
+   "text": "{\"until\": NaN}",
+   "expect": [
+    null,
+    "ValueError: Invalid value NaN (not a number)"
+   ]
+  },
+  {
+   "name": "string-nan",
+   "text": "{\"until\": \"nan\"}",
+   "expect": [
+    null,
+    "ValueError: Invalid value NaN (not a number)"
+   ]
+  },
+  {
+   "name": "infinity",
+   "text": "{\"until\": Infinity}",
+   "expect": [
+    null,
+    "OverflowError: timestamp out of range for platform time_t"
+   ]
+  },
+  {
+   "name": "string-inf",
+   "text": "{\"until\": \"inf\"}",
+   "expect": [
+    null,
+    "OverflowError: timestamp out of range for platform time_t"
+   ]
+  },
+  {
+   "name": "huge-float",
+   "text": "{\"until\": 1e20}",
+   "expect": [
+    null,
+    "OverflowError: timestamp out of range for platform time_t"
+   ]
+  },
+  {
+   "name": "year-past-int",
+   "text": "{\"until\": 1e17}",
+   "expect": [
+    null,
+    "OSError: [Errno 84] Value too large to be stored in data type"
+   ]
+  },
+  {
+   "name": "far-year-ok",
+   "text": "{\"until\": 1e16}",
+   "expect": [
+    "gh-session-track: GitHub cooldown until 17:46:40Z; gh calls skipped",
+    null
+   ]
+  },
+  {
+   "name": "big-int",
+   "text": "{\"until\": 9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999}",
+   "expect": [
+    null,
+    "OverflowError: int too large to convert to float"
+   ]
+  }
+ ],
+ "paths": [
+  {
+   "name": "default",
+   "env": {},
+   "expect": "$ROOT/inbox/gh-cooldown.json"
+  },
+  {
+   "name": "file-override",
+   "env": {
+    "GH_COOLDOWN_FILE": "$TMP/x.json"
+   },
+   "expect": "$TMP/x.json"
+  },
+  {
+   "name": "file-empty-is-unset",
+   "env": {
+    "GH_COOLDOWN_FILE": "",
+    "SUPERVISOR_INBOX_DIR": "$TMP/inbox"
+   },
+   "expect": "$TMP/inbox/gh-cooldown.json"
+  },
+  {
+   "name": "inbox-override",
+   "env": {
+    "SUPERVISOR_INBOX_DIR": "$TMP/inbox"
+   },
+   "expect": "$TMP/inbox/gh-cooldown.json"
+  },
+  {
+   "name": "file-beats-inbox",
+   "env": {
+    "GH_COOLDOWN_FILE": "$TMP/y.json",
+    "SUPERVISOR_INBOX_DIR": "$TMP/inbox"
+   },
+   "expect": "$TMP/y.json"
+  }
+ ],
+ "cli": {
+  "argv": [
+   "--dry-run"
+  ],
+  "until": 4102448523.0,
+  "stdout": "",
+  "stderr": "gh-session-track: GitHub cooldown until 01:02:03Z; gh calls skipped\n",
+  "rc": 0
+ }
+}

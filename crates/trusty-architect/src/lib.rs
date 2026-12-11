@@ -69,6 +69,7 @@ mod error;
 #[path = "../tests/exec_stub/mod.rs"]
 pub(crate) mod exec_stub;
 mod fake;
+pub mod gh_limit; // See #12294 C3
 pub mod gh_session_track; // See #12087
 pub mod hooks; // See #12291 W3c-1
 mod input;
