@@ -1,4 +1,13 @@
 crate   trusty-installer
 version 0.17.8
 reason  Recorded for PR #12978 (squash 4536fc7e16) under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field VerifyRow.not_applicable
+accept  enum_no_repr_variant_discriminant_changed variant DriftKind::ContentUncheckable 11 -> 12
+accept  enum_no_repr_variant_discriminant_changed variant DriftKind::ContentUnverified 10 -> 11
+accept  enum_no_repr_variant_discriminant_changed variant DriftKind::NoRecord 12 -> 13
+accept  enum_no_repr_variant_discriminant_changed variant DriftKind::RecordWriteFailed 13 -> 14
+accept  enum_no_repr_variant_discriminant_changed variant DriftKind::TmDeploymentIncomplete 14 -> 15
+accept  enum_no_repr_variant_discriminant_changed variant DriftKind::TmDeploymentUnverified 15 -> 16
+accept  enum_variant_added variant DriftKind:RunningSkipped
+accept  enum_variant_added variant RunningVersion:Skipped
 accept  function_parameter_count_changed trusty_installer::commands::agent_skill_step::check_tm_deployment now takes 5 parameters instead of 4
