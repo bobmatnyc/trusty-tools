@@ -62,6 +62,8 @@ mod save_markdown_tests;
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.
 mod approved_save_tests;
+// #13321: the approved-write wrapper and its `ta approve` step.
+mod approved_write_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.

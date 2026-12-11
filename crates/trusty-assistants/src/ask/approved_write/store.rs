@@ -1,0 +1,507 @@
+//! Pending write actions and the `ta approve` step that runs them (#13321).
+//!
+//! Why: an approve-class write must run exactly the call the owner saw, at
+//! most once, and only after his presence check; a changed argument must
+//! never run under an approval given for other arguments.
+//! What: `<home>/stores/pending_actions.jsonl`, append-only and exclusively
+//! locked (the [`LockedJsonl`] format of the handoff ledgers). Three lines
+//! per action: `proposed` (tool, exact arguments, their canonical SHA-256,
+//! instance, thread and file session), `approved` (the sealed
+//! [`ApprovalProof`], written before the run) and `decided` (the outcome).
+//! An action with `approved` and no `decided` has an unknown outcome and is
+//! never run again. The presence check is the existing
+//! [`PresenceGate`] with audience [`ACTION_AUDIENCE`]; the proof binds the
+//! tool as `kind` and the tool plus the argument hash as `text`.
+//! Test: `crate::ask::tests::approved_write_tests` — the store and step tests.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+
+use super::classes::{WriteClass, class_now};
+use super::runner::ActionRunner;
+use crate::ask::approval::payload_hash;
+use crate::assistants::AssistantHome;
+use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
+use crate::handoff::approvals::Approvals;
+use crate::handoff::architect;
+use crate::handoff::ledger::{JsonlRecord, LockedJsonl, now};
+use crate::handoff::proof::{ApprovalProof, Binding};
+
+/// File name of the pending-action store inside the home's `stores/` dir.
+pub const PENDING_ACTIONS_FILE: &str = "pending_actions.jsonl";
+
+/// Record format version written by this build.
+pub const PENDING_ACTION_RECORD_VERSION: u32 = 1;
+
+/// The proof audience of an approved assistant action (ruling Di4).
+pub const ACTION_AUDIENCE: &str = "assistant-action";
+
+/// The prefix of every pending-action id: `pa-<10 hex>`.
+pub const ACTION_ID_PREFIX: &str = "pa-";
+
+/// The most result characters a `decided` line keeps.
+const MAX_RESULT_CHARS: usize = 2_000;
+
+/// One store line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "rec", rename_all = "snake_case")]
+pub(crate) enum ActionRecord {
+    /// Written by the wrapped tool. Nothing runs.
+    Proposed {
+        v: u32,
+        id: String,
+        at: String,
+        tool: String,
+        args: Value,
+        args_sha256: String,
+        instance: String,
+        thread_id: String,
+        session: String,
+    },
+    /// Written by `ta approve --yes` after Granted, before the run.
+    Approved {
+        v: u32,
+        id: String,
+        at: String,
+        proof: ApprovalProof,
+    },
+    /// Written after the run returned.
+    Decided {
+        v: u32,
+        id: String,
+        at: String,
+        outcome: ActionOutcome,
+    },
+}
+
+impl JsonlRecord for ActionRecord {
+    const VERSION: u32 = PENDING_ACTION_RECORD_VERSION;
+    fn version(&self) -> u32 {
+        match self {
+            Self::Proposed { v, .. } | Self::Approved { v, .. } | Self::Decided { v, .. } => *v,
+        }
+    }
+}
+
+/// What an approved action's run produced. Final either way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ActionOutcome {
+    /// The tool answered success; `result` is its text, cut.
+    Ran { result: String },
+    /// The tool answered an error.
+    Failed { error: String },
+}
+
+/// Where one action stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionState {
+    /// Proposed; nothing ran.
+    Pending,
+    /// Approved and started; the outcome was never recorded.
+    OutcomeUnknown,
+    /// Ran once.
+    Decided(ActionOutcome),
+}
+
+/// One proposed action folded with its later lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAction {
+    pub id: String,
+    pub tool: String,
+    /// The exact arguments of the proposed call.
+    pub args: Value,
+    /// Lower-case hex SHA-256 of `args`' canonical JSON, recorded at proposal.
+    pub args_sha256: String,
+    pub instance: String,
+    pub thread_id: String,
+    /// The file session the registry was built for.
+    pub session: String,
+    pub state: ActionState,
+}
+
+/// What a wrapped tool asks [`propose_blocking`] to record.
+#[derive(Debug, Clone)]
+pub struct ProposeRequest {
+    pub tool: String,
+    pub args: Value,
+    pub thread_id: String,
+    pub session: String,
+}
+
+/// Why nothing was proposed, approved or run.
+#[derive(Debug, Error)]
+pub enum ActionError {
+    /// The store could not be opened, read or written.
+    #[error("the pending-action store could not be used: {0}")]
+    Store(String),
+    /// The instance is stopped.
+    #[error("{0}; nothing was approved")]
+    Stopped(String),
+    /// The id names a pending action and a handoff proposal both.
+    #[error("`{id}` names both a write action and a handoff; nothing was approved")]
+    Ambiguous { id: String },
+    /// The action belongs to another instance.
+    #[error("write action `{id}` belongs to another instance; nothing was approved")]
+    InstanceMismatch { id: String },
+    /// The stored arguments no longer match their recorded hash.
+    #[error("write action `{id}`: the arguments changed since they were proposed; nothing was run")]
+    ArgsChanged { id: String },
+    /// The tool's class is now `refused`.
+    #[error("write action `{id}`: `{tool}` is now refused by `[write_classes]`; nothing was run")]
+    ClassRefused { id: String, tool: String },
+    /// The action already ran, or started and its outcome is unknown.
+    #[error("write action `{id}` was already approved: {outcome}")]
+    AlreadyApproved { id: String, outcome: String },
+    /// The presence gate sealed no proof.
+    #[error("write action `{id}` was not approved: {source}")]
+    NotApproved {
+        id: String,
+        #[source]
+        source: GateError,
+    },
+    /// The run answered an error; it is recorded and not retried.
+    #[error("write action `{id}` ran and `{tool}` answered an error: {error}")]
+    ToolFailed {
+        id: String,
+        tool: String,
+        error: String,
+    },
+    /// The run returned but its outcome could not be recorded; approving
+    /// again refuses as outcome unknown.
+    #[error("write action `{id}` ran, but its outcome could not be recorded: {reason}")]
+    OutcomeNotRecorded { id: String, reason: String },
+}
+
+/// What `ta approve` produced for an id.
+#[derive(Debug)]
+pub enum ActionStep {
+    /// The id is not a pending action of this instance; try the handoffs.
+    NotAnAction,
+    /// No `--yes`: the action, rendered. Nothing ran.
+    Review(String),
+    /// `--yes`: the action ran once; the tool's text.
+    Ran {
+        id: String,
+        tool: String,
+        result: String,
+    },
+}
+
+/// The store path under `home`. Touches no filesystem.
+pub fn store_path(home: &AssistantHome) -> PathBuf {
+    home.stores_dir().join(PENDING_ACTIONS_FILE)
+}
+
+fn store_err(e: impl std::fmt::Display) -> ActionError {
+    ActionError::Store(e.to_string())
+}
+
+/// Fold every line into per-id actions. The first `proposed` line of an id
+/// wins; a later line for an unknown id is ignored.
+pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
+    let mut out: HashMap<String, StoredAction> = HashMap::new();
+    for record in records {
+        match record {
+            ActionRecord::Proposed {
+                id,
+                tool,
+                args,
+                args_sha256,
+                instance,
+                thread_id,
+                session,
+                ..
+            } => {
+                out.entry(id.clone()).or_insert_with(|| StoredAction {
+                    id: id.clone(),
+                    tool: tool.clone(),
+                    args: args.clone(),
+                    args_sha256: args_sha256.clone(),
+                    instance: instance.clone(),
+                    thread_id: thread_id.clone(),
+                    session: session.clone(),
+                    state: ActionState::Pending,
+                });
+            }
+            ActionRecord::Approved { id, .. } => {
+                if let Some(action) = out.get_mut(id)
+                    && action.state == ActionState::Pending
+                {
+                    action.state = ActionState::OutcomeUnknown;
+                }
+            }
+            ActionRecord::Decided { id, outcome, .. } => {
+                if let Some(action) = out.get_mut(id) {
+                    action.state = ActionState::Decided(outcome.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Record a pending action. Never runs it.
+///
+/// What: under the store lock, a pending action with the same instance,
+/// thread, tool and argument hash is returned as is (a retried call keeps
+/// its id); otherwise mints `pa-<10 hex>` and appends one `proposed` line
+/// holding the exact `args`. Blocks on the lock.
+/// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`.
+pub fn propose_blocking(
+    home: &AssistantHome,
+    request: ProposeRequest,
+) -> Result<StoredAction, ActionError> {
+    let instance = home.id().to_string();
+    let args_sha256 = payload_hash(&request.args);
+    let mut log =
+        LockedJsonl::<ActionRecord>::open_blocking(&store_path(home)).map_err(store_err)?;
+    let actions = fold(log.records());
+    if let Some(open) = actions.values().find(|a| {
+        a.state == ActionState::Pending
+            && a.instance == instance
+            && a.thread_id == request.thread_id
+            && a.tool == request.tool
+            && a.args_sha256 == args_sha256
+    }) {
+        return Ok(open.clone());
+    }
+    let id = format!(
+        "{ACTION_ID_PREFIX}{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..10]
+    );
+    if actions.contains_key(&id) {
+        return Err(store_err(format!(
+            "id `{id}` already exists; propose again"
+        )));
+    }
+    log.append(ActionRecord::Proposed {
+        v: PENDING_ACTION_RECORD_VERSION,
+        id: id.clone(),
+        at: now(),
+        tool: request.tool.clone(),
+        args: request.args.clone(),
+        args_sha256: args_sha256.clone(),
+        instance: instance.clone(),
+        thread_id: request.thread_id.clone(),
+        session: request.session.clone(),
+    })
+    .map_err(store_err)?;
+    Ok(StoredAction {
+        id,
+        tool: request.tool,
+        args: request.args,
+        args_sha256,
+        instance,
+        thread_id: request.thread_id,
+        session: request.session,
+        state: ActionState::Pending,
+    })
+}
+
+/// The one line shown on stderr and in the presence dialog.
+fn request_line(action: &StoredAction) -> String {
+    format!("{} {}", action.tool, action.args)
+}
+
+/// The text the proof seals: the tool and the hash of the exact arguments.
+fn sealed_text(action: &StoredAction) -> String {
+    format!("tool: {}\nargs_sha256: {}", action.tool, action.args_sha256)
+}
+
+/// The review `ta approve` prints without `--yes`, escaped for a terminal.
+fn review(home: &AssistantHome, action: &StoredAction) -> String {
+    let status = match &action.state {
+        ActionState::Pending => "pending".to_string(),
+        ActionState::OutcomeUnknown => "approved, outcome unknown".to_string(),
+        ActionState::Decided(ActionOutcome::Ran { .. }) => "ran".to_string(),
+        ActionState::Decided(ActionOutcome::Failed { error }) => format!("failed: {error}"),
+    };
+    let args = serde_json::to_string_pretty(&action.args).unwrap_or_else(|_| "?".into());
+    let args: Vec<String> = args.split('\n').map(shown).collect();
+    format!(
+        "id: {id}\ntool: {tool}\nclass now: {class}\nstatus: {status}\narguments:\n{args}\n\n\
+         Nothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
+        id = shown(&action.id),
+        tool = shown(&action.tool),
+        class = class_now(home, &action.tool).as_str(),
+        status = shown(&status),
+        args = args.join("\n"),
+        bin = env!("TA_BIN_NAME"),
+        instance = home.id(),
+    )
+}
+
+/// Whether `path` exists; a metadata error is a store error, never "absent".
+fn exists(path: &Path) -> Result<bool, ActionError> {
+    path.try_exists().map_err(store_err)
+}
+
+/// The checks every approve runs under the store lock, before the prompt
+/// and again after it.
+fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError> {
+    let id = action.id.clone();
+    match &action.state {
+        ActionState::Pending => {}
+        ActionState::OutcomeUnknown => {
+            return Err(ActionError::AlreadyApproved {
+                id,
+                outcome: "it started and its outcome is unknown".into(),
+            });
+        }
+        ActionState::Decided(ActionOutcome::Ran { .. }) => {
+            return Err(ActionError::AlreadyApproved {
+                id,
+                outcome: "it ran".into(),
+            });
+        }
+        ActionState::Decided(ActionOutcome::Failed { error }) => {
+            return Err(ActionError::AlreadyApproved {
+                id,
+                outcome: format!("it failed: {error}"),
+            });
+        }
+    }
+    if action.instance != home.id().as_str() {
+        return Err(ActionError::InstanceMismatch { id });
+    }
+    if payload_hash(&action.args) != action.args_sha256 {
+        return Err(ActionError::ArgsChanged { id });
+    }
+    if class_now(home, &action.tool) == WriteClass::Refused {
+        return Err(ActionError::ClassRefused {
+            id,
+            tool: action.tool.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// `ta approve <instance> <id> [--yes]` for a pending write action.
+///
+/// Why: #13321 — the owner's one step from a proposed write to its run;
+/// Touch ID per approval (Dgw), audience `assistant-action` (Di4), the
+/// assistant process asks and non-Granted approves nothing (Djb).
+/// What: an id without [`ACTION_ID_PREFIX`], no store file, or an id the
+/// store does not hold is [`ActionStep::NotAnAction`]. An id the handoff
+/// approvals also hold is [`ActionError::Ambiguous`]. Without `yes`, the
+/// review; nothing runs and no prompt shows. With `yes`: a stopped instance
+/// is refused; under the lock, `check` refuses an action already
+/// approved, of another instance, whose arguments no longer match their
+/// hash, or whose tool is now `refused`; the lock is released; `gate`
+/// seals a proof (any [`GateError`] is [`ActionError::NotApproved`] and
+/// records nothing); under the lock again, `check` runs again and an
+/// `approved` line with the proof is appended; `runner` runs the stored
+/// arguments; a `decided` line records the outcome. One approval asks for
+/// presence once; a decided action asks none.
+/// Test: `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`,
+/// `crate::ask::tests::approved_write_tests::changed_arguments_are_refused_before_any_prompt`,
+/// `crate::ask::tests::approved_write_tests::a_non_granted_presence_approves_nothing`,
+/// `crate::ask::tests::approved_write_tests::a_review_shows_the_action_and_runs_nothing`,
+/// `crate::ask::tests::approved_write_tests::a_handoff_key_is_not_an_action`.
+pub async fn approve_action_step(
+    home: &AssistantHome,
+    id: &str,
+    yes: bool,
+    gate: &PresenceGate<'_>,
+    runner: &dyn ActionRunner,
+) -> Result<ActionStep, ActionError> {
+    let path = store_path(home);
+    if !id.starts_with(ACTION_ID_PREFIX) || !exists(&path)? {
+        return Ok(ActionStep::NotAnAction);
+    }
+    let log = LockedJsonl::<ActionRecord>::open(&path)
+        .await
+        .map_err(store_err)?;
+    let Some(action) = fold(log.records()).remove(id) else {
+        return Ok(ActionStep::NotAnAction);
+    };
+    drop(log);
+    // #13321: one id never means two things to the owner.
+    let handoffs = Approvals::path_for(home);
+    if exists(&handoffs)? {
+        let approvals = Approvals::open(&handoffs).await.map_err(store_err)?;
+        if approvals.proposals().contains_key(id) {
+            return Err(ActionError::Ambiguous { id: id.to_string() });
+        }
+    }
+    if !yes {
+        return Ok(ActionStep::Review(review(home, &action)));
+    }
+    if let Some(reason) = crate::lifecycle::refusal(home) {
+        return Err(ActionError::Stopped(reason));
+    }
+    check(home, &action)?;
+    let sender = architect::sender(home.id());
+    let text = sealed_text(&action);
+    let binding = Binding {
+        aud: ACTION_AUDIENCE,
+        sender: &sender,
+        kind: &action.tool,
+        urgent: false,
+        text: &text,
+    };
+    let proof = gate
+        .seal(home.id().as_str(), id, &request_line(&action), binding)
+        .map_err(|source| ActionError::NotApproved {
+            id: id.to_string(),
+            source,
+        })?;
+    // Under the lock again: a concurrent approve or a changed line wins.
+    let mut log = LockedJsonl::<ActionRecord>::open(&path)
+        .await
+        .map_err(store_err)?;
+    let Some(action) = fold(log.records()).remove(id) else {
+        return Err(store_err(format!("write action `{id}` left the store")));
+    };
+    check(home, &action)?;
+    log.append(ActionRecord::Approved {
+        v: PENDING_ACTION_RECORD_VERSION,
+        id: id.to_string(),
+        at: now(),
+        proof,
+    })
+    .map_err(store_err)?;
+    drop(log);
+    let result = runner.run(home, &action).await;
+    let outcome = if result.is_error() {
+        ActionOutcome::Failed {
+            error: result.content().chars().take(MAX_RESULT_CHARS).collect(),
+        }
+    } else {
+        ActionOutcome::Ran {
+            result: result.content().chars().take(MAX_RESULT_CHARS).collect(),
+        }
+    };
+    let recorded = match LockedJsonl::<ActionRecord>::open(&path).await {
+        Ok(mut log) => log.append(ActionRecord::Decided {
+            v: PENDING_ACTION_RECORD_VERSION,
+            id: id.to_string(),
+            at: now(),
+            outcome: outcome.clone(),
+        }),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = recorded {
+        return Err(ActionError::OutcomeNotRecorded {
+            id: id.to_string(),
+            reason: e.to_string(),
+        });
+    }
+    match outcome {
+        ActionOutcome::Ran { .. } => Ok(ActionStep::Ran {
+            id: id.to_string(),
+            tool: action.tool,
+            result: result.content().to_string(),
+        }),
+        ActionOutcome::Failed { error } => Err(ActionError::ToolFailed {
+            id: id.to_string(),
+            tool: action.tool,
+            error,
+        }),
+    }
+}
