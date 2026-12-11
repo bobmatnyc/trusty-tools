@@ -254,7 +254,9 @@ impl TaBinary {
         }
         // #13316 D2: the registry names `ta` only; `tagent` gets no entry.
         if self.path.file_name().is_none_or(|n| n != TA_FILE_NAME) {
-            return Err(format!("{at}: only a binary named `{TA_FILE_NAME}` may be registered"));
+            return Err(format!(
+                "{at}: only a binary named `{TA_FILE_NAME}` may be registered"
+            ));
         }
         // #13316 D2: a Team ID alone admits every trusty-signed binary.
         if self.team_id.is_some() && self.identifier.is_none() {
@@ -268,7 +270,9 @@ impl TaBinary {
         }
         // #13316: both reach a code-requirement string; no quote may escape it.
         let team_ok = |t: &String| {
-            t.len() == 10 && t.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            t.len() == 10
+                && t.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         };
         if !self.team_id.as_ref().is_none_or(team_ok) {
             return Err(format!("{at}: team_id must be 10 of A-Z, 0-9"));
@@ -276,10 +280,13 @@ impl TaBinary {
         let id_ok = |i: &String| {
             !i.is_empty()
                 && i.len() <= 128
-                && i.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                && i.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         };
         if !self.identifier.as_ref().is_none_or(id_ok) {
-            return Err(format!("{at}: identifier must be 1-128 of A-Z, a-z, 0-9, . _ -"));
+            return Err(format!(
+                "{at}: identifier must be 1-128 of A-Z, a-z, 0-9, . _ -"
+            ));
         }
         let hash_ok = |h: &String| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
         if !self.sha256.as_ref().is_none_or(hash_ok) {
@@ -558,7 +565,9 @@ fn verify(
                 "the request came over HTTP, which carries no kernel-verified caller",
             ));
         }
-        TaPeer::Socket(RepairPeer::Unproven(why)) => return Err(Refusal::new(R::NoPeerPid, None, why)),
+        TaPeer::Socket(RepairPeer::Unproven(why)) => {
+            return Err(Refusal::new(R::NoPeerPid, None, why));
+        }
         TaPeer::Socket(RepairPeer::Kernel { pid, seen_at }) => (pid, seen_at),
     };
     let at = Some(pid);
@@ -581,7 +590,10 @@ fn verify(
             Refusal::new(
                 R::PathMismatch,
                 at,
-                format!("pid {pid} runs {}, which is not a registered ta binary", exe.display()),
+                format!(
+                    "pid {pid} runs {}, which is not a registered ta binary",
+                    exe.display()
+                ),
             )
         })?;
     // #13316 D2: the role pin, `<exe> ask-daemon <id>`.
@@ -611,7 +623,9 @@ fn same_process(pid: u32, start_time: u64, probe: &dyn TaProbe) -> Result<(), St
     if now == start_time {
         Ok(())
     } else {
-        Err(format!("pid {pid} now names another process (started {now}, not {start_time})"))
+        Err(format!(
+            "pid {pid} now names another process (started {now}, not {start_time})"
+        ))
     }
 }
 
@@ -635,7 +649,10 @@ fn verify_identity(
                 Err(Refusal::new(
                     R::HashMismatch,
                     at,
-                    format!("{} has sha256 {actual}, not the pinned {pinned}", exe.display()),
+                    format!(
+                        "{} has sha256 {actual}, not the pinned {pinned}",
+                        exe.display()
+                    ),
                 ))
             }
         }

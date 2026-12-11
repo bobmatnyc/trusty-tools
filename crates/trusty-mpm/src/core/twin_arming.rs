@@ -340,7 +340,9 @@ pub fn peer_start_time(
 ) -> Result<u64, PeerPidError> {
     let started = facts(pid)
         .map_err(|e| {
-            PeerPidError::Unreadable(format!("the calling process (pid {pid}) could not be read: {e}"))
+            PeerPidError::Unreadable(format!(
+                "the calling process (pid {pid}) could not be read: {e}"
+            ))
         })?
         .start_time;
     // #8531: a peer that started after the request arrived holds a reused pid.
