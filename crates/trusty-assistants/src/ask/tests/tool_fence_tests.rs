@@ -224,7 +224,7 @@ async fn an_already_fenced_tool_really_carries_its_fence() {
                     .execute(json!({ "content": "# Note\n\nText.\n", "title": "note" }))
                     .await;
                 assert!(matches!(saved, ToolResult::Success { .. }), "{saved:?}");
-                let rows = AttachmentStore::for_home(&home).list(&SESSION.to_string());
+                let rows = AttachmentStore::for_home(&home).list(SESSION);
                 let file = rows.expect("rows")[0].file_name.clone();
                 let read = ReadSavedMarkdownTool::new(&home, SESSION)
                     .execute(json!({ "name": file }))
