@@ -1,7 +1,7 @@
 //! Whether a daemon-socket caller IS the registered `ta ask-daemon` binary
 //! (#13316 S0).
 //!
-//! Why: owner ruling 2026-12-11 13:41Z — the daemon's result-send and
+//! Why: per #13316, the daemon's result-send and
 //! read-back routes each need "a process-level caller proof for the `ta`
 //! process". A same-user process can connect to the 0600 socket, read any
 //! token file and run any binary, but it cannot change the pid the kernel

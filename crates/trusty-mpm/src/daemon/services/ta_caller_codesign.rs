@@ -1,5 +1,5 @@
 //! The bounded `codesign` run behind the `ta` caller proof's macOS
-//! signature check (#13316 S0, Architect ruling 2026-12-11, option (a)).
+//! signature check (#13316 S0).
 //!
 //! Why: the signed-release pin is a code requirement (signing identifier AND
 //! Team ID). `/usr/bin/codesign -v -R=<requirement> <pid>` checks it against
