@@ -1,0 +1,875 @@
+{
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "30bd7c3ca7b8e81c6be7c7c86585f66e15fd05f8",
+  "scripts_tree": "3ebdf835303e533c23d45bb41187c0a45f5fb0d4",
+  "scripts": {
+   "posted.sh": "40a50a6df30b1d75ca0654ee143033c5facc6130",
+   "relaunch_brief.py": "8fc137f901cd803f2dc91ba820a3ce977bd62863",
+   "relay-marker.py": "7341bd06890595862f0459850df3ebb11fa0f413"
+  }
+ },
+ "cases": [
+  {
+   "kind": "marker",
+   "name": "all_since_13_00",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "since_filters",
+   "argv": [
+    "13:15Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "none_after",
+   "argv": [
+    "13:45Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "NONE\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "marker",
+   "name": "since_without_z",
+   "argv": [
+    "13:15"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "since_with_newline",
+   "argv": [
+    "13:15Z\n"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "since_unicode_hour_digit",
+   "argv": [
+    "1٣:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "NONE\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "marker",
+   "name": "self_ada",
+   "argv": [
+    "13:00Z",
+    "Ada"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "self_ops_spaced_lower",
+   "argv": [
+    "13:00Z",
+    " ops "
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "self_blank",
+   "argv": [
+    "13:00Z",
+    "   "
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "odd_lines",
+   "argv": [
+    "00:00Z"
+   ],
+   "stdin": "❯[Ada Architect 14:00Z] no space after the prompt\n❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n› Message from @: [Ada Architect 14:04Z] no sender\n› Message from @x [Ada Architect 14:05Z] no colon\n⏺ [Ada Architect 14:06Z] quoted by the PM\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [9x Architect 14:08Z] a name that starts with a digit\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada Lovelace Architect 14:10Z] a two-word name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect 14:12] no Z\n❯ [Ada Architect 1:12Z] one hour digit\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:1yZ] a y minute\n❯ [Ada Architect] a dim suggestion\n❯ [Ada Architect 14:14Z]\n❯ please ask the Architect 14:15Z\n────────────────────────────────────────\n❯ [Ada Architect 23:59Z] draft\n────────────────────────────────────────\n",
+   "stdout": "❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada Lovelace Architect 14:10Z] a two-word name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:14Z]\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "odd_lines_self_ada",
+   "argv": [
+    "00:00Z",
+    "Ada"
+   ],
+   "stdin": "❯[Ada Architect 14:00Z] no space after the prompt\n❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n› Message from @: [Ada Architect 14:04Z] no sender\n› Message from @x [Ada Architect 14:05Z] no colon\n⏺ [Ada Architect 14:06Z] quoted by the PM\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [9x Architect 14:08Z] a name that starts with a digit\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada Lovelace Architect 14:10Z] a two-word name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect 14:12] no Z\n❯ [Ada Architect 1:12Z] one hour digit\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:1yZ] a y minute\n❯ [Ada Architect] a dim suggestion\n❯ [Ada Architect 14:14Z]\n❯ please ask the Architect 14:15Z\n────────────────────────────────────────\n❯ [Ada Architect 23:59Z] draft\n────────────────────────────────────────\n",
+   "stdout": "❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "odd_lines_self_ada_love",
+   "argv": [
+    "00:00Z",
+    "Ada Love"
+   ],
+   "stdin": "❯[Ada Architect 14:00Z] no space after the prompt\n❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n› Message from @: [Ada Architect 14:04Z] no sender\n› Message from @x [Ada Architect 14:05Z] no colon\n⏺ [Ada Architect 14:06Z] quoted by the PM\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [9x Architect 14:08Z] a name that starts with a digit\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada Lovelace Architect 14:10Z] a two-word name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect 14:12] no Z\n❯ [Ada Architect 1:12Z] one hour digit\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:1yZ] a y minute\n❯ [Ada Architect] a dim suggestion\n❯ [Ada Architect 14:14Z]\n❯ please ask the Architect 14:15Z\n────────────────────────────────────────\n❯ [Ada Architect 23:59Z] draft\n────────────────────────────────────────\n",
+   "stdout": "❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada Lovelace Architect 14:10Z] a two-word name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:14Z]\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "odd_lines_self_ada_lovelace",
+   "argv": [
+    "00:00Z",
+    "ada lovelace"
+   ],
+   "stdin": "❯[Ada Architect 14:00Z] no space after the prompt\n❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n› Message from @: [Ada Architect 14:04Z] no sender\n› Message from @x [Ada Architect 14:05Z] no colon\n⏺ [Ada Architect 14:06Z] quoted by the PM\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [9x Architect 14:08Z] a name that starts with a digit\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada Lovelace Architect 14:10Z] a two-word name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect 14:12] no Z\n❯ [Ada Architect 1:12Z] one hour digit\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:1yZ] a y minute\n❯ [Ada Architect] a dim suggestion\n❯ [Ada Architect 14:14Z]\n❯ please ask the Architect 14:15Z\n────────────────────────────────────────\n❯ [Ada Architect 23:59Z] draft\n────────────────────────────────────────\n",
+   "stdout": "❯  [Ada Architect 14:01Z] two spaces\n❯　[Ada Architect 14:02Z] an ideographic space\n›  Message from @a:b:   [Ada Architect 14:03Z] colon inside the sender\n❯ [Ada  Architect 14:07Z] two spaces in the name\n❯ [supervisor 14:09Z] a legacy marker with no name\n❯ [Ada-Lin Architect 14:11Z] a hyphenated name\n❯ [Ada Architect ١٤:١٣Z] Arabic-Indic digits\n❯ [Ada Architect 14:14Z]\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "long_line_cut",
+   "argv": [
+    "00:00Z"
+   ],
+   "stdin": "❯ [Ops Architect 15:00Z] long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text \n────────────────────────────────────────\n❯ [Ada Architect 23:59Z] draft\n────────────────────────────────────────\n",
+   "stdout": "❯ [Ops Architect 15:00Z] long relay text long relay text long relay text long relay text long relay text long relay text long relay text long relay text long re\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "no_box",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n❯ [Ada Architect 13:55Z] no box below, so it counts\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n❯ [Ada Architect 13:55Z] no box below, so it counts\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "short_rule_is_no_box",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n─────────\n❯ [Ada Architect 13:56Z] under a short rule\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n❯ [Ada Architect 13:56Z] under a short rule\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "labeled_rule_box",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n──────────── review ───\n❯ [Ada Architect 13:57Z] in a labeled box\n──────────\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "indented_rule_box",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n   ────────────────────────────────────────  \n❯ [Ada Architect 13:58Z] under an indented rule\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "label_too_long",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────── xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx──\n❯ [Ada Architect 13:59Z] label too long\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n❯ [Ada Architect 13:59Z] label too long\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "two_boxes",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n────────────────────────────────────────\n❯ [Ada Architect 13:12Z] an old box, now history\n────────────────────────────────────────\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n❯ [Ada Architect 13:12Z] an old box, now history\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "crlf",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\r\n⏺ Acknowledged.\r\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\r\n⏺ Done.\r\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\r\n⏺ Holding.\r\n❯ [Architect 13:40Z] Architect question: which branch?\r\n⏺ main.\r\n────────────────────────────────────────\r\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\r\n────────────────────────────────────────\r\n",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "lone_cr",
+   "argv": [
+    "13:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\r⏺ Acknowledged.\r› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\r⏺ Done.\r› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\r⏺ Holding.\r❯ [Architect 13:40Z] Architect question: which branch?\r⏺ main.\r────────────────────────────────────────\r❯ [Ada Architect 13:50Z] typed in the box, not submitted\r────────────────────────────────────────\r",
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "kind": "marker",
+   "name": "empty_stdin",
+   "argv": [
+    "00:00Z"
+   ],
+   "stdin": "",
+   "stdout": "NONE\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "marker",
+   "name": "bad_since_hour",
+   "argv": [
+    "25:00Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2
+  },
+  {
+   "kind": "marker",
+   "name": "bad_since_short",
+   "argv": [
+    "13:5"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2
+  },
+  {
+   "kind": "marker",
+   "name": "bad_since_word",
+   "argv": [
+    "now"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2
+  },
+  {
+   "kind": "marker",
+   "name": "bad_since_minute",
+   "argv": [
+    "13:60Z"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2
+  },
+  {
+   "kind": "marker",
+   "name": "bad_since_two_z",
+   "argv": [
+    "13:00ZZ"
+   ],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2
+  },
+  {
+   "kind": "marker",
+   "name": "no_since",
+   "argv": [],
+   "stdin": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2
+  },
+  {
+   "kind": "posted",
+   "name": "hits",
+   "argv": [
+    "tm-api",
+    "13:00Z"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "none",
+   "argv": [
+    "tm-api",
+    "13:45Z"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "NONE\n",
+   "stderr": "",
+   "code": 0,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "self_excluded",
+   "argv": [
+    "tm-api",
+    "13:00Z",
+    "Ada"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "extra_args_ignored",
+   "argv": [
+    "tm-api",
+    "13:00Z",
+    "Ada",
+    "extra"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "empty_pane",
+   "argv": [
+    "tm-api",
+    "00:00Z"
+   ],
+   "capture": {
+    "out": "",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "NONE\n",
+   "stderr": "",
+   "code": 0,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "trailing_newlines",
+   "argv": [
+    "tm-api",
+    "13:00Z"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n\n\n\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n❯ [Architect 13:40Z] Architect question: which branch?\n",
+   "stderr": "",
+   "code": 1,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "no_since",
+   "argv": [
+    "tm-api"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "",
+   "stderr": "usage: posted.sh <session> <since HH:MMZ> [self-name]\n",
+   "code": 2,
+   "calls": []
+  },
+  {
+   "kind": "posted",
+   "name": "no_args",
+   "argv": [],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "",
+   "stderr": "usage: posted.sh <session> <since HH:MMZ> [self-name]\n",
+   "code": 2,
+   "calls": []
+  },
+  {
+   "kind": "posted",
+   "name": "empty_since",
+   "argv": [
+    "tm-api",
+    ""
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "",
+   "stderr": "usage: posted.sh <session> <since HH:MMZ> [self-name]\n",
+   "code": 2,
+   "calls": []
+  },
+  {
+   "kind": "posted",
+   "name": "bad_since_after_capture",
+   "argv": [
+    "tm-api",
+    "1:5"
+   ],
+   "capture": {
+    "out": "❯ [Ops supervisor 13:10Z] User ruling (Ada): take option A\n⏺ Acknowledged.\n› Message from @9-28-26: [Ada Architect 13:20Z] Architect answer: merge on green\n⏺ Done.\n› Message from @9-28-26: [Lin supervisor 13:2xZ] User ruling (Ada): hold\n⏺ Holding.\n❯ [Architect 13:40Z] Architect question: which branch?\n⏺ main.\n────────────────────────────────────────\n❯ [Ada Architect 13:50Z] typed in the box, not submitted\n────────────────────────────────────────\n",
+    "err": "",
+    "exit": 0
+   },
+   "stdout": "",
+   "stderr": "usage: relay-marker.py <since HH:MMZ> [self-name]\n",
+   "code": 2,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "posted",
+   "name": "capture_fails",
+   "argv": [
+    "tm-api",
+    "13:00Z"
+   ],
+   "capture": {
+    "out": "",
+    "err": "can't find session: tm-api\n",
+    "exit": 1
+   },
+   "stdout": "",
+   "stderr": "tm-api ERROR cannot capture the pane: can't find session: tm-api\n",
+   "code": 2,
+   "calls": [
+    [
+     "capture-pane",
+     "-p",
+     "-J",
+     "-t",
+     "=tm-api:",
+     "-S",
+     "-400"
+    ]
+   ]
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "datg",
+    "python3 /a/scripts/datg.py --project /p digest"
+   ],
+   "stdout": "You were relaunched onto the new Claude account. Resume from your Intent Ledger: run python3 /a/scripts/datg.py --project /p digest; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "datg",
+    "x {y} & z {DIGEST_COMMAND}"
+   ],
+   "stdout": "You were relaunched onto the new Claude account. Resume from your Intent Ledger: run x {y} & z {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "dbatg",
+    "/p/.trusty-mpm/dbatg/u1"
+   ],
+   "stdout": "You were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder /p/.trusty-mpm/dbatg/u1); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once. Then continue the work in next.",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "dbatg",
+    "/p/l",
+    "/p/l/cron-prompts.md"
+   ],
+   "stdout": "You were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder /p/l); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once. The full cron prompts are in /p/l/cron-prompts.md. Then continue the work in next.",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "dbatg",
+    "/p/{CRON_PROMPTS_SENTENCE}",
+    "/c {path}"
+   ],
+   "stdout": "You were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder /p/ The full cron prompts are in /c {path}.); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once. The full cron prompts are in /c {path}. Then continue the work in next.",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "dbatg",
+    "/p/l",
+    ""
+   ],
+   "stdout": "You were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder /p/l); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once. Then continue the work in next.",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "render",
+   "argv": [],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "datg"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "datg",
+    "a",
+    "b"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "dbatg",
+    "a",
+    "b",
+    "c"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "render",
+    "other",
+    "x"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "sync"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "sync",
+    "a",
+    "b"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "render",
+   "argv": [
+    "bogus"
+   ],
+   "stdout": "",
+   "stderr": "relaunch_brief.py sync <brief-path>\n       relaunch_brief.py render datg <digest-command>\n       relaunch_brief.py render dbatg <ledger-dir> [<cron-prompts-path>]\n",
+   "code": 2
+  },
+  {
+   "kind": "sync",
+   "name": "create",
+   "rel": "local/briefs/relaunch-resume.md",
+   "existing": null,
+   "after": "# PM relaunch resume (session-relaunch.sh --il)\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": true,
+   "files": [
+    "local/briefs/relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "noop",
+   "rel": "relaunch-resume.md",
+   "existing": "# PM relaunch resume (session-relaunch.sh --il)\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "after": "# PM relaunch resume (session-relaunch.sh --il)\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": false,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "noop_crlf",
+   "rel": "relaunch-resume.md",
+   "existing": "# PM relaunch resume (session-relaunch.sh --il)\r\n\r\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\r\nthe placeholders for that session and types the text into its pane after the relay marker\r\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\r\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\r\nduplicated, use local git to track changes.\").\r\n\r\n## Parameters\r\n\r\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\r\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\r\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\r\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\r\n\r\n## Text for a datg ledger\r\n\r\n```text\r\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\r\n```\r\n\r\n## Text for a dbatg ledger\r\n\r\n```text\r\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\r\n```\r\n",
+   "after": "# PM relaunch resume (session-relaunch.sh --il)\r\n\r\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\r\nthe placeholders for that session and types the text into its pane after the relay marker\r\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\r\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\r\nduplicated, use local git to track changes.\").\r\n\r\n## Parameters\r\n\r\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\r\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\r\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\r\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\r\n\r\n## Text for a datg ledger\r\n\r\n```text\r\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\r\n```\r\n\r\n## Text for a dbatg ledger\r\n\r\n```text\r\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\r\n```\r\n",
+   "written": false,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "header_kept",
+   "rel": "relaunch-resume.md",
+   "existing": "<!-- brief-id: MB0042 -->\n# MB0042: PM relaunch resume\n\nold text\n",
+   "after": "<!-- brief-id: MB0042 -->\n# MB0042: PM relaunch resume\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": true,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "header_kept_noop",
+   "rel": "relaunch-resume.md",
+   "existing": "<!-- brief-id: MB0042 -->\n# MB0042: PM relaunch resume\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "after": "<!-- brief-id: MB0042 -->\n# MB0042: PM relaunch resume\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": false,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "no_heading",
+   "rel": "relaunch-resume.md",
+   "existing": "just text\nno heading\n",
+   "after": "# PM relaunch resume (session-relaunch.sh --il)\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": true,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "empty_file",
+   "rel": "relaunch-resume.md",
+   "existing": "",
+   "after": "# PM relaunch resume (session-relaunch.sh --il)\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": true,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "kind": "sync",
+   "name": "hash_without_space",
+   "rel": "relaunch-resume.md",
+   "existing": "#x\n## two\n# Real\nbody\n",
+   "after": "#x\n## two\n# Real\n\nOne brief for every PM that `scripts/session-relaunch.sh --il` relaunches onto a new Claude account. The script fills\nthe placeholders for that session and types the text into its pane after the relay marker\n(`[<Name> Architect HH:MMZ] Architect answer: `, <Name> from local/architect.json). The text lives in `scripts/relaunch_brief.py`; a rerun rewrites this\nfile only when that text changes, and git keeps the history (the owner: \"similar briefs should be edited, not\nduplicated, use local git to track changes.\").\n\n## Parameters\n\n- `{DIGEST_COMMAND}`: `python3 <architect>/scripts/datg.py --project <project-dir> digest`, with\n  ` --session <name>` before `digest` when the relaunch passed `--il-session <name>`.\n- `{LEDGER_DIR}`: the session's dbatg ledger folder, `<project-dir>/.trusty-mpm/dbatg/<uuid or name>`.\n- `{CRON_PROMPTS_SENTENCE}`: empty, or ` The full cron prompts are in <ledger>/cron-prompts.md.` when that file exists.\n\n## Text for a datg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: run {DIGEST_COMMAND}; do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once, then continue the work in next.\n```\n\n## Text for a dbatg ledger\n\n```text\nYou were relaunched onto the new Claude account. Resume from your Intent Ledger: read its digest with your dbatg MCP tool (ledger folder {LEDGER_DIR}); do not use datg.py, do not run session_context_catchup and do not run /tm-session-resume. Session crons died with the old process: re-create each cron listed in the digest once.{CRON_PROMPTS_SENTENCE} Then continue the work in next.\n```\n",
+   "written": true,
+   "files": [
+    "relaunch-resume.md"
+   ],
+   "stdout": "",
+   "stderr": "",
+   "code": 0
+  }
+ ]
+}
