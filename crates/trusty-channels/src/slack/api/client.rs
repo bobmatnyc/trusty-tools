@@ -49,7 +49,8 @@ const AUTH_ERROR_SLUGS: &[&str] = &[
 /// What: holds every read method this client calls; write methods
 /// (`chat.postMessage`, `canvases.*`, `reactions.add`, …) stay off the list.
 /// Test: `tests/slack_list_http.rs::read_methods_send_params_as_get_query`,
-/// `::files_info_sends_file_as_get_query`, `::write_method_still_posts_json`.
+/// `::files_info_sends_file_as_get_query`, `::write_method_still_posts_json`,
+/// `::search_messages_sends_query_as_get_params`.
 const GET_METHODS: &[&str] = &[
     "conversations.list",
     "users.list",
@@ -62,6 +63,8 @@ const GET_METHODS: &[&str] = &[
     "users.info",
     "reactions.get",
     "emoji.list",
+    // #12798: user-token read; a POST/JSON body answers invalid_arguments.
+    "search.messages",
 ];
 
 /// Authenticated Slack Web API client (two-token model).
