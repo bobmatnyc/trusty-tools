@@ -1,0 +1,3 @@
+Added
+- `trusty-architect-session posted <session> <since HH:MMZ> [self-name]`: the Rust port of `posted.sh` and `relay-marker.py`, the double-post guard. It captures the PM pane through the read-only tmux seam and prints each submitted relay stamped at or after `since` (exit 1), `NONE` (exit 0), or exits 2 when it cannot check. It sends no keys (#12289).
+- `trusty-architect-session relaunch-brief sync <path> | render datg|dbatg ...`: the Rust port of `relaunch_brief.py`. `sync` rewrites the one relaunch-resume brief atomically only when its text differs and keeps its header; `render` prints the per-session resume text. `session-relaunch` still runs the Python (#12289).

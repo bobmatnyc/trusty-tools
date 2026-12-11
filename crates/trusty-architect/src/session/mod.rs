@@ -22,8 +22,12 @@
 //! `turn-active` reads stdin as raw bytes, without Python's universal-newline
 //! translation, so a `\r` stays in the capture.
 //! `ctx_cycle` (W3a-3) ports `ctx-cycle.py`; its departures are in its module doc.
+//! `posted` and `brief` (W3a-1b) port `posted.sh` with `relay-marker.py`, and
+//! `relaunch_brief.py`; their departures are in their module docs.
 //! Test: `tests/session_parity.rs`, `tests/session_dry_run.rs`.
 
+// #12289 W3a-1b: relaunch_brief.py.
+pub mod brief;
 pub mod cli;
 pub mod control;
 pub mod ctx_cycle;
@@ -31,6 +35,8 @@ pub(crate) mod effort; // #11826: the poll cycle's effort step reads it
 mod fleet;
 pub mod host;
 mod idle;
+// #12289 W3a-1b: posted.sh and relay-marker.py.
+pub mod posted;
 mod relaunch;
 mod self_clear;
 mod send;
