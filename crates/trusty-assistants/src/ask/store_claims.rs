@@ -64,9 +64,11 @@ static SLACK_SEARCH: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
-/// A sentence naming Slack: the word, or a `slack_*` tool or variable name.
+/// A sentence naming Slack: the word, a `slack_*` tool or variable name, or
+/// the composed `mcp__slack-mcp__slack_*` tool name; "slacking" is not one.
+// #13309: `_` is a word character, so `\b` alone missed `mcp__slack-mcp__…`.
 static SLACK_NAMED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bslack(?:_\w+)?\b").expect("static regex"));
+    LazyLock::new(|| Regex::new(r"(?i)(?:\b|_)slack(?:_\w+)?\b").expect("static regex"));
 
 /// The words that make a Slack sentence state a result or a failure (#13309):
 /// "returned", "found <count>", "no messages|results", "failed", "not

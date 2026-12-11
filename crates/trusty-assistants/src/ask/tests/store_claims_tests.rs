@@ -636,13 +636,16 @@ const NO_SLACK_SEARCH: &str = "No Slack message search ran successfully in this 
 /// Why: #13309 — a result sentence naming Slack only in inline code is still
 /// a Slack result; quoted text still states no result of its own.
 /// What: the Slack name is read inside inline code, the result words are not
-/// read inside quotes or code.
+/// read inside quotes or code. The full composed tool name names Slack too;
+/// a word that only contains "slack" does not.
 #[test]
 fn a_slack_name_in_inline_code_still_names_a_slack_result() {
     let question = "What did the search find?";
     for reply in [
         "`slack_search_messages` returned 3 messages.",
         "The `slack` search returned 0 messages.",
+        // #13309: `_` before `slack` is a word character.
+        "`mcp__slack-mcp__slack_search_messages` returned 3 messages.",
     ] {
         for calls in [vec![], vec![slack_search(false)]] {
             let answer = checked_for(reply, question, &calls);
@@ -654,6 +657,8 @@ fn a_slack_name_in_inline_code_still_names_a_slack_result() {
     let reply = "I can call `slack_read_channel`; a message saying \"the build failed\" would \
                  show there.";
     assert_eq!(checked_for(reply, question, &[]), reply);
+    let slacking = "The team kept slacking, and the search returned 0 messages.";
+    assert_eq!(checked_for(slacking, question, &[]), slacking);
 }
 
 /// Why: #13309 — when the owner asked about Slack, a message count that does
