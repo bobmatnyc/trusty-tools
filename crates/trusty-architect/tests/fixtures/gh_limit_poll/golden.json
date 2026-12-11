@@ -1,0 +1,1260 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "token_watch.py": "50252c4ed59a4186bcf31fdcaa17d5037dee8a08"
+  }
+ },
+ "now": 1791600000.0,
+ "cases": [
+  {
+   "name": "first-run-reads-only-the-last-15-min",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:20:00.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n2026-10-10T02:39:30.000000Z  INFO trusty_mpm::x: nothing to see\n2026-10-10T02:38:00.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n2026-10-10T02:39:00.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/zeta, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599880",
+       "detail": "GitHub refused 2 calls (log lines), 02:38:00Z to 02:39:00Z (worktree_reclaim, zeta); Architect gh calls paused until 02:49:00Z",
+       "display": "gh_limit: GitHub refused 2 calls (log lines), 02:38:00Z to 02:39:00Z (worktree_reclaim, zeta); Architect gh calls paused until 02:49:00Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 904, \"block_first\": 1791599880.0, \"block_count\": 2, \"component\": \"worktree_reclaim\", \"account\": \"zeta\", \"last_refusal\": 1791599940.0, \"until\": 1791600540.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "block-extends-then-rearms-after-quiet",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:00.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600300.0,
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:44:00.268621Z  WARN trusty_mpm::gh::pr_watch: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/, -GH_TOKEN)\n"
+     }
+    },
+    {
+     "now": 1791601500.0,
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T03:04:10.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599940",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:00Z to 02:39:00Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:00Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:00Z to 02:39:00Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:00Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"block_first\": 1791599940.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599940.0, \"until\": 1791600540.0}",
+     "quota": null
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 535, \"block_first\": 1791599940.0, \"block_count\": 2, \"component\": \"pr_watch\", \"account\": \"gh-accounts\", \"last_refusal\": 1791600240.0, \"until\": 1791600840.0}",
+     "quota": null
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T03:05:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791601450",
+       "detail": "GitHub refused 1 calls (log lines), 03:04:10Z to 03:04:10Z (worktree_reclaim, acme); Architect gh calls paused until 03:14:10Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 03:04:10Z to 03:04:10Z (worktree_reclaim, acme); Architect gh calls paused until 03:14:10Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 815, \"block_first\": 1791601450.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791601450.0, \"until\": 1791602050.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "two-blocks-in-one-read",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:00:00.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n2026-10-10T02:01:40.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n2026-10-10T02:30:00.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791597600",
+       "detail": "GitHub refused 2 calls (log lines), 02:00:00Z to 02:01:40Z (worktree_reclaim, acme); Architect gh calls paused until 02:11:40Z",
+       "display": "gh_limit: GitHub refused 2 calls (log lines), 02:00:00Z to 02:01:40Z (worktree_reclaim, acme); Architect gh calls paused until 02:11:40Z"
+      },
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599400",
+       "detail": "GitHub refused 1 calls (log lines), 02:30:00Z to 02:30:00Z (worktree_reclaim, acme); Architect gh calls paused until 02:40:00Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:30:00Z to 02:30:00Z (worktree_reclaim, acme); Architect gh calls paused until 02:40:00Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 840, \"block_first\": 1791599400.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599400.0, \"until\": 1791600000.0, \"rest\": {}}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "midnight-rotation",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-09\", \"offset\": 0}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-09": "2026-10-10T00:03:20.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n",
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791590600",
+       "detail": "GitHub refused 1 calls (log lines), 00:03:20Z to 00:03:20Z (worktree_reclaim, acme); Architect gh calls paused until 00:13:20Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 00:03:20Z to 00:03:20Z (worktree_reclaim, acme); Architect gh calls paused until 00:13:20Z"
+      },
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599970",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"block_first\": 1791599970.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599970.0, \"until\": 1791600570.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "missing-file",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 40}",
+   "steps": [
+    {
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 40, \"rest\": {}}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "truncated-file-restarts",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 99999}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599970",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"block_first\": 1791599970.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599970.0, \"until\": 1791600570.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "partial-line-waits",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)"
+     },
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600060.0,
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "\n"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {}}",
+     "quota": null
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:41:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599970",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"rest\": {}, \"block_first\": 1791599970.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599970.0, \"until\": 1791600570.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "bad-time-and-no-level",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "garbage line API rate limit already exceeded\n2026-10-10T02:39:50.268621Z  warn trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599990",
+       "detail": "GitHub refused 2 calls (log lines), 02:39:50Z to 02:40:00Z (unknown, acme); Architect gh calls paused until 02:50:00Z",
+       "display": "gh_limit: GitHub refused 2 calls (log lines), 02:39:50Z to 02:40:00Z (unknown, acme); Architect gh calls paused until 02:50:00Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 325, \"block_first\": 1791599990.0, \"block_count\": 2, \"component\": \"unknown\", \"account\": \"acme\", \"last_refusal\": 1791600000.0, \"until\": 1791600600.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "non-ascii-component-and-tie",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"account\": \"kept\"}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:10.268621Z  WARN x::réessai: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/, -GH_TOKEN)\n2026-10-10T02:39:20.268621Z  WARN x::b: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/, -GH_TOKEN)\n2026-10-10T02:39:20.268621Z  WARN x::a: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/, -GH_TOKEN)\n2026-10-10T02:39:30.268621Z  WARN x::a: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/, -GH_TOKEN)\n2026-10-10T02:39:40.268621Z  WARN x::réessai: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599950",
+       "detail": "GitHub refused 5 calls (log lines), 02:39:10Z to 02:39:40Z (réessai, gh-accounts); Architect gh calls paused until 02:49:40Z",
+       "display": "gh_limit: GitHub refused 5 calls (log lines), 02:39:10Z to 02:39:40Z (réessai, gh-accounts); Architect gh calls paused until 02:49:40Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 1189, \"account\": \"gh-accounts\", \"block_first\": 1791599950.0, \"block_count\": 5, \"component\": \"r\\u00e9essai\", \"last_refusal\": 1791599980.0, \"until\": 1791600580.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "stamp-not-json",
+   "stamp": "{not json",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599970",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"block_first\": 1791599970.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599970.0, \"until\": 1791600570.0}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "core-thresholds-burn-and-rearm",
+   "accounts": [
+    [
+     "acme",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 2600,
+         "reset": 1791601800
+        }
+       }
+      }
+     ],
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600030.0,
+     "reads": []
+    },
+    {
+     "now": 1791600061.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 2500,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600200.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 1200,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 4000,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 5,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600300.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 400,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 900,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 4,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600400.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 4999,
+         "reset": 1791605400
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600500.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 100,
+         "reset": 1791605400
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600000.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 2600, 1791601800]], \"core\": {\"remaining\": 2600, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 52.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600000.0,\n \"ts_utc\": \"2026-10-10T02:40:00Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 2600,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 52.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600000.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 2600, 1791601800]], \"core\": {\"remaining\": 2600, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 52.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600000.0,\n \"ts_utc\": \"2026-10-10T02:40:00Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 2600,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 52.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:41:01Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-50-1791601800",
+       "detail": "acme core quota 2500/5000 left (50%, at or under 50%), window resets 03:10:00Z; burn 98.4 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call co",
+       "display": "gh_limit: acme core quota 2500/5000 left (50%, at or under 50%), window resets 03:10:00Z; burn 98.4 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call co"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600061.0, \"reset\": 1791601800, \"fired\": [50], \"samples\": [[1791600000.0, 2600, 1791601800], [1791600061.0, 2500, 1791601800]], \"core\": {\"remaining\": 2500, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 50.0, \"burn_per_min\": 98.4, \"at\": 1791600061.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600061.0,\n \"ts_utc\": \"2026-10-10T02:41:01Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 2500,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 50.0,\n   \"burn_per_min\": 98.4,\n   \"at\": 1791600061.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:43:20Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-25-1791601800",
+       "detail": "acme core quota 1200/5000 left (24%, at or under 25%), window resets 03:10:00Z; burn 420 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call cou",
+       "display": "gh_limit: acme core quota 1200/5000 left (24%, at or under 25%), window resets 03:10:00Z; burn 420 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call cou"
+      },
+      {
+       "ts": "2026-10-10T02:43:20Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "low-acme-search-1791601800",
+       "detail": "acme search quota 5/30 left (16%), window resets 03:10:00Z",
+       "display": "gh_limit: acme search quota 5/30 left (16%), window resets 03:10:00Z"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600200.0, \"reset\": 1791601800, \"fired\": [25, 50], \"samples\": [[1791600000.0, 2600, 1791601800], [1791600061.0, 2500, 1791601800], [1791600200.0, 1200, 1791601800]], \"core\": {\"remaining\": 1200, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 24.0, \"burn_per_min\": 420.0, \"at\": 1791600200.0}, \"alerted\": {\"search\": 1791601800}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600200.0,\n \"ts_utc\": \"2026-10-10T02:43:20Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 1200,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 24.0,\n   \"burn_per_min\": 420.0,\n   \"at\": 1791600200.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:45:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-10-1791601800",
+       "detail": "acme core quota 400/5000 left (8%, at or under 10%), window resets 03:10:00Z; burn 440 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call count",
+       "display": "gh_limit: acme core quota 400/5000 left (8%, at or under 10%), window resets 03:10:00Z; burn 440 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call count"
+      },
+      {
+       "ts": "2026-10-10T02:45:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "low-acme-graphql-1791601800",
+       "detail": "acme graphql quota 900/5000 left (18%), window resets 03:10:00Z",
+       "display": "gh_limit: acme graphql quota 900/5000 left (18%), window resets 03:10:00Z"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600300.0, \"reset\": 1791601800, \"fired\": [10, 25, 50], \"samples\": [[1791600000.0, 2600, 1791601800], [1791600061.0, 2500, 1791601800], [1791600200.0, 1200, 1791601800], [1791600300.0, 400, 1791601800]], \"core\": {\"remaining\": 400, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 8.0, \"burn_per_min\": 440.0, \"at\": 1791600300.0}, \"alerted\": {\"search\": 1791601800, \"graphql\": 1791601800}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600300.0,\n \"ts_utc\": \"2026-10-10T02:45:00Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 400,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 8.0,\n   \"burn_per_min\": 440.0,\n   \"at\": 1791600300.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600400.0, \"reset\": 1791605400, \"fired\": [], \"samples\": [[1791600400.0, 4999, 1791605400]], \"core\": {\"remaining\": 4999, \"limit\": 5000, \"reset\": 1791605400, \"pct_left\": 100.0, \"burn_per_min\": null, \"at\": 1791600400.0}, \"alerted\": {\"search\": 1791601800, \"graphql\": 1791601800}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600400.0,\n \"ts_utc\": \"2026-10-10T02:46:40Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4999,\n   \"limit\": 5000,\n   \"reset\": 1791605400,\n   \"pct_left\": 100.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600400.0,\n   \"reset_utc\": \"04:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:48:20Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-10-1791605400",
+       "detail": "acme core quota 100/5000 left (2%, at or under 10%), window resets 04:10:00Z; burn 2939.4 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call co",
+       "display": "gh_limit: acme core quota 100/5000 left (2%, at or under 10%), window resets 04:10:00Z; burn 2939.4 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call co"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600500.0, \"reset\": 1791605400, \"fired\": [10, 25, 50], \"samples\": [[1791600400.0, 4999, 1791605400], [1791600500.0, 100, 1791605400]], \"core\": {\"remaining\": 100, \"limit\": 5000, \"reset\": 1791605400, \"pct_left\": 2.0, \"burn_per_min\": 2939.4, \"at\": 1791600500.0}, \"alerted\": {\"search\": 1791601800, \"graphql\": 1791601800}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600500.0,\n \"ts_utc\": \"2026-10-10T02:48:20Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 100,\n   \"limit\": 5000,\n   \"reset\": 1791605400,\n   \"pct_left\": 2.0,\n   \"burn_per_min\": 2939.4,\n   \"at\": 1791600500.0,\n   \"reset_utc\": \"04:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    }
+   ]
+  },
+  {
+   "name": "jump-past-two-thresholds",
+   "accounts": [
+    [
+     "acme",
+     true
+    ],
+    [
+     "zeta",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 1000,
+         "reset": 1791601800
+        }
+       }
+      },
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 4000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 4900,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 30,
+         "reset": 1791601800
+        }
+       }
+      }
+     ],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-25-1791601800",
+       "detail": "acme core quota 1000/5000 left (20%, at or under 25%), window resets 03:10:00Z; burn rate not yet known (first read of this window); heaviest session: not attributable (the poller holds no per-session",
+       "display": "gh_limit: acme core quota 1000/5000 left (20%, at or under 25%), window resets 03:10:00Z; burn rate not yet known (first read of this window); heaviest session: not attributable (the poller holds no per-session"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme",
+      "zeta"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600000.0, \"reset\": 1791601800, \"fired\": [25, 50], \"samples\": [[1791600000.0, 1000, 1791601800]], \"core\": {\"remaining\": 1000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 20.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}}, \"zeta\": {\"at\": 1791600000.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600000.0,\n \"ts_utc\": \"2026-10-10T02:40:00Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 1000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 20.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  },\n  \"zeta\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    }
+   ]
+  },
+  {
+   "name": "failed-read-keeps-last-good",
+   "accounts": [
+    [
+     "acme",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 4000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 4900,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 30,
+         "reset": 1791601800
+        }
+       }
+      }
+     ],
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600061.0,
+     "reads": [
+      {
+       "raise": "RuntimeError"
+      }
+     ]
+    },
+    {
+     "now": 1791600122.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 0,
+         "remaining": 0,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600183.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600244.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": "x",
+         "remaining": 1,
+         "reset": 1
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600305.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 2000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": null,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600366.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 2000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": "5000",
+         "remaining": 1,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    },
+    {
+     "now": 1791600427.0,
+     "reads": [
+      {
+       "resources": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "now": 1791600488.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 4000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 4900,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 30,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600000.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600000.0,\n \"ts_utc\": \"2026-10-10T02:40:00Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600061.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}, \"error\": {\"at\": 1791600061.0, \"kind\": \"RuntimeError\"}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600061.0,\n \"ts_utc\": \"2026-10-10T02:41:01Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": {\n    \"at\": 1791600061.0,\n    \"kind\": \"RuntimeError\"\n   }\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600122.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}, \"error\": {\"at\": 1791600122.0, \"kind\": \"ValueError\"}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600122.0,\n \"ts_utc\": \"2026-10-10T02:42:02Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": {\n    \"at\": 1791600122.0,\n    \"kind\": \"ValueError\"\n   }\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600183.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}, \"error\": {\"at\": 1791600183.0, \"kind\": \"KeyError\"}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600183.0,\n \"ts_utc\": \"2026-10-10T02:43:03Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": {\n    \"at\": 1791600183.0,\n    \"kind\": \"KeyError\"\n   }\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600244.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}, \"error\": {\"at\": 1791600244.0, \"kind\": \"ValueError\"}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600244.0,\n \"ts_utc\": \"2026-10-10T02:44:04Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": {\n    \"at\": 1791600244.0,\n    \"kind\": \"ValueError\"\n   }\n  }\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:45:05Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-50-1791601800",
+       "detail": "acme core quota 2000/5000 left (40%, at or under 50%), window resets 03:10:00Z; burn 393.4 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call c",
+       "display": "gh_limit: acme core quota 2000/5000 left (40%, at or under 50%), window resets 03:10:00Z; burn 393.4 calls/min over the last 15 min; heaviest session: not attributable (the poller holds no per-session gh call c"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600305.0, \"reset\": 1791601800, \"fired\": [50], \"samples\": [[1791600000.0, 4000, 1791601800], [1791600305.0, 2000, 1791601800]], \"core\": {\"remaining\": 2000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 40.0, \"burn_per_min\": 393.4, \"at\": 1791600305.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600305.0,\n \"ts_utc\": \"2026-10-10T02:45:05Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 2000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 40.0,\n   \"burn_per_min\": 393.4,\n   \"at\": 1791600305.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600366.0, \"reset\": 1791601800, \"fired\": [50], \"samples\": [[1791600000.0, 4000, 1791601800], [1791600305.0, 2000, 1791601800], [1791600366.0, 2000, 1791601800]], \"core\": {\"remaining\": 2000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 40.0, \"burn_per_min\": 327.9, \"at\": 1791600366.0}, \"alerted\": {}, \"error\": {\"at\": 1791600366.0, \"kind\": \"TypeError\"}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600366.0,\n \"ts_utc\": \"2026-10-10T02:46:06Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 2000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 40.0,\n   \"burn_per_min\": 327.9,\n   \"at\": 1791600366.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": {\n    \"at\": 1791600366.0,\n    \"kind\": \"TypeError\"\n   }\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600427.0, \"reset\": 1791601800, \"fired\": [50], \"samples\": [[1791600000.0, 4000, 1791601800], [1791600305.0, 2000, 1791601800], [1791600366.0, 2000, 1791601800]], \"core\": {\"remaining\": 2000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 40.0, \"burn_per_min\": 327.9, \"at\": 1791600366.0}, \"alerted\": {}, \"error\": {\"at\": 1791600427.0, \"kind\": \"AttributeError\"}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600427.0,\n \"ts_utc\": \"2026-10-10T02:47:07Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 2000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 40.0,\n   \"burn_per_min\": 327.9,\n   \"at\": 1791600366.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": {\n    \"at\": 1791600427.0,\n    \"kind\": \"AttributeError\"\n   }\n  }\n }\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": 1791600488.0, \"reset\": 1791601800, \"fired\": [50], \"samples\": [[1791600000.0, 4000, 1791601800], [1791600305.0, 2000, 1791601800], [1791600366.0, 2000, 1791601800], [1791600488.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": 0.0, \"at\": 1791600488.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600488.0,\n \"ts_utc\": \"2026-10-10T02:48:08Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": 0.0,\n   \"at\": 1791600488.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    }
+   ]
+  },
+  {
+   "name": "missing-config-dir-is-skipped",
+   "accounts": [
+    [
+     "acme",
+     false
+    ],
+    [
+     "zeta",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 4000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 4900,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 30,
+         "reset": 1791601800
+        }
+       }
+      }
+     ],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "zeta"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {}, \"zeta\": {\"at\": 1791600000.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600000.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600000.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600000.0,\n \"ts_utc\": \"2026-10-10T02:40:00Z\",\n \"accounts\": {\n  \"zeta\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600000.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    }
+   ]
+  },
+  {
+   "name": "cooldown-makes-no-call",
+   "accounts": [
+    [
+     "acme",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "reads": [],
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600700.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 4000,
+         "reset": 1791601800
+        },
+        "graphql": {
+         "limit": 5000,
+         "remaining": 4900,
+         "reset": 1791601800
+        },
+        "search": {
+         "limit": 30,
+         "remaining": 30,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599970",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"block_first\": 1791599970.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599970.0, \"until\": 1791600570.0}",
+     "quota": null
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 280, \"block_first\": 1791599970.0, \"block_count\": 1, \"component\": \"worktree_reclaim\", \"account\": \"acme\", \"last_refusal\": 1791599970.0, \"until\": 1791600570.0, \"rest\": {\"acme\": {\"at\": 1791600700.0, \"reset\": 1791601800, \"fired\": [], \"samples\": [[1791600700.0, 4000, 1791601800]], \"core\": {\"remaining\": 4000, \"limit\": 5000, \"reset\": 1791601800, \"pct_left\": 80.0, \"burn_per_min\": null, \"at\": 1791600700.0}, \"alerted\": {}}}}",
+     "quota": "{\n \"_note\": \"GitHub core REST quota per account, written by the fleet poller (scripts/gh_limit.py). `at` is the last good read; `error` is set when the latest read failed.\",\n \"ts\": 1791600700.0,\n \"ts_utc\": \"2026-10-10T02:51:40Z\",\n \"accounts\": {\n  \"acme\": {\n   \"remaining\": 4000,\n   \"limit\": 5000,\n   \"reset\": 1791601800,\n   \"pct_left\": 80.0,\n   \"burn_per_min\": null,\n   \"at\": 1791600700.0,\n   \"reset_utc\": \"03:10:00Z\",\n   \"error\": null\n  }\n }\n}"
+    }
+   ]
+  },
+  {
+   "name": "dry-run-writes-nothing",
+   "accounts": [
+    [
+     "acme",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "dry_run": true,
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "reads": [],
+     "now": 1791600000.0
+    },
+    {
+     "dry_run": true,
+     "now": 1791601000.0,
+     "reads": [
+      {
+       "resources": {
+        "core": {
+         "limit": 5000,
+         "remaining": 100,
+         "reset": 1791601800
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "block-1791599970",
+       "detail": "GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z",
+       "display": "gh_limit: GitHub refused 1 calls (log lines), 02:39:30Z to 02:39:30Z (worktree_reclaim, acme); Architect gh calls paused until 02:49:30Z"
+      }
+     ],
+     "raised": null,
+     "calls": [],
+     "stamp": null,
+     "quota": null
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:56:40Z",
+       "session": "",
+       "pane": "",
+       "kind": "gh_limit",
+       "fingerprint": "quota-acme-core-10-1791601800",
+       "detail": "acme core quota 100/5000 left (2%, at or under 10%), window resets 03:10:00Z; burn rate not yet known (first read of this window); heaviest session: not attributable (the poller holds no per-session g",
+       "display": "gh_limit: acme core quota 100/5000 left (2%, at or under 10%), window resets 03:10:00Z; burn rate not yet known (first read of this window); heaviest session: not attributable (the poller holds no per-session g"
+      }
+     ],
+     "raised": null,
+     "calls": [
+      "acme"
+     ],
+     "stamp": null,
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "bad-offset-raises",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": \"x\"}",
+   "steps": [
+    {
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "ValueError: invalid literal for int() with base 10: 'x'",
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": \"x\"}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "null-offset-raises",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": null}",
+   "steps": [
+    {
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": null}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "bad-last-refusal-raises",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"last_refusal\": \"soon\"}",
+   "steps": [
+    {
+     "logs": {
+      "trusty-mpm.log.2026-10-10": "2026-10-10T02:39:30.268621Z  WARN trusty_mpm::session_manager::worktree_reclaim: worktree-reclaim: lookup failed reason=`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1. (resolved gh identity: GH_CONFIG_DIR=/home/user/.trusty-mpm/gh-accounts/acme, -GH_TOKEN)\n"
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "ValueError: could not convert string to float: 'soon'",
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"last_refusal\": \"soon\"}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "bad-until-raises",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"until\": [1]}",
+   "steps": [
+    {
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "TypeError: float() argument must be a string or a real number, not 'list'",
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"until\": [1]}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "bad-rest-entry-raises",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": [1]}}",
+   "accounts": [
+    [
+     "acme",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "AttributeError: 'list' object has no attribute 'get'",
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": [1]}}",
+     "quota": null
+    }
+   ]
+  },
+  {
+   "name": "bad-rest-at-raises",
+   "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": \"x\"}}}",
+   "accounts": [
+    [
+     "acme",
+     true
+    ]
+   ],
+   "steps": [
+    {
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "ValueError: could not convert string to float: 'x'",
+     "calls": [],
+     "stamp": "{\"log\": \"trusty-mpm.log.2026-10-10\", \"offset\": 0, \"rest\": {\"acme\": {\"at\": \"x\"}}}",
+     "quota": null
+    }
+   ]
+  }
+ ]
+}

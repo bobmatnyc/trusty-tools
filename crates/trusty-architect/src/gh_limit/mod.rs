@@ -7,7 +7,7 @@
 //! [`skip_line`], with the script's lenient reads (an unreadable or malformed
 //! stamp holds nothing) and its crashes (a NaN or out-of-range `until` raises
 //! in `time.gmtime`), returned as [`GhLimitError`]. The poll half (log tail,
-//! REST quota) is not ported here.
+//! REST quota meter, quota file) is [`poll::poll`] (#12294 C4a).
 //! Known gap: the `OSError` text for a year past the C `int` range is the
 //! macOS text (errno 84), where Linux Python prints errno 75.
 //! Test: `gh_limit_stamp_matches_the_freeze_goldens`.
@@ -17,6 +17,12 @@ use std::path::{Path, PathBuf};
 use crate::architect_config::Env;
 use crate::poller::pyfmt::py_float;
 use crate::pyjson_load::{PyInt, PyValue, loads};
+
+// See #12294 C4a: the poll half (log tail, REST quota meter, quota file).
+pub mod poll;
+mod pyconv;
+pub mod quota;
+pub mod tail;
 
 /// The stamp's file name in the inbox.
 pub const STAMP_NAME: &str = "gh-cooldown.json";
@@ -31,7 +37,7 @@ pub struct GhLimitError {
     pub text: String,
 }
 
-fn raised(class: &str, text: &str) -> GhLimitError {
+pub(crate) fn raised(class: &str, text: &str) -> GhLimitError {
     GhLimitError {
         class: class.to_owned(),
         text: text.to_owned(),
@@ -102,7 +108,7 @@ fn civil_year(days: i64) -> i64 {
 }
 
 /// `time.strftime('%H:%M:%SZ', time.gmtime(u))` on macOS.
-fn hhmmss(u: f64) -> Result<String, GhLimitError> {
+pub(crate) fn hhmmss(u: f64) -> Result<String, GhLimitError> {
     if u.is_nan() {
         return Err(raised("ValueError", "Invalid value NaN (not a number)"));
     }
