@@ -1,12 +1,12 @@
 //! The approved-write wrapper: one gate in front of every outside write tool
-//! of the ask path (#13321, slice S2 of the December release plan).
+//! of the ask path (#13321).
 //!
 //! Why: rulings Dgw and Di4 — a write that leaves the assistant's own stores
 //! runs free, after the owner's Touch ID approval, or not at all, and which
 //! of the three applies is the owner's runtime choice per tool, never a
 //! rebuild. Each write tool used to carry its own rule (`[grants]` rows,
-//! typed yes); new Google, Slack and Notion writes (S4 to S6) register
-//! behind this one wrapper instead.
+//! typed yes); new Google, Slack and Notion writes (#13317, #12798,
+//! #13318) register behind this one wrapper instead.
 //! What: [`wrap`] replaces each [`is_gated_write`] tool of a finished
 //! registry with an [`ApprovedWriteTool`] of the same name and schema. On
 //! every call the wrapper reads the tool's class from `[write_classes]` in
