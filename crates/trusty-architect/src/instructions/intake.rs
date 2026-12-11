@@ -25,6 +25,8 @@ const MAX_LINES: usize = 12;
 const FILE: &str = "dispositions.jsonl";
 pub(crate) const RESUME: &str = "Resume from the Architect IL";
 const QA_FILING: &str = "dashboard-db.py create --json FILE questions Q (title, asked, asked_at, answer, answered_at, status, session, updated)";
+/// #12291: the start of the refusal when the checkout has no transcript folder (the live hook keys on it).
+pub(crate) const NO_TRANSCRIPT_FOLDER: &str = "transcript folder not found: ";
 
 fn intake_error<T>(msg: impl Into<String>) -> R<T> {
     Err(InstructionsError::Refused(msg.into()))
@@ -95,7 +97,7 @@ fn turns(ctx: &Ctx, mark: &str) -> R<Vec<Turn>> {
         &ctx.checkout.replace(['/', '.'], "-"),
     );
     if !super::sources::is_dir(&folder) {
-        return intake_error(format!("transcript folder not found: {folder}"));
+        return intake_error(format!("{NO_TRANSCRIPT_FOLDER}{folder}"));
     }
     let m = parse_ts(mark).map(|(ms, _)| ms as f64 / 1000.0);
     let mut paths: Vec<_> = std::fs::read_dir(&folder)

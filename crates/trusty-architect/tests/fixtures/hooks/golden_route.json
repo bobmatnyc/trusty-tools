@@ -21,6 +21,14 @@
    "secondary-guard.sh": "dc25b88390ca0ffd71dc0d6f0279d96979f6e2b0"
   }
  },
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+  "scripts_tree": "e2d959fd99d548a45f51efcb777ad935fafc7a49",
+  "scripts": {
+   "technical_level.py": "7c993917259cadc05a4b38764f03a3fbca64d8d2"
+  }
+ },
  "now": 1795000900.5,
  "w_len": 120,
  "now_iso": "2026-11-18T11:21:40Z",
@@ -148,7 +156,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -214,7 +222,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"active\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -263,7 +271,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -650,7 +658,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS ACKED by the owner: fx-T02#1\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS ACKED by the owner: fx-T02#1\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"active\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -829,7 +837,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (FileNotFoundError: [Errno 2] No such file or directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (FileNotFoundError: [Errno 2] No such file or directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
      "code": 0,
      "writes": {
       "local/model-compare/tick.json": "{\"last\": 1795000900.5}",
@@ -871,7 +879,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -914,7 +922,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -957,7 +965,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -993,7 +1001,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS: check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/local/il/.trusty-mpm/datg/.lock')\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS: check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/local/il/.trusty-mpm/datg/.lock')\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"active\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",

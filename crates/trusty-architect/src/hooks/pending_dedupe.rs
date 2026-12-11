@@ -338,7 +338,7 @@ pub(crate) fn decide(
 /// Why: the technical level rides beside the user state, on the same throttle.
 /// What: `level_line(state_path, session, level, now)`: `None` for the same
 /// normalized level within [`REMIND_SECS`]; else the entry gains `tl` and
-/// `tl_last`, is saved, and the `TECHNICAL LEVEL:` line returns.
+/// `tl_last`, is saved, and the `TECH LEVEL:` line returns (#12291: the bundled label).
 /// Test: `pending_dedupe_matches_python_goldens` (`level` cases).
 ///
 /// # Errors

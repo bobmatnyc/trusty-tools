@@ -29,6 +29,8 @@
 //! intake, reminders) also leaves one `hooks: live: <source>: <error>`
 //! line in [`LiveSources::take_warnings`], for the binary's stderr; the
 //! script's own stderr lines (the tick, the sync refusal) are kept as they are.
+//! #12291: a checkout with no transcript folder gets no intake context line,
+//! as the bundled script (no intake step) prints none; the warning stays.
 //! Test: `live_sources_match_python_goldens`,
 //! `every_live_source_failure_fails_open_with_one_stderr_line` (tests/hooks_live_sources.rs),
 //! `tests/hooks_live_writes.rs`.
@@ -342,8 +344,16 @@ impl Sources for LiveSources<'_> {
             owner: self.d.owner.clone(),
             projects: Vec::new(),
         };
-        let r = intake_line(&o).map_err(intake_err);
-        self.noted("instructions intake", r)
+        let r = intake_line(&o);
+        // #12291: the bundled pending_hook_dedupe.py has no intake step, so a checkout with no
+        // transcript folder (nothing to check) adds no context line; the stderr warning stays.
+        if let Err(InstructionsError::Refused(m)) = &r
+            && m.starts_with(crate::instructions::intake::NO_TRANSCRIPT_FOLDER)
+        {
+            self.warn("instructions intake", &PyErr::new("IntakeError", m));
+            return Ok(String::new());
+        }
+        self.noted("instructions intake", r.map_err(intake_err))
     }
 
     fn remind_ready(&self) -> Result<bool, PyErr> {

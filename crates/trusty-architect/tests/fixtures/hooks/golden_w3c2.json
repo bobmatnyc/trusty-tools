@@ -15,8 +15,15 @@
    "instructions_verify.py": "1ed63ba50a7fa175599745650a3f782e8357be9c",
    "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
    "pending_hook_dedupe.py": "92e9d3380320c56e2ce235c03d7eefc5f1b135d6",
-   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
-   "technical_level.py": "91732a1bc39c9c227edf251b5b4dd1bb6a32860d"
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+  "scripts_tree": "e2d959fd99d548a45f51efcb777ad935fafc7a49",
+  "scripts": {
+   "technical_level.py": "7c993917259cadc05a4b38764f03a3fbca64d8d2"
   }
  },
  "now": 1790000000.5,
@@ -1777,53 +1784,6 @@
     }
    }
   ],
-  "level": [
-   {
-    "ret": "TECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)",
-    "name": "level-first",
-    "state": null,
-    "after": "{\"s1\": {\"tl\": \"engineer\", \"tl_last\": 1790000000.5}}",
-    "args": {
-     "level": "engineer"
-    }
-   },
-   {
-    "ret": "TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)",
-    "name": "level-unknown",
-    "state": null,
-    "after": "{\"s1\": {\"tl\": \"pm\", \"tl_last\": 1790000000.5}}",
-    "args": {
-     "level": "wizard"
-    }
-   },
-   {
-    "ret": null,
-    "name": "level-repeat",
-    "state": "{\"s1\": {\"fp\": \"x\", \"tl\": \"cto\", \"tl_last\": 1789999995.5}}",
-    "after": "{\"s1\": {\"fp\": \"x\", \"tl\": \"cto\", \"tl_last\": 1789999995.5}}",
-    "args": {
-     "level": "cto"
-    }
-   },
-   {
-    "ret": "TECHNICAL LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)",
-    "name": "level-after",
-    "state": "{\"s1\": {\"tl\": \"cto\", \"tl_last\": 1789999099.5, \"us\": \"a\"}}",
-    "after": "{\"s1\": {\"tl\": \"cto\", \"tl_last\": 1790000000.5, \"us\": \"a\"}}",
-    "args": {
-     "level": "cto"
-    }
-   },
-   {
-    "ret": "TECHNICAL LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)",
-    "name": "level-change",
-    "state": "{\"s1\": {\"tl\": \"pm\", \"tl_last\": 1789999995.5}}",
-    "after": "{\"s1\": {\"tl\": \"cto\", \"tl_last\": 1790000000.5}}",
-    "args": {
-     "level": "cto"
-    }
-   }
-  ],
   "unread": [
    {
     "ret": "MSG 1",
@@ -2167,7 +2127,7 @@
     "d": {},
     "src": {},
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2266,7 +2226,7 @@
      "unasked": "OWNER WAIT: y"
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at)\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: 1 unread\\nUNFILED: 1\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at)\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: 1 unread\\nUNFILED: 1\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2326,7 +2286,7 @@
      "unasked": "OWNER WAIT: y"
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (owner turn)\\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at)\\nTECHNICAL LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)\\nPM MESSAGES: 1 unread\\nNAMES: pm-a = alpha\\nUNFILED: 1\\nREMINDERS ACKED by the owner: aq-T01#1\\nREMINDER ACK FAILED: aq-T02#9: no such reminder\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\\nSTALLED: x\\nOWNER WAIT: y\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (owner turn)\\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at)\\nTECH LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)\\nPM MESSAGES: 1 unread\\nNAMES: pm-a = alpha\\nUNFILED: 1\\nREMINDERS ACKED by the owner: aq-T01#1\\nREMINDER ACK FAILED: aq-T02#9: no such reminder\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\\nSTALLED: x\\nOWNER WAIT: y\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2370,7 +2330,7 @@
      "stalled": "S"
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\\nS\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\\nS\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2455,7 +2415,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (owner turn)\\nTECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (owner turn)\\nTECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "owner signal not recorded: ValueError('store refused')\n",
     "calls": [
      [
@@ -2484,7 +2444,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\\nTECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\\nTECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "owner signal not recorded: PermissionError('locked')\n",
     "calls": [
      [
@@ -2612,7 +2572,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nPM MESSAGES: unread check failed (RuntimeError: queue gone)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nPM MESSAGES: unread check failed (RuntimeError: queue gone)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2637,7 +2597,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2665,7 +2625,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nINSTRUCTIONS INTAKE: check failed (OSError: no transcripts)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nINSTRUCTIONS INTAKE: check failed (OSError: no transcripts)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2693,7 +2653,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS: check failed (ValueError: locked)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS: check failed (ValueError: locked)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2726,7 +2686,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS: check failed (IndexError: list index out of range)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS: check failed (IndexError: list index out of range)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2748,7 +2708,7 @@
      }
     },
     "state": "{\"remind:s1\": {\"fp\": \"old\", \"last\": 1.0}}",
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2770,7 +2730,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2799,7 +2759,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
     "stderr": "stalled line failed: OSError('no ledger')\n",
     "calls": [
      [
@@ -2829,7 +2789,7 @@
      }
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nSTALLED: x\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nSTALLED: x\"}}",
     "stderr": "stalled line failed: TypeError('t')\n",
     "calls": [
      [
@@ -2858,7 +2818,7 @@
      "inject": "M"
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
     "stderr": "model_cases tick failed: OSError('spawn')\n",
     "calls": [
      [
@@ -2876,7 +2836,7 @@
      "inject": "M"
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
     "stderr": "",
     "calls": [
      [
@@ -2895,7 +2855,7 @@
      "inject": "M"
     },
     "state": null,
-    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
     "stderr": "",
     "calls": [
      [

@@ -15,7 +15,7 @@ mod golden_source;
 use std::cell::RefCell;
 use std::path::Path;
 
-use golden_source::source_problems;
+use golden_source::{bundled_source_problems, source_problems};
 use serde_json::Value;
 use trusty_architect::hooks::pending_dedupe::{
     decide_json, level_line, owner_prompt_json, throttle,
@@ -31,6 +31,13 @@ const OWNER: &str = "Ann";
 
 fn golden() -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks/golden_w3c2.json");
+    serde_json::from_str(&std::fs::read_to_string(p).expect("golden")).expect("json")
+}
+
+/// #12291: the `level` cases, recorded from the bundled scripts.
+fn level_golden() -> Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/hooks/golden_level_bundled.json");
     serde_json::from_str(&std::fs::read_to_string(p).expect("golden")).expect("json")
 }
 
@@ -191,10 +198,18 @@ fn verdict(r: Result<Option<String>, PyErr>) -> (Value, Value) {
 #[test]
 fn pending_dedupe_matches_python_goldens() {
     let g = golden();
+    // #12291: the `level` cases are the bundled level_line's (gen_level_bundled.py).
+    let lg = level_golden();
     let now = g["now"].as_f64().expect("now");
+    assert_eq!(lg["now"].as_f64(), Some(now));
     let mut bad = Vec::new();
     for sec in ["decide", "level", "unread", "intake"] {
-        for case in g["dedupe"][sec].as_array().expect("cases") {
+        let cases = if sec == "level" {
+            &lg["level"]
+        } else {
+            &g["dedupe"][sec]
+        };
+        for case in cases.as_array().expect("cases") {
             let dir = tempfile::tempdir().expect("tmp");
             let p = dir.path().join("state.json");
             if let Some(t) = case["state"].as_str() {
@@ -411,12 +426,16 @@ fn hooks_w3c2_golden_records_its_source() {
     assert_eq!(g["source"]["commit"], CHECKOUT_SHA);
     // #12291: the baseline is in FREEZES now, so no provenance problem is filtered.
     assert_eq!(source_problems(&g), Vec::<String>::new());
-    for n in [
-        "ilio-stop.py",
-        "pending_hook_dedupe.py",
-        "ilio.py",
-        "technical_level.py",
-    ] {
+    for n in ["ilio-stop.py", "pending_hook_dedupe.py", "ilio.py"] {
         assert!(g["source"]["scripts"].get(n).is_some(), "{n} has no source");
+    }
+    // #12291: technical_level.py ran from the bundled copy, for this golden and the level golden.
+    for g in [&g, &level_golden()] {
+        assert_eq!(bundled_source_problems(g), Vec::<String>::new());
+        assert!(
+            g["bundled_source"]["scripts"]
+                .get("technical_level.py")
+                .is_some()
+        );
     }
 }

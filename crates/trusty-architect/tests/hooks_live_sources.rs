@@ -9,6 +9,9 @@
 //! land in the shadow. The error arms check one stderr line per failing
 //! source and no state advance on an empty stdout. The binary smoke runs the
 //! built entry with and without the knob. Owner `Ann`; ids are `aq-` ids.
+//! #12291: the golden's `technical_level.py` is the bundled copy
+//! (`bundled_source`); with no transcript folder the port drops the intake
+//! line ([`NO_FOLDER_LINE`]).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -132,8 +135,28 @@ fn ascii_escaped(text: &str) -> String {
     out
 }
 
+/// #12291: the one named difference from the checkout's script: with no
+/// transcript folder the port prints no intake line, as the bundled
+/// `pending_hook_dedupe.py` (no intake step) prints none. The golden's
+/// JSON-escaped `\n<line>` is dropped; the stderr warning stays.
+const NO_FOLDER_LINE: &str =
+    "\\nINSTRUCTIONS INTAKE: check failed (IntakeError: transcript folder not found: ";
+
+fn without_no_folder_intake(stdout: &str) -> String {
+    let Some(at) = stdout.find(NO_FOLDER_LINE) else {
+        return stdout.to_owned();
+    };
+    let rest = &stdout[at + NO_FOLDER_LINE.len()..];
+    let end = [rest.find("\\n"), rest.find("\"}}")]
+        .into_iter()
+        .flatten()
+        .min()
+        .expect("the line ends");
+    format!("{}{}", &stdout[..at], &rest[end..])
+}
+
 fn expected_stdout(wd: &World, step: &Value) -> String {
-    let out = ascii_escaped(&wd.sub(&s(&step["stdout"])));
+    let out = ascii_escaped(&wd.sub(&without_no_folder_intake(&s(&step["stdout"]))));
     if out.is_empty() { out } else { out + "\n" }
 }
 
@@ -391,7 +414,8 @@ fn no_sources_stay_the_default() {
     let c = case(&g, "smoke");
     let step = &c["steps"][0];
     let now = step["now"].as_f64().expect("now");
-    let want = "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}\n";
+    // #12291: the bundled label.
+    let want = "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}\n";
     for (knob, warn) in [(None, 0), (Some("none"), 0), (Some("bogus"), 1)] {
         let wd = world(c);
         let out = run_step(&wd, &vars(c, &wd, knob), &step["d"], now);
@@ -445,7 +469,8 @@ fn the_binary_prints_the_live_golden_only_with_the_knob() {
     let off = bin(&wd, &vars(c, &wd, None), &step["d"].to_string());
     let text = String::from_utf8_lossy(&off.stdout);
     assert!(
-        text.contains("\"additionalContext\": \"TECHNICAL LEVEL: pm ("),
+        // #12291: the bundled label.
+        text.contains("\"additionalContext\": \"TECH LEVEL: pm ("),
         "{text}"
     );
     assert!(!text.contains("OWNER ANSWERS"), "{text}");
