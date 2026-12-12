@@ -468,3 +468,94 @@ fn the_engine_saved_file_read_is_not_the_models_work() {
         settle(GENERIC, &lookup, BIRCH_PROMPT, &[])
     );
 }
+
+// #13345: a failed or empty lookup never drops a save's reply.
+
+/// A BUILD-verb question naming "the Q4 brief" (query `Q4 brief`).
+const Q4_BUILD: &str = "Make the Q4 brief: 'hello 12831 refusal check'. Use category briefs.";
+
+/// The query [`named_source`] builds from [`Q4_BUILD`].
+const Q4_QUERY: &str = "Q4 brief";
+
+/// The file an earlier turn saved, which the duplicate save names.
+const Q4_SAVED: &str = "media/briefs/q4-brief-4b2457a1.md";
+
+/// A refused `save_markdown` call: the text is already saved at `rel`.
+fn duplicate_refusal(rel: &str) -> live_state::ToolCallRecord {
+    live_state::ToolCallRecord {
+        name: crate::ask::SAVE_MARKDOWN_TOOL_NAME.into(),
+        server: live_state::BUILTIN_SERVER.into(),
+        ok: false,
+        text: format!(
+            "save_markdown: not saved: `{rel}` is already saved with this exact text. \
+             Nothing was saved. No file was written"
+        ),
+    }
+}
+
+/// The Failed and NotFound lookups of [`Q4_QUERY`], each with its error.
+fn q4_lookups() -> [(Lookup, Option<&'static str>); 2] {
+    let error = "okg_search failed: `okg` does not exist";
+    [
+        (
+            Lookup::Failed {
+                query: Q4_QUERY.into(),
+                error: error.into(),
+            },
+            Some(error),
+        ),
+        (
+            Lookup::NotFound {
+                query: Q4_QUERY.into(),
+            },
+            None,
+        ),
+    ]
+}
+
+/// Why: #13345 — a build request whose lookup failed or found nothing, in a
+/// turn whose duplicate save was refused, kept only the not-found reply; the
+/// refusal and the existing path were lost. Fails before the fix: a refused
+/// save is a failed call, so it did not stop the replacement.
+#[test]
+fn a_refused_save_keeps_its_reply_after_a_failed_or_empty_lookup() {
+    assert_eq!(
+        named_source(Q4_BUILD).map(|(q, _)| q).as_deref(),
+        Some(Q4_QUERY)
+    );
+    let reply = format!(
+        "The save was refused: that exact text under the title \"Q4 brief\" in `briefs` \
+         already exists at `{Q4_SAVED}`."
+    );
+    let calls = [duplicate_refusal(Q4_SAVED)];
+    for (lookup, error) in q4_lookups() {
+        let settled = settle(&reply, &lookup, Q4_BUILD, &calls);
+        assert_eq!(
+            settled,
+            format!("{reply}\n\n{}", not_found_note(Q4_QUERY, error)),
+            "{lookup:?}"
+        );
+        assert!(settled.contains(&format!("`{Q4_SAVED}`")), "{settled}");
+    }
+}
+
+/// Why: #13345 criterion 3 — with no save call the build request still gets
+/// the not-found or failed reply, a failed non-save call included.
+#[test]
+fn a_build_request_with_no_save_still_gets_the_not_found_reply() {
+    let failed_other = live_state::ToolCallRecord {
+        name: "calendar".into(),
+        server: live_state::BUILTIN_SERVER.into(),
+        ok: false,
+        text: "calendar: not connected".into(),
+    };
+    for (lookup, error) in q4_lookups() {
+        for calls in [&[][..], std::slice::from_ref(&failed_other)] {
+            assert_eq!(
+                settle(GENERIC, &lookup, Q4_BUILD, calls),
+                not_found_reply(Q4_QUERY, error),
+                "{lookup:?}"
+            );
+        }
+    }
+}

@@ -26,8 +26,10 @@
 //!   answered (#12841 option (b)). After a lookup that found nothing or
 //!   failed, a build-from-source request ([`BUILD`]: use, prepare, outline,
 //!   create, draft, summarise … as the imperative) with no other successful
-//!   tool call this turn gets [`not_found_reply`] in place of its answer;
-//!   any other ask keeps its answer with [`not_found_note`] appended.
+//!   tool call and no `save_markdown` call this turn gets [`not_found_reply`]
+//!   in place of its answer; any other ask keeps its answer with
+//!   [`not_found_note`] appended. A refused save counts (#13345): its reply
+//!   names the outcome and the existing path.
 //! - [`builds_or_revises`]: [`BUILD`] or a revise verb; the writing flow's
 //!   by-title reply skips such a request (#12832 item 11).
 //!
@@ -46,6 +48,7 @@ use trusty_code::tools::{ToolRegistry, ToolResult};
 use super::live_state::ToolCallRecord;
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
+use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
 
 /// The tool call id the source lookup carries in the transcript.
 const LOOKUP_CALL_ID: &str = "engine-read-source";
@@ -311,7 +314,9 @@ fn title_names(title: &str) -> (String, Vec<String>) {
 /// `super::tests::source_lookup_tests::a_failed_or_empty_lookup_never_passes_a_generic_outline`,
 /// `super::tests::source_lookup_tests::an_ordinary_ask_keeps_its_answer`,
 /// `super::tests::source_lookup_tests::an_ordinary_ask_gets_no_lookup`,
-/// `super::tests::source_lookup_tests::a_readiness_question_is_not_a_build_request`.
+/// `super::tests::source_lookup_tests::a_readiness_question_is_not_a_build_request`,
+/// `super::tests::source_lookup_tests::a_refused_save_keeps_its_reply_after_a_failed_or_empty_lookup`,
+/// `super::tests::source_lookup_tests::a_build_request_with_no_save_still_gets_the_not_found_reply`.
 pub fn settle<'a>(
     answer: &'a str,
     lookup: &Lookup,
@@ -320,8 +325,12 @@ pub fn settle<'a>(
 ) -> Cow<'a, str> {
     let build = BUILD.is_match(question)
         && !calls.iter().any(|c| {
-            // #12832 (F4): the engine's saved-file read is not the model's work.
-            c.ok && c.name != OKG_SEARCH_TOOL_NAME && c.name != READ_SAVED_MARKDOWN_TOOL_NAME
+            // #13345: a save, made or refused, has an outcome the reply keeps.
+            c.name == SAVE_MARKDOWN_TOOL_NAME
+                // #12832 (F4): the engine's saved-file read is not the model's work.
+                || (c.ok
+                    && c.name != OKG_SEARCH_TOOL_NAME
+                    && c.name != READ_SAVED_MARKDOWN_TOOL_NAME)
         });
     match lookup {
         // #12841 option (b): a found source never replaces the answer.
