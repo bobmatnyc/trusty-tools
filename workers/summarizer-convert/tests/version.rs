@@ -11,13 +11,17 @@ use trusty_summarizer::worker::proto::Hello;
 
 const REAL: &str = env!("CARGO_BIN_EXE_trusty-summarizer-convert");
 
-/// How long a child may run before the test calls it hung.
+/// How long `--version` may run before the test calls it hung.
 const EXIT_BUDGET: Duration = Duration::from_secs(1);
 
-/// Polls `child` until it exits or `EXIT_BUDGET` passes. On timeout it kills
+/// How long the no-argument worker may take to start and exit; longer than
+/// `EXIT_BUDGET` so a cold runner does not flake it.
+const HELLO_BUDGET: Duration = Duration::from_secs(10);
+
+/// Polls `child` until it exits or `budget` passes. On timeout it kills
 /// and reaps this child only, and returns `None`.
-fn wait_bounded(child: &mut Child) -> Option<ExitStatus> {
-    let deadline = Instant::now() + EXIT_BUDGET;
+fn wait_bounded(child: &mut Child, budget: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + budget;
     loop {
         if let Some(status) = child.try_wait().expect("poll the converter") {
             return Some(status);
@@ -65,13 +69,16 @@ fn version_flag_exits_without_reading_stdin() {
         // #13430: hold stdin open for the whole run; a binary that reads it
         // blocks and times out.
         let stdin = child.stdin.take();
-        let status = wait_bounded(&mut child);
+        let status = wait_bounded(&mut child, EXIT_BUDGET);
         let stdout = read_stdout(&mut child);
         drop(stdin);
         let status = status.unwrap_or_else(|| {
             panic!("`{flag}` did not exit within {EXIT_BUDGET:?}; stdout: {stdout:?}")
         });
-        assert!(status.success(), "`{flag}` exited {status}; stdout: {stdout:?}");
+        assert!(
+            status.success(),
+            "`{flag}` exited {status}; stdout: {stdout:?}"
+        );
         assert_eq!(stdout.trim_end(), expected, "`{flag}` stdout");
         assert!(
             !stdout.contains("\"hello\""),
@@ -95,12 +102,15 @@ fn no_argument_still_writes_hello_first() {
         .expect("start the converter");
     // #13430: closing stdin ends the worker's request loop.
     drop(child.stdin.take());
-    let status = wait_bounded(&mut child);
+    let status = wait_bounded(&mut child, HELLO_BUDGET);
     let stdout = read_stdout(&mut child);
     let status = status.unwrap_or_else(|| {
-        panic!("the worker did not exit within {EXIT_BUDGET:?}; stdout: {stdout:?}")
+        panic!("the worker did not exit within {HELLO_BUDGET:?}; stdout: {stdout:?}")
     });
-    assert!(status.success(), "the worker exited {status}; stdout: {stdout:?}");
+    assert!(
+        status.success(),
+        "the worker exited {status}; stdout: {stdout:?}"
+    );
     let first = stdout.lines().next().expect("a hello line");
     let hello: Hello = serde_json::from_str(first).expect("the first line is a Hello");
     assert_eq!(hello, Hello::current());

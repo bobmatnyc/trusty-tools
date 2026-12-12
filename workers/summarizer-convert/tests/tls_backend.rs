@@ -33,8 +33,8 @@ fn locked_package_names(lock: &str) -> Vec<&str> {
 #[test]
 fn shipped_lock_resolves_no_openssl() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock");
-    let lock = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let lock =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let names = locked_package_names(&lock);
     for shipped in ["trusty-summarizer", "trusty-summarizer-convert"] {
         assert!(
