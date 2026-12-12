@@ -444,7 +444,9 @@ impl AskEngine {
     /// loop with `cancel`. Only a non-empty final answer is returned and
     /// appended to the log. Every other outcome is an [`AskError`] and leaves
     /// the log unchanged. #12453 M23: with a thread set, [`Self::ask_thread`]
-    /// runs instead of the turn-log steps.
+    /// runs instead of the turn-log steps. #13350: after the thread-key
+    /// check, an owner's decline reply ([`crate::handoff::decline_reply`])
+    /// is answered with no model call and no turn logged.
     /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
     /// `tests::engine_tests::cancel_stops_at_the_next_turn_boundary`,
     /// `tests::engine_tests::a_cancel_does_not_reach_the_next_ask`,
@@ -463,7 +465,8 @@ impl AskEngine {
     /// `tests::engine_tests::a_newer_correction_in_the_replay_window_leaves_no_stale_current`,
     /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
-    /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`.
+    /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`,
+    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -494,6 +497,10 @@ impl AskEngine {
         }
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
+        // #13350: an owner's `decline <key>` reply is recorded; no model runs.
+        if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
+            return r.map(|answer| (answer, Vec::new()));
+        }
         let instructions = self
             .home
             .read_instructions()

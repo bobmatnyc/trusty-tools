@@ -70,6 +70,20 @@ assistant, thread, channel and [architect] authority, to the Architect once.\n\n
 Options:\n  --yes       Dispatch the proposal\n  -h, --help  Print this help\n",
 );
 
+/// `ta decline`'s usage text (#13350).
+const DECLINE_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " decline <instance> <key>\n\n\
+Decline a handoff an assistant proposed. The decline is recorded in the\n\
+instance's approvals ledger; the proposal is never handed off, and a later\n\
+`approve` of the key is refused. Declining a declined key again records\n\
+nothing and prints the same line. A dispatched proposal cannot be declined.\n\
+In chat, the owner's reply `decline <key>` or `cancel <key>` does the same.\n\
+Prints one JSON line: the key and when it was declined.\n\n\
+Options:\n  -h, --help  Print this help\n",
+);
+
 /// `ta list`'s usage text.
 const LIST_USAGE: &str = concat!(
     "Usage: ",
@@ -126,6 +140,8 @@ pub(crate) enum Verb {
     Handoff,
     // #12453
     Approve,
+    // #13350
+    Decline,
     List,
     McpServe,
     /// #12453.
@@ -143,6 +159,7 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::AskDaemon => ASK_DAEMON_USAGE,
         Verb::Handoff => HANDOFF_USAGE,
         Verb::Approve => APPROVE_USAGE,
+        Verb::Decline => DECLINE_USAGE,
         Verb::List => LIST_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
         Verb::Stop => crate::cli_lifecycle::STOP_USAGE,
@@ -188,9 +205,12 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
                 }
             }
         }
-        Verb::AskDaemon | Verb::Approve | Verb::List | Verb::McpServe | Verb::Tui => {
-            tail.iter().take_while(|w| w.as_str() != "--").any(is_help)
-        }
+        Verb::AskDaemon
+        | Verb::Approve
+        | Verb::Decline
+        | Verb::List
+        | Verb::McpServe
+        | Verb::Tui => tail.iter().take_while(|w| w.as_str() != "--").any(is_help),
     }
 }
 

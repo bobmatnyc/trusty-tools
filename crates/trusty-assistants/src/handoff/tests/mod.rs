@@ -13,6 +13,8 @@ mod approval_tests;
 mod architect_tests;
 mod args_tests;
 mod client_tests;
+// #13350: declining a pending proposal.
+mod decline_tests;
 mod flow_tests;
 mod ledger_tests;
 // #13004: the approval proof and the presence gate.
