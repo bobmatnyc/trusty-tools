@@ -12,9 +12,14 @@
 //! with no successful `memory_remember` (issue criterion 1), or a save
 //! ([`SAVE_CLAIM`]) with no successful [`SAVE_TOOLS`] call: it appends
 //! [`NOT_SAVED`], or [`NOT_REMEMBERED`] when another write succeeded. An
-//! absent call record is an empty one, so the claim fails closed. It reads
-//! the owner's request too ([`MEMORY_REQUEST`], [`SAVE_REQUEST`]): "Remember
-//! X" with no backing write gets the same line, whatever the reply says.
+//! absent call record is an empty one, so the claim fails closed. #13230:
+//! the decision reads the reply and the write results, and a
+//! `memory_remember` backs a claim only when its result says the fact was
+//! stored ([`stored`]). A reply that is only an acknowledgement
+//! ([`ACK_ONLY`]) or opens on a bare "Noted" ([`BARE_NOTED`]) gets
+//! [`NOT_SAVED`] when no call that is not a read succeeded. The owner's phrasing
+//! is read for one reply shape only: "already stored" ([`ALREADY_STORED`])
+//! answering a store request ([`store_request`]) with no save.
 //! #13309: a sentence stating a Slack result or failure ([`SLACK_RESULT`])
 //! with no successful `slack-mcp` call gets [`NO_SLACK_CALL`]; a search count
 //! with no successful `slack_search_messages` gets [`NO_SLACK_SEARCH`].
@@ -29,10 +34,9 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::ToolRegistry;
 
 use super::SAVE_MARKDOWN_TOOL_NAME;
-use super::about_me::is_write_class;
+use super::about_me::{is_acting_class, is_write_class};
 use super::live_state::{ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
-use super::save_markdown::NO_FILE_SAVED;
 use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
 
 /// The start of the system-message line naming the turn's write tools.
@@ -89,17 +93,26 @@ static SLACK_RESULT: LazyLock<Regex> = LazyLock::new(|| {
 /// What: first-person singular "I've/I have stored|noted|remembered|recorded",
 /// "I stored", "I'll/I will remember", "it's/that's/this is now|safely
 /// stored", "it/that has been stored", "stored|noted (it|that) for later", a
-/// bare "Stored!", "Updated!", "Corrected." or "Noted!" sentence (a bare
-/// "Noted." is an acknowledgement, not a claim), and
+/// bare "Stored!", "Updated!", "Corrected." or "Noted!" sentence, and
 /// "saved|stored|added|updated|corrected|recorded|noted ... (in|to|into)
 /// (your|my|the) memory|palace" in one sentence. #13178 criterion 1 (update
 /// and correction): "I've updated|corrected" followed by it, that, this,
 /// your, my or "the fact|record|entry|detail|name|date|number|value", "I've
 /// made a note", "I'll note (that|it|this|down)" and "I'll keep (that|it|
-/// this) in mind". A negation ("I have not stored"), "already" (a claim
-/// about an earlier turn), "we" (prose about other people: "We saved them a
-/// seat.") and a past tense without "have" ("I updated the slides") do not
-/// match.
+/// this) in mind". #13230: "Remembered:" or "Stored:" opening a sentence or
+/// following a dash, "I'll keep <up to four words> in mind", "I won't
+/// forget", and a sentence ending "is|are|'s|has been (now|safely)
+/// stored|remembered|noted". A negation ("I have not stored"), "already" (a
+/// recall of an earlier turn: "it's already stored"), "we" (prose about
+/// other people: "We saved them a seat.") and a past tense without "have"
+/// ("I updated the slides") do not match. A bare "Noted" is [`BARE_NOTED`];
+/// "already" is [`ALREADY_STORED`].
+/// Why the reply side may be a list when the owner side could not (#13230):
+/// the model is told to use "saved, stored, remembered or noted" only after
+/// a write succeeds ([`write_tools_line`]). This list is wider than those
+/// four words: a bounded list of the shapes seen and reviewed, not a closed
+/// set of every way a reply can claim a save. Whether anything was stored is
+/// read from the call record, never from these words.
 static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?im)\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?",
@@ -109,14 +122,19 @@ static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
         r"|\b(?:it|that|this)(?:['’]s|\s+is)\s+(?:now|safely)\s+stored\b",
         r"|\b(?:it|that)\s+has\s+been\s+stored\b",
         r"|\b(?:stored|noted)\s+(?:(?:it|that)\s+)?for\s+later\b",
-        // #13178: a bare "Noted." acknowledges a message; only "Noted!" claims a note.
-        r"|(?:^|[.!?]\s+)(?:(?:stored|updated|corrected)\s*[!.]|noted\s*!)",
+        r"|(?:^|[.!?]\s+|\s?[—–]\s*|\s-\s+)(?:(?:stored|updated|corrected)\s*[!.]",
+        r"|(?:stored|remembered)\s*(?:[!.:]|$))",
+        // #13230: no "already" — "it's already stored" recalls an earlier turn.
+        r"|\b(?:is|are|['’]s|has\s+been|have\s+been)\s+(?:(?:now|safely)\s+)?",
+        r"(?:stored|remembered|noted)\s*(?:[.!]|$)",
+        r"|\bI\s+(?:won['’]t|will\s+not)\s+forget\b",
         // #13178 criterion 1: an update or correction of the owner's facts.
         r"|\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?(?:updated|corrected)\s+",
         r"(?:it|that|this|your|my|the\s+(?:fact|record|entry|detail|name|date|number|value))\b",
         r"|\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?made\s+a\s+note\b",
         r"|\bI(?:['’]ll|\s+will)\s+(?:(?:now|also)\s+)?note\s+(?:that|it|this|down)\b",
-        r"|\bI(?:['’]ll|\s+will)\s+(?:(?:now|also|always)\s+)?keep\s+(?:that|it|this)\s+in\s+mind\b",
+        // #13230: "I'll keep your gate code in mind" keeps a fact too.
+        r"|\bI(?:['’]ll|\s+will)\s+(?:(?:now|also|always)\s+)?keep\s+(?:[\w'’-]+\s+){1,4}?in\s+mind\b",
         r"|\b(?:saved|stored|added|updated|corrected|recorded|noted)\b[^.!?\n]{0,60}?",
         r"\b(?:in|to|into)\s+(?:your|my|the)\s+(?:memory|palace|memory\s+palace)\b",
     ))
@@ -126,7 +144,10 @@ static MEMORY_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
 /// A claim that this turn saved something, a file included: a successful
 /// [`SAVE_TOOLS`] call backs it (a calendar, task or forget call does not). The same shapes as [`MEMORY_CLAIM`] with
 /// "saved": "I've saved", "I saved", "it's now saved", "it has been saved",
-/// "saved (it|that) for later" and a bare "Saved!" sentence.
+/// "saved (it|that) for later" and a bare "Saved!" sentence. #13230: also
+/// "saved:" after a dash ("Got it — saved: 4417."), and a sentence ending
+/// "is|are|'s|has been (now|safely) saved" ("Sure, it's saved."). A place
+/// ("Your invoice is saved in Drive.") or "already" is no claim of this turn.
 static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?im)\bI(?:['’]ve|\s+have)\s+(?:(?:now|just|also)\s+)?saved\b",
@@ -134,48 +155,98 @@ static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
         r"|\b(?:it|that|this)(?:['’]s|\s+is)\s+(?:now|safely)\s+saved\b",
         r"|\b(?:it|that)\s+has\s+been\s+saved\b",
         r"|\bsaved\s+(?:(?:it|that)\s+)?for\s+later\b",
-        r"|(?:^|[.!?]\s+)saved\s*[!.]",
+        // #13230: the shapes `MEMORY_CLAIM` reads, with "saved".
+        r"|(?:^|[.!?]\s+|\s?[—–]\s*|\s-\s+)saved\s*(?:[!.:]|$)",
+        r"|\b(?:is|are|['’]s|has\s+been|have\s+been)\s+(?:(?:now|safely)\s+)?",
+        r"saved\s*(?:[.!]|$)",
     ))
     .expect("static regex")
 });
 
-/// An owner sentence asking to remember, note, store or record a fact, or
-/// correcting a fact about the owner or the assistant ("Correction: my name
-/// is Ann, not Bea."): only a successful `memory_remember` backs it (#13178
-/// part B).
-///
-/// What: anchored at the sentence start, after an optional "please", "also",
-/// "and", "now", "ok" or "okay". "Remember" needs "that", "this", "it",
-/// "my", "our", "the" or a colon after it, so "Remember to ..." and
-/// "Remember what ..." are task instructions; "note" needs "that", "down",
-/// "this", "it" or a colon, so "Note the date ..." is one too. "Store" and
-/// "record" need "this", "that", "it", "my" or "the", so "Store hours" asks
-/// for nothing. A "Correction:" or "Update:" counts only when the whole
-/// sentence is one fact, "my|your <thing> is|are|was <value>", with an
-/// optional ", not <old value>": "Correction: I meant ..." and "Update: my
-/// draft is attached, revise section 2." correct the task's input and ask
-/// for no write. [`asks_to`] skips a sentence ending in "?", so "Do you
-/// remember ...?" asks for no write.
-static MEMORY_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
+/// A reply that is only an acknowledgement (#13230): "Done.", "Got it.",
+/// "Will do.", "Okay, I'll remember that.", "Sure thing.", "I've written
+/// that down". It claims whatever the owner asked, so with no successful
+/// non-read call it gets [`NOT_SAVED`]; after a successful send, write or
+/// unlisted MCP call it is unchanged.
+/// What: the whole reply (own words, trimmed) is one or more acknowledgements
+/// with optional "ok", "okay", "sure", "alright", "great", "perfect" or
+/// "thanks" around them; a bare "OK" or "Sure." is no acknowledgement of a
+/// task. A bounded, reviewed list, not a closed set.
+static ACK_ONLY: LazyLock<Regex> = LazyLock::new(|| {
+    let core = concat!(
+        r"(?:done|got\s+it|will\s+do|sure\s+thing|understood|noted|all\s+set|on\s+it",
+        r"|you\s+got\s+it|consider\s+it\s+done",
+        r"|i(?:['’]ll|\s+will)\s+(?:remember|keep\s+(?:that|it|this)\s+in\s+mind)",
+        r"(?:\s+(?:that|it|this))?",
+        r"|i(?:['’]ve|\s+have)\s+(?:written|jotted|noted|put)\s+(?:that|it|this)\s+down)\b",
+    );
+    let item = format!(r"(?:{core}|(?:ok(?:ay)?|sure|alright|great|perfect|thanks)\b)");
+    let sep = r"[\s,.!;:—–-]*";
+    Regex::new(&format!(
+        r"(?i)^(?:{item}{sep})*{core}{sep}(?:{item}{sep})*$"
+    ))
+    .expect("static regex")
+});
+
+/// A bare "Noted" opening a sentence or following a dash ("Noted.", "Done —
+/// noted:", "Noted for later"). #13230: it backs no claim of a memory write
+/// by itself, so it counts only when no non-read call succeeded; "Noted
+/// for Friday 3pm." after a calendar create is that write's confirmation.
+static BARE_NOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?i)^(?:(?:please|also|and|now|ok|okay)\b,?\s+)*",
-        // #13178 final round: a fact to keep, not a task instruction.
-        r"(?:remember(?:\s*:|\s+(?:that|this|it|my|our|the)\b)",
-        r"|note(?:\s*:|\s+(?:that|down|this|it)\b)|make\s+a\s+note\b",
-        r"|(?:store|record)\s+(?:this|that|it|my|the)\b",
-        // #13178 final round: the sentence is one personal fact, nothing more.
-        r"|(?:correction|update)\s*[:—–-]\s*(?:actually,?\s+)?(?:my|your)\s+",
-        r"(?:[\w'’-]+\s+){1,3}(?:is|are|was)\s+[^,.!]+(?:,\s*not\s+[^,.!]+)?[.!]?$)",
+        r"(?im)(?:^|[.!?]\s+|\s?[—–]\s*|\s-\s+)",
+        r"noted(?:\s*(?:[!.:,—–]|$)|\s+(?:in|for|and|down)\b)",
     ))
     .expect("static regex")
 });
 
-/// An owner sentence asking to save something: a successful [`SAVE_TOOLS`]
-/// call backs it, a saved file included. "Save me time" asks for nothing.
-static SAVE_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(?:please|also|and|now|ok|okay)\b,?\s+)*save\s+(?:this|that|it)\b")
+/// A reply saying the fact is "already stored|saved|remembered|noted" (#13230).
+static ALREADY_STORED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\balready\s+(?:been\s+)?(?:stored|saved|remembered|noted)\b")
         .expect("static regex")
 });
+
+/// A store verb in the owner's message: remember, keep, save, note, store,
+/// or "don't forget".
+static STORE_VERB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:remember|keep|save|note|store)\b|\b(?:don['’]t|do\s+not)\s+forget\b")
+        .expect("static regex")
+});
+
+/// A message opening as a question: a wh-word, or "do|does|did|is|are".
+static QUESTION_OPENING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:what|which|who|whom|whose|when|where|why|how|do|does|did|is|are)\b")
+        .expect("static regex")
+});
+
+/// "Can|could|would|will you (please) <store verb>" opening the message.
+static ASK_TO_STORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:can|could|would|will)\s+you\s+(?:please\s+)?",
+        r"(?:remember|keep|save|note|store|not\s+forget)\b",
+    ))
+    .expect("static regex")
+});
+
+/// Whether the owner's `question` asks to store something rather than asks
+/// a question; read only for an [`ALREADY_STORED`] reply.
+///
+/// Why: #13230 — "it's already stored" is the same reply for a true recall
+/// ("What is my locker code?") and a false save ("Remember my W3 marker
+/// ..."), so this one reply shape needs the request to tell them apart.
+/// Every other claim is decided from the reply and the call record alone.
+/// What: true when the message opens "can|could|would|will you (please)"
+/// and a store verb ([`ASK_TO_STORE`]), or when it does not end in "?",
+/// does not open as a question ([`QUESTION_OPENING`]) and holds a store
+/// verb ([`STORE_VERB`]). An empty message is no request.
+/// Test: `super::tests::store_claims_tests::a_remember_request_answered_already_stored_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_can_you_remember_request_answered_already_stored_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_recall_or_file_location_reply_is_unchanged`.
+fn store_request(question: &str) -> bool {
+    let q = question.trim();
+    ASK_TO_STORE.is_match(q)
+        || (!q.ends_with('?') && !QUESTION_OPENING.is_match(q) && STORE_VERB.is_match(q))
+}
 
 /// The line an `answer` stating a Slack result that `calls` does not back
 /// gets, if any.
@@ -238,17 +309,28 @@ fn sentences(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         })
 }
 
-/// Whether a sentence of `question` that is no question matches `request`.
-/// Test: `super::tests::store_claims_tests::an_ordinary_question_is_not_flagged`.
-fn asks_to(request: &Regex, question: &str) -> bool {
-    question
-        .split_inclusive(['.', '!', '?', '\n'])
-        .map(str::trim)
-        .any(|s| !s.ends_with('?') && request.is_match(s))
-}
-
 /// The tools whose success backs a plain save claim (#13178 review).
 const SAVE_TOOLS: &[&str] = &[SAVE_MARKDOWN_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME];
+
+/// Whether `call` succeeded as a write: a `memory_remember` only when its
+/// result says the fact was stored.
+///
+/// Why: #13230 — the call record, not anyone's wording, says whether a fact
+/// was saved, and an unreadable record must never count as a save.
+/// What: a `memory_remember` record backs a save only when `ok` and its text
+/// parses as JSON whose `result.status` is `"stored"`, the daemon answer
+/// `execute_in_palace` returns; an error, an empty or unparseable text, or
+/// any other status is no save. Any other tool backs a save when `ok`.
+/// Test: `super::tests::store_claims_tests::an_error_or_unreadable_memory_write_result_is_not_a_save`.
+fn stored(call: &ToolCallRecord) -> bool {
+    if call.name != MEMORY_REMEMBER_TOOL_NAME {
+        return call.ok;
+    }
+    // #13230: fail closed — only a parsed "stored" status is a save.
+    call.ok
+        && serde_json::from_str::<serde_json::Value>(&call.text)
+            .is_ok_and(|v| v["result"]["status"] == "stored")
+}
 
 /// Inline code and quoted text: not the assistant's own words.
 static QUOTED: LazyLock<Regex> =
@@ -340,7 +422,7 @@ pub(crate) fn checked_for<'a>(
 }
 
 /// `answer`, with [`NOT_SAVED`] or [`NOT_REMEMBERED`] appended when it
-/// claims a save, or `question` asks for one, that `calls` does not back.
+/// claims a save that `calls` does not back.
 ///
 /// Why: #13178 part 2 — prompt wording does not bind a model, so the owner
 /// must never see an unqualified save claim from a turn that saved nothing.
@@ -354,13 +436,18 @@ pub(crate) fn checked_for<'a>(
 /// the line follows on its own paragraph, before a closing thread-name line
 /// (#13237). An empty `calls` (no record)
 /// counts as nothing saved.
-/// #13178 part B: a model that writes nothing can answer "Remember X" with
-/// "Noted." or "Done — ... is saved.", words no reply pattern can hold. So,
-/// with no claim found, a [`MEMORY_REQUEST`] in `question` with no
-/// successful `memory_remember` gets [`NOT_SAVED`], or [`NOT_REMEMBERED`]
-/// when another write succeeded, and a [`SAVE_REQUEST`] with no successful
-/// [`SAVE_TOOLS`] call gets [`NOT_SAVED`]. An answer that already ends in
-/// `save_markdown`'s no-file notice gets no second line.
+/// #13230: a save is "backed" only by a call [`stored`] accepts, so an
+/// error or an unreadable `memory_remember` result counts as not saved.
+/// `question` is read for the Slack check and, for an [`ALREADY_STORED`]
+/// reply alone, by [`store_request`]: that reply with no [`SAVE_TOOLS`]
+/// success gets [`NOT_SAVED`], or [`NOT_REMEMBERED`] after another write.
+/// A reply that is only an acknowledgement ([`ACK_ONLY`]) is decided first:
+/// [`NOT_SAVED`] when no acting call succeeded, else unchanged. A bare
+/// "Noted" ([`BARE_NOTED`]) gets [`NOT_SAVED`] on the same test. A call
+/// backs either only when [`stored`] accepts it and [`is_acting_class`]
+/// names its class: a write, a `send_email`, a `copy` or a handoff proposal.
+/// The rule is an allowlist: an unlisted tool, or a read the class table
+/// does not name (`web_search`), backs no acknowledgement.
 /// #13309: an answer stating a Slack result or failure with no successful
 /// `slack-mcp` call ([`unbacked_slack_result`]) gets [`NO_SLACK_CALL`], and
 /// a search count with only other Slack calls succeeding gets
@@ -383,13 +470,23 @@ pub(crate) fn checked_for<'a>(
 /// `super::tests::store_claims_tests::update_and_correction_claims_with_no_write_get_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_save_claim_beside_only_a_calendar_or_forget_write_is_not_backed`,
 /// `super::tests::store_claims_tests::no_call_record_fails_closed`,
-/// `super::tests::store_claims_tests::a_bare_noted_acknowledgement_is_unchanged`,
+/// `super::tests::store_claims_tests::a_bare_noted_with_no_write_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::each_13230_phrasing_answered_with_a_save_claim_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::each_13230_phrasing_after_a_stored_write_or_with_no_claim_is_unchanged`,
+/// `super::tests::store_claims_tests::an_error_or_unreadable_memory_write_result_is_not_a_save`,
 /// `super::tests::store_claims_tests::a_remember_request_answered_done_with_no_write_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_remember_request_answered_already_stored_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_can_you_remember_request_answered_already_stored_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_bare_acknowledgement_with_no_write_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_bare_acknowledgement_or_noted_after_another_write_is_unchanged`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_a_successful_send_or_listed_write_is_unchanged`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_a_failed_send_or_only_a_read_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_only_a_web_search_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::a_recall_or_file_location_reply_is_unchanged`,
 /// `super::tests::store_claims_tests::a_remember_or_correction_request_answered_noted_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::an_ordinary_question_is_not_flagged`,
 /// `super::tests::store_claims_tests::a_remember_request_after_a_successful_memory_write_is_unchanged`,
-/// `super::tests::store_claims_tests::a_save_request_is_backed_by_a_file_save_but_a_remember_request_is_not`,
+/// `super::tests::store_claims_tests::a_save_claim_is_backed_by_a_file_save_but_a_memory_claim_is_not`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
 /// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
 /// The second value is true when the guard added [`NO_SLACK_CALL`] or
@@ -409,27 +506,30 @@ pub(crate) fn qualified<'a>(
         return (Cow::Borrowed(answer), false);
     }
     let own = own_words(answer);
+    // #13230: the write results decide, read by `stored`, never the owner's phrasing.
     let succeeded = |names: &[&str]| {
         calls
             .iter()
-            .any(|c| c.ok && names.contains(&c.name.as_str()))
+            .any(|c| stored(c) && names.contains(&c.name.as_str()))
     };
-    let wrote = calls.iter().any(|c| c.ok && is_write_class(&c.name));
-    // #13178 criterion 1: only a successful `memory_remember` backs a store.
-    let line = if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
+    let wrote = calls.iter().any(|c| stored(c) && is_write_class(&c.name));
+    // #13230: an acknowledgement confirms only a successful call of a listed
+    // acting class; an unlisted or `None`-class tool (`web_search`) backs none.
+    let acted = calls.iter().any(|c| stored(c) && is_acting_class(&c.name));
+    let line = if ACK_ONLY.is_match(own_words(kept).trim()) {
+        (!acted).then_some(NOT_SAVED)
+    } else if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
+        // #13178 criterion 1: only a successful `memory_remember` backs a store.
         Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
     } else if SAVE_CLAIM.is_match(&own) && !succeeded(SAVE_TOOLS) {
         // #13178 review: a calendar, task or forget write is no save.
         Some(NOT_SAVED)
-    } else if asks_to(&MEMORY_REQUEST, question) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
-        // #13178 part B: the owner asked for a memory write and none ran.
-        Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
-    } else if asks_to(&SAVE_REQUEST, question)
-        && !succeeded(SAVE_TOOLS)
-        && !kept.ends_with(NO_FILE_SAVED)
-    {
-        // #13178 part B: a requested save; a failed file save already says so.
+    } else if BARE_NOTED.is_match(&own) && !acted {
+        // #13230: "Noted for Friday" may confirm a calendar write; with none it claims a note.
         Some(NOT_SAVED)
+    } else if ALREADY_STORED.is_match(&own) && store_request(question) && !succeeded(SAVE_TOOLS) {
+        // #13230: "already stored" answering a store request, with no save, is a false save.
+        Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
     } else {
         None
     };

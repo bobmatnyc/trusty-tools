@@ -320,14 +320,14 @@ async fn an_injected_adapter_gets_the_lemonade_model_and_about_me_names_it() {
     );
     let llm = Arc::new(Scripted::new(vec![
         tool_call(ABOUT_ME_TOOL_NAME, json!({})),
-        text("done"),
+        text("here it is"),
     ]));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
         .ask("hi")
         .await
         .unwrap();
-    assert_eq!(answer, "done");
+    assert_eq!(answer, "here it is");
     assert_eq!(llm.requests()[0].model, "lemonade/m");
     let tool_reply = llm.requests()[1]
         .messages

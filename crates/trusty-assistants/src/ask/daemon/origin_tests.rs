@@ -72,7 +72,7 @@ async fn gate_for(lines: &[Value], via: Via) -> (Vec<Value>, Vec<Result<(), Stri
     let (id, payload) = pending_mail(&home);
     let decided = Arc::new(Mutex::new(Vec::new()));
     let (hook_home, hook_decided) = (home.clone(), Arc::clone(&decided));
-    let replies = lines.iter().map(|_| text("done")).collect();
+    let replies = lines.iter().map(|_| text("hi")).collect();
     let llm = Arc::new(Scripted::new(replies).on_call(move || {
         let ctx = ApprovalCtx {
             home: hook_home.path().to_path_buf(),
@@ -113,7 +113,7 @@ async fn gate_for(lines: &[Value], via: Via) -> (Vec<Value>, Vec<Result<(), Stri
 /// Every reply is an answer and every gate call refused the action.
 fn assert_all_refused(replies: &[Value], decided: &[Result<(), String>], case: &str) {
     for reply in replies {
-        assert_eq!(reply["answer"], "done", "{case}: {reply}");
+        assert_eq!(reply["answer"], "hi", "{case}: {reply}");
     }
     assert_eq!(decided.len(), replies.len(), "{case}: {decided:?}");
     for result in decided {
@@ -147,7 +147,7 @@ async fn a_cli_origin_yes_grants_the_pending_action() {
     for via in VIAS {
         let line = json!({"protocol": 1, "question": "yes", "origin": "cli"});
         let (replies, decided) = gate_for(&[line], via).await;
-        assert_eq!(replies[0]["answer"], "done", "{via:?}: {}", replies[0]);
+        assert_eq!(replies[0]["answer"], "hi", "{via:?}: {}", replies[0]);
         assert_eq!(decided, [Ok(())], "{via:?}");
     }
 }
