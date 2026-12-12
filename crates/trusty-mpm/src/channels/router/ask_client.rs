@@ -8,8 +8,11 @@
 //! open until the reply arrives (the daemon reads EOF as a hang-up).
 //! What: [`socket_path_in`] is `ta`'s socket spelling; [`ask_socket`] dials
 //! it with `connect_hardened`, writes one protocol-1 request with origin
-//! `chat` (no owner channel, so the turn can grant nothing), reads one reply
-//! line and returns the answer or an [`AskFailure`].
+//! `event`, reads one reply line and returns the answer or an [`AskFailure`].
+//! A routed DM is not the owner's turn: origin `event` gives it `ta`'s
+//! read-only tools (`ToolScope::ReadOnly`). Write and send tools for a
+//! non-owner sender are an owner decision pending #12975 PR 2. The origin
+//! is a constant; no caller can send `chat` or the owner's `cli`.
 //! Test: `router_tests.rs` (`ask_client_*`, and the routed tests over a fake
 //! ask daemon).
 
@@ -25,8 +28,10 @@ use trusty_common::uds::{UdsSecurityError, connect_hardened};
 /// build accepts it (`ask/daemon/mod.rs` `MIN_PROTOCOL_VERSION`).
 pub const REQUEST_PROTOCOL: u32 = 1;
 
-/// The origin a routed ask names: not the owner channel (#12453, #13140).
-pub const ROUTED_ORIGIN: &str = "chat";
+/// The origin every routed ask names: a channel event, not the owner's
+/// turn, so `ta` gives it read-only tools (#12453; Architect ruling on
+/// #13417, option b).
+pub const ROUTED_ORIGIN: &str = "event";
 
 /// Bound on dialling the socket.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -142,9 +147,9 @@ async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
     }
 }
 
-/// The request line for `question`: protocol 1, origin `chat`.
+/// The request line for `question`: protocol 1, origin [`ROUTED_ORIGIN`].
 ///
-/// Test: `ask_client_request_is_protocol_1_with_the_chat_origin`.
+/// Test: `ask_client_request_is_protocol_1_with_the_event_origin`.
 pub fn request_line(question: &str) -> Vec<u8> {
     let request = serde_json::json!({
         "protocol": REQUEST_PROTOCOL,

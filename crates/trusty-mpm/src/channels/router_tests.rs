@@ -404,17 +404,33 @@ fn ask_client_socket_path_follows_the_ta_spelling() {
     );
 }
 
-/// 🔴 #13417: a routed ask is protocol 1 with the non-owner `chat` origin,
+/// 🔴 #13417: a routed ask is protocol 1 with the read-only `event` origin,
 /// never the owner's `cli`.
 #[test]
-fn ask_client_request_is_protocol_1_with_the_chat_origin() {
+fn ask_client_request_is_protocol_1_with_the_event_origin() {
     let line = ask_client::request_line("hello");
     assert_eq!(line.last(), Some(&b'\n'));
     let v: serde_json::Value = serde_json::from_slice(&line).expect("json");
     assert_eq!(
         v,
-        serde_json::json!({ "protocol": 1, "question": "hello", "origin": "chat" })
+        serde_json::json!({ "protocol": 1, "question": "hello", "origin": "event" })
     );
+    assert_eq!(ask_client::ROUTED_ORIGIN, "event");
+    // No routed source can name another origin: `request_line` takes none.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![
+        src.join("channels/router.rs"),
+        src.join("daemon/managed_routes/channel_router.rs"),
+    ];
+    for entry in std::fs::read_dir(src.join("channels/router")).expect("dir") {
+        files.push(entry.expect("entry").path());
+    }
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read source");
+        for origin in ["\"chat\"", "\"cli\"", "\"owner\"", "\"mcp\"", "\"plan\""] {
+            assert!(!text.contains(origin), "{} names {origin}", file.display());
+        }
+    }
 }
 
 /// #13417: an answer parses; an error outcome, another protocol and junk
@@ -457,7 +473,7 @@ async fn routed_dm_reply_is_posted_to_its_thread() {
     let requests = ask.requests();
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert_eq!(requests[0]["question"], "hello");
-    assert_eq!(requests[0]["origin"], "chat");
+    assert_eq!(requests[0]["origin"], "event");
     // A top-level DM is answered at top level.
     let top = dispatch(&*router, dm(ALLOWED, "", "again")).await;
     assert_eq!(top, ROUTED_ANSWERED);
