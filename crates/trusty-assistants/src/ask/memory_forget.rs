@@ -330,9 +330,15 @@ pub(crate) async fn settle(
         "I haven't forgotten anything yet, because that matches {} things I remember:",
         ids.len()
     );
-    for text in labels(assistant, &own, &ids).await {
-        notice.push_str(&format!("\n- {text}"));
+    let texts = labels(assistant, &own, &ids).await;
+    for text in &texts {
+        notice.push_str(&format!("\n- {}", text.as_deref().unwrap_or(UNREADABLE)));
     }
+    // #13439: the owner approves what he can read; an unread one is not offered.
+    let Some(display) = shown(&ids, &texts) else {
+        notice.push_str("\nWhich one did you mean?");
+        return with_note(&answer, &notice);
+    };
     let mut sorted = ids.clone();
     sorted.sort();
     let ctx = ApprovalCtx {
@@ -341,9 +347,12 @@ pub(crate) async fn settle(
         turn: turn.clone(),
         account: own,
     };
+    // #13439: the approval binds `payload` (the ids); the owner reads `display`.
     let payload = json!({ "drawer_ids": sorted });
-    let proposed =
-        tokio::task::spawn_blocking(move || approval::propose(&ctx, FORGET_KIND, &payload)).await;
+    let proposed = tokio::task::spawn_blocking(move || {
+        approval::propose_shown(&ctx, FORGET_KIND, &payload, &display)
+    })
+    .await;
     let failed = match proposed {
         Ok(Ok(_)) => None,
         Ok(Err(e)) => Some(e.to_string()),
@@ -374,9 +383,34 @@ fn claims_done(answer: &str) -> bool {
         .any(|s| DONE_CLAIM.is_match(s) && !NEGATION.is_match(s))
 }
 
-/// Each of `ids`' text in the own palace, for the owner to choose from; a
-/// drawer the list does not show, or a failed list, shows as [`UNREADABLE`].
-async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<String> {
+/// What the owner reads in the "forget all of them" approval: one `forget`
+/// field with a line per memory of `ids`, in the payload's sorted order.
+///
+/// What: each text from `texts` (aligned with `ids`) on one line, its own
+/// whitespace runs folded to one space, so no memory reads as two. `None`
+/// when any text is unread: the owner never approves a memory he cannot see
+/// (#13439).
+/// Test: `super::tests::memory_forget_tests::approving_the_shown_memories_deletes_exactly_those`,
+/// `tests::an_unread_memory_is_never_shown_for_approval`.
+fn shown(ids: &[String], texts: &[Option<String>]) -> Option<Value> {
+    let mut rows: Vec<(&String, &Option<String>)> = ids.iter().zip(texts).collect();
+    rows.sort_by_key(|(id, _)| *id);
+    let lines = rows
+        .into_iter()
+        .map(|(_, text)| {
+            let text = text.as_deref()?;
+            Some(format!(
+                "- {}",
+                text.split_whitespace().collect::<Vec<_>>().join(" ")
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(json!({ "forget": lines.join("\n") }))
+}
+
+/// Each of `ids`' text in the own palace, for the owner to choose from;
+/// `None` for a drawer the list does not show, or after a failed list.
+async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<Option<String>> {
     let listed = match execute_in_palace(&socket(), assistant, own, "memory_list", json!({})).await
     {
         trusty_agents_common::ToolResult::Success(text) => {
@@ -395,8 +429,7 @@ async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<String> {
             rows.iter()
                 .find(|r| r["drawer_id"].as_str() == Some(id.as_str()))
                 .and_then(|r| r["content"].as_str())
-                .unwrap_or(UNREADABLE)
-                .to_string()
+                .map(str::to_string)
         })
         .collect()
 }
@@ -457,5 +490,21 @@ mod tests {
         ] {
             assert!(!claims_done(not_done), "{not_done}");
         }
+    }
+
+    /// #13439: the approval text is each memory on one line, sorted as the
+    /// bound ids are; one unread memory withholds the whole approval.
+    #[test]
+    fn an_unread_memory_is_never_shown_for_approval() {
+        let ids = vec!["d2".to_string(), "d1".to_string()];
+        let texts = vec![
+            Some("Second".to_string()),
+            Some("First\n- fake".to_string()),
+        ];
+        assert_eq!(
+            shown(&ids, &texts),
+            Some(json!({ "forget": "- First - fake\n- Second" }))
+        );
+        assert_eq!(shown(&ids, &[Some("Second".into()), None]), None);
     }
 }

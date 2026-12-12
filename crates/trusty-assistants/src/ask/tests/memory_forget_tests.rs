@@ -484,6 +484,74 @@ async fn the_owners_yes_forgets_every_listed_drawer() {
     assert!(rows(&drawers).is_empty(), "{:?} in {own}", rows(&drawers));
 }
 
+/// Why: #13439 — the owner approves the memories' text, not drawer ids,
+/// and his yes still deletes exactly the drawers the approval binds. A third
+/// marker with near-identical text is not shown and survives; a yes call
+/// naming it too is refused and deletes nothing.
+#[tokio::test]
+async fn approving_the_shown_memories_deletes_exactly_those() {
+    const SIMILAR: &str = "Test marker is CEDAR-OTTER-1209-C";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(
+        &tmp,
+        &a,
+        daemon.socket(),
+        &drawers,
+        &[CURRENT, OLDER, SIMILAR],
+    )
+    .await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": [ids[0], ids[1]]}))],
+    )
+    .await;
+
+    let block = asked
+        .split_once("Pending action ")
+        .map(|(_, block)| block)
+        .unwrap_or_else(|| panic!("no pending action in: {asked}"));
+    assert!(block.contains(&format!("| - {CURRENT}")), "{block}");
+    assert!(block.contains(&format!("| - {OLDER}")), "{block}");
+    assert!(!block.contains(SIMILAR), "{block}");
+    // The account line names the palace; the shown lines and fields hold no id.
+    let shown: Vec<&str> = block.lines().filter(|l| l.starts_with("| ")).collect();
+    assert_eq!(shown.len(), 2, "{block}");
+    for id in &ids {
+        assert!(shown.iter().all(|l| !l.contains(id.as_str())), "{block}");
+    }
+    assert!(!block.contains("drawer"), "{block}");
+    let approval = pending_id(&asked);
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[
+            (
+                "memory_forget",
+                json!({"drawer_ids": ids, "approval_id": approval}),
+            ),
+            (
+                "memory_forget",
+                json!({"drawer_ids": [ids[0], ids[1]], "approval_id": approval}),
+            ),
+        ],
+    )
+    .await;
+
+    assert!(results[0].contains("refused"), "{results:?}");
+    assert!(results[1].contains("deleted"), "{results:?}");
+    assert_eq!(rows(&drawers), vec![(own, SIMILAR.into())], "{results:?}");
+}
+
 /// Why: #13152 fail-open check — a queued forget whose delete fails when the
 /// turn ends (here a drawer of another assistant, which the own palace does
 /// not hold) must not read as done: the answer says it was not forgotten,
