@@ -257,15 +257,19 @@ mod tests {
     use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
     use std::path::PathBuf;
 
+    /// Why: each test needs a directory no parallel test also writes into.
+    /// What: an exclusively created, randomly named directory under the
+    /// system temp dir, kept on disk for the caller.
+    /// Test: `check_already_running_returns_none_when_address_dead`.
+    // #13342: the old pid + SystemTime-nanos name was not unique — macOS
+    // clocks tick in microseconds, and `create_dir_all` accepts an existing
+    // directory, so two parallel tests could share `<dir>/http_addr`.
     fn tempfile_like_dir() -> PathBuf {
-        let pid = std::process::id();
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let p = std::env::temp_dir().join(format!("trusty-common-test-{pid}-{nanos}"));
-        std::fs::create_dir_all(&p).unwrap();
-        p
+        tempfile::Builder::new()
+            .prefix("trusty-common-test-")
+            .tempdir()
+            .expect("create a unique test temp dir")
+            .keep()
     }
 
     #[test]
