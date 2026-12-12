@@ -6,8 +6,10 @@
 //! What: [`read_fixture`] parses `{"account", "messages": [...]}`;
 //! [`interactions`] turns each message into one [`Seen`] per address. A
 //! message carrying the `SENT` label is the owner's: every To, Cc and Bcc
-//! address is a [`Direction::Sent`] contact (Tier 1 evidence). Any other
-//! message gives its From address as [`Direction::Received`]. The account's
+//! address is a [`Direction::Sent`] contact. Any other message gives its
+//! From address as [`Direction::Received`]. Each [`Seen`] keeps the
+//! message's Gmail `threadId`, which is how the fold tells a reply from a
+//! first send. The account's
 //! own address is never a contact. A draft, a message with no id or date, a
 //! message from the account without `SENT`, and an address that does not
 //! parse are skipped with a warning each, never silently.
@@ -39,6 +41,8 @@ pub struct Seen {
     pub name: Option<String>,
     pub direction: Direction,
     pub date: DateTime<Utc>,
+    /// #13436: Gmail `threadId`; `None` when the message carries none.
+    pub thread: Option<String>,
 }
 
 /// One parsed mailbox: a lower-cased address and its display name.
@@ -86,6 +90,10 @@ pub fn interactions(fixture: &GmailFixture) -> (Vec<Seen>, Vec<String>) {
             warnings.push(format!("{at} ({id}): no readable `internalDate`; skipped"));
             continue;
         };
+        let thread = message
+            .get("threadId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let sent = labels.contains("SENT");
         let (headers, direction) = match sent {
             true => (&["to", "cc", "bcc"][..], Direction::Sent),
@@ -109,6 +117,7 @@ pub fn interactions(fixture: &GmailFixture) -> (Vec<Seen>, Vec<String>) {
                             name: mailbox.name,
                             direction,
                             date,
+                            thread: thread.clone(),
                         });
                     }
                 }

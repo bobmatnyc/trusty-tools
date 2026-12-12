@@ -87,7 +87,7 @@ fn bytes(path: &Path) -> Vec<u8> {
 }
 
 /// Why: criteria 1, 2 and 4 through the binary — ingest twice adds nothing,
-/// list shows Tier 1 with its reason, import previews without writing and
+/// list shows ada's first send as provisional Tier 1 with its reason, import previews without writing and
 /// applies once.
 #[test]
 fn ingest_list_and_import_round_trip() {
@@ -105,7 +105,15 @@ fn ingest_list_and_import_round_trip() {
     let contacts = list["contacts"].as_array().expect("contacts");
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0]["email"], "ada@example.com");
-    assert_eq!(contacts[0]["tiers"][0]["basis"], "evidence");
+    // #13436: a first send is sent_to only, so Tier 1 is provisional.
+    assert_eq!(
+        (
+            contacts[0]["sent_to"].clone(),
+            contacts[0]["replied_to"].clone()
+        ),
+        (json!(true), json!(false))
+    );
+    assert_eq!(contacts[0]["tiers"][0]["basis"], "provisional");
     assert!(
         contacts[0]["tiers"][0]["reason"]
             .as_str()

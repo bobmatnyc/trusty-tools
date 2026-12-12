@@ -63,6 +63,25 @@ fn got(id: &str, days: i64, from: &str) -> Value {
     msg(id, &["INBOX"], days, &[("From", from), ("To", WORK)])
 }
 
+/// #13436: a sent message from `account` to `to` in the thread of message
+/// `answers` (as [`msg`] names threads).
+fn reply(account: &str, id: &str, days: i64, to: &str, answers: &str) -> Value {
+    let mut message = sent(account, id, days, to);
+    message["threadId"] = json!(format!("thr{answers}"));
+    message
+}
+
+/// #13436: one work fixture holding a reply and a first send. Ada wrote
+/// (`msga`) and the owner answered in her thread (`msgb`): a reply. The owner
+/// wrote to bo with nothing from bo before (`msgc`): a first send.
+fn first_send_and_reply() -> Vec<Value> {
+    vec![
+        got("msga", 10, "Ada <ada@example.com>"),
+        reply(WORK, "msgb", 9, "ada@example.com", "msga"),
+        sent(WORK, "msgc", 5, "bo@example.com"),
+    ]
+}
+
 /// A fixture for `account` holding `messages`, through the real reader.
 fn fixture(account: &str, messages: Vec<Value>) -> GmailFixture {
     read_fixture(&json!({ "account": account, "messages": messages }).to_string()).expect("fixture")

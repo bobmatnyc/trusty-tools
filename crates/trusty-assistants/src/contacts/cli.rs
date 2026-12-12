@@ -21,7 +21,7 @@ use chrono::Utc;
 use serde_json::json;
 
 use super::fixture::read_fixture;
-use super::fold::{ContactView, Settings};
+use super::fold::{Basis, ContactView, Settings};
 use super::record::Table;
 use super::store::ContactStore;
 use super::transfer::{self, ImportPlan};
@@ -44,14 +44,16 @@ pub const CONTACTS_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " contacts import --file <export.json> [--apply]\n\n\
 An assistant's work and personal contact tables, kept in\n\
-<home>/stores/contacts.jsonl, for the owner only. Tier 1: you sent mail to\n\
-the contact. Tier 2 (proposed): at least <n> messages within <days> days,\n\
-5 in 365 by default. A Gmail account feeds one table. Ingesting a fixture\n\
-again adds nothing. import shows what it would change and writes nothing;\n\
---apply writes it. A store line from a newer build or of an unknown kind\n\
-is skipped with a warning by every verb, and ingest, threshold and\n\
-import --apply refuse to write over it unless --allow-unread-lines is\n\
-given. A refused request exits 2; a store failure exits 1.\n",
+<home>/stores/contacts.jsonl, for the owner only. Tier 1: you replied to\n\
+the contact's mail in its thread; mail you sent with no reply on record\n\
+is Tier 1 provisional, not confirmed. Tier 2 (proposed): at least <n>\n\
+messages within <days> days, 5 in 365 by default. A Gmail account feeds\n\
+one table. Ingesting a fixture again adds nothing. import shows what it\n\
+would change and writes nothing; --apply writes it. A store line from a\n\
+newer build or of an unknown kind is skipped with a warning by every\n\
+verb, and ingest, threshold and import --apply refuse to write over it\n\
+unless --allow-unread-lines is given. A refused request exits 2; a store\n\
+failure exits 1.\n",
 );
 
 const VERBS: &[&str] = &["ingest", "list", "threshold", "export", "import"];
@@ -269,7 +271,12 @@ fn print_list(views: &[ContactView], warnings: &[String], json: bool) {
             view.messages
         );
         for member in &view.tiers {
-            println!("    tier {}: {}", member.tier, member.reason);
+            // #13436: a provisional Tier 1 says so on its own line.
+            let label = match member.basis {
+                Basis::Provisional => " (provisional)",
+                _ => "",
+            };
+            println!("    tier {}{label}: {}", member.tier, member.reason);
         }
     }
 }

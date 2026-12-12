@@ -43,7 +43,16 @@ const TOP_KEYS: &[&str] = &["schema", "version", "exported_at", "settings", "con
 const SETTINGS_KEYS: &[&str] = &["tier2_min_messages", "tier2_window_days"];
 /// Contact keys an import reads, then the informational ones it ignores.
 const CONTACT_KEYS: &[&str] = &["table", "email", "name", "tier1", "tier2"];
-const INFO_KEYS: &[&str] = &["name_seen", "messages", "sent", "last_seen", "tiers"];
+// #13436: `sent_to` and `replied_to` are informational, like `tiers`.
+const INFO_KEYS: &[&str] = &[
+    "name_seen",
+    "messages",
+    "sent",
+    "sent_to",
+    "replied_to",
+    "last_seen",
+    "tiers",
+];
 
 /// The export document.
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +74,8 @@ pub struct ExportContact {
     pub tier2: TierOverride,
     pub name_seen: Option<String>,
     pub messages: usize,
+    pub sent_to: bool,
+    pub replied_to: bool,
     pub tiers: Vec<Membership>,
 }
 
@@ -84,6 +95,8 @@ pub fn export(fold: &ContactFold, now: DateTime<Utc>) -> ExportDoc {
                 tier1: view.tier1,
                 tier2: view.tier2,
                 messages: view.messages,
+                sent_to: view.sent_to,
+                replied_to: view.replied_to,
                 tiers: view.tiers,
             }
         })

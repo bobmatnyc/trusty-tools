@@ -4,7 +4,8 @@
 use serde_json::json;
 
 use super::{
-    HOME, WORK, add_unread_lines, bytes, fixture, got, ingest, now, sent, store, tiers, view,
+    HOME, WORK, add_unread_lines, bytes, first_send_and_reply, fixture, got, ingest, now, reply,
+    sent, store, tiers, view,
 };
 use crate::contacts::fold::{Basis, Settings};
 use crate::contacts::record::Table;
@@ -104,10 +105,11 @@ async fn an_account_stays_in_its_first_table() {
     assert_eq!(bytes(&store), before);
 }
 
-/// Why: criterion 2 — mail the owner sent sets Tier 1 with a readable
-/// reason; mail only received does not.
+/// Why: criterion 2 and #13436 — mail the owner sent with no reply on
+/// record is Tier 1 provisional, not confirmed, with a readable reason; mail
+/// only received sets no tier.
 #[tokio::test]
-async fn sent_mail_sets_tier1_with_a_reason() {
+async fn sent_mail_without_a_reply_is_provisional_with_a_reason() {
     let (_dir, store) = store();
     ingest(
         &store,
@@ -121,6 +123,33 @@ async fn sent_mail_sets_tier1_with_a_reason() {
     )
     .await;
     let ada = view(&store, Table::Work, "ada@example.com");
+    assert_eq!((ada.sent_to, ada.replied_to), (true, false));
+    assert_eq!(ada.tiers.len(), 1);
+    assert_eq!(
+        (ada.tiers[0].tier, ada.tiers[0].basis),
+        (1, Basis::Provisional)
+    );
+    assert_eq!(
+        ada.tiers[0].reason,
+        "you sent mail to this address but no reply to its mail is on record (2 messages, last on 2026-12-08, from owner@example.com); provisional, not confirmed Tier 1"
+    );
+    let cy = view(&store, Table::Work, "cy@example.net");
+    assert_eq!((cy.sent_to, cy.replied_to), (false, false));
+    assert!(tiers(&cy).is_empty());
+}
+
+/// Why: #13436 — the owner's Tier 1 is "anyone I've ever replied to". One
+/// fixture holds a reply (Ada wrote, the owner answered in her thread) and a
+/// first send (the owner wrote to bo first): the reply is Tier 1 on
+/// evidence with `replied_to`; the first send is `sent_to` only and
+/// provisional.
+#[tokio::test]
+async fn a_first_send_is_provisional_and_a_reply_is_tier1() {
+    let (_dir, store) = store();
+    ingest(&store, Table::Work, WORK, first_send_and_reply()).await;
+
+    let ada = view(&store, Table::Work, "ada@example.com");
+    assert_eq!((ada.sent_to, ada.replied_to), (true, true));
     assert_eq!(ada.tiers.len(), 1);
     assert_eq!(
         (ada.tiers[0].tier, ada.tiers[0].basis),
@@ -128,9 +157,88 @@ async fn sent_mail_sets_tier1_with_a_reason() {
     );
     assert_eq!(
         ada.tiers[0].reason,
-        "you sent mail to this address (2 messages, last on 2026-12-08, from owner@example.com)"
+        "you replied to this address (1 message, last on 2026-12-03, from owner@example.com)"
     );
-    assert!(tiers(&view(&store, Table::Work, "cy@example.net")).is_empty());
+
+    let bo = view(&store, Table::Work, "bo@example.com");
+    assert_eq!((bo.sent_to, bo.replied_to), (true, false));
+    assert_eq!(bo.tiers.len(), 1);
+    assert_eq!(
+        (bo.tiers[0].tier, bo.tiers[0].basis),
+        (1, Basis::Provisional)
+    );
+    assert!(
+        bo.tiers[0]
+            .reason
+            .contains("provisional, not confirmed Tier 1"),
+        "{}",
+        bo.tiers[0].reason
+    );
+
+    let fold = store.fold().expect("fold");
+    let ada = fold.contact(Table::Work, "ada@example.com").expect("ada");
+    let bo = fold.contact(Table::Work, "bo@example.com").expect("bo");
+    assert_eq!((ada.sent_to(), ada.replied_to()), (true, true));
+    assert_eq!((bo.sent_to(), bo.replied_to()), (true, false));
+}
+
+/// Why: #13436 — a send is a reply only when it answers the contact's mail in
+/// that thread. Mail to ada in a new thread after she wrote in another, mail
+/// in her thread dated before her message, and a reply-all reaching bo, who
+/// was not the sender, are each `sent_to` only and provisional.
+#[tokio::test]
+async fn a_send_answering_nothing_in_its_thread_stays_provisional() {
+    let (_dir, store) = store();
+    let all = "cy@example.net, ada@example.com, bo@example.com";
+    ingest(
+        &store,
+        Table::Work,
+        WORK,
+        vec![
+            got("msga", 10, "ada@example.com"),
+            sent(WORK, "msgb", 8, "ada@example.com"),
+            got("msgc", 3, "cy@example.net"),
+            reply(WORK, "msgd", 2, all, "msgc"),
+            reply(WORK, "msge", 20, "dee@example.net", "msgf"),
+            got("msgf", 1, "dee@example.net"),
+        ],
+    )
+    .await;
+    for email in ["ada@example.com", "bo@example.com", "dee@example.net"] {
+        let contact = view(&store, Table::Work, email);
+        assert_eq!(
+            (contact.sent_to, contact.replied_to),
+            (true, false),
+            "{email}"
+        );
+        assert_eq!(contact.tiers[0].basis, Basis::Provisional, "{email}");
+    }
+    let cy = view(&store, Table::Work, "cy@example.net");
+    assert_eq!((cy.sent_to, cy.replied_to), (true, true));
+    assert_eq!(cy.tiers[0].basis, Basis::Evidence);
+}
+
+/// Why: #13436 — a store line written before `thread` existed still loads,
+/// with no warning and no unread line; its sent mail cannot be shown to be a
+/// reply, so it is provisional.
+#[tokio::test]
+async fn a_line_without_a_thread_loads_and_stays_provisional() {
+    let (_dir, store) = store();
+    let lines = [
+        r#"{"v":1,"kind":"interaction","at":"2026-12-12T15:00:00Z","table":"work","account":"owner@example.com","message":"msga","email":"ada@example.com","direction":"received","date":"2026-12-01T15:00:00Z"}"#,
+        r#"{"v":1,"kind":"interaction","at":"2026-12-12T15:00:00Z","table":"work","account":"owner@example.com","message":"msgb","email":"ada@example.com","direction":"sent","date":"2026-12-02T15:00:00Z"}"#,
+    ];
+    std::fs::create_dir_all(store.path().parent().expect("parent")).expect("dir");
+    std::fs::write(store.path(), format!("{}\n{}\n", lines[0], lines[1])).expect("write");
+    let fold = store.fold().expect("fold");
+    assert!(fold.warnings().is_empty(), "{:?}", fold.warnings());
+    assert_eq!(fold.unread_lines(), 0);
+    let ada = view(&store, Table::Work, "ada@example.com");
+    assert_eq!(
+        (ada.messages, ada.sent_to, ada.replied_to),
+        (2, true, false)
+    );
+    assert_eq!(ada.tiers[0].basis, Basis::Provisional);
 }
 
 /// Why: criteria 2 and 3 — Tier 2 is a configurable count of messages in a

@@ -59,11 +59,12 @@ impl Table {
     }
 }
 
-/// Whether the owner sent the message or received it.
+/// Whether the owner sent the message or received it. A sent message is a
+/// reply or a first send; the fold decides which (see `fold::ContactFold`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
-    /// The owner sent it; the contact is a recipient (Tier 1 evidence).
+    /// The owner sent it; the contact is a recipient.
     Sent,
     /// The contact sent it to the owner.
     Received,
@@ -103,6 +104,7 @@ impl TierOverride {
 pub enum ContactRecord {
     /// One address on one message of one account. The key
     /// (`table`, `account`, `message`, `email`, `direction`) is written once.
+    /// `thread` is optional, so a line written before it existed still reads.
     Interaction {
         v: u32,
         at: DateTime<Utc>,
@@ -114,6 +116,9 @@ pub enum ContactRecord {
         name: Option<String>,
         direction: Direction,
         date: DateTime<Utc>,
+        /// #13436: the Gmail `threadId`; absent on lines from before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
     },
     /// The Tier 2 threshold from now on.
     Settings {

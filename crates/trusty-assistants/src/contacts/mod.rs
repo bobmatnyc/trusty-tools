@@ -6,8 +6,9 @@
 //! live Gmail, Tier 3 labels, CSV and inbox triage come later.
 //! What: [`fixture`] reads Gmail message fixtures; [`record`] is the
 //! versioned line format and its forward-compatibility rule; [`fold`] builds
-//! the work and personal tables and classifies Tier 1 (the owner sent mail
-//! to the contact) and Tier 2 (a configurable count of messages in a window,
+//! the work and personal tables and classifies Tier 1 (the owner replied to
+//! the contact's mail; sent mail with no reply on record is Tier 1
+//! `provisional`, not confirmed) and Tier 2 (a configurable count of messages in a window,
 //! `proposed`); [`store`] keeps `<home>/stores/contacts.jsonl`; [`transfer`]
 //! is the versioned JSON export and the import preview and apply; [`cli`] is
 //! `ta contacts …`. Access is owner-only: the CLI is the only entry, it has

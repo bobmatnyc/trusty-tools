@@ -149,6 +149,7 @@ impl ContactStore {
                         name: s.name,
                         direction: s.direction,
                         date: s.date,
+                        thread: s.thread,
                     });
                 }
                 Ok(records)
