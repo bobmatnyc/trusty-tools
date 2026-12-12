@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architect</title>
+  <link rel="stylesheet" href="architect_panel.css">
+</head>
+<body>
+  <!-- #13300: the Architect side panel. Every message renders as text; architect_panel.js builds no markup. -->
+  <header>
+    <h1>Architect</h1>
+    <div id="status" class="status disconnected" role="status" aria-live="polite"></div>
+  </header>
+  <nav aria-label="Threads">
+    <ul id="threads"></ul>
+    <button class="secondary" id="new-thread">New thread</button>
+  </nav>
+  <main>
+    <p id="empty">Pick a thread or start a new one.</p>
+    <ol id="messages" aria-live="polite"></ol>
+  </main>
+  <form id="composer">
+    <textarea id="text" rows="3" maxlength="4000" aria-label="Message to the Architect"></textarea>
+    <output id="notice"></output>
+    <button id="send" type="submit" disabled>Send</button>
+  </form>
+  <script src="architect_panel.js"></script>
+</body>
+</html>

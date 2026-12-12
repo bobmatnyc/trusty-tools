@@ -8,8 +8,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const names = ["pages_read.js", "emulation.js", "pages.js", "worker.js", "codes.js", "pages_frames.js"];
-const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs] =
+const names = ["pages_read.js", "emulation.js", "pages.js", "worker.js", "codes.js", "pages_frames.js", "panel_link.js"];
+const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs, panelJs] =
   await Promise.all(names.map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const DARK = {javascript:false, color_scheme:"dark", width:1440, height:900};
@@ -410,7 +410,7 @@ async function worker({attached = [], slow = false} = {}) {
     scripting:{getRegisteredContentScripts:async () => [], unregisterContentScripts:async () => {}},
     alarms:{onAlarm:event(), create(){}}, tabs:{get:async id => ({id})}};
   const scripts = {"pages.js":pagesJs, "pages_read.js":readJs, "codes.js":codesJs, "emulation.js":emulationJs,
-    "pages_frames.js":framesJs,
+    "pages_frames.js":framesJs, "panel_link.js":panelJs, // #13300
     "indicator.js":""};
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL,
     TrustyControlIndicator:{clear(){}, clearAll(){}, grants:async () => {}}, setTimeout:() => 0, clearTimeout(){}});

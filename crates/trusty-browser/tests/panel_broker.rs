@@ -396,7 +396,7 @@ async fn a_corrupt_owner_list_writes_owner_false() {
     env.pair(OWNER).await;
     let mut port = handshake(env.state(), OWNER).await;
     for (n, owners) in [
-        json!([OWNER.email, GUEST.email]),
+        json!([OWNER.email, 7]),
         json!(OWNER.email),
         json!([]),
         json!([7]),
