@@ -131,7 +131,7 @@ async fn about_me_reports_the_asks_model_and_turn() {
     .unwrap();
     let llm = Arc::new(Scripted::new(vec![
         tool_call(ABOUT_ME_TOOL_NAME, json!({})),
-        text("done"),
+        text("here it is"),
     ]));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
@@ -141,7 +141,7 @@ async fn about_me_reports_the_asks_model_and_turn() {
         .ask("hi")
         .await
         .unwrap();
-    assert_eq!(answer, "done");
+    assert_eq!(answer, "here it is");
     let tool_reply = llm.requests()[1]
         .messages
         .iter()

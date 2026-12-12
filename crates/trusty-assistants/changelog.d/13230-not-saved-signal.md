@@ -8,5 +8,8 @@ Fixed
   claim and the turn's write results: a reply that says it saved, stored,
   remembered or noted something gets the line unless a memory write succeeded.
   A `memory_remember` counts only when its result reads `stored`, so an error
-  or an unreadable result counts as not saved. A bare "Noted." now counts as a
-  claim.
+  or an unreadable result counts as not saved. A reply that is only an
+  acknowledgement ("Done.", "Got it.", "Will do.", "Noted.") gets the line when
+  no write of any kind succeeded, and stays unchanged after one, such as a
+  calendar create. A recall ("it's already stored") or a file location ("saved
+  in Drive") is not a save claim.

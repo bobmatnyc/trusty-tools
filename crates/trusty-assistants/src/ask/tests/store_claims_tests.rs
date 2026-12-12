@@ -301,14 +301,18 @@ async fn a_remember_request_answered_done_with_no_write_gets_the_not_saved_line(
 
 /// Why: #13178 W3 marker one — "Remember my W3 test marker one ..." answered
 /// "Already have it ... already stored" after only a `memory_recall`.
+/// #13230: with no owner phrasing to decide, "already stored" reads as a
+/// recall of an earlier turn, as a true recall reply must; the guard cannot
+/// tell a false recall from a true one (known limit).
 #[tokio::test]
-async fn a_remember_request_answered_already_stored_gets_the_not_saved_line() {
+async fn a_remember_request_answered_already_stored_is_read_as_a_recall() {
     let question = "Remember my W3 test marker one: FERN-OTTER-1210-A.";
     let reply = "Already have it — your W3 test marker one is already stored.";
     let recall = ("memory_recall", json!({"query": "W3 test marker one"}));
     let origin = Some(AskOrigin::Cli);
     let (answer, _) = ask_to(question, origin, false, None, &[recall], reply).await;
-    assert!(answer.ends_with(NOT_SAVED), "{answer}");
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(!answer.contains(NOT_SAVED), "{answer}");
 }
 
 /// Why: #13178 — the known limit of the reply-only guard: "Remember X" or
@@ -785,4 +789,71 @@ fn an_error_or_unreadable_memory_write_result_is_not_a_save() {
         assert_eq!(answer, format!("{reply}\n\n{NOT_SAVED}"), "{call:?}");
     }
     assert_eq!(checked(reply, &[remember(true, STORED)]), reply);
+}
+
+/// Replies that are only an acknowledgement (#13230 review).
+const ACKS: [&str; 8] = [
+    "Done.",
+    "Got it.",
+    "Will do.",
+    "Okay, I'll remember that.",
+    "Sure thing.",
+    "I've written that down",
+    "Noted.",
+    "Got it, thanks!",
+];
+
+/// Why: #13230 review (HIGH) — "Remember that ..." answered "Done." with no
+/// write reached the owner with no line once the request check was gone. A
+/// bare acknowledgement claims the asked-for save, so with no successful
+/// write of any kind it gets the line; a successful read backs nothing.
+#[tokio::test]
+async fn a_bare_acknowledgement_with_no_write_gets_the_not_saved_line() {
+    let answer = ask_bare("Remember that my locker code is 4417.", "Done.").await;
+    assert_eq!(answer, format!("Done.\n\n{NOT_SAVED}"));
+    for reply in ACKS {
+        let want = format!("{reply}\n\n{NOT_SAVED}");
+        assert_eq!(checked(reply, &[]), want, "{reply}");
+        let read = [succeeded("memory_recall")];
+        assert_eq!(checked(reply, &read), want, "{reply}");
+        assert_eq!(checked(reply, &[remember(true, "")]), want, "{reply}");
+    }
+    // A bare "OK" or "Sure." acknowledges no task; content is no acknowledgement.
+    for reply in ["OK", "Sure.", "Done: the room is J2-A.", "Thanks!"] {
+        assert_eq!(checked(reply, &[]), reply, "{reply}");
+    }
+}
+
+/// Why: #13230 review (HIGH, MEDIUM) — an acknowledgement, or "Noted for
+/// Friday 3pm." / "Noted in your calendar.", after a successful calendar
+/// create or a stored memory write confirms that write; it gets no line.
+#[test]
+fn a_bare_acknowledgement_or_noted_after_another_write_is_unchanged() {
+    let question = "Add lunch with Ann on Friday at 3pm.";
+    let noted = ["Noted for Friday 3pm.", "Noted in your calendar."];
+    for reply in ACKS.into_iter().chain(noted) {
+        for call in [succeeded(CALENDAR_TOOL_NAME), remember(true, STORED)] {
+            let calls = std::slice::from_ref(&call);
+            assert_eq!(checked_for(reply, question, calls), reply, "{reply}");
+        }
+    }
+    for reply in noted {
+        let want = format!("{reply}\n\n{NOT_SAVED}");
+        assert_eq!(checked_for(reply, question, &[]), want, "{reply}");
+    }
+}
+
+/// Why: #13230 review (MEDIUM) — a recall of an earlier turn or a statement
+/// of where a file is claims no save in this turn; "I saved ..." does.
+#[test]
+fn a_recall_or_file_location_reply_is_unchanged() {
+    for reply in [
+        "Your locker code is 4417 — it's already stored.",
+        "Your invoice is saved in Drive.",
+    ] {
+        assert_eq!(checked(reply, &[]), reply, "{reply}");
+        assert_eq!(checked(reply, &[succeeded("memory_recall")]), reply);
+    }
+    let reply = "I saved your invoice in Drive.";
+    assert_eq!(checked(reply, &[]), format!("{reply}\n\n{NOT_SAVED}"));
 }

@@ -1647,7 +1647,7 @@ async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
     ];
     let replies = cases
         .iter()
-        .flat_map(|_| [tool_call("about_me", json!({})), text("done")])
+        .flat_map(|_| [tool_call("about_me", json!({})), text("here it is")])
         .collect();
     let llm = Arc::new(Scripted::new(replies));
     let dir = short_dir();
@@ -1666,7 +1666,7 @@ async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
             wire["client_surface"] = json!(surface);
         }
         let reply = raw_ask(&socket, &format!("{wire}\n")).await;
-        assert_eq!(reply["answer"], "done", "{reply}");
+        assert_eq!(reply["answer"], "here it is", "{reply}");
         let requests = llm.requests();
         let first = &requests[2 * index];
         let offered = first.tools.as_ref().expect("tools");
