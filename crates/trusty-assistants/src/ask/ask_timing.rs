@@ -8,11 +8,14 @@
 //! writes. [`wrap`] puts a [`TimedAdapter`] around the ask's adapter, which
 //! marks `request_sent`, `first_byte` and `first_token` for each model
 //! request, and logs its [`offered_tools_line`] (#12798). Timing never
-//! changes an ask's result and has no error path.
+//! changes an ask's result and has no error path. #13441: an ask run inside
+//! [`recording_first_model_event`] also stores its first model event there,
+//! for the daemon's one per-turn timing line.
 //! Test: `tests::ask_timing_tests`.
 
-use std::sync::Arc;
+use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -72,6 +75,50 @@ pub fn offered_tools_line(instance: &str, index: u32, request: &ChatRequest) -> 
     )
 }
 
+tokio::task_local! {
+    // #13441: the slot an ask's first model event is stored in.
+    static FIRST_MODEL_EVENT: Arc<FirstModelEvent>;
+}
+
+/// The instant of a turn's first model event; empty until one happens.
+///
+/// Why: #13441 — the daemon's per-turn timing line needs the first model
+/// event, which only the adapter wrapper sees, deep inside the ask.
+/// What: the first mark wins; later marks change
+/// nothing. A turn with no model response leaves it empty, so the stage is
+/// absent, never 0.
+/// Test: `daemon::tests::turn_timing_tests::one_turn_writes_one_ordered_timing_line_with_no_text`.
+#[derive(Debug, Default)]
+pub struct FirstModelEvent(OnceLock<Instant>);
+
+impl FirstModelEvent {
+    /// When the first model event happened; `None` when none has.
+    pub fn at(&self) -> Option<Instant> {
+        self.0.get().copied()
+    }
+
+    /// Store now as the first model event, unless one is stored already.
+    fn mark(&self) {
+        let _ = self.0.set(Instant::now());
+    }
+}
+
+/// Run `work` so each [`AskClock`] started in it stores its first model event
+/// in `slot`.
+///
+/// Why: #13441 — the engine's signature and the provider boundary stay as
+/// they are; the slot reaches the clock through a task-local, as the ask
+/// turn does ([`super::owner_turns::in_turn`]).
+/// What: a clock captures the slot when it starts, so a later spawn does not
+/// lose it. Outside this scope a clock records nothing.
+/// Test: `daemon::tests::turn_timing_tests::one_turn_writes_one_ordered_timing_line_with_no_text`.
+pub fn recording_first_model_event<F: Future>(
+    slot: Arc<FirstModelEvent>,
+    work: F,
+) -> impl Future<Output = F::Output> {
+    FIRST_MODEL_EVENT.scope(slot, work)
+}
+
 /// The clock of one ask, started at its `ask: instance=` line.
 ///
 /// Why: every phase is measured from the same start, so the lines of one ask
@@ -84,6 +131,8 @@ pub struct AskClock {
     instance: String,
     started: Instant,
     next_request: AtomicU32,
+    /// #13441: where the first model event goes; `None` outside the daemon.
+    first_model: Option<Arc<FirstModelEvent>>,
 }
 
 impl AskClock {
@@ -93,7 +142,15 @@ impl AskClock {
             instance: instance.to_string(),
             started: Instant::now(),
             next_request: AtomicU32::new(0),
+            first_model: FIRST_MODEL_EVENT.try_with(Arc::clone).ok(),
         })
+    }
+
+    /// #13441: store now as the turn's first model event, if one is recorded.
+    fn model_event(&self) {
+        if let Some(slot) = &self.first_model {
+            slot.mark();
+        }
     }
 
     /// Milliseconds since the ask started.
@@ -165,6 +222,8 @@ impl InferenceAdapter for TimedAdapter {
             &format!("request={index} mode=non_streaming"),
         );
         let response = self.inner.chat(request).await?;
+        // #13441: the whole response is the first model event.
+        self.clock.model_event();
         self.clock.mark(
             PHASE_FIRST_BYTE,
             &format!("request={index} mode=non_streaming"),
@@ -185,6 +244,8 @@ impl InferenceAdapter for TimedAdapter {
             &format!("request={index} mode=streaming"),
         );
         let stream = self.inner.chat_stream(request).await?;
+        // #13441: the opened stream is the first model event.
+        self.clock.model_event();
         self.clock
             .mark(PHASE_FIRST_BYTE, &format!("request={index} mode=streaming"));
         let clock = Arc::clone(&self.clock);

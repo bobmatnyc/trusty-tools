@@ -18,7 +18,7 @@ use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantInstanceId;
 
 /// Install an info-level capture as this thread's default subscriber.
-fn capture() -> (
+pub(crate) fn capture() -> (
     crate::test_env::CaptureWriter,
     tracing::subscriber::DefaultGuard,
     tracing::Dispatch,
