@@ -5,10 +5,14 @@
 //! have run and `BrowserDisconnected` for a read.
 //! What: [`Peer::page`] draws the id, writes `{"id","op","email","grant",...}`,
 //! waits 8 s and applies Python's reply rules; [`Peer::kill`] is
-//! `writer.close()`, which also ends the browser read loop.
-//! Test: `captured_exchanges_replay_byte_identically` (worker commands 0-2).
+//! `writer.close()`, which also ends the browser read loop. A reply that
+//! outlasts the wait no longer kills the connection (#12660): one busy tab
+//! must not drop every session's link, so its id is [`Peer::expire`]d and the
+//! late reply is dropped quietly.
+//! Test: `captured_exchanges_replay_byte_identically` (worker commands 0-2);
+//! `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +32,9 @@ mod command;
 /// Seconds the broker waits for a worker reply (`PAGE_WAIT`).
 pub const PAGE_WAIT: f64 = 8.0;
 
+/// #12660: how many timed-out command ids a peer remembers, so their late replies are dropped.
+const EXPIRED_KEEP: usize = 64;
+
 /// A connected, authenticated worker.
 pub struct Peer {
     /// Profile id.
@@ -44,6 +51,8 @@ pub struct Peer {
     pub route: crate::pairing::Route,
     writer: tokio::sync::Mutex<OwnedWriteHalf>,
     pending: Mutex<HashMap<String, oneshot::Sender<Json>>>,
+    /// #12660: ids whose wait ran out, newest last; a late reply to one is not `UnexpectedReply`.
+    expired: Mutex<VecDeque<String>>,
     killed: Notify,
 }
 
@@ -81,6 +90,7 @@ impl Peer {
             route: route.clone(),
             writer: tokio::sync::Mutex::new(writer),
             pending: Mutex::new(HashMap::new()),
+            expired: Mutex::new(VecDeque::new()),
             killed: Notify::new(),
         })
     }
@@ -100,13 +110,37 @@ impl Peer {
     }
 
     /// Deliver a worker reply; `false` when no command waits for that id.
+    ///
+    /// Why: a reply to an id this peer stopped waiting for is late, not foreign;
+    /// ending the connection for it would drop every session's link (#12660).
+    /// What: a known id gets the reply, dropped when its waiter is already gone;
+    /// an [`Peer::expire`]d id is consumed and answers `true` with the reply
+    /// dropped; any other id answers `false`.
+    /// Test: `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`.
     pub fn deliver(&self, id: &str, reply: Json) -> bool {
         let sender = self
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
-        sender.is_some_and(|s| s.send(reply).is_ok())
+        if let Some(sender) = sender {
+            // #12660: a waiter that just timed out (or was dropped) makes this reply late, not foreign.
+            let _ = sender.send(reply);
+            return true;
+        }
+        let mut expired = self.expired.lock().unwrap_or_else(PoisonError::into_inner);
+        let late = expired.iter().position(|e| e == id);
+        late.and_then(|at| expired.remove(at)).is_some()
+    }
+
+    /// #12660: stop waiting for `ident` and remember it, so its late reply is dropped quietly.
+    fn expire(&self, ident: &str) {
+        self.forget_id(ident);
+        let mut expired = self.expired.lock().unwrap_or_else(PoisonError::into_inner);
+        if expired.len() >= EXPIRED_KEEP {
+            expired.pop_front();
+        }
+        expired.push_back(ident.to_owned());
     }
 
     /// One page command; returns the worker's `result` (or `null`).
@@ -115,13 +149,16 @@ impl Peer {
     /// What: a lost reply, or the worker's own `OutcomeUnknown` /
     /// `BrowserDisconnected`, is `OutcomeUnknown` for a mutating op else
     /// `BrowserDisconnected`, keeping (#12255) the worker's `UNFINISHED_FIELDS`
-    /// tokens; an unknown error name is `BrowserRefused`; a
+    /// tokens; (#12660) a wait that runs out keeps the connection and names
+    /// reason `reply_timeout`, and a timeout names its `cause` and `next` step
+    /// (`refusal::with_timeout_next`); an unknown error name is `BrowserRefused`; a
     /// known one keeps only `REFUSAL_FIELDS`, plus (#11808) a well-formed
     /// `frame` on any worker refusal; a wrong email is `IdentityMismatch`, a
     /// wrong tab `TabMismatch`.
     /// Test: `captured_exchanges_replay_byte_identically`,
     /// `a_refused_frame_action_is_audited_with_the_frame_origin`,
-    /// `an_unknown_click_outcome_names_its_site_and_where_it_landed`.
+    /// `an_unknown_click_outcome_names_its_site_and_where_it_landed`,
+    /// `a_timed_out_click_names_its_cause_and_next_step`.
     pub async fn page(
         &self,
         entropy: &dyn Entropy,
@@ -160,14 +197,24 @@ impl Peer {
                 return Err(lost(op));
             }
         };
-        self.forget_id(&ident);
         let observed = match observed {
             Ok(Ok(reply)) => reply,
-            _ => {
+            // #12660: a busy page outlasted the wait; the worker is still connected, so the
+            // connection, and every other session's link and lease on it, stays.
+            Err(_elapsed) => {
+                self.expire(&ident);
+                let late = lost(op)
+                    .with("reason", crate::refusal::REPLY_TIMEOUT)
+                    .with("site", "broker.wait");
+                return Err(crate::refusal::with_timeout_next(late));
+            }
+            Ok(Err(_)) => {
+                self.forget_id(&ident);
                 self.kill();
                 return Err(lost(op));
             }
         };
+        self.forget_id(&ident);
         if observed.get("ok") != Some(&Json::Bool(true)) {
             let code = observed.get("error").and_then(Json::as_str);
             let Some(code) = code.filter(|c| PAGE_ERRORS.contains(c)) else {
@@ -187,7 +234,8 @@ impl Peer {
                         refusal = refusal.with(*k, v.clone());
                     }
                 }
-                refusal
+                // #12660: a timeout names its cause and what to do next.
+                crate::refusal::with_timeout_next(refusal)
             } else {
                 let mut refusal = Refusal::new(code);
                 for k in REFUSAL_FIELDS {
