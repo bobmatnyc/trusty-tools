@@ -735,13 +735,17 @@ impl MpmConfig {
     /// Why: split from `load_effective` so the precedence is assertable without
     /// a home directory or a real config file.
     /// What: `project` wins over `host`, which wins over whatever `[models]
-    /// default` already held. Both absent → unchanged.
+    /// default` already held. Both absent → unchanged. An empty or
+    /// whitespace-only layer counts as absent.
     /// Test: `project_default_model_tops_the_chain`,
     /// `yaml_default_model_beats_toml_default`,
-    /// `default_model_layers_are_a_no_op_when_unset`.
+    /// `default_model_layers_are_a_no_op_when_unset`,
+    /// `blank_default_model_layers_fall_through_like_unset_13144`.
     #[must_use]
     pub fn with_default_model_layers(mut self, project: Option<&str>, host: Option<&str>) -> Self {
-        if let Some(m) = project.or(host) {
+        // #13144: a blank layer is unset, so it neither shadows nor sets `--model ""`.
+        let set = |layer: Option<&str>| layer.filter(|m| !m.trim().is_empty());
+        if let Some(m) = set(project).or(set(host)) {
             self.models.default = Some(m.to_string());
         }
         self
