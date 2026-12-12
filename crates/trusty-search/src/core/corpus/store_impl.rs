@@ -78,6 +78,8 @@ impl CorpusStore {
             path.display(),
             cache_bytes / (1024 * 1024),
         );
+        // #13387: the open's duration, so a slow cold load is attributable.
+        let open_started = std::time::Instant::now();
         // Issue #702: recovery-aware open — a stale redb-2.x `index.redb` is
         // moved aside and replaced with a fresh empty corpus (warm-boot reindex).
         // #4227: a GENUINELY CORRUPT file is moved aside but NOT replaced — it
@@ -122,6 +124,11 @@ impl CorpusStore {
             }
             txn.commit().context("commit corpus init txn")?;
         }
+        tracing::info!(
+            "corpus: opened {} in {} ms",
+            path.display(),
+            open_started.elapsed().as_millis(),
+        );
         Ok(Self {
             db,
             path: path.to_path_buf(),

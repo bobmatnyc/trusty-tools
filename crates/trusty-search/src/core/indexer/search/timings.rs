@@ -120,6 +120,15 @@ pub fn scope_state() -> Option<(QueryPhase, bool)> {
         .ok()
 }
 
+/// Time left before the enclosing query's deadline, zero once it passed;
+/// `None` outside [`scoped`] (#13387).
+/// Test: `remaining_reads_the_enclosing_deadline`.
+pub fn remaining() -> Option<Duration> {
+    QUERY_SCOPE
+        .try_with(|s| s.deadline_at.saturating_duration_since(Instant::now()))
+        .ok()
+}
+
 /// Milliseconds one search spent per stage (#10195).
 ///
 /// Why: published in the search log line and `meta.timings`, so a slow query
@@ -535,5 +544,24 @@ mod tests {
         })
         .await;
         assert_eq!(state, Some((QueryPhase::Lexical, true)));
+    }
+
+    /// `remaining` is `None` outside a scope, bounded by the deadline inside
+    /// one, and zero once the deadline passed (#13387).
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn remaining_reads_the_enclosing_deadline() {
+        assert_eq!(remaining(), None);
+        let budget = Duration::from_secs(60);
+        let left = scoped(Instant::now() + budget, Arc::default(), async {
+            remaining()
+        })
+        .await;
+        assert!(
+            left.is_some_and(|l| l > Duration::ZERO && l <= budget),
+            "{left:?}"
+        );
+        let past = scoped(Instant::now(), Arc::default(), async { remaining() }).await;
+        assert_eq!(past, Some(Duration::ZERO));
     }
 }
