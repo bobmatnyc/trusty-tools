@@ -35,6 +35,9 @@
 #     tm-bin      --tm-bin <dir> and --tm-bin <dir>/tm give the console stub
 #                 PATH=<dir>:/usr/bin:/bin and the secrets stub the default;
 #                 without it both keep /usr/bin:/bin (#9979)
+#     arch-dir    (#12717) ARCHITECT_PROJECT_DIR set by the caller reaches the
+#                 console stub with its value and not the secrets stub; unset,
+#                 the allowlist case above shows it absent
 #     tm-bin-bad  a missing path, a dir or file with no executable tm, and a
 #                 relative path refuse (exit 1)
 #     events-*    (#11159) under umask 002 <dir>/data/trusty-events is 0700
@@ -107,7 +110,7 @@ role="${0##*/}"
 env | cut -d= -f1 | sort > "$HOME/$role.names"
 printf '%s\n' "$PATH" > "$HOME/$role.path"
 # #9793: the four pinned variables with their values; none is a secret.
-env | grep -E '^(TRUSTY_SANDBOX|TRUSTY_DATA_DIR_OVERRIDE|TRUSTY_MPM_ROOT|TRUSTY_SECRETS_EXTERNAL)=' \
+env | grep -E '^(TRUSTY_SANDBOX|TRUSTY_DATA_DIR_OVERRIDE|TRUSTY_MPM_ROOT|TRUSTY_SECRETS_EXTERNAL|ARCHITECT_PROJECT_DIR)=' \
   | LC_ALL=C sort > "$HOME/$role.values"
 printf '%s\n' "$@" > "$HOME/$role.args"
 pwd -P > "$HOME/$role.pwd"
@@ -157,6 +160,7 @@ spawn_launcher() {
     exec env -i PATH="$PATH" TMPDIR="$TMP_ROOT" SANDBOX_SOCKET_WAIT_SECS="${RUN_WAIT_SECS:-0}" \
       TELEGRAM_BOT_TOKEN="$FAKE_TOKEN" OPENAI_API_KEY="$FAKE_KEY" \
       OP_SERVICE_ACCOUNT_TOKEN="$FAKE_TOKEN" TRUSTY_CONSOLE_BIND=0.0.0.0:7788 \
+      ${RUN_ARCH_DIR:+"ARCHITECT_PROJECT_DIR=$RUN_ARCH_DIR"} \
       bash "$LAUNCHER" "$@"
   ) &
   LAUNCHER_PID=$!
@@ -375,6 +379,31 @@ run_tm_bin_case() {
 run_tm_bin_case tm-bin-dir "$TMB"
 run_tm_bin_case tm-bin-file "$TMB/tm"
 run_tm_bin_case tm-bin-none ""
+
+# #12717: a caller's ARCHITECT_PROJECT_DIR reaches the console only.
+DARCH="$TMP_ROOT/case-arch-dir"
+mkdir -p "$DARCH"
+RUN_ARCH_DIR="$TMP_ROOT/architect" spawn_launcher --secrets-bin "$SB" --console-bin "$CB" \
+  --dir "$DARCH" --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out-arch-dir" 2>&1
+if wait_for "$DARCH/home/stub-console.values" && wait_for "$DARCH/home/stub-secrets.names"; then
+  if grep -qxF "ARCHITECT_PROJECT_DIR=$TMP_ROOT/architect" "$DARCH/home/stub-console.values"; then
+    pass "arch-dir console"
+  else
+    fail "arch-dir console" "ARCHITECT_PROJECT_DIR did not reach the console"
+  fi
+  if grep -qx ARCHITECT_PROJECT_DIR "$DARCH/home/stub-secrets.names"; then
+    fail "arch-dir secrets" "ARCHITECT_PROJECT_DIR reached the secrets server"
+  else
+    pass "arch-dir secrets"
+  fi
+else
+  fail arch-dir "the stubs never ran"
+  sed 's/^/    /' "$TMP_ROOT/out-arch-dir"
+fi
+kill -TERM "$LAUNCHER_PID" 2>/dev/null || true
+wait "$LAUNCHER_PID" 2>/dev/null || true
+LAUNCHER_PID=""
+bash "$LAUNCHER" --stop "$DARCH" > /dev/null 2>&1 || true
 DIR5="$TMP_ROOT/case5"
 mkdir -p "$DIR5"
 : > "$TMP_ROOT/tmbin-empty/notexec"

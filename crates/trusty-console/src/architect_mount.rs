@@ -4,9 +4,10 @@
 //! trusty-architect the production views; this module turns the console's
 //! config into a [`Dashboard`] over them, or into the reason it could not.
 //! What: [`MountConfig::from_env`] reads the Architect directory
-//! ([`ENV_ARCHITECT_DIR`], else [`DEFAULT_ARCHITECT_DIR`] under `HOME` when
-//! it exists) and the store root ([`ENV_STORE_ROOT`], else
-//! `<dir>/local/owner-queue`); no Architect directory means no mount. [`build`] writes
+//! ([`ENV_ARCHITECT_DIR`], which must name an existing directory) and the
+//! store root ([`ENV_STORE_ROOT`], else `<dir>/local/owner-queue`). Without
+//! that explicit directory nothing mounts, so no host mounts the dashboard
+//! by accident. [`build`] writes
 //! the embedded page ([`PAGE_FILES`]) to a page directory, then composes PR1's
 //! production dashboard (`ServeOptions::from_checkout`,
 //! `LiveSources::from_checkout`, `production_views`, `Dashboard::new`) with
@@ -27,11 +28,9 @@ use trusty_architect::dashboard::serve::{Dashboard, ServeOptions};
 use crate::server::AppState;
 
 /// Env naming the Architect directory (the name trusty-mpm's
-/// `architect_store` reads).
+/// `architect_store` reads). The only way to mount the dashboard: no
+/// default directory is consulted.
 pub const ENV_ARCHITECT_DIR: &str = "ARCHITECT_PROJECT_DIR";
-/// The Architect directory under `HOME` when [`ENV_ARCHITECT_DIR`] is unset
-/// (trusty-mpm's `DEFAULT_ARCHITECT_DIR`).
-pub const DEFAULT_ARCHITECT_DIR: &str = "trusty-mpm-projects/architect";
 /// Env naming the dashboard store root (the name `tm architect dashboard` reads).
 pub const ENV_STORE_ROOT: &str = "DASHBOARD_ROOT";
 /// The store under an Architect directory when [`ENV_STORE_ROOT`] is unset.
@@ -91,17 +90,17 @@ pub struct MountConfig {
 }
 
 impl MountConfig {
-    /// The config `env` names: the Architect directory is
-    /// [`ENV_ARCHITECT_DIR`], else [`DEFAULT_ARCHITECT_DIR`] under `HOME` when
-    /// that is a directory; `None` when neither. Reads the filesystem.
-    /// Test: `config_needs_the_architect_dir`.
+    /// The config `env` names, or `None` unless [`ENV_ARCHITECT_DIR`] names
+    /// an existing directory. Reads the filesystem.
+    /// Test: `config_needs_the_architect_dir`,
+    /// `home_architect_dir_without_env_does_not_mount`.
+    // #12717: explicit config only (Architect ruling D1); no HOME default.
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
         let set = |k: &str| env(k).filter(|v| !v.trim().is_empty());
-        let checkout = match set(ENV_ARCHITECT_DIR) {
-            Some(dir) => PathBuf::from(dir),
-            None => Some(PathBuf::from(set("HOME")?).join(DEFAULT_ARCHITECT_DIR))
-                .filter(|d| d.is_dir())?,
-        };
+        let checkout = PathBuf::from(set(ENV_ARCHITECT_DIR)?);
+        if !checkout.is_dir() {
+            return None;
+        }
         let store_root =
             set(ENV_STORE_ROOT).map_or_else(|| checkout.join(STORE_SUBDIR), PathBuf::from);
         Some(Self {
@@ -202,7 +201,7 @@ pub async fn from_process_env(port: u16) -> Option<Mount> {
         let env: EnvFn = Arc::new(|k: &str| std::env::var(k).ok());
         let Some(cfg) = MountConfig::from_env(&*env) else {
             info!(
-                "architect dashboard: no {ENV_ARCHITECT_DIR} and no ~/{DEFAULT_ARCHITECT_DIR}; not mounted"
+                "architect dashboard: {ENV_ARCHITECT_DIR} does not name a directory; not mounted"
             );
             return None;
         };
@@ -243,36 +242,47 @@ mod tests {
     use super::{MountConfig, PAGE_FILES, write_page};
     use std::path::PathBuf;
 
-    /// No Architect directory, no mount; the store defaults under it.
+    /// An env over `pairs`; every other variable unset.
+    fn env_of(pairs: Vec<(&'static str, String)>) -> impl Fn(&str) -> Option<String> {
+        move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())
+    }
+
+    /// Only an `ARCHITECT_PROJECT_DIR` naming an existing directory mounts;
+    /// the store defaults under it unless `DASHBOARD_ROOT` names one.
     #[test]
     fn config_needs_the_architect_dir() {
-        assert_eq!(MountConfig::from_env(&|_| None), None);
-        assert_eq!(
-            MountConfig::from_env(&|k| (k == "ARCHITECT_PROJECT_DIR").then(|| " ".into())),
-            None
-        );
-        let only_store = |k: &str| (k == "DASHBOARD_ROOT").then(|| "/s".to_owned());
-        assert_eq!(MountConfig::from_env(&only_store), None);
-        let dir = |k: &str| (k == "ARCHITECT_PROJECT_DIR").then(|| "/a".to_owned());
-        let cfg = MountConfig::from_env(&dir).expect("configured");
-        assert_eq!(cfg.store_root, PathBuf::from("/a/local/owner-queue"));
-        let both = |k: &str| match k {
-            "ARCHITECT_PROJECT_DIR" => Some("/a".to_owned()),
-            "DASHBOARD_ROOT" => Some("/s".to_owned()),
-            _ => None,
-        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let arch = tmp.path().to_string_lossy().into_owned();
+        let missing = tmp.path().join("missing").to_string_lossy().into_owned();
+        for unmounted in [
+            env_of(vec![]),
+            env_of(vec![("ARCHITECT_PROJECT_DIR", " ".into())]),
+            env_of(vec![("ARCHITECT_PROJECT_DIR", missing)]),
+            env_of(vec![("DASHBOARD_ROOT", "/s".into())]),
+        ] {
+            assert_eq!(MountConfig::from_env(&unmounted), None);
+        }
+        let cfg = MountConfig::from_env(&env_of(vec![("ARCHITECT_PROJECT_DIR", arch.clone())]))
+            .expect("configured");
+        assert_eq!(cfg.checkout, tmp.path());
+        assert_eq!(cfg.store_root, tmp.path().join("local/owner-queue"));
+        let both = env_of(vec![
+            ("ARCHITECT_PROJECT_DIR", arch),
+            ("DASHBOARD_ROOT", "/s".into()),
+        ]);
         let cfg = MountConfig::from_env(&both).expect("configured");
-        assert_eq!(cfg.checkout, PathBuf::from("/a"));
         assert_eq!(cfg.store_root, PathBuf::from("/s"));
-        // The default directory counts only when it exists.
+    }
+
+    /// #12717 D1: a HOME holding `trusty-mpm-projects/architect`, with no
+    /// `ARCHITECT_PROJECT_DIR`, does not mount.
+    #[test]
+    fn home_architect_dir_without_env_does_not_mount() {
         let home = tempfile::tempdir().expect("tempdir");
-        let home_s = home.path().to_string_lossy().into_owned();
-        let env_home = |k: &str| (k == "HOME").then(|| home_s.clone());
-        assert_eq!(MountConfig::from_env(&env_home), None);
         let arch = home.path().join("trusty-mpm-projects/architect");
-        std::fs::create_dir_all(&arch).expect("mkdir");
-        let cfg = MountConfig::from_env(&env_home).expect("default dir");
-        assert_eq!(cfg.checkout, arch);
+        std::fs::create_dir_all(arch.join("local/owner-queue")).expect("mkdir");
+        let env = env_of(vec![("HOME", home.path().to_string_lossy().into_owned())]);
+        assert_eq!(MountConfig::from_env(&env), None);
     }
 
     /// The written page is the embedded repo copy, byte for byte, and a
