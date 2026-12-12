@@ -34,6 +34,11 @@
 #     ingest     `--ingest FILE` copies the file under <dir>/home and runs
 #                `okg ingest` with no key before the ask; a failing ingest
 #                stops the run; a symlink refuses (#13322)
+#     memory-daemon  `--memory-daemon` starts a stub trusty-memory through
+#                scripts/sandbox_memory_daemon.sh, the ask gets its socket,
+#                FASTEMBED_CACHE_DIR never reaches it, and it is dead after a
+#                clean exit and after a refusal; dry-run starts nothing; the
+#                default run keeps <dir>/no-memory-daemon.sock (See #12453 R2)
 #
 # Usage: ./scripts/sandbox_assistants_ask_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -51,6 +56,10 @@ DAEMON=""
 USAGE_LOG=""
 cleanup() {
   if [ -n "$DAEMON" ]; then kill "$DAEMON" 2>/dev/null || true; fi
+  # See #12453 R2: a memory stub the launcher failed to stop.
+  for f in "$WORK"/m*/mem/mem-stub.pid; do
+    [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true
+  done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -141,6 +150,8 @@ want="HOME PATH TCODE_MOCK_LLM TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TRU
 # bash adds PWD, SHLVL and _ to its own environment before `env` runs.
 names="$(sed 's/=.*//' "$dir/stub.env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')"
 [ "$names" = "$want" ] || fail "allowlist: stub saw [$names], want [$want]"
+grep -qx "TRUSTY_MEMORY_SOCKET=$dir/no-memory-daemon.sock" "$dir/stub.env" \
+  || fail "allowlist: the default memory socket is not <dir>/no-memory-daemon.sock"
 grep -qE 'ghp_fake|sk-or-fake|xoxb-fake' "$dir/stub.env" "$WORK/s1.out" && fail "allowlist: a fake secret leaked"
 [ "$(tr '\n' ' ' < "$dir/stub.argv")" = "ask cto-assistant what is on fire " ] \
   || fail "argv-cwd: argv [$(tr '\n' ' ' < "$dir/stub.argv")]"
@@ -342,6 +353,67 @@ grep -qE 'OPENROUTER|or\.invalid|sk-or-callerfake' "$dir/ingest.env" && fail "in
 ln -s "$fixture" "$WORK/link.md"
 run s11l --dir "$dir" --dry-run --ingest "$WORK/link.md" personal hi
 [ "$RC" -eq 1 ] || fail "ingest: a symlink exit $RC, want 1"
+
+# --- memory-daemon (See #12453 R2) ---------------------------------------
+# A stand-in for trusty-memory, run through the real sandbox_memory_daemon.sh:
+# bash (so that launcher's argv check sees `<dir>/bin/trusty-memory serve
+# --foreground`) holding a perl-bound unix socket; TERM removes it and exits.
+MEMSTUB="$WORK/trusty-memory"
+cat > "$MEMSTUB" <<'STUB'
+#!/usr/bin/env bash
+d="$TRUSTY_DATA_DIR_OVERRIDE/trusty-memory"
+/bin/mkdir -p "$d"
+/usr/bin/env > "$HOME/../mem-stub.env"
+printf '%s\n' "$$" > "$HOME/../mem-stub.pid"
+/usr/bin/perl -MSocket -MIO::Socket::UNIX -e \
+  'IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $ARGV[0], Listen => 1) or die "bind: $!"; sleep 600' \
+  "$d/trusty-memory.sock" &
+child=$!
+trap '/bin/kill "$child" 2>/dev/null; /bin/rm -f "$d/trusty-memory.sock"; exit 0' TERM
+wait "$child"
+STUB
+chmod +x "$MEMSTUB"
+# mem_stub_dead DIR: the stub recorded its pid and that pid is gone.
+mem_stub_dead() {
+  local pid
+  pid="$(cat "$1/mem/mem-stub.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null
+}
+dir="$WORK/m0"
+mkdir -p "$dir"
+run m0 --dir "$dir" --memory-daemon --dry-run personal hi
+[ "$RC" -eq 0 ] || fail "memory-daemon: dry-run exit $RC: $(cat "$WORK/m0.out")"
+grep -qF "  TRUSTY_MEMORY_SOCKET=$dir/mem/data/trusty-memory/trusty-memory.sock" "$WORK/m0.out" \
+  || fail "memory-daemon: dry-run names no sandbox memory socket"
+grep -qF "sandbox_memory_daemon.sh --dir $dir/mem" "$WORK/m0.out" || fail "memory-daemon: dry-run names no launcher argv"
+[ ! -e "$dir/mem" ] || fail "memory-daemon: dry-run created $dir/mem"
+run m0b --dir "$dir" --memory-bin "$MEMSTUB" --dry-run personal hi
+[ "$RC" -eq 1 ] || fail "memory-daemon: --memory-bin without --memory-daemon exit $RC, want 1"
+# live: the ask sees the sandbox socket, the cache dir never reaches the daemon,
+# and the daemon is dead and its pidfile gone after the launcher exits.
+dir="$WORK/m1"
+mkdir -p "$dir" "$WORK/fe-cache"
+export FASTEMBED_CACHE_DIR="$WORK/fe-cache"
+run m1 --dir "$dir" --role personal --memory-daemon --memory-bin "$MEMSTUB" personal hi
+unset FASTEMBED_CACHE_DIR
+[ "$RC" -eq 0 ] || fail "memory-daemon: exit $RC: $(cat "$WORK/m1.out")"
+grep -qx "TRUSTY_MEMORY_SOCKET=$dir/mem/data/trusty-memory/trusty-memory.sock" "$dir/stub.env" \
+  || fail "memory-daemon: the ask did not get the sandbox memory socket"
+names="$(sed 's/=.*//' "$dir/stub.env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')"
+[ "$names" = "$want" ] || fail "memory-daemon: stub saw [$names], want [$want]"
+grep -qE 'FASTEMBED_CACHE_DIR|ghp_fake|xoxb-fake' "$dir/mem/mem-stub.env" 2>/dev/null \
+  && fail "memory-daemon: the cache dir or a secret reached trusty-memory"
+grep -qx "HOME=$dir/mem/home" "$dir/mem/mem-stub.env" 2>/dev/null || fail "memory-daemon: trusty-memory not in the sandbox HOME"
+mem_stub_dead "$dir" || fail "memory-daemon: trusty-memory still alive after exit"
+[ ! -e "$dir/mem/sandbox.pid" ] || fail "memory-daemon: sandbox.pid left behind"
+grep -q -- '--memory-daemon: launcher pid [0-9]* exited 0' "$WORK/m1.out" || fail "memory-daemon: no launcher exit line"
+# error path: a failing ingest after the start still stops the daemon.
+dir="$WORK/m2"
+mkdir -p "$dir"
+touch "$dir/ingest-fail"
+run m2 --dir "$dir" --role personal --memory-daemon --memory-bin "$MEMSTUB" --ingest "$fixture" personal hi
+[ "$RC" -eq 1 ] || fail "memory-daemon: failing ingest exit $RC, want 1"
+mem_stub_dead "$dir" || fail "memory-daemon: trusty-memory alive after a refusal"
 
 # --- dry-run ------------------------------------------------------------
 dir="$WORK/s4"
