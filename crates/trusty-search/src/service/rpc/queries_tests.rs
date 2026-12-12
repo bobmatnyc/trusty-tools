@@ -633,3 +633,60 @@ async fn search_similar_refuses_a_vector_blocked_index() {
     assert_eq!(err.code, CODE_UNAVAILABLE, "{err}");
     assert_eq!(err.data.as_ref().map(|d| &d["error"]), Some(&body["error"]));
 }
+
+/// Why: #13406 made the semantic stage vector-only, so on an
+/// embedder-mismatched index (#10664) it has no lane to answer from. An empty
+/// `200` page would read as "nothing matched"; it must refuse the way
+/// `search_similar` does.
+/// What: mark the semantic stage ready, block the gate, then pin
+/// `stage: "semantic"`. The core and the socket both answer the 503
+/// `vector_lane_blocked` body. An unpinned query on the same index still
+/// answers from the text lanes (#10664 D3b).
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn search_semantic_refuses_a_vector_blocked_index() {
+    use crate::core::embedder_identity::EmbedderIdentity;
+    use crate::core::registry::StageStatus;
+
+    let (state, rpc) = fixture().await;
+    let handle = state.registry.get(&IndexId::new(INDEX)).expect("planted");
+    {
+        let mut stages = handle.stages.write().await;
+        stages.lexical.status = StageStatus::Ready;
+        stages.semantic.status = StageStatus::Ready;
+    }
+    handle.indexer.read().await.vector_gate.block(
+        EmbedderIdentity::new("other-model", DIM, false),
+        EmbedderIdentity::new("mock", DIM, false),
+    );
+    let semantic = serde_json::json!({ "text": TERM, "stage": "semantic" });
+
+    let (status, body) = search_report(&state, INDEX, params(semantic.clone()))
+        .await
+        .expect_err("a blocked index has no semantic lane, so no empty page");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "vector_lane_blocked", "{body}");
+    assert_eq!(body["vector_lane"], "disabled", "{body}");
+    assert_eq!(body["vector_lane_block"]["reason"], "embedder_mismatch");
+    assert_eq!(
+        body["retryable"], true,
+        "a queued rebuild clears it: {body}"
+    );
+
+    let err = rpc_err(
+        &rpc,
+        queries::METHOD_QUERY,
+        serde_json::json!({ "index_id": INDEX, "body": semantic }),
+    )
+    .await;
+    assert_eq!(err.code, CODE_UNAVAILABLE, "{err}");
+    assert_eq!(err.data.as_ref().map(|d| &d["error"]), Some(&body["error"]));
+
+    // #10664 D3b: an unpinned query still answers from the text lanes.
+    let hybrid = search_report(&state, INDEX, params(serde_json::json!({ "text": TERM })))
+        .await
+        .expect("an unpinned query degrades to the text lanes");
+    let rows = hybrid["results"].as_array().expect("results array");
+    assert!(!rows.is_empty(), "{hybrid}");
+}

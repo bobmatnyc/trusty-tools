@@ -845,6 +845,12 @@ pub(crate) async fn search_report(
         if let Some((status, body)) = super::degraded::embedder_unavailable_from(&e) {
             return (status, body.0);
         }
+        // #13406: a semantic lane that cannot run refuses, never an empty page.
+        if let Some((status, body)) =
+            super::degraded::vector_lane_refusal_from(&e, &indexer.vector_gate)
+        {
+            return (status, body.0);
+        }
         if let Some((status, body)) = super::degraded::corpus_read_failure_from(&e) {
             tracing::warn!(
                 index_id = %index_id,

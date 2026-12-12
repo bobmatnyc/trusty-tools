@@ -53,16 +53,18 @@ pub struct TypeaheadParams {
 /// The body `search.typeahead` serves (#6285 slice 3).
 ///
 /// Why: per-keystroke autocomplete needs a sub-30 ms answer in lexical mode
-/// (no embedding call); blended mode adds semantic + KG for richer suggestions
-/// when the client debounces input.
+/// (no embedding call); blended mode adds the vector lane for richer
+/// suggestions when the client debounces input.
 /// What: short-circuits on empty/whitespace `q`, clamps `limit`, calls
-/// `CodeIndexer::search` with the mode's `SearchStage`, and maps chunks to
+/// `CodeIndexer::search` with the lexical stage or, for blended, the unpinned
+/// hybrid stage without KG expansion (#13406), and maps chunks to
 /// `TypeaheadHit`s. A refusal keeps its status beside its body, because that
 /// status is what [`crate::service::rpc::error::rpc_error_from_http`] turns
 /// into the JSON-RPC code.
 /// Test: `typeahead_over_the_socket_matches_the_http_body`,
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
-/// `typeahead_unknown_index_returns_404`.
+/// `typeahead_unknown_index_returns_404`,
+/// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`.
 pub(crate) async fn typeahead_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -96,18 +98,21 @@ pub(crate) async fn typeahead_report(
     };
 
     // Build the SearchQuery. Lexical mode skips the ONNX embedding call
-    // entirely; blended enables semantic + KG expansion.
-    let (stage, expand_graph) = match mode {
-        TypeaheadMode::Lexical => (SearchStage::Lexical, false),
-        TypeaheadMode::Blended => (SearchStage::Semantic, true),
+    // entirely; blended runs the hybrid pipeline.
+    // #13406: the semantic stage is now vector-only, so blended runs the
+    // unpinned hybrid stage. `expand_graph: false` keeps KG expansion off, as
+    // the semantic stage did before #13406.
+    let stage = match mode {
+        TypeaheadMode::Lexical => Some(SearchStage::Lexical),
+        TypeaheadMode::Blended => None,
     };
 
     let query = SearchQuery {
         text: q.to_owned(),
         top_k: limit,
-        expand_graph,
+        expand_graph: false,
         compact: true,
-        stage: Some(stage),
+        stage,
         ..SearchQuery::default()
     };
 

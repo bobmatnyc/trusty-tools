@@ -127,6 +127,8 @@ mod persist_compact_9450;
 mod persist_root_8438;
 mod persistence_and_search;
 mod ranking_and_modes;
+// #13406: the semantic stage ranks on vector similarity alone.
+mod semantic_vector_only_13406;
 mod snapshot_guard_7920;
 mod sops_8922;
 // #11349: an unset mode never takes Code mode's prose / data penalty.

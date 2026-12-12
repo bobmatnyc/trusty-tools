@@ -310,3 +310,164 @@ async fn typeahead_blended_mode_returns_results_tagged_by_source() {
         );
     }
 }
+
+/// Why: #13406 made `SearchStage::Semantic` vector-only. Blended typeahead
+/// drove that stage, so every hit became `semantic` and the chunk that carries
+/// the typed identifier lost its exact-match rank and its `lexical` tag.
+/// Blended must keep the hybrid answer it gave before #13406, including on an
+/// index whose vector lane is blocked (#10664), which answered from the text
+/// lanes rather than refusing.
+/// What: index one chunk carrying an identifier and two that do not. A blended
+/// query for the identifier ranks that chunk first, tagged `lexical`; the same
+/// query still answers after the vector gate is blocked.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags() {
+    use crate::core::embedder_identity::EmbedderIdentity;
+    use crate::core::indexer::typeahead::TypeaheadMode;
+
+    let (state, idx_arc, _tmp) = make_state_with_index("blended-hybrid-idx").await;
+    {
+        let idx = idx_arc.read().await;
+        for (path, content) in [
+            (
+                "src/needle.rs",
+                "fn needle_lookup(key: &str) -> bool { key.is_empty() }\n",
+            ),
+            (
+                "src/walk.rs",
+                "fn walk_tree(depth: usize) -> usize { depth + 1 }\n",
+            ),
+            (
+                "src/parse.rs",
+                "fn parse_tokens(input: &str) -> usize { input.len() }\n",
+            ),
+        ] {
+            idx.index_file(path, content).await.expect("index_file");
+        }
+    }
+    let blended = || TypeaheadParams {
+        q: "needle_lookup".to_string(),
+        limit: Some(6),
+        mode: Some(TypeaheadMode::Blended),
+    };
+
+    let resp = typeahead_report(&state, "blended-hybrid-idx", blended())
+        .await
+        .expect("blended typeahead must succeed");
+    assert_eq!(resp.mode, "blended");
+    let top = resp
+        .hits
+        .first()
+        .expect("blended must return the needle hit");
+    assert!(top.path.ends_with("needle.rs"), "{:#?}", resp.hits);
+    assert_eq!(top.source, "lexical", "{:#?}", resp.hits);
+
+    // #10664 D3b: a blocked vector lane leaves blended on the text lanes.
+    idx_arc.read().await.vector_gate.block(
+        EmbedderIdentity::new("other-model", 16, false),
+        EmbedderIdentity::new("mock", 16, false),
+    );
+    let blocked = typeahead_report(&state, "blended-hybrid-idx", blended())
+        .await
+        .expect("a blocked vector lane must not fail blended typeahead");
+    let top = blocked.hits.first().expect("text lanes still answer");
+    assert!(top.path.ends_with("needle.rs"), "{:#?}", blocked.hits);
+    assert_eq!(top.source, "lexical", "{:#?}", blocked.hits);
+}
+
+/// An embedder whose every call fails, like a sidecar that cannot spawn.
+struct FailingQueryEmbedder;
+
+#[async_trait::async_trait]
+impl Embedder for FailingQueryEmbedder {
+    async fn embed(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        anyhow::bail!("embedder sidecar failed to spawn")
+    }
+    async fn embed_batch(&self, _texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        anyhow::bail!("embedder sidecar failed to spawn")
+    }
+    fn dimension(&self) -> usize {
+        8
+    }
+}
+
+/// Why: #13406 moved blended typeahead off the pinned semantic stage, which
+/// refused a failed query embed (`500 internal search error`). On the hybrid
+/// stage a failed embed degrades to the text lanes within the query-embed
+/// deadline (#8348). The Architect accepted that change on condition a test
+/// pins it.
+/// What: an index whose embedder always fails holds one lexically findable
+/// chunk; a blended query for its identifier succeeds and returns that chunk
+/// tagged `lexical`.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn typeahead_blended_with_a_failed_query_embed_returns_text_lane_rows() {
+    use crate::core::chunker::{ChunkType, RawChunk};
+    use crate::core::indexer::typeahead::TypeaheadMode;
+    use crate::core::indexer::ParsedBatch;
+
+    const ID: &str = "blended-failed-embed-idx";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(8).expect("usearch"));
+    let embedder: Arc<dyn Embedder> = Arc::new(FailingQueryEmbedder);
+    let indexer = CodeIndexer::new(ID, tmp.path()).with_components(embedder, store);
+    // The chunk is committed without a vector, so indexing needs no embed.
+    let chunk = RawChunk {
+        id: "src/needle.rs:1:1".into(),
+        file: "src/needle.rs".into(),
+        start_line: 1,
+        end_line: 1,
+        content: "fn needle_lookup(key: &str) -> bool { key.is_empty() }".into(),
+        function_name: Some("needle_lookup".into()),
+        language: Some("rust".into()),
+        chunk_type: ChunkType::Code,
+        calls: vec![],
+        inherits_from: vec![],
+        chunk_depth: 0,
+        parent_chunk_id: None,
+        child_chunk_ids: vec![],
+        nlp_keywords: vec![],
+        nlp_code_refs: vec![],
+        virtual_terms: vec![],
+    };
+    let parsed = ParsedBatch {
+        chunks: vec![chunk],
+        embeddings: vec![None],
+        entities_by_file: vec![],
+        parse_ms: 0,
+        embed_ms: 0,
+        vector_count: 0,
+    };
+    indexer
+        .commit_parsed_batch(parsed, false)
+        .await
+        .expect("commit");
+    let registry = IndexRegistry::new();
+    registry.register(IndexHandle::bare(
+        IndexId::new(ID),
+        Arc::new(tokio::sync::RwLock::new(indexer)),
+        tmp.path().to_path_buf(),
+    ));
+    let state = Arc::new(SearchAppState::new(registry));
+
+    // #13406: a failed query embed answers from the text lanes, not a 500.
+    let params = TypeaheadParams {
+        q: "needle_lookup".to_string(),
+        limit: Some(6),
+        mode: Some(TypeaheadMode::Blended),
+    };
+    let resp = typeahead_report(&state, ID, params)
+        .await
+        .unwrap_or_else(|(status, body)| panic!("expected success, got {status}: {body}"));
+    assert_eq!(resp.mode, "blended");
+    let top = resp.hits.first().expect("the text lanes must answer");
+    assert!(top.path.ends_with("needle.rs"), "{:#?}", resp.hits);
+    assert!(
+        resp.hits.iter().all(|h| h.source == "lexical"),
+        "a failed embed leaves only text-lane rows: {:#?}",
+        resp.hits
+    );
+}
