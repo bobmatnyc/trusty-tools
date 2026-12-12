@@ -87,12 +87,21 @@ const WEDGED_TIMEOUT_THRESHOLD: u32 = 3;
 /// Test: `wedge_threshold_*` in `stdio_tests.rs`.
 struct TimeoutTracker {
     consecutive_timeouts: AtomicU32,
+    /// #12582: the deadline of the client's first request (the startup
+    /// probe) when it exceeds the call timeout; `reader_task` uses it once.
+    first_call_timeout: Option<Duration>,
 }
 
 impl TimeoutTracker {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_first_call_timeout(None)
+    }
+
+    fn with_first_call_timeout(first_call_timeout: Option<Duration>) -> Self {
         Self {
             consecutive_timeouts: AtomicU32::new(0),
+            first_call_timeout,
         }
     }
 
@@ -285,11 +294,29 @@ impl StdioEmbedderClient {
     /// immediately.
     /// Test: indirectly covered by every test that constructs and calls the client.
     pub fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
+        Self::with_call_timeouts(stdin, stdout, embed_call_timeout(), None)
+    }
+
+    /// [`Self::new`] with an explicit per-call timeout, plus an optional
+    /// longer deadline for the first request only.
+    ///
+    /// Why (#12582): the supervisor's startup probe is the first request and
+    /// may take the whole probe budget on a cold python import; the global
+    /// call timeout (120 s under launchd) cut it off inside a 240 s budget.
+    /// What: every request gets `timeout`; the first gets
+    /// `max(timeout, first_call_timeout)` until it is answered or times out.
+    /// Test: `cold_probe_slower_than_the_call_timeout_still_succeeds`,
+    /// `silent_sidecar_fails_at_the_probe_budget_and_is_killed`.
+    pub(super) fn with_call_timeouts(
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+        timeout: Duration,
+        first_call_timeout: Option<Duration>,
+    ) -> Self {
         let stdin = Arc::new(Mutex::new(stdin));
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let inflight = Arc::new(Semaphore::new(embed_inflight()));
         let next_id = Arc::new(AtomicU64::new(1));
-        let timeout = embed_call_timeout();
         let last_device: Arc<std::sync::Mutex<Option<String>>> =
             Arc::new(std::sync::Mutex::new(None));
         // PR #3560 MEDIUM fix: not retained on the struct — only
@@ -303,6 +330,7 @@ impl StdioEmbedderClient {
             BufReader::new(stdout),
             Arc::clone(&pending),
             timeout,
+            first_call_timeout,
             Arc::clone(&last_device),
             device_capture_attempted,
             Arc::clone(&last_window),
@@ -359,6 +387,7 @@ fn spawn_reader_with_monitor<R>(
     reader: R,
     pending: PendingMap,
     timeout: Duration,
+    first_call_timeout: Option<Duration>,
     last_device: Arc<std::sync::Mutex<Option<String>>>,
     device_capture_attempted: Arc<std::sync::atomic::AtomicBool>,
     last_window: Arc<std::sync::atomic::AtomicUsize>,
@@ -367,7 +396,7 @@ where
     R: AsyncBufRead + Unpin + Send + 'static,
 {
     let (unhealthy_tx, unhealthy_rx) = watch::channel(false);
-    let timeout_tracker = Arc::new(TimeoutTracker::new());
+    let timeout_tracker = Arc::new(TimeoutTracker::with_first_call_timeout(first_call_timeout));
 
     let reader_handle = tokio::spawn(reader_task(
         reader,
@@ -457,7 +486,7 @@ fn timeout_stall_hint(provider: ExecutionProvider) -> &'static str {
 async fn reader_task<R: AsyncBufRead + Unpin>(
     mut reader: R,
     pending: PendingMap,
-    timeout: Duration,
+    call_timeout: Duration,
     timeout_tracker: Arc<TimeoutTracker>,
     unhealthy_tx: watch::Sender<bool>,
     last_device: Arc<std::sync::Mutex<Option<String>>>,
@@ -465,6 +494,9 @@ async fn reader_task<R: AsyncBufRead + Unpin>(
     last_window: Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let mut line = String::new();
+    // #12582: the first request (the startup probe) may run to its own,
+    // longer deadline; cleared once it is answered or times out.
+    let mut first_call_timeout = timeout_tracker.first_call_timeout;
     // #8600: the deadline is anchored to the moment the current head-of-line
     // request became the head. Only a change of head re-arms it, so neither
     // orphan frames nor replies to later in-flight requests extend it.
@@ -491,6 +523,7 @@ async fn reader_task<R: AsyncBufRead + Unpin>(
         }
 
         // Wait for the next response frame under a per-call deadline.
+        let timeout = first_call_timeout.map_or(call_timeout, |t| t.max(call_timeout));
         let read_result =
             tokio::time::timeout_at(anchor + timeout, reader.read_line(&mut line)).await;
 
@@ -533,6 +566,7 @@ async fn reader_task<R: AsyncBufRead + Unpin>(
                     );
                 }
                 if let Some(id) = oldest_id {
+                    first_call_timeout = None;
                     let req = {
                         let mut guard = pending.lock().await;
                         guard.remove(&id)
@@ -661,6 +695,7 @@ async fn reader_task<R: AsyncBufRead + Unpin>(
             );
             continue;
         };
+        first_call_timeout = None;
 
         // #8600: only a reply that resolves the head of line is progress. A
         // reply to a later request while an older one is still pending says
