@@ -28,8 +28,7 @@ use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
 /// The owner-visible line a qualified claim ends in (pinned user text).
-const NOT_SAVED: &str = "Not saved: no save tool ran successfully in this turn, so nothing \
-     in this reply was saved or stored.";
+const NOT_SAVED: &str = "Not saved: I didn't actually save or remember anything from this reply.";
 
 /// The prefix of the system-message line naming the turn's write tools.
 const WRITE_LINE: &str = "Write tools in this turn: ";
@@ -145,8 +144,7 @@ async fn a_save_claim_after_a_failed_write_gets_the_not_saved_line() {
 
 /// The line a memory claim gets when another write, not `memory_remember`,
 /// succeeded (pinned user text).
-const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run successfully in this \
-     turn, so no fact in this reply was remembered.";
+const NOT_REMEMBERED: &str = "Not stored: I didn't actually remember any fact from this reply.";
 
 /// Why: #13178 criterion 1 — a store claim needs a successful
 /// `memory_remember`; a saved Markdown file does not back "I've remembered".

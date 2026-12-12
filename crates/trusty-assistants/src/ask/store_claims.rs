@@ -43,13 +43,13 @@ use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
 pub(crate) const WRITE_LINE_PREFIX: &str = "Write tools in this turn: ";
 
 /// The line appended to an answer whose save claim no write call backs.
-pub const NOT_SAVED: &str = "Not saved: no save tool ran successfully in this turn, so nothing \
-     in this reply was saved or stored.";
+/// #13439: plain words, no tool name.
+pub const NOT_SAVED: &str =
+    "Not saved: I didn't actually save or remember anything from this reply.";
 
 /// The line a store claim gets when a write other than `memory_remember`
 /// succeeded in the turn.
-pub const NOT_REMEMBERED: &str = "Not stored: `memory_remember` did not run successfully in this \
-     turn, so no fact in this reply was remembered.";
+pub const NOT_REMEMBERED: &str = "Not stored: I didn't actually remember any fact from this reply.";
 
 /// The line appended to an answer stating a Slack result no Slack call backs
 /// (#13309).

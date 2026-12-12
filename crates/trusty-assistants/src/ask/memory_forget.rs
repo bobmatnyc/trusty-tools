@@ -1,23 +1,27 @@
-//! The ask path's `memory_forget`: queued in the turn, settled at its end (#13152).
+//! The ask path's `memory_forget`: pending in the turn, settled at its end (#13152).
 //!
 //! Why: on "Forget my test marker" the model forgot two drawers, one id per
 //! call, and both were lost without the owner being asked which one he meant.
 //! One call cannot know that a second will follow, so no single call may
 //! decide alone: the decision waits until the turn's calls are all known.
 //! What: a forget call with `drawer_id` or `drawer_ids` deletes nothing; it
-//! answers `queued`. When the turn ends, [`settle`] reads the queued ids from
-//! the turn's call records. One distinct drawer is deleted and the answer
-//! says so; a failed delete says it was not forgotten. #13235: a delete
+//! answers `pending`. When the turn ends, [`settle`] reads the pending ids
+//! from the turn's call records. One distinct drawer is deleted and the
+//! answer says so; a failed delete says it was not forgotten. #13235: a delete
 //! trusty-memory answers `-32008` (removed, audit record not written) says
-//! the forget is not confirmed and could not be audited. Several delete
-//! nothing: the answer lists them and asks, and [`approval::propose`] records
-//! "forget all of them", which the engine shows as the pending action. After
+//! the forget is not confirmed. #13439: every settle line is plain owner
+//! language with no drawer or id; the ids stay in the tool results and in
+//! `memory_list`. Several delete nothing: the answer shows each one's text
+//! and asks, and [`approval::propose`] records "forget all of them", which the engine shows as the pending action. After
 //! the owner's yes, a call with those `drawer_ids` and the `approval_id`
 //! passes [`approval::permission`] and deletes them at once. A correction's
 //! `replaces` on this path is left for the turn's end too, and its ids count
 //! with the queued forgets, so no turn removes two drawers unasked.
 //! Test: `super::tests::memory_forget_tests` — the whole module.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{Value, json};
 use trusty_code::tools::ToolResult;
 
@@ -30,22 +34,51 @@ use super::memory_write::{
 use super::owner_turns::AskTurn;
 use super::writing::with_note;
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::{REPLACES_QUEUED, UNAUDITED_REMOVAL, execute_in_palace};
+use crate::tools::assistant_memory::args::NOT_IN_PALACE;
+use crate::tools::assistant_memory::{REPLACES_PENDING, UNAUDITED_REMOVAL, execute_in_palace};
 
 /// The approval kind of "forget all of these drawers".
 pub(crate) const FORGET_KIND: &str = "memory_forget";
 /// The most drawers one call may name.
 const MAX_DRAWERS: usize = 20;
-/// What a queued call tells the model.
-const QUEUED_NOTE: &str = "Nothing is deleted yet. When this turn ends, one queued drawer is \
-     deleted; if this turn queued more than one, none is deleted and the owner is asked which \
-     one he meant.";
+/// The status a forget call answers before the turn's end decides.
+const PENDING: &str = "pending";
+/// What a pending call tells the model.
+/// #13439: the model said "Done" while the forget was only pending.
+const PENDING_NOTE: &str = "Not forgotten yet: it is forgotten after your reply, and a line \
+     then tells the owner whether it worked, so do not say it is forgotten or done. If this turn \
+     names more than one memory to forget, none is forgotten and the owner is asked which one. \
+     Speak in plain words; mention drawers or ids only when the owner asks for details.";
+
+/// The line a confirmed forget adds (#13439).
+pub(crate) const FORGOTTEN: &str = "I've forgotten that.";
+/// The line a forget of a memory the own palace does not hold adds (#13439).
+pub(crate) const NOT_FOUND: &str = "I couldn't find that in my memory, so nothing was forgotten.";
+/// The line a failed delete adds (#13439).
+pub(crate) const NOT_FORGOTTEN: &str =
+    "Something went wrong, so I couldn't forget that. It is still in my memory.";
+/// The line a delete adds that removed it without its audit record (#13235, #13439).
+pub(crate) const NOT_CONFIRMED: &str = "I removed it, but I couldn't confirm the removal was \
+     recorded, so I can't promise it is fully forgotten.";
+/// The line a turn adds whose own palace could not be opened (#13439).
+pub(crate) const NOTHING_FORGOTTEN: &str =
+    "Something went wrong, so I couldn't reach my memory and nothing was forgotten.";
+
+/// A word saying a forget is done: "forgot", "deleted", "done" (#13439).
+static DONE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:forgot|forgotten|deleted|removed|erased|cleared|done)\b")
+        .expect("static regex")
+});
+/// A word that turns a [`DONE_CLAIM`] sentence into "not done" (#13439).
+static NEGATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:not|never|no|nothing|yet|cannot)\b|n['’]t\b").expect("static regex")
+});
 
 /// The forget schema the ask offers.
 /// Test: `super::tests::memory_forget_tests::the_owners_yes_forgets_every_listed_drawer`.
 pub(super) fn schema() -> Value {
     json!({"type":"function","function":{"name":MEMORY_FORGET_TOOL_NAME,
-        "description":"Forget a drawer in this assistant's own memory by the drawer_id memory_list shows. It is deleted when this turn ends. Forget only the one drawer the owner meant; if this turn names more than one, none is deleted and the owner is asked. After the owner replies yes to that list, call once with drawer_ids (every listed drawer) and approval_id.",
+        "description":"Forget something in this assistant's own memory, by the drawer_id memory_list shows. It is forgotten after your reply, and a line then tells the owner whether it worked, so do not say it is forgotten or done. Forget only the one memory the owner meant; if this turn names more than one, none is forgotten and the owner is asked. After the owner replies yes to that question, call once with drawer_ids (every one asked about) and approval_id. Speak in plain words; mention drawers or ids only when the owner asks for details.",
         "parameters":{"type":"object","additionalProperties":false,"properties":{
             "drawer_id":{"type":"string","minLength":1},
             "drawer_ids":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":MAX_DRAWERS},
@@ -111,8 +144,10 @@ pub(super) async fn execute(
     match request(&args) {
         Err(e) => ToolResult::err(e),
         // #13152: no single call decides; `settle` does at the turn's end.
+        // #13439: `forgotten: false`, so the model never reports it done.
         Ok(Request::Queue(ids)) => ToolResult::ok(
-            json!({"status":"queued","drawer_ids":ids,"note":QUEUED_NOTE}).to_string(),
+            json!({"status":PENDING,"forgotten":false,"drawer_ids":ids,"note":PENDING_NOTE})
+                .to_string(),
         ),
         Ok(Request::Approved { ids, approval }) => {
             let ctx = ApprovalCtx {
@@ -221,18 +256,18 @@ fn deleted(text: &str) -> bool {
         .is_ok_and(|v| v["result"]["status"].as_str() == Some("deleted"))
 }
 
-/// The distinct drawer ids this turn's forget calls queued, and its
+/// The distinct drawer ids this turn's forget calls left pending, and its
 /// corrections' `replaces` left for the turn's end, first seen first.
 fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     let named = |c: &ToolCallRecord| {
         let record = serde_json::from_str::<Value>(&c.text).ok()?;
         match c.name.as_str() {
-            MEMORY_FORGET_TOOL_NAME if record["status"] == "queued" => {
+            MEMORY_FORGET_TOOL_NAME if record["status"] == PENDING => {
                 Some(record["drawer_ids"].clone())
             }
             // #13152: a correction's `replaces` counts as forgets do.
-            MEMORY_REMEMBER_TOOL_NAME => Some(record[REPLACES_QUEUED].clone()),
+            MEMORY_REMEMBER_TOOL_NAME => Some(record[REPLACES_PENDING].clone()),
             _ => None,
         }
     };
@@ -246,14 +281,20 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
     ids
 }
 
-/// `answer` with this turn's queued forgets settled (see the module doc).
+/// `answer` with this turn's pending forgets settled (see the module doc).
 ///
 /// Every outcome is stated in the answer, after the model's own words, so a
 /// model that said "forgotten" cannot hide a refusal or a failed delete;
-/// before a closing thread-name line (#13237).
+/// before a closing thread-name line (#13237). #13439: each line is plain
+/// owner language with no drawer or id, and each "not done" arm has its own
+/// line. A confirmed forget adds [`FORGOTTEN`] only when the model's words
+/// do not already say it is done ([`claims_done`]), so the reply states it
+/// once; a failure line is always added.
 /// Test: `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
+/// `super::tests::memory_forget_tests::a_confirmed_forget_is_stated_once_in_plain_words`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
 /// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`,
+/// `super::tests::memory_forget_tests::a_failed_delete_logs_no_removal`,
 /// `super::tests::memory_forget_tests::a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed`,
 /// `super::tests::memory_forget_tests::a_queued_forget_plus_a_replaces_deletes_nothing_and_asks`.
 pub(crate) async fn settle(
@@ -269,26 +310,28 @@ pub(crate) async fn settle(
     let assistant = home.id().as_str();
     let own = match write_palace(home, own_palace_of(home)) {
         Ok(own) => own,
-        Err(e) => return with_note(&answer, &format!("Nothing was forgotten: {e}")),
+        Err(e) => {
+            // #13439: the reason stays in the log, never in the reply.
+            tracing::warn!(error = %e, "ask: memory forget palace unavailable");
+            return with_note(&answer, NOTHING_FORGOTTEN);
+        }
     };
     if let [id] = ids.as_slice() {
         return match delete(assistant, &own, id).await {
-            Ok(Removal::Audited) => with_note(&answer, &format!("Forgot drawer {id}.")),
+            Ok(Removal::Audited) if claims_done(&answer) => answer,
+            Ok(Removal::Audited) => with_note(&answer, FORGOTTEN),
             // #13235: neither "forgot" nor "not forgotten"; the drawer is gone.
-            Ok(Removal::Unaudited(e)) => with_note(
-                &answer,
-                &format!("Forget of drawer {id} is not confirmed. {e}"),
-            ),
-            Err(e) => with_note(&answer, &format!("Drawer {id} was not forgotten: {e}")),
+            Ok(Removal::Unaudited(_)) => with_note(&answer, NOT_CONFIRMED),
+            Err(e) if e.contains(NOT_IN_PALACE) => with_note(&answer, NOT_FOUND),
+            Err(_) => with_note(&answer, NOT_FORGOTTEN),
         };
     }
     let mut notice = format!(
-        "Nothing was forgotten: this turn asked to remove {} drawers, and a forget \
-         that matches more than one asks first. Which one did you mean?",
+        "I haven't forgotten anything yet, because that matches {} things I remember:",
         ids.len()
     );
-    for (id, text) in ids.iter().zip(labels(assistant, &own, &ids).await) {
-        notice.push_str(&format!("\n- {id}: {text}"));
+    for text in labels(assistant, &own, &ids).await {
+        notice.push_str(&format!("\n- {text}"));
     }
     let mut sorted = ids.clone();
     sorted.sort();
@@ -301,18 +344,38 @@ pub(crate) async fn settle(
     let payload = json!({ "drawer_ids": sorted });
     let proposed =
         tokio::task::spawn_blocking(move || approval::propose(&ctx, FORGET_KIND, &payload)).await;
-    match proposed {
-        Ok(Ok(_)) => {
-            notice.push_str("\nName the one you meant, or reply yes to forget all of them.")
+    let failed = match proposed {
+        Ok(Ok(_)) => None,
+        Ok(Err(e)) => Some(e.to_string()),
+        Err(e) => Some(e.to_string()),
+    };
+    match failed {
+        None => notice
+            .push_str("\nWhich one did you mean? Tell me, or reply yes to forget all of them."),
+        Some(e) => {
+            // #13439: the reason stays in the log, never in the reply.
+            tracing::warn!(error = %e, "ask: memory forget proposal not recorded");
+            notice.push_str("\nWhich one did you mean?");
         }
-        Ok(Err(e)) => notice.push_str(&format!("\nName the one you meant ({e}).")),
-        Err(e) => notice.push_str(&format!("\nName the one you meant ({e}).")),
     }
     with_note(&answer, &notice)
 }
 
+/// Whether the model's own words in `answer` say the forget is done.
+///
+/// What: a sentence of the answer, less a closing thread-name line, that
+/// holds a [`DONE_CLAIM`] word and no [`NEGATION`] word (#13439).
+/// Test: `super::tests::memory_forget_tests::a_confirmed_forget_is_stated_once_in_plain_words`,
+/// `tests::claims_done_reads_a_done_sentence_and_not_a_negated_one`.
+fn claims_done(answer: &str) -> bool {
+    super::writing::split_name(answer)
+        .0
+        .split(['.', ',', ';', '!', '?', '\n'])
+        .any(|s| DONE_CLAIM.is_match(s) && !NEGATION.is_match(s))
+}
+
 /// Each of `ids`' text in the own palace, for the owner to choose from; a
-/// drawer the list does not show, or a failed list, shows as `(text not shown)`.
+/// drawer the list does not show, or a failed list, shows as [`UNREADABLE`].
 async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<String> {
     let listed = match execute_in_palace(&socket(), assistant, own, "memory_list", json!({})).await
     {
@@ -332,11 +395,14 @@ async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<String> {
             rows.iter()
                 .find(|r| r["drawer_id"].as_str() == Some(id.as_str()))
                 .and_then(|r| r["content"].as_str())
-                .unwrap_or("(text not shown)")
+                .unwrap_or(UNREADABLE)
                 .to_string()
         })
         .collect()
 }
+
+/// The label of a memory whose text could not be read (#13439).
+const UNREADABLE: &str = "(one I couldn't read back)";
 
 #[cfg(test)]
 mod tests {
@@ -368,6 +434,28 @@ mod tests {
         ] {
             let refused = request(&bad).expect_err("refused");
             assert!(refused.contains("nothing was forgotten"), "{refused}");
+        }
+    }
+
+    /// #13439: a sentence saying the forget is done counts; a negated one,
+    /// an in-progress one and a closing thread-name line do not.
+    #[test]
+    fn claims_done_reads_a_done_sentence_and_not_a_negated_one() {
+        for done in [
+            "Done, I forgot it.",
+            "No problem, that's deleted now!",
+            "Forgotten.",
+        ] {
+            assert!(claims_done(done), "{done}");
+        }
+        for not_done in [
+            "I'm forgetting that now.",
+            "I haven't forgotten it yet.",
+            "I couldn’t delete it.",
+            "Nothing was removed.",
+            "Okay.\n\nthread-name: Forgot the marker",
+        ] {
+            assert!(!claims_done(not_done), "{not_done}");
         }
     }
 }
