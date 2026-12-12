@@ -884,7 +884,9 @@ git diff origin/main...HEAD | trusty-review run --local-diff - --json \
   `--skills-base-sha` that is not 40 lowercase hex characters, or no token
   (kind `no_base`, no request made); a 401, 403, rate limit, 5xx, timeout or
   unreadable config (kind `config_unreadable`); the same failure on a skill
-  file (kind `unreadable`).
+  file (kind `unreadable`). A 404 for the config counts as "no config" only
+  when the commit is readable with the token; a misspelled or inaccessible
+  repository is a `config_unreadable` skip.
 - Loading stops after 30 seconds in total; a file not read by then is a
   named skip.
 - With the flags, `repo_skills` is always present in `--json`. A repository

@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
-use super::hosted_tests::{BASE, Fake, Reply};
+use super::hosted_tests::{BASE, Fake, PROBE, Reply};
 use super::*;
 use crate::integrations::context::contents_at_ref::{ContentsEntry, DocFetchError};
 use crate::models::RepoSkillsRecord;
@@ -117,12 +117,22 @@ async fn pinned_apply_to_matches_the_diffs_changed_files() {
     assert_eq!(only_skip(&record).kind, SkipKind::NotApplicable);
 }
 
-/// Criterion 9: no config, or one listing no skill, is no block and no
-/// notice, and the record says "checked, none configured".
+/// Criterion 9: with the repository and commit proven readable, no config,
+/// or one listing no skill, is no block and no notice, and the record says
+/// "checked, none configured". A 404 config is only trusted after the probe.
 #[tokio::test]
 async fn pinned_without_config_records_checked_none_and_no_notice() {
+    let absent = Arc::new(Fake::default().readable());
     let empty = Fake::default().reply(CONFIG, file(CONFIG, "[review]\ntemplate = \"x\"\n"));
-    for fake in [Fake::default(), empty] {
+    let (_, result) = resolve(absent.clone(), ready_pin()).await;
+    assert!(result.repo_skills.is_some_and(|r| r.none_configured));
+    let probed = (PROBE.to_string(), BASE.to_string());
+    assert_eq!(
+        absent.calls().last(),
+        Some(&probed),
+        "a 404 config is probed"
+    );
+    for fake in [Fake::default().readable(), empty] {
         let (voice, result) = resolve(Arc::new(fake), ready_pin()).await;
         assert!(voice.repo_skills.is_none());
         let record = result.repo_skills.as_ref().expect("checked: a record");
@@ -135,6 +145,28 @@ async fn pinned_without_config_records_checked_none_and_no_notice() {
     // Any other record keeps its JSON shape: the key is absent when false.
     let json = serde_json::to_string(&RepoSkillsRecord::default()).expect("json");
     assert!(!json.contains("none_configured"), "{json}");
+}
+
+/// Criterion 7: GitHub answers a plain 404 for a missing config, an unknown
+/// repository and a private one the token cannot see. With nothing proving
+/// the repository and commit readable, a 404 config is a named
+/// `config_unreadable` skip, never "checked, none configured".
+#[tokio::test]
+async fn pinned_404_everywhere_is_config_unreadable_not_none_configured() {
+    let (voice, result) = resolve(Arc::new(Fake::default()), ready_pin()).await;
+    assert!(voice.repo_skills.is_none());
+    let record = result.repo_skills.expect("a named skip");
+    assert!(!record.none_configured, "{record:?}");
+    let skip = only_skip(&record);
+    assert_eq!(
+        (skip.name.as_str(), skip.kind),
+        (CONFIG, SkipKind::ConfigUnreadable)
+    );
+    assert!(
+        skip.reason.contains("not readable with this token"),
+        "{}",
+        skip.reason
+    );
 }
 
 /// Criterion 7: a malformed repository or SHA is one named `no_base` skip,
@@ -256,6 +288,14 @@ impl DocFetcher for Slow {
         tokio::time::sleep(self.delay).await;
         self.inner.fetch_entry(path, sha).await
     }
+    async fn commit_readable(&self, sha: &str) -> Result<(), DocFetchError> {
+        self.started
+            .lock()
+            .expect("started")
+            .push(PROBE.to_string());
+        tokio::time::sleep(self.delay).await;
+        self.inner.commit_readable(sha).await
+    }
 }
 
 /// Criterion 8: the whole read ends within 30 s; a skill still being read
@@ -295,6 +335,25 @@ async fn pinned_budget_turns_unread_files_into_named_skips() {
     );
     let started = slow.started.lock().expect("started").clone();
     assert_eq!(started.len(), 3, "c is never requested: {started:?}");
+}
+
+/// Criterion 8: the readability probe runs inside the same deadline; a
+/// probe cut off by it is a `config_unreadable` skip, never "none configured".
+#[tokio::test(start_paused = true)]
+async fn pinned_probe_runs_inside_the_budget() {
+    let slow = Arc::new(Slow {
+        inner: Fake::default().readable(),
+        delay: std::time::Duration::from_secs(20),
+        started: Mutex::new(Vec::new()),
+    });
+    let start = tokio::time::Instant::now();
+    let (_, result) = resolve(slow, ready_pin()).await;
+    assert!(start.elapsed() <= SKILLS_BUDGET, "{:?}", start.elapsed());
+    let record = result.repo_skills.expect("a named skip");
+    assert!(!record.none_configured);
+    let skip = only_skip(&record);
+    assert_eq!(skip.kind, SkipKind::ConfigUnreadable);
+    assert!(skip.reason.contains("30-second"), "{}", skip.reason);
 }
 
 /// Criterion 6: the token never reaches the record, its JSON, the review

@@ -37,7 +37,7 @@ use trusty_review::{
         TriggerDecision, log_json_path,
         post::{FinalizeAction, decide_action},
         pr_index::{IndexPin, PrIndex, resolve_pr_index},
-        run_review_with,
+        run_review_options, run_review_with,
     },
     run_output::{ledger_value, run_failure_reason, run_is_failure, run_json_payload},
     store::{DedupNeed, open_dedup_for},
@@ -45,7 +45,6 @@ use trusty_review::{
 
 use crate::cli_verify;
 use crate::commands::diff_source::{LocalDiffFlags, resolve_local_diff_source};
-use crate::commands::run_skills::run_review_options;
 
 // ─── run args (re-used by compare) ─────────────────────────────────────────
 
@@ -420,7 +419,13 @@ pub async fn cmd_run(
         deps,
         // #11899: `[[review.skills]]` at the base commit of the cwd's git root;
         // #13456: or of the repository `--skills-repo` names.
-        run_review_options(&config_with_overrides, &args, request).await,
+        run_review_options(
+            &config_with_overrides,
+            args.skills_repo.as_deref(),
+            args.skills_base_sha.as_deref(),
+            request,
+        )
+        .await,
     );
     let outcome = outcome.await;
     let result = &outcome.result;
@@ -1666,3 +1671,8 @@ mod pr_tests;
 #[cfg(test)]
 #[path = "run_issue_docs_tests.rs"]
 mod issue_docs_tests;
+
+// #13456: `--skills-repo`/`--skills-base-sha` parsing.
+#[cfg(test)]
+#[path = "run_skills_tests.rs"]
+mod skills_tests;

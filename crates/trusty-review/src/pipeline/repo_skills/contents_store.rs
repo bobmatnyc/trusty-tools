@@ -111,9 +111,13 @@ pub(super) async fn find_base(
 /// [`SKILLS_BUDGET`] however slow the API is.
 /// What: never a fork. The config and each skill are read as on the hosted
 /// path, against one deadline [`SKILLS_BUDGET`] from now. A client that cannot
-/// be built is an unreadable config, so the review still records it.
+/// be built is an unreadable config, so the review still records it. A 404
+/// config counts as absent only once [`DocFetcher::commit_readable`] proves
+/// the repository and commit readable within the same deadline; otherwise it
+/// is an error, so the loader records a `config_unreadable` skip.
 /// Test: `pinned_skill_loads_at_the_given_sha_and_reaches_the_prompt`,
-/// `pinned_budget_turns_unread_files_into_named_skips`.
+/// `pinned_budget_turns_unread_files_into_named_skips`,
+/// `pinned_404_everywhere_is_config_unreadable_not_none_configured`.
 pub(super) async fn find_pinned_base(
     target: PinTarget<'_>,
     seam: Option<&Arc<dyn DocFetcher>>,
@@ -122,14 +126,15 @@ pub(super) async fn find_pinned_base(
     let deadline = Instant::now() + SKILLS_BUDGET;
     let tree = match fetcher_for(seam, target.owner, target.repo, target.token) {
         Ok(fetcher) => {
-            prefetch(
-                fetcher.as_ref(),
-                target.sha,
-                false,
-                requests,
-                Some(deadline),
-            )
-            .await
+            let fetcher = fetcher.as_ref();
+            let mut tree = prefetch(fetcher, target.sha, false, requests, Some(deadline)).await;
+            if let Some(config @ BlobRead::Missing) = tree.blobs.get_mut(REPO_CONFIG_FILENAME) {
+                // #13456: a plain 404 also answers an unknown or unreadable repository.
+                if let Err(why) = probe_within(fetcher, target.sha, deadline).await {
+                    *config = BlobRead::Error(why);
+                }
+            }
+            tree
         }
         Err(why) => {
             let mut tree = PrefetchedTree::default();
@@ -204,6 +209,30 @@ async fn prefetch(
     tree
 }
 
+/// [`DocFetcher::commit_readable`] within `deadline`; `Err` is the skip reason.
+async fn probe_within(
+    fetcher: &dyn DocFetcher,
+    sha: &str,
+    deadline: Instant,
+) -> Result<(), String> {
+    let unreadable =
+        |e: String| format!("contents API: repository or commit not readable with this token: {e}");
+    if Instant::now() >= deadline {
+        return Err(unreadable(budget_reason()));
+    }
+    match tokio::time::timeout_at(deadline, fetcher.commit_readable(sha)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(unreadable(e.to_string())),
+        Err(_) => Err(unreadable(budget_reason())),
+    }
+}
+
+/// The skip reason for a read the [`SKILLS_BUDGET`] cut off.
+fn budget_reason() -> String {
+    let secs = SKILLS_BUDGET.as_secs();
+    format!("not read within the {secs}-second skill-loading budget")
+}
+
 /// [`read_at_ref`], bounded by `deadline` when one is set (#13456).
 ///
 /// What: past the deadline no request is made; a read still running at it
@@ -215,12 +244,7 @@ async fn read_within(
     cap: usize,
     deadline: Option<Instant>,
 ) -> BlobRead {
-    let over = || {
-        let secs = SKILLS_BUDGET.as_secs();
-        BlobRead::Error(format!(
-            "not read within the {secs}-second skill-loading budget"
-        ))
-    };
+    let over = || BlobRead::Error(budget_reason());
     let Some(at) = deadline else {
         return read_at_ref(fetcher, path, sha, cap).await;
     };

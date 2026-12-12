@@ -23,6 +23,7 @@ mod git_store;
 mod load;
 mod pin; // #13456: the repository and base commit a diff file or stdin names
 mod render;
+mod run_options; // #13456: the options CLI `run` builds
 mod skill_format;
 
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ pub(crate) use git_store::{BaseTree, BlobRead, GitObjectStore};
 pub(crate) use load::{SkillOrigin, load_skills};
 pub use pin::{SKILLS_BUDGET, SkillsPin};
 pub(crate) use render::body_notice;
+pub use run_options::run_review_options;
 
 /// Largest `SKILL.md` loaded, in bytes (about 2k tokens) — DOC-93 RS-23.
 pub const SKILL_CAP_BYTES: usize = 8 * 1024;

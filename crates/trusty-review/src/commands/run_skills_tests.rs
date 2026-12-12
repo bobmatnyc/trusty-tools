@@ -2,7 +2,7 @@
 //!
 //! Why: criteria 1, 2 and 3 — the flags are listed in `--help`, each needs
 //! the other and both refuse a positional PR or `--base`, and without them
-//! `run` builds no pin, exactly as before.
+//! both values reach the library builder as `None`.
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 
@@ -50,39 +50,23 @@ fn skills_flags_conflict_with_a_pr_and_base() {
     assert_eq!(args.skills_base_sha.as_deref(), Some(SHA));
 }
 
-/// Criterion 3: without the flags `run` builds no pin, so the options are
-/// today's `with_repo_skills(RepoSkillsInput::from_cwd())`.
+/// Criterion 3: without the flags both values reach `run_review_options` as
+/// `None` (its no-flags branch, `run_options_without_skills_flags_are_todays_options`);
+/// a malformed value still parses, so it becomes a named skip, not a usage error.
 #[test]
-fn skills_flags_absent_build_no_pin() {
+fn skills_flags_absent_parse_to_none_and_malformed_values_parse() {
     for argv in [&["--local-diff", "-"][..], &["acme", "billing", "7"][..]] {
         let args = parse(argv).expect("parse");
-        assert!(skills_pin(&args).is_none(), "{argv:?}");
+        assert_eq!((args.skills_repo, args.skills_base_sha), (None, None));
     }
-}
-
-/// Criterion 7: a malformed value builds a pin that needs no token, so no
-/// `gh` is spawned and no request is made.
-#[test]
-fn malformed_skills_flags_build_a_refused_pin() {
-    let args = parse(&[
+    let argv = [
         "--local-diff",
         "-",
         "--skills-repo",
         "acme",
         "--skills-base-sha",
-        SHA,
-    ])
-    .expect("clap leaves the value to the pin");
-    let pin = skills_pin(&args).expect("a pin");
-    assert!(!pin.needs_token(), "{pin:?}");
-    let args = parse(&[
-        "--local-diff",
-        "-",
-        "--skills-repo",
-        "acme/billing",
-        "--skills-base-sha",
-        SHA,
-    ])
-    .expect("parse");
-    assert!(skills_pin(&args).expect("a pin").needs_token());
+        "main",
+    ];
+    let args = parse(&argv).expect("clap leaves the value to the pin");
+    assert_eq!(args.skills_repo.as_deref(), Some("acme"));
 }

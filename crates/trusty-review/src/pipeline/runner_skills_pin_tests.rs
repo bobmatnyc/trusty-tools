@@ -9,7 +9,8 @@
 //! the `doc_fetcher` seam, and `optional_context_off`'s recording reviewer.
 //! Test: `runner_pinned_skill_reaches_the_reviewer_prompt`,
 //! `runner_pinned_skill_reaches_every_mapreduce_file_prompt`,
-//! `runner_local_diff_without_skills_flags_is_unchanged`.
+//! `runner_local_diff_without_skills_flags_is_unchanged`,
+//! `run_options_without_skills_flags_are_todays_options`.
 
 use std::sync::{Arc, Mutex};
 
@@ -19,8 +20,9 @@ use super::optional_context_off::{
 };
 use super::*;
 use crate::integrations::context::contents_at_ref::DocFetcher;
+use crate::pipeline::optional_context::OptionalContextRequest;
 use crate::pipeline::repo_skills::hosted_tests::{BASE, Fake};
-use crate::pipeline::repo_skills::{RepoSkillsInput, SkillsPin};
+use crate::pipeline::repo_skills::{RepoSkillsInput, SkillsPin, SkillsReader, run_review_options};
 
 const TOKEN: &str = "ghs_RUNNER_TOKEN_SENTINEL_13456"; // pragma: allowlist secret
 
@@ -146,7 +148,11 @@ async fn runner_pinned_skill_reaches_every_mapreduce_file_prompt() {
 /// record says "checked, none configured".
 #[tokio::test]
 async fn runner_pinned_without_config_has_no_block_and_no_notice() {
-    let (requests, result) = review_local(&billing_diff(), pinned(Arc::new(Fake::default()))).await;
+    let (requests, result) = review_local(
+        &billing_diff(),
+        pinned(Arc::new(Fake::default().readable())),
+    )
+    .await;
     let system = &requests.first().expect("a reviewer call").0;
     assert!(!system.contains("Repository review skills"), "{system}");
     assert!(!result.review_body.contains("Repository review skills"));
@@ -158,13 +164,40 @@ async fn runner_pinned_without_config_has_no_block_and_no_notice() {
     );
 }
 
-/// Criterion 3: a local diff run as `run` builds it without the flags
-/// (`RepoSkillsInput::from_cwd()`) sends the same prompts and returns the
-/// same JSON as a run that asks for no skill at all.
+/// Criterion 3: the real `run` builder with no `--skills-*` flags returns
+/// today's options — the cwd's git root, the checkout reader, no pin.
+#[tokio::test]
+async fn run_options_without_skills_flags_are_todays_options() {
+    let request = OptionalContextRequest::default();
+    let options = run_review_options(&hermetic_config(), None, None, request).await;
+    assert_eq!(options.repo_skills, Some(RepoSkillsInput::from_cwd()));
+    assert_eq!(options.repo_skills_reader, SkillsReader::Checkout);
+    assert!(options.repo_skills_pin.is_none());
+}
+
+/// Criterion 7: a malformed flag value gives a refused pin through the
+/// Contents API reader, with no token resolved and no checkout.
+#[tokio::test]
+async fn run_options_with_malformed_skills_flags_resolve_no_token() {
+    let request = OptionalContextRequest::default();
+    let options = run_review_options(&hermetic_config(), Some("acme"), Some(BASE), request).await;
+    let pin = options.repo_skills_pin.as_ref().expect("a pin");
+    assert!(format!("{pin:?}").contains("refused"), "{pin:?}");
+    assert_eq!(options.repo_skills_reader, SkillsReader::ContentsAtRef);
+    assert_eq!(
+        options.repo_skills,
+        Some(RepoSkillsInput::from_repo_config(None))
+    );
+}
+
+/// Criterion 3: a local diff reviewed with the options the real builder
+/// returns without the flags sends the same prompts and returns the same
+/// JSON as a review that asks for no skill at all.
 #[tokio::test]
 async fn runner_local_diff_without_skills_flags_is_unchanged() {
-    let cwd = ReviewOptions::default().with_repo_skills(RepoSkillsInput::from_cwd());
-    let (with_requests, with_result) = review_local(&billing_diff(), cwd).await;
+    let request = OptionalContextRequest::default();
+    let built = run_review_options(&hermetic_config(), None, None, request).await;
+    let (with_requests, with_result) = review_local(&billing_diff(), built).await;
     let (bare_requests, bare_result) =
         review_local(&billing_diff(), ReviewOptions::default()).await;
     assert_eq!(
