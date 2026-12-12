@@ -33,6 +33,10 @@ pub const MEDIA_DIR: &str = "media";
 /// Hex characters of the content hash a doc id carries.
 pub const DOC_ID_HASH_CHARS: usize = 8;
 
+/// What follows the relative path in [`ProjectTarget::check_free`]'s
+/// refusal of a file already on disk; `gated::already_saved` reads it back.
+pub const ALREADY_SAVED: &str = "` is already saved with this exact text";
+
 /// `raw` when it is one plain lower-case directory name for a kind.
 ///
 /// Why: #12795 — the kind is the only part of the path the model names, so
@@ -182,7 +186,7 @@ impl ProjectTarget {
             Err(e) => Err(format!("`{}` cannot be checked: {e}", self.relative())),
             // #12795: the doc id carries the content hash, so a clash means identical bytes.
             Ok(_) => Err(format!(
-                "`{}` is already saved with this exact text. Nothing was saved",
+                "`{}{ALREADY_SAVED}. Nothing was saved",
                 self.relative()
             )),
         }
