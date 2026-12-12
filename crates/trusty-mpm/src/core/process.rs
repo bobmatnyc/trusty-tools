@@ -544,10 +544,12 @@ mod tests {
     /// Builds `pane sh → shim → claude` as on macOS. The shim is `/bin/bash`
     /// reached through a symlink under `<tmp>/.claude/…` whose basename holds
     /// `claude` too, so its name reads as `claude` on macOS (full path) and on
-    /// Linux (basename); its argv carries the disclaim token. Before the fix
-    /// the direct-child scan returned the shim.
+    /// Linux (basename); its argv carries the disclaim token. The `claude` is
+    /// the #11061 fake sleeper. Before the fix the direct-child scan returned
+    /// the shim.
     #[test]
     fn claude_child_of_skips_a_disclaim_shim_whose_path_reads_as_claude() {
+        use crate::test_support::fake_claude;
         use std::os::unix::process::CommandExt as _;
         use std::process::Stdio;
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -555,17 +557,22 @@ mod tests {
         std::fs::create_dir_all(&bin).expect("mkdir shim dir");
         let shim = bin.join("tm-claude-shim");
         std::os::unix::fs::symlink("/bin/bash", &shim).expect("symlink shim");
-        let claude = tmp.path().join("claude");
-        std::os::unix::fs::symlink("/bin/sleep", &claude).expect("symlink claude");
+        // #13332: not a `/bin/sleep` link — uutils `sleep` (Linux) exits at once
+        // under argv[0] `claude`, so the shim never had a child (#11061).
+        let claude = fake_claude::sleeper_named(tmp.path(), "claude");
+        let mut line = format!("'{}'", claude.display());
+        for arg in fake_claude::argv() {
+            line.push_str(&format!(" '{arg}'"));
+        }
         // The shim SPAWNS claude (bg + wait), so claude is its child.
         let wrap = tmp.path().join("wrap.sh");
-        std::fs::write(&wrap, format!("\"{}\" 60 &\nwait\n", claude.display()))
-            .expect("write wrap.sh");
+        std::fs::write(&wrap, format!("{line} &\nwait\n")).expect("write wrap.sh");
         let pane = Command::new("/bin/sh")
             .args(["-c", "\"$0\" \"$1\" \"$2\" & wait"])
             .arg(&shim)
             .arg(&wrap)
             .arg(crate::core::spawn_disclaim::PANE_DISCLAIM_SUBCOMMAND)
+            .env(fake_claude::SECS_ENV, "60")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
