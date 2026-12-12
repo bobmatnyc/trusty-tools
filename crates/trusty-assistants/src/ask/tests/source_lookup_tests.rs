@@ -14,6 +14,7 @@ use trusty_code::mcp::McpToolSet;
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::artifact_claims::CANNOT_SAVE;
 use crate::ask::live_state;
+use crate::ask::save_markdown::{NO_FILE_SAVED, settle_files};
 use crate::ask::source_lookup::{
     Lookup, classify, named_source, not_found_note, not_found_reply, read, settle,
 };
@@ -558,4 +559,89 @@ fn a_build_request_with_no_save_still_gets_the_not_found_reply() {
             );
         }
     }
+}
+
+/// The file the #13345 criterion 4 live run had saved, which its third ask's
+/// duplicate save named.
+const LIVE_SAVED: &str = "media/briefs/q4-brief-491bcbbc.md";
+
+/// The live third ask's calls: a failed `okg_search`, then the duplicate
+/// save of [`LIVE_SAVED`], refused.
+fn live_refused_calls() -> [live_state::ToolCallRecord; 2] {
+    let failed_search = live_state::ToolCallRecord {
+        name: OKG_SEARCH_TOOL_NAME.into(),
+        server: live_state::BUILTIN_SERVER.into(),
+        ok: false,
+        text: "okg_search failed: `okg` does not exist".into(),
+    };
+    [failed_search, duplicate_refusal(LIVE_SAVED)]
+}
+
+/// Why: #13345 criterion 4 live run at 968bb6e9a3 — the lookup note stood,
+/// but `settle_files` replaced the model's refusal paragraph, whose wording
+/// trips its save-claim check, with [`NO_FILE_SAVED`], losing the existing
+/// path. Fails before the fix: no save succeeded, so every claim paragraph
+/// was replaced. Runs the real chain: `settle`, `settle_files`, and the
+/// turn's `settled_saves`.
+#[test]
+fn a_refused_duplicate_save_keeps_its_path_through_both_settles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let reply = format!(
+        "The brief was already saved earlier at `{LIVE_SAVED}`, so I did not save it again."
+    );
+    let calls = live_refused_calls();
+    for (lookup, error) in q4_lookups() {
+        let looked = settle(&reply, &lookup, Q4_BUILD, &calls);
+        let settled = settle_files(&looked, &calls);
+        let want = format!("{reply}\n\n{}", not_found_note(Q4_QUERY, error));
+        assert_eq!(settled, want, "{lookup:?}");
+        assert!(!settled.contains(NO_FILE_SAVED), "{settled}");
+        let (turn, _) = crate::ask::turn_settle::settled_saves(&looked, Q4_BUILD, &home, &calls);
+        assert_eq!(turn, want, "{lookup:?}");
+    }
+}
+
+/// Why: #13345 — the refused duplicate keeps only the paragraph citing its
+/// existing file; a claim of a new save to another path, in its own
+/// paragraph or beside the citation, is still replaced.
+#[test]
+fn a_new_save_claim_beside_a_refused_duplicate_is_still_replaced() {
+    let calls = live_refused_calls();
+    let refusal = format!("The brief is already saved at `{LIVE_SAVED}`; I did not save it again.");
+    let other = "I saved a new copy to `media/briefs/q4-brief-v2.md`.";
+    assert_eq!(
+        settle_files(&format!("{refusal}\n\n{other}"), &calls),
+        format!("{refusal}\n\n{NO_FILE_SAVED}")
+    );
+    let mixed =
+        format!("The brief is already at `{LIVE_SAVED}`, so I saved a new copy to `q4-v2.md`.");
+    assert_eq!(settle_files(&mixed, &calls), NO_FILE_SAVED);
+    // With no refused save, the citation is a false claim too.
+    assert_eq!(settle_files(&refusal, &calls[..1]), NO_FILE_SAVED);
+}
+
+/// Why: #13345 — a claim naming no file ("I saved the teaser") in a
+/// paragraph citing the refused file is still a false new save. Fails before
+/// the per-sentence check: the paragraph held the refused path and claimed no
+/// other file name, so it was kept.
+#[test]
+fn a_noun_only_save_claim_beside_a_refused_duplicate_is_replaced() {
+    let calls = live_refused_calls();
+    let reply = format!("The article is already at `{LIVE_SAVED}`. I saved the teaser too.");
+    assert_eq!(settle_files(&reply, &calls), NO_FILE_SAVED);
+}
+
+/// Why: #13345 — a file named before its save verb ("`x.md` has been saved")
+/// beside the refused citation is still a false new save. Fails before the
+/// per-sentence check: only names after a save verb were compared, so the
+/// paragraph was kept.
+#[test]
+fn a_name_before_its_save_verb_beside_a_refused_duplicate_is_replaced() {
+    let calls = live_refused_calls();
+    let reply = format!(
+        "The brief was already saved earlier at `{LIVE_SAVED}`, so I did not save it again. \
+         `media/briefs/q4-teaser.md` has been saved."
+    );
+    assert_eq!(settle_files(&reply, &calls), NO_FILE_SAVED);
 }

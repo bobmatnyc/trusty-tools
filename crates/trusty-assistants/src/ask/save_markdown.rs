@@ -554,7 +554,8 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// with or without a subject, is a claim. With no file saved, each paragraph
 /// holding a claim ([`claims_a_save`]) is replaced by [`NO_FILE_SAVED`], once
 /// (#12832, Dc4 UAT at 553b75d7e3: an appended note left the false claim
-/// standing). With a file saved, each claimed name no `save_markdown` call of
+/// standing), except a paragraph citing a refused duplicate save's existing
+/// file ([`cites_existing`], #13345). With a file saved, each claimed name no `save_markdown` call of
 /// this turn wrote, and each artifact claimed by noun that no saved file
 /// covers ([`unsaved_artifacts`]), gets a "Not saved" note, then a [`SAVED_FILES_HEAD`] note
 /// lists each saved file as `` `file` at `path` ``. Any other answer is
@@ -562,11 +563,19 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
 /// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`,
 /// `super::tests::save_markdown_tests::a_false_save_claim_paragraph_is_replaced_not_appended_to`,
-/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`.
+/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`,
+/// `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`.
 pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     let saved = saved_files(calls);
     if saved.is_empty() {
-        return replace_claims(answer);
+        // #13345: a refused duplicate save's own result names a file on disk.
+        let existing: Vec<&str> = calls
+            .iter()
+            .filter(|c| !c.ok && c.name == SAVE_MARKDOWN_TOOL_NAME)
+            .filter_map(|c| gated::already_saved(&c.text))
+            .collect();
+        return replace_claims(answer, &existing);
     }
     let mut out = answer.to_string();
     let folded = answer.replace(['\u{2019}', '\u{2018}'], "'");
@@ -603,16 +612,24 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     out
 }
 
+/// Longest excerpt of a replaced paragraph the debug log carries (#13345).
+const LOGGED_PARAGRAPH_CHARS: usize = 500;
+
 /// `answer` with each paragraph claiming a save replaced by one
-/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9).
-fn replace_claims(answer: &str) -> String {
+/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9). A
+/// paragraph citing a file a refused duplicate save named (`existing`) is
+/// kept ([`cites_existing`], #13345).
+fn replace_claims(answer: &str, existing: &[&str]) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut replaced = 0usize;
     for paragraph in answer.split("\n\n") {
-        if !claims_a_save(paragraph) {
+        if !claims_a_save(paragraph) || cites_existing(paragraph, existing) {
             kept.push(paragraph);
             continue;
         }
+        // #13345: the replaced words are the evidence a wrong replacement needs.
+        let excerpt: String = paragraph.chars().take(LOGGED_PARAGRAPH_CHARS).collect();
+        tracing::debug!(paragraph = %excerpt, "ask: a save claim paragraph was replaced");
         if replaced == 0 {
             kept.push(NO_FILE_SAVED);
         }
@@ -626,6 +643,41 @@ fn replace_claims(answer: &str) -> String {
         "ask: the reply claimed a save this turn did not make; the claim was replaced"
     );
     kept.join("\n\n")
+}
+
+/// Whether `paragraph` cites a file a refused duplicate save named and
+/// claims no other file.
+///
+/// Why: #13345 — a turn whose save was refused as a duplicate has saved no
+/// file, so the reply's truthful "already saved at `<path>`" paragraph was
+/// replaced by [`NO_FILE_SAVED`] and the existing path was lost.
+/// What: `existing` holds the `media/<kind>/<file>` paths the refused calls'
+/// results name ([`gated::already_saved`]). The paragraph is split on
+/// [`SENTENCE_END`]. True when at least one sentence claims a save
+/// ([`claims_a_save`]) and every such sentence holds one of the `existing`
+/// paths and claims ([`claimed_files`]) only their base names; any other
+/// claiming sentence keeps the paragraph a false claim.
+/// Test: `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`,
+/// `super::tests::source_lookup_tests::a_noun_only_save_claim_beside_a_refused_duplicate_is_replaced`,
+/// `super::tests::source_lookup_tests::a_name_before_its_save_verb_beside_a_refused_duplicate_is_replaced`.
+fn cites_existing(paragraph: &str, existing: &[&str]) -> bool {
+    let folded = paragraph.replace(['\u{2019}', '\u{2018}'], "'");
+    let refused = |file: &String| {
+        existing
+            .iter()
+            .any(|path| path.rsplit('/').next() == Some(file.as_str()))
+    };
+    // #13345: each claiming sentence on its own, so a new claim beside the citation fails.
+    let claims: Vec<&str> = SENTENCE_END
+        .split(&folded)
+        .filter(|sentence| claims_a_save(sentence))
+        .collect();
+    !claims.is_empty()
+        && claims.iter().all(|sentence| {
+            existing.iter().any(|path| sentence.contains(path))
+                && claimed_files(sentence).iter().all(refused)
+        })
 }
 
 /// Whether `paragraph` says a file was saved: a first-person save, a passive
