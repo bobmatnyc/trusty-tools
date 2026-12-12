@@ -44,14 +44,21 @@ fn milk() -> Value {
     json!({ "action": "delete", "fields": { "title": "Buy milk", "due": "2026-12-12" } })
 }
 
+/// The Google account `FakeRunner::ok` is bound to at approve time.
+const ACCOUNT: &str = "acct-a";
+
 /// Record a pending `own_tasks` action with `args` and return its id.
+///
+/// #13369: `own_tasks` is a Google write (#13317), so the proposal records
+/// the bound account, as the wrapper does; approve then passes its account
+/// check.
 fn proposed_with(home: &AssistantHome, args: Value) -> String {
     let request = ProposeRequest {
         tool: TASKS_TOOL_NAME.to_string(),
         args,
         thread_id: THREAD.to_string(),
         session: "ta-ask:test".to_string(),
-        account: None,
+        account: Some(ACCOUNT.to_string()),
     };
     propose_blocking(home, request).expect("propose").id
 }
@@ -431,7 +438,7 @@ async fn decline_routes_only_this_instances_actions() {
             instance: "someone-else".to_string(),
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
-            account: None,
+            account: Some(ACCOUNT.to_string()),
         })
         .expect("append");
     let body = raw(&home);
