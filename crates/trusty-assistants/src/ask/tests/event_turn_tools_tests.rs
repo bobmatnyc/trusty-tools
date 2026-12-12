@@ -2,7 +2,8 @@
 //!
 //! Why: an event turn carries untrusted input (arriving mail) and an unknown
 //! origin is not trusted either, so neither may reach a write, a send or a
-//! proposal, whatever the instance's `[grants]` say. `Cli`, `Mcp`, `Plan` and
+//! proposal, whatever the instance's `[grants]` say; #13461: nor may a
+//! non-owner console (`chat`) turn. `Cli`, `Mcp`, `Plan` and
 //! a turn with no origin keep the registry they had before this change. No
 //! MCP server runs and no account is bound; the registry is built over an
 //! empty tool set. The system prompt follows the registry: an event turn's
@@ -222,16 +223,22 @@ async fn a_turn_with_no_origin_keeps_todays_registry() {
     assert_unchanged(None);
 }
 
-/// #13140: a non-owner console turn (`chat`) keeps the full registry a turn
-/// with no origin had, the same tools offered, and no memory write tool.
+/// #13461: a non-owner console turn (`chat`) gets the read-only set an event
+/// turn gets, grants or not, and no saved-file read; a turn with no origin
+/// keeps the full set (#12975 PR 2).
 #[tokio::test]
-async fn a_chat_turn_keeps_the_full_tool_scope() {
+async fn a_chat_turn_gets_the_read_only_tool_scope() {
     let chat = Some(AskOrigin::Chat);
-    assert_eq!(scope_for(chat), ToolScope::Full);
-    assert_eq!(scope_for(chat), scope_for(None));
-    assert_eq!(names_for(chat, false), names_for(None, false));
-    assert_eq!(names_for(chat, true), names_for(None, true));
-    assert_unchanged(chat);
+    assert_eq!(scope_for(chat), ToolScope::ReadOnly);
+    assert_ne!(scope_for(chat), scope_for(None));
+    assert_read_only(AskOrigin::Chat).await;
+    for granted in [false, true] {
+        let names = names_for(chat, granted);
+        assert!(
+            !names.iter().any(|n| n == "read_saved_markdown"),
+            "granted={granted}: {names:?}"
+        );
+    }
 }
 
 /// A stand-in tool; only its name matters.
