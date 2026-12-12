@@ -291,3 +291,59 @@ async fn query_latency_during_a_bm25_build_does_not_grow_with_the_build_time() {
         "an eightfold longer build must not lengthen the query: {latencies:?}"
     );
 }
+
+/// #10193 fail-open check: a panic in the BM25 build, after the chunk map is
+/// published, leaves the chunks live and BM25 evicted with a read fault
+/// recorded and the gate clear; the next query rehydrates and commits.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_panic_in_the_bm25_build_leaves_the_chunks_live_and_the_next_query_rehydrates() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = evicted_lexical_indexer(dir.path()).await;
+    let armed = Bm25BuildDelayArmed::arm_panic(&idx);
+    drop(idx.begin_corpus_rehydrate());
+    let gate_clear = || {
+        idx.rehydrate_inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+    };
+    for _ in 0..250 {
+        if gate_clear() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert!(
+        gate_clear(),
+        "the gate must clear after a build-phase panic"
+    );
+    let durable = idx.corpus_store().unwrap().chunk_count().unwrap();
+    assert_eq!(
+        idx.chunks.read().await.len(),
+        durable,
+        "the chunk map published before the build stays full"
+    );
+    assert!(!idx.chunks_evicted.load(Ordering::Relaxed));
+    assert!(idx.corpus_evicted(), "BM25 never committed");
+    assert!(idx.bm25_entities_evicted.load(Ordering::Relaxed));
+    assert!(idx.bm25.read().await.is_empty());
+    assert!(
+        idx.corpus_read_fault.detail().is_some(),
+        "the panicked build must record a read fault"
+    );
+
+    drop(armed);
+    let results = idx
+        .search(&hybrid_query("authenticate"))
+        .await
+        .expect("the next query rehydrates and answers");
+    wait_for_commit(&idx).await;
+    assert!(!results.is_empty());
+    assert!(
+        idx.corpus_read_fault.detail().is_none(),
+        "the commit clears the fault"
+    );
+    assert!(!bm25_ids(&idx, "authenticate").await.is_empty());
+}

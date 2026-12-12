@@ -57,7 +57,10 @@
 //! (one each for `ensure_chunks_loaded` / `ensure_bm25_entities_loaded`) into
 //! one shared scan that populates chunks + BM25 + entities together, since
 //! both flags are always set together by the same idle-evict tick (see
-//! `service::server::tickers::spawn_idle_chunk_eviction_ticker`).
+//! `service::server::tickers::spawn_idle_chunk_eviction_ticker`). #10193: the
+//! scan publishes the chunk map and clears `chunks_evicted` (under the same
+//! generation compare) before the BM25 build, so `chunks_evicted` clears
+//! before the BM25 commit clears `bm25_entities_evicted`.
 //!
 //! While a rehydrate is in flight, `ensure_corpus_rehydrated` also folds in
 //! the issue #3684 fix: the shared scan sorts the loaded chunks by their
@@ -141,7 +144,7 @@
 //! Test: `detached_rehydrate_survives_caller_cancellation`,
 //! `rehydrate_dedupes_concurrent_callers_onto_one_scan`,
 //! `rehydrate_is_deterministic_across_repeated_cycles_over_cap`,
-//! `rehydrate_gate_clears_after_a_panic_in_the_commit_phase`,
+//! `rehydrate_gate_clears_after_a_panic_before_the_chunk_publish`,
 //! `rehydrate_commit_skips_flag_clear_when_evict_races_it`,
 //! `rehydrate_commit_survives_evict_racing_the_generation_critical_section`,
 //! `lane_degraded_flag_sets_on_exhausted_retries_and_clears_on_rehydrate` in

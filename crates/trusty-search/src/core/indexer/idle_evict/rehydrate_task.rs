@@ -44,7 +44,7 @@ use super::CodeIndexer;
 /// is synchronous (this is why `rehydrate_inflight` is a `std::sync::Mutex`,
 /// not a `tokio::sync::Mutex` — `Drop` cannot `.await`), so it can run
 /// during a panicking unwind, where async code cannot.
-/// Test: `rehydrate_gate_clears_after_a_panic_in_the_commit_phase` in
+/// Test: `rehydrate_gate_clears_after_a_panic_before_the_chunk_publish` in
 /// `indexer::rehydrate_tests`.
 struct RehydrateGateClearOnDrop {
     gate: Arc<StdMutex<Option<Arc<Notify>>>>,
@@ -67,9 +67,10 @@ impl Drop for RehydrateGateClearOnDrop {
 /// the unwind deterministically.
 /// What: holds the keys of the indexers armed via [`CommitPhasePanicArmed`];
 /// an armed indexer's `spawn_detached_rehydrate` panics immediately after the
-/// redb scan completes (inside the commit phase, after the
-/// `RehydrateGateClearOnDrop` guard is already live) instead of running
-/// Phase 1-3. A key is the address of the indexer's `rehydrate_inflight` gate.
+/// redb scan completes, after the `RehydrateGateClearOnDrop` guard is live
+/// and before the #10193 chunk publish, so nothing is published. A key is
+/// the address of the indexer's `rehydrate_inflight` gate. The build-phase
+/// panic, after the publish, is [`Bm25BuildDelayArmed::arm_panic`].
 // #9513: keyed per indexer, not a process-global bool — a global flag panicked
 // every concurrent test's rehydrate (e.g. `warm_corpus_rehydrates_an_evicted_index`).
 #[cfg(test)]
@@ -77,7 +78,7 @@ static TEST_PANIC_IN_COMMIT_PHASE: StdMutex<Vec<usize>> = StdMutex::new(Vec::new
 
 /// Test-only: arms the commit-phase panic for ONE indexer until dropped.
 /// Test: `commit_phase_panic_injection_reaches_only_the_armed_indexer`,
-/// `rehydrate_gate_clears_after_a_panic_in_the_commit_phase`.
+/// `rehydrate_gate_clears_after_a_panic_before_the_chunk_publish`.
 #[cfg(test)]
 pub(crate) struct CommitPhasePanicArmed(usize);
 
@@ -305,11 +306,32 @@ impl Drop for Bm25BuildDelayArmed {
 }
 
 #[cfg(test)]
+impl Bm25BuildDelayArmed {
+    /// Panic `indexer`'s next BM25 build instead of delaying it; the build
+    /// runs after the chunk map is published (#10193 fail-open check).
+    /// Test: `a_panic_in_the_bm25_build_leaves_the_chunks_live_and_the_next_query_rehydrates`.
+    pub(crate) fn arm_panic(indexer: &CodeIndexer) -> Self {
+        let armed = Self::arm(indexer, Duration::ZERO);
+        if let Some(entry) = bm25_build_delays().iter_mut().find(|(k, _)| *k == armed.0) {
+            entry.1 = BUILD_PANIC_SENTINEL;
+        }
+        armed
+    }
+}
+
+/// The delay value [`Bm25BuildDelayArmed::arm_panic`] stores to mean "panic".
+#[cfg(test)]
+const BUILD_PANIC_SENTINEL: u64 = u64::MAX;
+
+#[cfg(test)]
 fn sleep_if_bm25_build_delayed(key: usize) {
     let delay_ms = bm25_build_delays()
         .iter()
         .find(|(k, _)| *k == key)
         .map_or(0, |(_, ms)| *ms);
+    if delay_ms == BUILD_PANIC_SENTINEL {
+        panic!("test-injected panic in the BM25 build (#10193)");
+    }
     if delay_ms > 0 {
         std::thread::sleep(Duration::from_millis(delay_ms));
     }
@@ -531,7 +553,7 @@ impl CodeIndexer {
     /// newer clear left it.
     /// Test: `detached_rehydrate_survives_caller_cancellation`,
     /// `rehydrate_is_deterministic_across_repeated_cycles_over_cap`,
-    /// `rehydrate_gate_clears_after_a_panic_in_the_commit_phase`,
+    /// `rehydrate_gate_clears_after_a_panic_before_the_chunk_publish`,
     /// `rehydrate_commit_skips_flag_clear_when_evict_races_it`,
     /// `a_query_during_a_slow_bm25_build_answers_degraded_within_the_wait`,
     /// `a_lexical_only_query_during_a_slow_bm25_build_answers_from_grep_fallback`.
