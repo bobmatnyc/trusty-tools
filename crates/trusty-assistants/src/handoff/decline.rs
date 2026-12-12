@@ -178,16 +178,6 @@ fn injected_append_failure() -> bool {
     false
 }
 
-/// #13350: the test-only seam that fails one decline append on this thread,
-/// after the store opened, so the append error arm is reachable.
-#[cfg(test)]
-pub(crate) mod test_seam {
-    thread_local! {
-        /// Set to fail the next decline append on this thread.
-        pub(crate) static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-}
-
 /// The key of a chat reply `decline <key>`, `cancel <key>` or `no <key>`.
 ///
 /// What: trimmed, one trailing `.` or `!` dropped; exactly two words, the
@@ -259,4 +249,14 @@ fn reply_text(key: &str) -> String {
         "Proposal `{}` is declined. Nothing was handed off, and approving it is refused.",
         shown(key)
     )
+}
+
+/// #13350: the test-only seam that fails one decline append on this thread,
+/// after the store opened, so the append error arm is reachable.
+#[cfg(test)]
+pub(crate) mod test_seam {
+    thread_local! {
+        /// Set to fail the next decline append on this thread.
+        pub(crate) static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 }
