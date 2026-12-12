@@ -497,6 +497,15 @@ pub(crate) fn is_write_class(name: &str) -> bool {
     listed_class(name) == Some("write")
 }
 
+/// Whether the class table names `name` as a tool whose successful call acts.
+// #13230: an allowlist, so an unlisted tool or a `None`-class read backs no acknowledgement.
+pub(crate) fn is_acting_class(name: &str) -> bool {
+    matches!(
+        listed_class(name),
+        Some("write" | "sends_after_approval" | "writes_after_approval" | "proposes")
+    )
+}
+
 /// Whether the class table names `name` as a read.
 ///
 /// Why: #12453 M24 — an event or unknown-origin turn keeps only these, so

@@ -34,7 +34,7 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::ToolRegistry;
 
 use super::SAVE_MARKDOWN_TOOL_NAME;
-use super::about_me::{is_read_class, is_write_class};
+use super::about_me::{is_acting_class, is_write_class};
 use super::live_state::{ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
 use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
@@ -442,12 +442,12 @@ pub(crate) fn checked_for<'a>(
 /// reply alone, by [`store_request`]: that reply with no [`SAVE_TOOLS`]
 /// success gets [`NOT_SAVED`], or [`NOT_REMEMBERED`] after another write.
 /// A reply that is only an acknowledgement ([`ACK_ONLY`]) is decided first:
-/// [`NOT_SAVED`] when no non-read call succeeded, else unchanged. A bare
+/// [`NOT_SAVED`] when no acting call succeeded, else unchanged. A bare
 /// "Noted" ([`BARE_NOTED`]) gets [`NOT_SAVED`] on the same test. A call
-/// backs either when [`stored`] accepts it and [`is_read_class`] does not
-/// class it as a read: a `send_email`, a `copy`, a write, and an unlisted
-/// (`None`) tool, which is an MCP tool the class table does not name, such
-/// as a Slack post or a Drive create, that may have changed something.
+/// backs either only when [`stored`] accepts it and [`is_acting_class`]
+/// names its class: a write, a `send_email`, a `copy` or a handoff proposal.
+/// The rule is an allowlist: an unlisted tool, or a read the class table
+/// does not name (`web_search`), backs no acknowledgement.
 /// #13309: an answer stating a Slack result or failure with no successful
 /// `slack-mcp` call ([`unbacked_slack_result`]) gets [`NO_SLACK_CALL`], and
 /// a search count with only other Slack calls succeeding gets
@@ -479,8 +479,9 @@ pub(crate) fn checked_for<'a>(
 /// `super::tests::store_claims_tests::a_can_you_remember_request_answered_already_stored_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_bare_acknowledgement_with_no_write_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_bare_acknowledgement_or_noted_after_another_write_is_unchanged`,
-/// `super::tests::store_claims_tests::an_acknowledgement_after_a_successful_send_or_unlisted_call_is_unchanged`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_a_successful_send_or_listed_write_is_unchanged`,
 /// `super::tests::store_claims_tests::an_acknowledgement_after_a_failed_send_or_only_a_read_gets_the_not_saved_line`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_only_a_web_search_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_recall_or_file_location_reply_is_unchanged`,
 /// `super::tests::store_claims_tests::a_remember_or_correction_request_answered_noted_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::an_ordinary_question_is_not_flagged`,
@@ -512,9 +513,9 @@ pub(crate) fn qualified<'a>(
             .any(|c| stored(c) && names.contains(&c.name.as_str()))
     };
     let wrote = calls.iter().any(|c| stored(c) && is_write_class(&c.name));
-    // #13230: an acknowledgement confirms whatever ran; any successful
-    // non-read call backs it, an unlisted MCP tool included.
-    let acted = calls.iter().any(|c| stored(c) && !is_read_class(&c.name));
+    // #13230: an acknowledgement confirms only a successful call of a listed
+    // acting class; an unlisted or `None`-class tool (`web_search`) backs none.
+    let acted = calls.iter().any(|c| stored(c) && is_acting_class(&c.name));
     let line = if ACK_ONLY.is_match(own_words(kept).trim()) {
         (!acted).then_some(NOT_SAVED)
     } else if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {

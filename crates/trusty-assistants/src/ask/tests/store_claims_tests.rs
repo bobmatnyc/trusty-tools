@@ -18,10 +18,12 @@ use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::invite::COPY_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET};
 use crate::ask::store_claims::{checked, checked_for};
+use crate::ask::web_search::WEB_SEARCH_TOOL_NAME;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
@@ -879,22 +881,26 @@ fn recall() -> String {
 }
 
 /// Why: #13230 review (HIGH) — "Done." after a successful `send_email`, or
-/// "Got it." after a Slack post or Drive create (an MCP tool the class table
-/// does not name), confirms that call; the owner must not see "not saved".
+/// "Got it." after a private invite copy (a listed `writes_after_approval`
+/// tool), confirms that call; the owner must not see "not saved".
 #[test]
-fn an_acknowledgement_after_a_successful_send_or_unlisted_call_is_unchanged() {
+fn an_acknowledgement_after_a_successful_send_or_listed_write_is_unchanged() {
     let question = "Send Ann the agenda.";
     let sent = [succeeded(SEND_EMAIL_TOOL_NAME)];
     assert_eq!(checked_for("Done.", question, &sent), "Done.");
-    for call in [
-        slack_call("slack_post_message", true),
-        succeeded("mcp__gworkspace__create_drive_file"),
-    ] {
-        let calls = std::slice::from_ref(&call);
-        let name = &call.name;
-        assert_eq!(checked_for("Got it.", question, calls), "Got it.", "{name}");
-        assert_eq!(checked("Noted.", calls), "Noted.", "{name}");
-    }
+    let copied = [succeeded(COPY_TOOL_NAME)];
+    assert_eq!(checked_for("Got it.", question, &copied), "Got it.");
+    assert_eq!(checked("Noted.", &copied), "Noted.");
+}
+
+/// Why: #13230 — `web_search` is a read the class table leaves unnamed; a
+/// successful search is no save, so "Done." after it must not stand alone.
+#[test]
+fn an_acknowledgement_after_only_a_web_search_gets_the_not_saved_line() {
+    let question = "Remember that my locker code is 4417.";
+    let searched = [succeeded(WEB_SEARCH_TOOL_NAME)];
+    let want = format!("Done.\n\n{NOT_SAVED}");
+    assert_eq!(checked_for("Done.", question, &searched), want);
 }
 
 /// Why: #13230 review (HIGH) — the ack check fails closed: a failed send, or
