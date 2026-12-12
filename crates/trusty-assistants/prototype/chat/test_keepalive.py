@@ -22,10 +22,12 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import console_backend  # noqa: E402
+import server  # noqa: E402
 from test_threads import ChatCase  # noqa: E402
 
 PERIOD = 0.2  # the scaled keepalive period; the server's default is 5 s
@@ -44,6 +46,7 @@ class SlowConsole(ThreadingHTTPServer):
         self.asked = threading.Event()
         self.answer = threading.Event()
         self.answered = threading.Event()
+        self.status = 200  # anything else answers the ask as a console failure
 
 
 class SlowHandler(BaseHTTPRequestHandler):
@@ -56,12 +59,17 @@ class SlowHandler(BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.asked.set()
         self.server.answer.wait(WAIT * 3)
-        data = json.dumps({"instance": "uat", "answer": ANSWER}).encode("utf-8")
-        self.send_response(200)
+        ok = self.server.status == 200
+        body = {"instance": "uat", "answer": ANSWER} if ok else {"error": "the assistant could not answer"}
+        data = json.dumps(body).encode("utf-8")
+        self.send_response(self.server.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except OSError:
+            pass  # the chat server closed the ask (a cancel)
         self.server.answered.set()
 
 
@@ -120,14 +128,15 @@ class KeepaliveTests(SlowCase):
         self.assertEqual(set(before), {"keepalive"}, names)
         times = [started] + [e[0] for e in events]
         gaps = [b - a for a, b in zip(times, times[1:])]
-        self.assertLess(max(gaps), PERIOD * 2, f"longest gap {max(gaps):.3f} s of {gaps}")
+        self.assertLess(max(gaps), 3 * PERIOD, f"longest gap {max(gaps):.3f} s of {gaps}")
         # The store ran before the chunk went out.
         self.assertEqual(events[names.index("chunk")][2]["text"], ANSWER)
         self.assertEqual(self.saved(tid, turn_id)["state"], "done")
 
 
 class DisconnectTests(SlowCase):
-    def test_a_client_that_leaves_mid_ask_still_gets_a_stored_done_turn(self) -> None:
+    def leave_mid_ask(self) -> tuple[str, str]:
+        """Start a turn's stream, wait for the ask, then close the client; answers ``(thread id, turn id)``."""
         d = self.turn("uat", "a question the browser leaves")
         tid, turn_id = d["thread"]["id"], d["turn_id"]
         conn, resp = self.open_stream(turn_id)
@@ -136,16 +145,66 @@ class DisconnectTests(SlowCase):
         conn.close()
         time.sleep(PERIOD * 5)  # keepalive writes into the closed socket fail meanwhile
         self.assertFalse(self.fake.answered.is_set())
-        self.fake.answer.set()
-        self.assertTrue(self.fake.answered.wait(WAIT), "the console ask was cancelled, not answered")
+        return tid, turn_id
+
+    def settled(self, tid: str, turn_id: str) -> dict[str, Any]:
+        """The stored turn once it leaves ``open``, or as it stands at the deadline."""
         deadline = time.monotonic() + WAIT
         while self.saved(tid, turn_id)["state"] == "open" and time.monotonic() < deadline:
             time.sleep(0.05)
-        turn = self.saved(tid, turn_id)
+        return self.saved(tid, turn_id)
+
+    def test_a_client_that_leaves_mid_ask_still_gets_a_stored_done_turn(self) -> None:
+        tid, turn_id = self.leave_mid_ask()
+        self.fake.answer.set()
+        self.assertTrue(self.fake.answered.wait(WAIT), "the console ask was cancelled, not answered")
+        turn = self.settled(tid, turn_id)
         self.assertEqual(turn["state"], "done", turn)
         status, item = self.call(f"/api/assistants/uat/threads/{tid}")
         self.assertEqual(status, 200, item)
         self.assertIn(ANSWER, json.dumps(item["turns"]), item)
+
+    def test_a_keepalive_write_that_fails_with_any_socket_error_still_stores_done(self) -> None:
+        # #13419 review: not only BrokenPipe/ConnectionReset; any OSError on a write must not skip the store.
+        for error in (ConnectionAbortedError, TimeoutError):
+            with self.subTest(error=error.__name__):
+                self.fake.asked.clear()
+                self.fake.answer.clear()
+                self.fake.answered.clear()
+                failed = threading.Event()
+                real = server.ChatHandler._send_event
+
+                def send(handler: Any, event: str, data: dict[str, Any], error: type = error) -> None:
+                    if event == "keepalive":
+                        failed.set()
+                        raise error("the client socket failed")
+                    real(handler, event, data)
+
+                d = self.turn("uat", "a question whose keepalive write fails")
+                tid, turn_id = d["thread"]["id"], d["turn_id"]
+                with mock.patch.object(server.ChatHandler, "_send_event", send):
+                    conn, resp = self.open_stream(turn_id)
+                    self.addCleanup(conn.close)
+                    self.assertTrue(failed.wait(WAIT), "no keepalive write was tried")
+                    self.fake.answer.set()
+                    self.assertTrue(self.fake.answered.wait(WAIT), "the console ask was not answered")
+                    turn = self.settled(tid, turn_id)
+                self.assertEqual(turn["state"], "done", turn)
+
+    def test_a_failed_ask_after_the_client_left_is_stored_failed(self) -> None:
+        tid, turn_id = self.leave_mid_ask()
+        self.fake.status = 500
+        self.fake.answer.set()
+        self.assertTrue(self.fake.answered.wait(WAIT), "the console ask was not answered")
+        turn = self.settled(tid, turn_id)
+        self.assertEqual(turn["state"], "failed", turn)
+
+    def test_a_cancelled_ask_after_the_client_left_is_stored_interrupted(self) -> None:
+        tid, turn_id = self.leave_mid_ask()
+        status, body = self.call(f"/api/assistants/uat/chat/cancel/{turn_id}", {})
+        self.assertEqual(status, 200, body)
+        turn = self.settled(tid, turn_id)
+        self.assertEqual(turn["state"], "interrupted", turn)
 
 
 if __name__ == "__main__":

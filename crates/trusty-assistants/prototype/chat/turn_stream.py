@@ -32,7 +32,7 @@ error carries both the ask error and the save error.
 #13419: a live ask sends one ``keepalive`` event ``{}`` per keepalive period
 while it runs, so a phone's connection is never quiet over 10 s; a client
 that leaves mid-ask stops the writes, and the ask still finishes and stores.
-Test: ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``,``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
+Test: ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
 ``test_write_tools.StreamOwnerTests``.
 
@@ -121,7 +121,7 @@ class _Out:
             return
         try:
             self._handler._send_event(event, data)
-        except (BrokenPipeError, ConnectionResetError):
+        except OSError:  # #13419: any socket failure (abort, timeout), not only a broken pipe
             self.gone = True
 
 
