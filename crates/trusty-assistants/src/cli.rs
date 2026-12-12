@@ -66,7 +66,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " approve <instance> <key> [--yes]\n                        Show a handoff or write action an assistant proposed; --yes runs it\n  ",
     env!("TA_BIN_NAME"),
-    " decline <instance> <key>\n                        Decline a proposed handoff; it is never handed off\n  ",
+    " decline <instance> <key>\n                        Decline a proposed handoff or write action; it never runs\n  ",
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
@@ -396,25 +396,47 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `ta decline <instance> <key>`: decline a proposed handoff (#13350).
+/// `ta decline <instance> <key>`: decline a proposed handoff (#13350) or,
+/// #13369, a pending write action.
 ///
 /// Why: the owner's way to refuse a proposal; before this one could only
 /// approve it.
-/// What: resolves the instance home and runs
-/// [`crate::handoff::decline::decline`]; prints the key and the time of the
-/// decline as one JSON line, the same for a repeated decline. Every refusal
-/// or store failure is an error with a non-zero exit, and nothing is declined.
+/// What: resolves the instance home and runs [`decline_routed`]; prints the
+/// key and the time of the decline as one JSON line, the same for a repeated
+/// decline. Every refusal or store failure is an error with a non-zero exit,
+/// and nothing is declined.
 /// Test: `verbs_route`, `a_declined_proposal_is_recorded_and_never_dispatches`
 /// (in `handoff::tests::decline_tests`).
 async fn run_decline(rest: &[String]) -> Result<()> {
-    use crate::handoff::decline::{DeclineVia, decline};
     let [instance, key] = rest else {
         anyhow::bail!("usage: {BIN_NAME} decline <instance> <key>");
     };
     let home = crate::ask::daemon::resolve_home(None, instance)?;
-    let report = decline(&home, key, DeclineVia::Cli).await?;
+    let report = decline_routed(&home, key).await?;
     println!("{}", crate::handoff::approvals::escaped_json(&report)?);
     Ok(())
+}
+
+/// `ta decline`'s routing: a pending write action first, then a handoff.
+///
+/// Why: #13369 — one `ta decline` verb for both stores, routed as
+/// `ta approve` routes: by the `pa-` prefix, falling through on
+/// `NotAnAction`.
+/// What: [`crate::ask::tools::approved_write::decline::decline_action`];
+/// when the id is not an action, [`crate::handoff::decline::decline`]. An
+/// id both stores hold is refused as ambiguous.
+/// Test: `crate::ask::tests::approved_write_decline_tests::ta_decline_routes_an_action_a_handoff_and_refuses_an_ambiguous_id`.
+pub(crate) async fn decline_routed(
+    home: &crate::assistants::AssistantHome,
+    key: &str,
+) -> Result<crate::handoff::decline::DeclineReport> {
+    use crate::ask::tools::approved_write::decline::{ActionDecline, decline_action};
+    use crate::handoff::decline::{DeclineVia, decline};
+    // #13369: a `pa-` id declines in the pending-action store.
+    match decline_action(home, key, DeclineVia::Cli).await? {
+        ActionDecline::Declined(report) => Ok(report),
+        ActionDecline::NotAnAction => Ok(decline(home, key, DeclineVia::Cli).await?),
+    }
 }
 
 /// `ta approve <instance> <key> [--yes]`: review, then dispatch, a proposed

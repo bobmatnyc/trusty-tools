@@ -25,7 +25,10 @@
 //! #13317: a Google write ([`google`]) is classed per call from its
 //! arguments, with default rows for the keys the table does not name, and
 //! runs or is proposed only as the instance's own bound account.
-//! Test: `crate::ask::tests::approved_write_tests` — the whole module.
+//! #13369: `ta decline` and the owner's chat reply decline a pending action
+//! ([`decline`]); it never runs.
+//! Test: `crate::ask::tests::approved_write_tests` — the whole module;
+//! `crate::ask::tests::approved_write_decline_tests` for the decline.
 
 use std::sync::Arc;
 
@@ -44,6 +47,9 @@ use crate::handoff::architect::ask_thread_id;
 // #13321: loaded through `#[path]` from `tools.rs`, so each child names its file.
 #[path = "approved_write/classes.rs"]
 pub mod classes;
+// #13369: declining a pending action by its `pa-` id.
+#[path = "approved_write/decline.rs"]
+pub mod decline;
 // #13317: the Google writes' per-call keys, defaults and account check.
 #[path = "approved_write/google.rs"]
 pub mod google;
