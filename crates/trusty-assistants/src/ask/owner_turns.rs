@@ -50,7 +50,8 @@ tokio::task_local! {
 /// What: the `origin` field of the ask request, snake case on the wire. A
 /// value this build does not know reads as [`AskOrigin::Unknown`], so the
 /// ask is still answered; [`AskOrigin::is_owner_channel`] is the one rule.
-/// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`.
+/// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
+/// `super::approval::tests::a_chat_origin_is_not_an_owner_channel_and_grants_nothing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskOrigin {
@@ -63,6 +64,10 @@ pub enum AskOrigin {
     // #12453: M24 event turns (mail poller) are never the owner's channel.
     /// A channel event, such as arriving mail, posting a turn: not the owner.
     Event,
+    // #13140: set by trusty-console, never by its client, for every ask it
+    // cannot tie to the owner; the turn log and `about_me` name it.
+    /// A trusty-console ask from anyone but the verified owner: not the owner.
+    Chat,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
@@ -71,10 +76,10 @@ pub enum AskOrigin {
 impl AskOrigin {
     /// Whether a turn sent from `origin` may count as the owner's.
     ///
-    /// What: only [`AskOrigin::Cli`]. `None` (an older client or the
-    /// console for a non-owner ask, which send no origin) and every other
-    /// value are not. The console sends `cli` only for its configured
-    /// tailnet owner login (trusty-console `owner_origin`, #12453).
+    /// What: only [`AskOrigin::Cli`]. `None` (an older client, which sends
+    /// no origin) and every other value, [`AskOrigin::Chat`] included, are
+    /// not. The console sends `cli` only for its configured tailnet owner
+    /// login (trusty-console `owner_origin`, #12453), else `chat` (#13140).
     /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`.
     pub fn is_owner_channel(origin: Option<Self>) -> bool {
         // #12453: fail closed; no other value, and no absent one, is the owner.
