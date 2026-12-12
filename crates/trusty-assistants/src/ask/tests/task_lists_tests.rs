@@ -2,7 +2,7 @@
 //!
 //! Why: the tool must be a read (so an event turn keeps it), have no write
 //! action, refuse a steering key before it reads, stay fenced, speak plain
-//! words, and show the owner's lists only on the owner channel.
+//! words, and read only on the owner channel (every other turn is refused).
 //! Test: this file IS the test.
 
 use chrono::Utc;
@@ -16,7 +16,7 @@ use crate::ask::tool_fence::{fenced, is_fenced};
 use crate::ask::tools::{build_registry_bound, reads_only};
 use crate::ask::{AskOrigin, Origin};
 use crate::assistants::AssistantHome;
-use crate::tasks::ask_tool::{NOT_FOUND, STEERING_KEYS};
+use crate::tasks::ask_tool::{NOT_FOUND, OWNER_ONLY, STEERING_KEYS};
 use crate::tasks::{
     NewList, NewTask, Principal, ShareLevel, TASK_LISTS_TOOL_NAME, TaskStore, viewer_for,
 };
@@ -201,35 +201,100 @@ async fn its_text_is_plain_and_ids_appear_only_on_request() {
     assert!(shown.contains(&work), "{shown}");
 }
 
+/// Every turn that is not the owner's own channel.
+const NOT_OWNER: [(Option<AskOrigin>, Option<Origin>); 7] = [
+    (Some(AskOrigin::Chat), None),
+    (Some(AskOrigin::Event), None),
+    (Some(AskOrigin::Unknown), None),
+    (Some(AskOrigin::Mcp), None),
+    (Some(AskOrigin::Plan), None),
+    (None, None),
+    (Some(AskOrigin::Cli), Some(Origin::Event)),
+];
+
 #[tokio::test]
-async fn a_chat_origin_ask_never_sees_the_owners_lists() {
+async fn a_non_owner_ask_is_refused_before_any_read() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     seed(&home).await;
     let owner = registry_for(&home, Some(AskOrigin::Cli), None);
     assert_eq!(
+        viewer_for(Some(AskOrigin::Cli), None),
+        Some(Principal::owner())
+    );
+    assert_eq!(
         call(&owner, json!({ "action": "lists" })).await,
         "Work: 2 open."
     );
 
-    let others = [
-        (Some(AskOrigin::Chat), None),
-        (Some(AskOrigin::Event), None),
-        (Some(AskOrigin::Unknown), None),
-        (Some(AskOrigin::Mcp), None),
-        (Some(AskOrigin::Plan), None),
-        (None, None),
-        (Some(AskOrigin::Cli), Some(Origin::Event)),
-    ];
-    for (origin, thread) in others {
-        assert_eq!(viewer_for(origin, thread, &home), Principal::of_home(&home));
+    for (origin, thread) in NOT_OWNER {
+        assert_eq!(viewer_for(origin, thread), None, "{origin:?}/{thread:?}");
         let registry = registry_for(&home, origin, thread);
-        // The assistant's own private list only.
-        let lists = call(&registry, json!({ "action": "lists" })).await;
-        assert_eq!(lists, "Ops: 0 open.", "{origin:?}/{thread:?}");
-        let work = call(&registry, json!({ "action": "tasks", "list": "Work" })).await;
-        assert_eq!(work, NOT_FOUND, "{origin:?}/{thread:?}");
+        for args in [
+            json!({ "action": "lists" }),
+            json!({ "action": "tasks", "list": "Work" }),
+            json!({ "action": "tasks", "list": "Ops" }),
+        ] {
+            let message = refused(&registry, args).await;
+            assert!(
+                message.contains(OWNER_ONLY),
+                "{origin:?}/{thread:?}: {message}"
+            );
+        }
     }
+
+    // Before any read: an unreadable store still answers the refusal.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    std::fs::create_dir_all(TaskStore::for_home(&home).path()).expect("dir in the way");
+    let registry = registry_for(&home, Some(AskOrigin::Chat), None);
+    let message = refused(&registry, json!({ "action": "lists" })).await;
+    assert!(message.contains(OWNER_ONLY), "{message}");
+}
+
+#[tokio::test]
+async fn a_list_shared_with_the_assistant_stays_unread_off_the_owner_channel() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(&home).await;
+    let store = TaskStore::for_home(&home);
+    let bob = Principal::parse("user:bob").expect("principal");
+    let new = NewTask {
+        list: "Garage".to_string(),
+        title: "Fix the hinge".to_string(),
+        ..NewTask::default()
+    };
+    store.add_task(&bob, new, Utc::now()).await.expect("task");
+    store
+        .share(
+            &bob,
+            "Garage",
+            Principal::of_home(&home),
+            ShareLevel::Read,
+            Utc::now(),
+        )
+        .await
+        .expect("share");
+
+    for (origin, thread) in NOT_OWNER {
+        let registry = registry_for(&home, origin, thread);
+        let lists = refused(&registry, json!({ "action": "lists" })).await;
+        let garage = refused(&registry, json!({ "action": "tasks", "list": "Garage" })).await;
+        for message in [lists, garage] {
+            assert!(
+                !message.contains("Garage"),
+                "{origin:?}/{thread:?}: {message}"
+            );
+            assert!(
+                !message.contains("hinge"),
+                "{origin:?}/{thread:?}: {message}"
+            );
+        }
+    }
+    // The owner channel does not see it either: it is shared with the assistant.
+    let owner = registry_for(&home, Some(AskOrigin::Cli), None);
+    let garage = call(&owner, json!({ "action": "tasks", "list": "Garage" })).await;
+    assert_eq!(garage, NOT_FOUND);
 }
 
 #[tokio::test]

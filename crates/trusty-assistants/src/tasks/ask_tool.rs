@@ -4,9 +4,9 @@
 //! store, in plain words, without seeing a list the person it is talking to
 //! may not see, and without a write path in this slice.
 //! What: [`TaskListsTool`] reads the store unlocked as one viewer, fixed when
-//! the registry is built ([`viewer_for`]): the owner only on the owner
-//! channel, else the assistant itself. A steering key (`user`, `principal`,
-//! `owner`, `as`) is refused before any read. `lists` names each visible
+//! the registry is built ([`viewer_for`]): the owner, on the owner channel
+//! only. Every other turn gets [`OWNER_ONLY`] before any read. A steering key
+//! (`user`, `principal`, `owner`, `as`) is refused before any read. `lists` names each visible
 //! list with its open count; `tasks` names one list's tasks. A missing or
 //! forbidden list reads [`NOT_FOUND`]. Ids appear only under `id_hint`, and
 //! only when `show_ids` is true. The result is fenced like any outside read
@@ -31,6 +31,9 @@ pub const TASK_LISTS_TOOL_NAME: &str = "task_lists";
 /// The answer for a list that is missing or that the viewer may not see.
 pub const NOT_FOUND: &str = "I can't find a list called that.";
 
+/// The refusal on any turn that is not the owner's own channel.
+pub const OWNER_ONLY: &str = "I can read the task lists only when the owner asks me directly.";
+
 /// Arguments that would pick whose lists are read; the viewer is fixed.
 pub const STEERING_KEYS: &[&str] = &["user", "principal", "owner", "as"];
 
@@ -40,36 +43,33 @@ const DEFAULT_MAX_RESULTS: usize = 20;
 /// Hard cap on returned tasks or lists.
 const MAX_RESULTS: usize = 50;
 
-/// The principal a turn reads as.
+/// The principal a turn reads as, or `None` when the turn may read nothing.
 ///
 /// Why: the owner is the only human ask viewer in this slice, and only the
-/// owner channel is known to be the owner; anything else must fail closed.
+/// owner channel is known to be the owner. Reading as the assistant on any
+/// other turn would hand its private lists, and every list shared with or
+/// targeted at it, to a caller who is not the owner.
 /// What: [`Principal::owner`] when [`AskOrigin::is_owner_channel`] holds and
-/// the thread is not an event thread; otherwise the assistant itself, which
-/// sees its own lists and lists shared to it.
-/// Test: `crate::ask::tests::task_lists_tests::a_chat_origin_ask_never_sees_the_owners_lists`.
-pub fn viewer_for(
-    origin: Option<AskOrigin>,
-    thread: Option<Origin>,
-    home: &AssistantHome,
-) -> Principal {
-    if AskOrigin::is_owner_channel(origin) && thread != Some(Origin::Event) {
-        Principal::owner()
-    } else {
-        Principal::of_home(home)
-    }
+/// the thread is not an event thread; `None` for every other origin,
+/// `Plan` and a missing origin included.
+/// Test: `crate::ask::tests::task_lists_tests::a_non_owner_ask_is_refused_before_any_read`,
+/// `crate::ask::tests::task_lists_tests::a_list_shared_with_the_assistant_stays_unread_off_the_owner_channel`.
+pub fn viewer_for(origin: Option<AskOrigin>, thread: Option<Origin>) -> Option<Principal> {
+    // #13437: fail closed; a non-owner turn never reads as the assistant.
+    (AskOrigin::is_owner_channel(origin) && thread != Some(Origin::Event)).then(Principal::owner)
 }
 
 /// The read-only task list tool for one assistant and one viewer.
 /// Test: `crate::ask::tests::task_lists_tests` — the whole module.
 pub struct TaskListsTool {
     store: TaskStore,
-    viewer: Principal,
+    viewer: Option<Principal>,
 }
 
 impl TaskListsTool {
-    /// A tool over `home`'s store, reading as `viewer`. Touches no filesystem.
-    pub fn new(home: &AssistantHome, viewer: Principal) -> Self {
+    /// A tool over `home`'s store, reading as `viewer`; `None` refuses every
+    /// call with [`OWNER_ONLY`]. Touches no filesystem.
+    pub fn new(home: &AssistantHome, viewer: Option<Principal>) -> Self {
         Self {
             store: TaskStore::for_home(home),
             viewer,
@@ -97,8 +97,9 @@ impl ToolExecutor for TaskListsTool {
             "type": "function",
             "function": {
                 "name": TASK_LISTS_TOOL_NAME,
-                "description": "Read the task lists you keep (yours, and the ones shared \
-                                with the person you are talking to). `lists` names each \
+                "description": "Read the owner's task lists (theirs, and the ones shared \
+                                with them). Works only when the owner asks you directly; \
+                                any other conversation is refused. `lists` names each \
                                 list with how many tasks are open; `tasks` reads one list. \
                                 Read-only. Answer in plain words; mention an id only when \
                                 the person asks for it (then pass show_ids).",
@@ -123,7 +124,11 @@ impl ToolExecutor for TaskListsTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
-        let request = match self.parse(&args) {
+        // #13437: a turn off the owner channel is refused before any read.
+        let Some(viewer) = self.viewer.as_ref() else {
+            return ToolResult::err(OWNER_ONLY);
+        };
+        let request = match self.parse(viewer, &args) {
             Ok(request) => request,
             Err(message) => return ToolResult::err(message),
         };
@@ -137,8 +142,8 @@ impl ToolExecutor for TaskListsTool {
             Err(e) => return ToolResult::err(format!("I couldn't read the task lists: {e}")),
         };
         ToolResult::ok(match request.list.as_deref() {
-            None => lists_text(&fold, &self.viewer, &request),
-            Some(name) => match fold.resolve_list(&self.viewer, name) {
+            None => lists_text(&fold, viewer, &request),
+            Some(name) => match fold.resolve_list(viewer, name) {
                 Ok(list) => tasks_text(&fold, list, &request),
                 Err(_) => NOT_FOUND.to_string(),
             },
@@ -148,7 +153,7 @@ impl ToolExecutor for TaskListsTool {
 
 impl TaskListsTool {
     /// Validate `args` before any read; the error text goes to the model.
-    fn parse(&self, args: &Value) -> Result<Request, String> {
+    fn parse(&self, viewer: &Principal, args: &Value) -> Result<Request, String> {
         if let Some(key) = STEERING_KEYS.iter().find(|k| args.get(**k).is_some()) {
             return Err(format!(
                 "`{key}` is not an argument: this tool reads only the lists of the \
@@ -169,7 +174,7 @@ impl TaskListsTool {
         let assignee = match text(args, "assignee") {
             None => None,
             Some("assistant") => Some(self.store.assistant()),
-            Some("me") if self.viewer == Principal::owner() => Some(Principal::owner()),
+            Some("me") if *viewer == Principal::owner() => Some(Principal::owner()),
             Some("me") => {
                 return Err(
                     "I don't know who you are in this conversation, so I can't filter by you"
