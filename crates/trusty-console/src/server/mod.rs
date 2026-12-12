@@ -206,6 +206,10 @@ pub struct AppState {
     /// #10907: request counters, written by the router-wide middleware and
     /// read by `console.console_metrics`.
     request_metrics: Arc<crate::request_metrics::RequestMetrics>,
+    /// #12717 PR2: the Architect dashboard mount; `None` (the default) answers
+    /// its paths 404.
+    #[cfg(feature = "architect-dashboard")]
+    pub(crate) architect_dashboard: Option<crate::architect_dashboard::mount::Mount>,
 }
 
 impl AppState {
@@ -322,6 +326,8 @@ impl AppState {
             secrets: Arc::new(crate::secrets_uds::SecretsBridge::disabled()),
             started_at: Instant::now(),
             request_metrics: Arc::new(crate::request_metrics::RequestMetrics::new()),
+            #[cfg(feature = "architect-dashboard")]
+            architect_dashboard: None,
         }
     }
 
