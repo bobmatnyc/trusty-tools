@@ -29,17 +29,17 @@ Cargo crate** (`crates/<name>/`), so a component label names a crate or one of
 the subsystem labels below. Resolve abbreviations against `CLAUDE.md`'s
 "Abbreviations & Aliases" table first.
 
-Crate labels: `trusty-agents` (the trusty-assistants crate; #11632 renamed the
-crate, and the GitHub label keeps the old name until it is renamed),
+Crate labels: `trusty-assistants`, `trusty-agents` (the trusty-assistants
+crate's label before #11632 renamed the crate; older issues still carry it),
 `trusty-agents-common`, `trusty-agents-local`,
-`trusty-analyze`,
-`trusty-bm25-daemon`, `trusty-channels`, `trusty-code`, `trusty-code-gui`,
-`trusty-code-tui`, `trusty-common`, `trusty-console`, `trusty-controller`,
+`trusty-analyze`, `trusty-architect`,
+`trusty-bm25-daemon`, `trusty-browser`, `trusty-channels`, `trusty-code`, `trusty-code-gui`,
+`trusty-code-tui`, `trusty-common`, `trusty-computer`, `trusty-console`, `trusty-controller`,
 `trusty-crate-contracts`, `trusty-embedderd`,
-`trusty-embedderd-py`, `trusty-gworkspace`, `trusty-installer`,
-`trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-review`,
+`trusty-embedderd-py`, `trusty-events`, `trusty-gworkspace`, `trusty-installer`,
+`trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-okf`, `trusty-review`,
 `trusty-progress`, `trusty-publish-guard`, `trusty-search`, `trusty-secrets`, `trusty-sld-lint`,
-`trusty-websearch`, `tc-services`, `cto-assistant`.
+`trusty-summarizer`, `trusty-websearch`, `tc-services`, `cto-assistant`.
 
 trusty-git-analytics and trusty-audit are tracked in bobmatnyc/trusty-git-analytics.
 

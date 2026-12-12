@@ -58,6 +58,11 @@ case_run "missing component"      "bug,ws/tm-x"                      User "$NONE
 case_run "no-component comment"   "bug,ws/tm-x"                      User "$NOCOMP" pass none ""
 case_run "subsystem label"        "bug,ci,ws/tm-x"                   User "$NONE" pass none ""
 case_run "area:* component"       "bug,area:worktree,ws/tm-x"        User "$NONE" pass none ""
+# #13249: each crate label once missing from TICKETING.md counts as a component.
+for crate in trusty-architect trusty-assistants trusty-browser trusty-computer \
+  trusty-events trusty-okf trusty-summarizer; do
+  case_run "crate label $crate" "bug,$crate,ws/tm-x" User "$NONE" pass none ""
+done
 case_run "type:* legacy type"     "type:bug,trusty-search,ws/tm-x"   User "$NONE" pass none ""
 case_run "missing ws"             "bug,trusty-search"                User "$NONE" fail flag "a workstream label"
 case_run "bot author exempt"      "needs-triage"                     Bot  "$NONE" exempt none ""
