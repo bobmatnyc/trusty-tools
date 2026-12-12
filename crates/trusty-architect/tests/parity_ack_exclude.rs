@@ -255,6 +255,7 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
 /// shadow side's: the live triage never holds a row the live side raised.
 /// `Q` (acked after the shadow's next read) and `R` (never acked) stay in.
 /// Red on 2576574357: the poller-only arm read live held rows, so it was 0.
+/// Red on 9186fc5eff: the line said `inferred` and timed the live row.
 #[test]
 fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -264,11 +265,12 @@ fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
         "P left out, Q and R kept: {rep:?}"
     );
     let record = proof(&rep);
-    // #11826 Architect ruling (b): the poller-only arm infers the hold.
-    let line = "  alerts poller-only 74ad1434c1c9@2023-11-15T00:01:30Z mcp:p: inferred: earliest ack or reply 2023-11-15T00:01:50Z, 20 s after the live row; the next shadow cycle started 2023-11-15T00:02:00Z, after the ack, so its intake would hold it as answered\n";
+    // #11826 ruling 2026-12-12: the ack predates the start of the first ok
+    // shadow cycle after the message arrived, so the times prove the hold.
+    let line = "  alerts poller-only 74ad1434c1c9@2023-11-15T00:01:30Z mcp:p: proven: message arrived 2023-11-15T00:01:20Z; earliest ack or reply 2023-11-15T00:01:50Z, before the start 2023-11-15T00:02:00Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n";
     assert!(record.contains(line), "{record}");
     for l in record.lines().filter(|l| l.contains(" poller-only ")) {
-        assert!(l.contains(": inferred: ") && !l.contains("observed"), "{l}");
+        assert!(l.contains(": proven: ") && !l.contains("observed"), "{l}");
     }
     let head = "ack-raced proof record (#11826 Dfp): 3 rows excluded\n";
     assert!(record.starts_with(head), "{record}");
