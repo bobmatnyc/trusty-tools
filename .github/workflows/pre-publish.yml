@@ -451,6 +451,10 @@ jobs:
   # run step passes the job's GITHUB_TOKEN, which trusty-installer sends as a
   # Bearer header. Unauthenticated, the API allows 60 requests an hour per
   # shared runner IP.
+  #
+  # #13186: the trusty-assistants real-daemon memory tests also run here. A
+  # step builds target/debug/trusty-memory first; each test starts and stops
+  # its own sandbox daemon through scripts/sandbox_memory_daemon.sh.
   # ==========================================================================
   ignored-tests:
     name: "Gate 4 — #[ignore]d ONNX/embedder tests"
@@ -610,10 +614,25 @@ jobs:
       - name: Ignored-tests gate selftest (feature-gated count, fail-closed arms)
         run: bash scripts/check_ignored_tests_selftest.sh
 
+      # #13186: the trusty-assistants real-daemon memory tests (restart and
+      # two-assistant isolation) start trusty-memory through
+      # scripts/sandbox_memory_daemon.sh, which needs the binary on disk. nextest
+      # builds test targets only, so build it here and name it to the tests.
+      # Dev-profile debug matches the test profile above to share dependencies.
+      - name: Build trusty-memory for the real-daemon memory tests (#13186)
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          set -euo pipefail
+          cargo build --locked -p trusty-memory --bin trusty-memory
+          test -x target/debug/trusty-memory
+
       - name: Run the selected ignored tests + reconcile the rest
         env:
           # #8643: authenticates trusty-installer's live GitHub release reads.
           GITHUB_TOKEN: ${{ github.token }}
+          # #13186: the binary the step above built; read by trusty_memory_bin().
+          TA_M47_TRUSTY_MEMORY_BIN: ${{ github.workspace }}/target/debug/trusty-memory
         run: bash scripts/check_ignored_tests.sh
 
   # ==========================================================================
