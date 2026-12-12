@@ -4,7 +4,8 @@
 //! router, and a fake ask daemon that records the request line it read, so
 //! each case asserts on the `origin` the daemon actually received. The pure
 //! decision, arm by arm, is in `owner_token_tests.rs`. #13193: the cases also
-//! assert the `owner` flag the console reply carries.
+//! assert the `owner` flag the console reply carries. #13140: every non-owner
+//! ask reaches the daemon as `origin: "chat"`, set by the console alone.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::PermissionsExt;
@@ -23,6 +24,7 @@ use tower::ServiceExt;
 use super::owner_config::{OWNER_TOKEN_HEADER, OwnerConfig};
 use crate::server::{AppState, build_router, guard_loopback_listener};
 use crate::tailnet_peer::{PeerIdentity, PeerResolver, TailnetPeerGate, WhoisError, serve_tailnet};
+use crate::test_log_capture::{capture_logs, logged};
 
 const OWNER: &str = "owner@example.com";
 const OTHER: &str = "other@example.com";
@@ -79,6 +81,17 @@ async fn post_tailnet(
     login: &'static str,
     token: Option<&str>,
 ) -> (u16, Value) {
+    post_tailnet_body(state, id, login, token, json!({ "question": "send it" })).await
+}
+
+/// [`post_tailnet`] with `body` as the ask body (#13140).
+async fn post_tailnet_body(
+    state: AppState,
+    id: &str,
+    login: &'static str,
+    token: Option<&str>,
+    body: Value,
+) -> (u16, Value) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr: SocketAddr = listener.local_addr().expect("addr");
     let gate = Arc::new(TailnetPeerGate::new(Arc::new(OneLogin(login)), HOST_IP));
@@ -92,7 +105,7 @@ async fn post_tailnet(
     let mut req = reqwest::Client::new()
         .post(format!("{base}/api/console/assistants/{id}/ask"))
         .header("origin", base.clone())
-        .json(&json!({ "question": "send it" }));
+        .json(&body);
     if let Some(token) = token {
         req = req.header(OWNER_TOKEN_HEADER, token);
     }
@@ -196,8 +209,8 @@ const FORGED_OWNER_HEADERS: &[(&str, &str)] = &[
 ];
 
 /// Control 2 (test c): a loopback ask — the `tailscale serve` path — reaches
-/// the daemon with no `origin`, whatever owner headers it carries, the valid
-/// owner token included, with the owner fully configured.
+/// the daemon as `chat` (#13140), never `cli`, whatever owner headers it
+/// carries, the valid owner token included, with the owner fully configured.
 #[tokio::test]
 async fn a_loopback_ask_with_forged_owner_headers_is_not_owner() {
     let seeded = Seeded::new("loopcase");
@@ -207,7 +220,7 @@ async fn a_loopback_ask_with_forged_owner_headers_is_not_owner() {
     let (status, reply) = post_loopback(state, "loopcase", &body, FORGED_OWNER_HEADERS).await;
     assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
-    assert!(seen.get("origin").is_none(), "loopback forwarded {seen}");
+    assert_eq!(seen["origin"], "chat", "loopback forwarded {seen}");
     // #13193: the reply says the ask ran without the owner's write tools.
     assert_eq!(reply["owner"], false, "{reply}");
 }
@@ -246,7 +259,8 @@ async fn the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner() {
 }
 
 /// #13070: the owner's own login on the tailnet with no token header — any
-/// local process dialing the tailnet address — is not the owner's.
+/// local process dialing the tailnet address — is not the owner's; it goes
+/// as `chat` (#13140).
 #[tokio::test]
 async fn the_owner_login_without_the_token_is_not_owner() {
     let seeded = Seeded::new("notokencase");
@@ -255,13 +269,13 @@ async fn the_owner_login_without_the_token_is_not_owner() {
     let (status, reply) = post_tailnet(state, "notokencase", OWNER, None).await;
     assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
-    assert!(seen.get("origin").is_none(), "no token forwarded {seen}");
+    assert_eq!(seen["origin"], "chat", "no token forwarded {seen}");
     // #13193: the tailnet without the token is non-owner in the reply too.
     assert_eq!(reply["owner"], false, "{reply}");
 }
 
 /// Control 1 (test b): a tailnet login other than the configured owner's is
-/// admitted by the gate but reaches the daemon with no `origin`, even with
+/// admitted by the gate but reaches the daemon as `chat` (#13140), even with
 /// the valid token.
 #[tokio::test]
 async fn another_tailnet_login_is_not_owner() {
@@ -273,14 +287,11 @@ async fn another_tailnet_login_is_not_owner() {
         200
     );
     let seen = seeded.daemon.await.expect("daemon task");
-    assert!(
-        seen.get("origin").is_none(),
-        "another login forwarded {seen}"
-    );
+    assert_eq!(seen["origin"], "chat", "another login forwarded {seen}");
 }
 
 /// Control 1 (test d): with no owner config, even the host's own login on the
-/// tailnet with the token is not the owner's.
+/// tailnet with the token is not the owner's; it goes as `chat` (#13140).
 #[tokio::test]
 async fn no_owner_config_marks_nothing() {
     let seeded = Seeded::new("unsetcase");
@@ -290,5 +301,100 @@ async fn no_owner_config_marks_nothing() {
         200
     );
     let seen = seeded.daemon.await.expect("daemon task");
-    assert!(seen.get("origin").is_none(), "unset forwarded {seen}");
+    assert_eq!(seen["origin"], "chat", "unset forwarded {seen}");
+}
+
+/// #13140 AC1: a plain loopback ask with no owner configured reaches the
+/// daemon as `origin: "chat"`, and the reply says it is not the owner's.
+#[tokio::test]
+async fn a_non_owner_ask_is_forwarded_with_origin_chat() {
+    let seeded = Seeded::new("chatcase");
+    let body = json!({ "question": "hello" }).to_string();
+    let (status, reply) = post_loopback(seeded.state(), "chatcase", &body, &[]).await;
+    assert_eq!(status, 200, "{reply}");
+    let seen = seeded.daemon.await.expect("daemon task");
+    assert_eq!(seen["origin"], "chat", "{seen}");
+    assert_eq!(reply["owner"], false, "{reply}");
+}
+
+/// #13140: a client can name neither origin. An `origin` body field, `chat`
+/// or `cli`, is refused before any dial, `client_surface` beside it or not;
+/// and `client_surface` alone never moves the origin the console sets, for
+/// a non-owner (`chat`) or for the owner (`cli`).
+#[tokio::test]
+async fn a_client_origin_or_surface_never_sets_the_forwarded_origin() {
+    let refused = Seeded::new("forgecase");
+    let file = TokenFile::new(0o600);
+    for origin in ["chat", "cli"] {
+        let state = refused.state().with_assistants_owner(Some(file.owner()));
+        let body = json!({ "question": "send it", "origin": origin, "client_surface": "chat" })
+            .to_string();
+        let (status, _) = post_loopback(state, "forgecase", &body, &[]).await;
+        assert_eq!(status, 400, "origin {origin}");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!refused.daemon.is_finished(), "the daemon was dialled");
+    refused.daemon.abort();
+
+    let stranger = Seeded::new("surfacecase");
+    let body = json!({ "question": "send it", "client_surface": "cli" }).to_string();
+    let (status, reply) = post_loopback(stranger.state(), "surfacecase", &body, &[]).await;
+    assert_eq!(status, 200, "{reply}");
+    let seen = stranger.daemon.await.expect("daemon task");
+    assert_eq!(
+        (seen["origin"].clone(), seen["client_surface"].clone()),
+        (json!("chat"), json!("cli")),
+        "{seen}"
+    );
+    assert_eq!(reply["owner"], false, "{reply}");
+
+    let owner = Seeded::new("ownersurface");
+    let state = owner.state().with_assistants_owner(Some(file.owner()));
+    let body = json!({ "question": "send it", "client_surface": "chat" });
+    let (status, reply) = post_tailnet_body(state, "ownersurface", OWNER, Some(TOKEN), body).await;
+    assert_eq!(status, 200, "{reply}");
+    let seen = owner.daemon.await.expect("daemon task");
+    assert_eq!(seen["origin"], "cli", "{seen}");
+    assert_eq!(reply["owner"], true, "{reply}");
+}
+
+/// #13140: the per-ask log line's `owner` flag is `false` for a `chat` ask
+/// and `true` only for the owner's `cli` ask.
+#[tokio::test]
+async fn the_ask_log_line_marks_only_the_owner_ask_as_owner() {
+    capture_logs();
+    let chat = Seeded::new("chatlogcase");
+    let body = json!({ "question": "hello" }).to_string();
+    assert_eq!(
+        post_loopback(chat.state(), "chatlogcase", &body, &[])
+            .await
+            .0,
+        200
+    );
+    assert_eq!(chat.daemon.await.expect("daemon task")["origin"], "chat");
+
+    let owner = Seeded::new("ownerlogcase");
+    let file = TokenFile::new(0o600);
+    let state = owner.state().with_assistants_owner(Some(file.owner()));
+    assert_eq!(
+        post_tailnet(state, "ownerlogcase", OWNER, Some(TOKEN))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(owner.daemon.await.expect("daemon task")["origin"], "cli");
+
+    let logs = logged();
+    for (instance, flag) in [
+        ("chatlogcase", "owner=false"),
+        ("ownerlogcase", "owner=true"),
+    ] {
+        let line = logs
+            .lines()
+            .find(|l| {
+                l.contains("assistants: ask") && l.contains(&format!("instance=\"{instance}\""))
+            })
+            .unwrap_or_else(|| panic!("no ask line for {instance} in:\n{logs}"));
+        assert!(line.contains(flag), "`{flag}` missing from: {line}");
+    }
 }

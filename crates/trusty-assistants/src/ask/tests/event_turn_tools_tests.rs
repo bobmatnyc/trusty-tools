@@ -217,6 +217,18 @@ async fn a_turn_with_no_origin_keeps_todays_registry() {
     assert_unchanged(None);
 }
 
+/// #13140: a non-owner console turn (`chat`) keeps the full registry a turn
+/// with no origin had, the same tools offered, and no memory write tool.
+#[tokio::test]
+async fn a_chat_turn_keeps_the_full_tool_scope() {
+    let chat = Some(AskOrigin::Chat);
+    assert_eq!(scope_for(chat), ToolScope::Full);
+    assert_eq!(scope_for(chat), scope_for(None));
+    assert_eq!(names_for(chat, false), names_for(None, false));
+    assert_eq!(names_for(chat, true), names_for(None, true));
+    assert_unchanged(chat);
+}
+
 /// A stand-in tool; only its name matters.
 struct Named(&'static str);
 
@@ -375,6 +387,7 @@ async fn an_event_thread_is_read_only_whatever_the_origin() {
         Some(AskOrigin::Mcp),
         Some(AskOrigin::Plan),
         Some(AskOrigin::Event),
+        Some(AskOrigin::Chat),
         Some(AskOrigin::Unknown),
         None,
     ];

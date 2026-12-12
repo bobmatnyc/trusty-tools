@@ -214,7 +214,8 @@ async fn ask_returns_the_answer_and_holds_the_write_half_open() {
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
-        json!({ "protocol": 1, "question": "what is it?" })
+        // #13140: a non-owner ask names the console's `chat` origin.
+        json!({ "protocol": 1, "question": "what is it?", "origin": "chat" })
     );
     assert!(
         !seen.eof_before_reply,
@@ -245,7 +246,10 @@ async fn ask_with_a_thread_id_forwards_it_and_returns_the_files() {
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
-        json!({ "protocol": 4, "question": "save it", "files_session": "thr_0123456789abcdef" })
+        json!({
+            "protocol": 4, "question": "save it", "files_session": "thr_0123456789abcdef",
+            "origin": "chat"
+        })
     );
 }
 
@@ -283,12 +287,12 @@ async fn ask_forwards_the_window_thread_key() {
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
-        json!({ "protocol": 1, "question": "yes", "thread_key": "win-1" })
+        json!({ "protocol": 1, "question": "yes", "thread_key": "win-1", "origin": "chat" })
     );
 }
 
 /// #12945: the reported surface goes as its own field, apart from the
-/// question, and confers no owner origin.
+/// question, and confers no owner origin: the ask goes as `chat` (#13140).
 #[tokio::test]
 async fn ask_forwards_client_surface_as_metadata() {
     let fx = Fixture::new(&["izzie"]);
@@ -298,7 +302,10 @@ async fn ask_forwards_client_surface_as_metadata() {
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(
         daemon.await.expect("daemon task").request,
-        json!({ "protocol": 1, "question": "which client?", "client_surface": "tui" })
+        json!({
+            "protocol": 1, "question": "which client?", "client_surface": "tui",
+            "origin": "chat"
+        })
     );
 }
 

@@ -196,6 +196,44 @@ fn a_line_without_origin_still_reads_and_one_with_it_round_trips() {
     assert_eq!(turns.last(), Some(&record));
 }
 
+/// #13140 AC2: a plain ask from the console's non-owner channel records
+/// `chat` in the turn log, and an owner `ta ask` still records `cli`.
+#[tokio::test]
+async fn a_chat_origin_is_recorded_and_a_cli_ask_still_records_cli() {
+    use std::sync::Arc;
+
+    use super::{Scripted, empty_servers, text};
+    use crate::ask::{AskEngine, AskOrigin};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    for (question, origin) in [
+        ("from the console", AskOrigin::Chat),
+        ("from the terminal", AskOrigin::Cli),
+    ] {
+        let answer = AskEngine::new(home.clone(), Arc::new(Scripted::new(vec![text("ok")])))
+            .with_mcp_config(empty_servers(&tmp))
+            .with_origin(Some(origin))
+            .ask(question)
+            .await
+            .expect("the ask answers");
+        assert!(!answer.trim().is_empty(), "{origin:?}: no answer");
+    }
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    let recorded: Vec<_> = turns
+        .iter()
+        .map(|t| (t.question.as_str(), t.origin))
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            ("from the console", Some(AskOrigin::Chat)),
+            ("from the terminal", Some(AskOrigin::Cli)),
+        ]
+    );
+    let raw = std::fs::read_to_string(TurnLog::for_home(&home).path()).unwrap();
+    assert!(raw.contains(",\"origin\":\"chat\"}\n"), "{raw}");
+}
+
 /// See #12453 R2: a reconciliation could not name its turn because every
 /// `ask-turns.jsonl` line had no `turn_id` (read back as `null`). Each new
 /// line carries a non-empty one, distinct per turn.

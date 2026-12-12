@@ -193,7 +193,7 @@ fn the_wire_structs_match_the_source() {
         // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         // #12832 Dc4: `files_session`, sent at protocol 4; mirrored.
         // #12453: `origin`; the console sends `cli` only for the configured
-        // tailnet owner (`owner_origin::ask_origin`), else none.
+        // tailnet owner (`owner_origin::ask_origin`), else `chat` (#13140).
         [
             "protocol: u32",
             "question: String",
@@ -338,10 +338,21 @@ fn the_wire_shapes_are_pinned() {
         serde_json::to_value(&owner).expect("ser"),
         json!({"protocol": 1, "question": "q", "origin": "cli"})
     );
+    // #13140: a non-owner ask goes as `"origin": "chat"`, which the daemon
+    // declares and which is not its owner channel.
+    let chat = AskRequest {
+        origin: Some(AskOrigin::Chat),
+        ..owner
+    };
+    assert_eq!(
+        serde_json::to_value(&chat).expect("ser"),
+        json!({"protocol": 1, "question": "q", "origin": "chat"})
+    );
     declares(
         OWNER_TURNS,
         "#[serde(rename_all = \"snake_case\")]\npub enum AskOrigin {\n    /// `ta ask` at the owner's terminal: the owner channel.\n    Cli,",
     );
+    declares(OWNER_TURNS, "    Chat,\n");
     declares(OWNER_TURNS, "matches!(origin, Some(Self::Cli))");
     let answer = AskReply {
         protocol: 1,
@@ -565,22 +576,23 @@ fn a_bad_line_is_counted_not_fatal() {
 }
 
 /// #13138: a line `ta` wrote with `origin` is kept, not skipped as an
-/// unknown field. #13112: an ordinary turn is served with no `origin`, so
-/// neither line carries one.
+/// unknown field; #13140: a `chat` line too. #13112: an ordinary turn is
+/// served with no `origin`, so no line carries one.
 #[test]
 fn a_line_with_an_origin_is_kept_not_skipped() {
     let dir = tempfile::tempdir().expect("tempdir");
     let log = dir.path().join(TURN_LOG_FILE);
     let body = format!(
-        "{}\n{}\n",
+        "{}\n{}\n{}\n",
         line(1),
-        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#
+        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#,
+        r#"{"v":1,"at":"t3","question":"q","answer":"a","origin":"chat"}"#
     );
     std::fs::write(&log, body).expect("write");
     let tail = read_tail(&log, 10).expect("read");
-    assert_eq!((tail.total, tail.skipped), (2, 0));
+    assert_eq!((tail.total, tail.skipped), (3, 0));
     let origins: Vec<_> = tail.turns.iter().map(|t| t.origin.as_deref()).collect();
-    assert_eq!(origins, [None, None]);
+    assert_eq!(origins, [None, None, None]);
     let served = serde_json::to_value(&tail.turns).expect("serialize");
     assert!(served[1].get("origin").is_none(), "{served}");
     assert_eq!(served[1]["at"], "t2", "{served}");
