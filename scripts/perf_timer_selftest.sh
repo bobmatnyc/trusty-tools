@@ -569,6 +569,12 @@ PYSTUB
 	check "wt cwd: baseline comes from the worktree" \
 		grep -qx "baseline=$wt_p/testdata/drift/mem-search/baseline.json" "$bb/seen"
 
+	# PERF_REPO_ROOT wins over the walk up from the script (#12742): the
+	# state dir is created under it before the usage check rejects the mode.
+	bb_setup repo-root
+	PERF_REPO_ROOT="$bb/root" "$sut4" --no-such-mode >/dev/null 2>&1
+	check "repo root: PERF_REPO_ROOT overrides the derived root" test -d "$bb/root/.trusty-mpm/perf/timer-state"
+
 	# Pruning.
 	mkdir -p "$PERF/proc-mem" "$PERF/memory/sampler/timer-20200101T000000Z" \
 		"$PERF/memory/sampler/timer-20990101T000000Z" "$PERF/memory/sampler/hand-run"

@@ -181,6 +181,8 @@
 #   lib/perf_timer_status.sh (status, logs, pruning), lib/perf_timer_wt.sh
 #   (worktree refresh) and lib/perf_timer_routines.sh (R1, R2, R2b, R3) are
 #   sourced. Install, schedule and rollback: docs/reference/perf-monitoring-timer.md.
+#   launchd runs an install copy (scripts/perf_timer_install.sh) with
+#   PERF_REPO_ROOT set; REPO is derived by walking up only when it is unset.
 #
 # Test: `perf_timer_selftest.sh` (temp dir; fake pid, old boot time, due
 #   logic, busy gate, bound, group kill; runs no routine). Also `bash -n`,

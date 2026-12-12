@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  com.trusty.perf-monitoring - TEMPLATE. Render before install:
-    sed "s|__REPO__|<absolute repo root>|g" scripts/launchd/com.trusty.perf-monitoring.plist
-  __REPO__ is the absolute path of the main checkout; see
-  docs/reference/perf-monitoring-timer.md for the install and rollback steps.
+  com.trusty.perf-monitoring - TEMPLATE, rendered by
+  scripts/perf_timer_install.sh (__REPO__ = absolute path of the main
+  checkout, __BIN__ = the install copy, default
+  __REPO__/.trusty-mpm/perf/timer-bin). launchd runs the install copy, never
+  a checkout's scripts/; see docs/reference/perf-monitoring-timer.md.
 
-  Runs scripts/perf_timer.sh every 15 minutes: R1 process-memory sample
+  Runs perf_timer.sh every 15 minutes: R1 process-memory sample
   (every tick) and R2 daily sampler (03:00-06:59 local window, 20 min hard
   limit per tool), both read only, R2b daily search-lane drift, and R3
   two-week drift checkup (14 days after its last start, behind a busy-machine
@@ -33,7 +34,7 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>__REPO__/scripts/perf_timer.sh</string>
+		<string>__BIN__/perf_timer.sh</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>__REPO__</string>
@@ -55,6 +56,8 @@
 	<dict>
 		<key>PATH</key>
 		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>PERF_REPO_ROOT</key>
+		<string>__REPO__</string>
 	</dict>
 	<key>StandardOutPath</key>
 	<string>__REPO__/.trusty-mpm/perf/timer-launchd.log</string>

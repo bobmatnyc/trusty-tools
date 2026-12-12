@@ -13,7 +13,15 @@
 | `scripts/lib/perf_timer_routines.sh` | R1, R2, R2b, R3 |
 | `scripts/perf_proc_mem_sample.py` | R1 sampler |
 | `scripts/perf_timer_selftest.sh` | Self-test (temp dirs and stubs only) |
+| `scripts/perf_timer_install.sh` | Installs the copy launchd runs and renders the plist |
+| `scripts/perf_timer_install_selftest.sh` | Installer self-test |
 | `scripts/launchd/com.trusty.perf-monitoring.plist` | launchd template |
+
+## Where the code comes from
+
+- **Install copy** (`.trusty-mpm/perf/timer-bin/`, written by `perf_timer_install.sh`): the dispatcher, `lib/`, the R1 sampler and the self-test, taken from one commit; `SOURCE_COMMIT` holds its sha. launchd runs only this copy, with `PERF_REPO_ROOT` set to the main checkout. It changes only when someone reinstalls.
+- **Timer worktree** (`.trusty-mpm/perf/timer-checkout/`, detached at `origin/main`, refreshed daily): the R2, R2b and R3 scripts (`perf_sampler.sh`, `drift_test_mem_search.py` and its libs), `perf_status_write.sh` and `testdata/`.
+- **Main checkout**: the cwd of every routine and the home of `.trusty-mpm/perf/`. No timer code runs from it, except the status writer when the worktree is missing.
 
 ## Schedule and routines
 
@@ -44,48 +52,51 @@ The job signals only processes it started. R1, R2 and status writes run under `b
 
 ## Where it writes
 
-Everything goes under `<repo>/.trusty-mpm/perf/` (gitignored; `PERF_DIR` overrides it):
+Everything goes under `<repo>/.trusty-mpm/perf/` (excluded locally through `.git/info/exclude`, not by `.gitignore`; `PERF_DIR` overrides it):
 
 - `timer.log` (trimmed to 2000 lines over 1 MiB), `timer-launchd.log` (cleared over 64 KiB)
 - `status.json`, through `scripts/perf_status_write.sh`
 - `timer-state/` (lock, day stamps, R3 start stamp, group pid files)
 - `proc-mem/<YYYY-MM>.ndjson` and `proc-mem/findings.ndjson` (R1; newest 6 months kept)
 - `<tool>/sampler/timer-<UTC>/` (R2), `drift-daily/` (R2b), `drift-checkup/` (R3); removed after 90 days
-- `timer-checkout/`, the detached worktree
+- `timer-checkout/`, the detached worktree; `timer-bin/` and `timer-bin.prev/`, the install copy and the previous one
 
 R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
 
-## Install
+## Install and upgrade
 
-1. Create the timer worktree from the main checkout: `git worktree add --detach .trusty-mpm/perf/timer-checkout origin/main`.
-2. Render the template:
+1. Create the timer worktree once, from the main checkout: `git worktree add --detach .trusty-mpm/perf/timer-checkout origin/main`.
+2. From a clean checkout at the commit to install (the main checkout or any worktree), run:
 
    ```bash
-   repo="$(git rev-parse --show-toplevel)"
-   sed "s|__REPO__|$repo|g" scripts/launchd/com.trusty.perf-monitoring.plist \
-     >"${TMPDIR:-/tmp}/com.trusty.perf-monitoring.plist"
-   plutil -lint "${TMPDIR:-/tmp}/com.trusty.perf-monitoring.plist"
+   scripts/perf_timer_install.sh --plist-out "$TMPDIR/com.trusty.perf-monitoring.plist"
+   plutil -lint "$TMPDIR/com.trusty.perf-monitoring.plist"
    ```
 
+   The script copies the timer files from that commit into `<main checkout>/.trusty-mpm/perf/timer-bin` (a temp dir, then a rename; the old copy becomes `timer-bin.prev`), records the sha in `SOURCE_COMMIT`, and renders the plist (`__REPO__` = main checkout, `__BIN__` = install dir). `--repo` and `--dest` override both. It never runs `launchctl` and never writes `~/Library/LaunchAgents`; it prints those steps.
 3. Optional: to delay the first R3 by 14 days, write `date +%s` to `.trusty-mpm/perf/timer-state/r3-last`.
-4. Copy the rendered file to `~/Library/LaunchAgents/` and run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.perf-monitoring.plist`.
+4. Operator: copy the rendered plist to `~/Library/LaunchAgents/` and run the printed `launchctl bootout` and `launchctl bootstrap gui/$(id -u) ...` commands.
 5. Verify: `launchctl print gui/$(id -u)/com.trusty.perf-monitoring` shows `run interval = 900`. After the first tick, `timer.log` holds an R1 line and `status.json` is updated.
+
+An upgrade is step 2 alone: the next tick runs the new copy. Re-bootstrap only when the plist changed.
 
 ## Rollback
 
-1. `launchctl bootout gui/$(id -u)/com.trusty.perf-monitoring`. A running R2b or R3 group stops within about 25 s.
-2. If `timer-state/r3.pgid` or `r2b.pgid` still exists, check the leader with `ps -o pid,lstart -p <pgid>` against the recorded start time, then `kill -KILL -<pgid>`.
-3. Remove the plist from `~/Library/LaunchAgents/`.
-4. Left-over `drift-*-test-*` palaces: the next R3 run removes those older than 1 h; otherwise delete them by hand.
-5. Optional: `git worktree remove .trusty-mpm/perf/timer-checkout`. The data under `.trusty-mpm/perf/` stays.
+1. To return to the previous code: `mv timer-bin timer-bin.bad && mv timer-bin.prev timer-bin` inside `.trusty-mpm/perf/`, between ticks.
+2. To stop the job: `launchctl bootout gui/$(id -u)/com.trusty.perf-monitoring`. A running R2b or R3 group stops within about 25 s.
+3. If `timer-state/r3.pgid` or `r2b.pgid` still exists, check the leader with `ps -o pid,lstart -p <pgid>` against the recorded start time, then `kill -KILL -<pgid>`.
+4. Remove the plist from `~/Library/LaunchAgents/`.
+5. Left-over `drift-*-test-*` palaces: the next R3 run removes those older than 1 h; otherwise delete them by hand.
+6. Optional: remove `timer-bin/` and `git worktree remove .trusty-mpm/perf/timer-checkout`. The data under `.trusty-mpm/perf/` stays.
 
 ## Test
 
-`./scripts/perf_timer_selftest.sh` runs every case in temp dirs with fake clocks, stub routines and temp git repos; it starts no daemon and runs no drift test. `./scripts/perf_proc_mem_sample.py --selftest` covers the R1 parsers and rules. The dispatcher's `--dry-run-r3`, `--dry-run-r2b`, `--dry-run-r2` and `--dry-run-wt` modes run one path against a `PERF_DIR` with stubs.
+`./scripts/perf_timer_selftest.sh` runs every case in temp dirs with fake clocks, stub routines and temp git repos; it starts no daemon and runs no drift test. `./scripts/perf_proc_mem_sample.py --selftest` covers the R1 parsers and rules. `./scripts/perf_timer_install_selftest.sh` installs from a temp repo and runs the copy. The dispatcher's `--dry-run-r3`, `--dry-run-r2b`, `--dry-run-r2` and `--dry-run-wt` modes run one path against a `PERF_DIR` with stubs.
 
 ## Accepted gaps
 
 - While R3 runs (up to an hour), other ticks are skipped, so R1 has a gap.
+- The install swap is two renames; a tick that starts between them fails to start, and the next tick runs normally.
 - A night the host sleeps from before the window until after the next midnight is not reported as a skipped R2 or R2b.
 - A SIGTERM between the R3 runner's start and its trap line exits without forwarding; launchd's group kill or the next tick's orphan reap covers it.
 - If writing `timer-state/r3-first-due` fails, a stamp-less overdue skip stays silent.
