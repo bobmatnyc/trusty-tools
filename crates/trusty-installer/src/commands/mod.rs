@@ -75,6 +75,7 @@ pub mod status;
 #[cfg(test)]
 mod dead_addr;
 // #4246: stub servers + stubbed data dir shared by the probe/verify tests.
+pub mod python_prereq; // #13349
 #[cfg(test)]
 pub mod test_support;
 pub mod tmux_gap;
