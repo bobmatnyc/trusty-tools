@@ -4,8 +4,8 @@ Why: a phone drops an SSE connection that is quiet for long, and a live ask
 can take 90 s with no byte sent. The ask must also finish and store when the
 browser leaves mid-ask (owner ruling: the browser leaving never cancels it).
 What: ``SlowConsole`` is a fake console whose ask answers once ``answer`` is
-set. ``KeepaliveTests`` runs an ask of ten keepalive periods and reads the
-events with their arrival times; the period is scaled down (0.2 s for the real
+set. ``KeepaliveTests`` holds the ask until the client has read nine keepalive
+events and reads the events with their arrival times; the period is scaled down (0.2 s for the real
 5 s), so no test waits 90 s. ``DisconnectTests`` closes the stream in the
 middle of the ask, then lets the console answer, and reads the stored turn.
 Run: ``python3 -m unittest -v test_keepalive`` from this directory.
@@ -21,7 +21,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -97,8 +97,12 @@ class SlowCase(ChatCase):
         return next(t for t in item["turns"] if t["turn_id"] == turn_id)
 
 
-def read_events(resp: http.client.HTTPResponse) -> list[tuple[float, str, dict[str, Any]]]:
-    """Every event up to the end of the stream, each with the monotonic time its ``event:`` line arrived."""
+def read_events(resp: http.client.HTTPResponse,
+                on_event: Callable[[list[str]], None] = lambda _names: None) -> list[tuple[float, str, dict[str, Any]]]:
+    """Every event up to the end of the stream, each with the monotonic time its ``event:`` line arrived.
+
+    ``on_event`` gets the event names so far after each event.
+    """
     events: list[tuple[float, str, dict[str, Any]]] = []
     name, at = "", 0.0
     for raw in iter(resp.readline, b""):
@@ -107,6 +111,7 @@ def read_events(resp: http.client.HTTPResponse) -> list[tuple[float, str, dict[s
             name, at = line[len("event: "):], time.monotonic()
         elif line.startswith("data: "):
             events.append((at, name, json.loads(line[len("data: "):])))
+            on_event([e[1] for e in events])
     return events
 
 
@@ -118,8 +123,14 @@ class KeepaliveTests(SlowCase):
         self.addCleanup(conn.close)
         self.assertTrue(self.fake.asked.wait(WAIT), "the console never got the ask")
         started = time.monotonic()
-        threading.Timer(PERIOD * PERIODS, self.fake.answer.set).start()
-        events = read_events(resp)
+
+        def answer_after_enough(names: list[str]) -> None:
+            # #13419: the ask ends on events received, not wall time, so a slow runner cannot cut it short.
+            # A stream with no keepalive leaves the console waiting until its WAIT * 3 cap, then fails below.
+            if names.count("keepalive") >= PERIODS - 1:
+                self.fake.answer.set()
+
+        events = read_events(resp, answer_after_enough)
         names = [e[1] for e in events]
         self.assertEqual(names[-2:], ["chunk", "done"], names)
         before = names[:names.index("chunk")]
