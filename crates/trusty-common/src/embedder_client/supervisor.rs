@@ -426,6 +426,18 @@ pub(super) async fn spawn_child(
     config: &SupervisorConfig,
     kind: SpawnKind,
 ) -> Result<(Child, StdioEmbedderClient)> {
+    let call_timeout = super::stdio::embed_call_timeout();
+    spawn_child_with_call_timeout(binary_path, config, kind, call_timeout).await
+}
+
+/// [`spawn_child`] with an explicit per-call timeout for the client (#12582).
+/// Test: `cold_probe_slower_than_the_call_timeout_still_succeeds`.
+async fn spawn_child_with_call_timeout(
+    binary_path: &Path,
+    config: &SupervisorConfig,
+    kind: SpawnKind,
+    call_timeout: Duration,
+) -> Result<(Child, StdioEmbedderClient)> {
     // Forward resolved ONNX batch size (issue #747 Fix C).
     if let Some(bs) = config.sidecar_batch_size {
         tracing::debug!(
@@ -455,7 +467,7 @@ pub(super) async fn spawn_child(
         .take()
         .context("child stdout handle missing (expected Stdio::piped)")?;
 
-    let client = StdioEmbedderClient::new(stdin, stdout);
+    let client = StdioEmbedderClient::with_call_timeout(stdin, stdout, call_timeout);
 
     // Startup probe: send an empty embed request and wait up to
     // `startup_timeout_secs` for a response. An empty batch short-circuits

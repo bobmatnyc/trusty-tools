@@ -285,11 +285,21 @@ impl StdioEmbedderClient {
     /// immediately.
     /// Test: indirectly covered by every test that constructs and calls the client.
     pub fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
+        Self::with_call_timeout(stdin, stdout, embed_call_timeout())
+    }
+
+    /// [`Self::new`] with an explicit per-call timeout instead of the cached
+    /// `TRUSTY_EMBEDDERD_CALL_TIMEOUT_SECS` value (#12582: tests set it
+    /// without touching process-global env).
+    pub(super) fn with_call_timeout(
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+        timeout: Duration,
+    ) -> Self {
         let stdin = Arc::new(Mutex::new(stdin));
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let inflight = Arc::new(Semaphore::new(embed_inflight()));
         let next_id = Arc::new(AtomicU64::new(1));
-        let timeout = embed_call_timeout();
         let last_device: Arc<std::sync::Mutex<Option<String>>> =
             Arc::new(std::sync::Mutex::new(None));
         // PR #3560 MEDIUM fix: not retained on the struct — only
