@@ -50,8 +50,8 @@ pub(crate) struct VectorLaneBlocked {
 /// (#13406). The handler answers `503 vector_unavailable`, the #5068 family
 /// callers already branch on, with `reason` naming what is missing.
 /// What: `reason` is `no_vector_store`, `no_query_vector` (no embedder wired,
-/// so the query has no vector) or `no_vectors` (the corpus holds chunks and
-/// the store holds no vector).
+/// so the query has no vector) or `no_vectors` (the store holds no vector and
+/// the durable corpus holds chunks, or its count cannot be read).
 /// Test: `a_semantic_query_with_no_vector_store_is_503_not_an_empty_page`,
 /// `a_semantic_query_with_no_query_vector_is_503_not_an_empty_page`,
 /// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
@@ -76,6 +76,33 @@ impl CodeIndexer {
         })
     }
 
+    /// Whether the corpus holds a chunk; `None` when that cannot be read.
+    ///
+    /// Why: #13406 — the in-memory map reads empty after idle eviction, and
+    /// `chunk_count`'s `try_read` reads 0 under a held write lock, so either
+    /// let an index with chunks and no vectors answer an empty `200`.
+    /// What: the durable corpus count (the source `bm25_truncation` and the
+    /// status path read for an evicted index); `None` when the corpus failed
+    /// to open or the count errors. With no corpus wired the map is the
+    /// index, read under an awaited read lock.
+    /// Test: `a_semantic_query_over_evicted_chunks_with_no_vectors_is_503_not_an_empty_page`,
+    /// `a_semantic_query_over_an_empty_index_is_an_empty_200`.
+    async fn corpus_has_chunks(&self) -> Option<bool> {
+        if self.corpus_open_failed {
+            return None;
+        }
+        let Some(corpus) = self.corpus.as_ref() else {
+            return Some(!self.chunks.read().await.is_empty());
+        };
+        let count = corpus
+            .chunk_count()
+            .inspect_err(
+                |e| tracing::warn!(index = %self.index_id, "vector_only: corpus count: {e:#}"),
+            )
+            .ok()?;
+        Some(count > 0)
+    }
+
     /// Answer a semantic-stage query from the vector lane alone.
     ///
     /// Why: a caller that picked the semantic stage asked for ranking by
@@ -89,13 +116,15 @@ impl CodeIndexer {
     /// Errors with [`VectorLaneBlocked`] when the vector gate is blocked, with
     /// [`VectorLaneUnavailable`] when no store is wired, `embedding` is `None`,
     /// or the lane found nothing because the store holds no vector for a
-    /// non-empty corpus, and when the vector lane or the durable corpus read
-    /// fails. An empty page means the lane ran and matched nothing.
+    /// non-empty or unreadable durable corpus, and when the vector lane or the
+    /// durable corpus read fails. An empty page means the lane ran and matched
+    /// nothing.
     /// Test: `semantic_stage_ranks_by_vector_similarity_only`,
     /// `semantic_stage_differs_from_hybrid_search`,
     /// `search_semantic_stage_skips_kg_expansion`,
     /// `search_semantic_refuses_a_vector_blocked_index`,
-    /// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
+    /// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`,
+    /// `a_semantic_query_over_evicted_chunks_with_no_vectors_is_503_not_an_empty_page`.
     pub(super) async fn vector_only(
         &self,
         query: &SearchQuery,
@@ -123,8 +152,12 @@ impl CodeIndexer {
             .vector_search_timed(vector, want, query, &mut clock)
             .await?;
         // #13406: no hit over a corpus the store holds no vector for means the
-        // lane had nothing to search, not that nothing matched.
-        if hits.is_empty() && store.len().await? == 0 && self.chunk_count() > 0 {
+        // lane had nothing to search, not that nothing matched. An unknown
+        // corpus count refuses too.
+        if hits.is_empty()
+            && store.len().await? == 0
+            && self.corpus_has_chunks().await != Some(false)
+        {
             return Err(self.lane_unavailable("no_vectors"));
         }
         clock.enter(QueryPhase::Fusion);
