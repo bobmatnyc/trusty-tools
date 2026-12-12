@@ -541,7 +541,11 @@ async fn a_disconnect_then_connect_keeps_the_browser_grant() {
     );
     drop(first);
     tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(listed(state).await, 1, "a disconnect must not end the grant");
+    assert_eq!(
+        listed(state).await,
+        1,
+        "a disconnect must not end the grant"
+    );
 
     // Any agent connects again, by default or naming the profile: the same grant, no click.
     for hello in [
