@@ -67,11 +67,28 @@ class RelayCase(unittest.TestCase):
         self.addCleanup(p.stop)
         os.environ.pop("TASK_TAG_MODE", None)
 
-    def test_warn_is_default_and_logs_a_miss(self):
-        code, msg = task_tag.relay_check("do the thing", kind="task-assign", session="tm-x")
+    def test_explicit_warn_delivers_and_logs_a_miss(self):
+        """#13308: only `task_ref_mode = "warn"` delivers an untagged relay, with the WARN line."""
+        env = self.config('[pm]\ntask_ref_mode = "warn"\n')
+        # #13308: conftest pins task_tag.config_file, so point it at this file, not just the env.
+        with mock.patch.object(task_tag, "config_file", lambda: self.cfg_path):
+            code, msg = task_tag.relay_check("do the thing", kind="task-assign", session="tm-x")
         self.assertEqual((code, msg[:4]), (0, "WARN"))
         rec = json.loads(open(os.path.join(self.tmp.name, "task-compliance.jsonl")).readline())
         self.assertEqual((rec["kind"], rec["who"]), ("relay", "tm-x"))
+
+    def test_refuse_is_default_on_an_empty_or_absent_config(self):
+        """#13308: with no [pm] task_ref_mode key, an untagged relay is refused (relay-check exits 3)."""
+        cli = [sys.executable, os.path.join(SCRIPTS, "task_tag.py")]
+        absent = os.path.join(self.tmp.name, "absent")
+        os.makedirs(os.path.join(absent, ".trusty-mpm"), exist_ok=True)
+        for body in ("", "[pm]\nx = 1\n", None):   # config() rewrites one file, so each env is built in turn
+            env = dict(self.env, TRUSTY_MPM_CONFIG_DIR=absent) if body is None else self.config(body)
+            out = subprocess.run(cli + ["mode"], env=env, capture_output=True, text=True)
+            self.assertEqual((out.stdout, out.stderr), ("refuse\n", ""), body)
+            check = cli + ["relay-check", "--kind", "task-assign", "--", "do it"]
+            self.assertEqual(subprocess.run(check, env=env, capture_output=True).returncode, 3)
+        self.assertEqual(task_tag.DEFAULT_MODE, "refuse")
 
     def test_refuse_mode_refuses_only_untagged_task_assign(self):
         r = lambda text, **kw: task_tag.relay_check(text, mode_override="refuse", **kw)[0]
@@ -92,7 +109,8 @@ class RelayCase(unittest.TestCase):
         """#12897: tm's config.toml under a temp config dir; returns the env that points at it."""
         cfg = os.path.join(self.tmp.name, "cfg")
         os.makedirs(os.path.join(cfg, ".trusty-mpm"), exist_ok=True)
-        with open(os.path.join(cfg, ".trusty-mpm", "config.toml"), "w", encoding="utf-8") as f:
+        self.cfg_path = os.path.join(cfg, ".trusty-mpm", "config.toml")
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
             f.write(body)
         return dict(self.env, TRUSTY_MPM_CONFIG_DIR=cfg)
 
@@ -118,23 +136,24 @@ class RelayCase(unittest.TestCase):
 
     # #12897: one config.toml, one mode on every surface: (file, mode, fault named). The same rows run in
     # trusty-mpm core::task_ref (daemon and PM hook) and trusty-architect tests/tasks_w3d2_tag.rs.
+    # #13308: a row the default decides (no key, or a fault) is refuse; an explicit warn is checked below.
     MODE_CASES = (
         ('[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
         ('pm.task_ref_mode = "refuse"\n', "refuse", False),
         ('pm = { task_ref_mode = "refuse" }\n', "refuse", False),
         ('[pm]\ntask_ref_mode = "refuse"\n[other]\nbroken = \n', "refuse", False),
-        ('[pm]\ntask_ref_mode = "refuse"\n[pm]\nx = 1\n', "warn", True),
-        (None, "warn", False),
-        ("[pm]\nx = 1\n", "warn", False),
-        ('[pm]\ntask_ref_mode = "Refuse"\n', "warn", True),
-        ('[tool]\npm.task_ref_mode = "refuse"\n', "warn", False),
-        ('[pm\ntask_ref_mode = "refuse"\n', "warn", True),
-        ('[pm]\ntask_ref_mode = "refuse"\ntask_ref_mode = "warn"\n', "warn", True),
+        ('[pm]\ntask_ref_mode = "refuse"\n[pm]\nx = 1\n', "refuse", True),
+        (None, "refuse", False),
+        ("[pm]\nx = 1\n", "refuse", False),
+        ('[pm]\ntask_ref_mode = "Refuse"\n', "refuse", True),
+        ('[tool]\npm.task_ref_mode = "refuse"\n', "refuse", False),
+        ('[pm\ntask_ref_mode = "refuse"\n', "refuse", True),
+        ('[pm]\ntask_ref_mode = "refuse"\ntask_ref_mode = "warn"\n', "refuse", True),
         # #12968: values that span lines, a BOM, an unclosed value (same rows as the Rust tables).
         ('[pm]\nl = [\n  [1, 2],\n  "a]",\n]\ntask_ref_mode = "refuse"\n', "refuse", False),
         ('[tool]\ndoc = """\n[pm]\nx = 1\n"""\n[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
         ('\ufeff[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
-        ('[pm]\ndoc = """\ntask_ref_mode = "refuse"\n', "warn", True),
+        ('[pm]\ndoc = """\ntask_ref_mode = "refuse"\n', "refuse", True),
     )
 
     def test_mode_read_agrees_with_the_daemon_on_every_form(self):
@@ -153,7 +172,8 @@ class RelayCase(unittest.TestCase):
         """#12897: a datg state's config.task_mode no longer overrides [pm] task_ref_mode."""
         import datg_task
         env = self.config('[pm]\ntask_ref_mode = "warn"\n')
-        with mock.patch.dict(os.environ, {"TRUSTY_MPM_CONFIG_DIR": env["TRUSTY_MPM_CONFIG_DIR"]}):
+        # #13308: conftest pins task_tag.config_file, so point it at this file, not just the env.
+        with mock.patch.object(task_tag, "config_file", lambda: self.cfg_path):
             self.assertEqual(datg_task.task_mode({"config": {"task_mode": "refuse"}}), "warn")
 
     def test_mode_comes_from_the_config_and_names_removed_settings(self):
@@ -166,13 +186,16 @@ class RelayCase(unittest.TestCase):
         self.assertIn("task_tag: TASK_TAG_MODE is removed and ignored", out.stderr)
         bad = self.config('[pm]\ntask_ref_mode = "strict"\n')
         out = run(bad, "mode")
-        self.assertEqual(out.stdout, "warn\n")
+        # #13308: a fault takes the default, and the default is refuse; no fault downgrades to warn.
+        self.assertEqual(out.stdout, "refuse\n")
         self.assertEqual(out.stderr, 'task_tag: [pm] task_ref_mode is "strict", not "warn" or "refuse"; '
-                                     "using the default (warn)\n")
+                                     "using the default (refuse)\n")
         broken = dict(self.env, TRUSTY_MPM_CONFIG_DIR="relative/dir")
         out = run(broken, "mode")
-        self.assertEqual(out.stdout, "warn\n")
+        self.assertEqual(out.stdout, "refuse\n")
         self.assertIn("could not be read", out.stderr)
+        warn = self.config('[pm]\ntask_ref_mode = "warn"\n')
+        self.assertEqual((run(warn, "mode").stdout, run(warn, "mode").stderr), ("warn\n", ""))
 
     def test_pulse_tag_text_does_not_trip_the_ruling_test(self):
         msg = {"kind": "progress", "text": "working\nTask: ar-T0b@1110 | done: chose which path | remaining: approve? no"}
@@ -196,7 +219,8 @@ class RelayCase(unittest.TestCase):
         self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "--", "do it"], env=env, capture_output=True).returncode, 3)
         self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "--owner", "do it"], env=env, capture_output=True).returncode, 0)
         self.assertEqual(subprocess.run(cli + ["--bogus", "x"], env=env, capture_output=True).returncode, 2)
-        old = dict(self.config(""), TASK_TAG_MODE="refuse")   # removed: named, ignored, so warn sends
+        # #13308: removed TASK_TAG_MODE is named and ignored, so the config's explicit warn sends.
+        old = dict(self.config('[pm]\ntask_ref_mode = "warn"\n'), TASK_TAG_MODE="refuse")
         self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "do it"], env=old, capture_output=True).returncode, 0)
 
 

@@ -27,7 +27,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values.\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\nITEMS (open/answered)\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -45,7 +45,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -63,7 +63,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nREMINDERS DUE, act on them this turn; <OWNER> acks with `ack <id>`: zq-T01#1 ping the vendor about the widget \\u00b7 zq-T01#2 still pending, past due\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\n    remind #1 2026-12-02T09:00Z [fired] ping the vendor about the widget\\n    remind #2 2026-12-02T10:00Z [pending] still pending, past due\\n    remind #3 2026-12-09T10:00Z [pending] not due yet\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -81,7 +81,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -99,7 +99,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -117,7 +117,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -135,7 +135,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -153,7 +153,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\"}}",
    "stderr": "",
@@ -171,7 +171,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nREMINDERS DUE, act on them this turn; <OWNER> acks with `ack <id>`: zq-T01#1 due\"}}",
    "stderr": "",
@@ -190,7 +190,7 @@
     "CLAUDE_PROJECT_DIR": "{tmp}/proj",
     "DATG_SESSION": "pm-a"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py --session pm-a <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST pm-a (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/pm-a/archive.jsonl\"}}",
    "stderr": "",
@@ -213,7 +213,7 @@
     "CLAUDE_PROJECT_DIR": "{tmp}/proj",
     "DATG_SESSION": "pm-b"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST pm-b (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -232,7 +232,7 @@
     "CLAUDE_PROJECT_DIR": "{tmp}/proj",
     "DATG_STATE_DIR": "{tmp}/elsewhere"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/elsewhere/archive.jsonl\"}}",
    "stderr": "",
@@ -251,7 +251,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: fx-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP fx-G01 Ship the thing; OPEN fx-A01,fx-D02,fx-D03,fx-D04,fx-D05; ANSWERED fx-D01\\nREMINDERS DUE, act on them this turn; <OWNER> acks with `ack <id>`: fx-T02#1 nudge the reviewer \\u00b7 fx-T01#1 check CI\\nIL DIGEST fx (fx) v25 written_at=2026-11-18T11:20Z IL=fresh ctx_before_clear=150k\\nSESSION\\n  task: Ship the thing\\n  next: write the spec\\n  waiting_on owner: review (since 2026-11-18T11:19Z)\\n  owed (1/8):\\n  owed: ci = green @ run 12\\n  agents: agt [fx-G01] parser\\n  cron c1 [*/5 * * * *] poll\\n  ref spec: local/briefs/spec.md\\n  ctx_use: active 40% stale 20% ctx 150000 at 2026-11-18T11:19Z keep: keep this\\nGOALS\\n  fx-G01 -> G9 r1 Ship the thing -> v1 is out\\n  fx-G02 r2 Handle ad-hoc tasks (standing)\\n  fx-G03 r8 Later: tidy the docs\\nITEMS (open/answered)\\n  fx-D01 [answered] Which path? caf\\u00e9 \\u2713 | answer: Fast\\n  fx-A01 [open] Owner: sign the form | rec: done\\n  fx-D02 [open] esc drift: scope creeping\\n  fx-D03 [open] Extra decision one\\n  fx-D04 [open] Extra decision two\\n  fx-D05 [open] Extra decision three\\n  fx-D06 [open] Extra decision four\\n  fx-D07 [open] Extra decision five\\nTASKS (open/running)\\n  fx-T01 [open] P2 fx-G01 Write the spec | pct 40 est 2h rem 1h tok act 12k/3.2k est 20k/5.0k x0.6/0.6 [opus] prog 348h ago STALE\\n    done_when: spec merged; see local/briefs/2026-11-01-spec.md\\n    remind #1 2026-11-19T12:00Z [pending] check CI\\n  fx-T02 [open] P4 fx-G02 Port the parser | pct - est - rem - prog 348h ago STALE\\n    done_when: tests green\\n    remind #1 2026-11-18T12:00Z every 14d [pending] nudge the reviewer\\n  fx-T04 [open] P2 fx-G01 Review the parser output against the spec examples | pct - est - rem - prog 348h ago STALE\\n    done_when: examples reviewed; notes filed in the brief\\n  fx-T05 [open] P4 fx-G02 Draft the migration plan for the old ledger | pct - est - rem - prog 348h ago STALE\\n    done_when: plan reviewed by the owner\\n  fx-T06 [open] P2 fx-G01 Benchmark the digest on the large ledger | pct - est - rem - prog 348h ago STALE\\n    done_when: numbers in the report\\n  fx-T07 [open] P4 fx-G02 Write the runbook for lock timeouts | pct - est - rem - prog 348h ago STALE\\n    done_when: runbook merged\\n  fx-T08 [open] P5 fx-G03 Audit the log rotation edge cases | pct - est - rem - prog 348h ago STALE\\n    done_when: edge cases listed with tests\\nRECENT\\n  2026-11-18T11:12Z fx-D02 drift drift: scope creeping\\n  2026-11-18T11:16Z fx-D01 answered Which path? caf\\u00e9 \\u2713\\n  2026-11-18T11:17Z fx-D02 escalated drift: scope creeping\\n  2026-11-18T11:20Z fx-T03 done \\u65e5\\u672c\\u8a9e task with \\u00fcnicode\\nRECENT ACTIONS (last 20, newest last)\\n  2026-11-01T09:00Z tm-architect: old action | goal: fx-G01 | refs: issue #2\\n  2026-11-18T11:18Z tm-architect: recorded the spec decision | owner: \\\"go ahead\\\" | ev: PR #1 | goal: fx-G01 | refs: PR #1\\n  2026-11-18T11:18Z tm-architect: second action\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\\n  brief: local/briefs/2026-11-01-spec.md\\n  brief: local/briefs/spec.md\"}}",
    "stderr": "",
@@ -272,7 +272,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -290,7 +290,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -308,7 +308,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -326,7 +326,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -344,7 +344,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -362,7 +362,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -378,7 +378,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -396,7 +396,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -412,7 +412,7 @@
    },
    "stdin": "{\"hook_event_name\": \"SessionStart\", \"cwd\": \"{tmp}/proj\"}",
    "env": {},
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -428,7 +428,7 @@
    },
    "stdin": "{\"hook_event_name\": \"SessionStart\", \"cwd\": 5}",
    "env": {},
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -444,7 +444,7 @@
    },
    "stdin": "{\"hook_event_name\": \"SessionStart\"}",
    "env": {},
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": "proj",
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -462,7 +462,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
    "stderr": "",
@@ -480,7 +480,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -498,7 +498,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
    "stderr": "",
@@ -522,7 +522,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
    "stderr": "",
@@ -547,7 +547,7 @@
     "CLAUDE_PROJECT_DIR": "{tmp}/proj",
     "DATG_SESSION": "pm-x"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
    "stderr": "",
@@ -572,7 +572,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names non-active goal zq-G02. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names unknown or closed task zq-T09. (warn mode)\"}}",
    "stderr": "",
@@ -600,7 +600,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
    "stderr": "",
@@ -627,7 +627,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
    "stderr": "",
@@ -725,7 +725,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -743,7 +743,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -761,7 +761,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -779,7 +779,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
    "stderr": "",
@@ -803,7 +803,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -821,7 +821,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -839,7 +839,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -857,7 +857,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -875,7 +875,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -893,7 +893,7 @@
     "CLAUDE_PROJECT_DIR": "{tmp}/proj",
     "DATG_SESSION": "pm-x"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -916,7 +916,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -940,7 +940,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "datg: log write failed ([Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/log.jsonl')\n",
@@ -967,7 +967,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -990,7 +990,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1011,7 +1011,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1030,7 +1030,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1047,7 +1047,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1065,7 +1065,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1083,7 +1083,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1101,7 +1101,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1119,7 +1119,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",
@@ -1137,7 +1137,7 @@
    "env": {
     "CLAUDE_PROJECT_DIR": "{tmp}/proj"
    },
-   "task_ref_mode": null,
+   "task_ref_mode": "warn",
    "cwd": null,
    "stdout": "",
    "stderr": "",

@@ -184,7 +184,9 @@ const RELAY_MSG: &str =
 /// named)`. The same rows run in trusty-mpm `core::task_ref` (daemon and PM
 /// hook) and in `python/trusty-architect/tests/test_task_tag.py` (relay.sh).
 /// #12968: the last four rows are values that span lines, a BOM, and an
-/// unclosed value.
+/// unclosed value. #13308: a row the default decides (no key, or a fault)
+/// is `refuse`; an explicit `warn` is checked in
+/// `read_mode_names_each_removed_setting`.
 const MODE_CASES: [(Option<&str>, &str, bool); 15] = [
     (Some("[pm]\ntask_ref_mode = \"refuse\"\n"), "refuse", false),
     (Some("pm.task_ref_mode = \"refuse\"\n"), "refuse", false),
@@ -200,21 +202,21 @@ const MODE_CASES: [(Option<&str>, &str, bool); 15] = [
     ),
     (
         Some("[pm]\ntask_ref_mode = \"refuse\"\n[pm]\nx = 1\n"),
-        "warn",
+        "refuse",
         true,
     ),
-    (None, "warn", false),
-    (Some("[pm]\nx = 1\n"), "warn", false),
-    (Some("[pm]\ntask_ref_mode = \"Refuse\"\n"), "warn", true),
+    (None, "refuse", false),
+    (Some("[pm]\nx = 1\n"), "refuse", false),
+    (Some("[pm]\ntask_ref_mode = \"Refuse\"\n"), "refuse", true),
     (
         Some("[tool]\npm.task_ref_mode = \"refuse\"\n"),
-        "warn",
+        "refuse",
         false,
     ),
-    (Some("[pm\ntask_ref_mode = \"refuse\"\n"), "warn", true),
+    (Some("[pm\ntask_ref_mode = \"refuse\"\n"), "refuse", true),
     (
         Some("[pm]\ntask_ref_mode = \"refuse\"\ntask_ref_mode = \"warn\"\n"),
-        "warn",
+        "refuse",
         true,
     ),
     (
@@ -234,7 +236,7 @@ const MODE_CASES: [(Option<&str>, &str, bool); 15] = [
     ),
     (
         Some("[pm]\ndoc = \"\"\"\ntask_ref_mode = \"refuse\"\n"),
-        "warn",
+        "refuse",
         true,
     ),
 ];
@@ -307,7 +309,8 @@ fn mode_in_refuses_a_malformed_value() {
 // #12897: TASK_TAG_MODE and local/task-mode are named, then ignored.
 #[test]
 fn read_mode_names_each_removed_setting() {
-    let home = home_with(None);
+    // #13308: the config says warn, so a removed setting that were read would show as refuse.
+    let home = home_with(Some("[pm]\ntask_ref_mode = \"warn\"\n"));
     let checkout = tempfile::tempdir().expect("checkout");
     let env = env_at(home.path(), &[("TASK_TAG_MODE", "refuse")]);
     std::fs::create_dir_all(checkout.path().join("local")).expect("mkdir");
@@ -325,28 +328,50 @@ fn read_mode_names_each_removed_setting() {
     assert!(read.notes.is_empty(), "an empty value is unset");
 }
 
-// #12897: an unreadable file or a malformed value is warn with one line.
+// #12897: an unreadable file or a malformed value is the default with one line.
+// #13308: the default is refuse, so no fault downgrades the check to warn, as in tm.
 #[test]
 fn read_mode_falls_back_on_a_broken_config() {
     let checkout = tempfile::tempdir().expect("checkout");
     let home = home_with(Some("[pm]\ntask_ref_mode = \"strict\"\n"));
     let read = read_mode(&env_at(home.path(), &[]), checkout.path());
     let bad = "task_tag: [pm] task_ref_mode is \"strict\", not \"warn\" or \"refuse\"; \
-               using the default (warn)";
-    assert_eq!((read.mode, read.notes), ("warn", vec![bad.to_owned()]));
+               using the default (refuse)";
+    assert_eq!((read.mode, read.notes), ("refuse", vec![bad.to_owned()]));
     // A directory where the file goes: present but unreadable.
     let base = home_with(None);
     let dir = base.path().join(".trusty-mpm/config.toml");
     std::fs::create_dir_all(dir).expect("dir");
     let read = read_mode(&env_at(base.path(), &[]), checkout.path());
     let unread = "task_tag: tm's config.toml could not be read; \
-                  [pm] task_ref_mode uses the default (warn)";
-    assert_eq!((read.mode, read.notes), ("warn", vec![unread.to_owned()]));
-    // An unresolvable config dir (a relative override) reads the same way.
-    let home = home_with(Some("[pm]\ntask_ref_mode = \"refuse\"\n"));
+                  [pm] task_ref_mode uses the default (refuse)";
+    assert_eq!((read.mode, read.notes), ("refuse", vec![unread.to_owned()]));
+    // An unresolvable config dir (a relative override) reads the same way;
+    // #13308: the home file says warn, so a read of it would show.
+    let home = home_with(Some("[pm]\ntask_ref_mode = \"warn\"\n"));
     let env = env_at(home.path(), &[("TRUSTY_MPM_CONFIG_DIR", "rel/dir")]);
     let read = read_mode(&env, checkout.path());
-    assert_eq!((read.mode, read.notes), ("warn", vec![unread.to_owned()]));
+    assert_eq!((read.mode, read.notes), ("refuse", vec![unread.to_owned()]));
+}
+
+// #13308: an empty or absent tm config refuses on the relay path, as tm does,
+// and relay-check refuses a relay with no ledger task (exit 3).
+#[test]
+fn relay_refuses_by_default_on_an_empty_config() {
+    let checkout = tempfile::tempdir().expect("checkout");
+    let shadow = ShadowRoot::new(checkout.path());
+    for file in [Some(""), None] {
+        let home = home_with(file);
+        let env = env_at(home.path(), &[]);
+        let read = read_mode(&env, checkout.path());
+        assert_eq!((read.mode, read.notes.len()), ("refuse", 0), "{file:?}");
+        let args: Vec<String> = ["relay-check", "--kind", "task-assign", "go"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let got = main(&args, &env, checkout.path(), &shadow, 0.0);
+        assert_eq!(got, (format!("REFUSED: {RELAY_MSG}\n"), 3), "{file:?}");
+    }
 }
 
 // #12897: the command line reads the mode from the config and nowhere else;
@@ -354,7 +379,8 @@ fn read_mode_falls_back_on_a_broken_config() {
 #[test]
 fn tag_relay_cli_mode_comes_from_the_config_only() {
     let refuse = home_with(Some("[pm]\ntask_ref_mode = \"refuse\"\n"));
-    let warn = home_with(None);
+    // #13308: warn is an explicit opt-out now; no key refuses.
+    let warn = home_with(Some("[pm]\ntask_ref_mode = \"warn\"\n"));
     let checkout = tempfile::tempdir().expect("checkout");
     let shadow = ShadowRoot::new(checkout.path());
     let run = |env: &dyn Fn(&str) -> Option<String>, flag: Option<&str>, text: &str| {

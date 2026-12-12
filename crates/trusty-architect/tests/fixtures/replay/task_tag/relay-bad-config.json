@@ -19,8 +19,8 @@
     ".trusty-mpm/config.toml"
   ],
   "stdout": "",
-  "stderr": "task_tag: [pm] task_ref_mode is \"strict\", not \"warn\" or \"refuse\"; using the default (warn)\nWARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
-  "exit": 0,
+  "stderr": "task_tag: [pm] task_ref_mode is \"strict\", not \"warn\" or \"refuse\"; using the default (refuse)\nREFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
+  "exit": 3,
   "writes": {
     "local/cache/shadow/task-compliance.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"task-assign relay without a Task token\"}\n"
   },
