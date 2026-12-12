@@ -620,3 +620,28 @@ fn a_new_save_claim_beside_a_refused_duplicate_is_still_replaced() {
     // With no refused save, the citation is a false claim too.
     assert_eq!(settle_files(&refusal, &calls[..1]), NO_FILE_SAVED);
 }
+
+/// Why: #13345 — a claim naming no file ("I saved the teaser") in a
+/// paragraph citing the refused file is still a false new save. Fails before
+/// the per-sentence check: the paragraph held the refused path and claimed no
+/// other file name, so it was kept.
+#[test]
+fn a_noun_only_save_claim_beside_a_refused_duplicate_is_replaced() {
+    let calls = live_refused_calls();
+    let reply = format!("The article is already at `{LIVE_SAVED}`. I saved the teaser too.");
+    assert_eq!(settle_files(&reply, &calls), NO_FILE_SAVED);
+}
+
+/// Why: #13345 — a file named before its save verb ("`x.md` has been saved")
+/// beside the refused citation is still a false new save. Fails before the
+/// per-sentence check: only names after a save verb were compared, so the
+/// paragraph was kept.
+#[test]
+fn a_name_before_its_save_verb_beside_a_refused_duplicate_is_replaced() {
+    let calls = live_refused_calls();
+    let reply = format!(
+        "The brief was already saved earlier at `{LIVE_SAVED}`, so I did not save it again. \
+         `media/briefs/q4-teaser.md` has been saved."
+    );
+    assert_eq!(settle_files(&reply, &calls), NO_FILE_SAVED);
+}

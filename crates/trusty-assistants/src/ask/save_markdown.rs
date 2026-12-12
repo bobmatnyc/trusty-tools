@@ -652,12 +652,15 @@ fn replace_claims(answer: &str, existing: &[&str]) -> String {
 /// file, so the reply's truthful "already saved at `<path>`" paragraph was
 /// replaced by [`NO_FILE_SAVED`] and the existing path was lost.
 /// What: `existing` holds the `media/<kind>/<file>` paths the refused calls'
-/// results name ([`gated::already_saved`]). True when `paragraph` holds one
-/// of them and every file name a save sentence in it claims
-/// ([`claimed_files`]) is the base name of one of them; a claim of any other
-/// file keeps the paragraph a false claim.
+/// results name ([`gated::already_saved`]). The paragraph is split on
+/// [`SENTENCE_END`]. True when at least one sentence claims a save
+/// ([`claims_a_save`]) and every such sentence holds one of the `existing`
+/// paths and claims ([`claimed_files`]) only their base names; any other
+/// claiming sentence keeps the paragraph a false claim.
 /// Test: `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
-/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`.
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`,
+/// `super::tests::source_lookup_tests::a_noun_only_save_claim_beside_a_refused_duplicate_is_replaced`,
+/// `super::tests::source_lookup_tests::a_name_before_its_save_verb_beside_a_refused_duplicate_is_replaced`.
 fn cites_existing(paragraph: &str, existing: &[&str]) -> bool {
     let folded = paragraph.replace(['\u{2019}', '\u{2018}'], "'");
     let refused = |file: &String| {
@@ -665,7 +668,16 @@ fn cites_existing(paragraph: &str, existing: &[&str]) -> bool {
             .iter()
             .any(|path| path.rsplit('/').next() == Some(file.as_str()))
     };
-    existing.iter().any(|path| folded.contains(path)) && claimed_files(&folded).iter().all(refused)
+    // #13345: each claiming sentence on its own, so a new claim beside the citation fails.
+    let claims: Vec<&str> = SENTENCE_END
+        .split(&folded)
+        .filter(|sentence| claims_a_save(sentence))
+        .collect();
+    !claims.is_empty()
+        && claims.iter().all(|sentence| {
+            existing.iter().any(|path| sentence.contains(path))
+                && claimed_files(sentence).iter().all(refused)
+        })
 }
 
 /// Whether `paragraph` says a file was saved: a first-person save, a passive
