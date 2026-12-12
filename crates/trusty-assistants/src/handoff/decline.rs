@@ -18,7 +18,7 @@ use super::approval_gate::shown;
 use super::approvals::{
     APPROVAL_RECORD_VERSION, ApprovalError, ApprovalRecord, Approvals, DECLINED_OUTCOME, Decision,
 };
-use super::ledger::now;
+use super::ledger::{Ledger, Outcome, now};
 use super::{HandoffError, validate_key};
 use crate::ask::{AskError, AskOrigin};
 use crate::assistants::AssistantHome;
@@ -56,16 +56,23 @@ pub struct DeclineReport {
 /// proposal, persisted in the store so it outlives a restart.
 /// What: under the approvals lock, refuses an unknown key
 /// ([`ApprovalError::UnknownProposal`]) and a key already dispatched or with
-/// an unknown outcome ([`ApprovalError::AlreadyDecided`]). A key already
-/// declined writes nothing and reports the first decline. A pending key, or
-/// one whose dispatch failed, gets one declined `decided` line. A store that
-/// cannot be opened or written is [`ApprovalError::DeclineNotRecorded`]: the
-/// proposal stays as it was. The lock is the one [`super::approvals::approve`]
-/// holds through its dispatch, so a racing approve and decline end in one
-/// outcome. Works on a stopped instance: a decline sends nothing.
+/// an unknown outcome ([`ApprovalError::AlreadyDecided`]), in the approvals
+/// store or, when approve lost its `decided` line, in the handoff ledger
+/// (read without its lock, [`Ledger::snapshot`]). A key already declined
+/// writes nothing and reports the first decline. A pending key, or one whose
+/// dispatch failed, gets one declined `decided` line. A store or ledger that
+/// cannot be read, or a decline that cannot be written, is
+/// [`ApprovalError::DeclineNotRecorded`]: the proposal stays as it was. The
+/// lock is the one [`super::approvals::approve`] holds through its dispatch,
+/// so a racing approve and decline end in one outcome. `ta decline` works on
+/// a stopped instance, since a decline sends nothing; the chat reply does
+/// not, because a stopped instance refuses every ask first.
 /// Test: `super::tests::decline_tests::a_declined_proposal_is_recorded_and_never_dispatches`,
+/// `super::tests::decline_tests::a_dispatch_with_a_lost_decided_line_cannot_be_declined`,
+/// `super::tests::decline_tests::a_failed_decline_append_records_nothing_and_approve_still_works`,
+/// `super::tests::decline_tests::a_failed_dispatch_can_be_declined_and_then_never_approved`,
 /// `super::tests::decline_tests::declining_twice_is_a_no_op_with_the_same_answer`,
-/// `super::tests::decline_tests::a_failed_decline_write_reports_the_error_and_records_nothing`,
+/// `super::tests::decline_tests::a_failed_decline_open_reports_the_error_and_records_nothing`,
 /// `super::tests::decline_tests::a_dispatched_proposal_cannot_be_declined`,
 /// `super::tests::decline_tests::an_unknown_key_is_refused_by_decline`,
 /// `super::tests::decline_tests::a_decline_racing_an_approve_resolves_to_one_outcome`.
@@ -79,11 +86,12 @@ pub async fn decline(
         Ok(approvals) => approvals,
         Err(source) => return Err(ApprovalError::DeclineNotRecorded { key, source }),
     };
-    decline_locked(&mut approvals, key, via)
+    decline_locked(home, &mut approvals, key, via)
 }
 
 /// [`decline`] on an approvals ledger the caller already holds locked.
 fn decline_locked(
+    home: &AssistantHome,
     approvals: &mut Approvals,
     key: String,
     via: DeclineVia,
@@ -96,7 +104,8 @@ fn decline_locked(
         return Ok(DeclineReport { key, declined_at });
     }
     match &proposal.decision {
-        // Nothing reached the target: pending, or a failed dispatch.
+        // The approvals store records no send: pending, or a failed
+        // dispatch. A send whose `decided` line was lost is checked below.
         None | Some(Decision::Failed { .. }) => {}
         Some(decision) => {
             return Err(ApprovalError::AlreadyDecided {
@@ -104,6 +113,15 @@ fn decline_locked(
                 key,
             });
         }
+    }
+    // #13350: approve may have dispatched and then failed to write its
+    // `decided` line; the handoff ledger records what was sent.
+    let ledger = match Ledger::snapshot(&Ledger::path_for(home)) {
+        Ok(ledger) => ledger,
+        Err(source) => return Err(ApprovalError::DeclineNotRecorded { key, source }),
+    };
+    if let Some(outcome) = ledger.entries().get(&key).and_then(|e| sent(&e.outcome)) {
+        return Err(ApprovalError::AlreadyDecided { outcome, key });
     }
     let at = now();
     let record = ApprovalRecord::Decided {
@@ -117,12 +135,56 @@ fn decline_locked(
         declined: Some(Declined { via }),
     };
     // #13350: fail closed; an unwritten decline is an error, never a decline.
-    match approvals.append(record) {
+    let written = if injected_append_failure() {
+        Err(HandoffError::LedgerIo {
+            path: Approvals::path_for(home),
+            source: std::io::Error::other("injected append failure"),
+        })
+    } else {
+        approvals.append(record)
+    };
+    match written {
         Ok(()) => Ok(DeclineReport {
             key,
             declined_at: at,
         }),
         Err(source) => Err(ApprovalError::DeclineNotRecorded { key, source }),
+    }
+}
+
+/// What the handoff ledger says was sent for a key; `None` for a failed
+/// dispatch, which sent nothing.
+fn sent(outcome: &Outcome) -> Option<String> {
+    match outcome {
+        Outcome::Dispatched { handle, .. } => Some(format!(
+            "the handoff ledger records it dispatched as `{handle}`"
+        )),
+        Outcome::OutcomeUnknown { error } => Some(format!(
+            "the handoff ledger records an unknown outcome: {error}"
+        )),
+        Outcome::Failed { .. } => None,
+    }
+}
+
+/// Whether a test asked the next decline append to fail (#13350).
+#[cfg(test)]
+fn injected_append_failure() -> bool {
+    test_seam::FAIL_APPEND.with(|fail| fail.replace(false))
+}
+
+/// No test seam outside tests: the append always runs.
+#[cfg(not(test))]
+fn injected_append_failure() -> bool {
+    false
+}
+
+/// #13350: the test-only seam that fails one decline append on this thread,
+/// after the store opened, so the append error arm is reachable.
+#[cfg(test)]
+pub(crate) mod test_seam {
+    thread_local! {
+        /// Set to fail the next decline append on this thread.
+        pub(crate) static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 }
 
@@ -182,7 +244,7 @@ pub async fn decline_reply(
     if !approvals.proposals().contains_key(key) {
         return None;
     }
-    let report = decline_locked(&mut approvals, key.to_string(), DeclineVia::Chat);
+    let report = decline_locked(home, &mut approvals, key.to_string(), DeclineVia::Chat);
     Some(report.map(|r| reply_text(&r.key)).map_err(failed))
 }
 

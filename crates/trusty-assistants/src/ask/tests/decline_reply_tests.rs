@@ -136,7 +136,8 @@ async fn a_no_naming_no_proposal_reaches_the_model() {
     assert_eq!(stored(&home, "k-1").await.declined_at, None);
 }
 
-/// Why: #13350 fail closed — when the decline cannot be written the owner
+/// Why: #13350 fail closed — when the store cannot be opened (mode 0400,
+/// so this fails at open, not at the append) the owner
 /// gets an error, never a "declined" reply, the model does not run, and the
 /// proposal stays undeclined.
 /// Test: itself.

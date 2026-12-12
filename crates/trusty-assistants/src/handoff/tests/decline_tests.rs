@@ -12,7 +12,7 @@ use super::super::approvals::{
     approve_step, propose,
 };
 use super::super::decline::{DeclineVia, decline};
-use super::super::{Clients, HandoffReport, Target};
+use super::super::{CallError, Clients, HandoffReport, Target};
 use super::{FakeArchitect, FakeTc, FakeTm, TestGate, home};
 use crate::assistants::AssistantHome;
 
@@ -163,13 +163,15 @@ async fn declining_twice_is_a_no_op_with_the_same_answer() {
     assert_eq!(lines(&home), after_first, "a repeated decline wrote a line");
 }
 
-/// Why: #13350 fail closed — a decline whose write fails reports the error,
-/// records nothing, and leaves the proposal pending; it never answers as
-/// if it had declined.
+/// Why: #13350 fail closed — a decline whose store cannot be opened (mode
+/// 0400, so it fails at open, before the append) reports the error, records
+/// nothing, and leaves the proposal pending; it never answers as if it had
+/// declined. The append arm is
+/// `a_failed_decline_append_records_nothing_and_approve_still_works`.
 /// Test: itself.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_failed_decline_write_reports_the_error_and_records_nothing() {
+async fn a_failed_decline_open_reports_the_error_and_records_nothing() {
     use std::os::unix::fs::PermissionsExt;
     let (_root, _project, home) = proposed().await;
     let path = Approvals::path_for(&home);
@@ -211,6 +213,98 @@ async fn a_dispatched_proposal_cannot_be_declined() {
     assert!(matches!(err, ApprovalError::AlreadyDecided { .. }), "{err}");
     assert_eq!(lines(&home), before);
     assert_eq!(reopened(&home).await.declined_at, None);
+}
+
+/// Why: #13350 review — approve dispatched (or may have) but lost its
+/// `decided` line, so the approvals store still reads the key as pending.
+/// The handoff ledger records the send, so the decline is refused and
+/// writes nothing, rather than saying nothing was handed off.
+/// Test: itself.
+#[tokio::test]
+async fn a_dispatch_with_a_lost_decided_line_cannot_be_declined() {
+    for fail in [None, Some(CallError::Unknown("read timed out".into()))] {
+        let (_root, _project, home) = proposed().await;
+        let (tm, tc) = (FakeTm::default(), FakeTc::default());
+        if let Some(e) = fail {
+            tc.fail_next(e);
+        }
+        let _ = approve_k(&home, &tm, &tc).await;
+        // Drop the `decided` line, as if approve's write had failed.
+        let first = lines(&home).remove(0);
+        std::fs::write(Approvals::path_for(&home), format!("{first}\n")).expect("rewrite");
+        assert_eq!(reopened(&home).await.decision, None, "staged as pending");
+
+        let err = decline(&home, "k", DeclineVia::Cli)
+            .await
+            .expect_err("a sent key must not be declined");
+        assert!(
+            matches!(err, ApprovalError::AlreadyDecided { ref outcome, .. } if outcome.contains("handoff ledger")),
+            "{err}"
+        );
+        assert_eq!(lines(&home), vec![first]);
+    }
+}
+
+/// Why: #13350 review — the append error arm of the decline, reached after
+/// the store opened (the 0400 tests fail at open): it returns
+/// `DeclineNotRecorded`, writes nothing, and the proposal can still be
+/// approved.
+/// Test: itself.
+#[tokio::test]
+async fn a_failed_decline_append_records_nothing_and_approve_still_works() {
+    let (_root, _project, home) = proposed().await;
+    let before = lines(&home);
+    super::super::decline::test_seam::FAIL_APPEND.with(|fail| fail.set(true));
+
+    let err = decline(&home, "k", DeclineVia::Cli)
+        .await
+        .expect_err("a failed append must not answer declined");
+    assert!(
+        matches!(err, ApprovalError::DeclineNotRecorded { ref key, .. } if key == "k"),
+        "{err}"
+    );
+    assert!(
+        !super::super::decline::test_seam::FAIL_APPEND.with(|fail| fail.get()),
+        "seam not reached"
+    );
+    assert_eq!(lines(&home), before);
+    let proposal = reopened(&home).await;
+    assert_eq!((proposal.declined_at, proposal.decision), (None, None));
+
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    approve_k(&home, &tm, &tc)
+        .await
+        .expect("approve after a failed decline");
+    assert_eq!(tc.seen().len(), 1);
+}
+
+/// Why: #13350 review — a failed dispatch sent nothing, so it can be
+/// declined; approving it again is then refused, and the decline holds in a
+/// reopened store.
+/// Test: itself.
+#[tokio::test]
+async fn a_failed_dispatch_can_be_declined_and_then_never_approved() {
+    let (_root, _project, home) = proposed().await;
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    tc.fail_next(CallError::NotSent("no tcode daemon".into()));
+    approve_k(&home, &tm, &tc)
+        .await
+        .expect_err("the dispatch fails");
+    assert!(matches!(
+        reopened(&home).await.decision,
+        Some(Decision::Failed { .. })
+    ));
+
+    decline(&home, "k", DeclineVia::Cli)
+        .await
+        .expect("a failed dispatch can be declined");
+    let retry = FakeTc::default();
+    let err = approve_k(&home, &tm, &retry)
+        .await
+        .expect_err("approve refused");
+    assert!(matches!(err, ApprovalError::Declined { .. }), "{err}");
+    assert!(retry.seen().is_empty());
+    assert!(reopened(&home).await.declined_at.is_some());
 }
 
 /// Why: #13350 — an unknown key declines nothing.
