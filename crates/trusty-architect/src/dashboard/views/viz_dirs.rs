@@ -3,7 +3,8 @@
 //!
 //! Why: every token row names a directory; the Visualize view must show a
 //! project for each, never an empty name.
-//! What: [`enc`] (Claude Code's directory name for a path), [`decode`] (the
+//! What: [`enc`] (Claude Code's directory name for a path: every character
+//! outside `[A-Za-z0-9]` as `-`), [`decode`] (the
 //! real path whose encoding is a name, matched level by level against the
 //! directory listing), and [`resolve_dir`]: a scratchpad follows its
 //! parent, then the tm registry by path, then the projects root's
@@ -29,9 +30,15 @@ const TEMP_PREFIXES: [(&str, &str); 4] = [
     ("-tmp-", ""),
 ];
 
-/// `enc(path)`: the real path with every `/` and `.` as `-`.
+/// Why: Claude Code's project directory name for a path, the key every
+/// token row carries.
+/// What: the real path with every character outside `[A-Za-z0-9]` as `-`
+/// (so `_` too), as `dashboard_viz.enc` since #10571 and as [`decode`] reads it.
+/// Test: `viz_goldens_hold_under_a_temp_dir_with_an_underscore`.
+// #12910: `/` and `.` only kept `_`, so a root holding `_` never matched its
+// Claude directory name (`enc(path) == d`, the projects-root prefix).
 pub(crate) fn enc(path: &str) -> String {
-    realpath(path).replace(['/', '.'], "-")
+    enc_name(&realpath(path))
 }
 
 /// `_enc_name(name)`: every character outside `[A-Za-z0-9]` as `-`.

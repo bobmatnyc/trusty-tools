@@ -43,8 +43,13 @@ fn golden(view: &str) -> Json {
     Json::parse(&text).expect("golden is JSON")
 }
 
+/// Claude Code's directory name for `root`: every character outside `[A-Za-z0-9]` as `-`.
+// #12910: `_` too, as `viz_dirs::enc`; for a root without `_` this is the
+// `/`-and-`.` form `gen.py` recorded `$ENCROOT` with.
 fn enc(root: &str) -> String {
-    root.replace(['/', '.'], "-")
+    root.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
 }
 
 fn expand(s: &str, root: &str) -> String {
@@ -261,9 +266,10 @@ fn check(view: &str) {
     check_kind(view, None);
 }
 
-/// Whether `viz`'s `enc` and `_enc_name` encode every character of `path` alike.
-// #12294: `enc` keeps `_` and `_enc_name` makes it `-` (`viz_dirs.rs` `enc`,
-// `enc_name`, as `dashboard_viz.py`), so `decode` never finds a root holding `_`.
+/// Whether every character of `path` encodes alike under `[/.]` and `[^A-Za-z0-9]`.
+// #12294: a view whose encoder keeps `_` cannot match a root holding `_`.
+// #12910: viz now encodes `_` (`viz_dirs.rs` `enc`); `tasks` still reads
+// `dash_ctx::enc`, which keeps it, so the other views keep this fallback.
 fn decodable(path: &Path) -> bool {
     path.to_string_lossy()
         .chars()
@@ -289,11 +295,13 @@ fn clean_tempdir(preferred: &Path) -> tempfile::TempDir {
 
 /// Runs the cases of `view` whose `call.kind` is `kind` (every case for `None`).
 fn check_kind(view: &str, kind: Option<&str>) {
-    check_kind_in(view, kind, &std::env::temp_dir());
+    // #12910: viz roots stay under the job's temp dir, whatever it holds.
+    check_kind_in(view, kind, &std::env::temp_dir(), view != "viz");
 }
 
-/// [`check_kind`] with each case's root made by [`clean_tempdir`] under `preferred`.
-fn check_kind_in(view: &str, kind: Option<&str>, preferred: &Path) {
+/// [`check_kind`] with each case's root under `preferred`; with `fallback`,
+/// made by [`clean_tempdir`] (so under `/tmp` when `preferred` is not [`decodable`]).
+fn check_kind_in(view: &str, kind: Option<&str>, preferred: &Path, fallback: bool) {
     let g = golden(view);
     assert_eq!(g.s("view"), view);
     let cases: Vec<&Json> = g
@@ -305,7 +313,11 @@ fn check_kind_in(view: &str, kind: Option<&str>, preferred: &Path) {
     let mut failed = Vec::new();
     for case in cases {
         let name = case.s("name");
-        let dir = clean_tempdir(preferred);
+        let dir = if fallback {
+            clean_tempdir(preferred)
+        } else {
+            tempfile::tempdir_in(preferred).expect("tempdir")
+        };
         let base = std::fs::canonicalize(dir.path()).expect("canonical root");
         let base_len = base.to_string_lossy().chars().count();
         assert!(base_len + 2 <= ROOT_LEN, "temp root too long to pad");
@@ -371,16 +383,17 @@ fn viz_matches_python_goldens() {
 }
 
 /// Why: the viz goldens failed on a gate host whose temp dir path held `_`.
-/// What: the same comparison with a job temp dir named `job_temp`; each case
-/// root lands where `decode` can walk it, so the goldens still hold.
+/// What: the same comparison with every case root under a job temp dir named
+/// `job_temp`, no fallback; the goldens hold because `enc` encodes `_`.
 /// Test: this test.
 #[test]
 fn viz_goldens_hold_under_a_temp_dir_with_an_underscore() {
-    // #12294: a root under `job_temp` itself fails `decode` for every path row.
-    let outer = tempfile::tempdir().expect("tempdir");
+    // #12910: with `enc` keeping `_`, main, days-zero and days-large differ here.
+    // Under `/tmp`: macOS's own temp dir leaves too little of ROOT_LEN to pad.
+    let outer = tempfile::tempdir_in("/tmp").expect("tempdir");
     let job = outer.path().join("job_temp");
     std::fs::create_dir(&job).expect("job temp dir");
-    check_kind_in("viz", Some("build"), &job);
+    check_kind_in("viz", None, &job, false);
 }
 
 #[test]
