@@ -12,6 +12,7 @@
 //! that never denies the tool; any other turn gets [`artifact_claims::checked`]
 //! alone, as on main. #12832 crit 10: a thread turn then gets
 //! [`writing_flow::settled`] over its own saves in [`AskEngine::file_session`].
+//! #13419: the post-model checks ([`AskEngine::checked_answer`]) live here too.
 //! Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 //! `super::tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`.
 
@@ -26,8 +27,9 @@ use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
-    TurnLog, TurnRecord, approval, artifact_claims, live_state, memory_forget, owner_turns,
-    replay_window, save_markdown, store_claims, threads, turn_for, turn_prompt_in, writing,
+    TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals, live_state,
+    memory_forget, owner_turns, relayed_status, replay_window, save_markdown, source_labels,
+    source_lookup, step_timing, store_claims, threads, turn_for, turn_prompt_in, writing,
     writing_flow,
 };
 use crate::assistants::AssistantHome;
@@ -192,7 +194,8 @@ impl AskEngine {
         // #12453: the turn is open, so a load error is not returned here:
         // `run_turns` below meets it again and settles the turn failed; this
         // prompt then names no MCP tool.
-        let loaded = self.loaded_mcp(project_root).await.unwrap_or_default();
+        let loaded = step_timing::timed("mcp_load", self.loaded_mcp(project_root)).await;
+        let loaded = loaded.unwrap_or_default();
         let mut system = turn_prompt_in(
             &self.home,
             instructions,
@@ -211,20 +214,27 @@ impl AskEngine {
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel, clock);
         let settled = match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
-                // #12830: as in a plain ask.
-                let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
+                // #12830: as in a plain ask. #13419: each settle step is timed.
+                let answer = step_timing::sync("guard_answer", || {
+                    live_state::guard_answer(&answer, &turn, &text, instructions)
+                });
                 // #12832: as in a plain ask.
-                let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
+                let settle = writing::settle(&answer, &text, &turn.calls, &self.home);
+                let answer = step_timing::timed("writing_settle", settle).await;
                 // #12832, #12841: as in a plain ask.
                 // #13178: the owner's request is read too.
-                let answer = settle_turn_saves(&answer, &text, &self.home, &turn.calls);
+                let answer = step_timing::sync("settle_turn_saves", || {
+                    settle_turn_saves(&answer, &text, &self.home, &turn.calls)
+                });
                 // #12832 crit 10: as in a plain ask.
                 let session = self.file_session();
-                let answer =
-                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session);
+                let answer = step_timing::sync("writing_flow", || {
+                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session)
+                });
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
-                self.with_pending_action(answer, pending_turn, &turn.calls)
+                let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
+                step_timing::timed("pending_action", pending)
                     .await
                     .map(|answer| (answer, saved))
             }
@@ -232,7 +242,7 @@ impl AskEngine {
         };
         match settled {
             Ok((answer, saved)) => {
-                open.done(&answer)?;
+                step_timing::sync("open_done", || open.done(&answer))?;
                 Ok((answer, saved))
             }
             Err(e) => {
@@ -242,6 +252,42 @@ impl AskEngine {
                 Err(e)
             }
         }
+    }
+
+    /// The post-model checks of [`Self::run_turns`] over the model's `content`,
+    /// in order; [`AskError::EmptyAnswer`] when nothing is left before the
+    /// source-lookup settle. #13419: moved out of `mod.rs` for the SLOC cap,
+    /// unchanged but for each check being a [`step_timing`] step.
+    /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`.
+    pub(super) async fn checked_answer(
+        &self,
+        content: &str,
+        question: &str,
+        window: &[TurnRecord],
+        lookup: &source_lookup::Lookup,
+        calls: &[ToolCallRecord],
+    ) -> Result<String, AskError> {
+        // #12831: a cited file this ask could not read is not a source.
+        let answer = step_timing::sync("cited_sources", || {
+            cited_sources::checked(content, &self.home, question, calls)
+        });
+        // #12860: a source label naming no document is credited to the conversation.
+        let labels = source_labels::checked(&answer, &self.home, question, window, calls);
+        let answer = step_timing::timed("source_labels", labels).await;
+        // #12881: a coverage total no source read states is dropped.
+        let answer = step_timing::sync("coverage_totals", || {
+            coverage_totals::checked(&answer, calls)
+        });
+        // #12881: a relayed task's status is the source's, never the model's words.
+        let answer =
+            step_timing::sync("relayed_status", || relayed_status::checked(&answer, calls));
+        if answer.is_empty() {
+            return Err(AskError::EmptyAnswer);
+        }
+        // #12841: an answer ignoring the looked-up source never stands as built on it.
+        Ok(step_timing::sync("source_lookup_settle", || {
+            source_lookup::settle(&answer, lookup, question, calls).to_string()
+        }))
     }
 
     /// The attachments session this ask's files go to: the UI thread named by

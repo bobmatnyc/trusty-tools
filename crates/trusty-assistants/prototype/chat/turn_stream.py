@@ -29,7 +29,10 @@ error carries both the ask error and the save error.
 #13193: a live answer whose console reply says ``owner: false`` sends one
 ``no_write_tools`` event ``{}`` after the reply's events and before ``done``;
 ``owner`` true or absent sends none.
-Test: ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
+#13419: a live ask sends one ``keepalive`` event ``{}`` per keepalive period
+while it runs, so a phone's connection is never quiet over 10 s; a client
+that leaves mid-ask stops the writes, and the ask still finishes and stores.
+Test: ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
 ``test_write_tools.StreamOwnerTests``.
 
@@ -39,8 +42,9 @@ All custom prototype code will be ported to Tauri and Rust.
 from __future__ import annotations
 
 import sys
+import threading
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import mock_stream
 import owner_requests
@@ -50,6 +54,8 @@ import turn_files
 import viz
 from console_backend import BackendError, Cancelled, ConsoleBackend
 from threads import ThreadError
+
+KEEPALIVE_SECS = 5.0  # #13419 AC1: under half the 10 s longest gap a phone may see while an ask runs
 
 
 def _store(assistant: Any, turn_id: str, reply: str, name: Optional[str], **extra: Any) -> Optional[dict[str, Any]]:
@@ -99,25 +105,76 @@ class Work:
         return {"work": self.steps, "result": "".join(self.segment), "files": self.files, "worked_ms": ms}
 
 
+class _Out:
+    """#13419 AC3: the stream's writes; the first failed write marks the client gone and ends every later write.
+
+    It never raises, so a write can never skip the store that follows a
+    finished ask (the owner ruling: the ask finishes when the browser leaves).
+    """
+
+    def __init__(self, handler: Any) -> None:
+        self._handler = handler
+        self.gone = False
+
+    def _send_event(self, event: str, data: dict[str, Any]) -> None:
+        if self.gone:
+            return
+        try:
+            self._handler._send_event(event, data)
+        except OSError:  # #13419: any socket failure (abort, timeout), not only a broken pipe
+            self.gone = True
+
+
+def _ask_with_keepalive(out: _Out, period: float, ask: Callable[[], Any]) -> Any:
+    """#13419 AC1: ``ask()`` on a worker thread; one ``keepalive`` event ``{}`` per ``period`` while it runs.
+
+    Answers ``ask``'s result, or raises its exception, on the calling thread.
+    Returns only once the ask has ended, so the caller stores after it.
+    """
+    result: dict[str, Any] = {}
+    finished = threading.Event()
+
+    def run() -> None:
+        try:
+            result["reply"] = ask()
+        except BaseException as e:  # noqa: BLE001 - re-raised on the stream's thread
+            result["error"] = e
+        finally:
+            finished.set()
+
+    threading.Thread(target=run, name="ta-chat-ask", daemon=True).start()
+    while not finished.wait(period):
+        out._send_event("keepalive", {})
+    if "error" in result:
+        raise result["error"]
+    return result["reply"]
+
+
 def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBackend) -> None:
     """One console ask; its final answer as one chunk, or one failure event.
 
     The reply is stored on ``assistant`` before the stream is written, so
     it lands in that assistant's thread even if the page has moved on.
+    #13419: a ``keepalive`` event ``{}`` goes out every ``KEEPALIVE_SECS``
+    (``server.keepalive_secs`` when set) while the ask runs; a closed client
+    stops the writes, never the ask or its store.
     """
     work = Work()
+    out = _Out(handler)
+    period = getattr(handler.server, "keepalive_secs", KEEPALIVE_SECS)
     try:
         # #12617: the naming request rides on the question; no second model call.
         # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
-        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
-                            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id))
+        reply = _ask_with_keepalive(out, period, lambda: backend.ask(
+            thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id)))
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
-        _settle(handler, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
+        _settle(out, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
         _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
-        handler._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
+        out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
     else:
         # #12617: the name line is never shown. #12453: a Pending action block is left as stored.
         text, found, name = pending_action.process(reply)
@@ -127,14 +184,14 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         work.files.extend(turn_files.ask_saved(handler.server.assistants_dir, assistant, assistant.thread_of(turn_id), reply.files))
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
-                                   **work.record())  # before any byte
-        handler._send_event("chunk", {"text": text})
+                                   **work.record())  # before any reply byte
+        out._send_event("chunk", {"text": text})
         if found:  # after the text, never before it
-            handler._send_event("viz", found)
-        _settle(handler, renamed, lost)
+            out._send_event("viz", found)
+        _settle(out, renamed, lost)
         if getattr(reply, "owner", None) is False:  # #13193: only the console's own false, never a guess
-            handler._send_event("no_write_tools", {})
-    handler._send_event("done", {})
+            out._send_event("no_write_tools", {})
+    out._send_event("done", {})
 
 
 def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
