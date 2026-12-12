@@ -18,11 +18,16 @@
 //! hook crashes or times out, and under the operator bypasses
 //! (`TRUSTY_MPM_DISABLE_HOOKS`, `TRUSTY_MPM_PM_UNRESTRICTED`), which return
 //! before this rule. A failed audit post never changes the decision.
-//! Test: the `tests` module below.
+//! Pm-guard off (#12897 AC3): `[pm_guard] enabled = false` drops the
+//! `--pm-guard` entry, so [`egress_dispatch_output`] carries the warning on
+//! the always-installed `tm hook --egress-guard`, warn only.
+//! Test: the `tests` module below; the pm-guard-off path end to end in
+//! `tests/tm_hook_egress_task_ref_12897.rs`.
 
 use std::path::Path;
 
 use serde_json::Value;
+use trusty_mpm::core::agent::is_subagent_dispatch_tool;
 use trusty_mpm::core::content_source::AgentRoster;
 use trusty_mpm::core::guard_policy;
 use trusty_mpm::core::task_ref::{self, TaskRefMode, dispatch_has_task};
@@ -30,6 +35,7 @@ use trusty_mpm::core::task_ref::{self, TaskRefMode, dispatch_has_task};
 use crate::commands::misc::SUB_AGENT_ENV;
 use crate::commands::pm_guard_accounts;
 use crate::commands::pm_guard_deny_log::DenyContext;
+use crate::commands::pm_guard_fanout::caller_is_subagent;
 use crate::commands::pm_guard_floor::ArchitectGate;
 use crate::commands::pm_guard_refusal::{emit, refuse};
 use crate::commands::pm_guard_response::build_pretooluse_context_response;
@@ -135,9 +141,8 @@ pub(crate) async fn gate<'a>(
     roster: Option<&'a AgentRoster>,
     architect: &ArchitectGate<'_>,
 ) -> Option<Exit<'a>> {
-    let pm_dispatch =
-        roster.is_some() && !architect.is_architect() && std::env::var_os(SUB_AGENT_ENV).is_none();
-    let notice = if pm_dispatch {
+    // #12897: a resolved roster means the caller is no subagent.
+    let notice = if is_pm_dispatch(roster.is_none(), || architect.is_architect()) {
         let (mode, fault) = task_ref::mode_default();
         gate_with_mode(refused, payload, mode, fault.as_deref()).await?
     } else {
@@ -148,6 +153,76 @@ pub(crate) async fn gate<'a>(
         payload,
         roster,
     })
+}
+
+/// Whether a dispatch is a PM's own: the caller is no subagent (payload or
+/// `SUB_AGENT_ENV`) and not the Architect's main thread (#12897).
+///
+/// Why: [`gate`] and [`egress_dispatch_output`] must agree on who is warned.
+/// What: `is_architect` runs last, only when both cheaper checks pass.
+fn is_pm_dispatch(caller_is_subagent: bool, is_architect: impl FnOnce() -> bool) -> bool {
+    !caller_is_subagent && std::env::var_os(SUB_AGENT_ENV).is_none() && !is_architect()
+}
+
+/// The egress guard's ALLOW output for a dispatch while `[pm_guard] enabled =
+/// false`: the #7684 rules carrier with the task-id warning merged in.
+///
+/// Why (#12897 AC3): with pm-guard off the launch writer registers no
+/// `--pm-guard` entry, so [`gate`] never runs and a PM dispatch with no
+/// `Task:` line went unwarned. The always-installed egress guard already
+/// prints the rules carrier on that call, so it carries the warning too.
+/// What: `None` for any tool but `Agent`/`Task`, and whenever pm-guard is on:
+/// that hook warns itself, so a dispatch is warned once. Otherwise the rules
+/// carrier (if any) plus, for a PM's own dispatch, [`gate_with_mode`]'s notice
+/// under warn mode — this path never refuses, whatever `[pm] task_ref_mode`
+/// says — as one object, `updatedInput` kept beside `additionalContext`.
+/// Test: `pm_guard_off_warns_a_pm_dispatch_with_no_task_line`,
+/// `pm_guard_off_is_silent_for_a_dispatch_with_a_task_line`,
+/// `pm_guard_off_keeps_the_rules_carrier_beside_the_warning`,
+/// `pm_guard_on_leaves_the_warning_to_pm_guard`,
+/// `pm_guard_off_never_warns_a_subagent_dispatch`.
+pub(crate) async fn egress_dispatch_output(
+    url: &str,
+    payload: Option<&Value>,
+    pm_guard_enabled: impl FnOnce() -> bool,
+    is_architect: impl FnOnce(&Value) -> bool,
+) -> Option<Value> {
+    let payload = payload?;
+    let tool = payload.get("tool_name").and_then(Value::as_str)?;
+    if !is_subagent_dispatch_tool(tool) || pm_guard_enabled() {
+        return None;
+    }
+    let carrier = pm_guard_accounts::egress_rules_carrier(Some(payload), || false);
+    let notice = if is_pm_dispatch(caller_is_subagent(payload), || is_architect(payload)) {
+        let (_, fault) = task_ref::mode_default();
+        let refused = DenyContext::from_payload(url, payload);
+        // #12897: warn mode, so `gate_with_mode` cannot refuse here.
+        gate_with_mode(&refused, payload, TaskRefMode::Warn, fault.as_deref())
+            .await
+            .flatten()
+    } else {
+        None
+    };
+    with_notice(carrier, notice.as_deref())
+}
+
+/// `carrier` with `notice` as its `additionalContext`, or the bare notice.
+///
+/// Test: `a_notice_merges_into_the_carrier_object`.
+fn with_notice(carrier: Option<Value>, notice: Option<&str>) -> Option<Value> {
+    let Some(text) = notice else {
+        return carrier;
+    };
+    let Some(mut out) = carrier else {
+        return Some(build_pretooluse_context_response(text));
+    };
+    if let Some(output) = out
+        .get_mut("hookSpecificOutput")
+        .and_then(Value::as_object_mut)
+    {
+        output.insert("additionalContext".to_owned(), Value::from(text));
+    }
+    Some(out)
 }
 
 /// [`gate`] with the mode, and the config fault that put it in force, given.
@@ -346,6 +421,27 @@ mod tests {
             allow_output(None, Some(&rewrite)),
             Some(build_worktree_grant_response(&rewrite))
         );
+    }
+
+    // #12897 AC3: the pm-guard-off notice rides the rules carrier's object,
+    // keeping its `updatedInput`; with no carrier it is a bare context object.
+    #[test]
+    fn a_notice_merges_into_the_carrier_object() {
+        let rewrite = serde_json::json!({ "prompt": "x" });
+        let carrier = serde_json::json!({
+            "hookSpecificOutput": { "hookEventName": "PreToolUse", "updatedInput": rewrite }
+        });
+        let out = with_notice(Some(carrier.clone()), Some(DISPATCH_WARNING)).expect("one object");
+        let hso = &out["hookSpecificOutput"];
+        assert_eq!(hso["updatedInput"], rewrite);
+        assert_eq!(hso["additionalContext"], DISPATCH_WARNING);
+        assert!(hso.get("permissionDecision").is_none(), "{out}");
+        assert_eq!(
+            with_notice(None, Some(DISPATCH_WARNING)),
+            Some(build_pretooluse_context_response(DISPATCH_WARNING))
+        );
+        assert_eq!(with_notice(Some(carrier.clone()), None), Some(carrier));
+        assert_eq!(with_notice(None, None), None);
     }
 
     // #12897: the deny names GP-057 and the `Task:` line.
