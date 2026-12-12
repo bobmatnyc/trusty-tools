@@ -834,7 +834,7 @@ The tool has no `--help`. Its flags:
 | `--since <N>[smhd]` | `2h` | report window: shadow records and live rows at or after now minus N |
 | `--min-cycles N` | `120` | joined cycles PASS needs |
 | `--min-match-pct P` | `95` | alert and wake match percent PASS needs |
-| `--by-kind` | off | adds the proof records, the per-kind section and the listed rows |
+| `--by-kind` | off | adds the per-kind section |
 | `--examples N` | 0 | as `--by-kind`, with up to N unmatched rows per kind |
 
 A row leaves the match percent only when logged times prove its race
@@ -852,18 +852,29 @@ A row leaves the match percent only when logged times prove its race
   shadow cycle start. That bound comes from `inbox/poll-phases.jsonl`: the
   record's `ts` + 1 s minus the laps after `owner_alerts`. With no phases
   record the row stays counted.
+- `idle`, scheduler-only (`proven`, idle adopt): the shadow cycle started
+  inside a live cycle (after its latest possible start, at or before its
+  `poll-phases.jsonl` end), and the pane's next live `idle_since` is the
+  start of a later live cycle. The shadow had adopted the stale epoch from
+  the live `poll-state.json`, which the live poll saves only at cycle end.
+- `dialog`, poller-only (`proven`, dialog overrun): captured strictly
+  between two consecutive ok shadow captures, a slot between them logged as
+  `overrun` in `runs.jsonl`, and no dialog for the session in either
+  capture.
 
 The listed rows stay counted. `listed, still counted` gives their numbers:
 
 - possible race: a poller-only `pm_message` acked between the start and the
-  `runs.jsonl` end of that shadow cycle; the intake second is not logged.
+  `runs.jsonl` end of that shadow cycle (the intake second is not logged),
+  and every one-sided `idle` or `dialog` row its rule does not prove, with
+  the condition it failed.
 - window edge: an unmatched row within one poll interval of the window end.
 - not compared (failed shadow run): a live row in a slot whose shadow run
   failed (a failed record, or a `runs.jsonl` `poll` run neither `ok` nor
   `skipped`); no ok cycle covers it, so it was never in the counts.
 
-With `--by-kind`, each excluded row prints with the times that prove it,
-and each listed row with the times that place it:
+The plain report prints every excluded row with the times that prove it,
+and every listed row with the times that place it; nothing is capped:
 
 ```
 owner_answer raced proof record (#11826): 1 rows excluded
@@ -879,6 +890,10 @@ rules; `runtime_selftest.py` stays a Python job the poller only reads
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
+
+Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
+(`<load15>/<cores>`, one decimal as the band display prints it) when its
+cycle raised a `band` row, so a later window can prove band rows.
 
 ## License
 

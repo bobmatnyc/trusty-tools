@@ -27,7 +27,9 @@
 //! `owner_answer` rows the live owner read proves raced, kept in
 //! `owner_races`, while possible races, window-edge rows and live rows in a
 //! failed shadow slot stay counted and are kept in `listed`
-//! ([`super::parity_race`], #11826 ruling 2026-12-12). `idle` pairs on the
+//! ([`super::parity_race`], #11826 ruling 2026-12-12); `idle` and `dialog`
+//! rows the live state proves raced are kept in `state_races`
+//! ([`super::parity_live`]). `idle` pairs on the
 //! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
@@ -59,6 +61,7 @@ use super::parity_join::{
     CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join,
 };
 use super::parity_kind::{self, ByKind};
+use super::parity_live;
 use super::parity_race::{self, Listed};
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
@@ -124,6 +127,9 @@ pub struct Report {
     /// Unmatched `owner_answer` rows the live owner read proves raced, left
     /// out like `ack_races` (#11826, 2026-11-28 ruling).
     pub owner_races: Vec<AckRace>,
+    /// Unmatched `idle` and `dialog` rows the live state proves raced, left
+    /// out like `ack_races` (#11826, [`parity_live`]).
+    pub state_races: Vec<AckRace>,
     /// Rows still counted but listed: possible races, window-edge rows and
     /// live rows in a failed shadow slot (#11826 ruling 2026-12-12).
     pub listed: Vec<Listed>,
@@ -449,7 +455,8 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
         inbox.join("poll-phases.jsonl.1"),
         inbox.join("poll-phases.jsonl"),
     ];
-    let t = parity_race::timeline(&records, &layout.runs(), &phases);
+    let mut t = parity_race::timeline(&records, &layout.runs(), &phases);
+    t.live_idle = parity_live::idle_epochs(&live);
     // #11826: Dfp ruling: ack-raced rows leave the comparison, with proof.
     parity_ack::apply(&mut rep, &answered, &acked, &arrived, &t);
     // #11826 ruling 2026-12-12: listed, never silently dropped.
@@ -488,7 +495,9 @@ fn counts_line(what: &str, c: &Counts) -> String {
 
 /// The report as text: the identity-plus-fallback counts the verdict uses,
 /// the identity-only counts, the pairs per method, the exclusions, the match
-/// percentages and the verdict against `th`.
+/// percentages and the verdict against `th`, then every excluded row with
+/// its proof and every listed row (#11826 follow-up A).
+/// Test: `race_rules_print_every_row_without_by_kind`.
 pub fn render_with(r: &Report, th: &Thresholds) -> String {
     let verdict = if r.passes(th) { "PASS" } else { "FAIL" };
     let mut s = format!(
@@ -533,6 +542,7 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
     s += &parity_ack::summary(&r.ack_races);
     // #11826 ruling 2026-12-12: owner_answer exclusions, listed counts.
     s += &parity_race::summary(&r.owner_races, &r.listed);
+    s += &parity_live::summary(&r.state_races);
     s += &format!(
         "alert match: {:.1}% (identity only {:.1}%)\nwake match: {:.1}% (identity only {:.1}%)\n",
         r.alert_pct(),
@@ -544,6 +554,10 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "verdict: {verdict} (identity plus fallback; needs at least {} cycles and {:.1}% for alerts and for wakes)\n",
         th.min_cycles, th.min_match_pct,
     );
+    // #11826 follow-up A: every excluded and listed row, never capped.
+    s += &parity_ack::render_record(&r.ack_races);
+    s += &parity_live::render(&r.state_races);
+    s += &parity_race::render(&r.owner_races, &r.listed);
     s
 }
 
@@ -552,21 +566,16 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
 ///
 /// Why: `parity --by-kind` / `--examples N` (#11826); without the flags the
 /// output is exactly [`render_with`]'s.
-/// What: `None` adds nothing; `Some(n)` appends the ack-race proof record
-/// (every excluded row, #11826 Dfp ruling), then [`parity_kind::render`] for
-/// alerts then wakes, listing up to `n` unmatched rows per kind, then the
-/// `owner_answer` proof record and the listed rows ([`parity_race::render`]).
+/// What: `None` adds nothing; `Some(n)` appends [`parity_kind::render`] for
+/// alerts then wakes, listing up to `n` unmatched rows per kind. The proof
+/// records and listed rows are in [`render_with`], complete (#11826).
 /// Test: `parity_by_kind_flag_prints_per_kind_rows_and_examples`,
 /// `dfp_proof_record_lists_each_excluded_row_with_its_evidence`.
 pub fn render_by_kind(r: &Report, th: &Thresholds, by_kind: Option<usize>) -> String {
     let mut s = render_with(r, th);
     if let Some(n) = by_kind {
-        // #11826: Dfp ruling: the proof record, every excluded row.
-        s += &parity_ack::render_record(&r.ack_races);
         s += &parity_kind::render("alerts", &r.alerts_by_kind, n);
         s += &parity_kind::render("wakes", &r.wakes_by_kind, n);
-        // #11826 ruling 2026-12-12: every excluded owner_answer and listed row.
-        s += &parity_race::render(&r.owner_races, &r.listed);
     }
     s
 }

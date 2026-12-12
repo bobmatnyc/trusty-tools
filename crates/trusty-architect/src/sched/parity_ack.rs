@@ -34,6 +34,7 @@ use serde_json::Value;
 
 use super::parity::{Counts, Report};
 use super::parity_kind::{ByKind, Unmatched};
+use super::parity_live;
 use super::parity_race::{self, Listed, LiveRead, POSSIBLE, ShadowCycle, head, iso_ms};
 use super::slot::parse_iso;
 use crate::classify::alerts::iso;
@@ -84,6 +85,30 @@ pub enum Evidence {
         /// The shadow cycle's start.
         shadow_start: i64,
     },
+    /// Scheduler-only `idle` ([`super::parity_live`]): the shadow cycle
+    /// started inside the `live` cycle, and the pane's next live
+    /// `idle_since` is the start of the `next` live cycle.
+    IdleAdopt {
+        /// The shadow cycle's start.
+        shadow_start: i64,
+        /// The live cycle holding it.
+        live: LiveRead,
+        /// The next live `idle_since`.
+        since: i64,
+        /// The later live cycle that started at `since`.
+        next: LiveRead,
+    },
+    /// Poller-only `dialog` ([`super::parity_live`]): captured between the
+    /// ok shadow cycles starting `before` and `after`, with the `overrun`
+    /// slot between them skipped.
+    DialogOverrun {
+        /// The ok shadow cycle start before the capture.
+        before: i64,
+        /// The overrun slot.
+        overrun: i64,
+        /// The ok shadow cycle start after the capture.
+        after: i64,
+    },
 }
 
 impl Evidence {
@@ -93,7 +118,7 @@ impl Evidence {
     pub fn label(&self) -> &'static str {
         match self {
             Evidence::LiveHeld { .. } => "observed",
-            Evidence::ShadowRead { .. } | Evidence::OwnerRead { .. } => "proven",
+            _ => "proven",
         }
     }
 }
@@ -147,6 +172,32 @@ impl AckRace {
                 live.after_ms / 1000,
                 live.after_ms % 1000,
                 iso(*shadow_start as f64)
+            ),
+            Evidence::IdleAdopt {
+                shadow_start,
+                live,
+                since,
+                next,
+            } => format!(
+                "the shadow cycle started {}, inside the live cycle that started by {} and ended {}, before that cycle saved its idle state; the next live idle_since for {}, {}, is the start of the later live cycle that started {}-{}",
+                iso(*shadow_start as f64),
+                iso_ms(live.start_hi_ms),
+                iso(live.end as f64),
+                u.session,
+                iso(*since as f64),
+                iso_ms(next.start_lo_ms),
+                iso_ms(next.start_hi_ms)
+            ),
+            Evidence::DialogOverrun {
+                before,
+                overrun,
+                after,
+            } => format!(
+                "captured between the ok shadow cycles that started {} and {}, whose slot {} was skipped as an overrun; neither shadow capture holds a {} dialog",
+                iso(*before as f64),
+                iso(*after as f64),
+                iso(*overrun as f64),
+                u.session
             ),
         };
         format!(
@@ -329,10 +380,12 @@ fn exclude(counts: &mut Counts, identity: &mut Counts, by_kind: &mut ByKind, rac
 /// What: [`classify`] and [`parity_race::owner_races`] over the alert then
 /// the wake section's unmatched rows; each race leaves its section's counts
 /// (scheduler-only or poller-only), identity-only counts and per-kind
-/// section, and is kept in `rep.ack_races` or `rep.owner_races` as the proof
-/// record. The possible races go to `rep.listed`.
+/// section, and is kept in `rep.ack_races`, `rep.owner_races` or
+/// `rep.state_races` ([`parity_live::live_races`]) as the proof record. The
+/// possible races go to `rep.listed`.
 /// Test: `dfp_exclusion_shrinks_the_denominator_only`,
-/// `race_rules_exclude_an_owner_answer_answered_after_the_live_read`.
+/// `race_rules_exclude_an_owner_answer_answered_after_the_live_read`,
+/// `live_races_exclude_a_proven_idle_adopt`.
 pub fn apply(
     rep: &mut Report,
     held: &HashMap<String, Vec<i64>>,
@@ -342,31 +395,35 @@ pub fn apply(
 ) {
     // #11826: Dfp ruling, "Exclude them": per row, on its own evidence.
     let run = |section, by_kind: &ByKind| {
-        let (acks, possible) =
+        let (acks, mut possible) =
             classify(section, &by_kind.unmatched, held, acked, arrived, &t.cycles);
         // #11826: the 2026-11-28 owner_answer ruling, proven by the live read.
         let owner = parity_race::owner_races(section, &by_kind.unmatched, t);
-        (acks, owner, possible)
+        // #11826 follow-up B: idle adopt and dialog overrun.
+        let (state, unproven) = parity_live::live_races(section, &by_kind.unmatched, t);
+        possible.extend(unproven);
+        (acks, owner, state, possible)
     };
-    let (alerts, owner_a, possible_a) = run("alerts", &rep.alerts_by_kind);
-    let (wakes, owner_w, possible_w) = run("wakes", &rep.wakes_by_kind);
-    let both = |a: &[AckRace], o: &[AckRace]| -> Vec<AckRace> {
-        a.iter().chain(o).cloned().collect()
+    let (alerts, owner_a, state_a, possible_a) = run("alerts", &rep.alerts_by_kind);
+    let (wakes, owner_w, state_w, possible_w) = run("wakes", &rep.wakes_by_kind);
+    let all = |a: &[AckRace], o: &[AckRace], l: &[AckRace]| -> Vec<AckRace> {
+        a.iter().chain(o).chain(l).cloned().collect()
     };
     exclude(
         &mut rep.alerts,
         &mut rep.alerts_identity,
         &mut rep.alerts_by_kind,
-        &both(&alerts, &owner_a),
+        &all(&alerts, &owner_a, &state_a),
     );
     exclude(
         &mut rep.wakes,
         &mut rep.wakes_identity,
         &mut rep.wakes_by_kind,
-        &both(&wakes, &owner_w),
+        &all(&wakes, &owner_w, &state_w),
     );
     rep.ack_races = alerts.into_iter().chain(wakes).collect();
     rep.owner_races = owner_a.into_iter().chain(owner_w).collect();
+    rep.state_races = state_a.into_iter().chain(state_w).collect();
     rep.listed = possible_a.into_iter().chain(possible_w).collect();
 }
 

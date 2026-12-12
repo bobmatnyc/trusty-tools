@@ -68,6 +68,8 @@ pub struct ShadowCycle {
     pub end: Option<i64>,
     /// The join window, seconds.
     pub interval: i64,
+    /// The record's alerts as (session, kind) (#11826: dialog overrun).
+    pub alerts: Vec<(String, String)>,
 }
 
 /// One live cycle's owner-read bounds, from a `poll-phases.jsonl` record.
@@ -75,6 +77,8 @@ pub struct ShadowCycle {
 pub struct LiveRead {
     /// The earliest the cycle can have started, ms: `ts - total`.
     pub start_lo_ms: i64,
+    /// The latest the cycle can have started, ms: `ts + 1 s - total`.
+    pub start_hi_ms: i64,
     /// The record's `ts`, the cycle end truncated to the second.
     pub end: i64,
     /// The laps after the owner reads, ms.
@@ -92,6 +96,11 @@ pub struct Timeline {
     pub failed: Vec<(i64, i64, String)>,
     /// The live cycles' owner-read bounds.
     pub live_reads: Vec<LiveRead>,
+    /// The `poll` slots `runs.jsonl` logged as `overrun` (#11826).
+    pub overruns: Vec<i64>,
+    /// The live idle rows: session, time, `idle_since` (#11826; filled by
+    /// the caller from [`super::parity_live::idle_epochs`]).
+    pub live_idle: Vec<(String, i64, i64)>,
 }
 
 /// One row the report lists and still counts.
@@ -171,6 +180,7 @@ fn live_read(line: &str) -> Option<LiveRead> {
     let ms = |s: f64| (s * 1000.0).round() as i64;
     Some(LiveRead {
         start_lo_ms: end * 1000 - ms(total) - LAP_SLACK_MS,
+        start_hi_ms: end * 1000 + 1000 - ms(total) + LAP_SLACK_MS,
         end,
         after_ms: ms(after),
         read_hi_ms: end * 1000 + 1000 - ms(after) + LAP_SLACK_MS,
@@ -184,7 +194,8 @@ fn live_read(line: &str) -> Option<LiveRead> {
 /// What: an ok record is a [`ShadowCycle`] with its `runs.jsonl` end (the
 /// `poll` row with its slot and outcome `ok`). A failed record is a failed
 /// slot; so is a `poll` run neither `ok` nor `skipped` whose slot has no
-/// record, with the records' widest interval. Missing files read as empty.
+/// record, with the records' widest interval; an `overrun` run is also kept
+/// in `overruns`. Missing files read as empty; `live_idle` is left empty.
 /// Test: `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
 pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Timeline {
     let mut ends: HashMap<i64, i64> = HashMap::new();
@@ -205,6 +216,12 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
             (true, o) => failed_runs.push((slot, o.to_owned())),
         }
     }
+    // #11826: the dialog-overrun rule needs the skipped slots by name.
+    let overruns = failed_runs
+        .iter()
+        .filter(|(_, o)| o == "overrun")
+        .map(|(slot, _)| *slot)
+        .collect();
     let widest = records.iter().map(|r| r.interval_s as i64).max();
     let cycles = records
         .iter()
@@ -214,6 +231,11 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
             start: parse_iso(&r.ts).unwrap_or(r.slot),
             end: ends.get(&r.slot).copied(),
             interval: r.interval_s as i64,
+            alerts: r
+                .alerts
+                .iter()
+                .map(|a| (a.session.clone(), a.kind.clone()))
+                .collect(),
         })
         .collect();
     let mut failed: Vec<(i64, i64, String)> = records
@@ -240,6 +262,8 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
         cycles,
         failed,
         live_reads,
+        overruns,
+        live_idle: Vec::new(),
     }
 }
 

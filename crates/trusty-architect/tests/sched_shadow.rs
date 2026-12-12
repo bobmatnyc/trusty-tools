@@ -41,6 +41,7 @@ fn record(slot: i64, ok: bool, wake: Option<&str>, alerts: Vec<ShadowAlert>) -> 
         wake_target: None,
         alerts,
         digest_sha: "d".into(),
+        band_load15: None,
         error: None,
         haiku_woken: None,
         alert_keys: None,

@@ -38,6 +38,7 @@ pub mod parity;
 pub mod parity_ack;
 pub mod parity_join;
 pub mod parity_kind;
+pub mod parity_live; // #11826: idle adopt, dialog overrun
 pub mod parity_pair;
 pub mod parity_race; // #11826: owner_answer race, listed rows
 pub mod plist;
