@@ -66,6 +66,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " approve <instance> <key> [--yes]\n                        Show a handoff or write action an assistant proposed; --yes runs it\n  ",
     env!("TA_BIN_NAME"),
+    " decline <instance> <key>\n                        Decline a proposed handoff; it is never handed off\n  ",
+    env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
@@ -156,6 +158,8 @@ enum Command {
     Handoff,
     /// #12453: `approve <instance> <key>`, an approval-gated handoff.
     Approve,
+    /// #13350: `decline <instance> <key>`, the refusal of a proposed handoff.
+    Decline,
     /// #11742: `list`, the instance homes.
     List,
     /// #12453: `stop <instance> [--confirm <nonce>]`.
@@ -196,6 +200,7 @@ fn classify(args: &[String]) -> Command {
         Some(crate::ask::daemon::DAEMON_VERB) => Command::AskDaemon,
         Some("handoff") => Command::Handoff,
         Some("approve") => Command::Approve,
+        Some("decline") => Command::Decline,
         Some("list") => Command::List,
         Some("stop") => Command::Stop,
         Some("agenda") => Command::Agenda,
@@ -252,6 +257,7 @@ pub async fn run() -> Result<()> {
         // #13006: approve and handoff errors can hold a key; escape them for display.
         Command::Handoff => crate::handoff::shown_result(run_handoff(&args[2..]).await),
         Command::Approve => crate::handoff::shown_result(run_approve(&args[2..]).await),
+        Command::Decline => crate::handoff::shown_result(run_decline(&args[2..]).await),
         Command::List => run_list(),
         Command::Stop => crate::cli_lifecycle::run_stop(&args[2..]).await,
         Command::Agenda => crate::cli_lifecycle::run_agenda(&args[2..]),
@@ -276,6 +282,7 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::AskDaemon => Some(Verb::AskDaemon),
         Command::Handoff => Some(Verb::Handoff),
         Command::Approve => Some(Verb::Approve),
+        Command::Decline => Some(Verb::Decline),
         Command::List => Some(Verb::List),
         Command::McpServe => Some(Verb::McpServe),
         Command::Stop => Some(Verb::Stop),
@@ -386,6 +393,27 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
     let report = handoff(&home, &args, clients).await?;
     // #13006: escape invisible characters in the key with JSON escapes.
     println!("{}", crate::handoff::report_json(&report)?);
+    Ok(())
+}
+
+/// `ta decline <instance> <key>`: decline a proposed handoff (#13350).
+///
+/// Why: the owner's way to refuse a proposal; before this one could only
+/// approve it.
+/// What: resolves the instance home and runs
+/// [`crate::handoff::decline::decline`]; prints the key and the time of the
+/// decline as one JSON line, the same for a repeated decline. Every refusal
+/// or store failure is an error with a non-zero exit, and nothing is declined.
+/// Test: `verbs_route`, `a_declined_proposal_is_recorded_and_never_dispatches`
+/// (in `handoff::tests::decline_tests`).
+async fn run_decline(rest: &[String]) -> Result<()> {
+    use crate::handoff::decline::{DeclineVia, decline};
+    let [instance, key] = rest else {
+        anyhow::bail!("usage: {BIN_NAME} decline <instance> <key>");
+    };
+    let home = crate::ask::daemon::resolve_home(None, instance)?;
+    let report = decline(&home, key, DeclineVia::Cli).await?;
+    println!("{}", crate::handoff::approvals::escaped_json(&report)?);
     Ok(())
 }
 
@@ -688,6 +716,11 @@ mod tests {
         assert_eq!(
             classify(&argv(&["approve", "assistant", "k"])),
             Command::Approve
+        );
+        // #13350
+        assert_eq!(
+            classify(&argv(&["decline", "assistant", "k"])),
+            Command::Decline
         );
     }
 

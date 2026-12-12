@@ -25,6 +25,8 @@
 //! [`ApprovalProof`] rides on the `decided` line.
 //! #13006: the proof is sent with the Architect message; the `decided` line
 //! keeps an audit copy only.
+//! #13350: [`super::decline`] records the owner's decline as a `decided`
+//! line marked `declined`; [`approve`] refuses a declined key.
 //! Test: `super::tests::approval_tests` — the whole module.
 
 use std::collections::HashMap;
@@ -36,6 +38,7 @@ use thiserror::Error;
 
 use super::approval_gate::{GateError, PresenceGate, needs_escape, shown};
 use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
+use super::decline::Declined;
 use super::ledger::{JsonlRecord, LockedJsonl, now};
 use super::proof::{ApprovalProof, Binding};
 use super::{
@@ -50,6 +53,12 @@ pub const APPROVALS_FILE: &str = "approvals.jsonl";
 
 /// Record format version written by this build.
 pub const APPROVAL_RECORD_VERSION: u32 = 1;
+
+/// The `outcome_unknown` error text a decline's `decided` line carries.
+///
+/// Why: #13350 — an older binary has no decline; it reads this line as a
+/// final unknown outcome, so it refuses to approve the key.
+pub const DECLINED_OUTCOME: &str = "declined by the owner; nothing was dispatched";
 
 /// One approvals ledger line.
 /// Test: `super::tests::approval_tests::approve_dispatches_the_proposal_once`.
@@ -81,6 +90,9 @@ pub enum ApprovalRecord {
         /// #13004: the proof sealed after the owner's presence check.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<ApprovalProof>,
+        /// #13350: set on the line that records the owner's decline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declined: Option<Declined>,
     },
 }
 
@@ -112,7 +124,7 @@ impl Decision {
         !matches!(self, Self::Failed { .. })
     }
 
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Self::Dispatched { handle, .. } => format!("dispatched as `{handle}`"),
             Self::Failed { error } => format!("failed: {error}"),
@@ -131,6 +143,8 @@ pub struct Proposal {
     pub architect: Option<ArchitectEnvelope>,
     /// `None` while pending.
     pub decision: Option<Decision>,
+    /// #13350: when the owner declined it; `None` when not declined.
+    pub declined_at: Option<String>,
 }
 
 /// What [`propose`] reports.
@@ -154,6 +168,18 @@ pub enum ApprovalError {
     /// No proposal carries this key.
     #[error("no proposal with key `{key}`")]
     UnknownProposal { key: String },
+    /// #13350: the owner declined the proposal; it never dispatches.
+    #[error("proposal `{key}` was declined by the owner; nothing was dispatched")]
+    Declined { key: String },
+    /// #13350: the decline could not be written; the proposal is not declined.
+    #[error(
+        "proposal `{key}` was not declined: {source}; it is still pending and nothing was handed off"
+    )]
+    DeclineNotRecorded {
+        key: String,
+        #[source]
+        source: HandoffError,
+    },
     /// The proposal was already approved and its outcome is unknown.
     #[error("proposal `{key}` was already approved: {outcome}")]
     AlreadyDecided { key: String, outcome: String },
@@ -243,11 +269,20 @@ impl Approvals {
                         task_sha256: task_sha256.clone(),
                         architect: architect.clone(),
                         decision: None,
+                        declined_at: None,
                     });
                 }
-                ApprovalRecord::Decided { key, result, .. } => {
+                ApprovalRecord::Decided {
+                    key,
+                    at,
+                    result,
+                    declined,
+                    ..
+                } => {
                     if let Some(p) = out.get_mut(key) {
                         p.decision = Some(result.clone());
+                        // #13350: the latest decided line says whether it is declined.
+                        p.declined_at = declined.as_ref().map(|_| at.clone());
                     }
                 }
             }
@@ -255,7 +290,7 @@ impl Approvals {
         out
     }
 
-    fn append(&mut self, record: ApprovalRecord) -> Result<(), HandoffError> {
+    pub(crate) fn append(&mut self, record: ApprovalRecord) -> Result<(), HandoffError> {
         self.log.append(record)
     }
 }
@@ -384,7 +419,11 @@ pub async fn propose(
 /// the client (the envelope message for the Architect), and is sealed fresh
 /// for each attempt. An Architect send carries it as the `proof` argument;
 /// the `decided` line keeps a copy for audit, and nothing reads it back.
+/// #13350: a declined key is [`ApprovalError::Declined`], right after the
+/// unknown-key check; nothing is prompted, sent or written.
 /// Test: `super::tests::approval_tests::approve_dispatches_the_proposal_once`,
+/// `super::tests::decline_tests::approving_a_declined_key_is_refused_and_sends_nothing`,
+/// `super::tests::decline_tests::a_decline_racing_an_approve_resolves_to_one_outcome`,
 /// `super::tests::proof_tests::approve_records_a_verifiable_proof_on_the_decision`,
 /// `super::tests::proof_tests::one_approval_checks_presence_exactly_once`,
 /// `super::tests::proof_tests::a_replayed_or_decided_proposal_never_checks_presence`,
@@ -416,6 +455,10 @@ pub async fn approve(
     let Some(proposal) = approvals.proposals().remove(&key) else {
         return Err(ApprovalError::UnknownProposal { key });
     };
+    // #13350: a declined key never dispatches; checked under the same lock.
+    if proposal.declined_at.is_some() {
+        return Err(ApprovalError::Declined { key });
+    }
     if task_hash(&proposal.task) != proposal.task_sha256 {
         return Err(ApprovalError::TaskHashMismatch { key });
     }
@@ -518,6 +561,7 @@ pub async fn approve(
         at: now(),
         result: decision,
         proof: Some(proof),
+        declined: None,
     });
     match (result, recorded) {
         (Ok(report), Ok(())) => Ok(report),
@@ -616,8 +660,10 @@ fn shown_lines(text: &str) -> String {
 /// task, with the line to re-run with `--yes`. #13006: the key and each line
 /// of the task are shown through [`shown`]. It calls no client and never
 /// opens the handoff ledger. An unknown key is
-/// [`ApprovalError::UnknownProposal`].
+/// [`ApprovalError::UnknownProposal`]. #13350: a declined proposal's status
+/// reads `declined at <time>`.
 /// Test: `super::tests::approval_tests::approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
+/// `super::tests::decline_tests::a_decline_survives_a_reopen_of_the_store`,
 /// `super::tests::approval_tests::the_review_escapes_control_characters_in_the_task`.
 pub async fn approve_step(
     home: &AssistantHome,
@@ -636,10 +682,13 @@ pub async fn approve_step(
     let Some(proposal) = approvals.proposals().remove(&key) else {
         return Err(ApprovalError::UnknownProposal { key });
     };
-    let status = proposal
-        .decision
-        .as_ref()
-        .map_or_else(|| "pending".to_string(), Decision::describe);
+    // #13350: a declined proposal says so, not its stand-in outcome.
+    let status = match (&proposal.declined_at, &proposal.decision) {
+        (Some(at), _) => format!("declined at {at}"),
+        (None, decision) => decision
+            .as_ref()
+            .map_or_else(|| "pending".to_string(), Decision::describe),
+    };
     // #12453 M22: an Architect proposal shows the exact message it sends.
     let task = match &proposal.architect {
         Some(envelope) => envelope.message(home.id(), &key, &proposal.task),
