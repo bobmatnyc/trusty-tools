@@ -597,25 +597,13 @@ impl AskEngine {
             &clock,
         );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
-        // #12830: settle the answer against what this turn actually read.
-        let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
-        // #12832: the found document and the approvals ledger settle it too.
-        let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
-        // #12832: each saved file is named in the reply the log records.
-        // #12841: the final answer: no unbacked claim, no source file as artifact.
-        // #13178: the owner's request is read too.
-        // #13309: and whether the claim guard added its no-Slack line.
-        let (answer, slack) =
-            turn_settle::settled_saves(&answer, question, &self.home, &turn.calls);
-        // #12832 crit 10: a handoff without the article and teaser is not done.
-        let session = self.file_session();
-        let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
-        let answer = self
-            .with_pending_action(answer, pending_turn, &turn.calls)
+        // #13419: the settle chain, moved out for the SLOC cap; each is a step.
+        let (answer, slack) = self
+            .settle_plain(&answer, &turn, question, &instructions, pending_turn)
             .await?;
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
-        self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack)
-            .await?;
+        let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
+        step_timing::timed("log_plain_turn", logged).await?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))
     }
 

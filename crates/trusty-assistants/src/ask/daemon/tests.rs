@@ -32,6 +32,10 @@ mod origin_tests;
 #[path = "turn_timing_tests.rs"]
 mod turn_timing_tests;
 
+// #13419: the step clock spans the whole daemon turn.
+#[path = "turn_steps_tests.rs"]
+mod turn_steps_tests;
+
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()

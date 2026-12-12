@@ -3,6 +3,8 @@
 //! Why: a phone turn waited 36 s after the last model reply with no record
 //! of where; the per-phase lines of [`super::ask_timing`] end at the model's
 //! first token and the daemon's [`super::daemon`] turn line has no steps.
+//! The daemon wraps its whole turn, submit to the turn's timing line, in
+//! [`recorded`], so a plain ask, the lock wait and the reply write are timed.
 //! What: [`recorded`] runs an ask with a [`StepClock`] in a task-local, as
 //! [`super::ask_timing::recording_first_model_event`] does for its slot.
 //! [`timed`] and [`sync`] record one named step each; outside [`recorded`]
@@ -161,11 +163,18 @@ impl Drop for LogOnDrop {
 /// Why: #13419 — see the module doc.
 /// What: [`timed`] and [`sync`] inside `work` record into this clock. When
 /// `work` ends, or is dropped (a client that left), the step list logs at
-/// debug, and a total over [`SLOW_ASK_MS`] logs one warn line.
+/// debug, and a total over [`SLOW_ASK_MS`] logs one warn line. Inside an
+/// outer `recorded` (the daemon's whole turn) `work` only joins the outer
+/// clock, so a turn logs one line.
 /// Test: `tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`,
 /// `tests::step_timing_tests::a_thread_ask_of_sixty_seconds_logs_no_step_line`,
-/// `tests::step_timing_tests::a_slow_tool_call_is_named_as_the_slowest_step`.
+/// `tests::step_timing_tests::a_slow_tool_call_is_named_as_the_slowest_step`,
+/// `daemon::tests::turn_steps_tests::a_slow_reply_write_after_a_fast_thread_ask_logs_one_step_line`.
 pub(crate) async fn recorded<F: Future>(work: F) -> F::Output {
+    // #13419: the daemon's turn clock already runs; its line covers this ask.
+    if STEPS.try_with(|_| ()).is_ok() {
+        return work.await;
+    }
     let clock = Arc::new(StepClock::new(Box::new(TokioClock(
         tokio::time::Instant::now(),
     ))));

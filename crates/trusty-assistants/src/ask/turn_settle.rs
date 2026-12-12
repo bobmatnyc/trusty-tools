@@ -12,7 +12,8 @@
 //! that never denies the tool; any other turn gets [`artifact_claims::checked`]
 //! alone, as on main. #12832 crit 10: a thread turn then gets
 //! [`writing_flow::settled`] over its own saves in [`AskEngine::file_session`].
-//! #13419: the post-model checks ([`AskEngine::checked_answer`]) live here too.
+//! #13419: the post-model checks ([`AskEngine::checked_answer`]) and the plain
+//! ask's settle chain ([`AskEngine::settle_plain`]) live here too.
 //! Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 //! `super::tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`.
 
@@ -252,6 +253,41 @@ impl AskEngine {
                 Err(e)
             }
         }
+    }
+
+    /// The settle chain of a plain ask's `answer`, after its model loop: the
+    /// settled answer and whether the claim guard added its no-Slack line.
+    ///
+    /// Why: #13419 — a plain chat ask spent 50 s after its model reply with
+    /// no step named; the thread ask's chain was already timed.
+    /// What: moved out of `mod.rs` for the SLOC cap, unchanged but for each
+    /// call being a [`step_timing`] step named as in [`Self::ask_thread`]:
+    /// #12830 the guard, #12832 the writing settle, #12832/#12841/#13178/#13309
+    /// the save settle, #12832 crit 10 the handoff flow, then the pending action.
+    /// Test: `super::daemon::tests::turn_steps_tests::a_plain_turn_names_its_settle_steps`.
+    pub(super) async fn settle_plain(
+        &self,
+        answer: &str,
+        turn: &live_state::Turn,
+        question: &str,
+        instructions: &str,
+        pending_turn: owner_turns::AskTurn,
+    ) -> Result<(String, bool), AskError> {
+        let answer = step_timing::sync("guard_answer", || {
+            live_state::guard_answer(answer, turn, question, instructions)
+        });
+        let settle = writing::settle(&answer, question, &turn.calls, &self.home);
+        let answer = step_timing::timed("writing_settle", settle).await;
+        let (answer, slack) = step_timing::sync("settle_turn_saves", || {
+            settled_saves(&answer, question, &self.home, &turn.calls)
+        });
+        let session = self.file_session();
+        let answer = step_timing::sync("writing_flow", || {
+            writing_flow::settled(&answer, question, &turn.calls, &self.home, &session)
+        });
+        let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
+        let answer = step_timing::timed("pending_action", pending).await?;
+        Ok((answer, slack))
     }
 
     /// The post-model checks of [`Self::run_turns`] over the model's `content`,
