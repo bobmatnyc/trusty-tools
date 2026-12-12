@@ -32,6 +32,9 @@ const OLDER: &str = "Test marker is AMBER-WREN-1209";
 /// The model's reply in these asks: it states no outcome, as the forget
 /// tool tells it (#13439).
 const REPLY: &str = "Okay, I'm on it.";
+/// A reply that claims the forget is done before it is: no such claim may
+/// hide a failure line (#13439 review, fail-open check).
+const CLAIMED: &str = "Done, I forgot it.";
 
 /// One owner-channel ask of `home` asking `question`, whose model makes each
 /// of `calls` and replies [`REPLY`]. Returns the tool results, in call order,
@@ -232,10 +235,10 @@ async fn a_confirmed_forget_is_stated_once_in_plain_words() {
         "Forget the CEDAR-OTTER marker",
         daemon.socket(),
         &[("memory_forget", json!({"drawer_id": ids[0]}))],
-        "Done, I forgot it.",
+        CLAIMED,
     )
     .await;
-    assert_eq!(said, "Done, I forgot it.", "no second completion line");
+    assert_eq!(said, CLAIMED, "no second completion line");
     assert_eq!(rows(&drawers).len(), 1, "{said}");
 
     let (_, quiet) = ask_saying(
@@ -339,21 +342,24 @@ fn capture_logs() -> (
     (capture, guard, second)
 }
 
-/// One queued forget of `id` by `home` on `socket`, with the turn's log;
-/// asserts it logged `not removed` for `id` and no `removal` line.
+/// One queued forget of `id` by `home` on `socket`, whose model replies
+/// `reply`, with the turn's log; asserts it logged `not removed` for `id` and
+/// no `removal` line.
 async fn assert_no_removal_logged(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
     socket: &Path,
     id: &str,
+    reply: &str,
 ) -> String {
     let (capture, _guard, _second) = capture_logs();
-    let (_, answer) = ask(
+    let (_, answer) = ask_saying(
         tmp,
         home,
         "Forget that fact",
         socket,
         &[("memory_forget", json!({"drawer_id": id}))],
+        reply,
     )
     .await;
     let out = capture.contents();
@@ -380,7 +386,7 @@ async fn a_not_found_forget_logs_no_removal() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
 
-    let answer = assert_no_removal_logged(&tmp, &b, daemon.socket(), &ids[0]).await;
+    let answer = assert_no_removal_logged(&tmp, &b, daemon.socket(), &ids[0], REPLY).await;
 
     assert_eq!(rows(&drawers).len(), 1, "{answer}");
 }
@@ -395,11 +401,12 @@ async fn a_failed_delete_logs_no_removal() {
     let daemon = failing_forget_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
 
-    let answer = assert_no_removal_logged(&tmp, &a, daemon.socket(), &ids[0]).await;
+    let answer = assert_no_removal_logged(&tmp, &a, daemon.socket(), &ids[0], CLAIMED).await;
 
     assert_eq!(rows(&drawers).len(), 1, "{answer}");
-    // #13439: plain "not done", no id or daemon error.
-    assert_eq!(answer, format!("{REPLY}\n\n{NOT_FORGOTTEN}"));
+    // #13439: plain "not done", no id or daemon error, under a done claim too.
+    assert!(answer.ends_with(NOT_FORGOTTEN), "{answer}");
+    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_FORGOTTEN}"));
 }
 
 /// Why: #13439 criterion 4 — a forget that finds nothing, and one that
@@ -568,18 +575,21 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
 
-    let (_, answer) = ask(
+    let (_, answer) = ask_saying(
         &tmp,
         &b,
         "Forget that fact",
         daemon.socket(),
         &[("memory_forget", json!({"drawer_id": ids[0]}))],
+        CLAIMED,
     )
     .await;
 
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
-    // #13439: the own palace does not hold it, so it was not found.
-    assert_eq!(answer, format!("{REPLY}\n\n{NOT_FOUND}"));
+    // #13439: the own palace does not hold it, so it was not found; the
+    // model's done claim does not hide that.
+    assert!(answer.ends_with(NOT_FOUND), "{answer}");
+    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_FOUND}"));
 }
 
 /// Why: #13235 — trusty-memory answers `-32008` when it removed the drawer but
@@ -595,12 +605,13 @@ async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
     let daemon = unaudited_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
 
-    let (_, answer) = ask(
+    let (_, answer) = ask_saying(
         &tmp,
         &a,
         "Forget the CEDAR-OTTER marker",
         daemon.socket(),
         &[("memory_forget", json!({"drawer_id": ids[0]}))],
+        CLAIMED,
     )
     .await;
 
@@ -609,10 +620,12 @@ async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
         vec![(own, OLDER.into())],
         "the daemon removed it"
     );
-    // #13439: neither done nor failed, in plain words, with no id.
+    // #13439: neither done nor failed, in plain words, with no id; the
+    // model's done claim does not drop the line.
     assert!(!answer.contains(FORGOTTEN), "{answer}");
     assert!(!answer.contains(NOT_FORGOTTEN), "{answer}");
-    assert_eq!(answer, format!("{REPLY}\n\n{NOT_CONFIRMED}"));
+    assert!(answer.ends_with(NOT_CONFIRMED), "{answer}");
+    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_CONFIRMED}"));
     assert!(!answer.contains(ids[0].as_str()), "{answer}");
 }
 

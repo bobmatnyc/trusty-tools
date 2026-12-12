@@ -45,10 +45,12 @@ const MAX_DRAWERS: usize = 20;
 const PENDING: &str = "pending";
 /// What a pending call tells the model.
 /// #13439: the model said "Done" while the forget was only pending.
-const PENDING_NOTE: &str = "Not forgotten yet: it is forgotten after your reply, and a line \
-     then tells the owner whether it worked, so do not say it is forgotten or done. If this turn \
-     names more than one memory to forget, none is forgotten and the owner is asked which one. \
-     Speak in plain words; mention drawers or ids only when the owner asks for details.";
+/// #13439 review: it names no time of completion, so the reply promises none.
+const PENDING_NOTE: &str = "Not forgotten yet. Your reply comes first; the owner then gets one \
+     line saying whether it worked. So do not say it is forgotten or done, and do not say when \
+     it will be: say nothing about the outcome. If this turn names more than one memory to \
+     forget, none is forgotten and the owner is asked which one. Speak in plain words; mention \
+     drawers or ids only when the owner asks for details.";
 
 /// The line a confirmed forget adds (#13439).
 pub(crate) const FORGOTTEN: &str = "I've forgotten that.";
@@ -73,12 +75,18 @@ static DONE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
 static NEGATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:not|never|no|nothing|yet|cannot)\b|n['’]t\b").expect("static regex")
 });
+/// A future or in-progress marker: a sentence holding one promises the
+/// forget and never confirms it (#13439 review).
+static PROMISE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:will|shall|going\s+to|about\s+to|being|after|once|when|soon)\b|['’]ll\b")
+        .expect("static regex")
+});
 
 /// The forget schema the ask offers.
 /// Test: `super::tests::memory_forget_tests::the_owners_yes_forgets_every_listed_drawer`.
 pub(super) fn schema() -> Value {
     json!({"type":"function","function":{"name":MEMORY_FORGET_TOOL_NAME,
-        "description":"Forget something in this assistant's own memory, by the drawer_id memory_list shows. It is forgotten after your reply, and a line then tells the owner whether it worked, so do not say it is forgotten or done. Forget only the one memory the owner meant; if this turn names more than one, none is forgotten and the owner is asked. After the owner replies yes to that question, call once with drawer_ids (every one asked about) and approval_id. Speak in plain words; mention drawers or ids only when the owner asks for details.",
+        "description":"Forget something in this assistant's own memory, by the drawer_id memory_list shows. It is not forgotten until the owner gets a line after your reply saying whether it worked, so do not say it is forgotten or done, or when it will be. Forget only the one memory the owner meant; if this turn names more than one, none is forgotten and the owner is asked. After the owner replies yes to that question, call once with drawer_ids (every one asked about) and approval_id. Speak in plain words; mention drawers or ids only when the owner asks for details.",
         "parameters":{"type":"object","additionalProperties":false,"properties":{
             "drawer_id":{"type":"string","minLength":1},
             "drawer_ids":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":MAX_DRAWERS},
@@ -372,15 +380,18 @@ pub(crate) async fn settle(
 
 /// Whether the model's own words in `answer` say the forget is done.
 ///
-/// What: a sentence of the answer, less a closing thread-name line, that
-/// holds a [`DONE_CLAIM`] word and no [`NEGATION`] word (#13439).
+/// What: a sentence of the answer, less a closing thread-name line, with no
+/// [`PROMISE`] marker anywhere in it, and a clause of it that holds a
+/// [`DONE_CLAIM`] word and no [`NEGATION`] word (#13439).
 /// Test: `super::tests::memory_forget_tests::a_confirmed_forget_is_stated_once_in_plain_words`,
 /// `tests::claims_done_reads_a_done_sentence_and_not_a_negated_one`.
 fn claims_done(answer: &str) -> bool {
     super::writing::split_name(answer)
         .0
-        .split(['.', ',', ';', '!', '?', '\n'])
-        .any(|s| DONE_CLAIM.is_match(s) && !NEGATION.is_match(s))
+        .split(['.', '!', '?', '\n'])
+        .filter(|sentence| !PROMISE.is_match(sentence))
+        .flat_map(|sentence| sentence.split([',', ';']))
+        .any(|clause| DONE_CLAIM.is_match(clause) && !NEGATION.is_match(clause))
 }
 
 /// What the owner reads in the "forget all of them" approval: one `forget`
@@ -487,6 +498,9 @@ mod tests {
             "I couldn’t delete it.",
             "Nothing was removed.",
             "Okay.\n\nthread-name: Forgot the marker",
+            "It'll be forgotten after this reply.",
+            "Done, it will be removed when this turn ends.",
+            "It is being deleted now.",
         ] {
             assert!(!claims_done(not_done), "{not_done}");
         }
