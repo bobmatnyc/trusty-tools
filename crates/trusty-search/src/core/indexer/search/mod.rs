@@ -23,7 +23,7 @@ pub(crate) mod lexical_lane;
 pub(crate) mod materialize;
 pub(crate) mod path_filter;
 pub(crate) mod timings;
-mod vector_only;
+pub(crate) mod vector_only;
 
 // #10195: moved to `lanes` to keep this file under the 500-SLOC cap.
 pub(crate) use lanes::merge_grep_lane;

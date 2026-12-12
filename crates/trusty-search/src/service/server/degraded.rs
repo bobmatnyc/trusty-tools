@@ -479,6 +479,24 @@ pub(super) fn embedder_unavailable_from(
     ))
 }
 
+/// `503 vector_lane_blocked` for a semantic query on a vector-blocked index (#13406).
+///
+/// Why: the semantic stage is vector-only, so an embedder-mismatched index
+/// (#10664) cannot answer it. The refusal is the body `search_similar` already
+/// answers, so a caller branches on one `error` code for both.
+/// What: downcasts to `VectorLaneBlocked` and builds the body from `gate`;
+/// `None` for any other error.
+/// Test: `search_semantic_refuses_a_vector_blocked_index`.
+pub(super) fn vector_lane_blocked_from(
+    e: &anyhow::Error,
+    gate: &crate::core::indexer::vector_gate::VectorGate,
+) -> Option<(StatusCode, Json<serde_json::Value>)> {
+    let fault = e.downcast_ref::<crate::core::indexer::VectorLaneBlocked>()?;
+    let (status, body) =
+        super::routing::vector_lane_blocked(&fault.index_id, gate, "a semantic search");
+    Some((status, Json(body)))
+}
+
 /// Verdict for an ingest whose contribution is durable but not yet merged into
 /// the serving graph (#5505).
 ///

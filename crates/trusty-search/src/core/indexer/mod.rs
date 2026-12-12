@@ -158,6 +158,8 @@ pub(crate) use idle_evict::RehydrateScanCounter;
 pub use migration_state::{IndexMigrationInProgress, MigrationWindow};
 // #8348: the typed error a pinned semantic query raises when its embed fails.
 pub use search::embed_degrade::{EmbedderUnavailable, PrecomputedQueryVector};
+// #13406: the search handler maps it to `503 vector_lane_blocked`.
+pub(crate) use search::vector_only::VectorLaneBlocked;
 // #8600: test-only no-progress deadline override for the embed wave loop.
 #[cfg(test)]
 pub(crate) use ingest::embed::WAVE_DEADLINE_OVERRIDE;
