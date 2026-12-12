@@ -399,7 +399,9 @@ impl CodeIndexer {
     /// Retries up to [`REHYDRATE_RACE_RETRIES`] times only when the race is
     /// detected (mirrors `bm25_search`'s flag-under-guard check); a
     /// genuinely-empty map returns immediately. #10193: waits only the
-    /// query's short shared budget, as `bm25_search` does.
+    /// query's short shared budget, as `bm25_search` does; on an index with
+    /// no vector store it waits for the chunk map alone, so it answers while
+    /// the BM25 build still runs.
     ///
     /// Issue #3401: when `filter` is set, a chunk must ALSO pass it to count
     /// toward the `out.len() >= want` early-exit. Counting an out-of-scope
@@ -409,7 +411,9 @@ impl CodeIndexer {
     /// `Vec::truncate`.
     /// Test: `test_grep_fallback_returns_substring_hits` in `indexer::tests`;
     /// `grep_fallback_survives_reclaim_race_between_ensure_and_read` in
-    /// `indexer::tests_idle_evict` pins the race-detection retry.
+    /// `indexer::tests_idle_evict` pins the race-detection retry;
+    /// `a_lexical_only_query_during_a_slow_bm25_build_answers_from_grep_fallback`
+    /// pins the #10193 lexical-only answer.
     // pub(crate): also called from tests.rs (a sibling of `search/` in `indexer`).
     pub(crate) async fn grep_fallback_search(
         &self,
@@ -424,8 +428,15 @@ impl CodeIndexer {
             return Vec::new();
         };
         for _ in 0..REHYDRATE_RACE_RETRIES {
-            // #10193: same short query wait as `bm25_search`.
-            if !self.await_corpus_for_query().await {
+            // #10193: same short query wait as `bm25_search`. A lexical-only
+            // index has no vector lane to answer while BM25 rebuilds, so its
+            // grep lane waits only for the chunk map, published before the build.
+            let ready = if self.has_vector_store() {
+                self.await_corpus_for_query().await
+            } else {
+                self.await_chunks_for_query().await
+            };
+            if !ready {
                 break;
             }
             let chunks = self.chunks.read().await;
