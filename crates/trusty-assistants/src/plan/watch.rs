@@ -7,15 +7,19 @@
 //! root. Its callback runs [`StoreFilter::classify`] and feeds an
 //! [`EventSink`]: a change is one permit on a `tokio::sync::Notify` (a burst
 //! coalesces into one wake), a fault goes on a channel. [`Rearm`] is the
-//! fault state [`super::run::run_loop`] keeps: it is the only timer, and it
-//! runs only after a fault, never while the watch is healthy.
+//! fault state [`super::run::run_loop`] keeps. The loop has two timers, and
+//! neither runs while the watch is healthy and quiet: the re-arm backoff
+//! after a fault, and one [`NEW_DIR_SETTLE`] catch-up pass after a new
+//! store directory appears.
 //! Test: `super::tests::run_tests` — `an_event_for_another_file_does_not_wake_the_loop`,
+//! `a_new_home_gets_one_delayed_catch_up_pass`,
 //! `a_watch_error_or_lost_events_is_a_fault`,
 //! `a_watcher_error_rearms_and_runs_one_catch_up_pass`,
 //! `a_failing_arm_is_reported_once_and_retried_with_backoff`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use notify::event::{CreateKind, ModifyKind};
@@ -31,6 +35,16 @@ use crate::assistants::STORES_DIR;
 /// The words every watch-fault report starts with.
 pub const WATCH_FAILED: &str = "store watch failed";
 
+/// How long after a new store directory the loop runs its one catch-up pass.
+///
+/// Why (#13293): notify's inotify backend reports a new directory, then
+/// adds the watch on it after its read batch. A `plans.jsonl` written in
+/// that gap sends no event. The gap is microseconds to milliseconds; 2 s
+/// covers a loaded host and a writer's lock wait plus `fsync`, and stays
+/// far inside #12836's 60 s pickup bound.
+/// Test: `a_new_home_gets_one_delayed_catch_up_pass`.
+pub const NEW_DIR_SETTLE: Duration = Duration::from_secs(2);
+
 /// The longest wait between two re-arm attempts.
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -39,6 +53,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 pub enum Signal {
     /// A plan store may have changed: run a pass.
     Wake,
+    /// #13293: a new `stores` directory or instance home appeared: run a
+    /// pass now and one catch-up pass [`NEW_DIR_SETTLE`] later.
+    NewDir,
     /// The watch can no longer be trusted: re-arm it, then run a pass.
     Fault(String),
 }
@@ -50,10 +67,11 @@ pub enum Signal {
 /// cause another.
 /// What: an error, a rescan notice (inotify queue overflow) or a remove or
 /// rename of the root itself is a [`Signal::Fault`]. A create, remove, data
-/// change or rename of a `plans.jsonl` is a [`Signal::Wake`]. So is a new
-/// `stores` directory or instance home: notify's inotify backend watches a
-/// new directory only after it reports it, so a store created in it at once
-/// sends no event of its own. Everything else is `None`.
+/// change or rename of a `plans.jsonl` is a [`Signal::Wake`]. A new
+/// `stores` directory or instance home is a [`Signal::NewDir`]: notify's
+/// inotify backend watches a new directory only after it reports it, so a
+/// store created in it at once sends no event of its own. Everything else
+/// is `None`.
 /// Test: `an_event_for_another_file_does_not_wake_the_loop`,
 /// `a_watch_error_or_lost_events_is_a_fault`.
 #[derive(Debug, Clone)]
@@ -92,10 +110,12 @@ impl StoreFilter {
         {
             return Some(Signal::Fault("the assistants root was removed".to_string()));
         }
+        if event.kind == EventKind::Create(CreateKind::Folder) {
+            // #13293: the run loop adds one delayed catch-up pass for these.
+            let new = event.paths.iter().any(|p| self.is_new_store_dir(p));
+            return new.then_some(Signal::NewDir);
+        }
         let wakes = match event.kind {
-            EventKind::Create(CreateKind::Folder) => {
-                event.paths.iter().any(|p| self.is_new_store_dir(p))
-            }
             EventKind::Create(_)
             | EventKind::Remove(_)
             | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any | ModifyKind::Name(_)) => {
@@ -125,6 +145,8 @@ fn is_plans_file(path: &Path) -> bool {
 #[derive(Debug, Clone)]
 pub struct EventSink {
     pub(super) changed: Arc<Notify>,
+    /// #13293: set by a new store directory, taken by the loop on its wake.
+    new_dir: Arc<AtomicBool>,
     faults: mpsc::UnboundedSender<String>,
 }
 
@@ -133,6 +155,19 @@ impl EventSink {
     /// during a pass causes exactly one more pass.
     pub fn wake(&self) {
         self.changed.notify_one();
+    }
+
+    /// A new store directory appeared: a wake that also asks for one
+    /// delayed catch-up pass. The flag is set before the permit, so the wake
+    /// it causes always sees it.
+    pub fn new_dir(&self) {
+        self.new_dir.store(true, Ordering::SeqCst);
+        self.changed.notify_one();
+    }
+
+    /// Whether a new store directory appeared since the last call.
+    pub(super) fn take_new_dir(&self) -> bool {
+        self.new_dir.swap(false, Ordering::SeqCst)
     }
 
     /// The watch failed with `why`.
@@ -145,6 +180,7 @@ impl EventSink {
     fn feed(&self, filter: &StoreFilter, event: &notify::Result<Event>) {
         match filter.classify(event) {
             Some(Signal::Wake) => self.wake(),
+            Some(Signal::NewDir) => self.new_dir(),
             Some(Signal::Fault(why)) => self.fault(why),
             None => {}
         }
@@ -172,6 +208,7 @@ impl StoreEvents {
         Self {
             sink: EventSink {
                 changed: Arc::new(Notify::new()),
+                new_dir: Arc::new(AtomicBool::new(false)),
                 faults: tx,
             },
             faults,

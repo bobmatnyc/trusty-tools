@@ -7,7 +7,9 @@
 //! of: the next due plan, a plan-store change from [`super::watch`], or
 //! shutdown. #13293: there is no periodic rescan; with no plan due and no
 //! change, the runner does nothing until a store changes. A watch fault
-//! re-arms the watch with a backoff and runs one catch-up pass. It returns
+//! re-arms the watch with a backoff and runs one catch-up pass. A new store
+//! directory runs one more catch-up pass [`NEW_DIR_SETTLE`] after its wake.
+//! It returns
 //! when `shutdown` completes; the CLI wires SIGTERM and SIGINT to it and
 //! exits 0. It writes nothing but the plan stores and the assistants' own
 //! files.
@@ -23,7 +25,7 @@ use tokio::time::Instant;
 
 use super::store::{PlanState, PlanStore};
 use super::tick::{Poster, TickReport, homes_under, tick_homes};
-use super::watch::{Rearm, StoreEvents, StoreWatch};
+use super::watch::{NEW_DIR_SETTLE, Rearm, StoreEvents, StoreWatch};
 
 /// The shortest sleep before a due plan, so a store that keeps failing
 /// cannot spin the loop; also the first re-arm backoff (#13293).
@@ -71,13 +73,16 @@ async fn until(deadline: Option<Instant>) {
 /// during a pass leaves a permit, so it causes one more pass. A fault from
 /// `events` (or a failed arm) disarms the watch and is reported once; the
 /// watch is re-armed after [`MIN_WAIT`], doubling on each failure, and one
-/// catch-up pass follows the arm that works. `shutdown` is polled during
+/// catch-up pass follows the arm that works. A wake caused by a new store
+/// directory schedules one catch-up pass [`NEW_DIR_SETTLE`] later; more new
+/// directories before it runs add none. `shutdown` is polled during
 /// the pass and the wait; a pass it interrupts is dropped, and the slot it
 /// had claimed stays `running` (retried, or settled failed when the next
 /// slot fires).
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
 /// `super::tests::run_tests::no_pass_runs_without_a_store_change_or_a_due_plan`,
 /// `super::tests::run_tests::a_watcher_error_rearms_and_runs_one_catch_up_pass`,
+/// `super::tests::run_tests::a_new_home_gets_one_delayed_catch_up_pass`,
 /// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`.
 pub async fn run_loop<W, S, R>(
     root: &Path,
@@ -94,6 +99,8 @@ pub async fn run_loop<W, S, R>(
     tokio::pin!(shutdown);
     let sink = events.sink();
     let mut rearm = Rearm::default();
+    // #13293: the one pending new-directory catch-up pass, if any.
+    let mut settle_at: Option<Instant> = None;
     // #13293: armed before the first pass, never after it.
     if let Err(why) = watch.arm(&sink) {
         report(&rearm.fault(&why));
@@ -120,8 +127,19 @@ pub async fn run_loop<W, S, R>(
         loop {
             tokio::select! {
                 () = &mut shutdown => return,
-                () = sink.changed.notified() => break,
+                () = sink.changed.notified() => {
+                    // #13293: a plans.jsonl written before notify watches a
+                    // new directory sends no event; one later pass reads it.
+                    if sink.take_new_dir() && settle_at.is_none() {
+                        settle_at = Some(Instant::now() + NEW_DIR_SETTLE);
+                    }
+                    break;
+                }
                 () = until(due) => break,
+                () = until(settle_at) => {
+                    settle_at = None;
+                    break;
+                }
                 Some(why) = events.faults.recv(), if !rearm.faulted() => {
                     // #13293: one report per fault; the watch stays down
                     // until the re-arm below.

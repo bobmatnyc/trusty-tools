@@ -21,7 +21,8 @@ use crate::plan::run::{run_loop, wait_for};
 use crate::plan::store::{NewPlan, PlanStore};
 use crate::plan::tick::{Poster, TickReport};
 use crate::plan::watch::{
-    EventSink, NotifyWatch, Signal, StoreEvents, StoreFilter, StoreWatch, WATCH_FAILED,
+    EventSink, NEW_DIR_SETTLE, NotifyWatch, Signal, StoreEvents, StoreFilter, StoreWatch,
+    WATCH_FAILED,
 };
 
 /// One report the loop handed out: how many runs, and its error lines.
@@ -282,12 +283,12 @@ fn an_event_for_another_file_does_not_wake_the_loop() {
     let folder = EventKind::Create(CreateKind::Folder);
     assert_eq!(
         filter.classify(&event(folder, &root.join("demo-a").join("stores"))),
-        Some(Signal::Wake),
+        Some(Signal::NewDir),
         "a new stores directory: its plans.jsonl may predate the watch on it"
     );
     assert_eq!(
         filter.classify(&event(folder, &root.join("demo-b"))),
-        Some(Signal::Wake),
+        Some(Signal::NewDir),
         "a new instance home"
     );
     assert_eq!(
@@ -375,6 +376,73 @@ async fn a_failing_arm_is_reported_once_and_retried_with_backoff() {
     tokio::time::sleep(Duration::from_secs(600)).await;
     assert_eq!(run.drain(), Vec::<Seen>::new(), "no further fault report");
     assert_eq!(watch.arms(), 4);
+    run.stop().await;
+}
+
+// #13293 (supervisor): a plan written in a new home before notify watches
+// it sends no event; the one delayed catch-up pass after the directory
+// event still posts it. A burst of new directories gives one such pass.
+#[tokio::test(start_paused = true)]
+async fn a_new_home_gets_one_delayed_catch_up_pass() {
+    let (root, _) = root_with_home();
+    let events = StoreEvents::new();
+    let sink = events.sink();
+    let poster = Arc::new(FakePoster::default());
+    let mut run = start(
+        root.path(),
+        Arc::clone(&poster),
+        events,
+        FakeWatch::default(),
+    );
+    run.next().await;
+
+    // A new home appears; its directory event wakes the loop.
+    let home = root.path().join("demo-b");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::write(home.join("instructions.md"), "You help.\n").expect("md");
+    sink.new_dir();
+    assert_eq!(run.next().await, (0, Vec::new()), "the wake pass");
+
+    // Its plan lands after the wake pass, with no event of its own. A
+    // daily slot one minute overdue: due now, next due a day away.
+    PlanStore::at(home.join("stores").join("plans.jsonl"))
+        .add(
+            NewPlan {
+                assistant: "demo-b".to_string(),
+                rule: Rule::Every {
+                    secs: parse_every("24h").expect("24h"),
+                },
+                ..every_minute()
+            },
+            Utc::now() - chrono::Duration::hours(24) - chrono::Duration::minutes(1),
+        )
+        .await
+        .expect("add");
+    assert!(poster.keys().is_empty(), "nothing posted before the delay");
+    tokio::time::sleep(NEW_DIR_SETTLE + Duration::from_millis(500)).await;
+    assert_eq!(
+        run.drain(),
+        vec![(1_usize, Vec::<String>::new())],
+        "exactly one catch-up pass, and it posted the plan"
+    );
+    assert_eq!(poster.keys().len(), 1);
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(run.drain(), Vec::<Seen>::new(), "never periodic");
+
+    // A burst of new directories: any number of wake passes now, one
+    // catch-up pass after the delay.
+    for _ in 0..3 {
+        sink.new_dir();
+    }
+    run.next().await;
+    tokio::time::sleep(NEW_DIR_SETTLE / 2).await;
+    run.drain();
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(
+        run.drain(),
+        vec![(0_usize, Vec::<String>::new())],
+        "one catch-up pass for the burst"
+    );
     run.stop().await;
 }
 
