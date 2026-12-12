@@ -5,11 +5,13 @@
 //! guard: the build runs on the blocking pool beside the redb scan, and the
 //! live index is replaced by a brief swap.
 //! What: [`CodeIndexer::spawn_detached_rehydrate`], the
-//! [`RehydrateGateClearOnDrop`] guard, the off-lock [`build_bm25`] /
-//! [`publish_bm25`] pair, and the `cfg(test)` hooks the rehydrate tests arm.
+//! [`RehydrateGateClearOnDrop`] guard, the early [`publish_chunks`], the
+//! off-lock [`build_bm25`] / [`publish_bm25`] pair, and the `cfg(test)`
+//! hooks the rehydrate tests arm.
 //! Test: `indexer::rehydrate_tests`, `idle_evict::bm25_off_lock_tests`.
 
-use std::sync::atomic::Ordering;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 #[cfg(test)]
 use std::time::Duration;
@@ -156,14 +158,22 @@ pub(crate) static TEST_DELAY_BEFORE_COMMIT_MS: std::sync::atomic::AtomicU64 =
 pub(crate) static TEST_DELAY_IN_GENERATION_CRITICAL_SECTION_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-/// What one blocking rehydrate produced: the id-sorted chunks, the
-/// per-file entities, and a BM25 index built from those chunks off every
-/// lock (#10193), with its refused-document count.
-struct RestoredCorpus {
+/// What the blocking redb scan read: the chunks, the per-file entities, and
+/// #10195 milliseconds for the scan and entity stages.
+struct ScannedCorpus {
     chunks: Vec<RawChunk>,
+    entities: Vec<(String, Vec<RawEntity>)>,
+    stage_ms: [u64; 2],
+}
+
+/// What one rehydrate produced once BM25 is built: the per-file entities and
+/// a BM25 index built off every write guard (#10193), with its refused
+/// count and the chunk count it was built from.
+struct RestoredCorpus {
     entities: Vec<(String, Vec<RawEntity>)>,
     bm25: CodeBm25Index,
     bm25_dropped: usize,
+    n_chunks: usize,
     /// #10195: milliseconds per blocking stage — scan, sort, entities, BM25.
     stage_ms: [u64; 4],
 }
@@ -404,7 +414,7 @@ fn pause_if_scan_paused(key: usize) {
 /// the index and the count `upsert_document_reporting` refused.
 /// Test: `rehydrated_bm25_holds_the_pre_eviction_doc_set`,
 /// `rehydrate_is_deterministic_across_repeated_cycles_over_cap`.
-fn build_bm25(chunks: &[RawChunk]) -> (CodeBm25Index, usize) {
+fn build_bm25(chunks: &[&RawChunk]) -> (CodeBm25Index, usize) {
     let mut bm25 = CodeBm25Index::new();
     let mut dropped = 0usize;
     for chunk in chunks {
@@ -422,8 +432,8 @@ fn build_bm25(chunks: &[RawChunk]) -> (CodeBm25Index, usize) {
 /// is held for a pointer swap instead of the whole build.
 /// What: when the live index is empty (the evicted state), swaps `built` in
 /// and returns `built_dropped`. When a writer upserted into the live index
-/// during the build, keeps that write by re-applying `chunks` onto the live
-/// index under the guard (the pre-#10193 in-place merge) and returns that
+/// during the build, keeps that write by re-applying the published chunk map
+/// onto the live index (the pre-#10193 in-place merge) and returns that
 /// pass's refused count. The displaced index is dropped after the guard is
 /// released.
 /// Test: `a_write_landing_during_the_bm25_build_survives_the_swap`.
@@ -431,25 +441,70 @@ async fn publish_bm25(
     live: &tokio::sync::RwLock<CodeBm25Index>,
     built: CodeBm25Index,
     built_dropped: usize,
-    chunks: &[RawChunk],
+    chunks_map: &tokio::sync::RwLock<HashMap<String, RawChunk>>,
 ) -> usize {
-    let mut guard = live.write().await;
-    if guard.is_empty() {
-        let displaced = std::mem::replace(&mut *guard, built);
-        drop(guard);
-        drop(displaced);
-        return built_dropped;
+    {
+        let mut guard = live.write().await;
+        if guard.is_empty() {
+            let displaced = std::mem::replace(&mut *guard, built);
+            drop(guard);
+            drop(displaced);
+            return built_dropped;
+        }
     }
+    drop(built);
+    // #10193: the chunk map is live before the build, so the merge reads it;
+    // the two guards are taken one after the other, never nested.
+    let docs: Vec<(String, String)> = {
+        let map = chunks_map.read().await;
+        sorted_chunks(&map)
+            .into_iter()
+            .map(|c| (c.id.clone(), CodeIndexer::bm25_doc_text(c)))
+            .collect()
+    };
+    let mut guard = live.write().await;
     let mut dropped = 0usize;
-    for chunk in chunks {
-        let text = CodeIndexer::bm25_doc_text(chunk);
-        if !guard.upsert_document_reporting(&chunk.id, &text) {
+    for (id, text) in &docs {
+        if !guard.upsert_document_reporting(id, text) {
             dropped += 1;
         }
     }
-    drop(guard);
-    drop(built);
     dropped
+}
+
+/// The chunk map's values in stable id order (#3684), so an over-cap BM25
+/// build keeps the same subset every rehydrate.
+fn sorted_chunks(map: &HashMap<String, RawChunk>) -> Vec<&RawChunk> {
+    let mut refs: Vec<&RawChunk> = map.values().collect();
+    refs.sort_by(|a, b| a.id.cmp(&b.id));
+    refs
+}
+
+/// Publish the scanned chunks ahead of the BM25 build (#10193).
+///
+/// Why: a lexical-only index has no vector lane to answer while BM25
+/// rebuilds; with the chunk map live, its grep fallback answers instead.
+/// What: inserts `chunks` into the live map, then clears `chunks_evicted`
+/// under the generation lock only when no evict has landed since the
+/// rehydrate began, the same compare the final commit makes.
+/// Test: `a_lexical_only_query_during_a_slow_bm25_build_answers_from_grep_fallback`.
+async fn publish_chunks(
+    map: &tokio::sync::RwLock<HashMap<String, RawChunk>>,
+    chunks: Vec<RawChunk>,
+    chunks_evicted: &AtomicBool,
+    generation: &StdMutex<u64>,
+    generation_at_start: u64,
+) {
+    {
+        let mut live = map.write().await;
+        for chunk in chunks {
+            live.insert(chunk.id.clone(), chunk);
+        }
+    }
+    let generation_now = generation.lock().unwrap_or_else(|e| e.into_inner());
+    if *generation_now == generation_at_start {
+        chunks_evicted.store(false, Ordering::Relaxed);
+    }
 }
 
 impl CodeIndexer {
@@ -465,11 +520,11 @@ impl CodeIndexer {
     /// guard is constructed FIRST, before any fallible work, so the gate
     /// clears on every exit path including a panic (finding 1). On
     /// `spawn_blocking` the task runs `CorpusStore::load_all_chunks` +
-    /// `load_all_entities`, sorts the chunks by their stable `id` (#3684), and
-    /// builds a fresh BM25 index from them ([`build_bm25`]). It then commits,
-    /// in order: BM25 (a brief swap, [`publish_bm25`]), the chunk map, and the
-    /// entity map — BM25 before chunks, mirroring
-    /// `persist::load_chunks_from_redb`. The final flag-clear only commits if
+    /// `load_all_entities`. #10193: it publishes the chunk map at once
+    /// ([`publish_chunks`]), then builds a fresh BM25 index from that map in
+    /// stable `id` order (#3684, [`build_bm25`]) on the blocking pool. It
+    /// then commits BM25 (a brief swap, [`publish_bm25`]) and the entity
+    /// map. The final flag-clear only commits if
     /// `rehydrate_generation` is unchanged from `generation_at_start` —
     /// otherwise a concurrent evict/reclaim raced this rehydrate and the
     /// commit is skipped (finding 2), leaving `*_evicted` exactly as that
@@ -478,7 +533,8 @@ impl CodeIndexer {
     /// `rehydrate_is_deterministic_across_repeated_cycles_over_cap`,
     /// `rehydrate_gate_clears_after_a_panic_in_the_commit_phase`,
     /// `rehydrate_commit_skips_flag_clear_when_evict_races_it`,
-    /// `a_query_during_a_slow_bm25_build_answers_degraded_within_the_wait`.
+    /// `a_query_during_a_slow_bm25_build_answers_degraded_within_the_wait`,
+    /// `a_lexical_only_query_during_a_slow_bm25_build_answers_from_grep_fallback`.
     pub(super) fn spawn_detached_rehydrate(
         &self,
         corpus: Arc<CorpusStore>,
@@ -522,7 +578,7 @@ impl CodeIndexer {
             // commit) for `cost_scaled_idle_threshold`. Starts after the
             // scan-gate wait, which is contention, not cost.
             let rehydrate_started = Instant::now();
-            let loaded = tokio::task::spawn_blocking(move || -> Result<RestoredCorpus> {
+            let scanned = tokio::task::spawn_blocking(move || -> Result<ScannedCorpus> {
                 #[cfg(test)]
                 {
                     record_rehydrate_scan(commit_panic_key);
@@ -532,29 +588,16 @@ impl CodeIndexer {
                     }
                 }
                 let mut lap = Instant::now();
-                let mut chunks = corpus.load_all_chunks()?;
+                let chunks = corpus.load_all_chunks()?;
                 let scan_ms = lap_ms(&mut lap);
-                // Issue #3684: sort by the stable chunk id BEFORE the
-                // cap-truncated BM25 build, so the surviving subset of an
-                // over-cap corpus is the same every rehydrate.
-                chunks.sort_by(|a, b| a.id.cmp(&b.id));
-                let sort_ms = lap_ms(&mut lap);
                 let entities = corpus.load_all_entities()?;
                 let entities_ms = lap_ms(&mut lap);
                 #[cfg(test)]
                 pause_if_scan_paused(commit_panic_key);
-                // #10193: build BM25 here, off the live index's write guard
-                // and off the async workers.
-                #[cfg(test)]
-                sleep_if_bm25_build_delayed(commit_panic_key);
-                let (bm25, bm25_dropped) = build_bm25(&chunks);
-                let bm25_ms = lap_ms(&mut lap);
-                Ok(RestoredCorpus {
+                Ok(ScannedCorpus {
                     chunks,
                     entities,
-                    bm25,
-                    bm25_dropped,
-                    stage_ms: [scan_ms, sort_ms, entities_ms, bm25_ms],
+                    stage_ms: [scan_ms, entities_ms],
                 })
             })
             .await;
@@ -564,22 +607,63 @@ impl CodeIndexer {
                 panic!("test-injected panic in rehydrate commit phase (issue #3683 finding 1)");
             }
 
+            let loaded = match scanned {
+                Ok(Ok(ScannedCorpus {
+                    chunks,
+                    entities,
+                    stage_ms: [scan_ms, entities_ms],
+                })) => {
+                    // #10193: the chunk map goes live before the BM25 build, so
+                    // a lexical-only index's grep fallback answers during it.
+                    publish_chunks(
+                        &chunks_map,
+                        chunks,
+                        &chunks_evicted,
+                        &rehydrate_generation,
+                        generation_at_start,
+                    )
+                    .await;
+                    let map = Arc::clone(&chunks_map);
+                    // #10193: build BM25 off the live index's write guard and
+                    // off the async workers, from the published map.
+                    tokio::task::spawn_blocking(move || -> Result<RestoredCorpus> {
+                        #[cfg(test)]
+                        sleep_if_bm25_build_delayed(commit_panic_key);
+                        let mut lap = Instant::now();
+                        let guard = map.blocking_read();
+                        let refs = sorted_chunks(&guard);
+                        let sort_ms = lap_ms(&mut lap);
+                        let (bm25, bm25_dropped) = build_bm25(&refs);
+                        let bm25_ms = lap_ms(&mut lap);
+                        Ok(RestoredCorpus {
+                            entities,
+                            bm25,
+                            bm25_dropped,
+                            n_chunks: refs.len(),
+                            stage_ms: [scan_ms, sort_ms, entities_ms, bm25_ms],
+                        })
+                    })
+                    .await
+                }
+                Ok(Err(e)) => Ok(Err(e)),
+                Err(e) => Err(e),
+            };
+
             match loaded {
                 Ok(Ok(restored)) => {
                     let RestoredCorpus {
-                        chunks,
                         entities,
                         bm25: built,
                         bm25_dropped,
+                        n_chunks,
                         stage_ms: [scan_ms, sort_ms, entities_ms, bm25_ms],
                     } = restored;
                     // #10195: the publish-and-commit phase, timed from here.
                     let mut commit_lap = Instant::now();
-                    let n_chunks = chunks.len();
                     let n_files = entities.len();
 
                     // Phase 1: BM25 — #10193: a brief swap, not the build.
-                    let dropped = publish_bm25(&bm25_live, built, bm25_dropped, &chunks).await;
+                    let dropped = publish_bm25(&bm25_live, built, bm25_dropped, &chunks_map).await;
                     // Finding 5: always report the current dropped count —
                     // including zero — so the gauge doesn't hold a stale
                     // nonzero value from a PRIOR rehydrate.
@@ -593,15 +677,8 @@ impl CodeIndexer {
                         dropped,
                     );
 
-                    // Phase 2: chunk map.
-                    {
-                        let mut map = chunks_map.write().await;
-                        for chunk in chunks {
-                            map.insert(chunk.id.clone(), chunk);
-                        }
-                    }
-
-                    // Phase 3: per-file entities.
+                    // Phase 2: per-file entities. #10193: the chunk map went
+                    // live before the build (`publish_chunks`).
                     {
                         let mut emap = entities_map.write().await;
                         for (file, ents) in entities {

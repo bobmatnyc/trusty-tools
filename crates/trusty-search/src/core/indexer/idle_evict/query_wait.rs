@@ -16,6 +16,7 @@
 
 use std::cell::Cell;
 use std::future::Future;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -94,27 +95,49 @@ impl CodeIndexer {
     /// Test: `a_query_during_a_slow_bm25_build_answers_degraded_within_the_wait`,
     /// `bm25_search_survives_reclaim_race_between_ensure_and_read`.
     pub(crate) async fn await_corpus_for_query(&self) -> bool {
+        self.await_for_query(|idx| !idx.corpus_evicted()).await
+    }
+
+    /// [`Self::await_corpus_for_query`], satisfied once the chunk map alone
+    /// is back.
+    ///
+    /// Why: #10193 — the rehydrate publishes the chunk map before its BM25
+    /// build, so a content-scan lane can answer while BM25 still builds.
+    /// What: the same start-or-join and shared deadline; `true` once
+    /// `chunks_evicted` clears.
+    /// Test: `a_lexical_only_query_during_a_slow_bm25_build_answers_from_grep_fallback`.
+    pub(crate) async fn await_chunks_for_query(&self) -> bool {
+        self.await_for_query(|idx| !idx.chunks_evicted.load(Ordering::Relaxed))
+            .await
+    }
+
+    /// The clocked wait behind both query waits: `true` once `ready` holds.
+    async fn await_for_query(&self, ready: fn(&CodeIndexer) -> bool) -> bool {
         // #10195: a corpus that is not evicted waits for nothing; skip the clock.
-        if !self.corpus_evicted() {
+        if ready(self) {
             return true;
         }
         let started = Instant::now();
         let deadline = QUERY_REHYDRATE
             .try_with(|q| q.deadline)
             .unwrap_or_else(|_| started + query_rehydrate_wait());
-        let ready = self.wait_for_rehydrate_until(deadline).await;
+        let met = self.wait_for_rehydrate_until(deadline, ready).await;
         let _ = QUERY_REHYDRATE.try_with(|q| q.waited.set(q.waited.get() + started.elapsed()));
-        ready
+        met
     }
 
-    /// The wait loop behind [`Self::await_corpus_for_query`].
-    async fn wait_for_rehydrate_until(&self, deadline: Instant) -> bool {
+    /// The wait loop behind [`Self::await_for_query`].
+    async fn wait_for_rehydrate_until(
+        &self,
+        deadline: Instant,
+        ready: fn(&CodeIndexer) -> bool,
+    ) -> bool {
         loop {
             let Some(notify) = self.begin_corpus_rehydrate() else {
                 return true;
             };
             loop {
-                if !self.corpus_evicted() {
+                if ready(self) {
                     return true;
                 }
                 if !self.rehydrate_attempt_running(&notify) {
@@ -130,7 +153,7 @@ impl CodeIndexer {
             // The attempt ended without clearing the flags: a failed read, or
             // an evict that raced its commit.
             if self.corpus_read_fault.detail().is_some() || Instant::now() >= deadline {
-                return !self.corpus_evicted();
+                return ready(self);
             }
         }
     }
