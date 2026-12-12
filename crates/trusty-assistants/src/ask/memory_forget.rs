@@ -7,7 +7,9 @@
 //! What: a forget call with `drawer_id` or `drawer_ids` deletes nothing; it
 //! answers `queued`. When the turn ends, [`settle`] reads the queued ids from
 //! the turn's call records. One distinct drawer is deleted and the answer
-//! says so; a failed delete says it was not forgotten. Several delete
+//! says so; a failed delete says it was not forgotten. #13235: a delete
+//! trusty-memory answers `-32008` (removed, audit record not written) says
+//! the forget is not confirmed and could not be audited. Several delete
 //! nothing: the answer lists them and asks, and [`approval::propose`] records
 //! "forget all of them", which the engine shows as the pending action. After
 //! the owner's yes, a call with those `drawer_ids` and the `approval_id`
@@ -28,7 +30,7 @@ use super::memory_write::{
 use super::owner_turns::AskTurn;
 use super::writing::with_note;
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::{REPLACES_QUEUED, execute_in_palace};
+use crate::tools::assistant_memory::{REPLACES_QUEUED, UNAUDITED_REMOVAL, execute_in_palace};
 
 /// The approval kind of "forget all of these drawers".
 pub(crate) const FORGET_KIND: &str = "memory_forget";
@@ -138,24 +140,50 @@ pub(super) async fn execute(
 }
 
 /// Delete each of `ids` now; an error names what was and was not deleted.
+/// #13235: a removal trusty-memory could not audit stops the run, since the
+/// next one would go unrecorded too.
 async fn forget_all(assistant: &str, own: &str, ids: &[String]) -> ToolResult {
     let mut deleted = Vec::new();
-    for id in ids {
-        if let Err(e) = delete(assistant, own, id).await {
-            return ToolResult::err(format!(
-                "Drawer {id} was not forgotten: {e}. Deleted before it: {deleted:?}"
-            ));
+    for (n, id) in ids.iter().enumerate() {
+        match delete(assistant, own, id).await {
+            Ok(Removal::Audited) => deleted.push(id.clone()),
+            Ok(Removal::Unaudited(e)) => {
+                return ToolResult::err(format!(
+                    "Drawer {id}: {e}. Deleted before it: {deleted:?}. Not attempted: {:?}",
+                    &ids[n + 1..]
+                ));
+            }
+            Err(e) => {
+                return ToolResult::err(format!(
+                    "Drawer {id} was not forgotten: {e}. Deleted before it: {deleted:?}"
+                ));
+            }
         }
-        deleted.push(id.clone());
     }
     ToolResult::ok(json!({"status":"deleted","drawer_ids":deleted}).to_string())
 }
 
+/// What a delete that did not fail did.
+#[derive(Debug)]
+enum Removal {
+    /// Removed, with trusty-memory's audit record.
+    Audited,
+    /// #13235: removed, but trusty-memory answered `-32008`: its audit record
+    /// was not written. Carries the error text.
+    Unaudited(String),
+}
+
 /// Delete drawer `id` of `assistant` in palace `own`.
-async fn delete(assistant: &str, own: &str, id: &str) -> Result<(), String> {
+async fn delete(assistant: &str, own: &str, id: &str) -> Result<Removal, String> {
     let args = json!({ "drawer_id": id });
     match execute_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args).await {
-        trusty_agents_common::ToolResult::Success(_) => Ok(()),
+        trusty_agents_common::ToolResult::Success(_) => Ok(Removal::Audited),
+        // #13235: the drawer is gone; only its audit record is missing.
+        trusty_agents_common::ToolResult::Error { message, .. }
+            if message.starts_with(UNAUDITED_REMOVAL) =>
+        {
+            Ok(Removal::Unaudited(message))
+        }
         trusty_agents_common::ToolResult::Error { message, .. } => Err(message),
     }
 }
@@ -193,6 +221,7 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
 /// Test: `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
 /// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`,
+/// `super::tests::memory_forget_tests::a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed`,
 /// `super::tests::memory_forget_tests::a_queued_forget_plus_a_replaces_deletes_nothing_and_asks`.
 pub(crate) async fn settle(
     answer: String,
@@ -211,7 +240,12 @@ pub(crate) async fn settle(
     };
     if let [id] = ids.as_slice() {
         return match delete(assistant, &own, id).await {
-            Ok(()) => with_note(&answer, &format!("Forgot drawer {id}.")),
+            Ok(Removal::Audited) => with_note(&answer, &format!("Forgot drawer {id}.")),
+            // #13235: neither "forgot" nor "not forgotten"; the drawer is gone.
+            Ok(Removal::Unaudited(e)) => with_note(
+                &answer,
+                &format!("Forget of drawer {id} is not confirmed. {e}"),
+            ),
             Err(e) => with_note(&answer, &format!("Drawer {id} was not forgotten: {e}")),
         };
     }

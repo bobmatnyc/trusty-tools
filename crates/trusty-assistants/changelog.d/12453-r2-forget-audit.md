@@ -1,0 +1,2 @@
+Fixed
+- A forget that trusty-memory answers with `-32008` (drawer removed, audit record not written, [#13235](https://github.com/bobmatnyc/trusty-tools/issues/13235)) is its own outcome. The answer says the forget is not confirmed because the removal could not be audited; it no longer reads as a failed forget, and a correction no longer claims both facts are still stored. An approved multi-drawer forget stops at the first such removal and names the drawers it did not attempt ([#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453) R2).

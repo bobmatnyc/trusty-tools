@@ -29,6 +29,18 @@ fn policy(assistant: &str) -> MemoryPolicy {
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, true).await
+}
+
+/// [`slot_daemon`], except that a forget which removes a drawer then answers
+/// `-32008`, as trusty-memory does when it cannot write the removal's audit
+/// record (#13235): the drawer is gone and the call is an error.
+pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, false).await
+}
+
+/// The slot mock; `audited: false` answers a real removal with `-32008`.
+async fn slot_mock(drawers: Drawers, audited: bool) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let drawers = drawers.clone();
         let method = method.to_string();
@@ -70,6 +82,14 @@ pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon 
                     } else {
                         "not_found"
                     };
+                    if status == "deleted" && !audited {
+                        return Err(RpcError::new(
+                            -32008,
+                            format!(
+                                "forget: drawer {id} removed; its audit record was not written"
+                            ),
+                        ));
+                    }
                     Ok(json!({ "status": status, "drawer_id": id, "palace": palace }))
                 }
                 _ => Err(RpcError::method_not_found(&method, &[])),
@@ -243,6 +263,41 @@ async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
             (two.namespace.clone(), "Two's fact".to_string()),
             (one.namespace.clone(), "One's fact".to_string())
         ]
+    );
+}
+
+/// Why: #13235 — trusty-memory answers `-32008` when it removed a drawer but
+/// could not write its audit record. A correction whose earlier drawer came
+/// back so must not say "both are stored": the earlier drawer is gone. It is
+/// still an error, naming the lost audit.
+#[tokio::test]
+async fn a_correction_whose_removal_was_not_audited_does_not_claim_both_stored() {
+    let drawers: Drawers = Arc::default();
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let one = policy("one");
+    let earlier = stored_id(&daemon, &one, "Marker is A").await;
+    let result = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        json!({"text": "Marker is B", "replaces": [earlier]}),
+        Replaces::Now,
+    )
+    .await;
+    assert!(result.is_error(), "{}", result.content());
+    assert!(
+        !result.content().contains("both are stored"),
+        "{}",
+        result.content()
+    );
+    assert!(
+        result.content().contains("could not be audited"),
+        "{}",
+        result.content()
+    );
+    assert_eq!(
+        texts(&drawers),
+        [(one.namespace.clone(), "Marker is B".to_string())]
     );
 }
 

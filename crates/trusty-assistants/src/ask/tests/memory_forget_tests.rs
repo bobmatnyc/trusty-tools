@@ -19,7 +19,7 @@ use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon, unaudited_daemon};
 
 /// The current marker and an older one, as in the live report.
 const CURRENT: &str = "Test marker is CEDAR-OTTER-1209-B";
@@ -237,6 +237,84 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
         "{answer}"
     );
     assert!(answer.contains("refused"), "{answer}");
+}
+
+/// Why: #13235 — trusty-memory answers `-32008` when it removed the drawer but
+/// could not write its audit record. The answer must not say the drawer was
+/// forgotten, and must not read as a failed forget either: it says the forget
+/// is not confirmed because the removal could not be audited.
+#[tokio::test]
+async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![(own, OLDER.into())],
+        "the daemon removed it"
+    );
+    let id = &ids[0];
+    assert!(!answer.contains(&format!("Forgot drawer {id}")), "{answer}");
+    assert!(!answer.contains("was not forgotten"), "{answer}");
+    assert!(
+        answer.contains(&format!("Forget of drawer {id} is not confirmed")),
+        "{answer}"
+    );
+    assert!(answer.contains("could not be audited"), "{answer}");
+}
+
+/// Why: #13235 — on the owner's yes to forget several drawers, a removal
+/// trusty-memory could not audit stops the run: that call is an error naming
+/// the lost audit, not "deleted", and the next drawer is not attempted.
+#[tokio::test]
+async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": ids}))],
+    )
+    .await;
+    let approval = pending_id(&asked);
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[(
+            "memory_forget",
+            json!({"drawer_ids": ids, "approval_id": approval}),
+        )],
+    )
+    .await;
+
+    assert!(results[0].contains("could not be audited"), "{results:?}");
+    assert!(
+        !results[0].contains("\"status\":\"deleted\""),
+        "{results:?}"
+    );
+    assert!(results[0].contains("Not attempted"), "{results:?}");
+    assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {results:?}");
 }
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On
