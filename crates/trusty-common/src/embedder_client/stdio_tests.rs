@@ -1517,3 +1517,55 @@ async fn await_reply_or_unhealthy_returns_ok_on_real_reply() {
 
     assert_eq!(result, vec![vec![0.1_f32, 0.2_f32]]);
 }
+
+/// Why (#12582): only the startup probe may use the longer first-call
+/// deadline; every later call must keep the configured call timeout.
+/// What: first-call deadline 10 s, call timeout 1 s. Request 1 is answered;
+/// request 2 never is, and must time out within 3 s, well before 10 s.
+/// Test: this test.
+#[tokio::test]
+async fn calls_after_the_first_keep_the_short_call_timeout() {
+    use tokio::io::{AsyncWriteExt, duplex};
+
+    let (mut writer, reader_end) = duplex(4096);
+    let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+    let (_unhealthy_tx, _unhealthy_rx) = spawn_reader_with_monitor(
+        tokio::io::BufReader::new(reader_end),
+        Arc::clone(&pending),
+        Duration::from_secs(1),
+        Some(Duration::from_secs(10)),
+        Arc::new(std::sync::Mutex::new(None)),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+    );
+
+    let (tx1, rx1) = oneshot::channel();
+    let req1 = PendingRequest {
+        sent: 1,
+        reply: tx1,
+    };
+    pending.lock().await.insert(1, req1);
+    let frame = b"{\"jsonrpc\":\"2.0\",\"result\":{\"embeddings\":[[0.1]]},\"id\":1}\n";
+    writer.write_all(frame).await.expect("write reply 1");
+    writer.flush().await.expect("flush reply 1");
+    tokio::time::timeout(Duration::from_secs(2), rx1)
+        .await
+        .expect("request 1 must be answered")
+        .expect("reply 1 channel closed")
+        .expect("request 1 must succeed");
+
+    let (tx2, rx2) = oneshot::channel();
+    let req2 = PendingRequest {
+        sent: 1,
+        reply: tx2,
+    };
+    pending.lock().await.insert(2, req2);
+    let result = tokio::time::timeout(Duration::from_secs(3), rx2)
+        .await
+        .expect("request 2 must time out at the 1 s call timeout, not the 10 s first-call one")
+        .expect("reply 2 channel closed");
+    assert!(
+        matches!(&result, Err(EmbedderError::Stdio(m)) if m.contains("timed out after 1s")),
+        "request 2 must fail with the call timeout, got {result:?}"
+    );
+}
