@@ -8,10 +8,13 @@
 //! similarity and materialises them with the caller's page filters. The
 //! orchestrator in `search/mod.rs` dispatches here after the query embed.
 //! An index whose vector lane is blocked (#10664) refuses with
-//! [`VectorLaneBlocked`] instead of an empty page.
+//! [`VectorLaneBlocked`], and one whose lane cannot run (no store, no query
+//! vector, no chunk vectors) with [`VectorLaneUnavailable`], instead of an
+//! empty page.
 //! Test: `semantic_stage_ranks_by_vector_similarity_only`,
 //! `semantic_stage_differs_from_hybrid_search`,
-//! `search_semantic_refuses_a_vector_blocked_index`.
+//! `search_semantic_refuses_a_vector_blocked_index`,
+//! `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,7 +44,38 @@ pub(crate) struct VectorLaneBlocked {
     pub(crate) index_id: String,
 }
 
+/// A semantic-stage query reached an index whose vector lane cannot run.
+///
+/// Why: an empty page from a lane that never ran reads as "nothing matched"
+/// (#13406). The handler answers `503 vector_unavailable`, the #5068 family
+/// callers already branch on, with `reason` naming what is missing.
+/// What: `reason` is `no_vector_store`, `no_query_vector` (no embedder wired,
+/// so the query has no vector) or `no_vectors` (the corpus holds chunks and
+/// the store holds no vector).
+/// Test: `a_semantic_query_with_no_vector_store_is_503_not_an_empty_page`,
+/// `a_semantic_query_with_no_query_vector_is_503_not_an_empty_page`,
+/// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "index '{index_id}': the vector lane cannot run ({reason}), so a semantic search \
+     cannot be answered (#13406)"
+)]
+pub(crate) struct VectorLaneUnavailable {
+    /// The index the query was sent to.
+    pub(crate) index_id: String,
+    /// What is missing: `no_vector_store`, `no_query_vector` or `no_vectors`.
+    pub(crate) reason: &'static str,
+}
+
 impl CodeIndexer {
+    /// The [`VectorLaneUnavailable`] refusal for this index.
+    fn lane_unavailable(&self, reason: &'static str) -> anyhow::Error {
+        anyhow::Error::new(VectorLaneUnavailable {
+            index_id: self.index_id.clone(),
+            reason,
+        })
+    }
+
     /// Answer a semantic-stage query from the vector lane alone.
     ///
     /// Why: a caller that picked the semantic stage asked for ranking by
@@ -51,14 +85,17 @@ impl CodeIndexer {
     /// materialises them with `filters` (mode file type, docstrings, `exclude_archived`). No BM25,
     /// grep, RRF, entity injection, MMR, KG expansion, score multiplier or
     /// exact-literal floor runs, so every row's `score` is its similarity and
-    /// its `match_reason` is `vector`. `None` for `embedding` (no embedder)
-    /// yields an empty page.
-    /// Errors with [`VectorLaneBlocked`] when the vector gate is blocked, and
-    /// when the vector lane or the durable corpus read fails.
+    /// its `match_reason` is `vector`.
+    /// Errors with [`VectorLaneBlocked`] when the vector gate is blocked, with
+    /// [`VectorLaneUnavailable`] when no store is wired, `embedding` is `None`,
+    /// or the lane found nothing because the store holds no vector for a
+    /// non-empty corpus, and when the vector lane or the durable corpus read
+    /// fails. An empty page means the lane ran and matched nothing.
     /// Test: `semantic_stage_ranks_by_vector_similarity_only`,
     /// `semantic_stage_differs_from_hybrid_search`,
     /// `search_semantic_stage_skips_kg_expansion`,
-    /// `search_semantic_refuses_a_vector_blocked_index`.
+    /// `search_semantic_refuses_a_vector_blocked_index`,
+    /// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
     pub(super) async fn vector_only(
         &self,
         query: &SearchQuery,
@@ -72,13 +109,24 @@ impl CodeIndexer {
                 index_id: self.index_id.clone(),
             }));
         }
+        // #13406: a lane that cannot run is a refusal, never an empty page.
+        let Some(store) = self.store.as_ref() else {
+            return Err(self.lane_unavailable("no_vector_store"));
+        };
+        let Some(vector) = embedding.as_deref() else {
+            return Err(self.lane_unavailable("no_query_vector"));
+        };
         // The same oversample the hybrid lanes use, so filters can backfill.
         let want = query.top_k.saturating_mul(HNSW_OVERSAMPLE).max(query.top_k);
         clock.enter(QueryPhase::Vector);
-        let mut hits = match &embedding {
-            Some(v) => self.vector_search_timed(v, want, query, &mut clock).await?,
-            None => Vec::new(),
-        };
+        let mut hits = self
+            .vector_search_timed(vector, want, query, &mut clock)
+            .await?;
+        // #13406: no hit over a corpus the store holds no vector for means the
+        // lane had nothing to search, not that nothing matched.
+        if hits.is_empty() && store.len().await? == 0 && self.chunk_count() > 0 {
+            return Err(self.lane_unavailable("no_vectors"));
+        }
         clock.enter(QueryPhase::Fusion);
         // #13406: the page order is the similarity order.
         hits.sort_by(|a, b| b.1.total_cmp(&a.1));
