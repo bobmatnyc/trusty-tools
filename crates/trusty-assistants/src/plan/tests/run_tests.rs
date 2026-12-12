@@ -16,6 +16,7 @@ use notify::{Event, EventKind};
 
 use super::tick_tests::FakePoster;
 use super::utc;
+use crate::assistants::STORES_DIR;
 use crate::plan::rule::{Rule, parse_every};
 use crate::plan::run::{SAFETY_CHECK, run_loop, wait_for};
 use crate::plan::store::{NewPlan, PlanStore};
@@ -121,10 +122,15 @@ where
 }
 
 /// An assistants root holding the instance `demo-a`, and that home.
+///
+/// #13293: the home has its `stores` directory, as every home made by
+/// `AssistantHome::ensure` does. A store written into a directory created in
+/// the same instant can beat notify's watch on it; that miss belongs to the
+/// safety check, not to a 60 s pickup test.
 fn root_with_home() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().expect("root");
     let home = root.path().join("demo-a");
-    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(home.join(STORES_DIR)).expect("home");
     std::fs::write(home.join("instructions.md"), "You help.\n").expect("md");
     (root, home)
 }
@@ -142,6 +148,17 @@ fn every_minute() -> NewPlan {
         monitor: false,
         origin_thread: None,
     }
+}
+
+/// The first report of a loop on a real watch: a refused arm (a host
+/// inotify limit, say) is that report's error, so it fails here with the OS
+/// error instead of as a missing wake later (#13293).
+async fn first_pass_on_a_real_watch(run: &mut Running) {
+    let (_, errors) = run.next().await;
+    assert!(
+        errors.is_empty(),
+        "the real watch must arm before the first pass: {errors:?}"
+    );
 }
 
 /// Poll `cond` every 100 ms for up to `limit`.
@@ -453,7 +470,7 @@ async fn run_picks_up_a_plan_added_by_another_writer() {
         StoreEvents::new(),
         NotifyWatch::new(root.path()),
     );
-    run.next().await;
+    first_pass_on_a_real_watch(&mut run).await;
     assert!(poster.keys().is_empty());
 
     // Another writer adds a plan whose first slot is already due.
@@ -493,7 +510,7 @@ async fn a_read_only_fold_of_the_store_wakes_nothing() {
         StoreEvents::new(),
         NotifyWatch::new(root.path()),
     );
-    run.next().await;
+    first_pass_on_a_real_watch(&mut run).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     run.drain();
 
