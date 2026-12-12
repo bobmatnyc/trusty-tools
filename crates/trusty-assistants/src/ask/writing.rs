@@ -10,7 +10,8 @@
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
 //!   A by-title lookup request ([`lookup_title`], #12832 item 11) is read
-//!   only for the document with exactly that title.
+//!   only for the document with exactly that title, over every OKG file's
+//!   head, past the [`MAX_FILES_SCANNED`] budget.
 //! - [`settle`]: an editor link the model put under a host
 //!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
 //!   relative `/docs?file=…` link shows. A question naming a title gets that
@@ -81,9 +82,18 @@ static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The documents under `home`'s OKG, read off the async runtime.
-async fn documents(home: &AssistantHome) -> Vec<Document> {
+///
+/// Why: #12832 item 11 — a by-title lookup said "not found" for a draft
+/// whose file sorted after the first [`MAX_FILES_SCANNED`] files.
+/// What: for a by-title lookup (`lookup`) every markdown file's head is
+/// read, so "not found" means no file has the title; any other question
+/// keeps the [`MAX_FILES_SCANNED`] budget.
+/// Test: `super::tests::writing_tests::a_by_title_request_finds_a_draft_past_the_scan_budget`.
+async fn documents(home: &AssistantHome, lookup: bool) -> Vec<Document> {
     let okg = home.okg_dir();
-    tokio::task::spawn_blocking(move || okg_docs::documents(&okg, MAX_FILES_SCANNED))
+    // #12832: a lookup reads only front matter and heading, so no budget.
+    let budget = if lookup { usize::MAX } else { MAX_FILES_SCANNED };
+    tokio::task::spawn_blocking(move || okg_docs::documents(&okg, budget))
         .await
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, "ask: OKG document titles not read");
@@ -108,9 +118,9 @@ pub async fn read_titled(
     transcript: &mut Transcript,
     bound: Duration,
 ) -> Option<String> {
-    let docs = documents(home).await;
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
+    let docs = documents(home, asked.is_some()).await;
     let (_, title) = match &asked {
         Some(asked) => okg_docs::title_match(asked, &docs),
         None => okg_docs::named_title(question, &docs),
@@ -235,9 +245,9 @@ pub async fn settle(
     home: &AssistantHome,
 ) -> String {
     let mut out = relative_links(answer);
-    let docs = documents(home).await;
     // #12832 item 11: only a lookup by title may replace the answer.
     let asked = lookup_title(question);
+    let docs = documents(home, asked.is_some()).await;
     let named = match &asked {
         Some(asked) => okg_docs::title_match(asked, &docs),
         None => okg_docs::named_title(question, &docs),
