@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use trusty_architect::dashboard::serve::ServeOptions;
-use trusty_architect::dashboard::serve::live_views::{LiveSources, LiveViews};
+use trusty_architect::dashboard::serve::live_views::{EnvFn, LiveSources, LiveViews};
 use trusty_architect::dashboard::views::{ViewsError, il, pane, projects, viz};
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
@@ -146,6 +146,75 @@ impl viz::DocStore for CaseStore {
             None => Ok(Vec::new()),
         }
     }
+}
+
+/// `sort_keys=True`: every object's keys in code-point order, at any depth.
+fn sort_keys(j: &Json) -> Json {
+    match j {
+        Json::Obj(o) => {
+            let mut o: Vec<(String, Json)> =
+                o.iter().map(|(k, v)| (k.clone(), sort_keys(v))).collect();
+            o.sort_by(|(a, _), (b, _)| a.cmp(b));
+            Json::Obj(o)
+        }
+        Json::Arr(a) => Json::Arr(a.iter().map(sort_keys).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Why: the production reader must read real store files, not the fake's
+/// in-memory documents (#12717 PR1 AC1).
+/// What: writes a case's `store` under `root` as a `dir` store writes it,
+/// `<coll>/<id>.json` holding the data plus `version` (default 1),
+/// `json.dumps(indent=2, sort_keys=True, ensure_ascii=False)` and a final
+/// LF (`dashboard_store._render`). A collection the fake fails (a string)
+/// gets a document that is not JSON, so the store's own read fails.
+/// Test: `live_views_match_the_view_goldens_through_the_on_disk_store`.
+// #12717: PR1 critic round, the production `StoreDocs` reader.
+pub fn write_store(root: &Path, store: &Json) {
+    std::fs::create_dir_all(root).expect("store root");
+    for (coll, docs) in store.entries() {
+        let dir = root.join(coll);
+        std::fs::create_dir_all(&dir).expect("collection dir");
+        let Json::Arr(docs) = docs else {
+            std::fs::write(dir.join("unreadable.json"), "{").expect("bad document");
+            continue;
+        };
+        for d in docs {
+            let mut body: Vec<(String, Json)> = d
+                .get("data")
+                .map(Json::entries)
+                .unwrap_or_default()
+                .to_vec();
+            body.push(("version".into(), Json::Int(d.i("version").unwrap_or(1))));
+            let text = sort_keys(&Json::Obj(body)).dump_indent(2) + "\n";
+            std::fs::write(dir.join(format!("{}.json", d.s("id"))), text).expect("document");
+        }
+    }
+}
+
+/// Why: the golden cases must reach the store through the reader the
+/// console mounts, not through [`CaseStore`] (#12717 PR1 AC1).
+/// What: `store` written to `<dir>/store` by [`write_store`], then the
+/// `docs` of [`LiveSources::from_checkout`] (a `StoreDocs`) over a minimal
+/// checkout at `<dir>/checkout`, with only `HOME` (`<dir>/home`) in the
+/// environment; answers that store root and the reader.
+/// Test: `live_views_match_the_view_goldens_through_the_on_disk_store`.
+// #12717: PR1 critic round, the production `StoreDocs` reader.
+pub fn disk_docs(dir: &Path, store: &Json) -> (PathBuf, Arc<dyn viz::DocStore>) {
+    let root = dir.join("store");
+    write_store(&root, store);
+    let co = dir.join("checkout");
+    let tpl = co.join("templates/dashboard");
+    std::fs::create_dir_all(&tpl).expect("templates");
+    std::fs::write(tpl.join("index.html"), "<html></html>").expect("page");
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let home = home.to_string_lossy().into_owned();
+    let env: EnvFn = Arc::new(move |k: &str| (k == "HOME").then(|| home.clone()));
+    let opts = ServeOptions::from_checkout(&co, &root, PORT, &*env).expect("options");
+    let src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    (root, src.docs)
 }
 
 fn copy_tree(src: &Path, dst: &Path) {

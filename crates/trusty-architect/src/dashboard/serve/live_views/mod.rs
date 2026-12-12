@@ -17,6 +17,7 @@
 //! write: the CSRF guard is not ported), and the `Secrets`, `Lifecycle`,
 //! `Add`, `Remind` and `Share` own routes (404).
 //! Test: `live_views_match_the_view_goldens`,
+//! `live_views_match_the_view_goldens_through_the_on_disk_store`,
 //! `live_views_reader_failure_is_a_500_with_no_partial_body`,
 //! `production_refuses_a_missing_store_root`
 //! (tests/dashboard_live_views_parity.rs),

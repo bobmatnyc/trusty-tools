@@ -353,14 +353,14 @@ fn assert_flat(phase: &str, mut call: impl FnMut()) {
 /// close on one request exhausts the process limit after hours of polling
 /// (#12717). The one per-query child process is the read-only `sqlite3` that
 /// `tasks_db::query` spawns, reached through `tasks::build` (`/api/viz/tasks`).
-/// What: four measured phases, each a warm-up call then [`CALLS`] calls
+/// What: five measured phases, each a warm-up call then [`CALLS`] calls
 /// held to [`TOLERANCE`]: `GET /api/items` through [`Dashboard::handle`];
 /// the real `il::fleet_il` over the `fleet-cards` golden; the real
 /// `tasks::build` over the `main` golden's `tasks.db`, one `sqlite3` child
-/// per query; and the production [`AnnotatingViews::annotate_items`] (#12717
-/// step 4) over the server's store and that `tasks.db`, one messages scan per
-/// call; and (#12717 PR1) `GET /api/viz/tasks` through a [`Dashboard`] over
-/// [`production_views`] on that `tasks.db`. `/api/fleet` is not in the routed phase: its cache holds a
+/// per query; the production [`AnnotatingViews::annotate_items`] (#12717
+/// step 4) over the server's store and that `tasks.db`, one messages scan
+/// per call; and (#12717 PR1) `GET /api/viz/tasks` through a [`Dashboard`]
+/// over [`production_views`] on that `tasks.db`. `/api/fleet` is not in the routed phase: its cache holds a
 /// snapshot for 4 s on the wall clock, so repeat calls would not rebuild;
 /// the `fleet_il` phase drives the real fleet builder instead.
 /// Test: `dashboard_serve_fd_count_stays_flat`.

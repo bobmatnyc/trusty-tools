@@ -8,24 +8,34 @@
 //! equal the recorded `expect`; a recorded `raised` must be the 500 the
 //! server answers, carrying the same exception text. The viz answer goes
 //! through the server's `DiskSwr`, so its `meta` block (cache age) is cut
-//! before the compare, and a raising viz case is held to a 500 only.
+//! before the compare, and a raising viz case is held to a 500 only. The
+//! same cases run a second time with each case's store written to disk and
+//! read through the production `StoreDocs` reader.
 
 mod live_views_support;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use live_views_support::{
-    CaseStore, expand_json, golden, lifecycle, live, materialize, num, options, padded_root, pairs,
-    projects_tmux, registry, serve_tree, session, shrink, sources,
+    CaseStore, disk_docs, expand_json, golden, lifecycle, live, materialize, num, options,
+    padded_root, pairs, projects_tmux, registry, serve_tree, session, shrink, sources,
 };
 use trusty_architect::dashboard::serve::live_views::{LiveError, production};
 use trusty_architect::dashboard::serve::{DashRequest, Dashboard, DiskSwr, ViewError, Views};
 use trusty_architect::il::Json;
 
 /// One case's answer through `LiveViews`, or `None` when the case does not
-/// map onto a `Views` call.
-fn answer(view: &str, c: &Json, root: &Path, tree: &Path) -> Option<Result<String, ViewError>> {
+/// map onto a `Views` call. With `disk`, the case's store is written under
+/// it and read through the production reader ([`disk_docs`]).
+fn answer(
+    view: &str,
+    c: &Json,
+    root: &Path,
+    tree: &Path,
+    disk: Option<&Path>,
+) -> Option<Result<String, ViewError>> {
     let mut src = sources(root);
     let mut inbox = root.join("inbox");
     let mut projects = Vec::new();
@@ -67,7 +77,14 @@ fn answer(view: &str, c: &Json, root: &Path, tree: &Path) -> Option<Result<Strin
         }
         _ => return None,
     }
-    let views = live(&options(tree, projects, inbox), src);
+    let mut opts = options(tree, projects, inbox);
+    // #12717: PR1 critic round, the store as files through `StoreDocs`.
+    if let Some(dir) = disk {
+        let (store_root, docs) = disk_docs(dir, c.get("store").unwrap_or(&Json::Null));
+        opts.store_root = store_root;
+        src.docs = docs;
+    }
+    let views = live(&opts, src);
     Some(match view {
         "il" => match c.get("names") {
             Some(names) => views.fleet_il(&names.dump()),
@@ -94,28 +111,26 @@ fn cut_meta(text: &str) -> String {
     }
 }
 
-/// Why: `LiveViews` is the production path; its answers must be the
-/// recorded Python bytes, not merely the same view function's (#12717).
-/// What: every applicable il, projects, tasks (build and stream) and viz
-/// case; `raised` cases must come back as `ViewError::Failed` with the
-/// exception's text (viz: any `Failed`).
-/// Test: this one.
-#[test]
-fn live_views_match_the_view_goldens() {
+/// Every applicable golden case through `LiveViews`, its store read by the
+/// production reader from files when `disk`, else by [`CaseStore`];
+/// answers the cases run per view and one line per differing case.
+fn run_goldens(disk: bool) -> (BTreeMap<&'static str, usize>, Vec<String>) {
     let tree_dir = tempfile::tempdir().expect("tempdir");
     let tree = serve_tree(tree_dir.path());
     let mut failed = Vec::new();
-    let mut ran = 0;
+    let mut ran = BTreeMap::new();
     for view in ["il", "projects", "tasks", "viz"] {
         for case in golden(view).arr("cases") {
             let name = case.s("name");
             let (_keep, root) = padded_root();
             materialize(&root, case.get("files").expect("files"));
             let call = expand_json(case.get("call").expect("call"), &root);
-            let Some(got) = answer(view, &call, Path::new(&root), &tree) else {
+            let store_dir = tempfile::tempdir().expect("store tempdir");
+            let on_disk = disk.then(|| store_dir.path());
+            let Some(got) = answer(view, &call, Path::new(&root), &tree, on_disk) else {
                 continue;
             };
-            ran += 1;
+            *ran.entry(view).or_insert(0) += 1;
             let want = case.get("expect").expect("expect");
             let ok = match (&got, want.get("raised")) {
                 (Err(ViewError::Failed(_)), Some(_)) if view == "viz" => true,
@@ -140,7 +155,45 @@ fn live_views_match_the_view_goldens() {
             }
         }
     }
-    assert!(ran >= 30, "only {ran} cases ran");
+    (ran, failed)
+}
+
+/// Why: `LiveViews` is the production path; its answers must be the
+/// recorded Python bytes, not merely the same view function's (#12717).
+/// What: every applicable il, projects, tasks (build and stream) and viz
+/// case; `raised` cases must come back as `ViewError::Failed` with the
+/// exception's text (viz: any `Failed`).
+/// Test: this one.
+#[test]
+fn live_views_match_the_view_goldens() {
+    let (ran, failed) = run_goldens(false);
+    let total: usize = ran.values().sum();
+    assert!(total >= 30, "only {total} cases ran: {ran:?}");
+    assert!(
+        failed.is_empty(),
+        "{} case(s) differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// Why: AC1 holds the production reader to the goldens; [`CaseStore`]
+/// bypasses it (#12717 PR1 critic round).
+/// What: the same cases and the same whole-answer compare as
+/// [`live_views_match_the_view_goldens`], each case's store written as
+/// `dir` store files and read by the `StoreDocs` that
+/// `LiveSources::from_checkout` builds (`PyStore` to `pyval::dumps` to
+/// `serde_json`); every tasks build and stream case and every viz build
+/// case must run. The il and projects cases read no store.
+/// Test: this one.
+#[test]
+fn live_views_match_the_view_goldens_through_the_on_disk_store() {
+    let (ran, failed) = run_goldens(true);
+    let n = |v: &str| ran.get(v).copied().unwrap_or(0);
+    assert!(
+        n("tasks") >= 16 && n("viz") >= 8,
+        "too few store cases ran: {ran:?}"
+    );
     assert!(
         failed.is_empty(),
         "{} case(s) differ:\n{}",

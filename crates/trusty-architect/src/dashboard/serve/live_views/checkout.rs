@@ -110,7 +110,7 @@ pub fn load_projects(repo: &Path) -> Vec<(String, PathBuf)> {
 /// What: [`viz::DocStore`] over the server's store: `list_docs(coll)`
 /// dumped as Python's `json.dumps` and read back; a store error is the
 /// error text (the views read it as an empty collection).
-/// Test: `live_views_reader_failure_is_a_500_with_no_partial_body`.
+/// Test: `live_views_match_the_view_goldens_through_the_on_disk_store`.
 pub struct StoreDocs(Arc<PyStore>);
 
 impl StoreDocs {
