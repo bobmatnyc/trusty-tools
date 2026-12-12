@@ -6,7 +6,10 @@
 //! active plan: it appends a `fired` record with the slot, the thread key
 //! `plan_<id>@<slot_unix>` and the next run, so a second tick finds nothing
 //! due. A slot fired more than [`RETRY_AFTER`] ago and never settled (a
-//! crash) is claimed again with the same key; a younger one is in flight. Outside the lock each claim is posted to the assistant as one
+//! crash) is claimed again with the same key; a younger one is in flight.
+//! #12453 R5: the replay appends a fresh `fired` record for the same slot,
+//! re-stamping the claim time, so a tick racing the replay finds it in
+//! flight. Outside the lock each claim is posted to the assistant as one
 //! thread turn (origin `task`); the threads repeated-key rule makes a re-post
 //! of a key answer once. Each post ends in one `settled` record, `done` or
 //! `failed`, so a failure is reported by the tick that ran it and never again.
@@ -30,7 +33,8 @@ use crate::assistants::AssistantHome;
 
 /// How long a fired, unsettled slot is taken to be in flight before a tick
 /// posts it again (a racing tick must not post it a second time).
-/// Test: `super::tests::tick_tests::a_slot_fired_but_never_settled_is_posted_again_with_its_key`.
+/// Test: `super::tests::tick_tests::a_slot_fired_but_never_settled_is_posted_again_with_its_key`,
+/// `super::tests::tick_tests::two_ticks_replaying_one_unsettled_slot_post_it_once`.
 pub const RETRY_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 /// The error a slot is settled with when the next slot fires first.
@@ -184,10 +188,23 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
                 });
             } else if plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER) {
                 // Fired long ago and never settled: post it again under its key.
+                // #12453 R5: re-stamp the claim first, so a tick racing this
+                // replay finds the slot in flight and does not post it too.
+                let key = slot_key(&plan.id, slot);
+                records.push(PlanRecord::Fired {
+                    v: PLAN_RECORD_VERSION,
+                    id: plan.id.clone(),
+                    at: now,
+                    slot,
+                    key: key.clone(),
+                    thread: thread.clone(),
+                    next_run: plan.next_run,
+                    skipped: 0,
+                });
                 claims.push(Claim {
                     plan: plan.clone(),
                     slot,
-                    key: slot_key(&plan.id, slot),
+                    key,
                     thread,
                 });
             }
