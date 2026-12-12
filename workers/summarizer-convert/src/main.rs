@@ -18,7 +18,7 @@ mod tables;
 use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::process::ExitCode;
 
-use trusty_summarizer::worker::proto::{Hello, Request, Response};
+use trusty_summarizer::worker::proto::{Hello, Request, Response, WORKER_BIN};
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
 use xberg::{ImageExtractionConfig, XbergError};
 
@@ -144,7 +144,20 @@ fn write_line<T: serde::Serialize>(out: &mut impl Write, value: &T) -> io::Resul
     out.flush()
 }
 
+/// Why: a health check runs `--version` with stdin open; serving it hung (#13430).
+/// What: `--version` or `-V` as the first argument prints
+/// `trusty-summarizer-convert <version>` and exits 0 before stdin is read. Any
+/// other argv, including none (how the host starts it), serves the protocol.
+/// Test: `version_flag_exits_without_reading_stdin`,
+/// `no_argument_still_writes_hello_first`
 fn main() -> ExitCode {
+    // #13430: answer the version flag before `serve` writes hello or reads stdin.
+    if let Some(arg) = std::env::args_os().nth(1)
+        && (arg == "--version" || arg == "-V")
+    {
+        println!("{WORKER_BIN} {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     match serve() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
