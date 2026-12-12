@@ -348,6 +348,7 @@ trusty-common crates/trusty-search/help.yaml
 trusty-console crates/trusty-agents-common/src/health.rs
 trusty-console crates/trusty-analyze/src/service/rpc.rs
 trusty-console crates/trusty-architect/tests/fixtures/serve
+trusty-console crates/trusty-architect/tests/fixtures/serve/tree
 trusty-console crates/trusty-assistants/Cargo.toml
 trusty-console crates/trusty-assistants/src/ask/config.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs

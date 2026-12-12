@@ -279,7 +279,8 @@ mod tests {
     #[test]
     fn home_architect_dir_without_env_does_not_mount() {
         let home = tempfile::tempdir().expect("tempdir");
-        let arch = home.path().join("trusty-mpm-projects/architect");
+        // #12717: the retired default this test proves is ignored.
+        let arch = home.path().join("trusty-mpm-projects/architect"); // path-literal: allow
         std::fs::create_dir_all(arch.join("local/owner-queue")).expect("mkdir");
         let env = env_of(vec![("HOME", home.path().to_string_lossy().into_owned())]);
         assert_eq!(MountConfig::from_env(&env), None);
