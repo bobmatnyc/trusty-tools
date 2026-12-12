@@ -504,8 +504,8 @@ mod tests {
     fn comm_names_matches_the_basename_not_a_parent_directory() {
         for comm in [
             "/x/.claude/worktrees/y/target/debug/tm\n",
-            "/Users/u/.claude/plugins/p/bin/helper",
-            "/Users/u/.local/share/claude/versions/2.1.346/tm",
+            "/Users/example/.claude/plugins/p/bin/helper",
+            "/Users/example/.local/share/claude/versions/2.1.346/tm",
             "tm",
         ] {
             assert!(!comm_names(comm, "claude"), "{comm:?} is not claude");
@@ -513,9 +513,9 @@ mod tests {
         for comm in [
             "claude\n",
             "Claude-Code",
-            "/Users/u/.local/bin/claude\n",
+            "/Users/example/.local/bin/claude\n",
             "/x/.claude/worktrees/y/node_modules/.bin/claude",
-            "/Users/u/.local/share/claude/versions/2.1.346",
+            "/Users/example/.local/share/claude/versions/2.1.346",
         ] {
             assert!(comm_names(comm, "claude"), "{comm:?} is claude");
         }
