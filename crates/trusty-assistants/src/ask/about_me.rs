@@ -49,6 +49,7 @@ use crate::agents::FALLBACK_MODEL;
 use crate::assistants::AssistantHome;
 use crate::build_info;
 use crate::channels::accounts::ConfigAccountBinding;
+use crate::tasks::TASK_LISTS_TOOL_NAME;
 
 /// The tool's name.
 pub const ABOUT_ME_TOOL_NAME: &str = "about_me";
@@ -478,7 +479,9 @@ fn listed_class(name: &str) -> Option<&'static str> {
         | SERVICE_DIRECTORY_TOOL_NAME
         | OKG_SEARCH_TOOL_NAME
         | CONFLICTS_TOOL_NAME
-        | MEMORY_LIST_TOOL_NAME => Some("read"),
+        | MEMORY_LIST_TOOL_NAME
+        // #13437: the native task lists, read-only.
+        | TASK_LISTS_TOOL_NAME => Some("read"),
         _ if is_read_only(name) || NATIVE_TOOLS.contains(&name) => Some("read"),
         _ => None,
     }

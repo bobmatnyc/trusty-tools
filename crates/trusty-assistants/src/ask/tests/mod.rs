@@ -81,6 +81,8 @@ mod source_labels_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
 // #13322: the untrusted fence on outside tool results.
+// #13437: the read-only native task lists tool.
+mod task_lists_tests;
 mod tool_fence_engine_tests;
 mod tool_fence_tests;
 // #13197: the Rust name-line rule against the shared case file.

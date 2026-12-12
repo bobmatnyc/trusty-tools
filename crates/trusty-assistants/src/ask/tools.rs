@@ -439,6 +439,9 @@ fn build_registry_with(
     let own_for_writes = own.clone();
     let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
+    // #13437: read-only native task lists; the viewer is fixed here, never by the model.
+    let viewer = crate::tasks::viewer_for(turn.origin, turn.thread_origin, home);
+    registry.register(Arc::new(crate::tasks::TaskListsTool::new(home, viewer)));
     // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
     registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
     // #12453 M10: proposes only; `ta approve` dispatches.
