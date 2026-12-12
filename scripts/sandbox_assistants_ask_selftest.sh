@@ -400,6 +400,8 @@ unset FASTEMBED_CACHE_DIR
 grep -qx "TRUSTY_MEMORY_SOCKET=$dir/mem/data/trusty-memory/trusty-memory.sock" "$dir/stub.env" \
   || fail "memory-daemon: the ask did not get the sandbox memory socket"
 names="$(sed 's/=.*//' "$dir/stub.env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')"
+# m1 passes no provider key, so the expected list is the default (no-key) one.
+want="HOME PATH TCODE_MOCK_LLM TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TRUSTY_SANDBOX "
 [ "$names" = "$want" ] || fail "memory-daemon: stub saw [$names], want [$want]"
 grep -qE 'FASTEMBED_CACHE_DIR|ghp_fake|xoxb-fake' "$dir/mem/mem-stub.env" 2>/dev/null \
   && fail "memory-daemon: the cache dir or a secret reached trusty-memory"
