@@ -13,7 +13,7 @@
 //! [`summary`] and [`render_record`] print the count and the proof record.
 //! Only `pm_message` rows are classified: [`ANSWERED`] is a `pm_intake` hold
 //! and the ack files key MCP message ids, which only `pm_message` carries.
-//! #11826 ruling 2026-12-12: a poller-only row is excluded only when the
+//! #11826: a poller-only row is excluded only when the
 //! times prove it; an ack inside the shadow cycle is listed, still counted.
 //! [`apply`] also takes out the `owner_answer` races of
 //! [`super::parity_race`].
@@ -63,7 +63,7 @@ pub enum Evidence {
         /// The earliest ack or reply.
         ack: i64,
     },
-    /// Poller-only (#13234; #11826 ruling 2026-12-12): the row's session is
+    /// Poller-only (#13234; #11826): the row's session is
     /// `mcp:*` and the earliest ack or reply came before `next_shadow`, the
     /// start of the first ok shadow cycle that started after the message
     /// `arrived`, so that cycle's intake held it as answered.
@@ -114,7 +114,7 @@ pub enum Evidence {
 impl Evidence {
     /// The evidence strength a proof line names (#11826 Architect ruling,
     /// option b): `observed` when the live triage recorded the hold,
-    /// `proven` when logged times prove it (#11826 ruling 2026-12-12).
+    /// `proven` when logged times prove it (#11826).
     pub fn label(&self) -> &'static str {
         match self {
             Evidence::LiveHeld { .. } => "observed",
@@ -252,7 +252,7 @@ pub fn arrivals(inbox: &Path) -> HashMap<String, i64> {
 /// own evidence, and the poller-only rows it may explain (listed, counted).
 ///
 /// Why: the Dfp ruling excludes a row only on that row's evidence, never by
-/// kind (#11826); #11826 ruling 2026-12-12: only times that prove the race
+/// kind (#11826): only times that prove the race
 /// exclude a row, and a poller-only row is timed by its message's arrival,
 /// not by the live row.
 /// What: only [`ACK_RACE_KIND`] rows with an id and an ack or reply in
@@ -293,7 +293,7 @@ pub fn classify(
             continue;
         };
         let evidence = if u.poller {
-            // #11826 ruling 2026-12-12: the message's arrival, not the live
+            // #11826: the message's arrival, not the live
             // row; the shadow intake holds only an MCP message as answered.
             let at = arrived
                 .get(id)

@@ -27,7 +27,7 @@
 //! `owner_answer` rows the live owner read proves raced, kept in
 //! `owner_races`, while possible races, window-edge rows and live rows in a
 //! failed shadow slot stay counted and are kept in `listed`
-//! ([`super::parity_race`], #11826 ruling 2026-12-12); `idle` and `dialog`
+//! ([`super::parity_race`], #11826); `idle` and `dialog`
 //! rows the live state proves raced are kept in `state_races`
 //! ([`super::parity_live`]). `idle` pairs on the
 //! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
@@ -131,7 +131,7 @@ pub struct Report {
     /// out like `ack_races` (#11826, [`parity_live`]).
     pub state_races: Vec<AckRace>,
     /// Rows still counted but listed: possible races, window-edge rows and
-    /// live rows in a failed shadow slot (#11826 ruling 2026-12-12).
+    /// live rows in a failed shadow slot (#11826).
     pub listed: Vec<Listed>,
     /// `poll-phases.jsonl` lines (and unreadable files) and ok shadow start
     /// times that did not parse; while either is above 0 no `owner_answer`
@@ -453,7 +453,7 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
         parity_ack::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
     // #13234: the poller-only arm needs each message's arrival.
     let arrived = parity_ack::arrivals(&inbox);
-    // #11826 ruling 2026-12-12: cycle starts and ends, failed slots, and
+    // #11826: cycle starts and ends, failed slots, and
     // the live owner reads (poll-phases.jsonl, rotated once to `.1`).
     let phases = [
         inbox.join("poll-phases.jsonl.1"),
@@ -463,7 +463,7 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     t.live_idle = parity_live::idle_epochs(&live);
     // #11826: Dfp ruling: ack-raced rows leave the comparison, with proof.
     parity_ack::apply(&mut rep, &answered, &acked, &arrived, &t);
-    // #11826 ruling 2026-12-12: listed, never silently dropped.
+    // #11826: listed, never silently dropped.
     let edges = parity_race::edges(&rep.alerts_by_kind, &rep.wakes_by_kind, &t);
     rep.listed.extend(edges);
     rep.listed
@@ -545,7 +545,7 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
     );
     // #11826: Dfp ruling: the excluded count, always printed.
     s += &parity_ack::summary(&r.ack_races);
-    // #11826 ruling 2026-12-12: owner_answer exclusions, listed counts.
+    // #11826: owner_answer exclusions, listed counts.
     s += &parity_race::summary(&r.owner_races, &r.listed, r.proof_unreadable);
     s += &parity_live::summary(&r.state_races);
     s += &format!(

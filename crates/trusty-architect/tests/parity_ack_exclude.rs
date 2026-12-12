@@ -273,7 +273,7 @@ fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
         "P left out, Q and R kept: {rep:?}"
     );
     let record = proof(&rep);
-    // #11826 ruling 2026-12-12: the ack predates the start of the first ok
+    // #11826: the ack predates the start of the first ok
     // shadow cycle after the message arrived, so the times prove the hold.
     let line = "  alerts poller-only 74ad1434c1c9@2023-11-15T00:01:30Z mcp:p: proven: message arrived 2023-11-15T00:01:20Z; earliest ack or reply 2023-11-15T00:01:50Z, before the start 2023-11-15T00:02:00Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n";
     assert!(record.contains(line), "{record}");
