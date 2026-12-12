@@ -45,8 +45,11 @@ fn converted_fixtures() -> Vec<&'static str> {
 
 /// `target/<profile>/examples/stand_in_worker`, built by `cargo test`.
 fn stand_in() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let profile_dir = exe.parent().and_then(Path::parent).unwrap();
+    // #13001: the test exe's own directory varies with Cargo's build-dir
+    // layout (`deps/`, or `build/<pkg>/<hash>/out` in layout v2). The real
+    // worker is a final artifact, so it always sits in `<target>/<profile>`,
+    // beside `examples/`.
+    let profile_dir = Path::new(REAL).parent().unwrap();
     let path = profile_dir
         .join("examples")
         .join(format!("stand_in_worker{}", std::env::consts::EXE_SUFFIX));
