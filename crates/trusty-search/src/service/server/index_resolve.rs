@@ -228,9 +228,34 @@ pub(super) static TEST_DETACHED_RESTORE_DELAY: std::sync::Mutex<
 pub(super) static TEST_DETACHED_RESTORE_STARTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// An armed index id and the receiver its restore blocks on.
+#[cfg(test)]
+pub(super) type RestoreHold = Option<(String, std::sync::mpsc::Receiver<()>)>;
+
+/// #13387 test hook: holds the detached restore for one index id until the
+/// test sends on, or drops, the paired sender, so no sleep sets the timing.
+#[cfg(test)]
+pub(super) static TEST_DETACHED_RESTORE_HOLD: std::sync::Mutex<RestoreHold> =
+    std::sync::Mutex::new(None);
+
 /// Runs on the blocking-pool thread, so it blocks with `std::thread::sleep`.
 #[cfg(test)]
 fn test_detached_restore_delay(id: &str) {
+    let held = {
+        let mut slot = TEST_DETACHED_RESTORE_HOLD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|(armed, _)| armed == id) {
+            slot.take().map(|(_, release)| release)
+        } else {
+            None
+        }
+    };
+    if let Some(release) = held {
+        TEST_DETACHED_RESTORE_STARTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A send or a dropped sender both release the restore.
+        let _ = release.recv();
+    }
     let delay = TEST_DETACHED_RESTORE_DELAY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
