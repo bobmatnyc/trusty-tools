@@ -24,7 +24,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::manifest::{ManifestError, Result, atomic_write, checksum, with_ledger_lock};
+use crate::agents::manifest::{
+    ManifestError, Result, atomic_write, checksum, serialize_sorted, with_ledger_lock,
+};
 
 /// Filename of the skill manifest within a target directory.
 pub const SKILL_MANIFEST_FILE: &str = ".trusty-mpm-skills-manifest.json";
@@ -81,9 +83,12 @@ where
 /// condition is worth a log line — it says the advisory lock was bypassed.
 /// `#[must_use]` keeps that answer from being silently dropped.
 /// What: `Written` when the snapshot was still current; `Merged` when a
-/// concurrent writer's entries were folded in first. Both mean the manifest
-/// WAS published — there is deliberately no variant meaning "nothing written".
-/// Test: `skill_manifest_save_merging_folds_in_a_concurrent_writer`.
+/// concurrent writer's entries were folded in first. Both mean the file now
+/// holds the published ledger. Since #12443 that may be because its bytes
+/// already matched, in which case nothing was rewritten; there is still no
+/// variant meaning "not published".
+/// Test: `skill_manifest_save_merging_folds_in_a_concurrent_writer`,
+/// `skill_manifest_save_merging_writes_only_changed_bytes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum SkillManifestSave {
@@ -125,6 +130,8 @@ pub struct SkillManifest {
     /// On-disk schema version.
     pub version: u32,
     /// Managed skills keyed by skill name / stem (e.g. `tm-doctor`, not `tm-doctor.md`).
+    // #12443: sorted on disk so an unchanged ledger serializes to identical bytes.
+    #[serde(serialize_with = "serialize_sorted")]
     pub managed: HashMap<String, SkillManifestEntry>,
 }
 
@@ -185,9 +192,11 @@ impl SkillManifest {
     /// manifest on disk — that would silently reclassify managed skills as
     /// user-owned on the next deploy. The temp-then-rename pattern eliminates
     /// this window (same-filesystem rename is atomic on POSIX).
-    /// What: creates `target_dir` if needed, serializes to pretty JSON, writes
-    /// to `<manifest>.tmp`, then atomically renames onto the final path.
-    /// Test: `skill_manifest_round_trip`, `skill_manifest_save_is_atomic`.
+    /// What: creates `target_dir` if needed, serializes to pretty JSON with
+    /// `managed` in sorted key order, and publishes it with [`atomic_write`] —
+    /// which writes nothing when the bytes on disk already match (#12443).
+    /// Test: `skill_manifest_round_trip`, `skill_manifest_save_is_atomic`,
+    /// `skill_manifest_serializes_managed_in_sorted_key_order`.
     pub fn save(&self, target_dir: &Path) -> Result<()> {
         std::fs::create_dir_all(target_dir)?;
         let path = target_dir.join(SKILL_MANIFEST_FILE);
@@ -215,13 +224,14 @@ impl SkillManifest {
     /// key `base` had and `self` dropped is removed — then writes that and
     /// returns [`SkillManifestSave::Merged`]. Both outcomes publish. An absent
     /// file loads as the empty default, so a first-ever save compares equal.
+    /// Publishing an unchanged ledger leaves the file untouched (#12443).
     ///
     /// The delta, not `self`, is what gets applied: `self` is `base` plus this
     /// run's changes, so replaying only the difference is what preserves the
     /// other writer's work instead of overwriting it.
     /// Test: `skill_manifest_save_merging_folds_in_a_concurrent_writer`,
     /// `skill_manifest_save_merging_applies_this_runs_removals`,
-    /// `skill_manifest_save_merging_writes_when_unchanged`.
+    /// `skill_manifest_save_merging_writes_only_changed_bytes`.
     pub fn save_merging(
         &self,
         target_dir: &Path,
