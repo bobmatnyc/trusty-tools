@@ -60,8 +60,8 @@ impl<L: Launcher> Inner<L> {
         let points = pointer::points(tool, args);
         pointer::within(frame, &points)?;
         let mut audit = json!({"width": frame.width, "height": frame.height});
-        // #13163: a coordinate scroll is checked as a drag is.
-        if pointer::needs_on_top(tool) {
+        // #13163: a coordinate scroll and a modified click are checked as a drag is.
+        if pointer::needs_on_top(tool, args) {
             // #11756: read last, so the order checked is the one the drag meets.
             let windows = self
                 .windows

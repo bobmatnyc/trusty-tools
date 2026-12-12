@@ -349,7 +349,8 @@ impl Grants {
         let mut tools: BTreeSet<String> = DEFAULT_TOOLS.iter().map(|t| (*t).to_owned()).collect();
         for tool in &req.extra_tools {
             // #11696: one flag grants both coordinate tools; neither is granted by name.
-            if tool == crate::pointer::GRANT_FLAG {
+            // #13163: `modified_click` is a flag too, off unless named.
+            if tool == crate::pointer::GRANT_FLAG || tool == crate::pointer::MODIFIED_CLICK_FLAG {
                 tools.insert(tool.clone());
                 continue;
             }
