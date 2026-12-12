@@ -5,8 +5,10 @@
 //! across a trusty-memory restart.
 //! What: the first two tests run `arguments` and `call` against a
 //! `uds_mock` daemon that applies the slot and per-palace rules the real
-//! daemon applies; the third runs against a sandbox daemon started by
-//! `scripts/sandbox_memory_daemon.sh` and is ignored by default.
+//! daemon applies; the last two (the restart proof and the two-assistant
+//! isolation proof, See #12453 R2) run against a sandbox daemon started by
+//! `scripts/sandbox_memory_daemon.sh` and are ignored by default; Gate 4
+//! runs both (#13186).
 //! Test: this module IS the test surface.
 
 use super::*;
@@ -689,4 +691,167 @@ async fn a_fact_survives_a_daemon_restart() {
         "the corrected fact is still current: {text}"
     );
     assert_eq!(recalled["namespace"], one.namespace);
+}
+
+/// One tool operation of `policy` against a real daemon at `socket`.
+async fn on_socket(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> anyhow::Result<Value> {
+    let (method, args) = arguments(policy, tool, args).map_err(|e| anyhow::anyhow!(e))?;
+    call(socket, policy, &method, args).await
+}
+
+/// `policy`'s recall of `query`, retried for up to 60 s until it names
+/// `token` (the daemon indexes a write asynchronously); the last answer, or
+/// the last error, as text.
+async fn recall_until(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    query: &str,
+    token: &str,
+) -> String {
+    let mut text = String::new();
+    for _ in 0..60 {
+        text = match on_socket(socket, policy, "memory_recall", json!({ "query": query })).await {
+            Ok(value) => value.to_string(),
+            Err(error) => format!("recall error: {error:#}"),
+        };
+        if text.contains(token) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    text
+}
+
+/// Why: See #12453 R2 item 5A — the per-palace rule was proved only against
+/// `uds_mock`; this proves it on the real daemon: a fact assistant A saves is
+/// not recalled, listed or forgotten by assistant B on the same trusty-memory,
+/// and A still recalls it afterwards.
+/// What: one sandbox daemon; A and B each save one fact; B recalls (its own
+/// palace, then naming A's), lists, and forgets A's drawer by id; A recalls.
+/// Every answer is collected before the daemon stops, then asserted, so a
+/// failed check never leaves the daemon running.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemon; the test \
+            starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemon() {
+    const A_TOKEN: &str = "zephyr-4417";
+    const B_TOKEN: &str = "tandem-bicycle";
+    let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/sandbox_memory_daemon.sh");
+    // Under /tmp: the launcher refuses a socket path longer than 100 bytes.
+    let dir = tempfile::Builder::new()
+        .prefix("m47i-")
+        .tempdir_in("/tmp")
+        .expect("sandbox dir");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let (a, b) = (policy("m47-iso-a"), policy("m47-iso-b"));
+    assert_ne!(
+        a.namespace, b.namespace,
+        "the two assistants share a palace"
+    );
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved_a = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": format!("The owner's locker code is {A_TOKEN}") }),
+    )
+    .await;
+    let saved_b = on_socket(
+        &socket,
+        &b,
+        "memory_remember",
+        json!({ "text": format!("The owner rides a {B_TOKEN} on Sundays") }),
+    )
+    .await;
+    let a_id = saved_a
+        .as_ref()
+        .ok()
+        .and_then(|v| {
+            v["result"]["drawer_id"]
+                .as_str()
+                .or_else(|| v["result"]["id"].as_str())
+        })
+        .unwrap_or_default()
+        .to_string();
+    let a_before = recall_until(&socket, &a, "locker code", A_TOKEN).await;
+    // B's own fact proves B's reads work, so its misses below are not vacuous.
+    let b_own = recall_until(&socket, &b, "bicycle", B_TOKEN).await;
+    let b_recall = on_socket(
+        &socket,
+        &b,
+        "memory_recall",
+        json!({"query": "locker code"}),
+    )
+    .await;
+    // Naming A's palace: refusing before the daemon is the stronger answer.
+    let b_named = match arguments(
+        &b,
+        "memory_recall",
+        json!({"query": "locker code", "palace": a.namespace}),
+    ) {
+        Err(_) => None,
+        Ok((method, args)) => Some(call(&socket, &b, &method, args).await),
+    };
+    let b_list = on_socket(&socket, &b, "memory_list", json!({})).await;
+    let b_forget = on_socket(&socket, &b, "memory_forget", json!({ "drawer_id": a_id })).await;
+    let b_forget_named = arguments(
+        &b,
+        "memory_forget",
+        json!({"drawer_id": a_id, "palace": a.namespace}),
+    );
+    let a_after = recall_until(&socket, &a, "locker code", A_TOKEN).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    assert!(
+        saved_a.is_ok() && saved_b.is_ok(),
+        "a write failed: {saved_a:?} {saved_b:?}"
+    );
+    assert!(!a_id.is_empty(), "A's write named no drawer: {saved_a:?}");
+    assert!(
+        a_before.contains(A_TOKEN),
+        "A cannot recall its own fact: {a_before}"
+    );
+    assert!(
+        b_own.contains(B_TOKEN),
+        "B cannot recall its own fact: {b_own}"
+    );
+    let b_recall = b_recall.expect("B's own-palace recall answers");
+    assert_eq!(b_recall["namespace"], b.namespace);
+    assert!(
+        !b_recall.to_string().contains(A_TOKEN),
+        "B recalled A's fact: {b_recall}"
+    );
+    if let Some(Ok(named)) = &b_named {
+        assert!(
+            !named.to_string().contains(A_TOKEN),
+            "B read A's palace by name: {named}"
+        );
+    }
+    let b_list = b_list.expect("B's own-palace list answers");
+    assert!(
+        !b_list.to_string().contains(A_TOKEN),
+        "B listed A's fact: {b_list}"
+    );
+    assert!(
+        b_forget.is_err(),
+        "B forgot A's drawer {a_id}: {b_forget:?}"
+    );
+    assert!(
+        b_forget_named.is_err(),
+        "B was allowed to name A's palace in a forget"
+    );
+    assert!(
+        a_after.contains(A_TOKEN),
+        "A's fact did not survive B's forget: {a_after}"
+    );
 }

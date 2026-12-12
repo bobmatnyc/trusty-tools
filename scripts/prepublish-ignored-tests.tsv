@@ -11,7 +11,9 @@
 # build. It must not need an API key, a live daemon, a compiled binary on disk,
 # a Python/torch venv, tmux, macOS hardware, or minutes of soak time. Those are
 # the reasons the unselected ignored tests stay unselected; see the baseline
-# note at the bottom.
+# note at the bottom. One exception (#13186): a test that starts its own
+# sandbox trusty-memory through scripts/sandbox_memory_daemon.sh, from the
+# binary the workflow's "Build trusty-memory" step builds first.
 #
 # ADDING A ROW is how you widen the gate, and it is always welcome. Removing one
 # narrows the gate and needs a reason in the PR body.
@@ -57,6 +59,8 @@ trusty-installer	commands::standalone_launcher::tests::real_cargo_force_install_
 trusty-memory	engine::store::hnsw_store::op_budget::progress_tests::exactly_cap_group_completes_through_the_real_budget_path	CPU only: a cap-sized HNSW group at 384 dims through the real op budget (52 s debug on EVO, #9728); no model, no daemon
 trusty-memory	write_format_0_fixture_palace_for_the_live_check	#10094 fixture dumper; with no env var it writes a format-0 palace into a temp dir and checks it; no model, no daemon
 trusty-secrets	granted_client_resolves_through_the_real_binary	spawns the built trusty-secrets binary (file backend, temp HOME) and a child/grandchild tree (#9071); not under Claude Code; no Keychain, no network
+trusty-assistants	tools::assistant_memory::m47_tests::a_fact_survives_a_daemon_restart	a sandbox trusty-memory via scripts/sandbox_memory_daemon.sh from the job-built target/debug/trusty-memory (#13186); temp /tmp dir, no key, no network
+trusty-assistants	tools::assistant_memory::m47_tests::another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemon	two assistants on one sandbox trusty-memory via scripts/sandbox_memory_daemon.sh, job-built binary (See #12453 R2); temp /tmp dir, no key, no network
 trusty-mpm	config_dir_deploy_12048::session_start_deploys_real_files_under_the_config_dir_12048	spawns the built tm (scratch /tmp HOME, install.toml config_dir) against the #10459 stub daemon, fake claude and tmux on PATH (#12048); no real daemon, no Keychain, no network
 trusty-mpm	config_dir_deploy_12048::connect_deploys_real_files_under_the_config_dir_12048	spawns the built tm `connect` against the #10459 stub daemon, fake claude and tmux on PATH (#12048); scratch HOME, no Keychain, no network
 trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_toml_live_12048	spawns the built tm with a malformed install.toml; asserts the start refuses and deploys nothing under $HOME (#12048); stub daemon, no Keychain, no network
@@ -304,6 +308,9 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 #   same precedent as `spawner_helper`. The test that spawns it is not ignored.
 # 160 + 2 -> 162.
 #
+# #13186: `a_fact_survives_a_daemon_restart` is now a row above; the job
+# builds trusty-memory before the run. 162 - 1 -> 161.
+#
 # #11881 (PR for #11826) adds one: trusty-architect
 # `owner_kinds_match_fleet_poll_on_one_store` (tests/owner_kinds_py_diff.rs),
 # `#[ignore = "needs the architect checkout: set ARCHITECT_FLEET_POLL to its
@@ -315,5 +322,7 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 # `ARCHITECT_FLEET_POLL=... cargo test -p trusty-architect --test
 # owner_kinds_py_diff -- --ignored`. 162 + 1 -> 163.
 #
+# Both notes start from 162, so together: 162 - 1 + 1 -> 162.
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 163
+# UNSELECTED-BASELINE: 162

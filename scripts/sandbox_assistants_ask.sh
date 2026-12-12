@@ -13,6 +13,7 @@
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR_OVERRIDE=<dir>/data \
 #            TRUSTY_MEMORY_SOCKET=<dir>/no-memory-daemon.sock \
+#              (with --memory-daemon: the sandbox trusty-memory's socket)
 #            [<FORWARDED names the caller exported>] \
 #            <bin> ask <instance> <question>
 #   with cwd <dir>/home. No other variable reaches `ta` or its daemon.
@@ -101,6 +102,23 @@
 #   --root <that directory> --source-id fixture` with the same env -i
 #   (no key: ingest takes no model turn), so the sandbox's own OKG
 #   (<home>/okg) holds it. A failed ingest stops the run before the ask.
+#   --memory-daemon (See #12453 R2, off by default): a real, isolated
+#   trusty-memory for the ask. The launcher starts
+#     env -u FASTEMBED_CACHE_DIR scripts/sandbox_memory_daemon.sh \
+#         --dir <dir>/mem [--bin <--memory-bin PATH>]
+#   in the background (output in <dir>/memory-daemon.log), waits up to
+#   SANDBOX_MEMORY_WAIT_SECS (default 60) for its socket
+#   <dir>/mem/data/trusty-memory/trusty-memory.sock, and pins
+#   TRUSTY_MEMORY_SOCKET to that socket instead of <dir>/no-memory-daemon.sock.
+#   That launcher's own `env -i`, sandbox HOME and dotenv-local-file refusal apply
+#   to the daemon; FASTEMBED_CACHE_DIR is dropped, so no model cache under the
+#   real home is read (a model download lands in <dir>/mem/home). On EXIT, INT
+#   or TERM, a refusal included, the launcher runs
+#   `sandbox_memory_daemon.sh --stop <dir>/mem` (kill-by-pid with its argv
+#   check), then waits up to 20 s for that launcher's own pid, sending it TERM
+#   if it is still alive. Without the flag nothing here changes.
+#   --memory-bin PATH: the trusty-memory binary for --memory-daemon (default:
+#   sandbox_memory_daemon.sh's own PATH lookup).
 #   No connector: no Slack, Gmail, Notion or Drive credential is on the
 #   allowlist (names above), `env -i` and the wrapper's unset loop drop every
 #   other exported variable, and the sandbox HOME holds no MCP server config
@@ -112,7 +130,8 @@
 # Usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR]
 #            [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale]
 #            [--aws-profile NAME --aws-region REGION]
-#            [--provider-key REF] [--ingest PATH] [--dry-run]
+#            [--provider-key REF] [--ingest PATH]
+#            [--memory-daemon [--memory-bin PATH]] [--dry-run]
 #            INSTANCE QUESTION
 #   --bin PATH     the ta binary (default: the build lease's slot binary,
 #                  $CARGO_TARGET_DIR/debug/ta; refuses when absent, no PATH
@@ -130,7 +149,11 @@
 #   --provider-key REF  forward OPENROUTER_API_KEY from vault reference REF
 #                  through `tm secrets exec`; see above
 #   --ingest PATH  ingest the file PATH into the sandbox's own OKG first
-#   --dry-run      print the exact env and argv, then exit 0; runs nothing
+#   --memory-daemon  start an isolated trusty-memory through
+#                  scripts/sandbox_memory_daemon.sh and point
+#                  TRUSTY_MEMORY_SOCKET at it; stopped on exit; see above
+#   --memory-bin PATH  the trusty-memory binary for --memory-daemon
+#   --dry-run     print the exact env and argv, then exit 0; runs nothing
 #   OPENROUTER_API_KEY, TCODE_OPENROUTER_BASE_URL  forwarded by name when
 #                  exported (values never printed)
 # Exit: the ask's status; 1 on a refusal or when the daemon did not exit idle;
@@ -169,7 +192,7 @@ die() {
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--provider-key REF] [--ingest PATH] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--provider-key REF] [--ingest PATH] [--memory-daemon [--memory-bin PATH]] [--dry-run] INSTANCE QUESTION" >&2
   exit 2
 }
 
@@ -246,6 +269,9 @@ AWS_PROFILE_OPT=""
 AWS_REGION_OPT=""
 PROVIDER_KEY_REF=""
 INGEST_PATH=""
+# See #12453 R2: opt-in isolated trusty-memory.
+MEMORY_DAEMON=0
+MEMORY_BIN=""
 # #13322: `tm secrets exec` derives the vault from the caller's checkout.
 CALLER_CWD="$(pwd -P)"
 POSITIONAL=()
@@ -260,6 +286,8 @@ while [ "$#" -gt 0 ]; do
     --aws-region) [ "$#" -ge 2 ] || usage; AWS_REGION_OPT="$2"; shift 2 ;;
     --provider-key) [ "$#" -ge 2 ] || usage; PROVIDER_KEY_REF="$2"; shift 2 ;;
     --ingest) [ "$#" -ge 2 ] || usage; INGEST_PATH="$2"; shift 2 ;;
+    --memory-daemon) MEMORY_DAEMON=1; shift ;;
+    --memory-bin) [ "$#" -ge 2 ] || usage; MEMORY_BIN="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --mcp-stubs) MCP_STUBS=1; shift ;;
     --warm) WARM=1; shift ;;
@@ -301,6 +329,10 @@ if [ -n "$PROVIDER_KEY_REF" ]; then
 fi
 if [ -n "$INGEST_PATH" ]; then
   { [ -f "$INGEST_PATH" ] && [ ! -L "$INGEST_PATH" ]; } || die "--ingest takes one regular file (not a symlink or directory): $INGEST_PATH"
+fi
+if [ -n "$MEMORY_BIN" ]; then
+  [ "$MEMORY_DAEMON" -eq 1 ] || die "--memory-bin needs --memory-daemon"
+  [ -x "$MEMORY_BIN" ] && [ -f "$MEMORY_BIN" ] || die "--memory-bin is not an executable file: $MEMORY_BIN"
 fi
 if [ -n "$RUNNER_OTHER" ]; then
   case "$RUNNER_OTHER" in
@@ -377,9 +409,16 @@ if [ "${SANDBOX#<}" = "$SANDBOX" ] && [ "${#SOCKET}" -gt 103 ]; then
 fi
 
 EXPORTED=" $(compgen -e | tr '\n' ' ') "
+# Isolation default: a socket nothing serves. See #12453 R2 for the opt-in.
+MEMORY_SOCKET="$SANDBOX/no-memory-daemon.sock"
+MEM_DIR="$SANDBOX/mem"
+MEM_LOG="$SANDBOX/memory-daemon.log"
+MEM_ARGV=("$SCRIPT_DIR/sandbox_memory_daemon.sh" --dir "$MEM_DIR")
+[ -z "$MEMORY_BIN" ] || MEM_ARGV+=(--bin "$MEMORY_BIN")
+[ "$MEMORY_DAEMON" -eq 0 ] || MEMORY_SOCKET="$MEM_DIR/data/trusty-memory/trusty-memory.sock"
 ENV_WORDS=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1"
   "TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data"
-  "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock")
+  "TRUSTY_MEMORY_SOCKET=$MEMORY_SOCKET")
 for name in $FORWARDED; do
   # #12832: with the AWS switch on, RUST_LOG is rebuilt below.
   [ -z "$AWS_PROFILE_OPT" ] || [ "$name" != RUST_LOG ] || continue
@@ -443,6 +482,7 @@ STUBS_NOTE=""
 echo "sandbox_assistants_ask: connectors: none (no Slack, Gmail, Notion or Drive credential on the allowlist; the sandbox HOME holds no MCP config$STUBS_NOTE)"
 [ "$WARM" -eq 0 ] || echo "sandbox_assistants_ask: --warm: daemon argv: $BIN ask-daemon $INSTANCE; the ask runs twice"
 [ -z "$RUNNER_OTHER" ] || echo "sandbox_assistants_ask: --runner: runner argv: $BIN runner run; asks $INSTANCE and $RUNNER_OTHER"
+[ "$MEMORY_DAEMON" -eq 0 ] || echo "sandbox_assistants_ask: --memory-daemon: env -u FASTEMBED_CACHE_DIR ${MEM_ARGV[*]} (log $MEM_LOG); socket $MEMORY_SOCKET; stopped with --stop $MEM_DIR on exit"
 
 # #11821 P6a: admit only install paths inside the sandbox dir.
 sip_check sandbox_assistants_ask "$SANDBOX" || exit 1
@@ -578,6 +618,50 @@ check_runner_logs() {
   done
 }
 
+# See #12453 R2 --memory-daemon: the trusty-memory launcher runs in the
+# background; MEM_PID is that launcher's pid (our own child), never the daemon's.
+MEM_PID=""
+start_memory() {
+  local waited=0 wait_secs="${SANDBOX_MEMORY_WAIT_SECS:-60}"
+  case "$wait_secs" in ''|*[!0-9]*) die "SANDBOX_MEMORY_WAIT_SECS must be whole seconds: $wait_secs" ;; esac
+  mkdir -p "$MEM_DIR"
+  # Installed before the spawn, so a refusal or signal from here on stops it.
+  trap stop_memory EXIT
+  trap 'stop_memory; exit 130' INT
+  trap 'stop_memory; exit 143' TERM
+  # FASTEMBED_CACHE_DIR may name a cache under the real home; never forward it.
+  env -u FASTEMBED_CACHE_DIR "${MEM_ARGV[@]}" >"$MEM_LOG" 2>&1 &
+  MEM_PID=$!
+  while [ "$waited" -lt $((wait_secs * 10)) ] && [ ! -S "$MEMORY_SOCKET" ] && is_alive "$MEM_PID"; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  [ -S "$MEMORY_SOCKET" ] || die "--memory-daemon: no socket at $MEMORY_SOCKET within ${wait_secs}s; see $MEM_LOG"
+  echo "sandbox_assistants_ask: --memory-daemon: trusty-memory listening on $MEMORY_SOCKET (launcher pid $MEM_PID)"
+}
+
+# Stop the sandbox trusty-memory through its launcher's --stop (pidfile plus
+# argv check), then reap that launcher; TERM it by its own pid only if --stop
+# left it running. Idempotent: the EXIT trap runs it after INT/TERM did.
+# shellcheck disable=SC2329  # invoked through the traps above
+stop_memory() {
+  local waited=0 rc=0
+  [ -n "$MEM_PID" ] || return 0
+  "$SCRIPT_DIR/sandbox_memory_daemon.sh" --stop "$MEM_DIR" >>"$MEM_LOG" 2>&1 \
+    || echo "sandbox_assistants_ask: --memory-daemon: --stop $MEM_DIR failed; see $MEM_LOG" >&2
+  while [ "$waited" -lt 200 ] && is_alive "$MEM_PID"; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  if is_alive "$MEM_PID"; then
+    kill -TERM "$MEM_PID" 2>/dev/null || true
+    echo "sandbox_assistants_ask: --memory-daemon: sent TERM to launcher pid $MEM_PID" >&2
+  fi
+  wait "$MEM_PID" 2>/dev/null || rc=$?
+  echo "sandbox_assistants_ask: --memory-daemon: launcher pid $MEM_PID exited $rc"
+  MEM_PID=""
+}
+
 # #13322: the ingest takes no model turn, so it never sees the provider key or
 # base URL, whether the caller exported them or --provider-key is given.
 INGEST_ENV_WORDS=()
@@ -599,6 +683,7 @@ run_ingest() {
   [ "$rc" -eq 0 ] || die "ingest of $INGEST_PATH failed (exit $rc); the ask did not run"
 }
 
+[ "$MEMORY_DAEMON" -eq 0 ] || start_memory
 [ "$MCP_STUBS" -eq 0 ] || seed_mcp_stubs
 [ -z "$INGEST_PATH" ] || run_ingest
 
