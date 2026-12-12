@@ -595,8 +595,8 @@ fn supervisor_metrics_merge_flags_a_stale_snapshot() {
 /// Why (#8454 S2c): the console Config save re-serialises
 /// [`TrustyToolsConfig`]; a `channels:` host ceiling it drops is data loss.
 /// What: the `config_write` sequence (load, [`apply_config_write`], save)
-/// against a temp `config.yaml`; the saved `channels` value must equal the
-/// original.
+/// against a temp `config.yaml`; the saved `channels` value, and (#13417)
+/// the sibling `channel_router` value, must equal the originals.
 /// Test: this is the test.
 #[test]
 fn config_save_preserves_channels_section() {
@@ -605,7 +605,8 @@ fn config_save_preserves_channels_section() {
     let original = "default_model: sonnet\nchannels:\n  version: 1\n  rate_limit: { limit: 50, \
                     window_secs: 60 }\n  slack:\n    enabled: true\n    connection: { bot_ref: \
                     slack, app_ref: slack-app }\n    projects: [/abs/proj]\n  gchat:\n    \
-                    enabled: false\n";
+                    enabled: false\nchannel_router:\n  enabled: true\n  bindings:\n    - { \
+                    provider: slack, match: dm, instance: izzie, allow_users: [UALLOWED] }\n";
     std::fs::write(&path, original).expect("write config");
 
     let mut config: TrustyToolsConfig = trusty_common::crate_config::load_at(&path)
@@ -636,6 +637,13 @@ fn config_save_preserves_channels_section() {
         after.get("channels"),
         before.get("channels"),
         "the console save must keep the channels section unchanged:\n{saved_text}"
+    );
+    // #13417: the channel router's sibling section survives the save too.
+    assert!(before.get("channel_router").is_some(), "fixture lost its section");
+    assert_eq!(
+        after.get("channel_router"),
+        before.get("channel_router"),
+        "the console save must keep the channel_router section unchanged:\n{saved_text}"
     );
     assert_eq!(after["auto_resume"], serde_yaml::Value::Bool(true));
 }
