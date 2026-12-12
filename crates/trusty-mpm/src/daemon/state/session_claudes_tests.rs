@@ -478,6 +478,28 @@ fn reaped_child_pid() -> u32 {
     pid
 }
 
+/// A live child this test owns; killed and reaped on drop, panic included.
+// #13332: the reused-pid stand-in must be a process whose name the test controls.
+struct LiveChild(std::process::Child);
+
+impl LiveChild {
+    /// Spawn `sleep 60`: a running process whose name holds no `claude`.
+    fn spawn() -> Self {
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn a live process that is no claude");
+        Self(child)
+    }
+}
+
+impl Drop for LiveChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Register a harness-shaped record for a new id bound to `claude`, with one
 /// live delegation; returns the id.
 fn bound_session(state: &DaemonState, claude: ClaudeProcess) -> SessionId {
@@ -518,15 +540,23 @@ fn a_settled_session_whose_claude_exited_is_reaped_9010() {
             start_time: 1,
         },
     );
+    // #13332: not this test's own pid; on macOS `ps -o comm=` prints the full
+    // path, and a target dir under `.claude/` makes the test binary a claude.
+    let holder = LiveChild::spawn();
+    let held = holder.0.id();
     let reused = bound_session(
         &state,
         ClaudeProcess {
-            pid: std::process::id(),
-            start_time: this_process().start_time.saturating_sub(1),
+            pid: held,
+            start_time: process_facts(held)
+                .expect("the live child is in the table")
+                .start_time
+                .saturating_sub(1),
         },
     );
 
     let result = state.reap_against(&std::collections::HashSet::new());
+    drop(holder);
 
     assert_eq!(result.reaped, 2, "{result:?}");
     assert!(state.session(alive).is_some(), "a running claude keeps it");
