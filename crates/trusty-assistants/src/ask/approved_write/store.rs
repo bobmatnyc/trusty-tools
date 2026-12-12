@@ -26,6 +26,7 @@ use super::google::is_google_write;
 use super::is_gated_write;
 use super::runner::ActionRunner;
 use crate::ask::approval::payload_hash;
+use crate::ask::bound_account::run_as_approved;
 use crate::ask::owner_turns::AskTurn;
 use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
@@ -177,6 +178,13 @@ pub enum ActionError {
          nothing was run"
     )]
     BindingChanged { id: String },
+    /// #13317: a Google write whose proposal recorded no account (a line
+    /// from before #13317) cannot be held to one, so it never runs.
+    #[error(
+        "write action `{id}`: its proposal recorded no Google account, so it cannot be held \
+         to one; nothing was run; ask again to propose it under the bound account"
+    )]
+    NoRecordedAccount { id: String },
     /// The tool's class is now `refused`.
     #[error("write action `{id}`: `{tool}` is now refused by `[write_classes]`; nothing was run")]
     ClassRefused { id: String, tool: String },
@@ -425,12 +433,14 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
 ///
 /// Why: #13317 — the owner approves a write on one account; it must never
 /// run on another after a rebind.
-/// What: any other write passes. A Google write passes only when it
-/// recorded an account and `runner`'s current binding resolves to exactly
-/// it; no recorded account (a line from before #13317), no current binding,
-/// or another account is [`ActionError::BindingChanged`]. Nothing is
-/// written, so the action stays pending.
-/// Test: `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`.
+/// What: any other write passes. A Google write with no recorded account (a
+/// line from before #13317) is [`ActionError::NoRecordedAccount`]; one whose
+/// `runner` binding is absent or another account is
+/// [`ActionError::BindingChanged`]. Nothing is written, so the action stays
+/// pending. The run itself is then held to the recorded account
+/// ([`run_as_approved`]).
+/// Test: `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`,
+/// `crate::ask::tests::google_writes_tests::a_google_proposal_with_no_recorded_account_is_refused`.
 fn check_binding(
     home: &AssistantHome,
     action: &StoredAction,
@@ -439,8 +449,14 @@ fn check_binding(
     if !is_google_write(&action.tool) {
         return Ok(());
     }
-    match (&action.account, runner.bound_account(home)) {
-        (Some(was), Ok(now)) if *was == now => Ok(()),
+    // #13317: fail closed on upgrade; the owner re-asks under the binding.
+    let Some(was) = &action.account else {
+        return Err(ActionError::NoRecordedAccount {
+            id: action.id.clone(),
+        });
+    };
+    match runner.bound_account(home) {
+        Ok(now) if *was == now => Ok(()),
         _ => Err(ActionError::BindingChanged {
             id: action.id.clone(),
         }),
@@ -468,7 +484,8 @@ fn check_binding(
 /// the outcome. One approval asks for
 /// presence once; a decided action asks none. #13317: before the prompt
 /// and again under the lock, `check_binding` refuses a Google write whose
-/// account binding changed since the proposal.
+/// account binding changed since the proposal, and the run is held to the
+/// recorded account where each tool resolves it ([`run_as_approved`]).
 /// Test: `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`,
 /// `crate::ask::tests::approved_write_tests::changed_arguments_are_refused_before_any_prompt`,
 /// `crate::ask::tests::approved_write_tests::a_non_granted_presence_approves_nothing`,
@@ -477,7 +494,8 @@ fn check_binding(
 /// `crate::ask::tests::approved_write_tests::args_rewritten_during_the_prompt_are_refused`,
 /// `crate::ask::tests::approved_write_tests::an_ask_turn_of_any_origin_cannot_approve`,
 /// `crate::ask::tests::approved_write_tests::a_stored_line_naming_a_self_gated_tool_is_refused`,
-/// `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`.
+/// `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`,
+/// `crate::ask::tests::google_writes_tests::a_rebind_after_the_approve_check_sends_nothing`.
 pub async fn approve_action_step(
     home: &AssistantHome,
     id: &str,
@@ -563,7 +581,9 @@ pub async fn approve_action_step(
     })
     .map_err(store_err)?;
     drop(log);
-    let result = runner.run(home, &approved).await;
+    // #13317: a rebind during the run's setup refuses where the tool
+    // resolves its account; the write runs on the recorded account or not at all.
+    let result = run_as_approved(approved.account.clone(), runner.run(home, &approved)).await;
     let outcome = if result.is_error() {
         ActionOutcome::Failed {
             error: result.content().chars().take(MAX_RESULT_CHARS).collect(),

@@ -22,8 +22,10 @@ use super::approved_write_tests::{CountingWrite, FakeRunner};
 use super::{bound_to, instance, tool_names, unbound};
 use crate::ask::AskOrigin;
 use crate::ask::about_me::AboutTurn;
+use crate::ask::approval::payload_hash;
+use crate::ask::bound_account::forced_account;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
-use crate::ask::gw_backend::BackendError;
+use crate::ask::gw_backend::{AccountSource, BackendError, GWORKSPACE_PROVIDER};
 use crate::ask::gw_backend::tests::{
     ALPHA_ACCOUNT, FixedProbe, alpha_home, alpha_row, alpha_source,
 };
@@ -35,9 +37,12 @@ use crate::ask::tool_fence::{fenced, is_fenced};
 use crate::ask::tools::approved_write::google::{
     DEFAULT_CLASSES, GOOGLE_WRITE_TOOLS, default_class,
 };
-use crate::ask::tools::approved_write::store::{ActionRecord, ActionState, fold, store_path};
+use crate::ask::tools::approved_write::store::{
+    ActionRecord, ActionState, PENDING_ACTION_RECORD_VERSION, fold, store_path,
+};
 use crate::ask::tools::approved_write::{
-    ActionError, ActionStep, WriteClass, WriteClasses, approve_action_step, is_gated_write, wrap,
+    ActionError, ActionOutcome, ActionRunner, ActionStep, StoredAction, WriteClass, WriteClasses,
+    approve_action_step, is_gated_write, wrap,
 };
 use crate::ask::tools::build_registry_bound;
 use crate::ask::tools::google_create::{
@@ -47,6 +52,7 @@ use crate::ask::tools::google_create::{
 use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
+use crate::handoff::ledger::LockedJsonl;
 use crate::handoff::tests::TestGate;
 use crate::untrusted::TOOL_RESULT_FENCE;
 
@@ -785,4 +791,144 @@ async fn a_create_with_no_bound_account_reaches_no_backend() {
     let out = draft.execute(json!({"to": "a@example.com"})).await;
     assert!(out.is_error(), "{}", out.content());
     assert!(fake.calls().is_empty());
+}
+
+/// `home`'s seeded `config.toml` with its `[gworkspace] account` set to
+/// `account`; written whole, so a second call rebinds.
+fn bind_config(home: &AssistantHome, account: &str) {
+    let body = format!(
+        "{}\n[gworkspace]\naccount = \"{account}\"\n",
+        home.seed_config_body()
+    );
+    std::fs::write(home.config_path(), body).expect("write config.toml");
+}
+
+/// Append one `proposed` line for `tool` with `args`, recording `account`
+/// as `propose_blocking` does, or none as a line from before #13317 did.
+fn seed_proposal(home: &AssistantHome, id: &str, tool: &str, args: Value, account: Option<&str>) {
+    LockedJsonl::<ActionRecord>::open_blocking(&store_path(home))
+        .expect("open store")
+        .append(ActionRecord::Proposed {
+            v: PENDING_ACTION_RECORD_VERSION,
+            id: id.to_string(),
+            at: "2026-12-12T00:00:00Z".to_string(),
+            tool: tool.to_string(),
+            args_sha256: payload_hash(&args),
+            args,
+            instance: home.id().to_string(),
+            thread_id: THREAD.to_string(),
+            session: "ta-ask:test".to_string(),
+            account: account.map(str::to_string),
+        })
+        .expect("append");
+}
+
+/// Where action `id` stands in `home`'s store.
+fn stored_state(home: &AssistantHome, id: &str) -> ActionState {
+    let log = LockedJsonl::<ActionRecord>::open_blocking(&store_path(home)).expect("open store");
+    fold(log.records()).remove(id).expect("stored").state
+}
+
+/// A runner whose binding is the home's real `config.toml`. Inside the run,
+/// after every `ta approve` check and before the tool resolves its account,
+/// it rebinds the home to `rebind_to`; then it runs a real `gmail_draft`
+/// over `backend`, as the live run's registry would.
+struct RebindingRunner {
+    rebind_to: Option<&'static str>,
+    backend: Arc<RecordingCreate>,
+}
+
+impl RebindingRunner {
+    fn binding(home: &AssistantHome) -> ConfigAccountBinding {
+        ConfigAccountBinding::with_probe(home, Arc::new(FixedProbe(Ok(true))))
+    }
+}
+
+#[async_trait]
+impl ActionRunner for RebindingRunner {
+    async fn run(&self, home: &AssistantHome, action: &StoredAction) -> ToolResult {
+        if let Some(account) = self.rebind_to {
+            bind_config(home, account);
+        }
+        let source = AccountSource::new(Self::binding(home));
+        let tool = GmailDraftTool::new(source, self.backend.clone());
+        tool.execute(action.args.clone()).await
+    }
+
+    fn bound_account(&self, home: &AssistantHome) -> Result<String, String> {
+        forced_account(&Self::binding(home), home.id().as_str(), GWORKSPACE_PROVIDER)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// #13317 (binding-at-proposal refuse): a rebind after `ta approve`'s
+/// binding checks pass but before the tool resolves its account sends
+/// nothing: the tool refuses, the backend sees no call and the action is
+/// recorded failed, never ran. Unchanged, the same path drafts once on the
+/// recorded account.
+#[tokio::test]
+async fn a_rebind_after_the_approve_check_sends_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    bind_config(&home, "acct-a");
+    let id = "pa-00000000b1";
+    let args = json!({"to": "a@example.com", "subject": "Synthetic"});
+    seed_proposal(&home, id, GMAIL_DRAFT_TOOL_NAME, args, Some("acct-a"));
+    let gate = TestGate::granted();
+    let backend = Arc::new(RecordingCreate::default());
+    let rebinding = RebindingRunner {
+        rebind_to: Some("acct-b"),
+        backend: Arc::clone(&backend),
+    };
+    let out = approve_action_step(&home, id, true, &gate.gate(), &rebinding).await;
+    let Err(ActionError::ToolFailed { error, .. }) = &out else {
+        panic!("{out:?}");
+    };
+    assert!(
+        error.contains("not the account this write was approved for"),
+        "{error}"
+    );
+    assert!(backend.calls().is_empty(), "{:?}", backend.calls());
+    let state = stored_state(&home, id);
+    assert!(
+        matches!(state, ActionState::Decided(ActionOutcome::Failed { .. })),
+        "{state:?}"
+    );
+
+    // The check can pass: no rebind drafts once, on the recorded account.
+    bind_config(&home, "acct-a");
+    let id = "pa-00000000b2";
+    let args = json!({"to": "a@example.com", "subject": "Second"});
+    seed_proposal(&home, id, GMAIL_DRAFT_TOOL_NAME, args, Some("acct-a"));
+    let steady = RebindingRunner {
+        rebind_to: None,
+        backend: Arc::clone(&backend),
+    };
+    let step = approve_action_step(&home, id, true, &gate.gate(), &steady).await;
+    assert!(matches!(step, Ok(ActionStep::Ran { .. })), "{step:?}");
+    let accounts: Vec<String> = backend.calls().into_iter().map(|c| c.account).collect();
+    assert_eq!(accounts, ["acct-a"]);
+}
+
+/// #13317 ruling (b), fail closed on upgrade: a Google proposal with no
+/// recorded account (an `own_tasks` line from before #13317) is refused as
+/// such, even under a usable binding; nothing is prompted or run and the
+/// action stays pending.
+#[tokio::test]
+async fn a_google_proposal_with_no_recorded_account_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let id = "pa-00000000b3";
+    let delete = json!({"action": "delete", "task_id": "t1"});
+    seed_proposal(&home, id, TASKS_TOOL_NAME, delete, None);
+    let gate = TestGate::granted();
+    let runner = FakeRunner::ok();
+    let out = approve_action_step(&home, id, true, &gate.gate(), &runner).await;
+    assert!(
+        matches!(out, Err(ActionError::NoRecordedAccount { .. })),
+        "{out:?}"
+    );
+    assert!(runner.seen().is_empty(), "a legacy proposal ran");
+    assert!(gate.asked().is_empty(), "a legacy proposal prompted");
+    assert_eq!(stored_state(&home, id), ActionState::Pending);
 }

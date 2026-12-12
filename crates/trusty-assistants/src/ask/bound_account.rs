@@ -13,6 +13,8 @@
 
 use thiserror::Error;
 
+use super::gw_backend::GWORKSPACE_PROVIDER;
+
 /// Resolves the account bound to an assistant for one provider.
 pub trait AccountBinding {
     /// The bound account, or an [`AccountError`] when there is none.
@@ -116,15 +118,54 @@ pub enum AccountError {
     },
     #[error("the {provider} binding of assistant `{assistant}` names an empty account")]
     Empty { assistant: String, provider: String },
+    /// #13317: inside an approved run, the bound account is not the one the
+    /// write was proposed and approved under.
+    #[error(
+        "the {provider} account bound to assistant `{assistant}` is not the account this \
+         write was approved for; nothing was sent"
+    )]
+    NotApproved { assistant: String, provider: String },
+}
+
+tokio::task_local! {
+    /// #13317: the account an approved Google write was proposed under; set
+    /// only around `ta approve`'s run ([`run_as_approved`]).
+    static APPROVED_ACCOUNT: String;
+}
+
+/// Run `fut` with every gworkspace [`forced_account`] inside it held to
+/// `account`.
+///
+/// Why: #13317 (binding-at-proposal refuse) — `ta approve` checks the
+/// binding before the run, but the run's tools resolve the account again at
+/// dispatch, after the slow engine and MCP setup; a rebind in that window
+/// must not move an approved write onto another account.
+/// What: `Some(account)` scopes a task-local that [`forced_account`] reads
+/// when a tool resolves its account, immediately before its backend call: a
+/// gworkspace answer other than `account` is [`AccountError::NotApproved`],
+/// so the tool sends nothing. `None` runs `fut` unscoped. The scope holds
+/// on `fut`'s own task; the approved run dispatches inline, spawning none.
+/// Test: `crate::ask::tests::google_writes_tests::a_rebind_after_the_approve_check_sends_nothing`.
+pub async fn run_as_approved<F: std::future::Future>(
+    account: Option<String>,
+    fut: F,
+) -> F::Output {
+    match account {
+        Some(account) => APPROVED_ACCOUNT.scope(account, fut).await,
+        None => fut.await,
+    }
 }
 
 /// The account a write by `assistant` on `provider` must use.
 ///
 /// Why: the only source of a write tool's account; it takes no model input.
 /// What: refuses a blank assistant or provider, propagates the binding's
-/// error, and refuses a blank result; returns the trimmed account.
+/// error, and refuses a blank result; inside [`run_as_approved`], refuses a
+/// gworkspace account other than the approved one; returns the trimmed
+/// account.
 /// Test: `tests::a_failing_binding_is_an_error`,
-/// `tests::a_model_supplied_account_is_never_used`.
+/// `tests::a_model_supplied_account_is_never_used`,
+/// `crate::ask::tests::google_writes_tests::a_rebind_after_the_approve_check_sends_nothing`.
 pub fn forced_account(
     binding: &dyn AccountBinding,
     assistant: &str,
@@ -137,6 +178,16 @@ pub fn forced_account(
     let account = account.trim();
     if account.is_empty() {
         return Err(AccountError::Empty {
+            assistant: assistant.to_string(),
+            provider: provider.to_string(),
+        });
+    }
+    // #13317: inside an approved run, only the recorded account may write.
+    let approved_elsewhere = APPROVED_ACCOUNT
+        .try_with(|approved| approved.as_str() != account)
+        .unwrap_or(false);
+    if provider == GWORKSPACE_PROVIDER && approved_elsewhere {
+        return Err(AccountError::NotApproved {
             assistant: assistant.to_string(),
             provider: provider.to_string(),
         });

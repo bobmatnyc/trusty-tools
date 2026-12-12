@@ -125,8 +125,10 @@ The file is read on every call, so a change applies to the next one.
 `own_tasks`, `own_calendar` and `workspace_edit` are classed per action, with a
 row for each action. A whole-tool row such as `own_calendar = "free"` refuses
 the whole table, and every write with it; the error names the rows to write
-instead. An action with no row takes its default, and an action with neither a
-row nor a default is refused.
+instead. This includes a row written before per-action rows: an existing
+`own_tasks = "free"` refuses every write of that instance until it is
+rewritten per action. An action with no row takes its default, and an action
+with neither a row nor a default is refused.
 
 ```toml
 [write_classes]

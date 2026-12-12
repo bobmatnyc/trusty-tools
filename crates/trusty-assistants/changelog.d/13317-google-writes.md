@@ -11,7 +11,9 @@ Added
   `[write_classes]` row (`own_tasks.delete = "free"`) overrides a default,
   and an action with neither a row nor a default is refused. A whole-tool
   row for a tool classed per action refuses the whole table, naming the
-  per-action rows to write instead. Every Google write is refused, and nothing is run or recorded,
+  per-action rows to write instead. An existing whole-tool row such as
+  `own_tasks = "free"` therefore refuses every write of that instance until
+  it is rewritten per action. Every Google write is refused, and nothing is run or recorded,
   when the instance has no usable bound account or the call names an account
   or calendar. An approve-class Google proposal records the account id it
   was proposed under, and `ta approve` refuses it, running nothing, when the
