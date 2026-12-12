@@ -185,7 +185,8 @@ fn race_rules_count_and_list_an_ack_inside_the_shadow_cycle() -> TestResult {
     let record: String = text
         .lines()
         .skip_while(|l| !l.starts_with("ack-raced proof record"))
-        .take_while(|l| !l.contains(" by kind: "))
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
         .collect();
     assert!(!record.contains(Z), "Z is not excluded: {record}");
     let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
@@ -265,5 +266,33 @@ fn race_rules_list_edge_and_failed_run_rows_without_excluding_them() -> TestResu
     assert_eq!(kinds.get("question").map(|c| c.poller_only), Some(1));
     assert_eq!(kinds.get("ctx").map(|c| c.poller_only), Some(0));
     assert_eq!(rep.failed_cycles, 1, "{rep:?}");
+    Ok(())
+}
+
+/// #11826 follow-up A: the plain report, without `--by-kind`, lists every
+/// excluded and every listed row in full.
+/// Red on 614db4d287: the rows printed only with `--by-kind`.
+#[test]
+fn race_rules_print_every_row_without_by_kind() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    let text = parity::render(&rep);
+    let rows = [
+        format!("  alerts poller-only {X}@2023-11-15T00:03:05Z mcp:x: proven: "),
+        format!("  alerts poller-only {Y}@2023-11-15T00:00:30Z mcp:y: proven: "),
+        format!("  alerts scheduler-only {DSH}@2023-11-15T00:03:00Z -: proven: "),
+        format!("  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: "),
+        "  window edge: alerts scheduler-only e1@2023-11-15T00:04:00Z tm-e: ".to_owned(),
+        "  window edge: alerts poller-only q1@2023-11-15T00:04:30Z tm-q: ".to_owned(),
+        "  not compared (failed shadow run): alerts poller-only f1@".to_owned(),
+    ];
+    for row in &rows {
+        assert_eq!(text.matches(row.as_str()).count(), 1, "{row}\n{text}");
+    }
+    // `--by-kind` adds the per-kind section and repeats no row.
+    let full = full(&rep);
+    for row in &rows {
+        assert_eq!(full.matches(row.as_str()).count(), 1, "{row}\n{full}");
+    }
     Ok(())
 }

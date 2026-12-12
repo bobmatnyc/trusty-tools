@@ -144,14 +144,19 @@ fn fixture(dir: &Path, evidence: bool, poller: bool) -> TestResult<parity::Repor
     Ok(parity::load(&l, T0)?)
 }
 
-/// The proof-record section of a `--by-kind` report.
+/// The ack-race proof record of a `--by-kind` report: its header and the
+/// indented row lines under it.
 fn proof(rep: &parity::Report) -> String {
     let text = parity::render_by_kind(rep, &Thresholds::default(), Some(0));
-    text.lines()
-        .skip_while(|l| !l.starts_with("ack-raced proof record"))
-        .take_while(|l| !l.contains(" by kind: "))
+    let mut lines = text
+        .lines()
+        .skip_while(|l| !l.starts_with("ack-raced proof record"));
+    let head = lines.next().map(|l| format!("{l}\n")).unwrap_or_default();
+    let rows: String = lines
+        .take_while(|l| l.starts_with("  "))
         .map(|l| format!("{l}\n"))
-        .collect()
+        .collect();
+    head + &rows
 }
 
 /// #11826 Dfp: a scheduler-only `pm_message` alert and wake the live triage
@@ -233,7 +238,8 @@ fn dfp_exclusion_shrinks_the_denominator_only() -> TestResult {
 
 /// #11826 Dfp: every excluded row is in the proof record with its identity
 /// (`id@at`), side, section and the evidence the rule matched.
-/// Red on 2576574357: no proof record.
+/// Red on 2576574357: no proof record. Red on 614db4d287: the plain report
+/// printed the count only.
 #[test]
 fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -245,8 +251,10 @@ fn dfp_proof_record_lists_each_excluded_row_with_its_evidence() -> TestResult {
         "ack-raced proof record (#11826 Dfp): 2 rows excluded\n  alerts scheduler-only {evidence}\n  wakes scheduler-only {evidence}\n"
     );
     assert_eq!(record, want);
-    // Without --by-kind the report prints the count only.
-    assert!(!parity::render(&rep).contains("proof record"));
+    // #11826 follow-up A: without --by-kind the report lists every row too.
+    let plain = parity::render(&rep);
+    let row = format!("  alerts scheduler-only {evidence}\n");
+    assert!(plain.contains(&row), "{plain}");
     Ok(())
 }
 
