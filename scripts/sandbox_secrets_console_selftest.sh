@@ -383,15 +383,17 @@ run_tm_bin_case tm-bin-none ""
 # #12717: a caller's ARCHITECT_PROJECT_DIR reaches the console only.
 DARCH="$TMP_ROOT/case-arch-dir"
 mkdir -p "$DARCH"
+# The stubs record under the HOME the launcher gives them: <dir>/home.
+HARCH="$DARCH/home"
 RUN_ARCH_DIR="$TMP_ROOT/architect" spawn_launcher --secrets-bin "$SB" --console-bin "$CB" \
   --dir "$DARCH" --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out-arch-dir" 2>&1
-if wait_for "$DARCH/home/stub-console.values" && wait_for "$DARCH/home/stub-secrets.names"; then
-  if grep -qxF "ARCHITECT_PROJECT_DIR=$TMP_ROOT/architect" "$DARCH/home/stub-console.values"; then
+if wait_for "$HARCH/stub-console.values" && wait_for "$HARCH/stub-secrets.names"; then
+  if grep -qxF "ARCHITECT_PROJECT_DIR=$TMP_ROOT/architect" "$HARCH/stub-console.values"; then
     pass "arch-dir console"
   else
     fail "arch-dir console" "ARCHITECT_PROJECT_DIR did not reach the console"
   fi
-  if grep -qx ARCHITECT_PROJECT_DIR "$DARCH/home/stub-secrets.names"; then
+  if grep -qx ARCHITECT_PROJECT_DIR "$HARCH/stub-secrets.names"; then
     fail "arch-dir secrets" "ARCHITECT_PROJECT_DIR reached the secrets server"
   else
     pass "arch-dir secrets"
