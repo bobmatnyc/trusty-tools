@@ -130,20 +130,24 @@ pub(crate) fn tmux_target_pid_on(
 /// by the unique [`crate::core::spawn_disclaim::PANE_DISCLAIM_SUBCOMMAND`]
 /// token — deterministic, not a fragile name heuristic).
 /// What: list `shell_pid`'s children ([`child_pids_of`]); return the first direct child whose process
-/// name contains `claude`; else, for each direct child that
-/// [`is_disclaim_wrapper`] identifies, scan ITS children for `claude` and
-/// return the first found. On non-macOS (and with the disclaim disabled) no
-/// wrapper is ever present, so this reduces to the original direct-child scan.
+/// name contains `claude` and that is not the wrapper; else, for each direct
+/// child that [`is_disclaim_wrapper`] identifies, scan ITS children for
+/// `claude` and return the first found. On non-macOS (and with the disclaim
+/// disabled) no wrapper is ever present, so this reduces to the original
+/// direct-child scan.
 /// Test: `find_claude_pid_returns_none_for_nonexistent_session`;
+/// `claude_child_of_skips_a_disclaim_shim_whose_path_reads_as_claude`;
 /// `claude_pid_resolves_through_disclaim_wrapper` (`#[ignore]`, real tmux).
 // #8878 PR2a: public so `tm fleet bind` finds the `claude` under its own pane.
 pub fn claude_child_of(shell_pid: u32) -> Option<u32> {
     let children = child_pids_of(shell_pid);
     // Direct child (the pre-#2997 / non-macOS / disclaim-disabled shape).
+    // #13332: never the shim itself — macOS `comm` is its full exe path, which
+    // reads as `claude` for a `tm` built under `.claude/`; the hop below walks it.
     if let Some(pid) = children
         .iter()
         .copied()
-        .find(|&pid| process_name_contains_claude(pid))
+        .find(|&pid| process_name_contains_claude(pid) && !is_disclaim_wrapper(pid))
     {
         return Some(pid);
     }
@@ -628,6 +632,92 @@ mod tests {
 
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// A spawned process group, SIGKILLed and reaped on drop, so a failed
+    /// assert still takes the whole tree down.
+    struct GroupGuard(std::process::Child);
+
+    impl Drop for GroupGuard {
+        fn drop(&mut self) {
+            use nix::sys::signal::{Signal, killpg};
+            if let Ok(pgid) = i32::try_from(self.0.id()) {
+                let _ = killpg(nix::unistd::Pid::from_raw(pgid), Signal::SIGKILL);
+            }
+            let _ = self.0.wait();
+        }
+    }
+
+    /// #13332: the disclaim shim is never the pane's `claude`, even when its
+    /// exe path reads as one (a `tm` built under a `.claude/` dir).
+    ///
+    /// Builds `pane sh → shim → claude` as on macOS. The shim is `/bin/bash`
+    /// reached through a symlink under `<tmp>/.claude/…` whose basename holds
+    /// `claude` too, so its name reads as `claude` on macOS (full path) and on
+    /// Linux (basename); its argv carries the disclaim token. The `claude` is
+    /// the #11061 fake sleeper. Before the fix the direct-child scan returned
+    /// the shim.
+    #[test]
+    fn claude_child_of_skips_a_disclaim_shim_whose_path_reads_as_claude() {
+        use crate::test_support::fake_claude;
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Stdio;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bin = tmp.path().join(".claude/worktrees/w/target/debug");
+        std::fs::create_dir_all(&bin).expect("mkdir shim dir");
+        let shim = bin.join("tm-claude-shim");
+        std::os::unix::fs::symlink("/bin/bash", &shim).expect("symlink shim");
+        // #13332: not a `/bin/sleep` link — uutils `sleep` (Linux) exits at once
+        // under argv[0] `claude`, so the shim never had a child (#11061).
+        let claude = fake_claude::sleeper_named(tmp.path(), "claude");
+        let mut line = format!("'{}'", claude.display());
+        for arg in fake_claude::argv() {
+            line.push_str(&format!(" '{arg}'"));
+        }
+        // The shim SPAWNS claude (bg + wait), so claude is its child.
+        let wrap = tmp.path().join("wrap.sh");
+        std::fs::write(&wrap, format!("{line} &\nwait\n")).expect("write wrap.sh");
+        let pane = Command::new("/bin/sh")
+            .args(["-c", "\"$0\" \"$1\" \"$2\" & wait"])
+            .arg(&shim)
+            .arg(&wrap)
+            .arg(crate::core::spawn_disclaim::PANE_DISCLAIM_SUBCOMMAND)
+            .env(fake_claude::SECS_ENV, "60")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn pane sh");
+        let pane = GroupGuard(pane);
+        let pane_pid = pane.0.id();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let (shim_pid, claude_pid) = loop {
+            let found = child_pids_of(pane_pid)
+                .into_iter()
+                .find_map(|w| child_pids_of(w).first().map(|&c| (w, c)));
+            if let Some(pair) = found {
+                break pair;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the shim never spawned its claude"
+            );
+            sleep(Duration::from_millis(20));
+        };
+
+        assert!(is_disclaim_wrapper(shim_pid), "the shim carries the token");
+        assert!(
+            process_name_contains_claude(shim_pid),
+            "precondition: the shim {shim_pid} reads as `claude` by name"
+        );
+        assert_eq!(
+            claude_child_of(pane_pid),
+            Some(claude_pid),
+            "the claude behind the shim, never the shim {shim_pid}"
+        );
+        drop(pane);
     }
 
     /// Block until the freshly spawned child `pid` has finished its exec.
