@@ -1,18 +1,26 @@
 //! One timing line per ask turn, over a real daemon socket (#13441).
 //!
 //! Why: phone turns took 21-30 s and no record split the time by stage. The
-//! line must be written once per turn, on the answer and the error path, with
-//! stage offsets that never go backwards and with no message text in it.
-//! What: each test serves a daemon with the scripted adapter, sends one raw
-//! request whose question carries a marker, and reads the captured log.
+//! line must be written once per turn, on the answer, error and abandoned
+//! paths, with stage offsets that never go backwards and with no message text.
+//! What: each test serves a daemon with the scripted (or gated) adapter, sends
+//! one raw request whose question carries a marker, and reads the captured log.
 //! Test: this module IS the test surface.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::json;
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::sync::Notify;
+use trusty_code::llm::InferenceAdapter;
 
 use super::super::turn_timing::{StageOffsets, TurnIds, TurnOutcome, turn_timing_line};
+use super::{EngineFactory, Gated, Running, ServeSummary};
 use super::{factory, own_uid, raw_ask, serve, short_dir};
+use crate::ask::AskEngine;
 use crate::ask::AskOrigin;
 use crate::ask::daemon::instance_socket_in;
 use crate::ask::tests::ask_timing_tests::capture;
@@ -166,4 +174,81 @@ async fn a_provider_error_still_writes_the_line_with_outcome_error() {
     assert!(handler <= replied, "{line}");
     assert!(!line.contains(PROMPT_MARK), "{line}");
     assert!(!line.contains("script exhausted"), "{line}");
+}
+
+/// A daemon whose first model call blocks until dropped, and a connected
+/// client whose request carries [`PROMPT_MARK`]; returns once that call has
+/// started. The temp dirs are returned so they outlive the daemon.
+async fn mid_model_call() -> (Running, UnixStream, tempfile::TempDir, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket: PathBuf = instance_socket_in(&dir.path().join("d"), home.id());
+    let gated = Arc::new(Gated {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        started: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        dropped: Arc::new(Notify::new()),
+    });
+    let started = Arc::clone(&gated.started);
+    let llm: Arc<dyn InferenceAdapter> = gated;
+    let servers = empty_servers(&tmp);
+    let factory: EngineFactory = Arc::new(move || {
+        Ok(AskEngine::new(home.clone(), Arc::clone(&llm)).with_mcp_config(servers.clone()))
+    });
+    let running = serve(&socket, factory, own_uid(), None).await;
+    let mut stream = trusty_common::uds::connect_hardened(&socket)
+        .await
+        .expect("connect");
+    let request = json!({"protocol": 1, "question": format!("{PROMPT_MARK} think slowly")});
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .expect("send");
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .expect("the model call started");
+    (running, stream, tmp, dir)
+}
+
+/// The one captured timing line of an abandoned turn, checked for what every
+/// abandoned turn shares; `why` is its `final_reply_absent`.
+fn assert_abandoned(out: &str, summary: &ServeSummary, why: &str) {
+    assert_eq!(summary.abandoned, 1, "{summary:?}");
+    let lines = timing_lines(out);
+    assert_eq!(lines.len(), 1, "one line per turn: {out}");
+    let line = lines[0];
+    assert_eq!(field(line, "outcome"), "abandoned", "{line}");
+    assert_eq!(stage(line, "final_reply_ms"), None, "{line}");
+    assert_eq!(field(line, "final_reply_absent"), why, "{line}");
+    // The blocked call never answered, so there is no first model event.
+    assert_eq!(stage(line, "first_model_event_ms"), None, "{line}");
+    assert!(stage(line, "handler_start_ms").is_some(), "{line}");
+    assert!(!line.contains(PROMPT_MARK), "{line}");
+    assert!(!line.contains("think slowly"), "{line}");
+}
+
+/// A client hang-up mid model call writes the one line, as abandoned.
+#[tokio::test]
+async fn a_hang_up_mid_model_call_writes_one_abandoned_timing_line() {
+    let (capture, _guard, _second) = capture();
+    let (running, stream, _tmp, _dir) = mid_model_call().await;
+    drop(stream);
+    // The daemon exits idle only once the dropped ask's handler has returned.
+    let summary = running.finish().await;
+    assert_abandoned(&capture.contents(), &summary, "client_hung_up");
+}
+
+/// A daemon stop mid model call writes the one line, as abandoned.
+#[tokio::test]
+async fn a_stop_mid_model_call_writes_one_abandoned_timing_line() {
+    let (capture, _guard, _second) = capture();
+    let (mut running, _stream, _tmp, _dir) = mid_model_call().await;
+    let _ = running.stop.take().expect("stop").send(());
+    // The serve task ends only after every handler has returned.
+    let summary = tokio::time::timeout(Duration::from_secs(20), running.task)
+        .await
+        .expect("exits")
+        .expect("join");
+    assert_abandoned(&capture.contents(), &summary, "daemon_stopping");
 }
