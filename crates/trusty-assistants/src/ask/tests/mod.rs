@@ -68,6 +68,8 @@ mod revise_saved_tests;
 mod approved_save_tests;
 // #13321: the approved-write wrapper and its `ta approve` step.
 mod approved_write_tests;
+// #13369: declining a pending write action (`pa-` id).
+mod approved_write_decline_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
