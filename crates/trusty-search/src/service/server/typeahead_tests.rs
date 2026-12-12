@@ -333,15 +333,15 @@ async fn typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags() {
         for (path, content) in [
             (
                 "src/needle.rs",
-                "pub fn needle_lookup(key: &str) -> bool { key.is_empty() }\n",
+                "fn needle_lookup(key: &str) -> bool { key.is_empty() }\n",
             ),
             (
                 "src/walk.rs",
-                "pub fn walk_tree(depth: usize) -> usize { depth + 1 }\n",
+                "fn walk_tree(depth: usize) -> usize { depth + 1 }\n",
             ),
             (
                 "src/parse.rs",
-                "pub fn parse_tokens(input: &str) -> usize { input.len() }\n",
+                "fn parse_tokens(input: &str) -> usize { input.len() }\n",
             ),
         ] {
             idx.index_file(path, content).await.expect("index_file");
