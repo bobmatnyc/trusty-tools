@@ -194,6 +194,8 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     SAVE_MARKDOWN_TOOL_NAME,
     // #12453: the read-only `service_directory`, registered inside the gate.
     "service_directory",
+    // #13437: the read-only native task lists.
+    crate::tasks::TASK_LISTS_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 

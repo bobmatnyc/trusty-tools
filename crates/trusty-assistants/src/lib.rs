@@ -87,6 +87,8 @@ pub mod runner;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;
+// #13437: native task lists, their store, `ta tasks` and the `task_lists` ask tool.
+pub mod tasks;
 // #11632: only the skill catalog the memory-tool grant check reads.
 pub mod skills;
 pub mod state_writer;

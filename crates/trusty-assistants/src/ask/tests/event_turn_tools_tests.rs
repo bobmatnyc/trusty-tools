@@ -36,6 +36,7 @@ use crate::ask::{
     WEB_SEARCH_TOOL_NAME, system_prompt, turn_prompt, turn_prompt_in,
 };
 use crate::assistants::AssistantHome;
+use crate::tasks::TASK_LISTS_TOOL_NAME;
 
 /// The tools a full registry holds with no `[grants]` row.
 const UNGRANTED: &[&str] = &[
@@ -50,6 +51,8 @@ const UNGRANTED: &[&str] = &[
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
+    // #13437: the read-only native task lists.
+    TASK_LISTS_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
@@ -73,6 +76,8 @@ const READS: &[&str] = &[
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
+    // #13437: read class, so an event turn keeps it.
+    TASK_LISTS_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.
