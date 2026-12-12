@@ -18,6 +18,7 @@ use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND};
 use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
+use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::m47_tests::{
@@ -273,7 +274,8 @@ async fn a_pending_forget_tells_the_model_it_is_not_done_yet() {
     )
     .await;
 
-    let result: Value = serde_json::from_str(&results[0]).expect("a JSON result");
+    // #13322: the model reads the result inside the untrusted-text fence.
+    let result: Value = serde_json::from_str(fenced_body(&results[0])).expect("a JSON result");
     assert_eq!(result["status"], "pending", "{result}");
     assert_eq!(result["forgotten"], false, "{result}");
     assert_eq!(result["drawer_ids"], json!([ids[0]]), "{result}");

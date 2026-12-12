@@ -19,6 +19,7 @@ use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::memory_read::{own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
+use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -398,7 +399,8 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
     );
     // #13152: on the ask path the turn's end removes the one drawer named.
     // #13439: said plainly; the id stays in its own field.
-    let result: Value = serde_json::from_str(&results[0]).expect("a JSON result");
+    // #13322: the model reads the result inside the untrusted-text fence.
+    let result: Value = serde_json::from_str(fenced_body(&results[0])).expect("a JSON result");
     let outcome = result["outcome"].as_str().expect("an outcome");
     assert!(
         outcome.contains("The earlier version is removed after your reply"),
@@ -496,7 +498,8 @@ async fn a_saved_fact_result_reads_plainly_and_keeps_the_id_apart() {
         .map(|r| r.1.clone())
         .collect();
     for (text, id) in results.iter().zip(&stored) {
-        let result: Value = serde_json::from_str(text).expect("a JSON result");
+        // #13322: the model reads the result inside the untrusted-text fence.
+        let result: Value = serde_json::from_str(fenced_body(text)).expect("a JSON result");
         let outcome = result["outcome"].as_str().expect("an outcome");
         let (said, how) = outcome
             .split_once(" Tell the owner")
