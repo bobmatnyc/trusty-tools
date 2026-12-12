@@ -326,6 +326,9 @@ mod tests_8348;
 // #10194: a cold embedder waits at most the query-embed deadline.
 #[cfg(test)]
 mod tests_10194;
+// #13406: a semantic query whose vector lane cannot run is refused.
+#[cfg(test)]
+mod semantic_refusal_13406_tests;
 // #10195: stage timings, logged deadline cancellations, the search_all line.
 #[cfg(test)]
 mod tests_10195;
