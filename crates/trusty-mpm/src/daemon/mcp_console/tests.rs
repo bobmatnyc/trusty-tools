@@ -673,6 +673,60 @@ fn config_write_refuses_a_file_it_cannot_parse() {
     );
 }
 
+/// #13144: `config_write` with a blank `default_model` clears it to null.
+///
+/// Why: the tool's schema takes `default_model` as a string, so it had no way
+/// to unset the field; restoring a changed value wrote `''`, which launch then
+/// passed as `--model ""`.
+/// What: for `""` and whitespace, [`config_write_at`] over a temp file holding
+/// `default_model: opus` returns `default_model: null`, and the file reloads
+/// with the field absent.
+/// Test: this is the test.
+#[test]
+fn config_write_blank_default_model_clears_to_null_13144() {
+    for blank in ["", "  \t"] {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let path = tmp.path().join("config.yaml");
+        std::fs::write(&path, "default_model: opus\nauto_resume: true\n").expect("write config");
+
+        let json = config_write_at(&path, |config| {
+            apply_config_write(
+                config,
+                None,
+                None,
+                Some(blank),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        })
+        .expect("config_write_at");
+
+        assert!(
+            json["default_model"].is_null(),
+            "blank {blank:?} must clear default_model to null, got {json}"
+        );
+        let reloaded: TrustyToolsConfig = trusty_common::crate_config::load_at(&path)
+            .expect("load")
+            .expect("present");
+        assert_eq!(
+            reloaded.default_model, None,
+            "read-back of blank {blank:?} must be unset"
+        );
+        assert_eq!(
+            reloaded.auto_resume,
+            Some(true),
+            "other fields must be kept"
+        );
+    }
+}
+
 /// Why (#8454 S2c): serde_yaml quotes the scalar it could not read, and
 /// `log_drain.secrets` holds plaintext site tokens, so echoing the parse error
 /// leaked a token to the MCP caller, the console log and agent transcripts.
