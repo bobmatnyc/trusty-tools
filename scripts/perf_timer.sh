@@ -3,8 +3,8 @@
 # perf_timer.sh - entry point of the com.trusty.perf-monitoring launchd job
 # (runs every 15 minutes). Dispatches three routines, in the foreground, under
 # one lock. R1 and R2 are read-only; R3 writes to the live trusty-memory
-# daemon (owner ruling 2026-12-11: R3 runs unattended every two weeks, behind
-# a busy-machine check).
+# daemon. The two-week checkup runs unattended on this timer behind a
+# busy-machine check.
 #
 # Routines:
 #   R1  perf_proc_mem_sample.py   every tick. Reads: `launchctl list`,
@@ -28,8 +28,8 @@
 #       jq, awk, date, mktemp. It starts no daemon (a missing socket is a
 #       `failed` sample) and sends no recall, search query or write. Whether a
 #       daemon does lazy work on memory.status or search.health is not
-#       verified (review 2026-12-11, "Not checked").
-#       Retry (Architect GO 2026-12-12): rc=30 (the sampler's own stop, L1 > 8
+#       verified.
+#       Retry: rc=30 (the sampler's own stop, L1 > 8
 #       at start) is a busy skip, not a run: one log line, no status, nothing
 #       stamped, and the tool is tried again on the next tick in the window.
 #       Each tool is tracked on its own: timer-state/r2-done-<tool> holds the
@@ -41,8 +41,8 @@
 #       sampler-<tool> `skipped` per tool not done, with its last busy reason
 #       or "no tick in window", once (timer-state/r2-missed-<tool>). A night
 #       asleep past midnight is not reported (same gap as R2b).
-#   R2b scripts/drift_test_mem_search.py --lanes search   (daily drift, owner
-#       ruling 2026-11-22), once per local day in R2's 03:00-06:59 window,
+#   R2b scripts/drift_test_mem_search.py --lanes search   (daily drift),
+#       once per local day in R2's 03:00-06:59 window,
 #       after R2, behind R3's busy gate. Read-only: the search lane uses the
 #       trusty-search stdio shim with the default tool allowlist (search,
 #       index_status; drift_mem_core.py ALLOWED_TOOLS, enforced in Mcp.call);
@@ -106,13 +106,13 @@
 #       Exit: 0 ok, 2 findings (or a refused install.toml) -> warn,
 #       3 aborted unrecorded -> failed, 124 timeout -> failed.
 #
-# Scripts (Architect option b, 2026-12-12): every scripts/ and testdata/ path
+# Scripts: every R2, R2b and R3 scripts/ and testdata/ path
 #   comes from TIMER_CHECKOUT, a detached worktree of origin/main (default
 #   <repo>/.trusty-mpm/perf/timer-checkout, created by version-control), never
 #   from the main checkout, which is a detached HEAD the timer cannot move.
 #   The cwd of every routine stays the main checkout (the plist
-#   WorkingDirectory); only script paths change. Path derivation, read
-#   2026-12-12: perf_sampler.sh and perf_status_write.sh take REPO_ROOT from
+#   WorkingDirectory); only script paths change. Path derivation:
+#   perf_sampler.sh and perf_status_write.sh take REPO_ROOT from
 #   their own location and are given --out-dir / --status-file explicitly;
 #   drift_test_mem_search.py takes golden.public.json, baseline.json and
 #   lib/ from its own location (HERE), golden.private.json and runs.jsonl
@@ -208,8 +208,8 @@
 # shellcheck source-path=SCRIPTDIR
 set -u
 
-# R3 busy gate and cadence (constants; changing them is the Architect's call).
-R3_MAX_LOAD_PCT=75  # L1 and L5 each <= 75% of logical CPUs: cap 12 on a 16-core host (Architect, 2026-12-11)
+# R3 busy gate and cadence (constants, not env).
+R3_MAX_LOAD_PCT=75  # L1 and L5 each <= 75% of logical CPUs: cap 12 on a 16-core host
 R3_MIN_FREE_PCT=30  # memory_pressure free percentage; matches R1 rule D warn
 R3_PERIOD_S=1209600 # 14 days
 R3_OVERDUE_S=$((R3_PERIOD_S + 86400)) # busy skips past this write `skipped`
