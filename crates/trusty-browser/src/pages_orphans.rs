@@ -23,7 +23,7 @@ use crate::entropy::token_urlsafe;
 use crate::grants::Grant;
 use crate::leases::JOURNAL_LIMIT;
 use crate::pages::{self, Stop};
-use crate::pages_capture::{journal, tab_scope};
+use crate::pages_capture::{journal, opener_key, tab_scope};
 use crate::pages_ops::{Ran, Session, claim_for, peer_of, send};
 use crate::pyjson::Json;
 use crate::refusal::Refusal;
@@ -40,12 +40,19 @@ pub(crate) type Orphan = (String, i64);
 
 /// Record the tabs an ending session opened; no tab closes.
 ///
+/// `opened` is keyed by `opener_key`; each tab is recorded under the generation of
+/// the connected worker with that key. A tab with no such worker is not recorded,
+/// as [`prune`] would drop it (#13361).
 /// Test: `a_session_end_closes_no_tab`, `a_selected_user_tab_is_never_orphaned`
 /// in `tests/parity_pages.rs`.
-pub(crate) fn record(inner: &mut Inner, opened: &[Orphan]) {
-    for tab in opened {
-        if !inner.orphans.contains(tab) {
-            inner.orphans.push(tab.clone());
+pub(crate) fn record(inner: &mut Inner, opened: &[(String, i64)]) {
+    for (key, tab) in opened {
+        let peer = inner.peers.iter().find(|p| opener_key(p) == *key);
+        let Some(orphan) = peer.map(|p| (p.generation.clone(), *tab)) else {
+            continue;
+        };
+        if !inner.orphans.contains(&orphan) {
+            inner.orphans.push(orphan);
         }
     }
 }

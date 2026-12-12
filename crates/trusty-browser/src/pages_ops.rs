@@ -37,7 +37,8 @@ pub struct Session {
     pub journal: Journal,
     /// Screenshots a coordinate action may name, oldest first (#11211).
     pub captures: Vec<Capture>,
-    /// Tabs this session opened with `open_tab`, by worker generation; only these close (#11208).
+    /// Tabs this session opened with `open_tab`, by `pages_capture::opener_key`; only these
+    /// close (#11208, #13361).
     pub opened: Vec<(String, i64)>,
 }
 
