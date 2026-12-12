@@ -83,6 +83,8 @@ mod thread_tests;
 // #13322: the untrusted fence on outside tool results.
 mod tool_fence_engine_tests;
 mod tool_fence_tests;
+// #13197: the Rust name-line rule against the shared case file.
+mod name_line_tests;
 mod tools_tests;
 // #13309: a failed or Slack-qualified plain-ask turn stays out of the turn log.
 mod turn_left_out_tests;
