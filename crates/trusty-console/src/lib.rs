@@ -86,9 +86,9 @@ pub mod routes;
 // `search_uds`. Each maps one dashboard's REST-shaped paths onto that daemon's
 // own `<domain>.*` methods.
 pub mod analyze_uds;
-// #12302: the Architect dashboard's routes over the in-process port. Shadow
-// only: compiled under the non-default `architect-dashboard` feature and not
-// mounted by `build_router`.
+// #12302: the Architect dashboard's routes over the in-process port, compiled
+// under the non-default `architect-dashboard` feature. #12717 PR2:
+// `build_router` mounts them when `run_serve` built a mount.
 #[cfg(feature = "architect-dashboard")]
 pub mod architect_dashboard;
 // #11747: the Trusty Assistants list and turn-history routes, and the ask wire.
@@ -444,6 +444,13 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
             tracing::warn!("secrets bridge disabled: {e}");
             state
         }
+    };
+
+    // #12717 PR2: the Architect dashboard, when the feature is on and configured.
+    #[cfg(feature = "architect-dashboard")]
+    let state = match architect_dashboard::mount::from_process_env(port).await {
+        Some(mount) => state.with_architect_dashboard(mount),
+        None => state,
     };
 
     // Kick off an eager first poll so the cache is warm before the first

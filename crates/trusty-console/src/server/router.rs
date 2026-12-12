@@ -455,6 +455,13 @@ fn build_router_inner(
         .route("/ui", get(crate::console_ui::spa_index_handler))
         .route("/ui/", get(crate::console_ui::spa_index_handler))
         .route("/ui/{*path}", get(crate::console_ui::spa_asset_handler))
+        // #12717 PR2: the Architect dashboard, or its paths answered 404. Its
+        // `architect` segment is static, so matchit never hands these paths to
+        // the `/api/{service}/{*path}` proxy above.
+        .merge(crate::routes::architect::dashboard_routes(
+            &state,
+            &self_origins,
+        ))
         .with_state(state);
 
     // Webhook ingress (#5089 step 3, ADR-0034). Merged as its own state-typed

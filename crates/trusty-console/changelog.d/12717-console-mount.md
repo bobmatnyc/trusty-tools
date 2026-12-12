@@ -1,0 +1,2 @@
+Added
+- With the `architect-dashboard` feature on and an Architect directory (`ARCHITECT_PROJECT_DIR`, else an existing `~/trusty-mpm-projects/architect`; store `DASHBOARD_ROOT`, else `<dir>/local/owner-queue`), the console mounts the production Architect dashboard: `/tools/architect/` serves the embedded repo page and `/api/architect/*` the in-process dashboard (#12717). A dashboard that fails to build answers `503` with the reason; with the feature off or no Architect directory, these paths answer `404` instead of reaching the `/api/{service}` proxy.

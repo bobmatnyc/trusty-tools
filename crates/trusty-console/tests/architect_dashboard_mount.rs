@@ -3,11 +3,11 @@
 //! Why: the dashboard port binds nothing; the console serves its routes, so
 //! the console's guards are the dashboard's only protection.
 //! What: builds a `Dashboard` over a temp copy of the architect parity
-//! fixture store with views that are never reached, mounts
+//! fixture store with views that fail when reached, mounts
 //! `architect_dashboard::router`, and drives it with `oneshot`: ungated is
 //! 403, a write with no or a foreign `Origin` is 403, a same-origin write
-//! reaches the dashboard, and `GET /api/architect/user` answers the frozen
-//! Python's golden body.
+//! reaches the dashboard, `GET /api/architect/user` answers the frozen
+//! Python's golden body, and a failing view is a 500 with a body (#12717).
 
 #![cfg(feature = "architect-dashboard")]
 
@@ -272,4 +272,15 @@ async fn read_path_serves_the_golden_body() {
     assert_eq!(body, golden_body("store-user"));
     let (status, body) = call(app, get(&host, "/api/architect/events")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+/// #12717 PR2: a view error is the dashboard's `500` with a body, never an
+/// empty 200 (here `NoViews::il` fails).
+#[tokio::test]
+async fn view_error_is_a_500_with_a_body() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, host) = gated(dir.path()).await;
+    let (status, body) = call(app, get(&host, "/api/architect/il")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(body.contains("internal"), "{body}");
 }
