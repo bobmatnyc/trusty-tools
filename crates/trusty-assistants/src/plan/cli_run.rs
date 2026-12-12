@@ -10,7 +10,7 @@
 //! `plan_run_exits_zero_on_sigterm`,
 //! `install_agent_writes_the_plist_under_home_only`.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::Utc;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -21,7 +21,8 @@ use super::agent::{
 };
 use super::cli::{Flags, no_positional, root};
 use super::load::{
-    LoadTarget, SystemLaunchctl, current_uid, dry_run_lines, load as load_agent, plist_changed,
+    LoadStamp, LoadTarget, SystemLaunchctl, changed_since_load, current_uid, dry_run_lines,
+    load_recorded, stamp_path,
 };
 use super::run::{RESCAN, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
@@ -99,9 +100,9 @@ fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
 
 /// `ta plan install-agent [--dry-run] [--load]` and (#12951) `ta runner
 /// install-agent [--dry-run] [--load]`: write (or print) `unit`'s launchd
-/// plist. #13141: `--load` then loads it through [`load_agent`] (bootstrap
-/// when not loaded, nothing when loaded from the same plist, bootout and
-/// bootstrap when the plist changed or `--restart` is given); with
+/// plist. #13141: `--load` then loads it through [`load_recorded`] (bootstrap
+/// when not loaded, nothing when the load stamp matches this plist and `ta`,
+/// bootout and bootstrap when either differs or `--restart` is given); with
 /// `--dry-run` it prints those steps on stderr and runs no launchctl.
 /// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
 /// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`),
@@ -143,14 +144,18 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     if restart && !load {
         return Err(PlanError::Usage("--restart needs --load".to_string()).into());
     }
-    // #13141: a changed plist, or --restart (the install replaced `ta`),
-    // decides bootout + bootstrap.
-    let plist = spec.plist_path_of(unit);
+    // #13141: "changed" is against the stamp of the last successful load
+    // (plist body and `ta` binary), never the plist on disk, which this run
+    // writes before it loads.
+    let rendered = render_unit_plist(&spec, unit);
+    let current = LoadStamp::of(&rendered, &spec.ta)
+        .with_context(|| format!("read {}", spec.ta.display()))?;
+    let stamp = stamp_path(&spec.home, &unit.label());
     let target = LoadTarget {
         uid: current_uid(),
         label: unit.label(),
-        changed: plist_changed(&plist, &render_unit_plist(&spec, unit)),
-        plist,
+        changed: changed_since_load(&stamp, &current),
+        plist: spec.plist_path_of(unit),
         restart,
     };
     if flags.has("--dry-run") {
@@ -160,7 +165,7 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
                 eprintln!("{line}");
             }
         }
-        print!("{}", render_unit_plist(&spec, unit));
+        print!("{rendered}");
         return Ok(());
     }
     let path = install_unit(&spec, unit)?;
@@ -173,9 +178,10 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
         );
         return Ok(());
     }
-    let steps = load_agent(&SystemLaunchctl, &target)?;
+    // #13141: the stamp is written only after the load succeeded.
+    let steps = load_recorded(&SystemLaunchctl, &target, &stamp, &current)?;
     if steps.is_empty() {
-        println!("already loaded from this plist; nothing to do");
+        println!("already loaded from this plist and ta; nothing to do");
     }
     for step in &steps {
         println!("ran {}", step.command_line());

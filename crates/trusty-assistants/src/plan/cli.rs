@@ -95,7 +95,7 @@ const SWITCHES: &[&str] = &[
     "--dry-run",
     "--monitor",
     // #13141: install-agent loads the plist it wrote; --restart restarts a
-    // loaded job whose plist is unchanged (the install replaced `ta`).
+    // loaded job even when its load stamp matches.
     "--load",
     "--restart",
 ];

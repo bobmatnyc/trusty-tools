@@ -285,7 +285,8 @@ fn install_agent_load_dry_run_prints_the_steps_and_runs_nothing() {
         stderr.contains("if loaded: launchctl bootout gui/"),
         "{stderr}"
     );
-    assert!(stderr.contains("the plist on disk is changed"), "{stderr}");
+    // #13141: no load stamp yet, so the plist or ta counts as changed.
+    assert!(stderr.contains("the plist or ta is changed"), "{stderr}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("<key>Label</key>"));
 }
 

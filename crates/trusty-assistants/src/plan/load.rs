@@ -6,17 +6,22 @@
 //! path or environment) needs `bootout` then `bootstrap`; `kickstart` would
 //! restart the job with its old environment.
 //! What: [`plan_steps`] is the decision: not loaded → bootstrap; loaded and
-//! the plist unchanged → nothing; loaded and changed, or `restart` set (the
-//! install replaced the `ta` binary) → bootout, wait until launchd drops the
-//! job, bootstrap. [`Launchctl`] is the seam over
+//! unchanged → nothing; loaded and changed, or `restart` set → bootout, wait
+//! until launchd drops the job, bootstrap. "Changed" is measured against the
+//! [`LoadStamp`] written after the last successful load (the plist body's and
+//! the `ta` binary's SHA-256), never against the plist on disk, which is
+//! written before the load runs. [`Launchctl`] is the seam over
 //! `launchctl print|bootout|bootstrap`; [`SystemLaunchctl`] runs the real
-//! one. [`load`] probes, decides and runs the steps; [`dry_run_lines`]
-//! describes them without running anything.
+//! one. [`load_recorded`] probes, decides, runs the steps and then writes the
+//! stamp; [`dry_run_lines`] describes the steps without running anything.
 //! Test: `super::tests::load_tests` — every case against a fake launchctl.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+use sha2::{Digest, Sha256};
 
 /// The launchctl the real seam runs.
 const LAUNCHCTL: &str = "/bin/launchctl";
@@ -45,6 +50,13 @@ pub enum LoadError {
     /// The job was still loaded after `bootout` and the wait.
     #[error("{service} is still loaded after launchctl bootout; not bootstrapping it again")]
     StillLoaded { service: String },
+    /// The job loaded, but its load stamp could not be written.
+    #[error("the job loaded, but its load stamp {} could not be written: {source}", path.display())]
+    Stamp {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 /// One launchctl call that changes launchd's state.
@@ -68,16 +80,16 @@ impl Step {
     }
 }
 
-/// Which job to load, from which plist, whether the plist just changed, and
-/// whether a loaded job must restart anyway.
+/// Which job to load, from which plist, whether it changed since the last
+/// successful load, and whether a loaded job must restart anyway.
 #[derive(Debug, Clone)]
 pub struct LoadTarget {
     pub uid: u32,
     pub label: String,
     pub plist: PathBuf,
+    /// #13141: [`changed_since_load`] — the plist or `ta` differs from the stamp.
     pub changed: bool,
-    /// `--restart`: the `ta` binary was replaced, so a loaded job restarts
-    /// even when the plist is unchanged.
+    /// `--restart`: a loaded job restarts even when nothing changed.
     pub restart: bool,
 }
 
@@ -165,14 +177,47 @@ pub fn plan_steps(loaded: bool, target: &LoadTarget) -> Vec<Step> {
     }
 }
 
-/// Probe, decide and run; the steps that ran, empty when it was already loaded.
-/// Test: `super::tests::load_tests::not_loaded_bootstraps_once`,
-/// `loaded_and_unchanged_runs_nothing`, `loaded_and_changed_boots_out_then_bootstraps`.
-pub fn load(ctl: &dyn Launchctl, target: &LoadTarget) -> Result<Vec<Step>, LoadError> {
-    load_with(ctl, target, GONE_POLL)
+/// Probe, decide and run, then record `current` at `stamp`; the steps that
+/// ran, empty when the job already runs `current`.
+/// Why: the next run must compare against what launchd loaded, not against
+/// a plist written before a load that may have failed (#13141).
+/// What: [`load_with`], then — only when it succeeded and ran a step — the
+/// stamp is replaced. A failed load returns before the write, so the old
+/// stamp, or none, stays and the next run reloads.
+/// Test: `super::tests::load_tests::a_failed_load_leaves_the_old_stamp`,
+/// `a_successful_load_writes_the_stamp_and_the_rerun_does_nothing`.
+pub fn load_recorded(
+    ctl: &dyn Launchctl,
+    target: &LoadTarget,
+    stamp: &Path,
+    current: &LoadStamp,
+) -> Result<Vec<Step>, LoadError> {
+    load_recorded_with(ctl, target, stamp, current, GONE_POLL)
 }
 
-/// [`load`] with the pause between "is it gone yet" checks.
+/// [`load_recorded`] with the pause between "is it gone yet" checks.
+pub(crate) fn load_recorded_with(
+    ctl: &dyn Launchctl,
+    target: &LoadTarget,
+    stamp: &Path,
+    current: &LoadStamp,
+    pause: Duration,
+) -> Result<Vec<Step>, LoadError> {
+    let steps = load_with(ctl, target, pause)?;
+    // #13141: written only after launchd accepted the bootstrap.
+    if !steps.is_empty() {
+        current.write(stamp).map_err(|source| LoadError::Stamp {
+            path: stamp.to_path_buf(),
+            source,
+        })?;
+    }
+    Ok(steps)
+}
+
+/// Probe, decide and run, pausing `pause` between "is it gone yet" checks;
+/// writes no stamp.
+/// Test: `super::tests::load_tests::not_loaded_bootstraps_once`,
+/// `loaded_and_unchanged_runs_nothing`, `loaded_and_changed_boots_out_then_bootstraps`.
 pub(crate) fn load_with(
     ctl: &dyn Launchctl,
     target: &LoadTarget,
@@ -203,11 +248,88 @@ fn wait_gone(ctl: &dyn Launchctl, service: &str, pause: Duration) -> Result<(), 
     })
 }
 
-/// Whether `rendered` differs from the plist at `path`; a plist that cannot
-/// be read counts as changed, so the job is reloaded rather than left stale.
-/// Test: `super::tests::load_tests::a_missing_or_different_plist_is_changed`.
-pub fn plist_changed(path: &Path, rendered: &str) -> bool {
-    !matches!(std::fs::read_to_string(path), Ok(on_disk) if on_disk == rendered)
+/// What launchd last loaded successfully: the SHA-256 of the plist body and
+/// of the `ta` binary the job runs (#13141).
+/// Why: a plist written by a run that did not load, or whose load failed,
+/// must not read as loaded; a `ta` replaced since the load must restart the
+/// job even when the plist is the same.
+/// What: two `key=hex` lines, `plist-sha256` and `ta-sha256`, at
+/// [`stamp_path`]. A missing or garbled stamp reads as `None`.
+/// Test: `super::tests::load_tests::a_stamp_round_trips_and_garbage_is_none`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadStamp {
+    pub plist_sha256: String,
+    pub ta_sha256: String,
+}
+
+impl LoadStamp {
+    /// The stamp for `rendered` run by the `ta` at `ta`; an unreadable `ta`
+    /// is an error.
+    pub fn of(rendered: &str, ta: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            plist_sha256: format!("{:x}", Sha256::digest(rendered.as_bytes())),
+            ta_sha256: file_sha256(ta)?,
+        })
+    }
+
+    /// The stamp at `path`; `None` when it is missing or not a stamp.
+    pub fn read(path: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        Some(Self {
+            plist_sha256: value("plist-sha256")?,
+            ta_sha256: value("ta-sha256")?,
+        })
+    }
+
+    /// Write the stamp to `path` (temp file, then rename).
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("loaded.tmp");
+        let body = format!(
+            "plist-sha256={}\nta-sha256={}\n",
+            self.plist_sha256, self.ta_sha256
+        );
+        std::fs::write(&tmp, body)?;
+        std::fs::rename(&tmp, path)
+    }
+}
+
+/// Where the load stamp for `label` lives: outside `LaunchAgents`, which
+/// launchd reads as jobs.
+pub fn stamp_path(home: &Path, label: &str) -> PathBuf {
+    home.join("Library/Application Support/trusty-assistants/launchd")
+        .join(format!("{label}.loaded"))
+}
+
+/// Whether `current` differs from the stamp at `stamp`; no stamp is changed.
+/// Test: `super::tests::load_tests::loaded_with_the_plist_on_disk_but_no_stamp_reloads`,
+/// `a_replaced_ta_restarts_a_loaded_job`.
+pub fn changed_since_load(stamp: &Path, current: &LoadStamp) -> bool {
+    // #13141: changed from what launchd loaded, not from the plist on disk.
+    LoadStamp::read(stamp).as_ref() != Some(current)
+}
+
+/// The lowercase hex SHA-256 of the file at `path`, read in blocks.
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 /// What `--dry-run --load` prints: the probe and the steps for each state.
@@ -225,7 +347,7 @@ pub fn dry_run_lines(target: &LoadTarget) -> Vec<String> {
     let mut lines = vec![
         format!("load: would probe `launchctl print {}`", target.service()),
         format!(
-            "load: the plist on disk is {}",
+            "load: since the last successful load, the plist or ta is {}",
             if target.changed {
                 "changed"
             } else {
