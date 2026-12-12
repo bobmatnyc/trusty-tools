@@ -44,7 +44,7 @@ pub fn tool_descriptors() -> Value {
                     "index_id":         { "type": "string", "description": "Target index id (from `list_indexes`)" },
                     "query":            { "type": "string", "description": "Exact symbol, regex, or literal phrase" },
                     "top_k":            { "type": "integer", "default": 10 },
-                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "default": "code" },
+                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "description": "Unset: no file-type penalty (every file type ranks on relevance). \"code\": prose 0.1x, data 0.2x; \"text\" and \"data\" prefer their own file type." },
                     "exclude_archived": { "type": "boolean", "default": false },
                     "branch_files":     { "type": "array", "items": { "type": "string" } },
                     "branch_boost":     { "type": "number" },
@@ -70,7 +70,7 @@ pub fn tool_descriptors() -> Value {
                     "index_id":         { "type": "string" },
                     "query":            { "type": "string", "description": "Conceptual query — meaning, not literal text" },
                     "top_k":            { "type": "integer", "default": 10 },
-                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "default": "code" },
+                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "description": "Unset: no file-type penalty (every file type ranks on relevance). \"code\": prose 0.1x, data 0.2x; \"text\" and \"data\" prefer their own file type." },
                     "exclude_archived": { "type": "boolean", "default": false },
                     "path_prefix":      { "type": "string", "description": "Restrict results to chunks whose file path starts with this prefix, applied before top_k truncation (issue #3401)." },
                     "repos":            { "type": "array", "items": { "type": "string" }, "description": "Restrict results to chunks whose file path names one of these repos as a path segment (issue #3401)." },
@@ -92,7 +92,7 @@ pub fn tool_descriptors() -> Value {
                     "index_id":      { "type": "string" },
                     "query":         { "type": "string", "description": "Seed: a symbol name or chunk_id from a previous result" },
                     "top_k":         { "type": "integer", "default": 10 },
-                    "mode":          { "type": "string", "enum": ["code", "text", "data"], "default": "code" },
+                    "mode":          { "type": "string", "enum": ["code", "text", "data"], "description": "Unset: no file-type penalty (every file type ranks on relevance). \"code\": prose 0.1x, data 0.2x; \"text\" and \"data\" prefer their own file type." },
                     "refine_query":  { "type": "string", "description": "Optional: rerank and filter expanded KG neighbours by cosine similarity to this natural-language description. Neighbours below the 0.4 cosine threshold are dropped. Omit to use default KG expansion without filtering." },
                     "path_prefix":   { "type": "string", "description": "Restrict results to chunks whose file path starts with this prefix, applied before top_k truncation (issue #3401)." },
                     "repos":         { "type": "array", "items": { "type": "string" }, "description": "Restrict results to chunks whose file path names one of these repos as a path segment (issue #3401)." },
@@ -114,7 +114,7 @@ pub fn tool_descriptors() -> Value {
                     "index_id":         { "type": "string", "description": "Target index id (from `list_indexes`). Omitting it falls back to this session's pinned index when one is set, and only fans out across every index when there is no pin (issue #5213)" },
                     "query":            { "type": "string" },
                     "top_k":            { "type": "integer", "default": 10 },
-                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "default": "code" },
+                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "description": "Unset: no file-type penalty (every file type ranks on relevance). \"code\": prose 0.1x, data 0.2x; \"text\" and \"data\" prefer their own file type." },
                     "exclude_archived": { "type": "boolean", "default": false },
                     "full_content":     { "type": "boolean", "default": false, "description": "Fan-out path only: include full chunk content in each hit" },
                     "branch_files":     { "type": "array", "items": { "type": "string" } },
@@ -135,7 +135,7 @@ pub fn tool_descriptors() -> Value {
         },
         {
             "name": "search",
-            "description": "Unified hybrid search (BM25+vector+KG+RRF) with mode-aware ranking (issue #77). The `mode` parameter (\"code\" | \"text\" | \"data\", default \"code\") picks the file-type penalty matrix: code prefers source (prose 0.1x, data 0.2x); text prefers prose docs (source 0.5x, data 0.3x); data prefers structured data (source 0.3x, prose 0.3x). Set `exclude_archived: true` to drop archived/deprecated/legacy chunks entirely instead of downranking them (issue #74). Supports branch-aware scoring via branch_files/branch_boost/branch (issue #122). Exact-match floor (issue #7675): when the query names a literal — an explicitly quoted string, a single identifier carrying an underscore, `::` or a camelCase boundary, a bare filename like `session_mcp_scope.rs`, or an issue reference like `#7675` — every chunk carrying that literal is ranked above every chunk that does not, declaration first and live before archived, and the semantic lanes only order the remainder. An unquoted multi-word phrase is a conceptual query and earns no floor; quote it to ask for it literally. `meta.exact_match_floor` reports whether the floor applied and `meta.exact_match_literal` the text it matched, while `meta.exact_match_degraded` says the lane could not run at all — an absent floor never means the literal is absent. A query naming no literal, or one that occurs nowhere in the corpus, ranks exactly as before. Replaces the legacy `search_code` tool name; callers that omit `mode` get identical pre-#77 behaviour.",
+            "description": "Unified hybrid search (BM25+vector+KG+RRF) with mode-aware ranking (issue #77). The optional `mode` parameter (\"code\" | \"text\" | \"data\") picks the file-type penalty matrix. Unset, no file-type penalty applies (#11349). code prefers source (prose 0.1x, data 0.2x); text prefers prose docs (source 0.5x, data 0.3x); data prefers structured data (source 0.3x, prose 0.3x). Set `exclude_archived: true` to drop archived/deprecated/legacy chunks entirely instead of downranking them (issue #74). Supports branch-aware scoring via branch_files/branch_boost/branch (issue #122). Exact-match floor (issue #7675): when the query names a literal — an explicitly quoted string, a single identifier carrying an underscore, `::` or a camelCase boundary, a bare filename like `session_mcp_scope.rs`, or an issue reference like `#7675` — every chunk carrying that literal is ranked above every chunk that does not, declaration first and live before archived, and the semantic lanes only order the remainder. An unquoted multi-word phrase is a conceptual query and earns no floor; quote it to ask for it literally. `meta.exact_match_floor` reports whether the floor applied and `meta.exact_match_literal` the text it matched, while `meta.exact_match_degraded` says the lane could not run at all — an absent floor never means the literal is absent. A query naming no literal, or one that occurs nowhere in the corpus, ranks exactly as before. Replaces the legacy `search_code` tool name.",
             "inputSchema": {
                 "type": "object",
                 "required": ["index_id", "query"],
@@ -146,8 +146,7 @@ pub fn tool_descriptors() -> Value {
                     "mode": {
                         "type": "string",
                         "enum": ["code", "text", "data"],
-                        "default": "code",
-                        "description": "Ranking mode: prefer source code, prose docs, or structured data."
+                        "description": "Ranking mode. Unset: no file-type penalty. \"code\" prefers source, \"text\" prose docs, \"data\" structured data."
                     },
                     "exclude_archived": {
                         "type": "boolean",

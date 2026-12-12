@@ -153,7 +153,9 @@ pub struct SearchQuery {
     pub branch: Option<String>,
 
     /// Direction of the docs/source downranking penalty (issue #77).
-    #[serde(default)]
+    /// A JSON body with no `mode` reads as `All`; `Default` stays `Code`.
+    // #11349: an unset wire mode must not take Code's prose / data penalty.
+    #[serde(default = "unset_wire_mode")]
     pub mode: SearchMode,
 
     /// Drop archived / deprecated / legacy chunks entirely (issue #74).
@@ -245,6 +247,18 @@ impl Default for SearchQuery {
             lexical_limit: None,
         }
     }
+}
+
+/// The mode a JSON query that names no `mode` runs with.
+///
+/// Why: #11349 — `Code` as the wire default dropped or 0.1x'd prose for
+/// Usage and BugDebt queries whose caller never asked for code-only results.
+/// What: returns `All`, so no file-type penalty applies; an explicit `"code"`
+/// still deserializes to `Code`.
+/// Test: `unset_mode_never_penalises_prose_or_data_for_any_intent`,
+/// `explicit_code_mode_still_penalises_prose_and_data`.
+fn unset_wire_mode() -> SearchMode {
+    SearchMode::All
 }
 
 fn default_top_k() -> usize {
