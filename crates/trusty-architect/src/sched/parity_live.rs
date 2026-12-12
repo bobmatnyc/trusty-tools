@@ -49,12 +49,17 @@ fn since_epoch(fp: &str) -> Option<i64> {
 /// Proven: the shadow cycle start lies inside a live cycle (after its
 /// latest possible start, at or before its logged end), and the pane's next
 /// live `idle_since` is the start, to the second, of a later live cycle.
+/// Any unreadable proof input ([`Timeline::dropped`]) leaves it unproven.
 fn idle(u: &Unmatched, t: &Timeline) -> Result<Evidence, String> {
     let c = t
         .cycles
         .iter()
         .find(|c| c.slot == u.ts)
         .ok_or("no ok shadow cycle at the row's slot")?;
+    // #11826 critic HIGH 2: a dropped line can hide the holding cycle.
+    if t.dropped() > 0 {
+        return Err(t.dropped_why());
+    }
     let s = c.start * 1000;
     let holder = t
         .live_reads
@@ -93,7 +98,9 @@ fn idle(u: &Unmatched, t: &Timeline) -> Result<Evidence, String> {
 
 /// Proven: the live capture lies strictly between two consecutive ok shadow
 /// captures, a slot between them was logged as an overrun, and neither
-/// capture holds a dialog for the session.
+/// capture holds a dialog for the session. #11826 critic round: the bounds
+/// are the two shadow cycle starts, not their capture times, which are not
+/// logged.
 fn dialog(u: &Unmatched, t: &Timeline) -> Result<Evidence, String> {
     let before = t
         .cycles
@@ -174,7 +181,7 @@ pub fn summary(races: &[AckRace]) -> String {
     let (ai, ad) = (n("alerts", true), n("alerts", false));
     let (wi, wd) = (n("wakes", true), n("wakes", false));
     format!(
-        "live-state raced rows excluded (#11826): alerts {} (idle adopt {ai}, dialog overrun {ad}), wakes {} (idle adopt {wi}, dialog overrun {wd})\nlive-state race rules: idle adopt, scheduler-only, when the shadow cycle started inside a live cycle (poll-phases.jsonl) and the pane's next live idle_since is a later live cycle start; dialog overrun, poller-only, when captured between two consecutive ok shadow captures with an overrun slot logged between them and no dialog for the session in either; anything less is a possible race, listed and counted\n",
+        "live-state raced rows excluded (#11826): alerts {} (idle adopt {ai}, dialog overrun {ad}), wakes {} (idle adopt {wi}, dialog overrun {wd})\nlive-state race rules: idle adopt, scheduler-only, when the shadow cycle started inside a live cycle (poll-phases.jsonl) and the pane's next live idle_since is a later live cycle start; dialog overrun, poller-only, when captured between two consecutive ok shadow captures (bounded by their cycle starts, not their capture times) with an overrun slot logged between them and no dialog for the session in either; anything less is a possible race, listed and counted\n",
         ai + ad,
         wi + wd,
     )

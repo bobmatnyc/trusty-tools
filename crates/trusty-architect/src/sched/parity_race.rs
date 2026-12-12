@@ -101,6 +101,26 @@ pub struct Timeline {
     /// The live idle rows: session, time, `idle_since` (#11826; filled by
     /// the caller from [`super::parity_live::idle_epochs`]).
     pub live_idle: Vec<(String, i64, i64)>,
+    /// `poll-phases.jsonl` lines that did not parse, plus unreadable files.
+    pub dropped_phases: u64,
+    /// Ok shadow records whose `ts` did not parse to a whole second.
+    pub dropped_starts: u64,
+}
+
+impl Timeline {
+    /// Every unreadable proof input; while above 0 no `owner_answer` or
+    /// `idle` row is proven (#11826 critic round).
+    pub fn dropped(&self) -> u64 {
+        self.dropped_phases + self.dropped_starts
+    }
+
+    /// The listed reason while [`Timeline::dropped`] is above 0.
+    pub fn dropped_why(&self) -> String {
+        format!(
+            "proof inputs unreadable: poll-phases.jsonl {}, shadow start times {}",
+            self.dropped_phases, self.dropped_starts
+        )
+    }
 }
 
 /// One row the report lists and still counts.
@@ -160,6 +180,16 @@ pub(crate) fn parse_ms(text: &str) -> Option<i64> {
     Some(parse_iso(whole)? * 1000 + ms)
 }
 
+/// Unix seconds of a shadow record's `ts`, `None` unless a whole UTC second.
+fn start_s(ts: &str) -> Option<i64> {
+    let ms = parse_ms(ts)?;
+    (ms % 1000 == 0).then_some(ms / 1000)
+}
+
+/// The listed reason when no phases record bounds the live read.
+const NO_LIVE_READ: &str =
+    "no poll-phases.jsonl record of a live cycle that started by the shadow start";
+
 fn read_lines(path: &Path) -> Vec<String> {
     std::fs::read_to_string(path)
         .map(|t| t.lines().map(str::to_owned).collect())
@@ -170,7 +200,9 @@ fn read_lines(path: &Path) -> Vec<String> {
 /// unreadable.
 fn live_read(line: &str) -> Option<LiveRead> {
     let v: Value = serde_json::from_str(line).ok()?;
-    let end = parse_iso(v["ts"].as_str()?)?;
+    // #11826 critic HIGH 2: RFC 3339 with a fraction, `Z` or `+00:00`; the
+    // record's second, as the bounds below assume.
+    let end = parse_ms(v["ts"].as_str()?)?.div_euclid(1000);
     let total = v["total"].as_f64()?;
     let phases = v["phases"].as_object()?;
     let after: f64 = AFTER_OWNER_LAPS
@@ -223,12 +255,19 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
         .map(|(slot, _)| *slot)
         .collect();
     let widest = records.iter().map(|r| r.interval_s as i64).max();
+    // #11826 critic HIGH 2: a start that does not parse to a whole second
+    // is counted; the slot stands in only for the pm_message rule, where
+    // an earlier start is the stricter bound.
+    let dropped_starts = records
+        .iter()
+        .filter(|r| r.ok && start_s(&r.ts).is_none())
+        .count() as u64;
     let cycles = records
         .iter()
         .filter(|r| r.ok)
         .map(|r| ShadowCycle {
             slot: r.slot,
-            start: parse_iso(&r.ts).unwrap_or(r.slot),
+            start: start_s(&r.ts).unwrap_or(r.slot),
             end: ends.get(&r.slot).copied(),
             interval: r.interval_s as i64,
             alerts: r
@@ -253,62 +292,123 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
         }
     }
     failed.sort();
-    let live_reads = phases
-        .iter()
-        .flat_map(|p| read_lines(p.as_path()))
-        .filter_map(|l| live_read(&l))
-        .collect();
+    // #11826 critic HIGH 2: count what cannot be read, never drop it.
+    let (mut live_reads, mut dropped_phases) = (Vec::new(), 0);
+    for path in phases {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                dropped_phases += 1;
+                continue;
+            }
+        };
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            match live_read(line) {
+                Some(r) => live_reads.push(r),
+                None => dropped_phases += 1,
+            }
+        }
+    }
     Timeline {
         cycles,
         failed,
         live_reads,
         overruns,
         live_idle: Vec::new(),
+        dropped_phases,
+        dropped_starts,
     }
 }
 
 /// The scheduler-only `owner_answer` rows of one section the live owner
-/// read proves raced (#11826, 2026-11-28 `owner_answer` ruling).
+/// read proves raced (#11826, 2026-11-28 `owner_answer` ruling), and the
+/// rows whose proof is missing or stale, as [`POSSIBLE`] listed rows.
 ///
 /// Why: the shadow can read an answer the live poll read just before; the
-/// row leaves the comparison only when the times prove it.
+/// row leaves the comparison only when the times prove it. Missing or stale
+/// proof keeps it counted (#11826 critic round).
 /// What: the row's fingerprint is `<id>@<answered_at>`; its shadow cycle is
 /// the ok cycle with its slot; the live cycle is the one with the latest
 /// `start_lo_ms` at or before that cycle's start. The row is raced when
-/// `answered_at` is later than that cycle's `read_hi_ms`. No phases record,
-/// no shadow cycle or an unreadable `answered_at` keeps the row in.
+/// `answered_at` is later than that cycle's `read_hi_ms` and no later than
+/// the shadow cycle's logged end. It is listed instead when [`Timeline`]
+/// dropped any unreadable input, when there is no phases record, when the
+/// picked live cycle ended more than one poll interval (the shadow cycle's)
+/// before the shadow start (a gap), when `answered_at` is after the logged
+/// end, or when `answered_at` or the shadow cycle is missing. An answer
+/// before the read bound is neither.
 /// Test: `race_rules_exclude_an_owner_answer_answered_after_the_live_read`,
-/// `race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded`.
-pub fn owner_races(section: &'static str, unmatched: &[Unmatched], t: &Timeline) -> Vec<AckRace> {
-    let mut out = Vec::new();
+/// `race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded`,
+/// `race_rules_keep_an_owner_answer_across_a_phases_gap`,
+/// `race_rules_keep_an_owner_answer_answered_after_the_shadow_end`.
+pub fn owner_races(
+    section: &'static str,
+    unmatched: &[Unmatched],
+    t: &Timeline,
+) -> (Vec<AckRace>, Vec<Listed>) {
+    let (mut out, mut listed) = (Vec::new(), Vec::new());
     for u in unmatched.iter().filter(|u| !u.poller && u.kind == OWNER_ANSWER) {
-        let at = u.fingerprint.as_deref().and_then(|f| f.split_once('@'));
-        let Some(answered_ms) = at.and_then(|(_, a)| parse_ms(a)) else {
-            continue;
-        };
-        let Some(c) = t.cycles.iter().find(|c| c.slot == u.ts) else {
-            continue;
-        };
-        // #11826: the latest live cycle that may have started by the shadow
-        // start has the latest read bound, so the proof is the strictest.
-        let live = t
-            .live_reads
-            .iter()
-            .filter(|r| r.start_lo_ms <= c.start * 1000)
-            .max_by_key(|r| r.start_lo_ms);
-        if let Some(live) = live.filter(|r| answered_ms > r.read_hi_ms) {
-            out.push(AckRace {
+        match owner_proof(u, t) {
+            Ok(Some(evidence)) => out.push(AckRace {
                 section,
                 row: u.clone(),
-                evidence: Evidence::OwnerRead {
-                    answered_ms,
-                    live: live.clone(),
-                    shadow_start: c.start,
-                },
-            });
+                evidence,
+            }),
+            Ok(None) => {}
+            Err(why) => listed.push(Listed {
+                class: POSSIBLE,
+                section,
+                row: u.clone(),
+                why: format!("owner answer not proven: {why}"),
+            }),
         }
     }
-    out
+    (out, listed)
+}
+
+/// `Ok(Some)` proven, `Ok(None)` answered before the read bound, `Err` the
+/// missing or stale proof; see [`owner_races`].
+fn owner_proof(u: &Unmatched, t: &Timeline) -> Result<Option<Evidence>, String> {
+    let at = u.fingerprint.as_deref().and_then(|f| f.split_once('@'));
+    let answered_ms = at
+        .and_then(|(_, a)| parse_ms(a))
+        .ok_or("unreadable answered_at")?;
+    let c = t
+        .cycles
+        .iter()
+        .find(|c| c.slot == u.ts)
+        .ok_or("no ok shadow cycle at the row's slot")?;
+    // #11826 critic HIGH 2: a dropped line can hide the right live cycle.
+    if t.dropped() > 0 {
+        return Err(t.dropped_why());
+    }
+    // #11826: the latest live cycle that may have started by the shadow
+    // start has the latest read bound, so the proof is the strictest.
+    let live = t
+        .live_reads
+        .iter()
+        .filter(|r| r.start_lo_ms <= c.start * 1000)
+        .max_by_key(|r| r.start_lo_ms)
+        .ok_or(NO_LIVE_READ)?;
+    // #11826 critic HIGH 1: an older record across a gap is stale proof.
+    if c.start - live.end > c.interval {
+        let (end, start) = (iso(live.end as f64), iso(c.start as f64));
+        return Err(format!(
+            "the last live cycle on record ended {end}, more than one poll interval ({} s) before the shadow start {start}",
+            c.interval
+        ));
+    }
+    // #11826 critic MEDIUM 3: the shadow read no later than its logged end.
+    if let Some(end) = c.end.filter(|e| answered_ms > e * 1000 + 999) {
+        let (a, e) = (iso_ms(answered_ms), iso(end as f64));
+        return Err(format!("answered {a}, after the shadow cycle's logged end {e}"));
+    }
+    Ok((answered_ms > live.read_hi_ms).then(|| Evidence::OwnerRead {
+        answered_ms,
+        live: live.clone(),
+        shadow_start: c.start,
+    }))
 }
 
 /// The counted unmatched rows within one poll interval of the window's end
@@ -391,11 +491,13 @@ pub fn uncompared(live: &[LiveAlert], wakes: &[LiveWake], t: &Timeline) -> Vec<L
 
 /// The always-printed lines: the `owner_answer` exclusions, their rule, and
 /// the listed counts.
-pub fn summary(owner: &[AckRace], listed: &[Listed]) -> String {
+pub fn summary(owner: &[AckRace], listed: &[Listed], unreadable: (u64, u64)) -> String {
     let n = |section: &str| owner.iter().filter(|r| r.section == section).count();
     let c = |class: &str| listed.iter().filter(|l| l.class == class).count();
     format!(
-        "owner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`); no phases record keeps the row in\nlisted, still counted (#11826): {POSSIBLE} {}, {EDGE} {}, {FAILED_RUN} {}\n",
+        "proof inputs unreadable (#11826): poll-phases.jsonl {}, shadow start times {}\nowner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`) and no later than the shadow cycle's logged end; that live cycle must have ended within one poll interval of the shadow start; no phases record, a gap, or any unreadable proof input lists the row and keeps it counted\nlisted, still counted (#11826): {POSSIBLE} {}, {EDGE} {}, {FAILED_RUN} {}\n",
+        unreadable.0,
+        unreadable.1,
         n("alerts"),
         n("wakes"),
         c(POSSIBLE),

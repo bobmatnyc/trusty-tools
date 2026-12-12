@@ -844,34 +844,43 @@ A row leaves the match percent only when logged times prove its race
   answered and the earliest ack or reply came 0-120 s after the shadow
   cycle start.
 - `pm_message`, poller-only (`proven`): the session is `mcp:*` and the
-  earliest ack or reply (`pm-acks.jsonl`, `mcp-replies.jsonl`) predates the
-  start of the first ok shadow cycle that started after the message's
-  `pm-messages.jsonl` `ts`.
+  earliest ack or reply (`pm-acks.jsonl`, `mcp-replies.jsonl`) is at or
+  after the message's `pm-messages.jsonl` `ts` and predates the start of
+  the first ok shadow cycle that started after that `ts`.
 - `owner_answer`, scheduler-only (`proven`): `answered_at` is later than the
   latest owner read of the last live cycle that may have started by the
   shadow cycle start. That bound comes from `inbox/poll-phases.jsonl`: the
-  record's `ts` + 1 s minus the laps after `owner_alerts`. With no phases
-  record the row stays counted.
+  record's `ts` + 1 s minus the laps after `owner_alerts`. `answered_at` is
+  also no later than the shadow cycle's `runs.jsonl` end, when logged, and
+  that live cycle ended within one poll interval of the shadow start. With
+  no phases record, or across a gap in it, the row stays counted.
 - `idle`, scheduler-only (`proven`, idle adopt): the shadow cycle started
   inside a live cycle (after its latest possible start, at or before its
   `poll-phases.jsonl` end), and the pane's next live `idle_since` is the
   start of a later live cycle. The shadow had adopted the stale epoch from
   the live `poll-state.json`, which the live poll saves only at cycle end.
 - `dialog`, poller-only (`proven`, dialog overrun): captured strictly
-  between two consecutive ok shadow captures, a slot between them logged as
+  between two consecutive ok shadow captures, bounded by their cycle starts
+  (capture times are not logged), a slot between them logged as
   `overrun` in `runs.jsonl`, and no dialog for the session in either
   capture.
 
 The listed rows stay counted. `listed, still counted` gives their numbers:
 
 - possible race: a poller-only `pm_message` acked between the start and the
-  `runs.jsonl` end of that shadow cycle (the intake second is not logged),
-  and every one-sided `idle` or `dialog` row its rule does not prove, with
-  the condition it failed.
+  `runs.jsonl` end of that shadow cycle (the intake second is not logged)
+  or acked before it arrived, and every one-sided `owner_answer`, `idle` or
+  `dialog` row its rule does not prove, with the condition it failed.
 - window edge: an unmatched row within one poll interval of the window end.
 - not compared (failed shadow run): a live row in a slot whose shadow run
   failed (a failed record, or a `runs.jsonl` `poll` run neither `ok` nor
   `skipped`); no ok cycle covers it, so it was never in the counts.
+
+A `poll-phases.jsonl` line or file, or an ok shadow record `ts`, that does
+not parse is counted on the `proof inputs unreadable` line. While either
+count is above 0 no `owner_answer` or `idle` row is proven; each is listed
+as a possible race and stays counted. Times parse as RFC 3339 UTC, with an
+optional fraction and `Z` or `+00:00`.
 
 The plain report prints every excluded row with the times that prove it,
 and every listed row with the times that place it; nothing is capped:

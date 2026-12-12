@@ -133,6 +133,10 @@ pub struct Report {
     /// Rows still counted but listed: possible races, window-edge rows and
     /// live rows in a failed shadow slot (#11826 ruling 2026-12-12).
     pub listed: Vec<Listed>,
+    /// `poll-phases.jsonl` lines (and unreadable files) and ok shadow start
+    /// times that did not parse; while either is above 0 no `owner_answer`
+    /// or `idle` row is proven (#11826 critic round).
+    pub proof_unreadable: (u64, u64),
 }
 
 /// Kinds a dry-run poll never raises, left out of parity (#11826):
@@ -541,7 +545,7 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
     // #11826: Dfp ruling: the excluded count, always printed.
     s += &parity_ack::summary(&r.ack_races);
     // #11826 ruling 2026-12-12: owner_answer exclusions, listed counts.
-    s += &parity_race::summary(&r.owner_races, &r.listed);
+    s += &parity_race::summary(&r.owner_races, &r.listed, r.proof_unreadable);
     s += &parity_live::summary(&r.state_races);
     s += &format!(
         "alert match: {:.1}% (identity only {:.1}%)\nwake match: {:.1}% (identity only {:.1}%)\n",

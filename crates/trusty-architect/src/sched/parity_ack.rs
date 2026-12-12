@@ -262,8 +262,9 @@ pub fn arrivals(inbox: &Path) -> HashMap<String, i64> {
 /// lies 0 to [`ACK_RACE_S`] s after its cycle start. A poller-only row needs
 /// an `mcp:*` session ([`is_mcp_session`]) and an arrival in `arrived`
 /// ([`arrivals`]); take the first ok shadow cycle in `cycles` that started
-/// after the arrival. An ack before its start is proven ([`Evidence::ShadowRead`]);
-/// an ack from its start to its `runs.jsonl` end is a [`POSSIBLE`] listed row.
+/// after the arrival. An ack from the arrival to before its start is proven
+/// ([`Evidence::ShadowRead`]); an ack before the arrival, or from its start
+/// to its `runs.jsonl` end, is a [`POSSIBLE`] listed row.
 /// Anything else stays in, unlisted.
 /// Test: `dfp_excludes_ack_raced_rows_with_evidence`,
 /// `dfp_excludes_nothing_without_evidence`,
@@ -271,7 +272,8 @@ pub fn arrivals(inbox: &Path) -> HashMap<String, i64> {
 /// `poller_only_non_mcp_acked_row_stays_in_the_counts`,
 /// `poller_only_row_that_arrived_before_its_shadow_window_stays_in`,
 /// `race_rules_exclude_a_pm_message_the_ack_beat_to_the_shadow_read`,
-/// `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`.
+/// `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`,
+/// `race_rules_keep_a_pm_message_acked_before_it_arrived`.
 pub fn classify(
     section: &'static str,
     unmatched: &[Unmatched],
@@ -304,6 +306,21 @@ pub fn classify(
             let Some((t_msg, c)) = next else {
                 continue;
             };
+            // #11826 critic LOW 4: an ack before the arrival proves nothing
+            // about the shadow read; the row stays counted and is listed.
+            if ack < t_msg {
+                listed.push(Listed {
+                    class: POSSIBLE,
+                    section,
+                    row: u.clone(),
+                    why: format!(
+                        "message arrived {}; earliest ack or reply {}, before the arrival, so it proves no shadow read",
+                        iso(t_msg as f64),
+                        iso(ack as f64)
+                    ),
+                });
+                continue;
+            }
             if ack >= c.start {
                 // #11826: inside the cycle, the intake second is not logged.
                 if let Some(end) = c.end.filter(|e| ack <= *e) {
@@ -398,7 +415,8 @@ pub fn apply(
         let (acks, mut possible) =
             classify(section, &by_kind.unmatched, held, acked, arrived, &t.cycles);
         // #11826: the 2026-11-28 owner_answer ruling, proven by the live read.
-        let owner = parity_race::owner_races(section, &by_kind.unmatched, t);
+        let (owner, unproven_owner) = parity_race::owner_races(section, &by_kind.unmatched, t);
+        possible.extend(unproven_owner);
         // #11826 follow-up B: idle adopt and dialog overrun.
         let (state, unproven) = parity_live::live_races(section, &by_kind.unmatched, t);
         possible.extend(unproven);
@@ -425,6 +443,7 @@ pub fn apply(
     rep.owner_races = owner_a.into_iter().chain(owner_w).collect();
     rep.state_races = state_a.into_iter().chain(state_w).collect();
     rep.listed = possible_a.into_iter().chain(possible_w).collect();
+    rep.proof_unreadable = (t.dropped_phases, t.dropped_starts);
 }
 
 /// The always-printed count line, then the rule line.
@@ -438,7 +457,7 @@ pub fn summary(races: &[AckRace]) -> String {
     let (a, ap) = (count("alerts", false), count("alerts", true));
     let (w, wp) = (count("wakes", false), count("wakes", true));
     format!(
-        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (proven) with an `mcp:*` session and the earliest ack or reply before the start of the first ok shadow cycle that started after the message arrived; an ack from that start to the cycle's end is a possible race, listed and counted\n",
+        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (proven) with an `mcp:*` session and the earliest ack or reply, at or after the arrival, before the start of the first ok shadow cycle that started after the message arrived; an ack from that start to the cycle's end is a possible race, listed and counted\n",
         a + ap,
         w + wp,
     )
