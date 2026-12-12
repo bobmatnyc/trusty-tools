@@ -183,22 +183,25 @@ pub fn with_timeout_next(refusal: Refusal) -> Refusal {
 /// Why: a click the worker stopped and answered `OutcomeUnknown` itself (it
 /// names a `reason`) ended before the reply, so its lease can still read what
 /// the click did (#12660). A read the broker stopped waiting for changed
-/// nothing, so its lease must survive the stalled page too (#12660). After any
-/// other op the tab's document and origin may have changed, or a mutating op
-/// may still be running, so the lease is dropped as before.
+/// nothing, so its lease must survive the stalled page too (#12660); so does a
+/// click's, since the worker ends every click at its 5 s bound, before the 8 s
+/// wait runs out. After any other op the tab's document and origin may have
+/// changed, or a mutating op may still be running, so the lease is dropped.
 /// What: true for `page_click` and `page_click_at` with code `OutcomeUnknown`
-/// and a worker `reason`; true for a non-[`MUTATING`] op whose reason is
-/// [`REPLY_TIMEOUT`]. A lost reply with no `reason`, and a mutating op's
+/// and any `reason`; true for a non-[`MUTATING`] op whose reason is
+/// [`REPLY_TIMEOUT`]. A lost reply with no `reason`, and another mutating op's
 /// [`REPLY_TIMEOUT`], answer false.
-/// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
+/// Test: `unfinished_clicks_and_reads_keep_their_lease`,
+/// `an_unknown_click_naming_its_reason_keeps_the_lease`,
 /// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
 /// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
 pub(crate) fn unfinished_keeps_lease(op: &str, exc: &Refusal) -> bool {
     let reason = exc.details.iter().find(|(k, _)| k == "reason");
     match reason.map(|(_, v)| v.as_str()) {
         None => false,
-        // #12660: the broker stopped waiting; a read changed nothing, a mutating op may still run.
-        Some(Some(REPLY_TIMEOUT)) => !MUTATING.contains(&op),
+        // #12660: the broker stopped waiting; a read changed nothing, a click ended at its 5 s
+        // bound, another mutating op may still run.
+        Some(Some(REPLY_TIMEOUT)) if !MUTATING.contains(&op) => true,
         // #12660: clicks only; a navigate or close_tab keeps its old drop.
         Some(_) => matches!(op, "page_click" | "page_click_at") && exc.code == "OutcomeUnknown",
     }
@@ -373,6 +376,26 @@ mod tests {
             Refusal::new("OutcomeUnknown"),
         ] {
             assert_eq!(with_timeout_next(same.clone()), same);
+        }
+    }
+
+    // #12660: a click keeps its lease whether the worker or the broker's wait stopped it; a read
+    // keeps it on a reply timeout; a navigate, or a lost reply naming no reason, drops it.
+    #[test]
+    fn unfinished_clicks_and_reads_keep_their_lease() {
+        let unknown = |reason: &str| Refusal::new("OutcomeUnknown").with("reason", reason);
+        let late_read = Refusal::new("BrowserDisconnected").with("reason", REPLY_TIMEOUT);
+        let cases = [
+            ("page_click", unknown(REPLY_TIMEOUT), true),
+            ("page_click_at", unknown(REPLY_TIMEOUT), true),
+            ("page_click", unknown("timed_out"), true),
+            ("page_read", late_read, true),
+            ("page_navigate", unknown(REPLY_TIMEOUT), false),
+            ("page_type", unknown(REPLY_TIMEOUT), false),
+            ("page_click", Refusal::new("OutcomeUnknown"), false),
+        ];
+        for (op, exc, keeps) in cases {
+            assert_eq!(unfinished_keeps_lease(op, &exc), keeps, "{op} {exc:?}");
         }
     }
 

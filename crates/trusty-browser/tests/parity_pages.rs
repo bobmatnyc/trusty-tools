@@ -998,6 +998,82 @@ async fn a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link() 
     broker.close().await;
 }
 
+/// #12660: a reply carrying an id no command waits for (a late reply whose id
+/// the broker no longer remembers, or a foreign one) is dropped and the worker
+/// connection stays: the next read reaches the worker. On e301cab987 the read
+/// loop answered `UnexpectedReply` and ended the link for every session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_no_command_waits_for_keeps_the_browser_link() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let stray = r#"{"id":"never-issued","ok":true,"email":"x","result":null,"tab":7}"#;
+    send_json(&mut worker, stray).await;
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let next = tokio::time::timeout(Duration::from_secs(2), answer(&mut worker, READ7)).await;
+    let reply = wire(&recv_json(&mut a).await);
+    next.unwrap_or_else(|_| panic!("the read never reached the worker: {reply}"));
+    assert!(reply.starts_with(r#"{"ok":true,"tab":7,"#), "{reply}");
+    broker.close().await;
+}
+
+/// The worker's `page_read` result for tab 12, on the document `PROBED` names.
+const READ12: &str = r#"{"document":"d","origin":"https://example.test","url":"https://example.test/","title":"t","text":"","elements":[],"truncated":false}"#;
+
+/// Read on `lease` and answer the worker with `result` within 2 s; returns the agent's reply.
+async fn read_through(
+    agent: &mut UnixStream,
+    worker: &mut UnixStream,
+    lease: &str,
+    result: &str,
+) -> String {
+    send_json(agent, &format!(r#"{{"op":"page_read","lease":"{lease}"}}"#)).await;
+    let cmd = tokio::time::timeout(Duration::from_secs(2), answer(worker, result)).await;
+    let reply = wire(&recv_json(agent).await);
+    let cmd =
+        cmd.unwrap_or_else(|_| panic!("the read on {lease} never reached the worker: {reply}"));
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_read")));
+    reply
+}
+
+/// #12660 criterion 2: one stalled tab does not disconnect other sessions.
+/// Session A's read on tab 7 outlasts the broker's wait; session B's lease on
+/// tab 12 still reaches the worker and succeeds, and so does A's own lease.
+/// On e301cab987's parent the timeout called `kill()`, which ended the worker
+/// connection and with it every session's lease, so B's read never reached
+/// the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_stalled_tab_keeps_other_sessions_leases_and_link() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    let selected = select(&mut b, &mut worker, 12).await;
+    let b_lease = selected.get("lease").and_then(Json::as_str).expect("lease");
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let stalled = recv_json(&mut worker).await;
+    let late = time_out(&mut a, &stalled).await;
+    assert_eq!(
+        late.get("reason"),
+        Some(&Json::from("reply_timeout")),
+        "{}",
+        wire(&late)
+    );
+    let theirs = read_through(&mut b, &mut worker, b_lease, READ12).await;
+    assert!(theirs.starts_with(r#"{"ok":true,"tab":12,"#), "{theirs}");
+    let ours = read_through(&mut a, &mut worker, A_EARLY_LEASE, READ7).await;
+    assert!(ours.starts_with(r#"{"ok":true,"tab":7,"#), "{ours}");
+    broker.close().await;
+}
+
 /// #12660 criterion 3: after an opened tab's click times out in the worker and
 /// the next read outlasts the broker's wait, the session still closes the tab
 /// it opened: the opener link survives the timeout.

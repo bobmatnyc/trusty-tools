@@ -12,7 +12,6 @@
 //! Test: `indicator_commands_carry_the_route_and_python_reply_rules` in
 //! `src/leases.rs`.
 
-use std::sync::PoisonError;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -42,10 +41,7 @@ impl Peer {
     ) -> Result<Json, Refusal> {
         let ident = token_urlsafe(entropy, 18);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(ident.clone(), tx);
+        self.await_reply(ident.clone(), tx);
         let expected = self.expectations();
         let mut frame = Json::object([("id", Json::from(ident.as_str())), ("op", Json::from(op))]);
         for (k, v) in &expected {
@@ -79,7 +75,7 @@ impl Peer {
         };
         let observed = match observed {
             Ok(Ok(observed)) => observed,
-            // #12660: a busy page outlasted the wait; the worker stays connected.
+            // #12660: a busy page outlasted the wait; the worker stays connected unless wedged.
             Err(_elapsed) => {
                 self.expire(&ident);
                 return Err(lost());
