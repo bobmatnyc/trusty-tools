@@ -96,15 +96,48 @@ impl SlackPost for SlackBot {
         channel: &str,
         text: &str,
     ) -> Result<Posted, SendFailure> {
+        self.send(
+            token,
+            &serde_json::json!({ "channel": channel, "text": text }),
+        )
+    }
+}
+
+impl SlackBot {
+    /// `chat.postMessage` `text` to `channel`, in `thread_ts` when it is not
+    /// empty, else at top level. Blocking.
+    ///
+    /// Why: #13417: a routed DM's answer goes back to the DM and thread it
+    /// came from, through the same client and classification as a question.
+    /// Test: `slack_bot_post_reply_names_the_thread` (`channel_router_tests.rs`).
+    pub fn post_reply(
+        &self,
+        token: &Secret<String>,
+        channel: &str,
+        thread_ts: &str,
+        text: &str,
+    ) -> Result<Posted, SendFailure> {
+        let mut body = serde_json::json!({ "channel": channel, "text": text });
+        if !thread_ts.is_empty() {
+            body["thread_ts"] = serde_json::Value::from(thread_ts);
+        }
+        self.send(token, &body)
+    }
+
+    /// POST `body` to `chat.postMessage` and classify the reply. Blocking.
+    fn send(
+        &self,
+        token: &Secret<String>,
+        body: &serde_json::Value,
+    ) -> Result<Posted, SendFailure> {
         let client = reqwest::blocking::Client::builder()
             .timeout(POST_TIMEOUT)
             .build()
             .map_err(|_| SendFailure::Rejected("client_build".into()))?;
-        let body = serde_json::json!({ "channel": channel, "text": text });
         let sent = client
             .post(format!("{}/chat.postMessage", self.base))
             .bearer_auth(token.expose())
-            .json(&body)
+            .json(body)
             .send();
         let resp = match sent {
             Ok(resp) => resp,
@@ -203,11 +236,7 @@ pub fn bot_ref(home: Option<&Path>) -> Result<String, String> {
 /// `daemon_holds_app_token_via_app_ref_only`.
 pub fn host_slack(home: Option<&Path>) -> Result<HostChannel, String> {
     let home = home.ok_or("no home directory, so no host ceiling")?;
-    // #11821 P3: under the configured config dir of `home`.
-    let path = trusty_common::crate_config::crate_config_path_at(
-        &crate::core::config_base::config_base_under(home),
-        "trusty-mpm",
-    );
+    let path = host_file(home);
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("host ceiling {} unreadable: {}", path.display(), e.kind()))?;
     let ceiling = parse_host(&text, Some(home)).map_err(|e| e.to_string())?;
@@ -216,6 +245,17 @@ pub fn host_slack(home: Option<&Path>) -> Result<HostChannel, String> {
         .filter(|c| c.enabled())
         .cloned()
         .ok_or_else(|| "slack is not enabled in the host ceiling".to_owned())
+}
+
+/// The host file, trusty-mpm's `config.yaml`, under `home`.
+///
+/// What: #11821 P3: under the configured config dir of `home`. #13417: the
+/// channel router's `channel_router:` key is read from the same file.
+pub fn host_file(home: &Path) -> std::path::PathBuf {
+    trusty_common::crate_config::crate_config_path_at(
+        &crate::core::config_base::config_base_under(home),
+        "trusty-mpm",
+    )
 }
 
 /// Resolve `bot_ref`'s token through the credential registry.

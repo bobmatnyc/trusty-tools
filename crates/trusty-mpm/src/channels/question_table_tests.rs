@@ -1422,6 +1422,32 @@ fn conversation_lookup_on_a_poisoned_table_is_none() {
     assert_eq!(table.answer(id), None);
 }
 
+/// 🔴 #13417: a DM in a question's thread, open or answered, is the
+/// owner's, so the channel router leaves it on the answer path; any other
+/// thread is not; a poisoned table reports `None`, never "no question".
+#[test]
+fn has_conversation_names_question_threads_and_fails_closed() {
+    let fx = fixture();
+    let table = open_at(&fx.path);
+    assert_eq!(table.has_conversation(&bob_conv()), Some(false), "empty");
+    let id = ask(&table, bob_ask());
+    assert_eq!(table.has_conversation(&bob_conv()), Some(true), "open");
+    assert_eq!(
+        table.has_conversation(&conv("D1", "1700000009.000100")),
+        Some(false),
+        "another thread"
+    );
+    assert_eq!(
+        table.resolve(id, BOB, &bob_conv(), "yes"),
+        ResolveOutcome::Resolved
+    );
+    assert_eq!(table.has_conversation(&bob_conv()), Some(true), "answered");
+    set_fault(&table, Some(Fault::BeforeWrite));
+    assert!(table.reserve().is_err(), "the failed append poisons");
+    set_fault(&table, None);
+    assert_eq!(table.has_conversation(&bob_conv()), None, "poisoned");
+}
+
 // ── #10127: option questions and the `unparsed` annotation ──────────────────
 
 /// Bob's ask with option `labels`.
