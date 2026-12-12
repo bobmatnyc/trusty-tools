@@ -210,6 +210,39 @@ fn page_find_takes_role_or_name_alone_and_names_a_bad_argument() {
     }
 }
 
+// #12639 AC6: a URL below the floor is refused InvalidUrl naming the policy and how to allow the
+// origin, never bare; that holds for the broker's own check and for a worker's relayed refusal.
+#[test]
+fn an_invalid_url_names_the_policy_and_how_to_allow_the_origin() {
+    use crate::refusal::{URL_NEXT, URL_POLICY, with_url_policy};
+    let want = format!(
+        r#"{{"ok":false,"error":"InvalidUrl","policy":"{URL_POLICY}","next":"{URL_NEXT}"}}"#
+    );
+    for url in [
+        "http://example.com/",
+        "http://[::1]:7890/",
+        "ftp://a.test/",
+        "http://10.0.0.5:8080/",
+    ] {
+        for frame in [
+            format!(r#"{{"op":"open_tab","request_id":"r","url":"{url}"}}"#),
+            format!(r#"{{"op":"page_navigate","lease":"L","request_id":"r","url":"{url}"}}"#),
+        ] {
+            assert_eq!(outcome(&frame), want, "{frame}");
+        }
+    }
+    // The remedy names both admitted shapes.
+    for part in ["https", "127.0.0.1", "localhost"] {
+        assert!(URL_NEXT.contains(part), "{part}");
+    }
+    let relayed = with_url_policy(Refusal::new("InvalidUrl"));
+    assert_eq!(relayed.response().dumps(false).unwrap_or_default(), want);
+    let other = Refusal::new("StaleElement");
+    assert_eq!(with_url_policy(other.clone()), other);
+    let named = Refusal::new("InvalidUrl").with("policy", "x");
+    assert_eq!(with_url_policy(named.clone()), named);
+}
+
 #[test]
 fn key_allowed_matches_python_categories() {
     let cases = [

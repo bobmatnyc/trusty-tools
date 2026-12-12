@@ -105,6 +105,36 @@ pub fn with_access_next(refusal: Refusal) -> Refusal {
     }
 }
 
+/// The `policy` an `InvalidUrl` refusal names: the URL floor of `pages_url::floor_host`.
+pub const URL_POLICY: &str = "https_or_loopback_http";
+
+/// The `next` step of an `InvalidUrl` refusal: how to make the origin one the URL floor admits.
+pub const URL_NEXT: &str = "Serve the page over https, or over http on 127.0.0.1 or localhost \
+(any port), with no user:password@ part; no other http origin is admitted";
+
+/// The `InvalidUrl` refusal of a URL below the floor, naming [`URL_POLICY`] and [`URL_NEXT`].
+///
+/// Why: a bare `InvalidUrl` named neither the policy nor how to allow the origin (#12639 AC6).
+/// Test: `an_invalid_url_names_the_policy_and_how_to_allow_the_origin` in `pages_tests.rs`.
+pub fn url_refusal() -> Refusal {
+    with_url_policy(Refusal::new("InvalidUrl"))
+}
+
+/// Add `policy` and `next` to an `InvalidUrl` refusal that has no `policy` (a worker's is bare).
+/// Test: `an_invalid_url_names_the_policy_and_how_to_allow_the_origin` in `pages_tests.rs`.
+pub fn with_url_policy(refusal: Refusal) -> Refusal {
+    let named = refusal.details.iter().any(|(k, _)| k == "policy");
+    if refusal.code != "InvalidUrl" || named {
+        return refusal;
+    }
+    let refusal = refusal.with("policy", URL_POLICY);
+    if refusal.details.iter().any(|(k, _)| k == "next") {
+        refusal
+    } else {
+        refusal.with("next", URL_NEXT)
+    }
+}
+
 /// Add `next` = [`ACCESS_NEXT`] to a tab result that reports `access: false` (#12639).
 /// Test: `no_access_names_the_reload_and_connect_remedy`.
 pub fn name_access_next(result: &mut Json) {
