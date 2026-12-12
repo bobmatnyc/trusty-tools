@@ -744,8 +744,10 @@ impl MpmConfig {
     #[must_use]
     pub fn with_default_model_layers(mut self, project: Option<&str>, host: Option<&str>) -> Self {
         // #13144: a blank layer is unset, so it neither shadows nor sets `--model ""`.
-        let set = |layer: Option<&str>| layer.filter(|m| !m.trim().is_empty());
-        if let Some(m) = set(project).or(set(host)) {
+        fn non_blank(layer: Option<&str>) -> Option<&str> {
+            layer.filter(|m| !m.trim().is_empty())
+        }
+        if let Some(m) = non_blank(project).or(non_blank(host)) {
             self.models.default = Some(m.to_string());
         }
         self
