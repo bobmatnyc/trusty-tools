@@ -7,7 +7,7 @@ math, its palace guard and its failure paths against fakes. What: every
 DRIFT_SCRIPT to run the cases against another copy of the script.
 Test: `python3 -I scripts/test_drift_test_mem_search.py`.
 """
-import importlib.util, io, json, os, subprocess, sys, time, traceback
+import importlib.util, io, json, os, shutil, subprocess, sys, tempfile, time, traceback
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 
@@ -32,6 +32,8 @@ def fake_mcp(cfg):
         def call(self, name, args, timeout=None):
             if name in cfg.get("raise", {}):
                 raise cfg["raise"][name]
+            if name in cfg.get("tools", {}):  # #12742: scripted search/index_status answers
+                return cfg["tools"][name](args)
             pal = args.get("palace") or args.get("palace_id") or args.get("name")
             if name in M.GUARDED_TOOLS and pal not in getattr(self, "guard").owned:
                 raise PermissionError(f"fake: {name} on unowned {pal!r}")
@@ -215,6 +217,97 @@ def test_run_search_closes():
     except RuntimeError:
         pass
     assert cfg["inst"][0].closed, "run_search left its client open after a raise"
+
+
+LOADING = "MCP error -32000: unavailable: index_loading (reload in progress)"
+
+
+class FakeClock:
+    """A monotonic clock that `sleep` advances, so a warmup cap needs no real wait."""
+
+    def __init__(self):
+        self.t, self.sleeps = 0.0, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, d):
+        self.sleeps.append(d)
+        self.t += d
+
+
+def scripted_search(warm_errors, answers):
+    """A `search` tool: warmup calls (query "readme") answer `warm_errors` in turn, then succeed;
+    a golden query answers answers[query] = (resp, err)."""
+    warm = list(warm_errors)
+
+    def search(args):
+        if args["query"] == "readme":
+            return (None, 30000.0, warm.pop(0)) if warm else ({"results": []}, 2.0, None)
+        resp, err = answers[args["query"]]
+        return resp, 3.0, err
+    return search
+
+
+def hit(path):
+    return {"results": [{"path": path, "match_reason": "hybrid"}], "meta": {}}
+
+
+def test_warmup_waits_out_index_loading():
+    clk = FakeClock()
+    golden = {"search": [{"id": "q1", "index": "ix", "query": "alpha", "expected": ["a.rs"]}], "memory": []}
+    cfg = {"tools": {"search": scripted_search(["query_timeout after 30000 ms", LOADING, LOADING],
+                                               {"alpha": (hit("a.rs"), None)}),
+                     "index_status": lambda a: ({"chunk_count": 1}, 1.0, None)}}
+    info, rows = new_info(), []
+    with_fake(cfg, lambda: M.run_search(golden, rows, info, 120, clk.sleep, clk.now))
+    w = info["search_warmup"]["ix"]
+    assert w["ready"] and w["cold_parked"] and w["attempts"] == 4, w
+    assert clk.sleeps == [1.0, 2.0, 4.0], f"backoff not applied: {clk.sleeps}"
+    assert info["warmup_ms"]["search:ix"] == 30000, info["warmup_ms"]
+    assert all(r["r10"] == 1.0 and r["error"] is None for r in rows), rows
+
+
+def test_warmup_gives_up_past_cap():
+    clk = FakeClock()
+    golden = {"search": [{"id": "q1", "index": "ix", "query": "alpha", "expected": ["a.rs"]}], "memory": []}
+    cfg = {"tools": {"search": scripted_search([LOADING] * 1000, {"alpha": (None, LOADING)}),
+                     "index_status": lambda a: (None, 1.0, LOADING)}}
+    info = new_info()
+    with_fake(cfg, lambda: M.run_search(golden, [], info, 20, clk.sleep, clk.now))
+    w = info["search_warmup"]["ix"]
+    assert not w["ready"] and w["cold_parked"] and w["error_class"] == "index_loading", w
+    assert clk.t == 20 and w["wall_ms"] == 20000 and w["attempts"] == 6, (clk.t, w)
+
+
+def test_query_error_kept_and_split():
+    golden = {"search": [{"id": f"q{i}", "index": "ix", "query": f"find thing {i}", "expected": ["a.rs"]}
+                         for i in range(3)], "memory": []}
+    answers = {"find thing 0": (hit("a.rs"), None),
+               "find thing 1": (None, LOADING + " for query 'find thing 1'" + "x" * 400),
+               "find thing 2": (None, "boom: disk")}
+    cfg = {"tools": {"search": scripted_search([], answers), "index_status": lambda a: ({}, 1.0, None)}}
+    d = tempfile.mkdtemp(prefix="drift-selftest-")
+    res = os.path.join(d, "runs.jsonl")
+    argv = ["--lanes", "search", "--golden-public", os.path.join(d, "none.json"), "--golden-private",
+            os.path.join(d, "none2.json"), "--baseline", os.path.join(d, "nobase.json"), "--results", res]
+    old, M.load_golden = M.load_golden, lambda paths: (dict(golden, missing=[]), {})
+    try:
+        rc, _ = with_fake(cfg, lambda: M.main(argv))
+    finally:
+        M.load_golden = old
+    row = json.loads(open(res).read().splitlines()[-1])
+    shutil.rmtree(d, ignore_errors=True)
+    q = {(x["lane"], x["id"]): x for x in row["queries"]}[("search:as-called", "q1")]
+    assert q["error_class"] == "index_loading" and "index_loading" in q["error"], q
+    assert len(q["error"]) <= 200 and "find thing 1" not in q["error"], q["error"]
+    other = {(x["lane"], x["id"]): x for x in row["queries"]}[("search:as-called", "q2")]
+    assert other["error_class"] == "other" and other["error"] == "boom: disk", other
+    for lane in M.SEARCH_LANES:
+        m = row["metrics"][lane]
+        assert m["recall10"] == round(1 / 3, 4) and m["cold_park_failures"] == 1, m
+        assert m["excl_cold_park"]["n"] == 2 and m["excl_cold_park"]["recall10"] == 0.5, m
+    assert rc == 0, f"exit {rc}: no baseline, no previous run, so no findings expected"
 
 
 def test_mcp_init_kills_child():

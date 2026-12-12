@@ -152,12 +152,14 @@ pub struct AskRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
     /// #12453: the entry point that sent the ask. Only [`AskOrigin::Cli`] is
-    /// an owner channel; absent (an older client, a non-owner console ask) and any value
-    /// this build does not know are not, so their turns can neither propose
-    /// nor grant a write action. Any protocol version carries it; an older
-    /// daemon ignores it.
+    /// an owner channel; absent (an older client), `chat` (a non-owner
+    /// console ask, #13140) and any value this build does not know are not,
+    /// so their turns can neither propose nor grant a write action. Any
+    /// protocol version carries it; an older daemon ignores it, and one
+    /// built before #13140 reads `chat` as unknown.
     /// Test: `tests::origin_tests::a_yes_with_no_origin_or_an_unknown_origin_never_grants`,
-    /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
+    /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`,
+    /// `tests::origin_tests::an_older_build_reads_a_chat_origin_as_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
     /// #12945: the UI family the client reports; display only, printed by

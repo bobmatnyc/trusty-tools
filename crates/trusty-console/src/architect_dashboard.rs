@@ -13,8 +13,10 @@
 //! adapts the axum request to a [`DashRequest`], runs [`Dashboard::handle`]
 //! on a blocking thread, and turns the [`DashResponse`] back into a response.
 //! The SSE stream `GET /api/architect/events` is not served: the dashboard
-//! answers it 404.
-//! Test: `tests/architect_dashboard_mount.rs`.
+//! answers it 404. A dashboard that failed to build answers every route
+//! `503` with the build error, behind the same guards.
+//! Test: `tests/architect_dashboard_mount.rs`,
+//! `tests/architect_dashboard_console_mount.rs`.
 
 use std::sync::Arc;
 
@@ -33,6 +35,9 @@ use trusty_architect::dashboard::serve::{DashRequest, DashResponse, Dashboard};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
+
+#[path = "architect_mount.rs"]
+pub mod mount;
 
 /// The console prefix of the dashboard's `/api/...` routes.
 pub const API_PREFIX: &str = "/api/architect";
@@ -53,13 +58,50 @@ const HOP_HEADERS: [&str; 3] = ["Server", "Date", "Connection"];
 /// Test: `ungated_listener_is_refused`, `write_without_same_origin_is_refused`,
 /// `read_path_serves_the_golden_body` (`tests/architect_dashboard_mount.rs`).
 pub fn router(dash: Arc<Dashboard>, self_origins: WriteOrigins) -> Router<AppState> {
-    Router::new()
+    let routes = Router::new()
         .route(&format!("{API_PREFIX}/{{*path}}"), any(api_handler))
         .route(&format!("{UI_PREFIX}/"), any(ui_handler))
-        .route(&format!("{UI_PREFIX}/{{*path}}"), any(ui_handler))
+        .route(&format!("{UI_PREFIX}/{{*path}}"), any(ui_handler));
+    guarded(routes, self_origins).layer(Extension(dash))
+}
+
+/// The routes `build_router` mounts for `mount` (#12717 PR2).
+///
+/// What: [`router`] over a built dashboard; for a failed build the same
+/// paths and guards, each answering `503` with the build error.
+/// Test: `mounted_console_serves_the_repo_page_and_the_store_decisions`,
+/// `failed_build_is_a_503_with_a_body`.
+pub fn mounted(m: &mount::Mount, self_origins: WriteOrigins) -> Router<AppState> {
+    match m {
+        mount::Mount::Ready(dash) => router(Arc::clone(dash), self_origins),
+        mount::Mount::Unavailable(reason) => {
+            let routes = Router::new()
+                .route(&format!("{API_PREFIX}/{{*path}}"), any(unavailable_handler))
+                .route(&format!("{UI_PREFIX}/"), any(unavailable_handler))
+                .route(&format!("{UI_PREFIX}/{{*path}}"), any(unavailable_handler));
+            guarded(routes, self_origins).layer(Extension(Unavailable(Arc::clone(reason))))
+        }
+    }
+}
+
+/// `routes` behind [`require_gated_listener`] (outermost) and
+/// [`require_same_origin_write`].
+fn guarded(routes: Router<AppState>, self_origins: WriteOrigins) -> Router<AppState> {
+    routes
         .route_layer(from_fn_with_state(self_origins, require_same_origin_write))
         .route_layer(from_fn(require_gated_listener))
-        .layer(Extension(dash))
+}
+
+/// The build error a failed mount answers with.
+#[derive(Clone)]
+struct Unavailable(Arc<str>);
+
+/// Every dashboard path of a failed mount: `503` naming the build error.
+async fn unavailable_handler(Extension(Unavailable(reason)): Extension<Unavailable>) -> Response {
+    refuse(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &format!("the architect dashboard is unavailable: {reason}"),
+    )
 }
 
 /// A JSON `{"error": message}` with `status`.

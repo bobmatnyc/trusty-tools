@@ -162,6 +162,11 @@ async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
             "unknown",
             json!({"protocol": 1, "question": "yes", "origin": "satellite"}),
         ),
+        // #13140: the console's non-owner origin grants nothing either.
+        (
+            "chat",
+            json!({"protocol": 1, "question": "yes", "origin": "chat"}),
+        ),
     ] {
         for via in VIAS {
             let (replies, decided) = gate_for(std::slice::from_ref(&line), via).await;
@@ -171,14 +176,16 @@ async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
 }
 
 /// The console's `POST /api/console/assistants/{id}/ask` without a
-/// `thread_key` sends exactly `{"protocol":1,"question":…}` (pinned in
-/// trusty-console `tests/assistants_ask.rs`) into the instance's plain thread,
-/// the thread `ta ask` uses. Any loopback or tailnet caller can send it, so
-/// its "yes" grants nothing.
+/// `thread_key` sends exactly `{"protocol":1,"question":…,"origin":"chat"}`
+/// for a non-owner ask (#13140; pinned in trusty-console
+/// `tests/assistants_ask.rs`) into the instance's plain thread, the thread
+/// `ta ask` uses. Any loopback or tailnet caller can send it, so its "yes"
+/// grants nothing.
 #[tokio::test]
 async fn a_console_yes_without_a_thread_key_never_grants() {
     for via in VIAS {
-        let (replies, decided) = gate_for(&[json!({"protocol": 1, "question": "yes"})], via).await;
+        let line = json!({"protocol": 1, "question": "yes", "origin": "chat"});
+        let (replies, decided) = gate_for(&[line], via).await;
         assert_all_refused(&replies, &decided, &format!("console {via:?}"));
     }
 }
@@ -189,11 +196,12 @@ async fn a_console_yes_without_a_thread_key_never_grants() {
 #[test]
 fn the_origin_travels_on_the_wire_and_an_unknown_one_still_parses() {
     use crate::ask::AskKind;
-    use crate::ask::AskOrigin::{Cli, Mcp, Plan, Unknown};
+    use crate::ask::AskOrigin::{Chat, Cli, Mcp, Plan, Unknown};
     use crate::ask::daemon::AskRequest;
     use crate::ask::daemon::client::thread_request_line;
 
-    for (origin, wire) in [(Cli, "cli"), (Mcp, "mcp"), (Plan, "plan")] {
+    // #13140: `chat` is the console's non-owner origin.
+    for (origin, wire) in [(Cli, "cli"), (Mcp, "mcp"), (Plan, "plan"), (Chat, "chat")] {
         let (line, sent) =
             thread_request_line("q", None, AskKind::Ask, None, Some(origin)).expect("request line");
         let value: Value = serde_json::from_str(&line).expect("json");
@@ -208,4 +216,39 @@ fn the_origin_travels_on_the_wire_and_an_unknown_one_still_parses() {
         serde_json::from_str(r#"{"protocol":1,"question":"q","origin":"satellite"}"#)
             .expect("unknown origin");
     assert_eq!(unknown.origin, Some(Unknown));
+}
+
+/// #13140 AC4: a daemon built before `chat` existed still answers a console
+/// ask that names it. Its enum, without the variant, reads `"chat"` as its
+/// catch-all `unknown`, which is not an owner channel.
+#[test]
+fn an_older_build_reads_a_chat_origin_as_unknown() {
+    /// `AskOrigin` as it was before #13140.
+    #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum OlderOrigin {
+        Cli,
+        Mcp,
+        Plan,
+        Event,
+        #[serde(other)]
+        Unknown,
+    }
+    let read: OlderOrigin = serde_json::from_str("\"chat\"").expect("chat parses");
+    assert_eq!(read, OlderOrigin::Unknown);
+    for (wire, known) in [
+        ("\"cli\"", OlderOrigin::Cli),
+        ("\"mcp\"", OlderOrigin::Mcp),
+        ("\"plan\"", OlderOrigin::Plan),
+        ("\"event\"", OlderOrigin::Event),
+    ] {
+        assert_eq!(
+            serde_json::from_str::<OlderOrigin>(wire).expect(wire),
+            known
+        );
+    }
+    let parsed: crate::ask::daemon::AskRequest =
+        serde_json::from_str(r#"{"protocol":1,"question":"q","origin":"chat"}"#)
+            .expect("chat origin");
+    assert_eq!(parsed.origin, Some(crate::ask::AskOrigin::Chat));
 }

@@ -42,6 +42,7 @@ fn record(slot: i64, ok: bool, wake: Option<&str>, alerts: Vec<ShadowAlert>) -> 
         alerts,
         digest_sha: "d".into(),
         band_load15: None,
+        pm_intake: None,
         error: None,
         haiku_woken: None,
         alert_keys: None,
@@ -201,6 +202,26 @@ fn failed_shadow_run_is_recorded_as_failed() {
     assert!(recs.iter().all(|r| !r.ok));
     assert_eq!(recs[0].error.as_deref(), Some("timeout"));
     assert!(recs[2].error.as_deref().unwrap().contains("no cycle line"));
+}
+
+/// #13397 AC4: a timed-out run's stdout is copied aside before the next
+/// run's plan truncates `last-stdout.txt`.
+/// Red on 0b3a5263c5: no copy, so the output was lost.
+#[test]
+fn timed_out_shadow_stdout_survives_the_next_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let (_, ctx) = shadow::plan(&l, &PollJob::default(), vec![], T0).unwrap();
+    std::fs::write(&ctx.stdout, "  tm-a %2 cmd=claude\n").unwrap();
+    shadow::record(&l, &ctx, &timed_out(), T0, T0).unwrap();
+    // The next run truncates last-stdout.txt; an ok run keeps no copy.
+    let (_, next) = shadow::plan(&l, &PollJob::default(), vec![], T0 + 60).unwrap();
+    assert_eq!(std::fs::read_to_string(&next.stdout).unwrap(), "");
+    shadow::record(&l, &next, &ok(), T0 + 60, T0 + 60).unwrap();
+    let kept = l.shadow_dir().join("timeout-stdout");
+    let text = std::fs::read_to_string(kept.join(format!("{T0}.txt"))).unwrap();
+    assert_eq!(text, "  tm-a %2 cmd=claude\n");
+    assert_eq!(std::fs::read_dir(&kept).unwrap().count(), 1);
 }
 
 #[test]

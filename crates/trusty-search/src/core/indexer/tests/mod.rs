@@ -129,6 +129,8 @@ mod persistence_and_search;
 mod ranking_and_modes;
 mod snapshot_guard_7920;
 mod sops_8922;
+// #11349: an unset mode never takes Code mode's prose / data penalty.
+mod unset_mode_11349;
 // #10195: rehydrate stage timings and the search's rehydrate flag.
 mod stage_timings_10195;
 mod window_split_10481;

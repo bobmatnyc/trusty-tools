@@ -8,13 +8,31 @@
 //! "fingerprint"}`; [`wake_key_lines`] is one `would wake key:` line per
 //! woken alert with `haiku` true when no triage rule decided it. The run
 //! prints `sched::shadow::KEYS_MARKER` first; `sched::shadow::parse_decision`
-//! reads these lines.
-//! Test: `dry_run_prints_structured_alert_and_wake_keys`.
+//! reads these lines. [`pm_intake_line`] is the PM-intake read's start and
+//! end in milliseconds (#13397).
+//! Test: `dry_run_prints_structured_alert_and_wake_keys`,
+//! `parse_decision_reads_the_pm_intake_line`.
 
 use serde_json::{Value, json};
 
 use super::triage::alert_key;
 use crate::classify::Alert;
+use crate::sched::parity_race::iso_ms;
+use crate::sched::shadow::PM_INTAKE_PREFIX;
+
+/// The wall clock in Unix ms; 0 before the epoch, which no host runs at.
+pub fn wall_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The `shadow pm intake:` line for a read from `start_ms` to `end_ms`,
+/// indented like the run's other dry-run lines (#13397).
+pub fn pm_intake_line(start_ms: i64, end_ms: i64) -> String {
+    let v = json!({"ts": iso_ms(start_ms), "end": iso_ms(end_ms)});
+    format!("  {PM_INTAKE_PREFIX}{v}")
+}
 
 fn key_json(a: &Alert) -> Value {
     json!({"session": a.session, "kind": a.kind, "fingerprint": a.fingerprint})
@@ -74,5 +92,23 @@ mod tests {
             [true, false]
         );
         assert_eq!(woken[1].key, keys[1]);
+    }
+
+    /// #13397: the intake line round-trips to the record's [`PmIntake`].
+    ///
+    /// [`PmIntake`]: crate::sched::shadow::PmIntake
+    #[test]
+    fn parse_decision_reads_the_pm_intake_line() {
+        let start = 1_700_000_045_123;
+        let out = format!(
+            "  {KEYS_MARKER}\n{}\nx panes=1 new=0 woken=0 logged=0 suppressed=0 wake=none",
+            pm_intake_line(start, start + 7)
+        );
+        let got = parse_decision(&out).pm_intake.map(|p| (p.ts, p.end));
+        let want = ("2023-11-14T22:14:05.123Z", "2023-11-14T22:14:05.130Z");
+        assert_eq!(got, Some((want.0.to_owned(), want.1.to_owned())));
+        // An unreadable line leaves the intake unknown.
+        let bad = format!("  {PM_INTAKE_PREFIX}{{\"ts\": 1}}");
+        assert_eq!(parse_decision(&bad).pm_intake, None);
     }
 }

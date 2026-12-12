@@ -1,0 +1,2 @@
+Fixed
+- macOS: the pane lookup for a session's `claude` no longer picks the TCC disclaim shim (`tm internal-spawn-disclaimed`) when `tm` lives under a path containing `claude`, such as a build under `.claude/`. `tm fleet init`, `tm architect up` and `tm fleet relaunch` recorded the shim's pid as a second Architect launch record, and a relaunch could signal the shim instead of `claude` ([#13332](https://github.com/bobmatnyc/trusty-tools/issues/13332))
