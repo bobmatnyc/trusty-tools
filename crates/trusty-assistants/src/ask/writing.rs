@@ -23,7 +23,8 @@
 //!   above. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
-//!   `.markdown` or `.txt` path that no successful tool result or the
+//!   `.markdown` or `.txt` path that no successful tool result, refused
+//!   duplicate save (#12831) or the
 //!   question holds as a whole path, and that does not exist (#12869:
 //!   `unmatched_path`), is replaced by [`no_match_reply`]. Then
 //!   [`handoff_claims::guard`] runs.
@@ -47,6 +48,8 @@ use super::okg_docs::{self, Document};
 use super::okg_search::{
     CLOSEST_TITLES, FEWER_TERMS, MAX_FILES_SCANNED, NO_MATCHES, OKG_SEARCH_TOOL_NAME,
 };
+use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
+use super::save_markdown::gated::already_saved;
 use super::source_lookup;
 use crate::assistants::AssistantHome;
 
@@ -360,12 +363,14 @@ fn exists(okg: &Path, path: &str) -> bool {
 /// The [`no_match_reply`] for `answer` when no search of the turn matched a
 /// file and `answer` names a path that is not legitimate; `None` otherwise.
 /// #12869: a path is legitimate when `question` or a successful tool result
-/// holds it as a whole path token (a bare file name may end one), when it
+/// holds it as a whole path token (a bare file name may end one), when a
+/// refused duplicate save names it ([`already_saved`]), when it
 /// exists under the OKG or as an absolute path, or when it is this
 /// instance's `okg://` path to an OKG file. A closing `thread-name:` line is
 /// kept. #12831 has already marked such a path as from the conversation;
 /// this reply also says no document matched and names the closest titles.
 /// Test: `super::tests::catch_up_retrieval_tests::an_answer_naming_a_fewer_terms_result_path_is_kept`,
+/// `super::tests::approved_save_tests::a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note`,
 /// `super::tests::catch_up_retrieval_tests::an_answer_naming_a_listed_source_after_no_match_is_kept`,
 /// `super::tests::catch_up_retrieval_tests::an_invented_path_after_a_partial_search_is_still_replaced`.
 fn unmatched_path(
@@ -387,6 +392,12 @@ fn unmatched_path(
     // #12869: whole path tokens of what this ask read, never a substring of
     // it, and never a failed call's text (it can echo a path it never read).
     let read = std::iter::once(question).chain(calls.iter().filter(|c| c.ok).map(|c| &c.text[..]));
+    // #12831: a refused duplicate save names a file that is on disk.
+    let refused = calls
+        .iter()
+        .filter(|c| c.name == SAVE_MARKDOWN_TOOL_NAME)
+        .filter_map(|c| already_saved(&c.text));
+    let read = read.chain(refused);
     let returned: Vec<String> = read
         .flat_map(|text| PATH.find_iter(text))
         .map(|m| m.as_str().to_lowercase())

@@ -489,7 +489,9 @@ async fn a_second_save_of_the_same_text_is_refused_before_any_proposal() {
 /// Why: #12831 — the text was saved in an earlier turn; this turn's re-save
 /// is refused as already saved, and the reply that cites the file on disk
 /// keeps its path with no "no file … exists" note. Fails before the fix: the
-/// refusal is a failed call, so the path it names was not evidence.
+/// refusal is a failed call, so the path it names was not evidence. "the Q4
+/// brief" also runs the engine's source lookup, which finds nothing, so the
+/// no-match rule (`writing::unmatched_path`) must take the refusal too.
 #[tokio::test]
 async fn a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note() {
     let tmp = tempfile::tempdir().unwrap();
