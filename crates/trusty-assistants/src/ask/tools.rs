@@ -548,8 +548,10 @@ pub(crate) enum ToolScope {
 /// What: one named arm per [`AskOrigin`] variant and for `None`, no
 /// wildcard, so a new variant fails to compile until someone picks its scope.
 /// `None` keeps the full set: a known limit, closed by #12975 PR 2.
+/// `Chat` (#13140) keeps the same set `None` had.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
-/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`.
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`,
+/// `super::tests::event_turn_tools_tests::a_chat_turn_keeps_the_full_tool_scope`.
 pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
     match origin {
         // #12975 PR 2 closes this: no origin keeps today's tools for now.
@@ -558,6 +560,9 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::Mcp) => ToolScope::Full,
         Some(AskOrigin::Plan) => ToolScope::Full,
         Some(AskOrigin::Event) => ToolScope::ReadOnly,
+        // #13140: a non-owner console ask keeps the tools it had with no
+        // origin; #12975 PR 2 decides both together.
+        Some(AskOrigin::Chat) => ToolScope::Full,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }

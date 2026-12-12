@@ -261,7 +261,8 @@ pub(crate) async fn ask_handler(
         peer_login = %login,
         peer_node = %node,
         // #12453: whether this ask went to the daemon as the owner's.
-        owner = origin.is_some(),
+        // #13140: `chat` is an origin too, so only `cli` counts.
+        owner = super::owner_origin::is_owner(origin),
         owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
@@ -275,10 +276,11 @@ pub(crate) async fn ask_handler(
 /// The ask itself; records its outcome in `log`.
 ///
 /// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
-/// is `true` only when `origin` was set, i.e. the daemon ran the ask as the
-/// owner's, with its write tools (#13193).
+/// is `true` only when `origin` is `cli`, i.e. the daemon ran the ask as the
+/// owner's, with its write tools (#13193); a `chat` ask is `false` (#13140).
 /// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
-/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`.
 async fn ask(
     state: &AppState,
     raw_id: &str,
@@ -361,7 +363,8 @@ async fn ask(
     let socket = socket_path_in(&data_dir, &id);
     let limits = state.assistants_ask_limits;
     // #13193: read before `origin` moves into the dial; the reply names it.
-    let owner = origin.is_some();
+    // #13140: `chat` is an origin too, so only `cli` counts.
+    let owner = super::owner_origin::is_owner(origin);
     let pending = ask_socket_with_surface(
         &socket,
         &parsed.question,

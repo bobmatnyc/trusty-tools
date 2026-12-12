@@ -2,7 +2,7 @@
 //!
 //! What: every refusal case starts from the one passing case and changes one
 //! input, so a check that failed open would turn that case into `Cli` and
-//! fail its assertion.
+//! fail its assertion. #13140: every refusal case is `Chat`, never no origin.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -16,6 +16,8 @@ use super::owner_origin_tests::{TOKEN, TokenFile};
 use crate::tailnet_peer::{AdmittedBy, PeerIdentity};
 
 const OWNER: &str = "owner@example.com";
+/// #13140: what every non-owner arm forwards.
+const CHAT: Option<AskOrigin> = Some(AskOrigin::Chat);
 
 fn tailnet(login: &str, tagged: bool) -> AdmittedBy {
     let peer: SocketAddr = "198.51.100.2:5555".parse().expect("addr");
@@ -151,11 +153,11 @@ fn the_decision_table() {
         ),
     ];
     for (name, admitted, config, hdrs, fact) in cases {
-        assert_eq!(ask_origin(admitted, config, &hdrs), (None, fact), "{name}");
+        assert_eq!(ask_origin(admitted, config, &hdrs), (CHAT, fact), "{name}");
     }
     assert_eq!(
         ask_origin(Some(&no_identity), Some(&owner), &good),
-        (None, OwnerToken::NotChecked)
+        (CHAT, OwnerToken::NotChecked)
     );
 }
 
@@ -170,13 +172,13 @@ fn the_token_file_must_be_usable() {
     let open = TokenFile::new(0o644);
     assert_eq!(
         check(&open.owner()),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "0644"
     );
     let group = TokenFile::new(0o640);
     assert_eq!(
         check(&group.owner()),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "0640"
     );
 
@@ -184,7 +186,7 @@ fn the_token_file_must_be_usable() {
     std::fs::remove_file(&missing.path).expect("rm");
     assert_eq!(
         check(&missing.owner()),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "missing"
     );
 
@@ -193,7 +195,7 @@ fn the_token_file_must_be_usable() {
     let short_owner = short.owner();
     assert_eq!(
         ask_origin(Some(&me), Some(&short_owner), &headers(&["short"])),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "a token under 32 bytes"
     );
 
@@ -204,7 +206,7 @@ fn the_token_file_must_be_usable() {
     };
     assert_eq!(
         check(&as_dir),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "a directory"
     );
 }

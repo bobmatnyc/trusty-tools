@@ -545,6 +545,8 @@ pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Plan) => "plan",
         // #12453: M24 event turns.
         Some(AskOrigin::Event) => "event",
+        // #13140: a non-owner trusty-console ask.
+        Some(AskOrigin::Chat) => "chat",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }

@@ -60,7 +60,7 @@ struct TurnRecord {
     #[allow(dead_code)]
     turn_id: Option<String>,
     /// #13138: the entry point the ask arrived through (`cli`, `mcp`, `plan`,
-    /// `event`, `unknown`); absent on an older line. Accepted so a new line is
+    /// `event`, `chat` (#13140), `unknown`); absent on an older line. Accepted so a new line is
     /// not skipped as an unknown field; not served (see [`Turn::origin`]).
     #[serde(default)]
     #[allow(dead_code)]

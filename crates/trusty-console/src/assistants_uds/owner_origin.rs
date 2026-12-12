@@ -14,7 +14,7 @@
 //! [`OWNER_TOKEN_HEADER`]. Owner means: admitted by the tailnet peer gate, an
 //! untagged node, a whois login equal to the configured owner login, and a
 //! header equal to the owner token file's content, compared in constant time.
-//! Every other case is not owner; the ask still proceeds.
+//! Every other case is not owner: the ask still proceeds, as `chat` (#13140).
 //! Test: `owner_origin_tests.rs` and `owner_token_tests.rs` beside this file.
 
 use std::sync::Arc;
@@ -99,16 +99,21 @@ pub(crate) fn is_owner_login(admitted: Option<&AdmittedBy>, owner_login: Option<
 /// (`trusty_common::console_token::load_from_path`: a regular file, no group
 /// or other permission bit, 32 to 4096 visible ASCII bytes). The file is read
 /// per ask, only once every other check passed, so a rotated secret needs no
-/// restart. Any other case is `None`, with the [`OwnerToken`] fact for the log.
+/// restart. Any other case is [`AskOrigin::Chat`] (#13140), with the
+/// [`OwnerToken`] fact for the log. The result is always `Some`; no request
+/// field or header other than the token header moves it.
 /// Test: `owner_token_tests::the_decision_table`,
 /// `owner_token_tests::the_token_file_must_be_usable`,
-/// `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`.
+/// `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `owner_origin_tests::a_client_origin_or_surface_never_sets_the_forwarded_origin`.
 pub(crate) fn ask_origin(
     admitted: Option<&AdmittedBy>,
     owner: Option<&OwnerConfig>,
     headers: &HeaderMap,
 ) -> (Option<AskOrigin>, OwnerToken) {
-    let not_owner = |token| (None, token);
+    // #13140: a non-owner ask names the console's non-owner channel.
+    let not_owner = |token| (Some(AskOrigin::Chat), token);
     // #12453 controls 1 and 2, shared with the plan writes (#13133).
     let Some(owner) = owner.filter(|o| is_owner_login(admitted, Some(&o.login))) else {
         return not_owner(OwnerToken::NotChecked);
@@ -132,6 +137,18 @@ pub(crate) fn ask_origin(
     } else {
         not_owner(OwnerToken::Rejected)
     }
+}
+
+/// Whether an ask forwarded with `origin` runs as the owner's.
+///
+/// Why: #13140 — a non-owner ask now carries `chat`, so "has an origin" no
+/// longer means "is the owner's".
+/// What: true only for [`AskOrigin::Cli`]; the ask log line and the reply's
+/// `owner` field (#13193) both read it.
+/// Test: `owner_origin_tests::the_ask_log_line_marks_only_the_owner_ask_as_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`.
+pub(crate) fn is_owner(origin: Option<AskOrigin>) -> bool {
+    matches!(origin, Some(AskOrigin::Cli))
 }
 
 impl AppState {
