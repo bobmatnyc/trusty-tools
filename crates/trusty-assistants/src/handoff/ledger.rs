@@ -330,20 +330,9 @@ impl Ledger {
     /// truncated or quarantined.
     /// Test: `super::tests::ledger_tests::a_snapshot_ignores_a_torn_tail_and_never_truncates`.
     pub fn snapshot(path: &Path) -> Result<LedgerSnapshot, HandoffError> {
-        let raw = match std::fs::read(path) {
-            Ok(raw) => raw,
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(ledger_io(path, e)),
-        };
-        let mut records = Vec::new();
-        let mut offset = 0;
-        let mut line = 0;
-        while let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') {
-            line += 1;
-            records.push(parse_line(path, line, &raw[offset..offset + len])?);
-            offset += len + 1;
-        }
-        Ok(LedgerSnapshot { records })
+        Ok(LedgerSnapshot {
+            records: read_unlocked(path)?,
+        })
     }
 
     /// The instance's durable tm session: the handle of the latest
@@ -443,13 +432,42 @@ pub enum DelegationStatus {
     OutcomeUnknown,
 }
 
-/// Parse ledger line number `line` (1-based) of `path`.
-fn parse_line(path: &Path, line: usize, bytes: &[u8]) -> Result<LedgerRecord, HandoffError> {
+/// Every newline-terminated record of the [`LockedJsonl`] file at `path`,
+/// read without its lock.
+///
+/// Why: #12453 — a reader (an ask listing open delegations; #13437 the
+/// `task_lists` tool) must never block on, or race with, a writer holding
+/// the lock.
+/// What: an absent file is empty. Every newline-terminated line must parse
+/// at [`JsonlRecord::VERSION`], else [`HandoffError::CorruptLedger`]; an
+/// unterminated last line is ignored (a writer may be mid-append, or
+/// crashed) and the file is never truncated or quarantined.
+/// Test: `super::tests::ledger_tests::a_snapshot_ignores_a_torn_tail_and_never_truncates`,
+/// `crate::tasks::tests::store_tests::a_torn_last_line_keeps_earlier_tasks`.
+pub(crate) fn read_unlocked<R: JsonlRecord>(path: &Path) -> Result<Vec<R>, HandoffError> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(ledger_io(path, e)),
+    };
+    let mut records = Vec::new();
+    let mut offset = 0;
+    let mut line = 0;
+    while let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') {
+        line += 1;
+        records.push(parse_line(path, line, &raw[offset..offset + len])?);
+        offset += len + 1;
+    }
+    Ok(records)
+}
+
+/// Parse line number `line` (1-based) of `path`.
+fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<R, HandoffError> {
     std::str::from_utf8(bytes)
         .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_str::<LedgerRecord>(text).map_err(|e| e.to_string()))
+        .and_then(|text| serde_json::from_str::<R>(text).map_err(|e| e.to_string()))
         .and_then(|r| match r.version() {
-            LEDGER_RECORD_VERSION => Ok(r),
+            v if v == R::VERSION => Ok(r),
             v => Err(format!("unknown record version {v}")),
         })
         .map_err(|reason| HandoffError::CorruptLedger {
