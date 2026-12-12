@@ -33,8 +33,8 @@ use crate::channels::socket_mode::transport::{LoopbackTransport, SocketConn, Soc
 use crate::channels::socket_mode::{SocketEnv, Timing, handle_event, run};
 
 const OWNER_PATH: &str = "owner_path";
-pub(crate) const ALLOWED: &str = "U0ALLOWED";
-const STRANGER: &str = "U0STRANGER";
+pub(crate) const ALLOWED: &str = "UALLOWED";
+const STRANGER: &str = "USTRANGER";
 pub(crate) const INSTANCE: &str = "izzie";
 pub(crate) const ANSWER: &str = "hi from izzie";
 pub(crate) const THREAD: &str = "1700000000.000100";
@@ -351,12 +351,12 @@ fn router_config_parses_the_documented_shape() {
         .expect("parses")
         .expect("present");
     assert!(off.dm_binding().is_none(), "enabled: false routes nothing");
-    let channel = parse_router(&config_yaml(true, "C0123ABC"))
+    let channel = parse_router(&config_yaml(true, "CEXAMPLE"))
         .expect("parses")
         .expect("present");
     assert_eq!(
         channel.bindings[0].matches,
-        Match::Channel("C0123ABC".into())
+        Match::Channel("CEXAMPLE".into())
     );
     assert!(
         channel.dm_binding().is_none(),
@@ -479,9 +479,9 @@ async fn unlisted_sender_is_dropped_with_no_reply() {
 #[tokio::test]
 async fn channel_messages_and_channel_bindings_route_nothing() {
     for event in [
-        serde_json::json!({ "type": "message", "channel": "C0123ABC",
+        serde_json::json!({ "type": "message", "channel": "CEXAMPLE",
             "channel_type": "channel", "user": ALLOWED, "text": "hi" }),
-        serde_json::json!({ "type": "app_mention", "channel": "C0123ABC",
+        serde_json::json!({ "type": "app_mention", "channel": "CEXAMPLE",
             "user": ALLOWED, "text": "<@B1> hi" }),
     ] {
         let raw = serde_json::json!({ "type": "events_api", "envelope_id": "E1",
@@ -495,7 +495,7 @@ async fn channel_messages_and_channel_bindings_route_nothing() {
     let tmp = crate::test_support::hermetic_temp_dir();
     let dir = tmp.path().join("agents");
     let ask = fake_ask_daemon(&dir);
-    let config = parse_router(&config_yaml(true, "C0123ABC")).expect("parses");
+    let config = parse_router(&config_yaml(true, "CEXAMPLE")).expect("parses");
     let router = FakeRouter::new(Ok(config), &dir);
     let outcome = dispatch(&router, dm(ALLOWED, THREAD, "hello")).await;
     assert_eq!(outcome, OWNER_PATH);

@@ -15,7 +15,7 @@
 //! channel_router:
 //!   enabled: false
 //!   bindings:
-//!     - { provider: slack, match: dm, instance: izzie, allow_users: [U0123ABC] }
+//!     - { provider: slack, match: dm, instance: izzie, allow_users: [UEXAMPLE] }
 //! ```
 
 use std::path::Path;

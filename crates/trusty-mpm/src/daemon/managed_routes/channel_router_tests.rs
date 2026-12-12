@@ -168,7 +168,7 @@ async fn daemon_router_env_routes_a_dm_and_posts_with_the_bot_ref_token() {
         serde_json::json!({ "channel": "D0DM", "text": ANSWER, "thread_ts": THREAD })
     );
     assert_eq!(*ASKED.lock().expect("asked"), ["slack"], "the token door");
-    let refused = dispatch(&env, dm("U0STRANGER", THREAD, "hello")).await;
+    let refused = dispatch(&env, dm("USTRANGER", THREAD, "hello")).await;
     assert_eq!(refused, ROUTER_SENDER_REFUSED);
     assert_eq!(ask.connections(), 1, "the unlisted sender was asked");
 }
