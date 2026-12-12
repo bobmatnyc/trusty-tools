@@ -153,6 +153,27 @@ fn live_races_keep_and_list_an_unproven_idle_adopt() -> TestResult {
     Ok(())
 }
 
+/// Critic HIGH 2: a `poll-phases.jsonl` line whose `ts` does not parse can
+/// hide the live cycle that holds the shadow start, so no idle row is
+/// proven while one is dropped. Red on 102b9986a0: the line was dropped
+/// silently and `tm-i` excluded (scheduler-only 1).
+#[test]
+fn live_races_keep_an_idle_adopt_when_a_phases_line_is_unreadable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let path = dir.path().join("inbox/poll-phases.jsonl");
+    let bad = r#"{"ts": "2023-11-15T00:01:45+01:00", "phases": {}, "total": 1.0}"#;
+    fs::write(&path, fs::read_to_string(&path)? + bad + "\n")?;
+    let rep = parity::load(&layout(dir.path()), T0)?;
+    assert_eq!(rep.alerts.scheduler_only, 2, "both in: {rep:?}");
+    let text = parity::render(&rep);
+    let i = format!(
+        "  possible race: alerts scheduler-only {I_STALE}@2023-11-15T00:01:00Z tm-i: idle adopt not proven: proof inputs unreadable: poll-phases.jsonl 1, shadow start times 0\n"
+    );
+    assert!(text.contains(&i), "{text}");
+    Ok(())
+}
+
 /// B(ii): a poller-only dialog captured strictly between two consecutive ok
 /// shadow captures, the slot between them a logged overrun, and absent from
 /// both captures, leaves the comparison.
