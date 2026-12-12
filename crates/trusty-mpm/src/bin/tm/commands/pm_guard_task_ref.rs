@@ -52,6 +52,10 @@ pub(crate) const DISPATCH_WARNING: &str = "Task-id warning (#12897): this dispat
      `Task: zz-T0x`). It runs because the task-ref mode in force is \"warn\" ([pm] \
      task_ref_mode, default \"warn\"); under \"refuse\" the guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
 
+/// The sentence the pm-guard-off path appends to its notice; true whatever
+/// `[pm] task_ref_mode` says (#12897 ruling B).
+pub(crate) const GUARD_OFF_SENTENCE: &str = "The guard hook is off ([pm_guard] enabled = false), so this path only warns; it never refuses.";
+
 /// The refusal a refuse-mode dispatch with no task line gets; the policy tag
 /// (`[policy GP-057 task-ref; ...]`) is appended by the deny builder.
 pub(crate) const DISPATCH_REFUSAL: &str = "Dispatch denied (#12897): the prompt has no line \
@@ -174,8 +178,9 @@ fn is_pm_dispatch(caller_is_subagent: bool, is_architect: impl FnOnce() -> bool)
 /// What: `None` for any tool but `Agent`/`Task`, and whenever pm-guard is on:
 /// that hook warns itself, so a dispatch is warned once. Otherwise the rules
 /// carrier (if any) plus, for a PM's own dispatch, [`gate_with_mode`]'s notice
-/// under warn mode — this path never refuses, whatever `[pm] task_ref_mode`
-/// says — as one object, `updatedInput` kept beside `additionalContext`.
+/// under warn mode with [`GUARD_OFF_SENTENCE`] appended — this path never
+/// refuses, whatever `[pm] task_ref_mode` says — as one object,
+/// `updatedInput` kept beside `additionalContext`.
 /// Test: `pm_guard_off_warns_a_pm_dispatch_with_no_task_line`,
 /// `pm_guard_off_is_silent_for_a_dispatch_with_a_task_line`,
 /// `pm_guard_off_keeps_the_rules_carrier_beside_the_warning`,
@@ -200,6 +205,8 @@ pub(crate) async fn egress_dispatch_output(
         gate_with_mode(&refused, payload, TaskRefMode::Warn, fault.as_deref())
             .await
             .flatten()
+            // #12897 ruling B: the shared text names the mode; this path never refuses.
+            .map(|text| format!("{text} {GUARD_OFF_SENTENCE}"))
     } else {
         None
     };

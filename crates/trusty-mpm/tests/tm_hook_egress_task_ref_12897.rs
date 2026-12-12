@@ -27,6 +27,9 @@ const OFF: &str = "[pm_guard]\nenabled = false\n";
 /// The opening of `DISPATCH_WARNING`; kept literal so a reworded notice fails here.
 const WARNING: &str = "Task-id warning (#12897)";
 
+/// The pm-guard-off path's own sentence (ruling B); literal, as [`WARNING`].
+const GUARD_OFF: &str = "The guard hook is off ([pm_guard] enabled = false), so this path only warns; it never refuses.";
+
 /// The env vars stripped so the child is a PM main thread, unbypassed.
 const SCRUB: &[&str] = &[
     "TRUSTY_MPM_DISABLE_HOOKS",
@@ -108,6 +111,7 @@ fn pm_guard_off_warns_a_pm_dispatch_with_no_task_line() {
         let context = hso["additionalContext"].as_str().unwrap_or_default();
         assert!(context.starts_with(WARNING), "{tool}: {stdout}");
         assert!(context.contains("Task: <id>"), "{tool}: {stdout}");
+        assert!(context.contains(GUARD_OFF), "{tool}: {stdout}");
     }
 }
 
