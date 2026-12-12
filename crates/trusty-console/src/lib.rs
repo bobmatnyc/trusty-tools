@@ -436,6 +436,8 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
         tracing::info!("assistants: owner login configured; tailnet plan writes are the owner's");
     }
     let state = server::AppState::new(connectors).with_owner_settings(owner);
+    // #13414: name the ask-socket directory once; warn when it holds no socket.
+    assistants_uds::socket_dir_report::log_startup_report(&state);
     // #9066: a bridge that cannot be built leaves every secrets route refusing.
     #[cfg(unix)]
     let state = match secrets_uds::SecretsBridge::for_home() {

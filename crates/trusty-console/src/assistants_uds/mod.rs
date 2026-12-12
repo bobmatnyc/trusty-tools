@@ -36,6 +36,8 @@ pub mod plans_cli;
 pub mod routes;
 // #13112: finished `ta plan` runs, read from their thread files.
 pub mod scheduled;
+// #13414: the startup report on the ask-socket directory.
+pub(crate) mod socket_dir_report;
 pub mod turns;
 // #13133: the same-origin guard and the plan-write owner guard.
 pub(crate) mod write_guard;
@@ -52,6 +54,9 @@ mod owner_token_tests;
 mod plan_writer_tests;
 #[cfg(all(test, unix))]
 mod plans_tests;
+// #13414: the startup report on the ask-socket directory.
+#[cfg(test)]
+mod socket_dir_report_tests;
 #[cfg(test)]
 mod tests;
 
