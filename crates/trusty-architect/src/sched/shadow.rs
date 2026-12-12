@@ -19,7 +19,8 @@
 //! back to [`parse_display`], which knows the displays that do not have the
 //! `[session]: kind:` shape. [`record`] appends one [`ShadowRecord`] to
 //! `inbox/shadow-wakes.jsonl`; the alert detail text is dropped.
-//! The record carries the band row's `load15` (#11826) and the PM-inbox
+//! A timed-out run's stdout is copied aside before the next run truncates it
+//! (#13397). The record carries the band row's `load15` (#11826) and the PM-inbox
 //! intake read's start and end ([`PmIntake`], #13397).
 //! Test: `parse_decision_reads_the_cycle_and_alerts`,
 //! `parse_decision_reads_the_pm_intake_line`,
@@ -27,7 +28,8 @@
 //! `parse_decision_prefers_structured_keys`, `parse_display_keys_the_mis_keyed_displays`,
 //! `shadow_plan_seeds_a_scratch_inbox_and_never_writes_the_live_one`,
 //! `shadow_plan_keeps_the_dry_runs_own_state`,
-//! `shadow_record_carries_the_contract_fields`, `failed_shadow_run_is_recorded_as_failed`.
+//! `shadow_record_carries_the_contract_fields`, `failed_shadow_run_is_recorded_as_failed`,
+//! `timed_out_shadow_stdout_survives_the_next_run`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -491,7 +493,48 @@ pub fn plan_with_seed(
     ))
 }
 
-/// Appends the record for a finished shadow run.
+/// The directory, beside `last-stdout.txt`, that keeps timed-out runs'
+/// stdout as `<slot>.txt` (#13397).
+pub const TIMEOUT_STDOUT_DIR: &str = "timeout-stdout";
+/// The most timed-out stdout files kept; older slots are removed.
+pub const TIMEOUT_STDOUT_KEEP: usize = 50;
+
+/// Copies a timed-out run's stdout to [`TIMEOUT_STDOUT_DIR`]`/<slot>.txt`,
+/// then drops all but the newest [`TIMEOUT_STDOUT_KEEP`].
+///
+/// Why: the next run's [`plan`] truncates `last-stdout.txt`, so the only
+/// trace of why a run hit the timeout was lost (#13397, W2: 14 timeouts).
+/// What: a copy, never a move; a failure is a warning, never a lost record.
+/// Test: `timed_out_shadow_stdout_survives_the_next_run`.
+fn keep_timeout_stdout(stdout: &std::path::Path, slot: i64) {
+    let Some(dir) = stdout.parent().map(|d| d.join(TIMEOUT_STDOUT_DIR)) else {
+        return;
+    };
+    let kept = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::copy(stdout, dir.join(format!("{slot}.txt"))));
+    if let Err(e) = kept {
+        tracing::warn!(error = %e, slot, "timed-out shadow stdout not kept");
+        return;
+    }
+    let mut slots: Vec<(i64, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let n = path.file_stem()?.to_str()?.parse().ok()?;
+            Some((n, path))
+        })
+        .collect();
+    slots.sort();
+    let extra = slots.len().saturating_sub(TIMEOUT_STDOUT_KEEP);
+    for (_, path) in slots.into_iter().take(extra) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Appends the record for a finished shadow run; a timed-out run's stdout
+/// is kept first ([`keep_timeout_stdout`], #13397).
 ///
 /// # Errors
 /// [`SchedError::Io`] when `inbox/shadow-wakes.jsonl` cannot be written.
@@ -502,6 +545,9 @@ pub fn record(
     slot: i64,
     start: i64,
 ) -> Result<(), SchedError> {
+    if result.timed_out {
+        keep_timeout_stdout(&ctx.stdout, slot);
+    }
     let out = std::fs::read_to_string(&ctx.stdout).unwrap_or_default();
     let d = parse_decision(&out);
     let error = if result.timed_out {

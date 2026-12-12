@@ -40,6 +40,7 @@ use super::effort_step::effort_alerts;
 use super::events::read_events_with;
 use super::host::{HostProbe, host_alerts};
 use super::inbox_alerts::{ctx_cycle_alerts, selftest_alerts};
+use super::laps::Laps;
 use super::listing::{Pane, capture, list_panes};
 use super::live_idle;
 use super::owner_answers::{ANSWER_KEY, WONT_DO_KEY, owner_answer_step};
@@ -84,6 +85,8 @@ pub struct Collected {
     pub log: Vec<String>,
     /// The watchdog's `architect=...` phrase; empty when it is off (#9779).
     pub watch_phrase: String,
+    /// The laps so far; the run adds triage and wake (#13397).
+    pub laps: Laps,
 }
 
 /// Why [`collect`] did not finish, with the log lines written so far.
@@ -164,6 +167,8 @@ pub fn collect<T: Tmux + ?Sized>(
     state: &mut PollState,
     now: f64,
 ) -> Result<Collected, Stopped> {
+    // #13397: lap timings only; no step's work changes.
+    let mut laps = Laps::default();
     let listing = list_panes(s.tmux).map_err(Stopped::ListPanes)?;
     let mut log: Vec<String> = listing
         .skipped
@@ -190,6 +195,7 @@ pub fn collect<T: Tmux + ?Sized>(
         sup_faults = faults;
         log.extend(lines);
     }
+    laps.lap("panes");
     let watched: Vec<&Pane> = listing
         .panes
         .iter()
@@ -267,6 +273,7 @@ pub fn collect<T: Tmux + ?Sized>(
     state.panes.retain(|k, _| live.contains(k));
     state.sessions = current;
     candidates.extend(fleet_plan_alerts(&infos, now));
+    laps.lap("pane_scan");
     // #9801: a usage failure is a log line, never a stopped cycle.
     let usage = &s.config.usage;
     let (found, lines) = usage_step(
@@ -288,6 +295,7 @@ pub fn collect<T: Tmux + ?Sized>(
     let (found, lines) = token_alerts(s.config, now, s.dry_run);
     candidates.extend(found);
     log.extend(lines);
+    laps.lap("usage");
     // df-T7i P1b: queued ctx-cycle failures; the run_* scripts; selftest.
     let queue = &s.config.ctx_cycle_alerts;
     candidates.extend(ctx_cycle_alerts(&mut state.other, queue, now, s.dry_run));
@@ -296,6 +304,7 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     // #11540: the ledger-bound steps run in Python, live or shadow (never in
     // a dry run), every 60 s (#9779 review); a shim failure joins `failing`.
+    laps.lap("scripts");
     let mut shim_failing = Vec::new();
     if let Some(steps) = s.steps.filter(|_| !s.dry_run || s.config.shadow) {
         let shim = ledger_shim_step(steps, s.config, now);
@@ -304,6 +313,7 @@ pub fn collect<T: Tmux + ?Sized>(
         log.extend(shim.log);
         shim_failing = shim.failing;
     }
+    laps.lap("ledger_shim");
     // MB1595 window 3: reminders the live poller fired before this cycle.
     if s.dry_run && s.config.shadow {
         let (found, lines) = shadow_reminder_step(s.config, &mut state.other, now);
@@ -311,6 +321,7 @@ pub fn collect<T: Tmux + ?Sized>(
         log.extend(lines);
     }
     candidates.extend(selftest_alerts(&s.config.selftest_state, now));
+    laps.lap("runtime_selftest");
     let failed = |e, log| Stopped::Failed(e, log);
     // #12433: the configured skip set (one source, `poller::skip`) drops events.
     let skips = |session: &str| s.config.skips(session);
@@ -338,6 +349,7 @@ pub fn collect<T: Tmux + ?Sized>(
     if s.dry_run && s.config.shadow {
         log.push(pm_intake_line(intake_start, wall_ms()));
     }
+    laps.lap("events_pm_intake");
     match host_alerts(s.probe, s.config, now, Some(&mut state.band)) {
         Ok(found) => candidates.extend(found),
         Err(e) => return Err(failed(CycleError::Host(e), log)),
@@ -348,6 +360,7 @@ pub fn collect<T: Tmux + ?Sized>(
         candidates.extend(found);
         log.extend(lines);
     }
+    laps.lap("host");
     match self_ctx_alerts(s.config, now) {
         Ok(found) => candidates.extend(found),
         Err(e) => log.push(format!("self_ctx ERROR {e}")),
@@ -357,6 +370,7 @@ pub fn collect<T: Tmux + ?Sized>(
     // #11881: feedback, unpark, command, interactive, effort and steer, one
     // read apart from the answers' so neither blocks the other.
     let kinds_ok = owner_kinds_step(s.config, now, &mut candidates, &mut log);
+    laps.lap("owner_alerts");
     // PR-B2: tm health degraded because memory or search is down.
     let sock = s.config.tm_health_socket.as_deref();
     let (found, lines) = dep_health_step(sock, &read_tm_health, &mut state.other, now);
@@ -364,6 +378,7 @@ pub fn collect<T: Tmux + ?Sized>(
     log.extend(lines);
     // #11826: the owner's presence state (fleet-poll.py's user_state step).
     let user_state_ok = user_state_step(s.config, now, &mut candidates, &mut log);
+    laps.lap("deps");
     // #9779 D5r: routines ran; an overdue failure is due a push (never sent).
     let mut failing = watch_found.clone();
     failing.extend(shim_failing);
@@ -404,6 +419,7 @@ pub fn collect<T: Tmux + ?Sized>(
     log.extend(lines);
     candidates.extend(push_failed);
     candidates.extend(failing);
+    laps.lap("fleet_alerts");
     let quiet = read_quiet_sessions(&s.config.quiet_sessions);
     candidates.retain(|a| !(a.kind == "idle" && quiet.contains(&a.session)));
     // #11474: a failed answer read says nothing about an answer; keep its
@@ -424,6 +440,7 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     let (new, suppressed) = dedup(&mut state.alerts, &candidates, now);
     state.alerts.restore(kept);
+    laps.lap("dedup_write");
     Ok(Collected {
         watched: watched.len(),
         panes: listing.panes,
@@ -431,6 +448,7 @@ pub fn collect<T: Tmux + ?Sized>(
         suppressed,
         log,
         watch_phrase,
+        laps,
     })
 }
 

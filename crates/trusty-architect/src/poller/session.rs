@@ -37,6 +37,8 @@ pub struct PollSession {
     /// Per-transcript token counts (the prototype's `_transcript_cache`).
     pub transcripts: TranscriptCtx,
     save_blocked: bool,
+    /// The lap log already warned of a failed write (#13397).
+    pub phase_log_warned: bool,
 }
 
 /// The outcome of reading the state file: a state the loop may run on and

@@ -11,6 +11,7 @@ use cycle_support::{Env, QuietHost, TestResult, config_at, fleet, screen};
 use serde_json::{Map, json};
 use trusty_architect::FakeClock;
 use trusty_architect::classify::alert;
+use trusty_architect::poller::PollSession;
 use trusty_architect::poller::prepare_shadow;
 use trusty_architect::poller::push::{PushRoute, push_step};
 use trusty_architect::poller::routines::{RoutinesError, routine_alerts};
@@ -230,6 +231,8 @@ fn shadow_seeds_state_once_and_never_writes_the_inbox() -> TestResult {
         shadow,
         [
             "alerts.jsonl",
+            // #13397: the shadow's own lap log.
+            "poll-phases.jsonl",
             "poll-state.json",
             "shadow.log",
             "token-watch-state.json",
@@ -267,6 +270,76 @@ fn shadow_cycle_logs_its_pm_intake_read() -> TestResult {
         assert!(ms.is_some_and(|(_, f)| f.len() == 3), "{k}: {line}");
     }
     assert!(v["ts"].as_str() <= v["end"].as_str(), "{line}");
+    Ok(())
+}
+
+/// The phase names a shadow cycle laps, in order (#13397 AC4).
+const LAPS: [&str; 14] = [
+    "panes",
+    "pane_scan",
+    "usage",
+    "scripts",
+    "ledger_shim",
+    "runtime_selftest",
+    "events_pm_intake",
+    "host",
+    "owner_alerts",
+    "deps",
+    "fleet_alerts",
+    "dedup_write",
+    "triage",
+    "wake",
+];
+
+/// #13397 AC4: one shadow cycle appends one `poll-phases.jsonl` record in
+/// the live format (`ts` to the second, `phases` in ms, `total`) with every
+/// named lap. Red on 0b3a5263c5: no lap log.
+#[test]
+fn shadow_cycle_writes_one_lap_record() -> TestResult {
+    let mut env = Env::new(&[])?;
+    env.config.shadow = true;
+    let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(50));
+    let clock = FakeClock::new(now());
+    env.runner(&tmux, &clock, &QuietHost).run_single("60")?;
+    let path = env.config.shadow_dir().join("poll-phases.jsonl");
+    let text = fs::read_to_string(&path)?;
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    println!("lap record {}: {}", path.display(), lines[0]);
+    assert!(lines[0].starts_with(r#"{"ts": ""#), "{text}");
+    let v: serde_json::Value = serde_json::from_str(lines[0])?;
+    let ts = v["ts"].as_str().unwrap_or_default();
+    assert!(ts.len() == 20 && ts.ends_with('Z'), "{ts}");
+    let phases = v["phases"].as_object().ok_or("phases")?;
+    let names: Vec<&str> = phases.keys().map(String::as_str).collect();
+    let mut want = LAPS.to_vec();
+    want.sort_unstable();
+    assert_eq!(names, want, "{text}");
+    assert!(phases.values().all(serde_json::Value::is_f64), "{text}");
+    assert!(v["total"].is_f64(), "{text}");
+    Ok(())
+}
+
+/// #13397 AC4: the lap log is diagnostics only. When it cannot be written
+/// (a directory stands at its path) each cycle still runs and saves, and the
+/// failure is logged once per session.
+/// Red on 0b3a5263c5: no lap log, so no warning line.
+#[test]
+fn shadow_cycle_runs_on_when_the_lap_log_cannot_be_written() -> TestResult {
+    let mut env = Env::new(&[])?;
+    env.config.shadow = true;
+    fs::create_dir_all(env.config.shadow_dir().join("poll-phases.jsonl"))?;
+    let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(50));
+    let clock = FakeClock::new(now());
+    let runner = env.runner(&tmux, &clock, &QuietHost);
+    let (mut session, _) = PollSession::load(&env.config, false, now());
+    for _ in 0..2 {
+        let summary = runner.run_once(&mut session)?;
+        assert!(summary.skipped.is_none(), "{summary:?}");
+    }
+    let log = env.log();
+    assert_eq!(log.matches("poll-phases ERROR").count(), 1, "{log}");
+    assert_eq!(log.matches(" panes=1 ").count(), 2, "{log}");
     Ok(())
 }
 

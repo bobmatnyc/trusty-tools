@@ -48,6 +48,7 @@ mod effort_step;
 mod events;
 mod host;
 mod inbox_alerts;
+pub mod laps; // #13397: shadow lap log
 mod listing;
 pub mod live_idle;
 mod lock;
