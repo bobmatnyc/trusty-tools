@@ -10,8 +10,8 @@
 //! Issue #3225: the `trusty-memory` slot (a stdio-MCP `TrustyMemoryPlugin`
 //! wrapper) was retired — it was unreachable in production (its only caller
 //! was this module's own `status()` printer; nothing ever called
-//! `memory()`), and superseded by `crate::memory::trusty_client::TrustyMemoryClient`,
-//! an HTTP client against the real trusty-memory daemon API.
+//! `memory()`). The trusty-memory daemon is reached through
+//! `crate::memory::checked_rpc` (#13059 removed the unused `TrustyMemoryClient`).
 //! Test: `PluginState` enum + `PluginStatus` formatting are unit tested
 //! below. End-to-end spawn is exercised opportunistically when the binaries
 //! are installed.
