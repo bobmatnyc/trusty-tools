@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use trusty_summarizer::cache::Cache;
 use trusty_summarizer::record::{ErrorRecord, Stage};
-use trusty_summarizer::worker::locate_worker;
+use trusty_summarizer::worker::locate_worker_from;
 use trusty_summarizer::worker::proto::{BUILD_NAME, HOST_CONVERTER_NAME};
 use trusty_summarizer::{
     BackendRegistry, Config, ConvertConfig, Converters, FileRecord, LineIndex, Summarizer,
@@ -45,8 +45,11 @@ fn converted_fixtures() -> Vec<&'static str> {
 
 /// `target/<profile>/examples/stand_in_worker`, built by `cargo test`.
 fn stand_in() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let profile_dir = exe.parent().and_then(Path::parent).unwrap();
+    // #13001: the test exe's own directory varies with Cargo's build-dir
+    // layout (`deps/`, or `build/<pkg>/<hash>/out` in layout v2). The real
+    // worker is a final artifact, so it always sits in `<target>/<profile>`,
+    // beside `examples/`.
+    let profile_dir = Path::new(REAL).parent().unwrap();
     let path = profile_dir
         .join("examples")
         .join(format!("stand_in_worker{}", std::env::consts::EXE_SUFFIX));
@@ -330,11 +333,12 @@ fn missing_worker_is_an_error_record() {
 
 #[test]
 fn worker_is_found_beside_the_executable() {
-    // The test binary lives in `target/<profile>/deps`; the worker one up.
+    // #13001: the test exe's directory depends on Cargo's build-dir layout,
+    // so the real artifact directory is passed in as the executable's.
     if std::env::var_os(trusty_summarizer::worker::WORKER_ENV).is_some() {
         return;
     }
-    let found = locate_worker(None).unwrap();
+    let found = locate_worker_from(None, Path::new(REAL).parent()).unwrap();
     assert_eq!(
         found.canonicalize().unwrap(),
         Path::new(REAL).canonicalize().unwrap()
