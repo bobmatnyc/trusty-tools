@@ -8,7 +8,7 @@
 //! [`EventSink`]: a change is one permit on a `tokio::sync::Notify` (a burst
 //! coalesces into one wake), a fault goes on a channel. This module has no
 //! timer; the one periodic timer is [`super::run::SAFETY_CHECK`], which also
-//! re-arms a watch that failed.
+//! re-arms the watch, so a watch that died without a word is replaced.
 //! Test: `super::tests::run_tests` — `an_event_for_another_file_does_not_wake_the_loop`,
 //! `a_watch_error_or_lost_events_is_a_fault`,
 //! `a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`.
@@ -190,7 +190,8 @@ impl StoreEvents {
 /// without a real filesystem.
 /// What: `arm` drops any old watch and starts a new one feeding `sink`;
 /// `disarm` drops it, so a faulted watcher stops queueing faults.
-/// Test: `a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`.
+/// Test: `a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`,
+/// `a_silently_dead_watch_is_rearmed_at_the_next_safety_check`.
 pub trait StoreWatch {
     /// Start watching, replacing any watch this value held.
     fn arm(&mut self, sink: &EventSink) -> Result<(), String>;
@@ -199,8 +200,12 @@ pub trait StoreWatch {
 }
 
 /// The real watch: `notify`'s recommended watcher on the assistants root.
+///
+/// What: `arm` creates the root if it is missing (a failure is the arm's
+/// error), then watches it recursively.
 /// Test: `run_picks_up_a_plan_added_by_another_writer`,
-/// `a_read_only_fold_of_the_store_wakes_nothing`.
+/// `a_read_only_fold_of_the_store_wakes_nothing`,
+/// `a_runner_started_on_a_missing_root_picks_up_a_new_home`.
 pub struct NotifyWatch {
     root: PathBuf,
     watcher: Option<RecommendedWatcher>,
@@ -220,6 +225,10 @@ impl StoreWatch for NotifyWatch {
     fn arm(&mut self, sink: &EventSink) -> Result<(), String> {
         // #13293: the old watcher goes first, so its callback stops feeding.
         self.watcher = None;
+        // #13293: a runner started before the first assistant has no root
+        // yet; create it so the watch sees the first home at once.
+        std::fs::create_dir_all(&self.root)
+            .map_err(|e| format!("cannot create {}: {e}", self.root.display()))?;
         let filter = StoreFilter::new(&self.root);
         let to = sink.clone();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {

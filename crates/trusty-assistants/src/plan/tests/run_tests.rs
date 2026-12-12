@@ -2,8 +2,8 @@
 //! Test: this file IS the test.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -28,13 +28,14 @@ use crate::plan::watch::{
 /// One report the loop handed out: how many runs, and its error lines.
 type Seen = (usize, Vec<String>);
 
-/// A watch that arms without a filesystem; it counts arms and disarms and
-/// refuses the first `fail_first` arms.
+/// A watch that arms without a filesystem; it counts arms and disarms,
+/// refuses the first `fail_first` arms, and holds the sink of its live arm.
 #[derive(Clone, Default)]
 struct FakeWatch {
     arms: Arc<AtomicUsize>,
     disarms: Arc<AtomicUsize>,
     fail_first: usize,
+    live: Arc<Mutex<Option<EventSink>>>,
 }
 
 impl FakeWatch {
@@ -45,20 +46,35 @@ impl FakeWatch {
     fn disarms(&self) -> usize {
         self.disarms.load(Ordering::SeqCst)
     }
+
+    /// A store changes: the live watch, if any, wakes the loop.
+    fn change(&self) {
+        if let Some(sink) = self.live.lock().expect("live").as_ref() {
+            sink.wake();
+        }
+    }
+
+    /// The watch dies without an error event, as a watcher thread that
+    /// stops.
+    fn die(&self) {
+        *self.live.lock().expect("live") = None;
+    }
 }
 
 impl StoreWatch for FakeWatch {
-    fn arm(&mut self, _sink: &EventSink) -> Result<(), String> {
+    fn arm(&mut self, sink: &EventSink) -> Result<(), String> {
         let n = self.arms.fetch_add(1, Ordering::SeqCst);
         if n < self.fail_first {
             Err(format!("fake arm {n} refused"))
         } else {
+            *self.live.lock().expect("live") = Some(sink.clone());
             Ok(())
         }
     }
 
     fn disarm(&mut self) {
         self.disarms.fetch_add(1, Ordering::SeqCst);
+        *self.live.lock().expect("live") = None;
     }
 }
 
@@ -229,7 +245,11 @@ async fn only_the_safety_check_runs_without_a_change_or_a_due_plan() {
         2,
         "one safety check per interval over 30 minutes, no busy loop"
     );
-    assert_eq!(watch.arms(), 1, "armed once, before the first pass");
+    assert_eq!(
+        watch.arms(),
+        4,
+        "armed before the first pass, re-armed at each of three safety checks"
+    );
     run.stop().await;
 }
 
@@ -377,7 +397,7 @@ async fn a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check() {
     assert_eq!(watch.arms(), 2, "re-armed at the safety check");
     tokio::time::sleep(SAFETY_CHECK).await;
     assert_eq!(run.drain().len(), 1, "one more safety check");
-    assert_eq!(watch.arms(), 2, "no re-arm while healthy");
+    assert_eq!(watch.arms(), 3, "re-armed at every safety check");
     run.stop().await;
 }
 
@@ -484,6 +504,88 @@ async fn run_picks_up_a_plan_added_by_another_writer() {
     );
     run.stop().await;
     assert_eq!(poster.keys().len(), 1);
+}
+
+// #13293 (critic): a runner started before the assistants root exists
+// creates it and watches it, so a home made later and its due plan post
+// within 60 s, not at the ten-minute safety check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_runner_started_on_a_missing_root_picks_up_a_new_home() {
+    let parent = tempfile::tempdir().expect("parent");
+    let root = parent.path().join("assistants");
+    let poster = Arc::new(FakePoster::default());
+    let mut run = start(
+        &root,
+        Arc::clone(&poster),
+        StoreEvents::new(),
+        NotifyWatch::new(&root),
+    );
+    first_pass_on_a_real_watch(&mut run).await;
+    assert!(root.is_dir(), "the arm created the root");
+
+    // A new home, as `AssistantHome::ensure` makes it; its directory event
+    // wakes the loop. notify's inotify backend watches the new directory
+    // just after that event, so the plan is written a moment later.
+    let home = root.join("demo-a");
+    std::fs::create_dir_all(home.join(STORES_DIR)).expect("home");
+    std::fs::write(home.join("instructions.md"), "You help.\n").expect("md");
+    let woke = tokio::time::timeout(Duration::from_secs(60), run.next()).await;
+    assert!(woke.is_ok(), "the new home woke the loop within 60 s");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    run.drain();
+
+    PlanStore::at(home.join(STORES_DIR).join("plans.jsonl"))
+        .add(every_minute(), Utc::now() - chrono::Duration::minutes(2))
+        .await
+        .expect("add");
+    assert!(
+        within(Duration::from_secs(60), || !poster.keys().is_empty()).await,
+        "the runner posted the new home's plan within 60 s"
+    );
+    run.stop().await;
+    assert_eq!(poster.keys().len(), 1);
+}
+
+// #13293 (critic): a watch that dies with no error event is replaced at the
+// next safety check, and a change after that wakes the loop again.
+#[tokio::test(start_paused = true)]
+async fn a_silently_dead_watch_is_rearmed_at_the_next_safety_check() {
+    let root = tempfile::tempdir().expect("root");
+    let watch = FakeWatch::default();
+    let mut run = start(
+        root.path(),
+        Arc::new(FakePoster::default()),
+        StoreEvents::new(),
+        watch.clone(),
+    );
+    run.next().await;
+    let quick = Duration::from_secs(1);
+
+    // The check can fail: a live watch wakes the loop well before the check.
+    watch.change();
+    assert!(
+        tokio::time::timeout(quick, run.next()).await.is_ok(),
+        "a live watch wakes the loop"
+    );
+
+    watch.die();
+    watch.change();
+    assert!(
+        tokio::time::timeout(quick, run.next()).await.is_err(),
+        "a dead watch wakes nothing and reports nothing"
+    );
+    assert_eq!(watch.arms(), 1);
+
+    tokio::time::sleep(SAFETY_CHECK).await;
+    assert_eq!(run.drain(), vec![(0, Vec::new())], "the safety check");
+    assert_eq!(watch.arms(), 2, "the safety check re-armed the watch");
+
+    watch.change();
+    assert!(
+        tokio::time::timeout(quick, run.next()).await.is_ok(),
+        "a change wakes the loop through the new watch"
+    );
+    run.stop().await;
 }
 
 // #13293: reading the store (the runner's own fold, `ta plan list`) is not

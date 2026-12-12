@@ -34,7 +34,7 @@ pub(super) const MIN_WAIT: Duration = Duration::from_secs(1);
 /// Why (#13293, owner ruling Du6): a file watch can miss a change — a store
 /// written into a directory before notify watches it, an inotify overflow,
 /// a network mount, a dead watcher thread. One pass every ten minutes
-/// bounds that miss, re-arms a failed watch, retries a claim a crash left
+/// bounds that miss, re-arms the watch (a dead one included), retries a claim a crash left
 /// `running`, and bounds lateness after macOS system sleep (the monotonic
 /// clock pauses in sleep).
 /// What: ten minutes, counted from the last safety check, not from the last
@@ -109,8 +109,9 @@ fn fault_report(why: &str) -> TickReport {
 /// change on `events`, the [`SAFETY_CHECK`] deadline, or shutdown, and runs
 /// the next pass. A change during a pass leaves a permit, so it causes one
 /// more pass. A fault from `events` is reported, disarms the watch and runs
-/// one pass at once; the watch is re-armed on the next safety check, and a
-/// failed arm is reported and retried on the one after. `shutdown` is
+/// one pass at once. Every safety check drops and re-arms the watch before
+/// its pass, so a watch that died silently lasts one interval at most; a
+/// failed arm is reported and retried on the next check. `shutdown` is
 /// polled during the pass and the wait; a pass it interrupts is dropped, and
 /// the slot it had claimed stays `running` (retried, or settled failed when
 /// the next slot fires).
@@ -118,6 +119,7 @@ fn fault_report(why: &str) -> TickReport {
 /// `super::tests::run_tests::only_the_safety_check_runs_without_a_change_or_a_due_plan`,
 /// `super::tests::run_tests::a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`,
 /// `super::tests::run_tests::a_failing_arm_is_retried_only_at_the_safety_check`,
+/// `super::tests::run_tests::a_silently_dead_watch_is_rearmed_at_the_next_safety_check`,
 /// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`.
 pub async fn run_loop<W, S, R>(
     root: &Path,
@@ -171,11 +173,12 @@ pub async fn run_loop<W, S, R>(
         };
         if safety_check {
             safety_at = Instant::now() + SAFETY_CHECK;
-            if !armed {
-                // Faults queued by the dropped watcher are the old fault's.
-                events.drain_faults();
-                armed = arm(&mut watch, &sink, &mut report);
-            }
+            // #13293: re-arm at every safety check, healthy or not, so a
+            // watch that died without an event cannot outlive one interval.
+            // Faults queued by the dropped watcher are the old watch's.
+            watch.disarm();
+            events.drain_faults();
+            armed = arm(&mut watch, &sink, &mut report);
         }
     }
 }
