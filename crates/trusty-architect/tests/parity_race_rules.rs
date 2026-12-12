@@ -341,7 +341,9 @@ fn race_rules_keep_an_owner_answer_when_a_phases_line_is_unreadable() -> TestRes
     assert_dsh_kept(&rep);
     let text = parity::render(&rep);
     assert!(
-        text.contains("proof inputs unreadable (#11826): poll-phases.jsonl 1, shadow start times 0\n"),
+        text.contains(
+            "proof inputs unreadable (#11826): poll-phases.jsonl 1, shadow start times 0\n"
+        ),
         "{text}"
     );
     Ok(())
@@ -363,7 +365,9 @@ fn race_rules_keep_an_owner_answer_when_a_shadow_start_is_unreadable() -> TestRe
     assert_dsh_kept(&rep);
     let text = parity::render(&rep);
     assert!(
-        text.contains("proof inputs unreadable (#11826): poll-phases.jsonl 0, shadow start times 1\n"),
+        text.contains(
+            "proof inputs unreadable (#11826): poll-phases.jsonl 0, shadow start times 1\n"
+        ),
         "{text}"
     );
     Ok(())
@@ -406,15 +410,16 @@ fn race_rules_keep_a_pm_message_acked_before_it_arrived() -> TestResult {
         fs::write(&path, fs::read_to_string(&path)? + line)?;
         Ok(())
     };
-    add("alerts.jsonl", &alert_row("00:03:05", "mcp:w", "pm_message", W))?;
+    add(
+        "alerts.jsonl",
+        &alert_row("00:03:05", "mcp:w", "pm_message", W),
+    )?;
     add("pm-messages.jsonl", &format!("{W_MSG}\n"))?;
     add("pm-acks.jsonl", &ack_row("00:03:40", W))?;
     let rep = parity::load(&l, T0)?;
     assert_eq!(rep.alerts.poller_only, 3, "Z, q1, W in: {rep:?}");
     let text = parity::render(&rep);
-    let head = format!(
-        "  possible race: alerts poller-only {W}@2023-11-15T00:03:05Z mcp:w: "
-    );
+    let head = format!("  possible race: alerts poller-only {W}@2023-11-15T00:03:05Z mcp:w: ");
     assert!(text.contains(&head), "{text}");
     Ok(())
 }

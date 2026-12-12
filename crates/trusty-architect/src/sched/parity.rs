@@ -466,7 +466,8 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     // #11826 ruling 2026-12-12: listed, never silently dropped.
     let edges = parity_race::edges(&rep.alerts_by_kind, &rep.wakes_by_kind, &t);
     rep.listed.extend(edges);
-    rep.listed.extend(parity_race::uncompared(&live, &wakes, &t));
+    rep.listed
+        .extend(parity_race::uncompared(&live, &wakes, &t));
     Ok(rep)
 }
 

@@ -348,7 +348,10 @@ pub fn owner_races(
     t: &Timeline,
 ) -> (Vec<AckRace>, Vec<Listed>) {
     let (mut out, mut listed) = (Vec::new(), Vec::new());
-    for u in unmatched.iter().filter(|u| !u.poller && u.kind == OWNER_ANSWER) {
+    for u in unmatched
+        .iter()
+        .filter(|u| !u.poller && u.kind == OWNER_ANSWER)
+    {
         match owner_proof(u, t) {
             Ok(Some(evidence)) => out.push(AckRace {
                 section,
@@ -402,13 +405,17 @@ fn owner_proof(u: &Unmatched, t: &Timeline) -> Result<Option<Evidence>, String> 
     // #11826 critic MEDIUM 3: the shadow read no later than its logged end.
     if let Some(end) = c.end.filter(|e| answered_ms > e * 1000 + 999) {
         let (a, e) = (iso_ms(answered_ms), iso(end as f64));
-        return Err(format!("answered {a}, after the shadow cycle's logged end {e}"));
+        return Err(format!(
+            "answered {a}, after the shadow cycle's logged end {e}"
+        ));
     }
-    Ok((answered_ms > live.read_hi_ms).then(|| Evidence::OwnerRead {
-        answered_ms,
-        live: live.clone(),
-        shadow_start: c.start,
-    }))
+    Ok(
+        (answered_ms > live.read_hi_ms).then(|| Evidence::OwnerRead {
+            answered_ms,
+            live: live.clone(),
+            shadow_start: c.start,
+        }),
+    )
 }
 
 /// The counted unmatched rows within one poll interval of the window's end

@@ -132,8 +132,7 @@ fn rust_rows(store: &Path) -> TestResult<Vec<Row>> {
 /// missing, or the driver fails (a store read error included).
 fn python_rows(store: &Path, scratch: &Path) -> TestResult<Vec<Row>> {
     let script = std::env::var("ARCHITECT_FLEET_POLL").map_err(|_| NO_SCRIPT)?;
-    let python = std::env::var("ARCHITECT_PYTHON")
-        .unwrap_or_else(|_| "python3".to_owned());
+    let python = std::env::var("ARCHITECT_PYTHON").unwrap_or_else(|_| "python3".to_owned());
     let inbox = scratch.join("inbox");
     fs::create_dir_all(&inbox)?;
     let out = Command::new(&python)
