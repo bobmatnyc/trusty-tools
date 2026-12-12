@@ -11552,6 +11552,7 @@ dependencies = [
  "keyring",
  "libc",
  "mime_guess",
+ "notify",
  "ratatui",
  "redb 4.3.0",
  "regex",

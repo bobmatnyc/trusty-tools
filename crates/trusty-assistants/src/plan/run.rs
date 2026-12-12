@@ -3,13 +3,15 @@
 //! Why: a plan must fire while nobody runs `ta plan tick` by hand. One
 //! long-lived process is the runner on macOS (a launchd agent, see
 //! [`super::agent`]) and in a container (the process itself).
-//! What: [`run_loop`] ticks every instance home, then sleeps until the
-//! earliest next run, but never longer than [`RESCAN`], so a plan another
-//! process adds is seen within that bound (Architect: a bounded re-read of
-//! the plan file, no file watcher). It returns when `shutdown` completes;
-//! the CLI wires SIGTERM and SIGINT to it and exits 0. It writes nothing
-//! but the plan stores and the assistants' own files.
-//! Test: `super::tests::run_tests` — the whole module; `tests/plan_cli.rs`
+//! What: [`run_loop`] ticks every instance home, then waits for the first
+//! of: the next due plan, a plan-store change from [`super::watch`], or
+//! shutdown. #13293: there is no periodic rescan; with no plan due and no
+//! change, the runner does nothing until a store changes. A watch fault
+//! re-arms the watch with a backoff and runs one catch-up pass. It returns
+//! when `shutdown` completes; the CLI wires SIGTERM and SIGINT to it and
+//! exits 0. It writes nothing but the plan stores and the assistants' own
+//! files.
+//! Test: `super::tests::run_tests` — the whole module; `tests/plan_runner.rs`
 //! (`plan_run_exits_zero_on_sigterm`).
 
 use std::future::Future;
@@ -17,17 +19,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use tokio::time::Instant;
 
 use super::store::{PlanState, PlanStore};
 use super::tick::{Poster, TickReport, homes_under, tick_homes};
+use super::watch::{Rearm, StoreEvents, StoreWatch};
 
-/// The longest the runner sleeps before re-reading the stores.
-/// Test: `super::tests::run_tests::the_rescan_bound_is_under_a_minute`.
-pub const RESCAN: Duration = Duration::from_secs(30);
-
-/// The shortest sleep between passes, so a store that keeps failing cannot
-/// spin the loop.
-const MIN_WAIT: Duration = Duration::from_secs(1);
+/// The shortest sleep before a due plan, so a store that keeps failing
+/// cannot spin the loop; also the first re-arm backoff (#13293).
+pub(super) const MIN_WAIT: Duration = Duration::from_secs(1);
 
 /// The earliest next run of an active plan under `root`, if any.
 async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
@@ -47,33 +47,57 @@ async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
     best
 }
 
-/// How long to sleep at `now` before the next pass.
-/// Test: `super::tests::run_tests::the_wait_is_bounded_by_the_rescan`.
-pub fn wait_for(earliest: Option<DateTime<Utc>>, now: DateTime<Utc>, rescan: Duration) -> Duration {
-    let until = earliest.map_or(rescan, |t| (t - now).to_std().unwrap_or(Duration::ZERO));
-    until.clamp(MIN_WAIT.min(rescan), rescan)
+/// How long to sleep at `now` before the plan due at `due`: never less than
+/// [`MIN_WAIT`], and (#13293) never capped.
+/// Test: `super::tests::run_tests::a_due_plan_wait_is_floored_and_never_capped`.
+pub fn wait_for(due: DateTime<Utc>, now: DateTime<Utc>) -> Duration {
+    (due - now).to_std().unwrap_or(Duration::ZERO).max(MIN_WAIT)
+}
+
+/// Sleep until `deadline`; with none, never complete.
+async fn until(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Tick every home under `root` until `shutdown` completes.
 ///
-/// What: each pass ticks with the wall clock, hands the report to
-/// `report`, then sleeps [`wait_for`]. `shutdown` is polled during the pass
-/// and the sleep; a pass it interrupts is dropped, and the slot it had
-/// claimed stays `running` (retried, or settled failed when the next slot
-/// fires).
+/// What: arms `watch` before the first pass, so no change between the arm
+/// and the first fold is lost. Each pass ticks with the wall clock and hands
+/// the report to `report`. It then waits for the next due plan (no sleep at
+/// all when none is due), a store change on `events`, or shutdown. A change
+/// during a pass leaves a permit, so it causes one more pass. A fault from
+/// `events` (or a failed arm) disarms the watch and is reported once; the
+/// watch is re-armed after [`MIN_WAIT`], doubling on each failure, and one
+/// catch-up pass follows the arm that works. `shutdown` is polled during
+/// the pass and the wait; a pass it interrupts is dropped, and the slot it
+/// had claimed stays `running` (retried, or settled failed when the next
+/// slot fires).
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// `super::tests::run_tests::no_pass_runs_without_a_store_change_or_a_due_plan`,
+/// `super::tests::run_tests::a_watcher_error_rearms_and_runs_one_catch_up_pass`,
 /// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`.
-pub async fn run_loop<S, R>(
+pub async fn run_loop<W, S, R>(
     root: &Path,
     poster: &dyn Poster,
-    rescan: Duration,
+    mut events: StoreEvents,
+    mut watch: W,
     shutdown: S,
     mut report: R,
 ) where
+    W: StoreWatch,
     S: Future<Output = ()>,
     R: FnMut(&TickReport),
 {
     tokio::pin!(shutdown);
+    let sink = events.sink();
+    let mut rearm = Rearm::default();
+    // #13293: armed before the first pass, never after it.
+    if let Err(why) = watch.arm(&sink) {
+        report(&rearm.fault(&why));
+    }
     loop {
         let homes = homes_under(root).unwrap_or_else(|e| {
             report(&TickReport {
@@ -89,10 +113,33 @@ pub async fn run_loop<S, R>(
             pass = tick_homes(&homes, poster, Utc::now()) => pass,
         };
         report(&pass);
-        let wait = wait_for(earliest(root).await, Utc::now(), rescan);
-        tokio::select! {
-            () = &mut shutdown => return,
-            () = tokio::time::sleep(wait) => {}
+        // #13293: a sleep only when a plan is due; no rescan bound.
+        let due = earliest(root)
+            .await
+            .map(|t| Instant::now() + wait_for(t, Utc::now()));
+        loop {
+            tokio::select! {
+                () = &mut shutdown => return,
+                () = sink.changed.notified() => break,
+                () = until(due) => break,
+                Some(why) = events.faults.recv(), if !rearm.faulted() => {
+                    // #13293: one report per fault; the watch stays down
+                    // until the re-arm below.
+                    watch.disarm();
+                    report(&rearm.fault(&why));
+                }
+                () = until(rearm.retry_at()) => {
+                    // Faults queued by the dropped watcher are this fault's.
+                    events.drain_faults();
+                    match watch.arm(&sink) {
+                        Ok(()) => {
+                            rearm.armed();
+                            break;
+                        }
+                        Err(why) => rearm.retry_failed(&why),
+                    }
+                }
+            }
         }
     }
 }
