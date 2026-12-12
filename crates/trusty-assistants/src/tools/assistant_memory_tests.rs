@@ -278,6 +278,51 @@ async fn an_oversized_or_blank_replaces_is_refused_before_any_write() {
     assert!(!old.is_empty());
 }
 
+/// Why: #13059 removed the embedded fallback store, so a remember with no
+/// trusty-memory daemon must fail visibly rather than land in a local file.
+/// What: a remember through `run_in_policy` on a socket path nothing serves,
+/// inside a tempdir. The socket is the function's own argument, so no
+/// process-global env var is set. Asserts an error naming trusty-memory, the
+/// socket and the failed dial, and no redb or usearch file under the tempdir.
+/// Test: this test.
+#[tokio::test]
+async fn a_remember_on_a_dead_memory_socket_is_an_error_and_writes_no_local_store() {
+    // #13059: no fallback store; the dead socket is the only outcome.
+    let root = tempfile::tempdir().expect("tempdir");
+    let socket = root.path().join("missing.sock");
+    let result = run_in_policy(
+        &socket,
+        &policy("one"),
+        "memory_remember",
+        json!({"text": "Marker is A"}),
+        Replaces::Now,
+    )
+    .await;
+    let text = result.content();
+    assert!(result.is_error(), "a dead socket returned success: {text}");
+    assert!(!text.trim().is_empty(), "the error is empty");
+    assert!(
+        text.starts_with("Durable memory operation failed"),
+        "{text}"
+    );
+    assert!(text.contains("trusty-memory"), "{text}");
+    assert!(text.contains(&socket.display().to_string()), "{text}");
+    assert!(text.contains("dial"), "not a dial failure: {text}");
+    let stores: Vec<_> = walkdir::WalkDir::new(root.path())
+        .into_iter()
+        .filter_map(Result::ok)
+        .map(|entry| entry.into_path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "redb" || ext == "usearch")
+        })
+        .collect();
+    assert!(
+        stores.is_empty(),
+        "a fallback store was written: {stores:?}"
+    );
+}
+
 fn contents(recalled: &Value) -> Vec<String> {
     recalled["result"]["results"]
         .as_array()
