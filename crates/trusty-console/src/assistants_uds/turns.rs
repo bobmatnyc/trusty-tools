@@ -39,7 +39,8 @@ pub const TURN_RECORD_VERSION: u32 = 1;
 pub const TAIL_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One line of the log, as `ta` writes it (`ask/turn_log.rs` `TurnRecord`).
-/// Test: `tests::the_turn_record_fields_match_the_source`.
+/// Test: `tests::the_turn_record_fields_match_the_source`,
+/// `tests::a_line_with_a_turn_id_is_kept_not_skipped`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TurnRecord {
@@ -53,6 +54,11 @@ struct TurnRecord {
     /// #12453: the window-thread key; absent on an unkeyed line.
     #[serde(default)]
     thread_key: Option<String>,
+    /// See #12453 R2: the turn's id; absent or `null` on an older line.
+    /// Accepted so a new line is not skipped as an unknown field; not served.
+    #[serde(default)]
+    #[allow(dead_code)]
+    turn_id: Option<String>,
     /// #13138: the entry point the ask arrived through (`cli`, `mcp`, `plan`,
     /// `event`, `unknown`); absent on an older line. Accepted so a new line is
     /// not skipped as an unknown field; not served (see [`Turn::origin`]).
@@ -129,8 +135,8 @@ pub fn read_tail(path: &Path, limit: usize) -> std::io::Result<TurnTail> {
 /// most `window` bytes are read from the end; when that cuts the file, the
 /// first, partial line is dropped uncounted and `truncated` is set. Each
 /// `\n`-separated line must parse as a version-1 record with `v`, `at`,
-/// `question` and `answer`, and optionally `asked_at`, `thread_key` and
-/// `origin` (#13138), and no
+/// `question` and `answer`, and optionally `asked_at`, `thread_key`,
+/// `turn_id` (#12453 R2) and `origin` (#13138), and no
 /// other field; anything else adds one to `skipped`. The
 /// read takes no lock, so a line `ta` is appending at that moment can be
 /// counted once as skipped. Memory is bounded by `window + 1` bytes.

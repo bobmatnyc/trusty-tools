@@ -196,6 +196,52 @@ fn a_line_without_origin_still_reads_and_one_with_it_round_trips() {
     assert_eq!(turns.last(), Some(&record));
 }
 
+/// See #12453 R2: a reconciliation could not name its turn because every
+/// `ask-turns.jsonl` line had no `turn_id` (read back as `null`). Each new
+/// line carries a non-empty one, distinct per turn.
+#[test]
+fn every_new_record_carries_a_distinct_turn_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = TurnLog::for_home(&instance(&tmp));
+    log.append(&TurnRecord::now("q1", "a1")).unwrap();
+    log.append(&TurnRecord::now("q2", "a2")).unwrap();
+    let text = std::fs::read_to_string(log.path()).unwrap();
+    let ids: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            let id = value["turn_id"].as_str().unwrap_or_default().to_string();
+            assert!(!id.is_empty(), "no turn_id: {line}");
+            id
+        })
+        .collect();
+    assert_eq!(ids.len(), 2, "{text}");
+    assert_ne!(ids[0], ids[1], "{text}");
+}
+
+/// See #12453 R2: lines written before `turn_id` existed, without it or with
+/// an explicit `null`, still read; the strict reader is not tightened.
+#[test]
+fn a_line_with_a_null_or_absent_turn_id_still_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let log = TurnLog::for_home(&home);
+    std::fs::create_dir_all(home.stores_dir()).unwrap();
+    std::fs::write(
+        log.path(),
+        "{\"v\":1,\"at\":\"2026-12-01T10:00:00+00:00\",\"question\":\"q0\",\"answer\":\"a\"}\n\
+         {\"v\":1,\"at\":\"2026-12-01T10:01:00+00:00\",\"question\":\"q1\",\"answer\":\"a\",\"turn_id\":null}\n",
+    )
+    .unwrap();
+    let turns = log.read().expect("old lines read");
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1].question, "q1");
+    for turn in &turns {
+        let value = serde_json::to_value(turn).unwrap();
+        assert!(value["turn_id"].is_null(), "{value}");
+    }
+}
+
 /// #13225: stored turns replay without the window's naming request and
 /// without their closing `thread-name:` line, including lines logged before
 /// the fix; the new question keeps its naming request, so a window turn is
