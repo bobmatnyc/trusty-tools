@@ -64,7 +64,8 @@ use super::DaemonState;
 use super::session_claude_liveness::ClaudeLiveness;
 use crate::core::session::SessionId;
 use crate::core::twin_arming::{
-    ProcessFacts, STATUS_MAX_ANCESTOR_HOPS, nearest_claude_for_status_in, process_facts,
+    PeerPidError, ProcessFacts, STATUS_MAX_ANCESTOR_HOPS, nearest_claude_for_status_in,
+    peer_start_time, process_facts,
 };
 use crate::core::twin_identity::ClaudeProcess;
 
@@ -376,14 +377,8 @@ pub(crate) fn peer_claude_with(
     is_claude: impl Fn(u32) -> Result<bool, String>,
 ) -> Result<ClaudeProcess, String> {
     // #8531: a peer that started after the request arrived holds a reused pid.
-    let started = facts(pid)
-        .map_err(|e| format!("the calling process (pid {pid}) could not be read: {e}"))?
-        .start_time;
-    if started > seen_at {
-        return Err(format!(
-            "pid {pid} now names a process started after the request arrived"
-        ));
-    }
+    // #13316: the check is shared with the `ta` caller proof.
+    peer_start_time(pid, seen_at, &facts).map_err(PeerPidError::into_message)?;
     match nearest_claude_for_status_in(pid, facts, is_claude) {
         Ok(Some(claude)) => Ok(claude),
         Ok(None) => Err(format!(

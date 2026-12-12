@@ -305,6 +305,55 @@ pub fn process_facts(pid: u32) -> Result<ProcessFacts, String> {
     })
 }
 
+/// Why a kernel-reported peer pid cannot be trusted (#8531, #13316).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerPidError {
+    /// The process table holds no readable entry for the pid.
+    Unreadable(String),
+    /// The pid names a process that started after the request arrived.
+    Reused(String),
+}
+
+impl PeerPidError {
+    /// The refusal text, whichever arm.
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Unreadable(why) | Self::Reused(why) => why,
+        }
+    }
+}
+
+/// The start time of the socket peer `pid`, seen at Unix second `seen_at`.
+///
+/// Why: the kernel reports the peer's pid at accept; by the time a caller
+/// reads the process table that pid may name a later process. #8531 refused
+/// such a peer inside its `claude` walk; #13316's `ta` caller proof needs the
+/// same refusal, so both share this one check.
+/// What: `facts(pid)`'s start time; `Unreadable` when `facts` fails,
+/// `Reused` when it started after `seen_at`.
+/// Test: `a_peer_started_after_the_request_is_refused_8531`,
+/// `a_reused_pid_is_refused_caller_unproven`.
+pub fn peer_start_time(
+    pid: u32,
+    seen_at: u64,
+    facts: impl Fn(u32) -> Result<ProcessFacts, String>,
+) -> Result<u64, PeerPidError> {
+    let started = facts(pid)
+        .map_err(|e| {
+            PeerPidError::Unreadable(format!(
+                "the calling process (pid {pid}) could not be read: {e}"
+            ))
+        })?
+        .start_time;
+    // #8531: a peer that started after the request arrived holds a reused pid.
+    if started > seen_at {
+        return Err(PeerPidError::Reused(format!(
+            "pid {pid} now names a process started after the request arrived"
+        )));
+    }
+    Ok(started)
+}
+
 /// Whether `pid`'s command name contains `claude`, any case.
 ///
 /// Why: the launch side finds the `claude` it arms by this same rule
