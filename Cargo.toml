@@ -403,9 +403,9 @@ git2 = { version = "0.20", features = ["vendored-libgit2", "vendored-openssl"] }
 rust-embed = { version = "8", features = ["include-exclude", "interpolate-folder-path"] }
 mime_guess = "2"
 
-# OpenAPI / Swagger (utoipa 5 + axum 0.8 — see trusty-mpm-mcp).
-utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"] }
-utoipa-swagger-ui = { version = "9", features = ["axum"] }
+# OpenAPI / Swagger (utoipa 6 + axum 0.8 — see trusty-mpm-mcp).
+utoipa = { version = "6", features = ["axum_extras", "uuid", "chrono"] }
+utoipa-swagger-ui = { version = "10", features = ["axum"] }
 
 # Testing
 tempfile = "3"
