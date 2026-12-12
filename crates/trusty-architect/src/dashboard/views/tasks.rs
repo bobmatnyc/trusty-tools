@@ -218,8 +218,7 @@ pub fn build(inp: &TasksInputs, now: f64, days: i64) -> Result<String, ViewsErro
     let store = inp.store.as_ref();
     let il = il_columns(inp, &docs(store, "items"))?;
     let goal_title = goal_maps(&docs(store, "goals"), &docs(store, "sessions")).1;
-    // #12910: the `[/.]` key `cli_ingest` stores in `project`, so `fref` and the
-    // timeline match it; `viz_dirs::enc` also turns `_` into `-`.
+    // #12910: the same encoding as `repo_datg_dirs` and the ingest resolver.
     let arch = crate::tasks::track::dash_ctx::enc(&inp.architect_root);
     let datg = inp.il_dir.join(".trusty-mpm").join("datg");
     // Departure: the port's timeline reports only the exception class.

@@ -120,3 +120,13 @@ fn token_save_failure_is_answered() {
     let err = led.try_save_shadow(true).expect_err("the save fails");
     assert!(err.contains("shadow"), "{err}");
 }
+
+/// `enc` is Claude Code's directory name: every character outside `[A-Za-z0-9]` is `-`.
+// #12910: `_` too; the old `[/.]` form kept it.
+#[test]
+fn enc_turns_every_non_alphanumeric_into_a_dash() {
+    assert_eq!(
+        enc("/nonexistent-12910/a_b.c d"),
+        "-nonexistent-12910-a-b-c-d"
+    );
+}

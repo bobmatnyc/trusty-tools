@@ -268,9 +268,8 @@ fn check(view: &str) {
 
 /// Whether every character of `path` encodes alike under `[/.]` and `[^A-Za-z0-9]`.
 // #12294: a view whose encoder keeps `_` cannot match a root holding `_`.
-// #12910: viz now encodes `_` (`viz_dirs.rs` `enc`); the tasks view keys on
-// the stored `[/.]` encoding (`dash_ctx::enc`), which keeps `_`, while this
-// harness writes `$ENCROOT` in viz's encoding, so the other views keep this fallback.
+// #12910: viz and tasks now encode `_` (`viz_dirs::enc`, `dash_ctx::enc`) and
+// run without it; the other views keep this fallback.
 fn decodable(path: &Path) -> bool {
     path.to_string_lossy()
         .chars()
@@ -296,8 +295,9 @@ fn clean_tempdir(preferred: &Path) -> tempfile::TempDir {
 
 /// Runs the cases of `view` whose `call.kind` is `kind` (every case for `None`).
 fn check_kind(view: &str, kind: Option<&str>) {
-    // #12910: viz roots stay under the job's temp dir, whatever it holds.
-    check_kind_in(view, kind, &std::env::temp_dir(), view != "viz");
+    // #12910: viz and tasks roots stay under the job's temp dir, whatever it holds.
+    let fallback = !matches!(view, "viz" | "tasks");
+    check_kind_in(view, kind, &std::env::temp_dir(), fallback);
 }
 
 /// [`check_kind`] with each case's root under `preferred`; with `fallback`,
@@ -422,40 +422,19 @@ fn tasks_stream_matches_python_goldens() {
     check_kind("tasks", Some("stream"));
 }
 
-/// Why: the tasks view finds the Architect's rows by `project == enc(architect_root)`,
-/// and `tasks.db` stores `project` in the `[/.]` encoding (`dash_ctx::enc`).
-/// What: the `main` tasks case under a root holding `_`, its `$ENCROOT` written
-/// as `cli_ingest` stores it; the Architect chat row must still be there.
+/// Why: the tasks view finds the Architect's rows by `project == enc(architect_root)`;
+/// `project` is the transcript's Claude directory name, which turns `_` into `-`.
+/// What: every tasks case under a root holding `_`, no fallback; `main` and
+/// its siblings must keep their Architect chat row (`fref`) and match the goldens.
 /// Test: this test.
 #[test]
 fn tasks_architect_chat_row_holds_under_a_root_with_an_underscore() {
-    // #12910: `tasks.rs` keyed `arch` with `viz_dirs::enc`, which turns `_` into `-`.
-    let g = golden("tasks");
-    let case = g
-        .arr("cases")
-        .iter()
-        .find(|c| c.s("name") == "main")
-        .expect("main case");
+    // #12910: with `dash_ctx::enc` keeping `_`, main, days-zero, days-large and
+    // empty-inbox-missing-transcripts lose the row and differ here.
     let outer = tempfile::tempdir_in("/tmp").expect("tempdir");
     let job = outer.path().join("job_temp");
     std::fs::create_dir(&job).expect("job temp dir");
-    let base = std::fs::canonicalize(&job).expect("canonical root");
-    let base_len = base.to_string_lossy().chars().count();
-    assert!(base_len + 2 <= ROOT_LEN, "temp root too long to pad");
-    let root = base.join("r".repeat(ROOT_LEN - base_len - 1));
-    std::fs::create_dir(&root).expect("padded root");
-    let root_s = root.to_string_lossy().into_owned();
-    let stored = trusty_architect::tasks::track::dash_ctx::enc(&root_s);
-    assert!(stored.contains('_'), "the stored key keeps `_`: {stored}");
-    let stored_json =
-        |j: &Json| Json::parse(&j.dump().replace("$ENCROOT", &stored)).expect("case JSON");
-    materialize(&root_s, &stored_json(case.get("files").expect("files")));
-    let call = expand_json(&stored_json(case.get("call").expect("call")), &root_s);
-    let got = run("tasks", &call).expect("tasks view");
-    assert!(
-        got.contains("\"chat_label\": \"Architect chat (#view/chat)\""),
-        "no Architect chat row: {got}"
-    );
+    check_kind_in("tasks", None, &job, false);
 }
 
 /// #12299: Python's `connect` raises "unable to open database file" outside
