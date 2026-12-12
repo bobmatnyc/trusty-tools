@@ -29,6 +29,8 @@
 //! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
 //! #12453 M24: an event or unknown-origin turn, and any turn in an `event`
 //! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
+//! #13461: so does a non-owner console (`chat`) turn; a read-only turn is
+//! never offered `save_markdown`, `read_saved_markdown` or `propose_handoff`.
 //! #12974: the invite read and its private copy are registered for every
 //! instance; the copy writes only after the owner's yes, not by `[grants]`.
 //! #13321: each outside write tool is then put behind [`approved_write::wrap`],
@@ -375,11 +377,14 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// registered last; no tool is registered after this returns. #12453:
 /// `service_directory` is registered just before it, over the same registry.
 /// #12453 M24: before both, [`scope_for_turn`] over `turn.origin` and
-/// `turn.thread_origin` may cut the registry to [`reads_only`].
+/// `turn.thread_origin` may cut the registry to [`reads_only`]; #13461: under
+/// that read-only scope the three store tools are never registered.
 /// #12453 M47: an owner-channel turn ([`memory_write::owner_may_write`])
 /// also gets the own-palace memory writes.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
+/// `super::tests::chat_read_only_tests::a_chat_turn_is_offered_none_of_the_store_tools`,
+/// `super::tests::chat_read_only_tests::a_cli_turn_keeps_the_store_tools_and_still_saves`,
 /// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
 /// `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
@@ -424,12 +429,18 @@ fn build_registry_with(
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
     let calls = ToolCalls::default();
-    // #12832 crit 7: `save_markdown` sees which documents this ask read.
-    scratch.register(Arc::new(
-        SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
-    ));
+    // #12453 M24: computed once; it cuts the registry below.
+    let scope = scope_for_turn(turn.origin, turn.thread_origin);
+    // #13461: a read-only turn is never offered the store tools at all.
+    let store_tools = scope == ToolScope::Full;
     let mut loaded = diagnostics.tools.clone();
-    loaded.push(ASK_WRITE_TOOL.to_string());
+    if store_tools {
+        // #12832 crit 7: `save_markdown` sees which documents this ask read.
+        scratch.register(Arc::new(
+            SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
+        ));
+        loaded.push(ASK_WRITE_TOOL.to_string());
+    }
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
     let own = memory_read::own_palace_of(home);
@@ -443,10 +454,13 @@ fn build_registry_with(
     // model, and a turn off the owner channel has none, so every call is refused.
     let viewer = crate::tasks::viewer_for(turn.origin, turn.thread_origin);
     registry.register(Arc::new(crate::tasks::TaskListsTool::new(home, viewer)));
-    // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
-    registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
-    // #12453 M10: proposes only; `ta approve` dispatches.
-    registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    // #13461: neither is registered for a read-only turn (see `store_tools`).
+    if store_tools {
+        // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
+        registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
+        // #12453 M10: proposes only; `ta approve` dispatches.
+        registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
     registry.register(Arc::new(WebSearchTool::live()));
@@ -487,7 +501,7 @@ fn build_registry_with(
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
-    let mut registry = match scope_for_turn(turn.origin, turn.thread_origin) {
+    let mut registry = match scope {
         ToolScope::Full => registry,
         ToolScope::ReadOnly => reads_only(&registry),
     };
@@ -552,10 +566,11 @@ pub(crate) enum ToolScope {
 /// What: one named arm per [`AskOrigin`] variant and for `None`, no
 /// wildcard, so a new variant fails to compile until someone picks its scope.
 /// `None` keeps the full set: a known limit, closed by #12975 PR 2.
-/// `Chat` (#13140) keeps the same set `None` had.
+/// #13461: `Chat` (a non-owner console ask) is read-only: it may read, but
+/// never save, read back saved files or propose a handoff.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
 /// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`,
-/// `super::tests::event_turn_tools_tests::a_chat_turn_keeps_the_full_tool_scope`.
+/// `super::tests::event_turn_tools_tests::a_chat_turn_gets_the_read_only_tool_scope`.
 pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
     match origin {
         // #12975 PR 2 closes this: no origin keeps today's tools for now.
@@ -564,9 +579,8 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::Mcp) => ToolScope::Full,
         Some(AskOrigin::Plan) => ToolScope::Full,
         Some(AskOrigin::Event) => ToolScope::ReadOnly,
-        // #13140: a non-owner console ask keeps the tools it had with no
-        // origin; #12975 PR 2 decides both together.
-        Some(AskOrigin::Chat) => ToolScope::Full,
+        // #13461: a non-owner console ask reads only.
+        Some(AskOrigin::Chat) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }

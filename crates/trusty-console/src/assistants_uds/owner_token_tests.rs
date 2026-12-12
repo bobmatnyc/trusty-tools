@@ -317,3 +317,58 @@ fn config_debug_redacts_the_login() {
     let shown = format!("{:?}", file.owner());
     assert!(!shown.contains(OWNER), "{shown}");
 }
+
+/// #13461 guard: the console never forwards an ask with no origin. Over every
+/// listener mark, owner config and token header the decision can see, the
+/// origin is `cli` or `chat`, and `cli` only for the owner's node with the
+/// token.
+#[test]
+fn every_console_ask_resolves_to_cli_or_chat_never_none() {
+    let file = TokenFile::new(0o600);
+    let open = TokenFile::new(0o644);
+    let configs = [
+        None,
+        Some(file.owner()),
+        Some(open.owner()),
+        Some(OwnerConfig {
+            login: "  ".to_owned(),
+            token_file: file.path.clone(),
+        }),
+    ];
+    let marks = [
+        None,
+        Some(AdmittedBy::Loopback),
+        Some(tailnet(OWNER, false)),
+        Some(tailnet(OWNER, true)),
+        Some(tailnet("other@example.com", false)),
+        Some(AdmittedBy::Tailnet {
+            peer: "198.51.100.2:5555".parse().expect("addr"),
+            identity: None,
+        }),
+    ];
+    let wrong = "f".repeat(TOKEN.len());
+    let header_sets = [
+        headers(&[]),
+        headers(&[TOKEN]),
+        headers(&[&wrong]),
+        headers(&[TOKEN, TOKEN]),
+    ];
+    let mut owner_rows = 0;
+    for config in &configs {
+        for mark in &marks {
+            for hdrs in &header_sets {
+                let (origin, fact) = ask_origin(mark.as_ref(), config.as_ref(), hdrs);
+                assert!(
+                    matches!(origin, Some(AskOrigin::Cli | AskOrigin::Chat)),
+                    "{mark:?} {config:?} -> {origin:?}"
+                );
+                if origin == Some(AskOrigin::Cli) {
+                    assert_eq!(fact, OwnerToken::Accepted);
+                    owner_rows += 1;
+                }
+            }
+        }
+    }
+    // Only the owner's untagged node, the usable token file and the token.
+    assert_eq!(owner_rows, 1);
+}
