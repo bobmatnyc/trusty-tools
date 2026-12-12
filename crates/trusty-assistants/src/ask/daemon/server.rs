@@ -24,7 +24,7 @@ use super::{
     MIN_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
 };
 use crate::ask::ask_timing::recording_first_model_event;
-use crate::ask::{AskEngine, AskError, SharedMcp};
+use crate::ask::{AskEngine, AskError, SharedMcp, step_timing};
 
 /// Builds the engine for one ask. A fresh engine per ask gives each ask its
 /// own adapter state; the turn log carries the context.
@@ -434,6 +434,21 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             return;
         }
     };
+    // #13419: the step clock spans the turn timing line's span, submit to end.
+    step_timing::recorded(turn(read, write, stop, shared, request)).await;
+}
+
+/// Run one parsed request's turn: the ask, then its reply, then its timing
+/// line. Steps: `ask_lock_wait`, `engine_build`, the ask's own, `write_reply`.
+/// Test: `super::tests::turn_steps_tests::a_slow_reply_write_after_a_fast_thread_ask_logs_one_step_line`,
+/// `super::tests::turn_steps_tests::an_abandoned_slow_turn_logs_one_step_line`.
+async fn turn(
+    mut read: BufReader<OwnedReadHalf>,
+    mut write: OwnedWriteHalf,
+    mut stop: watch::Receiver<bool>,
+    shared: &Shared,
+    request: AskRequest,
+) {
     // #12453: reply in the client's version, so a version-1 client reads it.
     let protocol = request.protocol;
     // #13441: the turn's submit; its one timing line is logged at its end.
@@ -494,7 +509,9 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             (outcome, Vec::new(), TurnOutcome::Error)
         }
     };
-    write_reply(&mut write, protocol, outcome, files).await;
+    // #13419: a client slow to read holds the turn here.
+    let reply = write_reply(&mut write, protocol, outcome, files);
+    step_timing::timed("write_reply", reply).await;
     // #13441: the final reply is the reply line written (or attempted).
     timing.finish(turn_end, Some(std::time::Instant::now()), None);
 }
@@ -536,7 +553,8 @@ async fn run_ask(
     began: &AtomicBool,
     timing: &TurnTiming,
 ) -> Result<(String, Vec<String>), AskError> {
-    let _turn = shared.ask_lock.lock().await;
+    // #13419: a turn queued behind another ask waits here.
+    let _turn = step_timing::timed("ask_lock_wait", shared.ask_lock.lock()).await;
     began.store(true, Ordering::SeqCst);
     // #13441: the handler starts once the ask holds the lock.
     timing.handler_started();
@@ -548,7 +566,7 @@ async fn run_ask(
     // #12453: the kind is the client's too; absent is a plain ask.
     // #12453 M23: a thread request answers in its thread file; `ask_lock`
     // is held, so an `open` turn found here is an orphan.
-    let engine = (shared.factory)()?
+    let engine = step_timing::sync("engine_build", || (shared.factory)())?
         .with_request_usage_log(request.usage_log)
         .with_kind(request.kind.unwrap_or_default())
         .with_thread(request.thread)
