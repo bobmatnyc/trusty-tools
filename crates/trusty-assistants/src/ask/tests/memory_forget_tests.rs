@@ -19,7 +19,9 @@ use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon, unaudited_daemon};
+use crate::tools::assistant_memory::m47_tests::{
+    Drawers, failing_forget_daemon, slot_daemon, unaudited_daemon,
+};
 
 /// The current marker and an older one, as in the live report.
 const CURRENT: &str = "Test marker is CEDAR-OTTER-1209-B";
@@ -172,15 +174,7 @@ async fn a_real_removal_logs_one_line_with_the_drawer_id_and_no_text() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
-    let capture = crate::test_env::CaptureWriter::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .with_writer(capture.clone())
-        .with_ansi(false)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    tracing::callsite::rebuild_interest_cache();
+    let (capture, _guard, _second) = capture_logs();
 
     ask(
         &tmp,
@@ -198,6 +192,91 @@ async fn a_real_removal_logs_one_line_with_the_drawer_id_and_no_text() {
     );
     assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
     assert!(!out.contains("CEDAR-OTTER"), "drawer text leaked: {out}");
+}
+
+/// Install an info-level capture as this thread's default subscriber. The
+/// second live dispatcher and `rebuild_interest_cache` keep a sibling test
+/// from caching "never" for these callsites (see `crate::test_env::CaptureWriter`).
+fn capture_logs() -> (
+    crate::test_env::CaptureWriter,
+    tracing::subscriber::DefaultGuard,
+    tracing::Dispatch,
+) {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    (capture, guard, second)
+}
+
+/// One queued forget of `id` by `home` on `socket`, with the turn's log;
+/// asserts it logged `not removed` for `id` and no `removal` line.
+async fn assert_no_removal_logged(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+    id: &str,
+) -> String {
+    let (capture, _guard, _second) = capture_logs();
+    let (_, answer) = ask(
+        tmp,
+        home,
+        "Forget that fact",
+        socket,
+        &[("memory_forget", json!({"drawer_id": id}))],
+    )
+    .await;
+    let out = capture.contents();
+    assert!(
+        !out.contains("ask: memory forget removal"),
+        "a removal was logged: {out}"
+    );
+    let line = format!(
+        "ask: memory forget not removed instance={} drawer={id}",
+        home.id().as_str()
+    );
+    assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
+    answer
+}
+
+/// Why: #12453 R2 — a forget of a drawer the own palace does not hold (the
+/// daemon answers `not_found`) removed nothing, so it logs no `removal` line.
+#[tokio::test]
+async fn a_not_found_forget_logs_no_removal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let b = home(&tmp, "home-b");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
+
+    let answer = assert_no_removal_logged(&tmp, &b, daemon.socket(), &ids[0]).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{answer}");
+}
+
+/// Why: #12453 R2 — a delete the daemon answers with an error removed
+/// nothing, so it logs no `removal` line.
+#[tokio::test]
+async fn a_failed_delete_logs_no_removal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = failing_forget_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let answer = assert_no_removal_logged(&tmp, &a, daemon.socket(), &ids[0]).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{answer}");
+    assert!(
+        answer.contains(&format!("Drawer {} was not forgotten", ids[0])),
+        "{answer}"
+    );
 }
 
 /// Why: #13152 — the owner can still forget several drawers: a forget naming

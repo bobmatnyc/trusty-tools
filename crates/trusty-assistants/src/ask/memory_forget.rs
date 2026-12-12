@@ -163,7 +163,9 @@ async fn forget_all(assistant: &str, own: &str, ids: &[String]) -> ToolResult {
     ToolResult::ok(json!({"status":"deleted","drawer_ids":deleted}).to_string())
 }
 
-/// What a delete that did not fail did.
+/// Why/What: a delete that removed the drawer, with or without its audit
+/// record; a delete that removed nothing is an `Err`, never a `Removal`.
+/// Test: `super::tests::memory_forget_tests::a_not_found_forget_logs_no_removal`.
 #[derive(Debug)]
 enum Removal {
     /// Removed, with trusty-memory's audit record.
@@ -173,29 +175,50 @@ enum Removal {
     Unaudited(String),
 }
 
-/// Delete drawer `id` of `assistant` in palace `own`, and log the outcome.
+/// Why/What: delete drawer `id` of `assistant` in palace `own`; log a `removal`
+/// line only when the daemon removed it, and a `not removed` line otherwise.
+/// Test: `super::tests::memory_forget_tests::a_real_removal_logs_one_line_with_the_drawer_id_and_no_text`,
+/// `super::tests::memory_forget_tests::a_not_found_forget_logs_no_removal`,
+/// `super::tests::memory_forget_tests::a_failed_delete_logs_no_removal`.
 async fn delete(assistant: &str, own: &str, id: &str) -> Result<Removal, String> {
     let args = json!({ "drawer_id": id });
-    let removal =
-        match execute_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args).await {
-            trusty_agents_common::ToolResult::Success(_) => Ok(Removal::Audited),
-            // #13235: the drawer is gone; only its audit record is missing.
-            trusty_agents_common::ToolResult::Error { message, .. }
-                if message.starts_with(UNAUDITED_REMOVAL) =>
-            {
-                Ok(Removal::Unaudited(message))
-            }
-            trusty_agents_common::ToolResult::Error { message, .. } => Err(message),
-        };
-    // See #12453 R2: the one line per real removal, from `settle` and
-    // `forget_all`; ids only, never drawer text or the error message.
-    let result = match &removal {
-        Ok(Removal::Audited) => "audited",
-        Ok(Removal::Unaudited(_)) => "unaudited",
-        Err(_) => "failed",
+    let removal = match execute_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args)
+        .await
+    {
+        // #12453 R2: a removal only when the daemon answered `deleted`.
+        trusty_agents_common::ToolResult::Success(text) if deleted(&text) => Ok(Removal::Audited),
+        trusty_agents_common::ToolResult::Success(text) => {
+            Err(format!("the daemon removed nothing: {text}"))
+        }
+        // #13235: the drawer is gone; only its audit record is missing.
+        trusty_agents_common::ToolResult::Error { message, .. }
+            if message.starts_with(UNAUDITED_REMOVAL) =>
+        {
+            Ok(Removal::Unaudited(message))
+        }
+        trusty_agents_common::ToolResult::Error { message, .. } => Err(message),
     };
-    tracing::info!("ask: memory forget removal instance={assistant} drawer={id} result={result}");
+    // See #12453 R2: one `removal` line per drawer the daemon removed, from
+    // `settle` and `forget_all`; ids only, never drawer text or the error.
+    match &removal {
+        Ok(r) => {
+            let result = match r {
+                Removal::Audited => "audited",
+                Removal::Unaudited(_) => "unaudited",
+            };
+            tracing::info!(
+                "ask: memory forget removal instance={assistant} drawer={id} result={result}"
+            );
+        }
+        Err(_) => tracing::info!("ask: memory forget not removed instance={assistant} drawer={id}"),
+    }
     removal
+}
+
+/// Whether an `execute_in_palace` forget answer `text` says `deleted`.
+fn deleted(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .is_ok_and(|v| v["result"]["status"].as_str() == Some("deleted"))
 }
 
 /// The distinct drawer ids this turn's forget calls queued, and its

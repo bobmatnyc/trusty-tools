@@ -29,18 +29,35 @@ fn policy(assistant: &str) -> MemoryPolicy {
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, true).await
+    slot_mock(drawers, Forget::Audited).await
 }
 
 /// [`slot_daemon`], except that a forget which removes a drawer then answers
 /// `-32008`, as trusty-memory does when it cannot write the removal's audit
 /// record (#13235): the drawer is gone and the call is an error.
 pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, false).await
+    slot_mock(drawers, Forget::Unaudited).await
 }
 
-/// The slot mock; `audited: false` answers a real removal with `-32008`.
-async fn slot_mock(drawers: Drawers, audited: bool) -> uds_mock::MockMemoryDaemon {
+/// [`slot_daemon`], except that every forget fails with an internal error and
+/// removes nothing (#12453 R2).
+pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::Fails).await
+}
+
+/// How the slot mock answers a forget.
+#[derive(Clone, Copy, PartialEq)]
+enum Forget {
+    /// Removes the drawer and answers `deleted` (or `not_found`).
+    Audited,
+    /// Answers a real removal with `-32008`.
+    Unaudited,
+    /// Removes nothing and answers an internal error.
+    Fails,
+}
+
+/// The slot mock; `forget` sets how it answers a forget.
+async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let drawers = drawers.clone();
         let method = method.to_string();
@@ -75,6 +92,9 @@ async fn slot_mock(drawers: Drawers, audited: bool) -> uds_mock::MockMemoryDaemo
                 }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
+                    if forget == Forget::Fails {
+                        return Err(RpcError::internal("forget: store unavailable"));
+                    }
                     let before = rows.len();
                     rows.retain(|r| !(r.0 == palace && r.1 == id));
                     let status = if rows.len() < before {
@@ -82,7 +102,7 @@ async fn slot_mock(drawers: Drawers, audited: bool) -> uds_mock::MockMemoryDaemo
                     } else {
                         "not_found"
                     };
-                    if status == "deleted" && !audited {
+                    if status == "deleted" && forget == Forget::Unaudited {
                         return Err(RpcError::new(
                             -32008,
                             format!(
