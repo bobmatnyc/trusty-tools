@@ -166,22 +166,75 @@ pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
 // #12438: `stage` names the click step reached when the outcome was lost.
 pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
 
-/// Whether `exc`, a refusal of page op `op`, keeps the op's lease although
-/// `KEEP_LEASE` omits its code.
+/// #12660: the `reason` of a command whose reply the broker stopped waiting for (`PAGE_WAIT`).
+pub const REPLY_TIMEOUT: &str = "reply_timeout";
+
+/// #12660: the `cause` of an action that outran the worker's 5 s bound (`pages.js` `act.bound`).
+pub const ACT_TIMEOUT_CAUSE: &str =
+    "The page did not finish the action within 5 s; its main thread is likely busy";
+
+/// #12660: the `cause` of a reply the broker stopped waiting for after `PAGE_WAIT` (8 s).
+pub const REPLY_TIMEOUT_CAUSE: &str = "The browser did not answer within 8 s; the tab's page is likely busy. The browser link stays connected";
+
+/// #12660: the `next` step after a timeout, the same for every op.
+pub const TIMEOUT_NEXT: &str = "Wait for the page to settle, then page_read on the same lease to check what happened before retrying; if that answers StaleLease, browser_select the tab again";
+
+/// Add `cause` and `next` to an unfinished refusal that timed out.
+///
+/// Why: a bare `reason:"timed_out"` told the agent neither why nor what to do,
+/// so it retried into the same stalled page (#12660).
+/// What: reason `timed_out` at site `act.bound` gets [`ACT_TIMEOUT_CAUSE`],
+/// reason [`REPLY_TIMEOUT`] gets [`REPLY_TIMEOUT_CAUSE`]; both get
+/// [`TIMEOUT_NEXT`]. Any other refusal, or one already naming a `cause`, is unchanged.
+/// Test: `a_timed_out_click_names_its_cause_and_next_step` in `tests/parity_pages.rs`,
+/// `timeouts_name_a_cause_and_next_step`.
+pub fn with_timeout_next(refusal: Refusal) -> Refusal {
+    let cause = {
+        let detail = |key: &str| {
+            let found = refusal.details.iter().find(|(k, _)| k == key);
+            found.and_then(|(_, v)| v.as_str())
+        };
+        match (detail("reason"), detail("site"), detail("cause")) {
+            (_, _, Some(_)) => None,
+            (Some("timed_out"), Some("act.bound"), None) => Some(ACT_TIMEOUT_CAUSE),
+            (Some(REPLY_TIMEOUT), _, None) => Some(REPLY_TIMEOUT_CAUSE),
+            _ => None,
+        }
+    };
+    match cause {
+        Some(cause) => refusal.with("cause", cause).with("next", TIMEOUT_NEXT),
+        None => refusal,
+    }
+}
+
+/// Whether `exc`, an unfinished refusal of page op `op`, keeps the op's lease
+/// although `KEEP_LEASE` omits its code.
 ///
 /// Why: a click the worker stopped and answered `OutcomeUnknown` itself (it
 /// names a `reason`) ended before the reply, so its lease can still read what
-/// the click did (#12660). After any other op the tab's document and origin
-/// may have changed, so the lease is dropped as before.
-/// What: true only for `page_click` and `page_click_at` with code
-/// `OutcomeUnknown` and a `reason` detail; a lost reply carries no `reason`.
-/// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
-/// `an_unknown_navigate_naming_its_reason_drops_the_lease` in `tests/parity_pages.rs`.
-pub(crate) fn unknown_click_keeps_lease(op: &str, exc: &Refusal) -> bool {
-    // #12660: clicks only; a navigate or close_tab keeps its old drop.
-    matches!(op, "page_click" | "page_click_at")
-        && exc.code == "OutcomeUnknown"
-        && exc.details.iter().any(|(k, _)| k == "reason")
+/// the click did (#12660). A read the broker stopped waiting for changed
+/// nothing, so its lease must survive the stalled page too (#12660); so does a
+/// click's, since the worker ends every click at its 5 s bound, before the 8 s
+/// wait runs out. After any other op the tab's document and origin may have
+/// changed, or a mutating op may still be running, so the lease is dropped.
+/// What: true for `page_click` and `page_click_at` with code `OutcomeUnknown`
+/// and any `reason`; true for a non-[`MUTATING`] op whose reason is
+/// [`REPLY_TIMEOUT`]. A lost reply with no `reason`, and another mutating op's
+/// [`REPLY_TIMEOUT`], answer false.
+/// Test: `unfinished_clicks_and_reads_keep_their_lease`,
+/// `an_unknown_click_naming_its_reason_keeps_the_lease`,
+/// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
+/// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
+pub(crate) fn unfinished_keeps_lease(op: &str, exc: &Refusal) -> bool {
+    let reason = exc.details.iter().find(|(k, _)| k == "reason");
+    match reason.map(|(_, v)| v.as_str()) {
+        None => false,
+        // #12660: the broker stopped waiting; a read changed nothing, a click ended at its 5 s
+        // bound, another mutating op may still run.
+        Some(Some(REPLY_TIMEOUT)) if !MUTATING.contains(&op) => true,
+        // #12660: clicks only; a navigate or close_tab keeps its old drop.
+        Some(_) => matches!(op, "page_click" | "page_click_at") && exc.code == "OutcomeUnknown",
+    }
 }
 
 /// True for a short lowercase token (`[a-z0-9_.]`, 1 to 64 characters), the
@@ -323,6 +376,57 @@ mod tests {
         let mut loading = parse(&format!("{landing}false}}"));
         name_landed_access_next(&mut loading);
         assert_eq!(loading.get("next"), None);
+    }
+
+    // #12660: a timeout names why and what next; a cause the worker named, or another reason, is kept.
+    #[test]
+    fn timeouts_name_a_cause_and_next_step() {
+        let unknown = |reason: &str, site: &str| {
+            Refusal::new("OutcomeUnknown")
+                .with("reason", reason)
+                .with("site", site)
+        };
+        let act = with_timeout_next(unknown("timed_out", "act.bound"));
+        assert_eq!(
+            wire(&act),
+            format!(
+                r#"{{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","cause":"{ACT_TIMEOUT_CAUSE}","next":"{TIMEOUT_NEXT}"}}"#
+            )
+        );
+        let late = with_timeout_next(unknown(REPLY_TIMEOUT, "broker.wait"));
+        assert_eq!(
+            late.details.iter().find(|(k, _)| k == "cause"),
+            Some(&("cause".to_owned(), Json::from(REPLY_TIMEOUT_CAUSE)))
+        );
+        let wait = format!("within {} s", crate::peer_conn::PAGE_WAIT as i64);
+        assert!(REPLY_TIMEOUT_CAUSE.contains(&wait), "{REPLY_TIMEOUT_CAUSE}");
+        for same in [
+            unknown("click_not_witnessed", "act.witness"),
+            unknown("timed_out", "act.bound").with("cause", "x"),
+            Refusal::new("OutcomeUnknown"),
+        ] {
+            assert_eq!(with_timeout_next(same.clone()), same);
+        }
+    }
+
+    // #12660: a click keeps its lease whether the worker or the broker's wait stopped it; a read
+    // keeps it on a reply timeout; a navigate, or a lost reply naming no reason, drops it.
+    #[test]
+    fn unfinished_clicks_and_reads_keep_their_lease() {
+        let unknown = |reason: &str| Refusal::new("OutcomeUnknown").with("reason", reason);
+        let late_read = Refusal::new("BrowserDisconnected").with("reason", REPLY_TIMEOUT);
+        let cases = [
+            ("page_click", unknown(REPLY_TIMEOUT), true),
+            ("page_click_at", unknown(REPLY_TIMEOUT), true),
+            ("page_click", unknown("timed_out"), true),
+            ("page_read", late_read, true),
+            ("page_navigate", unknown(REPLY_TIMEOUT), false),
+            ("page_type", unknown(REPLY_TIMEOUT), false),
+            ("page_click", Refusal::new("OutcomeUnknown"), false),
+        ];
+        for (op, exc, keeps) in cases {
+            assert_eq!(unfinished_keeps_lease(op, &exc), keeps, "{op} {exc:?}");
+        }
     }
 
     #[test]

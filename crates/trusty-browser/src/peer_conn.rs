@@ -5,10 +5,16 @@
 //! have run and `BrowserDisconnected` for a read.
 //! What: [`Peer::page`] draws the id, writes `{"id","op","email","grant",...}`,
 //! waits 8 s and applies Python's reply rules; [`Peer::kill`] is
-//! `writer.close()`, which also ends the browser read loop.
-//! Test: `captured_exchanges_replay_byte_identically` (worker commands 0-2).
+//! `writer.close()`, which also ends the browser read loop. A reply that
+//! outlasts the wait no longer kills the connection (#12660): one busy tab
+//! must not drop every session's link, so its id is [`Peer::expire`]d and the
+//! late reply is dropped quietly. A reply for an id no command waits for is
+//! dropped too; only [`WEDGED_AFTER`] timeouts in a row end the connection.
+//! Test: `captured_exchanges_replay_byte_identically` (worker commands 0-2);
+//! `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`;
+//! `a_reply_no_command_waits_for_keeps_the_browser_link`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +34,25 @@ mod command;
 /// Seconds the broker waits for a worker reply (`PAGE_WAIT`).
 pub const PAGE_WAIT: f64 = 8.0;
 
+/// #12660: how many timed-out command ids a peer remembers, so their late replies are dropped.
+const EXPIRED_KEEP: usize = 64;
+
+/// #12660: reply timeouts in a row, with no reply between them, that end a
+/// worker connection: a worker that holds the socket open but never answers.
+pub const WEDGED_AFTER: u32 = 3;
+
+/// Reply bookkeeping under one lock, so an id moves from `pending` to
+/// `expired` in one step and a reply never finds it in neither (#12660).
+#[derive(Default)]
+struct Waits {
+    /// Commands waiting for a reply, by id.
+    pending: HashMap<String, oneshot::Sender<Json>>,
+    /// Ids whose wait ran out, newest last; a late reply to one is dropped.
+    expired: VecDeque<String>,
+    /// Reply timeouts since the last reply the worker sent.
+    timeouts: u32,
+}
+
 /// A connected, authenticated worker.
 pub struct Peer {
     /// Profile id.
@@ -43,7 +68,8 @@ pub struct Peer {
     /// The pairing row at handshake time (`Peer.row`).
     pub route: crate::pairing::Route,
     writer: tokio::sync::Mutex<OwnedWriteHalf>,
-    pending: Mutex<HashMap<String, oneshot::Sender<Json>>>,
+    // #12660: pending, expired and the timeout run share one lock (`Waits`).
+    waits: Mutex<Waits>,
     killed: Notify,
 }
 
@@ -64,6 +90,20 @@ fn lost(op: &str) -> Refusal {
     })
 }
 
+/// The refusal of page op `op` whose reply the broker stopped waiting for.
+///
+/// Why: the agent must learn the link stayed and, for a mutating op, that the
+/// action may or may not have run (#12660).
+/// What: `OutcomeUnknown` for a [`MUTATING`] op, else `BrowserDisconnected`,
+/// with reason `reply_timeout`, site `broker.wait`, a `cause` and a `next` step.
+/// Test: `a_reply_timeout_says_a_mutating_outcome_is_unknown`.
+fn reply_timeout(op: &str) -> Refusal {
+    let late = lost(op)
+        .with("reason", crate::refusal::REPLY_TIMEOUT)
+        .with("site", "broker.wait");
+    crate::refusal::with_timeout_next(late)
+}
+
 impl Peer {
     /// A peer for a finished handshake.
     pub fn new(
@@ -80,17 +120,14 @@ impl Peer {
             generation,
             route: route.clone(),
             writer: tokio::sync::Mutex::new(writer),
-            pending: Mutex::new(HashMap::new()),
+            waits: Mutex::new(Waits::default()),
             killed: Notify::new(),
         })
     }
 
     /// Close the connection: fail every pending command and stop the read loop.
     pub fn kill(&self) {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        self.waits().pending.clear();
         self.killed.notify_one();
     }
 
@@ -99,14 +136,71 @@ impl Peer {
         self.killed.notified().await;
     }
 
-    /// Deliver a worker reply; `false` when no command waits for that id.
+    fn waits(&self) -> std::sync::MutexGuard<'_, Waits> {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait for the reply to command `ident` on `tx`.
+    fn await_reply(&self, ident: String, tx: oneshot::Sender<Json>) {
+        self.waits().pending.insert(ident, tx);
+    }
+
+    /// Deliver a worker reply; `false` when no command waits or waited for that id.
+    ///
+    /// Why: a reply to an id this peer stopped waiting for is late, not foreign;
+    /// ending the connection for it would drop every session's link (#12660).
+    /// What: a known id gets the reply, dropped when its waiter is already gone;
+    /// an [`Peer::expire`]d id is consumed with the reply dropped; both reset the
+    /// timeout run. Any other id answers `false` and the caller drops it too.
+    /// Test: `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`,
+    /// `a_reply_racing_its_expiry_is_late_not_foreign`,
+    /// `a_reply_between_timeouts_resets_the_wedged_count`.
     pub fn deliver(&self, id: &str, reply: Json) -> bool {
-        let sender = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
-        sender.is_some_and(|s| s.send(reply).is_ok())
+        let mut waits = self.waits();
+        if let Some(sender) = waits.pending.remove(id) {
+            waits.timeouts = 0;
+            drop(waits);
+            // #12660: a waiter that just timed out (or was dropped) makes this reply late, not foreign.
+            let _ = sender.send(reply);
+            return true;
+        }
+        let late = waits.expired.iter().position(|e| e == id);
+        let late = late.and_then(|at| waits.expired.remove(at)).is_some();
+        if late {
+            // #12660: the worker answers, slowly; it is not wedged.
+            waits.timeouts = 0;
+        }
+        late
+    }
+
+    /// Stop waiting for `ident` and remember it, so its late reply is dropped
+    /// quietly; `true` when this ended the connection.
+    ///
+    /// Why: one busy tab must not drop every session's link, yet a worker that
+    /// never answers must not stay connected forever (#12660).
+    /// What: in one critical section moves a still-pending `ident` to expired
+    /// (keeping the newest [`EXPIRED_KEEP`]) and counts the timeout; the
+    /// [`WEDGED_AFTER`]th in a row calls [`Peer::kill`].
+    /// Test: `a_third_timeout_in_a_row_ends_a_wedged_worker`,
+    /// `a_reply_between_timeouts_resets_the_wedged_count`.
+    fn expire(&self, ident: &str) -> bool {
+        let wedged = {
+            let mut waits = self.waits();
+            // #12660: a reply delivered just as the wait ran out was no timeout.
+            if waits.pending.remove(ident).is_none() {
+                return false;
+            }
+            if waits.expired.len() >= EXPIRED_KEEP {
+                waits.expired.pop_front();
+            }
+            waits.expired.push_back(ident.to_owned());
+            waits.timeouts += 1;
+            waits.timeouts >= WEDGED_AFTER
+        };
+        if wedged {
+            self.kill();
+        }
+        wedged
     }
 
     /// One page command; returns the worker's `result` (or `null`).
@@ -115,13 +209,16 @@ impl Peer {
     /// What: a lost reply, or the worker's own `OutcomeUnknown` /
     /// `BrowserDisconnected`, is `OutcomeUnknown` for a mutating op else
     /// `BrowserDisconnected`, keeping (#12255) the worker's `UNFINISHED_FIELDS`
-    /// tokens; an unknown error name is `BrowserRefused`; a
+    /// tokens; (#12660) a wait that runs out keeps the connection and names
+    /// reason `reply_timeout`, and a timeout names its `cause` and `next` step
+    /// (`refusal::with_timeout_next`); an unknown error name is `BrowserRefused`; a
     /// known one keeps only `REFUSAL_FIELDS`, plus (#11808) a well-formed
     /// `frame` on any worker refusal; a wrong email is `IdentityMismatch`, a
     /// wrong tab `TabMismatch`.
     /// Test: `captured_exchanges_replay_byte_identically`,
     /// `a_refused_frame_action_is_audited_with_the_frame_origin`,
-    /// `an_unknown_click_outcome_names_its_site_and_where_it_landed`.
+    /// `an_unknown_click_outcome_names_its_site_and_where_it_landed`,
+    /// `a_timed_out_click_names_its_cause_and_next_step`.
     pub async fn page(
         &self,
         entropy: &dyn Entropy,
@@ -131,10 +228,7 @@ impl Peer {
     ) -> Result<Json, Refusal> {
         let ident = token_urlsafe(entropy, 18);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(ident.clone(), tx);
+        self.await_reply(ident.clone(), tx);
         let mut frame = Json::object([
             ("id", Json::from(ident.as_str())),
             ("op", Json::from(op)),
@@ -160,14 +254,24 @@ impl Peer {
                 return Err(lost(op));
             }
         };
-        self.forget_id(&ident);
         let observed = match observed {
             Ok(Ok(reply)) => reply,
-            _ => {
+            // #12660: a busy page outlasted the wait; the worker is still connected, so the
+            // connection, and every other session's link and lease on it, stays.
+            Err(_elapsed) => {
+                // #12660: the WEDGED_AFTER-th timeout in a row ended the link; say nothing of it staying.
+                if self.expire(&ident) {
+                    return Err(lost(op));
+                }
+                return Err(reply_timeout(op));
+            }
+            Ok(Err(_)) => {
+                self.forget_id(&ident);
                 self.kill();
                 return Err(lost(op));
             }
         };
+        self.forget_id(&ident);
         if observed.get("ok") != Some(&Json::Bool(true)) {
             let code = observed.get("error").and_then(Json::as_str);
             let Some(code) = code.filter(|c| PAGE_ERRORS.contains(c)) else {
@@ -187,7 +291,8 @@ impl Peer {
                         refusal = refusal.with(*k, v.clone());
                     }
                 }
-                refusal
+                // #12660: a timeout names its cause and what to do next.
+                crate::refusal::with_timeout_next(refusal)
             } else {
                 let mut refusal = Refusal::new(code);
                 for k in REFUSAL_FIELDS {
@@ -214,10 +319,7 @@ impl Peer {
     }
 
     fn forget_id(&self, ident: &str) {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(ident);
+        self.waits().pending.remove(ident);
     }
 
     /// Write a frame that is not a command (the hello acknowledgement).
@@ -226,3 +328,6 @@ impl Peer {
         write_frame(&mut *w, frame).await
     }
 }
+
+#[cfg(test)]
+mod tests;

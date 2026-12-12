@@ -264,8 +264,13 @@ async fn serve_peer(core: &Arc<Core>, peer: &Arc<Peer>, reader: &mut OwnedReadHa
             Ok(id) => id.to_owned(),
             Err(r) => return Stop::Refused(r),
         };
+        // #12660: a reply no command waits for (late past the remembered ids, or foreign) is
+        // dropped; ending the connection would drop every session's link and lease.
         if !peer.deliver(&id, reply) {
-            return Stop::Refused(Refusal::new("UnexpectedReply"));
+            eprintln!(
+                "trusty-browser: dropped a worker reply no command waits for (profile {})",
+                peer.profile
+            );
         }
     }
 }
