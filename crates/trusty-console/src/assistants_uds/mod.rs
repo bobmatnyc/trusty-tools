@@ -52,6 +52,9 @@ mod owner_token_tests;
 mod plan_writer_tests;
 #[cfg(all(test, unix))]
 mod plans_tests;
+// #13414: the startup report on the ask-socket directory.
+#[cfg(test)]
+mod socket_dir_report_tests;
 #[cfg(test)]
 mod tests;
 
