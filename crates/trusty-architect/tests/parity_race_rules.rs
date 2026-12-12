@@ -558,3 +558,92 @@ fn intake_record_unreadable_keeps_the_row_listed_and_counted() -> TestResult {
     assert!(text.contains("the intake second is not logged"), "{text}");
     Ok(())
 }
+
+/// One boundary case of the poller-only intake rule for `Z` (arrived
+/// 00:03:20, acked 00:04:10, read by the 00:04:05 cycle).
+struct Boundary {
+    name: &'static str,
+    /// The 00:03:00 cycle's intake read, or none.
+    prev: Option<(&'static str, &'static str)>,
+    /// The 00:04:05 cycle's intake read.
+    next: (&'static str, &'static str),
+    /// The listed class `Z` must carry.
+    class: &'static str,
+    /// A fragment of its reason.
+    why: &'static str,
+}
+
+/// #13397 critic round: pins each edge of `poller_verdict`. `Z` stays
+/// counted and is listed in every case; none excludes it.
+#[test]
+fn intake_record_boundaries_keep_z_listed_and_counted() -> TestResult {
+    let cases = [
+        Boundary {
+            name: "(a) ack in the read's start second",
+            prev: Some(("00:03:10.000", "00:03:10.020")),
+            next: ("00:04:10.400", "00:04:10.500"),
+            class: "possible race",
+            why: "earliest ack or reply 2023-11-15T00:04:10Z, in the second of the PM-intake read 2023-11-15T00:04:10.400Z-2023-11-15T00:04:10.500Z",
+        },
+        Boundary {
+            name: "(b) ack in the second after the read's end",
+            prev: Some(("00:03:10.000", "00:03:10.020")),
+            next: ("00:04:09.000", "00:04:09.999"),
+            class: "not a race",
+            why: "after the PM-intake read 2023-11-15T00:04:09.000Z-2023-11-15T00:04:09.999Z",
+        },
+        Boundary {
+            name: "(c) an intake read in the arrival's second",
+            prev: Some(("00:03:20.300", "00:03:20.400")),
+            next: ("00:04:15.000", "00:04:15.040"),
+            class: "possible race",
+            why: "in the second of the PM-intake read 2023-11-15T00:03:20.300Z-2023-11-15T00:03:20.400Z; which shadow cycle read it first is not logged",
+        },
+        Boundary {
+            name: "(d) the cycle before has no intake and spans the arrival",
+            prev: None,
+            next: ("00:04:15.000", "00:04:15.040"),
+            class: "possible race",
+            why: "the intake second is not logged",
+        },
+        Boundary {
+            name: "(e) an inverted record (ts after end)",
+            prev: Some(("00:03:10.000", "00:03:10.020")),
+            next: ("00:04:15.000", "00:04:14.000"),
+            class: "possible race",
+            why: "the intake second is not logged",
+        },
+    ];
+    for c in cases {
+        let dir = tempfile::tempdir()?;
+        fixture(dir.path(), true)?;
+        let mut reads = vec![(T0 + 240, read(c.next.0, c.next.1))];
+        if let Some((ts, end)) = c.prev {
+            reads.push((T0 + 180, read(ts, end)));
+        }
+        let rep = with_intake(dir.path(), &reads, None)?;
+        let text = parity::render(&rep);
+        let head = format!(
+            "  {}: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: ",
+            c.class
+        );
+        let line = text.lines().find(|l| l.starts_with(&head));
+        assert!(
+            line.is_some_and(|l| l.contains(c.why)),
+            "{}: {line:?}\n{text}",
+            c.name
+        );
+        let excluded = rep
+            .ack_races
+            .iter()
+            .any(|r| r.row.fingerprint.as_deref() == Some(Z));
+        assert!(!excluded, "{}: Z excluded\n{text}", c.name);
+        let counted = rep
+            .alerts_by_kind
+            .unmatched
+            .iter()
+            .any(|u| u.fingerprint.as_deref() == Some(Z));
+        assert!(counted, "{}: Z not counted\n{text}", c.name);
+    }
+    Ok(())
+}
