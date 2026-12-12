@@ -164,6 +164,13 @@ pub const ARCHIVE: &str = agent!("archive");
 /// The trusty-computer desktop control service.
 pub const COMPUTER: &str = agent!("computer");
 
+/// The perf-monitoring timer (#12742, every 15 min), installed by
+/// `scripts/perf_timer_install.sh` from `scripts/launchd/<label>.plist`.
+///
+/// #13411: registered so those shell and plist files may name it — they cannot
+/// import this constant, and the drift scan accepts only a [`SERVICES`] label.
+pub const PERF_MONITORING: &str = agent!("perf-monitoring");
+
 /// A launchd-managed service: its member name, canonical label, and the labels
 /// earlier installs used for the same service.
 ///
@@ -251,6 +258,14 @@ pub const SERVICES: &[Service] = &[
         sub_unit: None,
         label: CONSOLE,
         legacy: &["com.trusty.trusty-console"],
+    },
+    // #13411: a scripts/ timer, not a workspace crate; the member is the bare
+    // stem so `canonical_label` reproduces the label.
+    Service {
+        member: "perf-monitoring",
+        sub_unit: None,
+        label: PERF_MONITORING,
+        legacy: &[],
     },
 ];
 
