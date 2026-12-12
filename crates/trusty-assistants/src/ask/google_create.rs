@@ -23,8 +23,8 @@ use trusty_gworkspace::api::services::docs::core::create_document;
 use trusty_gworkspace::api::services::drive::files::manage_drive_file;
 use trusty_gworkspace::api::services::gmail::messages::compose_email;
 
-use super::calendar::STEERING_KEYS;
-use super::gw_backend::{
+use crate::ask::calendar::STEERING_KEYS;
+use crate::ask::gw_backend::{
     AccountSource, BackendError, accepted, account_refusal, backend_refusal, require_account,
     user_client,
 };
