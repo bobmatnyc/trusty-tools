@@ -19,6 +19,7 @@ use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::memory_read::{own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
+use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -295,9 +296,9 @@ async fn another_assistants_palace_is_refused() {
         results[0].contains("unexpected property 'palace'"),
         "{results:?}"
     );
-    // #13152: the forget is queued; its refusal at the turn's end is
+    // #13152: the forget is pending; its refusal at the turn's end is
     // `memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`.
-    assert!(results[1].contains("queued"), "{results:?}");
+    assert!(results[1].contains("pending"), "{results:?}");
     assert!(!results[2].contains("A's fact"), "{results:?}");
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
 }
@@ -346,7 +347,7 @@ async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
         &[("memory_forget", json!({"drawer_id": drawer}))],
     )
     .await;
-    assert!(results[0].contains("queued"), "{results:?}");
+    assert!(results[0].contains("pending"), "{results:?}");
     let (_, listed) = ask(
         &tmp,
         &a,
@@ -397,12 +398,16 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
         vec![(own, "Test marker is CEDAR-OTTER-1209-B".into())]
     );
     // #13152: on the ask path the turn's end removes the one drawer named.
+    // #13439: said plainly; the id stays in its own field.
+    // #13322: the model reads the result inside the untrusted-text fence.
+    let result: Value = serde_json::from_str(fenced_body(&results[0])).expect("a JSON result");
+    let outcome = result["outcome"].as_str().expect("an outcome");
     assert!(
-        results[0].contains(&format!(
-            "Earlier drawer {old_id} is removed when this turn ends"
-        )),
-        "{results:?}"
+        outcome.contains("The earlier version is removed after your reply"),
+        "{outcome}"
     );
+    assert!(!outcome.contains(old_id.as_str()), "{outcome}");
+    assert_eq!(result["replaces_pending"], json!([old_id]), "{result}");
 }
 
 /// Why: #13138 item 5 — the model replied "updated, expiring tonight" over
@@ -440,23 +445,72 @@ async fn a_write_result_states_what_was_replaced_and_whether_it_expires() {
     assert!(results[0].contains("nothing was saved"), "{results:?}");
     assert!(results[0].contains("no expiry was set"), "{results:?}");
     // A plain write adds and does not expire.
-    assert!(results[1].contains("Added as new drawer"), "{results:?}");
+    assert!(results[1].contains("Saved as a new fact"), "{results:?}");
     assert!(
-        results[1].contains("No earlier fact was replaced"),
+        results[1].contains("No earlier version was replaced"),
         "{results:?}"
     );
-    assert!(results[1].contains("No expiry was set"), "{results:?}");
+    assert!(results[1].contains("It does not expire"), "{results:?}");
     // A slot write replaces the slot's fact and expires when asked.
     assert!(
-        results[2].contains("in slot `test:marker/value`"),
+        results[2].contains("It replaces any earlier version of this fact"),
         "{results:?}"
     );
     assert!(
-        results[2].contains("Expires at 2026-12-10T05:00:00Z"),
+        results[2].contains("It expires at 2026-12-10T05:00:00Z"),
         "{results:?}"
     );
     let texts: Vec<_> = rows(&drawers).into_iter().map(|r| r.1).collect();
     assert_eq!(texts, ["Marker is OAK", "Marker is PINE"]);
+}
+
+/// Why: #13439 criterion 1 — the model repeated "Stored as drawer <id> in
+/// slot ..." to the owner. A save's outcome says what was saved in plain
+/// words, once, with no drawer, id, slot or palace term, and asks for a plain
+/// reply; the drawer id stays in the result's own field for a request for
+/// details.
+#[tokio::test]
+async fn a_saved_fact_result_reads_plainly_and_keeps_the_id_apart() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &[
+            ("memory_remember", json!({"text": "Parking spot is B12"})),
+            (
+                "memory_remember",
+                json!({"text": "Daughter is Ada", "fact_key": SLOT}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(results.len(), 2, "{results:?}");
+    let stored: Vec<String> = drawers
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|r| r.1.clone())
+        .collect();
+    for (text, id) in results.iter().zip(&stored) {
+        // #13322: the model reads the result inside the untrusted-text fence.
+        let result: Value = serde_json::from_str(fenced_body(text)).expect("a JSON result");
+        let outcome = result["outcome"].as_str().expect("an outcome");
+        let (said, how) = outcome
+            .split_once(" Tell the owner")
+            .expect("reply guidance");
+        assert!(said.starts_with("Saved"), "{outcome}");
+        assert_eq!(said.matches("Saved").count(), 1, "{outcome}");
+        assert!(!said.contains(id.as_str()), "{outcome}");
+        super::memory_forget_tests::assert_plain(said);
+        assert!(how.contains("plain words"), "{outcome}");
+        assert_eq!(result["result"]["id"], json!(id), "{result}");
+    }
 }
 
 /// Why: #12453 M47 — a home copied from `izzie` to `izzie2` carries izzie's

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 // #12453 M47: the argument contract, split out for the SLOC cap.
 #[path = "assistant_memory_args.rs"]
-mod args;
-use args::arguments;
+pub(crate) mod args;
+use args::{NOT_IN_PALACE, arguments};
 
 fn operation(name: &str) -> &str {
     name.rsplit("__").next().unwrap_or(name)
@@ -89,14 +89,14 @@ pub(super) enum Replaces {
     Refused,
     /// Removed right after the new fact is stored (#13138).
     Now,
-    /// Kept, and listed under [`REPLACES_QUEUED`] for the ask turn's end to
+    /// Kept, and listed under [`REPLACES_PENDING`] for the ask turn's end to
     /// settle beside its queued forgets (#13152).
     AtTurnEnd,
 }
 
 /// The remember result key naming the drawers a correction left for the
 /// ask turn's end to remove.
-pub(crate) const REPLACES_QUEUED: &str = "replaces_queued";
+pub(crate) const REPLACES_PENDING: &str = "replaces_pending";
 
 /// Whether `[tools].allow` `patterns` grant the memory tool `name`.
 ///
@@ -218,7 +218,7 @@ impl ToolExecutor for BoundMemory {
         // #12453 M47: forget takes a drawer id from `memory_list`; writes take a slot.
         // #13138: a write names the drawers it corrects (`replaces`).
         if operation(&self.name) == "memory_forget" {
-            return json!({"type":"function","function":{"name":self.name,"description":"Delete one drawer from this assistant's own memory by the drawer_id memory_list shows. Another assistant's drawer is refused.","parameters":{"type":"object","additionalProperties":false,"properties":{"drawer_id":{"type":"string"}},"required":["drawer_id"]}}});
+            return json!({"type":"function","function":{"name":self.name,"description":"Delete one drawer from this assistant's own memory by the drawer_id memory_list shows. Another assistant's drawer is refused. Tell the owner in plain words; mention drawers or ids only when asked for details.","parameters":{"type":"object","additionalProperties":false,"properties":{"drawer_id":{"type":"string"}},"required":["drawer_id"]}}});
         }
         let mut properties = if write {
             json!({"text":{"type":"string","minLength":1},"tags":{"type":"array","items":{"type":"string"}},"context":{"type":"string"},"room":{"type":"string"},"fact_key":{"type":"string","description":"Slot `<topic>:<subject>/<aspect>`, e.g. `person:daughter/name`. A later write to the same slot replaces this fact."},"expires_at":{"type":"string","description":"Optional RFC 3339 time the fact stops being current; needs fact_key, or the write is refused."},"replaces":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":10,"description":"To correct a fact stored without this fact_key: the drawer_ids (from memory_list) of its earlier versions, removed once this fact is stored."}})
@@ -230,7 +230,7 @@ impl ToolExecutor for BoundMemory {
         if !write {
             properties["palace"] = json!({"type":"string","description":"Defaults to this assistant; other palaces require cross-palace reads enabled."});
         }
-        json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
+        json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that, in plain words, with no drawer, id, slot or palace unless the owner asks for details. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
     }
     async fn execute(&self, args: Value) -> ToolResult {
         let _write_guard = if scope_for(&self.name) == "memory.write" {
@@ -360,8 +360,8 @@ async fn run_in_policy(
         // #13152: on the ask path the turn's end removes them, under the
         // one-drawer rule its queued forgets follow.
         if replaces == Replaces::AtTurnEnd {
-            result[REPLACES_QUEUED] = json!(plan.replaces);
-            result["outcome"] = json!(plan.outcome(&drawer, false));
+            result[REPLACES_PENDING] = json!(plan.replaces);
+            result["outcome"] = json!(plan.outcome(false));
             return ToolResult::ok(result.to_string());
         }
         // #13138: a correction removes the drawers it names, in the own palace.
@@ -384,7 +384,7 @@ async fn run_in_policy(
                 }
             }
         }
-        result["outcome"] = json!(plan.outcome(&drawer, true));
+        result["outcome"] = json!(plan.outcome(true));
     }
     ToolResult::ok(result.to_string())
 }
@@ -477,7 +477,7 @@ async fn call(
         // another assistant answers `not_found` and nothing is deleted.
         anyhow::ensure!(
             result.get("status").and_then(Value::as_str) == Some("deleted"),
-            "refused: that drawer is not in this assistant's palace: {result}"
+            "{NOT_IN_PALACE}: {result}"
         );
     }
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
