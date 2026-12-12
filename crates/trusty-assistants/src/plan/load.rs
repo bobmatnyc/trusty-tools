@@ -105,7 +105,7 @@ impl LoadTarget {
     }
 }
 
-/// The launchctl calls [`load`] makes; a fake stands in for it in tests.
+/// The launchctl calls [`load_recorded`] makes; a fake stands in for it in tests.
 pub trait Launchctl {
     /// Whether `launchctl print <service>` finds the job.
     fn is_loaded(&self, service: &str) -> Result<bool, LoadError>;
