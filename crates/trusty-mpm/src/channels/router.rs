@@ -16,6 +16,9 @@
 //! instance's socket and one reply in the DM's thread. A failed ask posts
 //! exactly one error reply. Channel bindings parse but route nothing yet:
 //! the source carries DMs only.
+//! Not yet for default-on: the ask runs inline in the effect, bounded by
+//! `ask_client::ASK_TIMEOUT` (45 s), so it delays the owner answers queued
+//! behind it; moving it off the effect is a follow-up to #13417.
 //! Test: `router_tests.rs`.
 
 pub mod ask_client;
