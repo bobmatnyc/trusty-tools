@@ -98,7 +98,7 @@ fn fixture(dir: &Path, phases: bool) -> TestResult<parity::Report> {
     let mut failed = record(T0 + 60, vec![], vec![]);
     failed.ok = false;
     failed.error = Some("exit Some(1)".to_owned());
-    let owner = vec![key("", "owner_answer", DSH), key("", "owner_answer", DSX)];
+    let owner = [DSH, DSX].map(|f| key("", "owner_answer", f)).to_vec();
     let mut last = record(T0 + 240, vec![key("tm-e", "ctx", "e1")], vec![]);
     last.ts = iso("00:04:05");
     let records = [
@@ -203,7 +203,7 @@ fn race_rules_count_and_list_an_ack_inside_the_shadow_cycle() -> TestResult {
 fn race_rules_exclude_an_owner_answer_answered_after_the_live_read() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true)?;
-    assert_eq!(rep.alerts.scheduler_only, 2, "Dsh out; Dsx, e1 in: {rep:?}");
+    assert_eq!(rep.alerts.scheduler_only, 2, "Dsh out: {rep:?}");
     let text = full(&rep);
     assert!(
         text.contains("owner_answer raced rows excluded (#11826): alerts 1, wakes 0\n"),
@@ -217,7 +217,10 @@ fn race_rules_exclude_an_owner_answer_answered_after_the_live_read() -> TestResu
         text.contains("owner_answer raced proof record (#11826): 1 rows excluded\n"),
         "{text}"
     );
-    assert!(!text.contains(&format!("{DSX}@2023-11-15T00:03:00Z -: proven")), "{text}");
+    assert!(
+        !text.contains(&format!("{DSX}@2023-11-15T00:03:00Z -: proven")),
+        "{text}"
+    );
     Ok(())
 }
 

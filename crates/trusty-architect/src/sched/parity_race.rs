@@ -1,0 +1,397 @@
+//! The `owner_answer` race, and the rows parity lists but still counts
+//! (#11826 Architect ruling, 2026-12-12 03:32Z).
+//!
+//! Why: a row leaves the match percent only when timestamps prove its race
+//! (the #11826 Dfp rule and the 2026-11-28 `owner_answer` ruling). A row
+//! whose race is only inferred, a row at the window's end edge and a live
+//! row in a failed shadow slot stay counted, but the report must show them.
+//! What: [`timeline`] reads each ok shadow cycle's start (the record's `ts`,
+//! else its slot) and end (`runs.jsonl`), the failed shadow slots, and each
+//! live cycle's owner-read bounds from `inbox/poll-phases.jsonl`.
+//! [`owner_races`] picks the scheduler-only `owner_answer` rows whose
+//! `answered_at` is later than the latest possible owner read of the last
+//! live cycle that may have started by the shadow cycle start; the shadow
+//! raised the row, so its read was at or after `answered_at`. [`edges`] and
+//! [`uncompared`] list the window-edge and failed-slot rows; [`summary`] and
+//! [`render`] print the counts and the rows.
+//! Test: `race_rules_exclude_an_owner_answer_answered_after_the_live_read`,
+//! `race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded`,
+//! `race_rules_list_edge_and_failed_run_rows_without_excluding_them`,
+//! `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::engine_run::POLL_JOB;
+use super::parity::{LiveAlert, LiveWake};
+use super::parity_ack::{AckRace, Evidence};
+use super::parity_kind::{ByKind, Unmatched};
+use super::shadow::ShadowRecord;
+use super::slot::parse_iso;
+use crate::classify::alerts::iso;
+
+/// The kind the owner-read rule applies to.
+pub const OWNER_ANSWER: &str = "owner_answer";
+
+/// The `fleet-poll.py` `cycle()` laps that run after the owner reads
+/// (`owner_answer_alerts` at :2948, lap `owner_alerts` at :2965).
+pub const AFTER_OWNER_LAPS: [&str; 7] = [
+    "deps",
+    "fleet_alerts",
+    "host",
+    "canaries",
+    "dedup_write",
+    "triage",
+    "wake",
+];
+
+/// Slack for the laps' 1 ms rounding, in ms.
+const LAP_SLACK_MS: i64 = 10;
+
+/// A listed row's class: an ack inside the shadow cycle.
+pub const POSSIBLE: &str = "possible race";
+/// A listed row's class: within one poll interval of the window's end.
+pub const EDGE: &str = "window edge";
+/// A listed row's class: a live row in a failed shadow slot.
+pub const FAILED_RUN: &str = "not compared (failed shadow run)";
+
+/// One ok shadow cycle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowCycle {
+    /// The slot, Unix seconds.
+    pub slot: i64,
+    /// The start: the record's `ts`, else its slot.
+    pub start: i64,
+    /// The end from `runs.jsonl`, when logged.
+    pub end: Option<i64>,
+    /// The join window, seconds.
+    pub interval: i64,
+}
+
+/// One live cycle's owner-read bounds, from a `poll-phases.jsonl` record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveRead {
+    /// The earliest the cycle can have started, ms: `ts - total`.
+    pub start_lo_ms: i64,
+    /// The record's `ts`, the cycle end truncated to the second.
+    pub end: i64,
+    /// The laps after the owner reads, ms.
+    pub after_ms: i64,
+    /// The latest the owner read can have been, ms: `ts + 1 s - after`.
+    pub read_hi_ms: i64,
+}
+
+/// What the race rules read besides the joined events.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Timeline {
+    /// The ok shadow cycles.
+    pub cycles: Vec<ShadowCycle>,
+    /// The failed shadow slots: slot, interval, why.
+    pub failed: Vec<(i64, i64, String)>,
+    /// The live cycles' owner-read bounds.
+    pub live_reads: Vec<LiveRead>,
+}
+
+/// One row the report lists and still counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// [`POSSIBLE`], [`EDGE`] or [`FAILED_RUN`].
+    pub class: &'static str,
+    /// `alerts` or `wakes`.
+    pub section: &'static str,
+    /// The row.
+    pub row: Unmatched,
+    /// The times that place it.
+    pub why: String,
+}
+
+impl Listed {
+    /// `<class>: <section> <side> <id>@<at> <session>: <why>`.
+    pub fn line(&self) -> String {
+        let (class, section, why) = (self.class, self.section, &self.why);
+        format!("{class}: {section} {}: {why}", head(&self.row))
+    }
+}
+
+/// `<side> <id>@<at> <session>`, `-` for a missing id or session.
+pub(crate) fn head(u: &Unmatched) -> String {
+    let side = if u.poller {
+        "poller-only"
+    } else {
+        "scheduler-only"
+    };
+    let id = u.fingerprint.as_deref().unwrap_or("-");
+    let session = if u.session.is_empty() {
+        "-"
+    } else {
+        &u.session
+    };
+    format!("{side} {id}@{} {session}", iso(u.ts as f64))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ` for Unix milliseconds.
+pub(crate) fn iso_ms(ms: i64) -> String {
+    let (secs, frac) = (iso(ms.div_euclid(1000) as f64), ms.rem_euclid(1000));
+    format!("{}.{frac:03}Z", secs.trim_end_matches('Z'))
+}
+
+/// Unix ms of a UTC ISO time with optional fraction (`Z` or `+00:00`);
+/// digits past the millisecond are cut, which only moves the time earlier.
+pub(crate) fn parse_ms(text: &str) -> Option<i64> {
+    let t = text
+        .strip_suffix('Z')
+        .or_else(|| text.strip_suffix("+00:00"))?;
+    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ms: i64 = format!("{frac:0<3}").get(..3)?.parse().ok()?;
+    Some(parse_iso(whole)? * 1000 + ms)
+}
+
+fn read_lines(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .map(|t| t.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// One `poll-phases.jsonl` record's bounds; `None` when `ts` or `total` is
+/// unreadable.
+fn live_read(line: &str) -> Option<LiveRead> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let end = parse_iso(v["ts"].as_str()?)?;
+    let total = v["total"].as_f64()?;
+    let phases = v["phases"].as_object()?;
+    let after: f64 = AFTER_OWNER_LAPS
+        .iter()
+        .filter_map(|k| phases.get(*k)?.as_f64())
+        .sum();
+    let ms = |s: f64| (s * 1000.0).round() as i64;
+    Some(LiveRead {
+        start_lo_ms: end * 1000 - ms(total) - LAP_SLACK_MS,
+        end,
+        after_ms: ms(after),
+        read_hi_ms: end * 1000 + 1000 - ms(after) + LAP_SLACK_MS,
+    })
+}
+
+/// The [`Timeline`] of `records` (every shadow record in the report), the
+/// `runs.jsonl` at `runs` and the `poll-phases.jsonl` files `phases`.
+///
+/// Why: the ruling proves a race only from logged times (#11826).
+/// What: an ok record is a [`ShadowCycle`] with its `runs.jsonl` end (the
+/// `poll` row with its slot and outcome `ok`). A failed record is a failed
+/// slot; so is a `poll` run neither `ok` nor `skipped` whose slot has no
+/// record, with the records' widest interval. Missing files read as empty.
+/// Test: `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
+pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Timeline {
+    let mut ends: HashMap<i64, i64> = HashMap::new();
+    let mut failed_runs = Vec::new();
+    for line in read_lines(runs) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let row = (v["slot"].as_i64(), v["end"].as_i64(), v["outcome"].as_str());
+        let (Some(slot), Some(end), Some(outcome)) = row else {
+            continue;
+        };
+        match (v["job"].as_str() == Some(POLL_JOB), outcome) {
+            (false, _) | (true, "skipped") => {}
+            (true, "ok") => {
+                ends.insert(slot, end);
+            }
+            (true, o) => failed_runs.push((slot, o.to_owned())),
+        }
+    }
+    let widest = records.iter().map(|r| r.interval_s as i64).max();
+    let cycles = records
+        .iter()
+        .filter(|r| r.ok)
+        .map(|r| ShadowCycle {
+            slot: r.slot,
+            start: parse_iso(&r.ts).unwrap_or(r.slot),
+            end: ends.get(&r.slot).copied(),
+            interval: r.interval_s as i64,
+        })
+        .collect();
+    let mut failed: Vec<(i64, i64, String)> = records
+        .iter()
+        .filter(|r| !r.ok)
+        .map(|r| {
+            let why = r.error.clone().unwrap_or_else(|| "failed".to_owned());
+            (r.slot, r.interval_s as i64, why)
+        })
+        .collect();
+    for (slot, outcome) in failed_runs {
+        let recorded = records.iter().any(|r| r.slot == slot);
+        if let (false, Some(iv)) = (recorded, widest) {
+            failed.push((slot, iv, outcome));
+        }
+    }
+    failed.sort();
+    let live_reads = phases
+        .iter()
+        .flat_map(|p| read_lines(p.as_path()))
+        .filter_map(|l| live_read(&l))
+        .collect();
+    Timeline {
+        cycles,
+        failed,
+        live_reads,
+    }
+}
+
+/// The scheduler-only `owner_answer` rows of one section the live owner
+/// read proves raced (#11826, 2026-11-28 `owner_answer` ruling).
+///
+/// Why: the shadow can read an answer the live poll read just before; the
+/// row leaves the comparison only when the times prove it.
+/// What: the row's fingerprint is `<id>@<answered_at>`; its shadow cycle is
+/// the ok cycle with its slot; the live cycle is the one with the latest
+/// `start_lo_ms` at or before that cycle's start. The row is raced when
+/// `answered_at` is later than that cycle's `read_hi_ms`. No phases record,
+/// no shadow cycle or an unreadable `answered_at` keeps the row in.
+/// Test: `race_rules_exclude_an_owner_answer_answered_after_the_live_read`,
+/// `race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded`.
+pub fn owner_races(section: &'static str, unmatched: &[Unmatched], t: &Timeline) -> Vec<AckRace> {
+    let mut out = Vec::new();
+    for u in unmatched.iter().filter(|u| !u.poller && u.kind == OWNER_ANSWER) {
+        let at = u.fingerprint.as_deref().and_then(|f| f.split_once('@'));
+        let Some(answered_ms) = at.and_then(|(_, a)| parse_ms(a)) else {
+            continue;
+        };
+        let Some(c) = t.cycles.iter().find(|c| c.slot == u.ts) else {
+            continue;
+        };
+        // #11826: the latest live cycle that may have started by the shadow
+        // start has the latest read bound, so the proof is the strictest.
+        let live = t
+            .live_reads
+            .iter()
+            .filter(|r| r.start_lo_ms <= c.start * 1000)
+            .max_by_key(|r| r.start_lo_ms);
+        if let Some(live) = live.filter(|r| answered_ms > r.read_hi_ms) {
+            out.push(AckRace {
+                section,
+                row: u.clone(),
+                evidence: Evidence::OwnerRead {
+                    answered_ms,
+                    live: live.clone(),
+                    shadow_start: c.start,
+                },
+            });
+        }
+    }
+    out
+}
+
+/// The counted unmatched rows within one poll interval of the window's end
+/// (the last ok cycle's slot plus its interval).
+/// Test: `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
+pub fn edges(alerts: &ByKind, wakes: &ByKind, t: &Timeline) -> Vec<Listed> {
+    let Some(last) = t.cycles.iter().max_by_key(|c| c.slot + c.interval) else {
+        return Vec::new();
+    };
+    let end = last.slot + last.interval;
+    let why = format!(
+        "within one poll interval ({} s) of the window end {}",
+        last.interval,
+        iso(end as f64)
+    );
+    let mut out = Vec::new();
+    for (section, b) in [("alerts", alerts), ("wakes", wakes)] {
+        for u in b.unmatched.iter().filter(|u| u.ts >= end - last.interval) {
+            out.push(Listed {
+                class: EDGE,
+                section,
+                row: u.clone(),
+                why: why.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// The live alerts and wakes in a failed shadow slot that no ok cycle's
+/// window covers: never compared, listed so none drops silently.
+/// Test: `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
+pub fn uncompared(live: &[LiveAlert], wakes: &[LiveWake], t: &Timeline) -> Vec<Listed> {
+    let covered = |ts: i64| {
+        t.cycles
+            .iter()
+            .any(|c| (c.slot..c.slot + c.interval).contains(&ts))
+    };
+    let rows = live
+        .iter()
+        .map(|a| {
+            let (s, k) = (a.key.session.clone(), a.key.kind.clone());
+            ("alerts", a.ts, s, k, a.fingerprint.clone())
+        })
+        .chain(wakes.iter().map(|w| {
+            let (s, k) = match (&w.key, &w.sk) {
+                (Some(k), _) => (k.session.clone(), k.kind.clone()),
+                (None, Some((s, k))) => (s.clone(), k.clone()),
+                (None, None) => (String::new(), "?".to_owned()),
+            };
+            let fp = w.key.as_ref().map(|k| k.fingerprint.clone());
+            ("wakes", w.ts, s, k, fp)
+        }));
+    let mut out = Vec::new();
+    for (section, ts, session, kind, fingerprint) in rows {
+        let slot = t
+            .failed
+            .iter()
+            .find(|(s, iv, _)| (*s..*s + *iv).contains(&ts));
+        if let (Some((slot, _, why)), false) = (slot, covered(ts)) {
+            out.push(Listed {
+                class: FAILED_RUN,
+                section,
+                row: Unmatched {
+                    poller: true,
+                    ts,
+                    session,
+                    kind,
+                    fingerprint,
+                },
+                why: format!(
+                    "in the failed shadow slot {} ({why}); no ok shadow cycle covers it",
+                    iso(*slot as f64)
+                ),
+            });
+        }
+    }
+    out
+}
+
+/// The always-printed lines: the `owner_answer` exclusions, their rule, and
+/// the listed counts.
+pub fn summary(owner: &[AckRace], listed: &[Listed]) -> String {
+    let n = |section: &str| owner.iter().filter(|r| r.section == section).count();
+    let c = |class: &str| listed.iter().filter(|l| l.class == class).count();
+    format!(
+        "owner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`); no phases record keeps the row in\nlisted, still counted (#11826): {POSSIBLE} {}, {EDGE} {}, {FAILED_RUN} {}\n",
+        n("alerts"),
+        n("wakes"),
+        c(POSSIBLE),
+        c(EDGE),
+        c(FAILED_RUN),
+    )
+}
+
+/// The `owner_answer` proof record, then every listed row.
+pub fn render(owner: &[AckRace], listed: &[Listed]) -> String {
+    let mut s = format!(
+        "owner_answer raced proof record (#11826): {} rows excluded\n",
+        owner.len()
+    );
+    for r in owner {
+        s += &format!("  {}\n", r.line());
+    }
+    s += &format!("listed rows, still counted (#11826): {}\n", listed.len());
+    for l in listed {
+        s += &format!("  {}\n", l.line());
+    }
+    s
+}
