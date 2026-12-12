@@ -176,13 +176,14 @@ impl ToolExecutor for LoggedTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         // #13138: the scoped account the call ran as, noted inside the dispatch.
-        let (result, account) = CALL_ACCOUNT
-            .scope(std::cell::RefCell::new(None), async {
-                let result = self.inner.dispatch(&self.name, args).await;
-                let account = CALL_ACCOUNT.try_with(|slot| slot.borrow_mut().take());
-                (result, account.ok().flatten())
-            })
-            .await;
+        let call = CALL_ACCOUNT.scope(std::cell::RefCell::new(None), async {
+            let result = self.inner.dispatch(&self.name, args).await;
+            let account = CALL_ACCOUNT.try_with(|slot| slot.borrow_mut().take());
+            (result, account.ok().flatten())
+        });
+        // #13419: each call is one timed step of the ask.
+        let step = format!("tool:{}", self.name);
+        let (result, account) = super::step_timing::timed(&step, call).await;
         let ok = matches!(result, ToolResult::Success { .. });
         let line = tool_call_log_line(&self.name, &self.server, ok, account.as_deref());
         tracing::info!("{line}");

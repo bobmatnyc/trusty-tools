@@ -151,6 +151,8 @@ pub mod skills;
 pub mod source_lookup;
 // #12860: a source label naming no document is credited to the conversation.
 pub mod source_labels;
+// #13419: per-step timing of a thread ask; one line for a slow one.
+mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
@@ -517,17 +519,17 @@ impl AskEngine {
         let clock = ask_timing::AskClock::start(self.home.id());
         if let Some(thread) = &self.thread {
             // #12453 M23: a thread replays its own turns, never ask-turns.jsonl.
-            return self
-                .ask_thread(
-                    thread,
-                    question,
-                    &instructions,
-                    &project_root,
-                    limits,
-                    cancel,
-                    &clock,
-                )
-                .await;
+            // #13419: its steps are timed; a slow one logs its slowest step.
+            return step_timing::recorded(self.ask_thread(
+                thread,
+                question,
+                &instructions,
+                &project_root,
+                limits,
+                cancel,
+                &clock,
+            ))
+            .await;
         }
         // #12453: loaded (once per engine) before the prompt, which names an
         // MCP tool only when this set loaded it (M24).
@@ -653,7 +655,7 @@ impl AskEngine {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
-        let mcp = self.mcp_tools(project_root).await?;
+        let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.
@@ -741,7 +743,8 @@ impl AskEngine {
         // #12832 (Dc4 UAT at 553b75d7e3): a timed-out ask logs one line.
         let rounds_before = assistant_rounds(&transcript);
         let started = tokio::time::Instant::now();
-        let output = match agent.run_with_transcript(&mut transcript, question).await {
+        let run = agent.run_with_transcript(&mut transcript, question);
+        let output = match step_timing::timed("model_loop", run).await {
             Ok(output) => output,
             Err(error) => {
                 if matches!(error, AgentLoopError::Timeout { .. }) {
@@ -760,22 +763,12 @@ impl AskEngine {
         let calls = calls.snapshot();
         // #12830: a run shows whether any tool was used, zero included.
         tracing::info!("ask: tool calls={}", calls.len());
-
-        // #12831: a cited file this ask could not read is not a source.
-        let answer = cited_sources::checked(output.content.trim(), &self.home, question, &calls);
-        // #12860: a source label naming no document is credited to the conversation.
-        let answer = source_labels::checked(&answer, &self.home, question, window, &calls).await;
-        // #12881: a coverage total no source read states is dropped.
-        let answer = coverage_totals::checked(&answer, &calls);
-        // #12881: a relayed task's status is the source's, never the model's words.
-        let answer = relayed_status::checked(&answer, &calls);
-        if answer.is_empty() {
-            return Err(AskError::EmptyAnswer);
-        }
-        // #12841: an answer ignoring the looked-up source never stands as built on it.
-        let answer = source_lookup::settle(&answer, &lookup, question, &calls);
+        // #13419: the post-model checks, moved out for the SLOC cap; each is timed.
+        let answer = self
+            .checked_answer(output.content.trim(), question, window, &lookup, &calls)
+            .await?;
         let turn = live_state::Turn { engine_read, calls };
-        Ok((answer.to_string(), turn))
+        Ok((answer, turn))
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].

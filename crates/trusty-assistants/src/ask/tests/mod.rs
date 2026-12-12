@@ -79,6 +79,8 @@ mod slack_read_tests;
 mod source_lookup_tests;
 // #12860: a source label must name a known source.
 mod source_labels_tests;
+// #13419: per-step timing of a thread ask; one line for a slow one.
+mod step_timing_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
 // #13322: the untrusted fence on outside tool results.
