@@ -153,14 +153,26 @@ fn stub_path(bins: &Path) -> std::ffi::OsString {
 
 /// An ask agent plist like the live ones, with `data` as its data dir.
 fn ask_agent(home: &Path, id: &str, data: Option<&Path>) {
+    let pairs: Vec<(&str, &Path)> = data
+        .map(|d| ("TRUSTY_DATA_DIR_OVERRIDE", d))
+        .into_iter()
+        .collect();
+    ask_agent_env(home, id, &pairs);
+}
+
+/// An ask agent plist like the live ones, setting each `(key, path)` pair.
+fn ask_agent_env(home: &Path, id: &str, pairs: &[(&str, &Path)]) {
     let dir = home.join("Library/LaunchAgents");
     std::fs::create_dir_all(&dir).expect("dir");
-    let env = data.map_or(String::new(), |d| {
-        format!(
-            "\t\t<key>TRUSTY_DATA_DIR_OVERRIDE</key>\n\t\t<string>{}</string>\n",
-            d.display()
-        )
-    });
+    let env: String = pairs
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "\t\t<key>{key}</key>\n\t\t<string>{}</string>\n",
+                value.display()
+            )
+        })
+        .collect();
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n{env}\t</dict>\n\t<key>Label</key>\n\t<string>com.trusty.assistants.ask.{id}</string>\n</dict>\n</plist>\n"
     );
@@ -241,4 +253,96 @@ fn install_agent_refuses_ask_agents_that_disagree() {
         .expect("install");
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("data dir"));
+}
+
+/// #13141: `--dry-run --load` prints the plist and the launchctl steps for
+/// each state, and writes and loads nothing.
+#[test]
+fn install_agent_load_dry_run_prints_the_steps_and_runs_nothing() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let out = common::ta(&home)
+        .args(["plan", "install-agent", "--dry-run", "--load"])
+        .env("PATH", &path)
+        .output()
+        .expect("dry run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        !home.path().join("Library").exists(),
+        "--dry-run writes nothing"
+    );
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    let bootstrap = format!("launchctl bootstrap gui/{}", id_u());
+    assert!(
+        stderr.contains(&format!("if not loaded: {bootstrap} {}", plist.display())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("if loaded: launchctl bootout gui/"),
+        "{stderr}"
+    );
+    // #13141: no load stamp yet, so the plist or ta counts as changed.
+    assert!(stderr.contains("the plist or ta is changed"), "{stderr}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("<key>Label</key>"));
+}
+
+/// This process's uid, read from `id -u`.
+fn id_u() -> String {
+    let out = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .expect("id -u");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// #13141: the runner's `TA_ASSISTANTS_DIR` is the live ask agents' one, so
+/// it reads the plan stores the ask daemons (and the console) write, and a
+/// different one in the installer's environment is refused.
+#[test]
+fn install_agent_takes_the_live_ask_agents_root() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let live = home.path().join("live-root");
+    for id in ["demo-a", "demo-b"] {
+        ask_agent_env(home.path(), id, &[("TA_ASSISTANTS_DIR", &live)]);
+    }
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+
+    let refused = common::ta(&home)
+        .args(["plan", "install-agent"])
+        .env("PATH", &path)
+        .env("TA_ASSISTANTS_DIR", home.path().join("other-root"))
+        .output()
+        .expect("refused");
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "a root other than the live one"
+    );
+    assert!(!plist.exists(), "a refused install writes nothing");
+
+    let out = common::ta(&home)
+        .args(["plan", "install-agent"])
+        .env("PATH", &path)
+        .output()
+        .expect("install");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let body = std::fs::read_to_string(&plist).expect("plist");
+    let want = format!(
+        "<key>TA_ASSISTANTS_DIR</key><string>{}</string>",
+        live.display()
+    );
+    assert!(body.contains(&want), "{body}");
 }
