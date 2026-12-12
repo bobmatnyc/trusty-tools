@@ -1,13 +1,16 @@
-//! The `owner_answer` race, and the rows parity lists but still counts
+//! The `owner_answer` race, and the rows parity lists
 //! (#11826 Architect ruling, 2026-12-12 03:32Z).
 //!
 //! Why: a row leaves the match percent only when timestamps prove its race
 //! (the #11826 Dfp rule and the 2026-11-28 `owner_answer` ruling). A row
-//! whose race is only inferred, a row at the window's end edge and a live
-//! row in a failed shadow slot stay counted, but the report must show them.
+//! whose race is only inferred, a row the logged times rule out as a race
+//! and a row at the window's end edge stay counted, but the report must show
+//! them. A live row in a failed or overrun shadow slot is listed too; the
+//! join never counted it (#13397).
 //! What: [`timeline`] reads each ok shadow cycle's start (the record's `ts`,
-//! else its slot) and end (`runs.jsonl`), the failed shadow slots, and each
-//! live cycle's owner-read bounds from `inbox/poll-phases.jsonl`.
+//! else its slot), end (`runs.jsonl`) and PM-intake read (#13397), the
+//! failed shadow slots, and each live cycle's owner-read bounds from
+//! `inbox/poll-phases.jsonl`.
 //! [`owner_races`] picks the scheduler-only `owner_answer` rows whose
 //! `answered_at` is later than the latest possible owner read of the last
 //! live cycle that may have started by the shadow cycle start; the shadow
@@ -17,6 +20,7 @@
 //! Test: `race_rules_exclude_an_owner_answer_answered_after_the_live_read`,
 //! `race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded`,
 //! `race_rules_list_edge_and_failed_run_rows_without_excluding_them`,
+//! `intake_record_unreadable_keeps_the_row_listed_and_counted`,
 //! `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`.
 
 use std::collections::HashMap;
@@ -56,6 +60,9 @@ pub const POSSIBLE: &str = "possible race";
 pub const EDGE: &str = "window edge";
 /// A listed row's class: a live row in a failed shadow slot.
 pub const FAILED_RUN: &str = "not compared (failed shadow run)";
+/// A listed row's class: the shadow's PM-intake read rules the ack race
+/// out (#13397).
+pub const NOT_A_RACE: &str = "not a race";
 
 /// One ok shadow cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +77,9 @@ pub struct ShadowCycle {
     pub interval: i64,
     /// The record's alerts as (session, kind) (#11826: dialog overrun).
     pub alerts: Vec<(String, String)>,
+    /// The PM-intake read's start and end, Unix ms; `None` when the record
+    /// has none or it does not parse (#13397).
+    pub intake: Option<(i64, i64)>,
 }
 
 /// One live cycle's owner-read bounds, from a `poll-phases.jsonl` record.
@@ -123,10 +133,10 @@ impl Timeline {
     }
 }
 
-/// One row the report lists and still counts.
+/// One row the report lists; every class but [`FAILED_RUN`] is counted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
-    /// [`POSSIBLE`], [`EDGE`] or [`FAILED_RUN`].
+    /// [`POSSIBLE`], [`NOT_A_RACE`], [`EDGE`] or [`FAILED_RUN`].
     pub class: &'static str,
     /// `alerts` or `wakes`.
     pub section: &'static str,
@@ -178,6 +188,16 @@ pub(crate) fn parse_ms(text: &str) -> Option<i64> {
     }
     let ms: i64 = format!("{frac:0<3}").get(..3)?.parse().ok()?;
     Some(parse_iso(whole)? * 1000 + ms)
+}
+
+/// A record's PM-intake read as (start, end) Unix ms; `None` when absent,
+/// unreadable or ending before it starts (#13397: the row then keeps
+/// today's rule, listed and counted).
+/// Test: `intake_record_unreadable_keeps_the_row_listed_and_counted`.
+pub(crate) fn intake_ms(r: &ShadowRecord) -> Option<(i64, i64)> {
+    let i = r.pm_intake.as_ref()?;
+    let (start, end) = (parse_ms(&i.ts)?, parse_ms(&i.end)?);
+    (start <= end).then_some((start, end))
 }
 
 /// Unix seconds of a shadow record's `ts`, `None` unless a whole UTC second.
@@ -275,6 +295,7 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
                 .iter()
                 .map(|a| (a.session.clone(), a.kind.clone()))
                 .collect(),
+            intake: intake_ms(r),
         })
         .collect();
     let mut failed: Vec<(i64, i64, String)> = records
@@ -446,7 +467,8 @@ pub fn edges(alerts: &ByKind, wakes: &ByKind, t: &Timeline) -> Vec<Listed> {
 }
 
 /// The live alerts and wakes in a failed shadow slot that no ok cycle's
-/// window covers: never compared, listed so none drops silently.
+/// window covers: never compared and never counted (the join's `in_scope`),
+/// listed so none drops silently.
 /// Test: `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
 pub fn uncompared(live: &[LiveAlert], wakes: &[LiveWake], t: &Timeline) -> Vec<Listed> {
     let covered = |ts: i64| {
@@ -497,23 +519,26 @@ pub fn uncompared(live: &[LiveAlert], wakes: &[LiveWake], t: &Timeline) -> Vec<L
 }
 
 /// The always-printed lines: the `owner_answer` exclusions, their rule, and
-/// the listed counts.
+/// the listed counts; [`FAILED_RUN`] rows are `not counted` (#13397).
+/// Test: `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
 pub fn summary(owner: &[AckRace], listed: &[Listed], unreadable: (u64, u64)) -> String {
     let n = |section: &str| owner.iter().filter(|r| r.section == section).count();
     let c = |class: &str| listed.iter().filter(|l| l.class == class).count();
     format!(
-        "proof inputs unreadable (#11826): poll-phases.jsonl {}, shadow start times {}\nowner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`) and no later than the shadow cycle's logged end; that live cycle must have ended within one poll interval of the shadow start; no phases record, a gap, or any unreadable proof input lists the row and keeps it counted\nlisted, still counted (#11826): {POSSIBLE} {}, {EDGE} {}, {FAILED_RUN} {}\n",
+        "proof inputs unreadable (#11826): poll-phases.jsonl {}, shadow start times {}\nowner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`) and no later than the shadow cycle's logged end; that live cycle must have ended within one poll interval of the shadow start; no phases record, a gap, or any unreadable proof input lists the row and keeps it counted\nlisted, still counted (#11826): {POSSIBLE} {}, {NOT_A_RACE} {}, {EDGE} {}\nlisted, not counted (#13397): {FAILED_RUN} {}\n",
         unreadable.0,
         unreadable.1,
         n("alerts"),
         n("wakes"),
         c(POSSIBLE),
+        c(NOT_A_RACE),
         c(EDGE),
         c(FAILED_RUN),
     )
 }
 
-/// The `owner_answer` proof record, then every listed row.
+/// The `owner_answer` proof record, then every listed row: the counted
+/// ones, then the [`FAILED_RUN`] ones, which are not counted (#13397).
 pub fn render(owner: &[AckRace], listed: &[Listed]) -> String {
     let mut s = format!(
         "owner_answer raced proof record (#11826): {} rows excluded\n",
@@ -522,8 +547,14 @@ pub fn render(owner: &[AckRace], listed: &[Listed]) -> String {
     for r in owner {
         s += &format!("  {}\n", r.line());
     }
-    s += &format!("listed rows, still counted (#11826): {}\n", listed.len());
-    for l in listed {
+    let (out, counted): (Vec<&Listed>, Vec<&Listed>) =
+        listed.iter().partition(|l| l.class == FAILED_RUN);
+    s += &format!("listed rows, still counted (#11826): {}\n", counted.len());
+    for l in counted {
+        s += &format!("  {}\n", l.line());
+    }
+    s += &format!("listed rows, not counted (#13397): {}\n", out.len());
+    for l in out {
         s += &format!("  {}\n", l.line());
     }
     s

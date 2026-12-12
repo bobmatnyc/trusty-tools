@@ -37,6 +37,7 @@ use super::cycle::{Sensors, Stopped, collect};
 use super::digest::WakeItem;
 use super::dry_keys::{alert_key_line, wake_key_lines};
 use super::host::HostProbe;
+use super::laps::write_or_warn;
 use super::lock::PollLock;
 use super::messages::MessageSink;
 use super::pyfmt::py_int;
@@ -242,6 +243,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             }
         };
         log.extend(found.log);
+        let mut laps = found.laps;
         let phase = |p: Phase| {
             move |source| RunError::Io {
                 what: format!("phase {p:?}"),
@@ -282,6 +284,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
         let (woken, logged) = self
             .triage
             .triage(&found.new, now, &mut next, self.hands_off());
+        laps.lap("triage");
         if self.dry_run {
             // See MB1595: the shadow's parity leaves these wakes out.
             let haiku = self.triage.haiku_woken();
@@ -328,6 +331,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             );
             watch_phrase = format!("{watch_phrase} {phrase}").trim_end().to_owned();
         }
+        laps.lap("wake");
         let line = format!(
             "panes={} new={} woken={} logged={logged} suppressed={} wake={wake} {}",
             found.watched,
@@ -352,6 +356,8 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             save_state(&path, &session.state)?;
             hook(Phase::StateSaved).map_err(phase(Phase::StateSaved))?;
         }
+        // #13397: diagnostics only; a failed write never fails the cycle.
+        write_or_warn(self.config, &laps, &mut session.phase_log_warned, log);
         Ok(CycleSummary {
             new: found.new,
             suppressed: found.suppressed,

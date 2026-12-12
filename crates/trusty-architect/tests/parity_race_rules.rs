@@ -242,15 +242,17 @@ fn race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded() -> TestResu
 }
 
 /// Rows within one poll interval of the window's end, and a live row in a
-/// failed shadow slot, are listed apart and keep their counts.
-/// Red on 9186fc5eff: no listed line or section.
+/// failed shadow slot, are listed apart and keep their counts; the failed
+/// slot's row was never counted and is labelled so.
+/// Red on 9186fc5eff: no listed line or section. #13397: red on e471b9e0c1,
+/// the header said the failed-slot row was still counted.
 #[test]
 fn race_rules_list_edge_and_failed_run_rows_without_excluding_them() -> TestResult {
     let dir = tempfile::tempdir()?;
     let rep = fixture(dir.path(), true)?;
     let text = full(&rep);
     assert!(
-        text.contains("listed, still counted (#11826): possible race 1, window edge 2, not compared (failed shadow run) 1\n"),
+        text.contains("listed, still counted (#11826): possible race 1, not a race 0, window edge 2\nlisted, not counted (#13397): not compared (failed shadow run) 1\n"),
         "{text}"
     );
     for line in [
@@ -421,5 +423,227 @@ fn race_rules_keep_a_pm_message_acked_before_it_arrived() -> TestResult {
     let text = parity::render(&rep);
     let head = format!("  possible race: alerts poller-only {W}@2023-11-15T00:03:05Z mcp:w: ");
     assert!(text.contains(&head), "{text}");
+    Ok(())
+}
+
+// --- #13397: the shadow's logged PM-intake read ------------------------------
+
+/// Rewrites the shadow log, setting `pm_intake` on the record of each slot,
+/// and `extra` (session, fingerprint) as a `pm_message` alert key on it.
+/// JSON edits only, so the test compiles against a record without the field.
+fn with_intake(
+    dir: &Path,
+    reads: &[(i64, serde_json::Value)],
+    extra: Option<(i64, &str, &str)>,
+) -> TestResult<parity::Report> {
+    let l = layout(dir);
+    let mut out = String::new();
+    for line in fs::read_to_string(l.shadow_log())?.lines() {
+        let mut v: serde_json::Value = serde_json::from_str(line)?;
+        for (slot, read) in reads {
+            if v["slot"].as_i64() == Some(*slot) {
+                v["pm_intake"] = read.clone();
+            }
+        }
+        if let Some((_, session, fp)) = extra.filter(|e| v["slot"].as_i64() == Some(e.0)) {
+            let k =
+                serde_json::json!({"session": session, "kind": "pm_message", "fingerprint": fp});
+            let a = serde_json::json!({"session": session, "kind": "pm_message"});
+            v["alert_keys"].as_array_mut().ok_or("alert_keys")?.push(k);
+            v["alerts"].as_array_mut().ok_or("alerts")?.push(a);
+        }
+        out += &format!("{v}\n");
+    }
+    fs::write(l.shadow_log(), out)?;
+    Ok(parity::load(&l, T0)?)
+}
+
+/// A logged intake read from `ts` to `end` (`HH:MM:SS.mmm`).
+fn read(ts: &str, end: &str) -> serde_json::Value {
+    serde_json::json!({"ts": iso(ts), "end": iso(end)})
+}
+
+/// #13397 AC2: `Z`'s ack (00:04:10) lands inside its shadow cycle
+/// (00:04:05-00:04:25) but before that cycle's logged intake read
+/// (00:04:15), so the read held it as answered: proven and excluded.
+/// Red on e471b9e0c1: `Z` stayed a possible race and was counted.
+#[test]
+fn intake_record_proves_an_ack_before_the_shadow_read() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let reads = [
+        (T0 + 180, read("00:03:10.000", "00:03:10.020")),
+        (T0 + 240, read("00:04:15.000", "00:04:15.040")),
+    ];
+    let rep = with_intake(dir.path(), &reads, None)?;
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(pm.map(|c| c.poller_only), Some(0), "X, Y, Z out: {rep:?}");
+    let text = parity::render(&rep);
+    let z = format!(
+        "  alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: proven: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, before the PM-intake read 2023-11-15T00:04:15.000Z-2023-11-15T00:04:15.040Z of the shadow cycle starting 2023-11-15T00:04:05Z, the first to read the queue after the arrival, so that read held it as answered\n"
+    );
+    assert!(text.contains(&z), "{text}");
+    assert!(
+        !text.contains("possible race: alerts poller-only"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// #13397 AC2: the logged intake read (00:04:08) came before `Z`'s ack
+/// (00:04:10), so the shadow read the message unacked: not a race, listed
+/// and counted.
+/// Red on e471b9e0c1: `Z` was listed as a possible race.
+#[test]
+fn intake_record_rules_out_an_ack_after_the_shadow_read() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let reads = [
+        (T0 + 180, read("00:03:10.000", "00:03:10.020")),
+        (T0 + 240, read("00:04:08.000", "00:04:08.500")),
+    ];
+    let rep = with_intake(dir.path(), &reads, None)?;
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(pm.map(|c| c.poller_only), Some(1), "Z counted: {rep:?}");
+    let text = parity::render(&rep);
+    let z = format!(
+        "  not a race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, after the PM-intake read 2023-11-15T00:04:08.000Z-2023-11-15T00:04:08.500Z of the shadow cycle starting 2023-11-15T00:04:05Z, the first to read the queue after the arrival; that read saw no ack\n"
+    );
+    assert!(text.contains(&z), "{text}");
+    assert!(
+        text.contains(
+            "listed, still counted (#11826): possible race 0, not a race 1, window edge 2\n"
+        ),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// #13397 AC2: a scheduler-only `pm_message` acked (00:03:02) before the
+/// logged intake read (00:03:10) of the shadow cycle that raised it: that
+/// read saw the ack, so the ack race cannot explain it. Listed, counted.
+/// Red on e471b9e0c1: the row was counted with no listed line.
+#[test]
+fn intake_record_rules_out_a_scheduler_only_row_acked_before_the_read() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let acks = dir.path().join("inbox/pm-acks.jsonl");
+    fs::write(
+        &acks,
+        fs::read_to_string(&acks)? + &ack_row("00:03:02", "V1"),
+    )?;
+    let reads = [(T0 + 180, read("00:03:10.000", "00:03:10.020"))];
+    let rep = with_intake(dir.path(), &reads, Some((T0 + 180, "mcp:v", "V1")))?;
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(pm.map(|c| c.scheduler_only), Some(1), "V1 counted: {rep:?}");
+    let text = parity::render(&rep);
+    let v = "  not a race: alerts scheduler-only V1@2023-11-15T00:03:00Z mcp:v: earliest ack or reply 2023-11-15T00:03:02Z, before the PM-intake read 2023-11-15T00:03:10.000Z-2023-11-15T00:03:10.020Z of the shadow cycle that raised it; that read saw the ack\n";
+    assert!(text.contains(v), "{text}");
+    Ok(())
+}
+
+/// #13397 fail-open: an intake record that does not parse is a missing
+/// record, so `Z` keeps today's rule: a possible race, listed and counted.
+#[test]
+fn intake_record_unreadable_keeps_the_row_listed_and_counted() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let bad = serde_json::json!({"ts": "x", "end": "2023-11-15T00:04:15Z"});
+    let rep = with_intake(dir.path(), &[(T0 + 240, bad)], None)?;
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(pm.map(|c| c.poller_only), Some(1), "Z counted: {rep:?}");
+    let text = parity::render(&rep);
+    let z = format!("  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: ");
+    assert!(text.contains(&z), "{text}");
+    assert!(text.contains("the intake second is not logged"), "{text}");
+    Ok(())
+}
+
+/// One boundary case of the poller-only intake rule for `Z` (arrived
+/// 00:03:20, acked 00:04:10, read by the 00:04:05 cycle).
+struct Boundary {
+    name: &'static str,
+    /// The 00:03:00 cycle's intake read, or none.
+    prev: Option<(&'static str, &'static str)>,
+    /// The 00:04:05 cycle's intake read.
+    next: (&'static str, &'static str),
+    /// The listed class `Z` must carry.
+    class: &'static str,
+    /// A fragment of its reason.
+    why: &'static str,
+}
+
+/// #13397 critic round: pins each edge of `poller_verdict`. `Z` stays
+/// counted and is listed in every case; none excludes it.
+#[test]
+fn intake_record_boundaries_keep_z_listed_and_counted() -> TestResult {
+    let cases = [
+        Boundary {
+            name: "(a) ack in the read's start second",
+            prev: Some(("00:03:10.000", "00:03:10.020")),
+            next: ("00:04:10.400", "00:04:10.500"),
+            class: "possible race",
+            why: "earliest ack or reply 2023-11-15T00:04:10Z, in the second of the PM-intake read 2023-11-15T00:04:10.400Z-2023-11-15T00:04:10.500Z",
+        },
+        Boundary {
+            name: "(b) ack in the second after the read's end",
+            prev: Some(("00:03:10.000", "00:03:10.020")),
+            next: ("00:04:09.000", "00:04:09.999"),
+            class: "not a race",
+            why: "after the PM-intake read 2023-11-15T00:04:09.000Z-2023-11-15T00:04:09.999Z",
+        },
+        Boundary {
+            name: "(c) an intake read in the arrival's second",
+            prev: Some(("00:03:20.300", "00:03:20.400")),
+            next: ("00:04:15.000", "00:04:15.040"),
+            class: "possible race",
+            why: "in the second of the PM-intake read 2023-11-15T00:03:20.300Z-2023-11-15T00:03:20.400Z; which shadow cycle read it first is not logged",
+        },
+        Boundary {
+            name: "(d) the cycle before has no intake and spans the arrival",
+            prev: None,
+            next: ("00:04:15.000", "00:04:15.040"),
+            class: "possible race",
+            why: "the intake second is not logged",
+        },
+        Boundary {
+            name: "(e) an inverted record (ts after end)",
+            prev: Some(("00:03:10.000", "00:03:10.020")),
+            next: ("00:04:15.000", "00:04:14.000"),
+            class: "possible race",
+            why: "the intake second is not logged",
+        },
+    ];
+    for c in cases {
+        let dir = tempfile::tempdir()?;
+        fixture(dir.path(), true)?;
+        let mut reads = vec![(T0 + 240, read(c.next.0, c.next.1))];
+        if let Some((ts, end)) = c.prev {
+            reads.push((T0 + 180, read(ts, end)));
+        }
+        let rep = with_intake(dir.path(), &reads, None)?;
+        let text = parity::render(&rep);
+        let head = format!(
+            "  {}: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: ",
+            c.class
+        );
+        let line = text.lines().find(|l| l.starts_with(&head));
+        assert!(
+            line.is_some_and(|l| l.contains(c.why)),
+            "{}: {line:?}\n{text}",
+            c.name
+        );
+        let excluded = rep
+            .ack_races
+            .iter()
+            .any(|r| r.row.fingerprint.as_deref() == Some(Z));
+        assert!(!excluded, "{}: Z excluded\n{text}", c.name);
+        let counted = rep
+            .alerts_by_kind
+            .unmatched
+            .iter()
+            .any(|u| u.fingerprint.as_deref() == Some(Z));
+        assert!(counted, "{}: Z not counted\n{text}", c.name);
+    }
     Ok(())
 }
