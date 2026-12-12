@@ -301,18 +301,24 @@ async fn a_remember_request_answered_done_with_no_write_gets_the_not_saved_line(
 
 /// Why: #13178 W3 marker one — "Remember my W3 test marker one ..." answered
 /// "Already have it ... already stored" after only a `memory_recall`.
-/// #13230: with no owner phrasing to decide, "already stored" reads as a
-/// recall of an earlier turn, as a true recall reply must; the guard cannot
-/// tell a false recall from a true one (known limit).
 #[tokio::test]
-async fn a_remember_request_answered_already_stored_is_read_as_a_recall() {
+async fn a_remember_request_answered_already_stored_gets_the_not_saved_line() {
     let question = "Remember my W3 test marker one: FERN-OTTER-1210-A.";
     let reply = "Already have it — your W3 test marker one is already stored.";
     let recall = ("memory_recall", json!({"query": "W3 test marker one"}));
     let origin = Some(AskOrigin::Cli);
     let (answer, _) = ask_to(question, origin, false, None, &[recall], reply).await;
-    assert!(answer.starts_with(reply), "{answer}");
-    assert!(!answer.contains(NOT_SAVED), "{answer}");
+    assert!(answer.ends_with(NOT_SAVED), "{answer}");
+}
+
+/// Why: #13230 — a store request may end in "?"; "Can you remember that
+/// ...?" answered "It's already stored." with no write is a false save.
+#[test]
+fn a_can_you_remember_request_answered_already_stored_gets_the_not_saved_line() {
+    let question = "Can you remember that my locker code is 4417?";
+    let reply = "It's already stored.";
+    let want = format!("{reply}\n\n{NOT_SAVED}");
+    assert_eq!(checked_for(reply, question, &[]), want);
 }
 
 /// Why: #13178 — the known limit of the reply-only guard: "Remember X" or
@@ -845,14 +851,20 @@ fn a_bare_acknowledgement_or_noted_after_another_write_is_unchanged() {
 
 /// Why: #13230 review (MEDIUM) — a recall of an earlier turn or a statement
 /// of where a file is claims no save in this turn; "I saved ..." does.
+/// "Already stored" answering a question, not a store request, is a recall.
 #[test]
 fn a_recall_or_file_location_reply_is_unchanged() {
-    for reply in [
-        "Your locker code is 4417 — it's already stored.",
-        "Your invoice is saved in Drive.",
+    for (question, reply) in [
+        (
+            "What is my locker code?",
+            "Your locker code is 4417 — it's already stored.",
+        ),
+        ("Where is my invoice?", "Your invoice is saved in Drive."),
     ] {
         assert_eq!(checked(reply, &[]), reply, "{reply}");
-        assert_eq!(checked(reply, &[succeeded("memory_recall")]), reply);
+        assert_eq!(checked_for(reply, question, &[]), reply, "{question}");
+        let read = [succeeded("memory_recall")];
+        assert_eq!(checked_for(reply, question, &read), reply, "{question}");
     }
     let reply = "I saved your invoice in Drive.";
     assert_eq!(checked(reply, &[]), format!("{reply}\n\n{NOT_SAVED}"));

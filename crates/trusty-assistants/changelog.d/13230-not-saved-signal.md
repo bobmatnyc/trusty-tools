@@ -11,5 +11,7 @@ Fixed
   or an unreadable result counts as not saved. A reply that is only an
   acknowledgement ("Done.", "Got it.", "Will do.", "Noted.") gets the line when
   no write of any kind succeeded, and stays unchanged after one, such as a
-  calendar create. A recall ("it's already stored") or a file location ("saved
-  in Drive") is not a save claim.
+  calendar create. A file location ("saved in Drive") is not a save claim.
+  "It's already stored" answering a question is a recall and gets no line;
+  answering a store request ("Remember my …", "Can you remember that …?")
+  with no save, it gets the line.
