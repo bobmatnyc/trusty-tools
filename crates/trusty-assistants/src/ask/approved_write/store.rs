@@ -21,10 +21,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use super::classes::{WriteClass, class_now};
+use super::classes::{WriteClass, class_now_for};
+use super::google::is_google_write;
 use super::is_gated_write;
 use super::runner::ActionRunner;
 use crate::ask::approval::payload_hash;
+use crate::ask::bound_account::run_as_approved;
 use crate::ask::owner_turns::AskTurn;
 use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
@@ -63,6 +65,9 @@ pub(crate) enum ActionRecord {
         instance: String,
         thread_id: String,
         session: String,
+        /// #13317: the bound account id (never a token) of a Google write.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// Written by `ta approve --yes` after Granted, before the run.
     Approved {
@@ -123,6 +128,9 @@ pub struct StoredAction {
     pub thread_id: String,
     /// The file session the registry was built for.
     pub session: String,
+    /// #13317: the account a Google write was proposed under; `None` for
+    /// any other write.
+    pub account: Option<String>,
     pub state: ActionState,
 }
 
@@ -133,6 +141,8 @@ pub struct ProposeRequest {
     pub args: Value,
     pub thread_id: String,
     pub session: String,
+    /// #13317: the bound account of a Google write; `None` otherwise.
+    pub account: Option<String>,
 }
 
 /// Why nothing was proposed, approved or run.
@@ -161,6 +171,20 @@ pub enum ActionError {
     /// terminal approves.
     #[error("write action `{id}` cannot be approved from inside an ask turn; nothing was approved")]
     InTurn { id: String },
+    /// #13317: the instance's Google account binding is not the one the
+    /// action was proposed under, or cannot be read now.
+    #[error(
+        "write action `{id}`: the Google account binding changed since it was proposed; \
+         nothing was run"
+    )]
+    BindingChanged { id: String },
+    /// #13317: a Google write whose proposal recorded no account (a line
+    /// from before #13317) cannot be held to one, so it never runs.
+    #[error(
+        "write action `{id}`: its proposal recorded no Google account, so it cannot be held \
+         to one; nothing was run; ask again to propose it under the bound account"
+    )]
+    NoRecordedAccount { id: String },
     /// The tool's class is now `refused`.
     #[error("write action `{id}`: `{tool}` is now refused by `[write_classes]`; nothing was run")]
     ClassRefused { id: String, tool: String },
@@ -225,6 +249,7 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                 instance,
                 thread_id,
                 session,
+                account,
                 ..
             } => {
                 out.entry(id.clone()).or_insert_with(|| StoredAction {
@@ -235,6 +260,7 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                     instance: instance.clone(),
                     thread_id: thread_id.clone(),
                     session: session.clone(),
+                    account: account.clone(),
                     state: ActionState::Pending,
                 });
             }
@@ -277,6 +303,7 @@ pub fn propose_blocking(
             && a.thread_id == request.thread_id
             && a.tool == request.tool
             && a.args_sha256 == args_sha256
+            && a.account == request.account
     }) {
         return Ok(open.clone());
     }
@@ -299,6 +326,7 @@ pub fn propose_blocking(
         instance: instance.clone(),
         thread_id: request.thread_id.clone(),
         session: request.session.clone(),
+        account: request.account.clone(),
     })
     .map_err(store_err)?;
     Ok(StoredAction {
@@ -309,6 +337,7 @@ pub fn propose_blocking(
         instance,
         thread_id: request.thread_id,
         session: request.session,
+        account: request.account,
         state: ActionState::Pending,
     })
 }
@@ -338,7 +367,7 @@ fn review(home: &AssistantHome, action: &StoredAction) -> String {
          Nothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
         id = shown(&action.id),
         tool = shown(&action.tool),
-        class = class_now(home, &action.tool).as_str(),
+        class = class_now_for(home, &action.tool, &action.args).as_str(),
         status = shown(&status),
         args = args.join("\n"),
         bin = env!("TA_BIN_NAME"),
@@ -389,13 +418,49 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
     if payload_hash(&action.args) != action.args_sha256 {
         return Err(ActionError::ArgsChanged { id });
     }
-    if class_now(home, &action.tool) == WriteClass::Refused {
+    // #13317: classed by the stored arguments, as the proposal was.
+    if class_now_for(home, &action.tool, &action.args) == WriteClass::Refused {
         return Err(ActionError::ClassRefused {
             id,
             tool: action.tool.clone(),
         });
     }
     Ok(())
+}
+
+/// Refuse a Google write whose account binding is not the one it was
+/// proposed under.
+///
+/// Why: #13317 — the owner approves a write on one account; it must never
+/// run on another after a rebind.
+/// What: any other write passes. A Google write with no recorded account (a
+/// line from before #13317) is [`ActionError::NoRecordedAccount`]; one whose
+/// `runner` binding is absent or another account is
+/// [`ActionError::BindingChanged`]. Nothing is written, so the action stays
+/// pending. The run itself is then held to the recorded account
+/// ([`run_as_approved`]).
+/// Test: `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`,
+/// `crate::ask::tests::google_writes_tests::a_google_proposal_with_no_recorded_account_is_refused`.
+fn check_binding(
+    home: &AssistantHome,
+    action: &StoredAction,
+    runner: &dyn ActionRunner,
+) -> Result<(), ActionError> {
+    if !is_google_write(&action.tool) {
+        return Ok(());
+    }
+    // #13317: fail closed on upgrade; the owner re-asks under the binding.
+    let Some(was) = &action.account else {
+        return Err(ActionError::NoRecordedAccount {
+            id: action.id.clone(),
+        });
+    };
+    match runner.bound_account(home) {
+        Ok(now) if *was == now => Ok(()),
+        _ => Err(ActionError::BindingChanged {
+            id: action.id.clone(),
+        }),
+    }
 }
 
 /// `ta approve <instance> <id> [--yes]` for a pending write action.
@@ -417,7 +482,10 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
 /// copy is [`ActionError::ArgsChanged`]; an `approved` line with the proof
 /// is appended; `runner` runs the approved copy; a `decided` line records
 /// the outcome. One approval asks for
-/// presence once; a decided action asks none.
+/// presence once; a decided action asks none. #13317: before the prompt
+/// and again under the lock, `check_binding` refuses a Google write whose
+/// account binding changed since the proposal, and the run is held to the
+/// recorded account where each tool resolves it ([`run_as_approved`]).
 /// Test: `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`,
 /// `crate::ask::tests::approved_write_tests::changed_arguments_are_refused_before_any_prompt`,
 /// `crate::ask::tests::approved_write_tests::a_non_granted_presence_approves_nothing`,
@@ -425,7 +493,9 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
 /// `crate::ask::tests::approved_write_tests::a_handoff_key_is_not_an_action`,
 /// `crate::ask::tests::approved_write_tests::args_rewritten_during_the_prompt_are_refused`,
 /// `crate::ask::tests::approved_write_tests::an_ask_turn_of_any_origin_cannot_approve`,
-/// `crate::ask::tests::approved_write_tests::a_stored_line_naming_a_self_gated_tool_is_refused`.
+/// `crate::ask::tests::approved_write_tests::a_stored_line_naming_a_self_gated_tool_is_refused`,
+/// `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`,
+/// `crate::ask::tests::google_writes_tests::a_rebind_after_the_approve_check_sends_nothing`.
 pub async fn approve_action_step(
     home: &AssistantHome,
     id: &str,
@@ -463,6 +533,7 @@ pub async fn approve_action_step(
         return Err(ActionError::Stopped(reason));
     }
     check(home, &action)?;
+    check_binding(home, &action, runner)?;
     // #13321: the presence check approves this copy, and only this copy runs.
     let approved = action;
     let sender = architect::sender(home.id());
@@ -497,6 +568,11 @@ pub async fn approve_action_step(
     {
         return Err(ActionError::ArgsChanged { id: id.to_string() });
     }
+    // #13317: a rebind or a rewritten account during the prompt runs nothing.
+    if again.account != approved.account {
+        return Err(ActionError::BindingChanged { id: id.to_string() });
+    }
+    check_binding(home, &approved, runner)?;
     log.append(ActionRecord::Approved {
         v: PENDING_ACTION_RECORD_VERSION,
         id: id.to_string(),
@@ -505,7 +581,9 @@ pub async fn approve_action_step(
     })
     .map_err(store_err)?;
     drop(log);
-    let result = runner.run(home, &approved).await;
+    // #13317: a rebind during the run's setup refuses where the tool
+    // resolves its account; the write runs on the recorded account or not at all.
+    let result = run_as_approved(approved.account.clone(), runner.run(home, &approved)).await;
     let outcome = if result.is_error() {
         ActionOutcome::Failed {
             error: result.content().chars().take(MAX_RESULT_CHARS).collect(),

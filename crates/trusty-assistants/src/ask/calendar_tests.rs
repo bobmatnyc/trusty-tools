@@ -298,3 +298,36 @@ async fn listing_returns_event_fields_as_data() {
         "a listing makes one call and writes nothing"
     );
 }
+
+/// #13317: an approved event with guests is created with those guests and
+/// no notification; a malformed guest list never reaches Google.
+#[tokio::test]
+async fn an_approved_guest_event_keeps_its_guests() {
+    let fake = Arc::new(RecordingCalendar::default());
+    let (_dir, tool) = tool(&alpha_row(""), fake.clone());
+    for guests in [
+        json!("guest@example.com"),
+        json!(["not an address"]),
+        json!(["@example.com"]),
+        json!([7]),
+        json!(vec!["g@example.com"; 51]),
+    ] {
+        let mut args = create_args();
+        args["attendees"] = guests.clone();
+        let text = error_text(&tool.execute(args).await);
+        assert!(text.contains("attendees"), "{guests}: {text}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+
+    let mut args = create_args();
+    args["attendees"] = json!([" guest@example.com "]);
+    let result = tool.execute(args).await;
+    assert!(!result.is_error(), "{result:?}");
+    let seen = fake.calls();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].fields["attendees"], json!(["guest@example.com"]));
+    assert_eq!(seen[0].fields["send_updates"], "none");
+    // No guests: the request is unchanged and carries no `send_updates`.
+    assert!(!tool.execute(create_args()).await.is_error());
+    assert!(fake.calls()[1].fields.get("send_updates").is_none());
+}

@@ -21,6 +21,8 @@ use trusty_code::tools::ToolResult;
 use super::store::StoredAction;
 use crate::ask::AskEngine;
 use crate::ask::about_me::AboutTurn;
+use crate::ask::bound_account::forced_account;
+use crate::ask::gw_backend::GWORKSPACE_PROVIDER;
 use crate::ask::owner_turns::{AskOrigin, AskTurn, in_turn};
 use crate::ask::tools::build_registry_direct;
 use crate::assistants::AssistantHome;
@@ -31,6 +33,18 @@ use crate::channels::accounts::ConfigAccountBinding;
 pub trait ActionRunner: Send + Sync {
     /// Run `action`'s stored tool with its stored arguments for `home`.
     async fn run(&self, home: &AssistantHome, action: &StoredAction) -> ToolResult;
+
+    /// The Google account `home`'s writes run as now, or why there is none.
+    ///
+    /// Why: #13317 — `ta approve` runs a Google write only under the binding
+    /// it was proposed under; this is the binding the run would use.
+    /// What: [`forced_account`] over the home's own `[gworkspace]` binding,
+    /// the one the run's tools resolve.
+    /// Test: `crate::ask::tests::google_writes_tests::an_approve_after_a_rebind_is_refused_and_runs_nothing`.
+    fn bound_account(&self, home: &AssistantHome) -> Result<String, String> {
+        let binding = ConfigAccountBinding::for_home(home);
+        forced_account(&binding, home.id().as_str(), GWORKSPACE_PROVIDER).map_err(|e| e.to_string())
+    }
 }
 
 /// The production runner: the instance's own tools, built in this process.

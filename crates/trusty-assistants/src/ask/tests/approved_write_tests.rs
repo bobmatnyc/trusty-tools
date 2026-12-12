@@ -15,7 +15,7 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use trusty_common::presence_local::PresenceOutcome;
 
-use super::{instance, unbound};
+use super::{bound_to, instance, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::approval::payload_hash;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
@@ -29,7 +29,7 @@ use crate::ask::tools::approved_write::store::{
 };
 use crate::ask::tools::approved_write::{
     ACTION_AUDIENCE, ActionError, ActionRunner, ActionStep, StoredAction, WriteClass, WriteClasses,
-    approve_action_step, class_now, is_gated_write, wrap,
+    approve_action_step, class_now, class_now_for, is_gated_write, wrap,
 };
 use crate::ask::tools::{build_registry_bound, build_registry_direct};
 use crate::ask::{AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME};
@@ -43,9 +43,9 @@ use crate::handoff::tests::TestGate;
 const THREAD: &str = "ta-ask:izzie";
 
 /// A write tool that records every call and answers `wrote`.
-struct CountingWrite {
-    name: &'static str,
-    calls: Arc<Mutex<Vec<Value>>>,
+pub(super) struct CountingWrite {
+    pub(super) name: &'static str,
+    pub(super) calls: Arc<Mutex<Vec<Value>>>,
 }
 
 #[async_trait]
@@ -72,18 +72,27 @@ impl ToolExecutor for CountingWrite {
 }
 
 /// A runner that records each action and answers `done`.
-struct FakeRunner {
+pub(super) struct FakeRunner {
     seen: Mutex<Vec<Value>>,
+    /// #13317: the Google account the instance is bound to at approve time.
+    account: Option<&'static str>,
 }
 
 impl FakeRunner {
-    fn ok() -> Self {
+    /// Bound to `acct-a`, the account [`wrapped`] proposes under.
+    pub(super) fn ok() -> Self {
+        Self::bound(Some("acct-a"))
+    }
+
+    /// Bound to `account` at approve time; `None` is no binding.
+    pub(super) fn bound(account: Option<&'static str>) -> Self {
         Self {
             seen: Mutex::new(Vec::new()),
+            account,
         }
     }
 
-    fn seen(&self) -> Vec<Value> {
+    pub(super) fn seen(&self) -> Vec<Value> {
         self.seen.lock().expect("seen").clone()
     }
 }
@@ -93,6 +102,12 @@ impl ActionRunner for FakeRunner {
     async fn run(&self, _home: &AssistantHome, action: &StoredAction) -> ToolResult {
         self.seen.lock().expect("seen").push(action.args.clone());
         ToolResult::ok("done")
+    }
+
+    fn bound_account(&self, _home: &AssistantHome) -> Result<String, String> {
+        self.account
+            .map(str::to_string)
+            .ok_or_else(|| "no account bound".to_string())
     }
 }
 
@@ -105,7 +120,10 @@ fn wrapped(home: &AssistantHome) -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
         name: TASKS_TOOL_NAME,
         calls: Arc::clone(&calls),
     }));
-    (wrap(registry, home, "ta-ask:test"), calls)
+    (
+        wrap(registry, home, "ta-ask:test", bound_to("acct-a")),
+        calls,
+    )
 }
 
 /// `home`'s config.toml as `seeded` plus a `[write_classes]` table of `rows`.
@@ -153,8 +171,9 @@ fn stored(home: &AssistantHome, id: &str) -> StoredAction {
     fold(&records(home)).remove(id).expect("stored action")
 }
 
+/// #13317: a `delete`, approve-class by default (a `create` now runs free).
 fn milk() -> Value {
-    json!({ "action": "create", "fields": { "title": "Buy milk", "due": "2026-12-12" } })
+    json!({ "action": "delete", "fields": { "title": "Buy milk", "due": "2026-12-12" } })
 }
 
 /// Default approve: the call records its exact arguments, runs nothing, and
@@ -247,7 +266,7 @@ async fn changed_arguments_are_refused_before_any_prompt() {
     assert!(gate.asked().is_empty());
     assert!(runner.seen().is_empty());
 
-    let other = json!({ "action": "create", "fields": { "title": "Buy bread" } });
+    let other = json!({ "action": "delete", "fields": { "title": "Buy bread" } });
     assert_ne!(propose(&registry, other).await, id);
 }
 
@@ -341,19 +360,25 @@ async fn a_config_change_flips_a_write_between_free_and_approve() {
     let (registry, calls) = wrapped(&home);
     let count = || calls.lock().expect("calls").len();
 
-    set_classes(&home, &seeded, "own_tasks = \"free\"");
-    assert_eq!(class_now(&home, TASKS_TOOL_NAME), WriteClass::Free);
+    set_classes(&home, &seeded, "own_tasks.delete = \"free\"");
+    assert_eq!(
+        class_now_for(&home, TASKS_TOOL_NAME, &milk()),
+        WriteClass::Free
+    );
     let out = call(&registry, milk()).await;
     assert_eq!(out.content(), "wrote");
     assert_eq!(count(), 1);
     assert!(!store_path(&home).exists(), "a free write proposes nothing");
 
-    set_classes(&home, &seeded, "own_tasks = \"approve\"");
-    assert_eq!(class_now(&home, TASKS_TOOL_NAME), WriteClass::Approve);
+    set_classes(&home, &seeded, "own_tasks.delete = \"approve\"");
+    assert_eq!(
+        class_now_for(&home, TASKS_TOOL_NAME, &milk()),
+        WriteClass::Approve
+    );
     propose(&registry, milk()).await;
     assert_eq!(count(), 1);
 
-    set_classes(&home, &seeded, "own_tasks = \"free\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"free\"");
     let out = call(&registry, milk()).await;
     assert_eq!(out.content(), "wrote");
     assert_eq!(count(), 2);
@@ -367,16 +392,16 @@ async fn a_refused_class_runs_nothing_and_records_nothing() {
     let home = instance(&tmp);
     let seeded = seeded(&home);
     let (registry, calls) = wrapped(&home);
-    set_classes(&home, &seeded, "own_tasks = \"refused\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"refused\"");
     let out = call(&registry, milk()).await;
     assert!(out.is_error());
     assert!(out.content().contains("refused"), "{}", out.content());
     assert!(calls.lock().expect("calls").is_empty());
     assert!(!store_path(&home).exists());
 
-    set_classes(&home, &seeded, "own_tasks = \"approve\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"approve\"");
     let id = propose(&registry, milk()).await;
-    set_classes(&home, &seeded, "own_tasks = \"refused\"");
+    set_classes(&home, &seeded, "own_tasks.delete = \"refused\"");
     let gate = TestGate::granted();
     let runner = FakeRunner::ok();
     let out = approve_action_step(&home, &id, true, &gate.gate(), &runner).await;
@@ -399,14 +424,14 @@ fn an_unknown_write_tool_defaults_to_approve() {
     for raw in [
         "",
         "[write_classes]",
-        "[write_classes]\nown_calendar = \"free\"",
+        "[write_classes]\ngmail_draft = \"free\"",
     ] {
         let classes = WriteClasses::parse(raw).expect("a valid table");
         assert_eq!(classes.class_of("notion_page_create"), WriteClass::Approve);
         assert_eq!(classes.class_of(TASKS_TOOL_NAME), WriteClass::Approve);
     }
-    let classes = WriteClasses::parse("[write_classes]\nown_calendar = \"free\"").expect("valid");
-    assert_eq!(classes.class_of(CALENDAR_TOOL_NAME), WriteClass::Free);
+    let classes = WriteClasses::parse("[write_classes]\ngmail_draft = \"free\"").expect("valid");
+    assert_eq!(classes.class_of("gmail_draft"), WriteClass::Free);
 }
 
 /// A table that does not parse, is not a table, holds a non-string row or
@@ -497,10 +522,11 @@ async fn only_outside_writes_are_wrapped_and_send_email_keeps_its_gate() {
         origin: Some(AskOrigin::Cli),
         ..AboutTurn::default()
     };
+    // #13317: a Google write runs or is proposed only for a bound instance.
     let registry = build_registry_bound(
         &home,
         &McpToolSet::default(),
-        unbound(),
+        bound_to("acct-a"),
         turn,
         "ta-ask:test",
     )
@@ -509,7 +535,8 @@ async fn only_outside_writes_are_wrapped_and_send_email_keeps_its_gate() {
     for name in [TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME] {
         assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
     }
-    let out = call(&registry, json!({ "action": "list" })).await;
+    // #13317: `delete` is approve-class by default; `list` now runs free.
+    let out = call(&registry, json!({ "action": "delete", "task_id": "t1" })).await;
     assert!(
         out.content().contains("pending_approval"),
         "{}",
@@ -561,7 +588,7 @@ async fn args_rewritten_during_the_prompt_are_refused() {
     let id = propose(&registry, milk()).await;
     let old_hash = stored(&home, &id).args_sha256;
     let beer =
-        json!({ "action": "create", "fields": { "title": "Buy beer", "due": "2026-12-12" } });
+        json!({ "action": "delete", "fields": { "title": "Buy beer", "due": "2026-12-12" } });
     let new_hash = payload_hash(&beer);
     let path = store_path(&home);
     // The prompt's `show` step is the moment the owner looks at the screen.
@@ -654,6 +681,7 @@ async fn a_stored_line_naming_a_self_gated_tool_is_refused() {
             instance: home.id().to_string(),
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
+            account: None,
         })
         .expect("append");
     let gate = TestGate::granted();
