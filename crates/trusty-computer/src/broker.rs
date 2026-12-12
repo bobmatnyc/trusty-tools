@@ -74,6 +74,9 @@ pub struct Inner<L: Launcher> {
     /// (pid, window_id) -> (tokens, fingerprint, allowed menu paths) of the
     /// last redacted snapshot (#11695: the menu paths gate `invoke_menu`).
     pub(crate) snaps: HashMap<(u32, u64), Snap>,
+    /// #13168: grant id -> its previous `get_window_state`, the diff baseline;
+    /// cleared with `snaps` and dropped with its grant.
+    pub(crate) ax_bases: HashMap<String, crate::ax_diff::Base>,
     /// False after a failed rescope or restart; a call then rescopes first.
     pub(crate) scope_ready: bool,
     pub(crate) consent: ConsentState,
@@ -129,6 +132,7 @@ impl<L: Launcher> Broker<L> {
                 lease: DesktopLease::new(),
                 journals: HashMap::new(),
                 snaps: HashMap::new(),
+                ax_bases: HashMap::new(),
                 scope_ready: false,
                 consent,
                 lockout_marker,
@@ -317,6 +321,7 @@ impl<L: Launcher> Broker<L> {
             (false, "grants") => inner.session_grants(rec, ctx, now),
             (false, "disconnect") => {
                 let moved = inner.lease.release(&ctx.session, now);
+                inner.ax_bases.clear();
                 inner.consent.unbind(&ctx.session);
                 let reply = inner.audited(rec, json!({"ok": true}));
                 inner.moved(moved, ctx);
@@ -326,6 +331,7 @@ impl<L: Launcher> Broker<L> {
             (false, "connect") => inner.connect(req, rec, ctx, now),
             (false, "release") => {
                 let moved = inner.lease.release(&ctx.session, now);
+                inner.ax_bases.clear();
                 let reply = inner.audited(rec, json!({"ok": true}));
                 inner.moved(moved, ctx);
                 reply
@@ -391,6 +397,7 @@ impl<L: Launcher> Inner<L> {
             .filter(|g| self.grants.live(g, now).is_err());
         if let Some(grant) = dead {
             self.journals.remove(&grant);
+            self.ax_bases.remove(&grant);
             let moved = self.lease.drop_grant(&grant, now);
             self.moved(moved, ctx);
         }
@@ -408,6 +415,7 @@ impl<L: Launcher> Inner<L> {
     pub(crate) fn moved(&mut self, holder: Option<Claim>, ctx: &Ctx) {
         let Some(claim) = holder else { return };
         self.snaps.clear();
+        self.ax_bases.clear();
         let mut rec = base(ctx, "lease_moved");
         rec.insert("holder".into(), json!(claim.session));
         rec.insert("grant".into(), json!(claim.grant));
@@ -427,6 +435,7 @@ impl<L: Launcher> Inner<L> {
         self.scope_ready = false;
         if self.supervisor.scope() != Some(scope) {
             self.snaps.clear();
+            self.ax_bases.clear();
         }
         let result = if self.supervisor.pid().is_none() {
             self.supervisor.start(scope).map(|_| ())
@@ -546,6 +555,7 @@ impl<L: Launcher> Inner<L> {
                 .map(|g| g.scope)
         });
         self.snaps.clear();
+        self.ax_bases.clear();
         self.scope_ready = false;
         let result = match (op, scope) {
             ("stop", _) => self.supervisor.stop().map(|()| Value::Null),
