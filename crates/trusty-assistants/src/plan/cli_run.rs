@@ -4,8 +4,9 @@
 //! What: `tick` ticks every home once and prints each run (with `--json`
 //! one object `{"runs": [...], "errors": [...]}`); `run` installs the
 //! SIGTERM/SIGINT handlers, prints one readiness line on stderr and runs
-//! [`super::run::run_loop`] until a signal, then exits 0; `install-agent`
-//! writes the launchd plist under `$HOME` (or prints it with `--dry-run`).
+//! [`super::run::run_loop`] on a store watch (#13293) until a signal, then
+//! exits 0; `install-agent` writes the launchd plist under `$HOME` (or prints
+//! it with `--dry-run`).
 //! Test: `tests/plan_cli.rs` — `tick_with_nothing_due_posts_nothing`,
 //! `plan_run_exits_zero_on_sigterm`,
 //! `install_agent_writes_the_plist_under_home_only`.
@@ -24,8 +25,9 @@ use super::load::{
     LoadStamp, LoadTarget, SystemLaunchctl, changed_since_load, current_uid, dry_run_lines,
     load_recorded, stamp_path,
 };
-use super::run::{RESCAN, run_loop};
+use super::run::{SAFETY_CHECK, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
+use super::watch::{NotifyWatch, StoreEvents};
 use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
 
 /// Print a tick's runs on stdout and its store errors on stderr.
@@ -69,13 +71,25 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
             _ = int.recv() => {}
         }
     };
+    // #13293 (Du6): the runner wakes on a plan-store change or a due plan;
+    // its one timer is the ten-minute safety check.
     eprintln!(
-        "{} plan run: watching {}; re-reads the plan stores at least every {}s",
+        "{} plan run: watching {}; wakes when a plan store changes or a plan is due, \
+         and re-reads the stores every {}s as a safety check",
         crate::cli::BIN_NAME,
         root.display(),
-        RESCAN.as_secs()
+        SAFETY_CHECK.as_secs()
     );
-    run_loop(&root, &poster, RESCAN, shutdown, print_report).await;
+    let watch = NotifyWatch::new(&root);
+    run_loop(
+        &root,
+        &poster,
+        StoreEvents::new(),
+        watch,
+        shutdown,
+        print_report,
+    )
+    .await;
     eprintln!("{} plan run: stopped", crate::cli::BIN_NAME);
     Ok(())
 }
