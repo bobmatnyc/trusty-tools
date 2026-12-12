@@ -639,7 +639,10 @@ fn config_save_preserves_channels_section() {
         "the console save must keep the channels section unchanged:\n{saved_text}"
     );
     // #13417: the channel router's sibling section survives the save too.
-    assert!(before.get("channel_router").is_some(), "fixture lost its section");
+    assert!(
+        before.get("channel_router").is_some(),
+        "fixture lost its section"
+    );
     assert_eq!(
         after.get("channel_router"),
         before.get("channel_router"),

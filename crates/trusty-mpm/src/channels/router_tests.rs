@@ -22,8 +22,8 @@ use trusty_channels::policy::Channel;
 use super::ask_client::{self, AskFailure};
 use super::config::{Match, RouterConfig, parse_router};
 use super::{
-    ASK_FAILED_TEXT, ROUTED_ANSWERED, ROUTED_ASK_AND_REPLY_FAILED, ROUTED_ASK_FAILED,
-    ROUTER_SENDER_REFUSED, RouterEnv, dispatch,
+    ASK_FAILED_TEXT, MAX_REPLY_CHARS, ROUTED_ANSWERED, ROUTED_ASK_AND_REPLY_FAILED,
+    ROUTED_ASK_FAILED, ROUTER_SENDER_REFUSED, RouterEnv, TRUNCATED_MARKER, dispatch, slack_safe,
 };
 use crate::channels::inbound::InboundEvent;
 use crate::channels::question_table::Conversation;
@@ -74,6 +74,8 @@ struct FakeRouter {
     binds: Option<bool>,
     ask_dir: PathBuf,
     reply_fails: bool,
+    /// #13417: when set, the ask answers this without a socket.
+    answer: Option<String>,
     table_reads: AtomicUsize,
     owner_calls: Mutex<Vec<InboundEvent>>,
     replies: Mutex<Vec<(Conversation, String)>>,
@@ -86,6 +88,7 @@ impl FakeRouter {
             binds: Some(false),
             ask_dir: ask_dir.to_path_buf(),
             reply_fails: false,
+            answer: None,
             table_reads: AtomicUsize::new(0),
             owner_calls: Mutex::new(Vec::new()),
             replies: Mutex::new(Vec::new()),
@@ -118,6 +121,9 @@ impl RouterEnv for FakeRouter {
     }
 
     async fn ask(&self, instance: &str, question: &str) -> Result<String, AskFailure> {
+        if let Some(answer) = &self.answer {
+            return Ok(answer.clone());
+        }
         let socket = ask_client::socket_path_in(&self.ask_dir, instance);
         ask_client::ask_socket(&socket, question, Duration::from_secs(5)).await
     }
@@ -399,7 +405,7 @@ fn ask_client_socket_path_follows_the_ta_spelling() {
 }
 
 /// 🔴 #13417: a routed ask is protocol 1 with the non-owner `chat` origin,
-/// so the turn can grant nothing.
+/// never the owner's `cli`.
 #[test]
 fn ask_client_request_is_protocol_1_with_the_chat_origin() {
     let line = ask_client::request_line("hello");
@@ -607,4 +613,32 @@ async fn failed_error_reply_still_settles_the_claim_once() {
         log.contains("Ev1") && log.contains(ROUTED_ASK_AND_REPLY_FAILED),
         "the outcome is not in the durable log: {log}"
     );
+}
+
+/// 🔴 #13417 C1: an answer longer than Slack accepts is cut at a character
+/// boundary to [`MAX_REPLY_CHARS`] plus [`TRUNCATED_MARKER`] and still goes
+/// out as exactly one reply; a two-byte character sits on the cut.
+#[tokio::test]
+async fn over_long_answer_is_cut_to_one_slack_safe_reply() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let mut router = FakeRouter::new(Ok(routing_on()), &tmp.path().join("no-daemon"));
+    // Characters MAX-1 and MAX are both U+00E9 (two bytes each).
+    let long = format!(
+        "{}\u{e9}\u{e9}{}",
+        "a".repeat(MAX_REPLY_CHARS - 1),
+        "b".repeat(50_000 - MAX_REPLY_CHARS - 1)
+    );
+    assert_eq!(long.chars().count(), 50_000);
+    router.answer = Some(long.clone());
+    let outcome = dispatch(&router, dm(ALLOWED, THREAD, "hello")).await;
+    assert_eq!(outcome, ROUTED_ANSWERED);
+    let replies = router.replies();
+    assert_eq!(replies.len(), 1, "one reply");
+    let text = &replies[0].1;
+    let body = text.strip_suffix(TRUNCATED_MARKER).expect("the marker");
+    assert_eq!(body.chars().count(), MAX_REPLY_CHARS);
+    assert!(body.ends_with('\u{e9}'), "cut inside a character");
+    assert!(long.starts_with(body));
+    assert!(text.chars().count() < 40_000, "over Slack's limit");
+    assert_eq!(slack_safe(ANSWER), ANSWER, "a short answer is unchanged");
 }
