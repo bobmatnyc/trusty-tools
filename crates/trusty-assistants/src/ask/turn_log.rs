@@ -29,7 +29,8 @@ pub const TURN_RECORD_VERSION: u32 = 1;
 /// Test: `super::tests::turn_log_tests::appended_turns_read_back_in_order`,
 /// `super::tests::turn_log_tests::a_record_with_asked_at_round_trips`,
 /// `super::tests::turn_log_tests::a_line_without_asked_at_still_reads`,
-/// `super::tests::turn_log_tests::a_line_without_origin_still_reads_and_one_with_it_round_trips`.
+/// `super::tests::turn_log_tests::a_line_without_origin_still_reads_and_one_with_it_round_trips`,
+/// `super::tests::turn_log_tests::a_line_with_a_null_or_absent_turn_id_still_reads`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnRecord {
@@ -49,6 +50,11 @@ pub struct TurnRecord {
     /// an unkeyed line keeps its old bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// See #12453 R2: a unique id per turn, so a forget run can name its turn
+    /// (#13235). [`TurnRecord::now`] sets it; absent or `null` on a line
+    /// written before the field existed, which still reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     /// #13138: the entry point the ask arrived through, from the engine's
     /// [`AskOrigin`] (the request's parsed `origin`, never the question or
     /// any other client text); `unknown` when the request named none. Absent
@@ -59,7 +65,9 @@ pub struct TurnRecord {
 
 impl TurnRecord {
     /// A record answered now; asked at the same instant until
-    /// [`TurnRecord::with_asked_at`] says otherwise (#13112).
+    /// [`TurnRecord::with_asked_at`] says otherwise (#13112). #12453 R2: it
+    /// carries a new UUID v4 `turn_id`.
+    /// Test: `super::tests::turn_log_tests::every_new_record_carries_a_distinct_turn_id`.
     pub fn now(question: &str, answer: &str) -> Self {
         let at = chrono::Utc::now().to_rfc3339();
         Self {
@@ -70,6 +78,8 @@ impl TurnRecord {
             answer: answer.to_string(),
             thread_key: None,
             origin: None,
+            // See #12453 R2: never null on a new record.
+            turn_id: Some(uuid::Uuid::new_v4().to_string()),
         }
     }
 

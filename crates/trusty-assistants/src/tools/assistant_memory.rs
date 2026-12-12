@@ -290,6 +290,26 @@ impl ToolExecutor for BoundMemory {
     }
 }
 
+/// trusty-memory's code for "the drawer was removed, but its audit record
+/// could not be written" (#13235, `CODE_UNAUDITED_REMOVAL`); `trusty_common`
+/// has no mirror of it.
+const UNAUDITED_REMOVAL_CODE: i64 = -32008;
+
+/// The start of a forget error whose drawer trusty-memory removed without an
+/// audit record; `ask::memory_forget` matches on it.
+pub(crate) const UNAUDITED_REMOVAL: &str = "Removed but not audited: trusty-memory removed the \
+     drawer but could not write its deletion record, so this removal could not be audited";
+
+/// Whether `e` is trusty-memory's [`UNAUDITED_REMOVAL_CODE`] answer (#13235).
+/// Test: `crate::ask::tests::memory_forget_tests::a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed`.
+fn unaudited_removal(e: &anyhow::Error) -> bool {
+    use trusty_common::memory_rpc::MemoryRpcError;
+    e.chain().any(|c| {
+        c.downcast_ref::<MemoryRpcError>()
+            .is_some_and(|rpc| rpc.code == UNAUDITED_REMOVAL_CODE)
+    })
+}
+
 /// `tool` with `args` under `policy`'s namespace: [`arguments`], then [`call`].
 /// A remember's `replaces` is handled as `replaces` says ([`Replaces`]).
 /// Test: `fact_key_writes_replace_and_plain_writes_accumulate`,
@@ -322,6 +342,10 @@ async fn run_in_policy(
     };
     let mut result = match call(socket, policy, &method, args).await {
         Ok(result) => result,
+        // #13235: removed, but its audit record was lost; never a plain failure.
+        Err(e) if method == "memory_forget" && unaudited_removal(&e) => {
+            return ToolResult::err(format!("{UNAUDITED_REMOVAL}: {e}"));
+        }
         Err(e) => return ToolResult::err(format!("Durable memory operation failed: {e}")),
     };
     if let Some(mut plan) = plan {
@@ -343,11 +367,21 @@ async fn run_in_policy(
         // #13138: a correction removes the drawers it names, in the own palace.
         for id in &plan.replaces {
             let forget = json!({"palace": policy.namespace, "drawer_id": id});
-            if let Err(e) = call(socket, policy, "memory_forget", forget).await {
-                return ToolResult::err(format!(
-                    "The new fact was stored as drawer {drawer}, but earlier drawer {id} was \
-                     not removed, so both are stored now; no correction is complete: {e}"
-                ));
+            match call(socket, policy, "memory_forget", forget).await {
+                Ok(_) => {}
+                // #13235: the earlier drawer is gone; only its record is missing.
+                Err(e) if unaudited_removal(&e) => {
+                    return ToolResult::err(format!(
+                        "The new fact was stored as drawer {drawer} and earlier drawer {id} \
+                         was removed. {UNAUDITED_REMOVAL}: {e}"
+                    ));
+                }
+                Err(e) => {
+                    return ToolResult::err(format!(
+                        "The new fact was stored as drawer {drawer}, but earlier drawer {id} was \
+                         not removed, so both are stored now; no correction is complete: {e}"
+                    ));
+                }
             }
         }
         result["outcome"] = json!(plan.outcome(&drawer, true));
