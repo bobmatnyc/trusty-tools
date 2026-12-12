@@ -291,6 +291,7 @@ pub mod mcp_session_env;
 pub mod mcp_test;
 // #12715: a session's trusty-* MCP server older than the installed binary.
 pub mod mcp_version_drift;
+pub mod mcp_version_drift_probe;
 pub mod mcp_version_drift_render;
 pub mod memory;
 pub mod memory_import;
