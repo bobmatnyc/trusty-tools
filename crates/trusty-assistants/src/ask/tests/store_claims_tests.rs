@@ -15,8 +15,11 @@ use serde_json::{Value, json};
 
 use super::memory_write_tests::home;
 use super::{Scripted, empty_servers, text, tool_call};
+use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
+use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
+use crate::ask::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET};
 use crate::ask::store_claims::{checked, checked_for};
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
@@ -820,7 +823,7 @@ async fn a_bare_acknowledgement_with_no_write_gets_the_not_saved_line() {
     for reply in ACKS {
         let want = format!("{reply}\n\n{NOT_SAVED}");
         assert_eq!(checked(reply, &[]), want, "{reply}");
-        let read = [succeeded("memory_recall")];
+        let read = [succeeded(&recall())];
         assert_eq!(checked(reply, &read), want, "{reply}");
         assert_eq!(checked(reply, &[remember(true, "")]), want, "{reply}");
     }
@@ -868,4 +871,44 @@ fn a_recall_or_file_location_reply_is_unchanged() {
     }
     let reply = "I saved your invoice in Drive.";
     assert_eq!(checked(reply, &[]), format!("{reply}\n\n{NOT_SAVED}"));
+}
+
+/// The trusty-memory recall as an ask's call log names it: a listed read.
+fn recall() -> String {
+    trusty_code::mcp::composed_name(MEMORY_SERVER, MEMORY_RECALL)
+}
+
+/// Why: #13230 review (HIGH) — "Done." after a successful `send_email`, or
+/// "Got it." after a Slack post or Drive create (an MCP tool the class table
+/// does not name), confirms that call; the owner must not see "not saved".
+#[test]
+fn an_acknowledgement_after_a_successful_send_or_unlisted_call_is_unchanged() {
+    let question = "Send Ann the agenda.";
+    let sent = [succeeded(SEND_EMAIL_TOOL_NAME)];
+    assert_eq!(checked_for("Done.", question, &sent), "Done.");
+    for call in [
+        slack_call("slack_post_message", true),
+        succeeded("mcp__gworkspace__create_drive_file"),
+    ] {
+        let calls = std::slice::from_ref(&call);
+        let name = &call.name;
+        assert_eq!(checked_for("Got it.", question, calls), "Got it.", "{name}");
+        assert_eq!(checked("Noted.", calls), "Noted.", "{name}");
+    }
+}
+
+/// Why: #13230 review (HIGH) — the ack check fails closed: a failed send, or
+/// a turn whose only successful call is a read, backs no acknowledgement.
+#[test]
+fn an_acknowledgement_after_a_failed_send_or_only_a_read_gets_the_not_saved_line() {
+    let want = format!("Done.\n\n{NOT_SAVED}");
+    let failed = ToolCallRecord {
+        ok: false,
+        text: "error: send refused".to_string(),
+        ..succeeded(SEND_EMAIL_TOOL_NAME)
+    };
+    assert_eq!(checked("Done.", &[failed]), want);
+    for read in [recall(), CONFLICTS_TOOL_NAME.to_string()] {
+        assert_eq!(checked("Done.", &[succeeded(&read)]), want, "{read}");
+    }
 }

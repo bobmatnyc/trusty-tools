@@ -17,7 +17,7 @@
 //! `memory_remember` backs a claim only when its result says the fact was
 //! stored ([`stored`]). A reply that is only an acknowledgement
 //! ([`ACK_ONLY`]) or opens on a bare "Noted" ([`BARE_NOTED`]) gets
-//! [`NOT_SAVED`] when no write of any kind succeeded. The owner's phrasing
+//! [`NOT_SAVED`] when no call that is not a read succeeded. The owner's phrasing
 //! is read for one reply shape only: "already stored" ([`ALREADY_STORED`])
 //! answering a store request ([`store_request`]) with no save.
 //! #13309: a sentence stating a Slack result or failure ([`SLACK_RESULT`])
@@ -34,7 +34,7 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::ToolRegistry;
 
 use super::SAVE_MARKDOWN_TOOL_NAME;
-use super::about_me::is_write_class;
+use super::about_me::{is_read_class, is_write_class};
 use super::live_state::{ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
 use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
@@ -166,7 +166,8 @@ static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
 /// A reply that is only an acknowledgement (#13230): "Done.", "Got it.",
 /// "Will do.", "Okay, I'll remember that.", "Sure thing.", "I've written
 /// that down". It claims whatever the owner asked, so with no successful
-/// write of any kind it gets [`NOT_SAVED`]; after any write it is unchanged.
+/// non-read call it gets [`NOT_SAVED`]; after a successful send, write or
+/// unlisted MCP call it is unchanged.
 /// What: the whole reply (own words, trimmed) is one or more acknowledgements
 /// with optional "ok", "okay", "sure", "alright", "great", "perfect" or
 /// "thanks" around them; a bare "OK" or "Sure." is no acknowledgement of a
@@ -189,7 +190,7 @@ static ACK_ONLY: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A bare "Noted" opening a sentence or following a dash ("Noted.", "Done —
 /// noted:", "Noted for later"). #13230: it backs no claim of a memory write
-/// by itself, so it counts only when no write of any kind succeeded; "Noted
+/// by itself, so it counts only when no non-read call succeeded; "Noted
 /// for Friday 3pm." after a calendar create is that write's confirmation.
 static BARE_NOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -441,8 +442,12 @@ pub(crate) fn checked_for<'a>(
 /// reply alone, by [`store_request`]: that reply with no [`SAVE_TOOLS`]
 /// success gets [`NOT_SAVED`], or [`NOT_REMEMBERED`] after another write.
 /// A reply that is only an acknowledgement ([`ACK_ONLY`]) is decided first:
-/// [`NOT_SAVED`] when no write of any kind succeeded, else unchanged. A bare
-/// "Noted" ([`BARE_NOTED`]) gets [`NOT_SAVED`] only when no write succeeded.
+/// [`NOT_SAVED`] when no non-read call succeeded, else unchanged. A bare
+/// "Noted" ([`BARE_NOTED`]) gets [`NOT_SAVED`] on the same test. A call
+/// backs either when [`stored`] accepts it and [`is_read_class`] does not
+/// class it as a read: a `send_email`, a `copy`, a write, and an unlisted
+/// (`None`) tool, which is an MCP tool the class table does not name, such
+/// as a Slack post or a Drive create, that may have changed something.
 /// #13309: an answer stating a Slack result or failure with no successful
 /// `slack-mcp` call ([`unbacked_slack_result`]) gets [`NO_SLACK_CALL`], and
 /// a search count with only other Slack calls succeeding gets
@@ -474,6 +479,8 @@ pub(crate) fn checked_for<'a>(
 /// `super::tests::store_claims_tests::a_can_you_remember_request_answered_already_stored_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_bare_acknowledgement_with_no_write_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_bare_acknowledgement_or_noted_after_another_write_is_unchanged`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_a_successful_send_or_unlisted_call_is_unchanged`,
+/// `super::tests::store_claims_tests::an_acknowledgement_after_a_failed_send_or_only_a_read_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_recall_or_file_location_reply_is_unchanged`,
 /// `super::tests::store_claims_tests::a_remember_or_correction_request_answered_noted_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::an_ordinary_question_is_not_flagged`,
@@ -505,16 +512,18 @@ pub(crate) fn qualified<'a>(
             .any(|c| stored(c) && names.contains(&c.name.as_str()))
     };
     let wrote = calls.iter().any(|c| stored(c) && is_write_class(&c.name));
-    // #13230: a bare acknowledgement is backed by any write, and only by one.
+    // #13230: an acknowledgement confirms whatever ran; any successful
+    // non-read call backs it, an unlisted MCP tool included.
+    let acted = calls.iter().any(|c| stored(c) && !is_read_class(&c.name));
     let line = if ACK_ONLY.is_match(own_words(kept).trim()) {
-        (!wrote).then_some(NOT_SAVED)
+        (!acted).then_some(NOT_SAVED)
     } else if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
         // #13178 criterion 1: only a successful `memory_remember` backs a store.
         Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
     } else if SAVE_CLAIM.is_match(&own) && !succeeded(SAVE_TOOLS) {
         // #13178 review: a calendar, task or forget write is no save.
         Some(NOT_SAVED)
-    } else if BARE_NOTED.is_match(&own) && !wrote {
+    } else if BARE_NOTED.is_match(&own) && !acted {
         // #13230: "Noted for Friday" may confirm a calendar write; with none it claims a note.
         Some(NOT_SAVED)
     } else if ALREADY_STORED.is_match(&own) && store_request(question) && !succeeded(SAVE_TOOLS) {
