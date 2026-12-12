@@ -16,7 +16,9 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use super::content_step::{CommandRunner as _, ProcessRunner, PROBE_DEADLINE};
 
 /// The interpreter the Architect scripts run under.
 pub const PYTHON: &str = "python3";
@@ -42,32 +44,43 @@ pub fn required(mpm_selected: bool, service_enabled: bool) -> bool {
 /// Checks for a usable python3 on `path_var`; `Err` is the one refusal line.
 ///
 /// Why: see the module doc.
-/// What: `which_in` resolves [`PYTHON`] on `path_var` (never the host's
-/// default search), then runs it with [`VERSION_PROBE`]. Not found, a failed
-/// spawn, or a non-zero probe each return one line, prefixed `tctl install:`,
-/// naming python3 and how to get it. Never panics.
+/// What: [`check_within`] with the content step's [`PROBE_DEADLINE`] (10 s).
 /// Test: `a_missing_python3_stops_tctl_install_before_anything_is_placed_13349`,
 /// `a_present_python3_lets_tctl_install_reach_the_prereq_phase_13349`,
 /// `a_python3_older_than_3_9_stops_tctl_install_13349`.
 pub fn check(path_var: Option<&OsStr>, cwd: &Path) -> Result<(), String> {
+    check_within(path_var, cwd, PROBE_DEADLINE)
+}
+
+/// [`check`] with the probe's deadline as a seam.
+///
+/// What: `which_in` resolves [`PYTHON`] on `path_var` (never the host's
+/// default search), then runs it with [`VERSION_PROBE`] through
+/// [`ProcessRunner`], which kills and reaps it at `limit`. Not found, a
+/// failed spawn, a timeout or a non-zero probe each return one line,
+/// prefixed `tctl install:`, naming python3 and how to get it. Fails closed:
+/// only a probe that exits 0 in time is `Ok`. Never panics.
+/// Test: `a_python3_that_never_answers_fails_closed_within_the_deadline_13349`.
+pub fn check_within(path_var: Option<&OsStr>, cwd: &Path, limit: Duration) -> Result<(), String> {
     let Ok(python) = which::which_in(PYTHON, path_var, cwd) else {
         return Err(format!(
             "tctl install: {PYTHON} not found on PATH; trusty-mpm's Architect setup \
              (`tm fleet init`) needs it; {HOW_TO_GET}"
         ));
     };
-    let probe = Command::new(&python)
-        .args(["-c", VERSION_PROBE])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    // #13349 critic HIGH: a blocking python3 (pyenv shim, macOS CLT stub) must not hang install.
+    let probe = ProcessRunner::with_deadline(limit).run(&python, &["-c", VERSION_PROBE]);
     match probe {
-        Ok(status) if status.success() => Ok(()),
+        Ok(out) if out.success => Ok(()),
         Ok(_) => Err(format!(
             "tctl install: {PYTHON} at {} is older than {MIN_VERSION}, which trusty-mpm's \
              Architect setup needs; {HOW_TO_GET}",
             python.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(format!(
+            "tctl install: {PYTHON} at {} did not answer within {}s; {HOW_TO_GET}",
+            python.display(),
+            limit.as_secs()
         )),
         Err(e) => Err(format!(
             "tctl install: {PYTHON} at {} could not run ({e}); {HOW_TO_GET}",
@@ -103,5 +116,52 @@ mod tests {
         assert!(err.contains("python3 not found on PATH"), "{err}");
         assert!(err.contains("apt-get install python3"), "{err}");
         assert_eq!(err.lines().count(), 1, "{err}");
+    }
+
+    /// Why: a python3 that blocks (a pyenv shim on a lock, the macOS CLT
+    /// stub's dialog) hung `tctl install` before anything was placed.
+    /// What: a python3 stub that records its pid and `exec`s `sleep 30`;
+    /// [`check_within`] with a 1 s deadline must fail closed with the timeout
+    /// line well inside 10 s, and the stub must be gone afterwards.
+    /// Test: This is the test.
+    #[cfg(unix)]
+    #[test]
+    fn a_python3_that_never_answers_fails_closed_within_the_deadline_13349() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        let stub = dir.path().join(PYTHON);
+        let body = format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pid_file.display()
+        );
+        std::fs::write(&stub, body).expect("write stub");
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let started = std::time::Instant::now();
+        let err = check_within(
+            Some(dir.path().as_os_str()),
+            dir.path(),
+            Duration::from_secs(1),
+        )
+        .expect_err("a silent python3 must fail closed");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "bounded: {:?}",
+            started.elapsed()
+        );
+        assert!(err.contains("did not answer within 1s"), "{err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+
+        let pid = std::fs::read_to_string(&pid_file).expect("the stub ran");
+        let alive = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("kill -0 {}", pid.trim())])
+            .status()
+            .expect("run kill -0");
+        assert!(
+            !alive.success(),
+            "the stub (pid {}) must be killed",
+            pid.trim()
+        );
     }
 }
