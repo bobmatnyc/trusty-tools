@@ -7,7 +7,8 @@
 //! `apply_score_adjustments`, `inject_entity_exact_match`, `apply_mmr_rerank`,
 //! and the free-function helpers `merge_grep_lane` / `resolve_branch_set`.
 //! Per-lane fetch/embed helpers live in `lanes`; KG expansion in `kg`;
-//! result materialisation in `materialize`.
+//! result materialisation in `materialize`; the semantic stage's
+//! vector-only path in `vector_only` (#13406).
 //! Test: covered by every `test_search_*`, `test_kg_*`, and intent-routing
 //! test in `indexer::tests`.
 
@@ -22,6 +23,7 @@ pub(crate) mod lexical_lane;
 pub(crate) mod materialize;
 pub(crate) mod path_filter;
 pub(crate) mod timings;
+mod vector_only;
 
 // #10195: moved to `lanes` to keep this file under the 500-SLOC cap.
 pub(crate) use lanes::merge_grep_lane;
@@ -308,9 +310,9 @@ impl CodeIndexer {
         // Staged-pipeline lane selector (issue #109, Phase 1; extended #138).
         let lexical_only = matches!(query.stage, Some(super::SearchStage::Lexical));
         let semantic_lane = matches!(query.stage, Some(super::SearchStage::Semantic));
-        let graph_lane = matches!(query.stage, Some(super::SearchStage::Graph));
-        let force_kg = graph_lane;
-        let skip_kg = lexical_only || semantic_lane;
+        let force_kg = matches!(query.stage, Some(super::SearchStage::Graph));
+        // #13406: semantic returns from `vector_only` below, so only the
+        // lexical stage reaches the KG step below and skips it.
 
         // #10195: one clock read per stage change; `finish` totals them.
         let mut clock = StageClock::start(QueryPhase::Embed, rehydrate_ran, self.hnsw_promotions());
@@ -333,6 +335,19 @@ impl CodeIndexer {
         // add candidates. Both default to the behaviour before #9258.
         let lex_want = query.lexical_want(want)?;
         let ripgrep_on = query.ripgrep_lane_on();
+        // #9404: the file-type, docstring and `exclude_archived` filters run
+        // inside materialisation, before the `top_k` cut, so deeper candidates
+        // backfill the page.
+        let filters = PageFilters {
+            file_mode: hard_file_filter(&intent, effective_mode),
+            drop_docstrings: matches!(effective_mode, super::SearchMode::Code),
+            drop_archived: query.exclude_archived,
+        };
+        // #13406: semantic means vector only — no BM25, grep, RRF, entity
+        // injection, MMR, KG or exact-literal floor.
+        if semantic_lane {
+            return self.vector_only(query, embedding, filters, clock).await;
+        }
         // Issue #3401: a single path/repo predicate, threaded into every lane
         // BEFORE that lane's own internal truncation/early-exit — not applied
         // as a `.retain()` afterward. `bm25_search` evaluates it inside
@@ -436,7 +451,7 @@ impl CodeIndexer {
 
         // 4) KG expand (conditional). Issue #147: embed `refine_query` for
         // KG-neighbourhood reranking.
-        let refine_embedding: Option<Vec<f32>> = if skip_kg {
+        let refine_embedding: Option<Vec<f32>> = if lexical_only {
             None
         } else {
             match &query.refine_query {
@@ -453,7 +468,7 @@ impl CodeIndexer {
                 _ => None,
             }
         };
-        let (all, kg_ids) = if skip_kg {
+        let (all, kg_ids) = if lexical_only {
             (fused, HashSet::new())
         } else {
             self.expand_with_kg_timed(
@@ -489,8 +504,7 @@ impl CodeIndexer {
         // the 8 those lanes ranked best. Nothing between this and the old call
         // site read the lane, so only the tie order moves.
         let (exact_lane, exact_ids) = {
-            let fused: std::collections::HashMap<&str, f32> =
-                all.iter().map(|(id, s)| (id.as_str(), *s)).collect();
+            let fused: HashMap<&str, f32> = all.iter().map(|(id, s)| (id.as_str(), *s)).collect();
             let tie_scores = |id: &str| fused.get(id).copied().unwrap_or(0.0);
             let mut lane = match (&exact_literal, &exact_re) {
                 (Some(lit), Some(re)) => {
@@ -525,15 +539,7 @@ impl CodeIndexer {
 
         // 5) Materialise the top-k IDs into `CodeChunk`s.
         // #2203: every drop below is counted so the caller can tell a short
-        // result set from a small one.
-        // #9404: the file-type, docstring and `exclude_archived` filters run
-        // inside materialisation, before the `top_k` cut, so deeper candidates
-        // backfill the page.
-        let filters = PageFilters {
-            file_mode: hard_file_filter(&intent, effective_mode),
-            drop_docstrings: matches!(effective_mode, super::SearchMode::Code),
-            drop_archived: query.exclude_archived,
-        };
+        // result set from a small one. `filters` is built above (#9404).
         let (mut result, dropped) = self
             .materialize_search_results(
                 all,

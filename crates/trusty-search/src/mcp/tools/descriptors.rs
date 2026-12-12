@@ -62,7 +62,7 @@ pub fn tool_descriptors() -> Value {
         },
         {
             "name": "search_semantic",
-            "description": "Find code by meaning, not by literal text. Uses embedding-based similarity to retrieve chunks that semantically match the query, even when the query words don't appear in the code. Best for: \"code that handles JWT verification\", \"the place that does community detection\", \"how does the embedder batch requests\". Don't use for: exact symbol lookups (use `search_lexical`) or finding callers of a known function (use `search_kg`). Requires Stage 2 (embeddings) to be ready on the index — returns a STAGE_NOT_READY error with a `suggested_tools` retry hint if not. Medium cost.",
+            "description": "Find code by meaning, not by literal text. Uses embedding-based similarity to retrieve chunks that semantically match the query, even when the query words don't appear in the code. Ranks by vector similarity alone: no BM25 lane, no fusion and no exact-match floor, and each hit's `score` is its similarity (#13406). Best for: \"code that handles JWT verification\", \"the place that does community detection\", \"how does the embedder batch requests\". Don't use for: exact symbol lookups (use `search_lexical`) or finding callers of a known function (use `search_kg`). Requires Stage 2 (embeddings) to be ready on the index — returns a STAGE_NOT_READY error with a `suggested_tools` retry hint if not. Medium cost.",
             "inputSchema": {
                 "type": "object",
                 "required": ["index_id", "query"],
@@ -70,7 +70,7 @@ pub fn tool_descriptors() -> Value {
                     "index_id":         { "type": "string" },
                     "query":            { "type": "string", "description": "Conceptual query — meaning, not literal text" },
                     "top_k":            { "type": "integer", "default": 10 },
-                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "description": "Unset: no file-type penalty (every file type ranks on relevance). \"code\": prose 0.1x, data 0.2x; \"text\" and \"data\" prefer their own file type." },
+                    "mode":             { "type": "string", "enum": ["code", "text", "data"], "description": "Unset: every file type. A set mode can only filter file types, never scale a score: the score is the vector similarity (#13406)." },
                     "exclude_archived": { "type": "boolean", "default": false },
                     "path_prefix":      { "type": "string", "description": "Restrict results to chunks whose file path starts with this prefix, applied before top_k truncation (issue #3401)." },
                     "repos":            { "type": "array", "items": { "type": "string" }, "description": "Restrict results to chunks whose file path names one of these repos as a path segment (issue #3401)." },

@@ -107,8 +107,9 @@ pub enum SearchMode {
 /// Why: lets callers (HTTP `?stage=...` or the per-lane MCP tools added in
 /// #138) force a specific lane combination even when the index is fully
 /// ready.
-/// What: `Lexical` runs BM25 + grep only. `Semantic` runs BM25 + HNSW via
-/// RRF. `Graph` runs the full BM25 + HNSW + KG expansion pipeline.
+/// What: `Lexical` runs BM25 + grep only. `Semantic` ranks on HNSW vector
+/// similarity alone, with no lexical lane, fusion or exact-literal floor
+/// (#13406). `Graph` runs the full BM25 + HNSW + KG expansion pipeline.
 /// `None` keeps the legacy adaptive behaviour.
 /// Test: `stage_1_completes_and_search_works_before_embedding` (lexical),
 /// `search_semantic_stage_skips_kg_expansion` (semantic), and
@@ -118,7 +119,7 @@ pub enum SearchMode {
 pub enum SearchStage {
     /// BM25 + grep-fallback only.
     Lexical,
-    /// BM25 + HNSW vector lane fused via RRF. Skips KG expansion.
+    /// HNSW vector lane only, ranked by similarity (#13406).
     Semantic,
     /// BM25 + HNSW + KG expansion.
     Graph,
