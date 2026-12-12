@@ -8,7 +8,7 @@
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
 //! `approve` (#12453), `list` (#11742), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
-//! (#12453), `plan` (#12835), `tasks` (#13437) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -76,6 +76,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " tasks lists|list-new|add|show|edit|done|reopen|cancel|share …\n                        An assistant's native task lists (`tasks --help`)\n  ",
     env!("TA_BIN_NAME"),
+    " contacts ingest|list|threshold|export|import …\n                        An assistant's work and personal contact tiers (`contacts --help`)\n  ",
+    env!("TA_BIN_NAME"),
     " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
@@ -142,6 +144,14 @@ pub fn run_to_completion() -> Result<()> {
         eprintln!("Error: {refused}");
         std::process::exit(i32::from(crate::tasks::EXIT_REFUSED));
     }
+    // #13436: a refused `ta contacts` request exits 2; a store failure exits 1.
+    if let Err(e) = &result
+        && let Some(refused) = e.downcast_ref::<crate::contacts::ContactError>()
+        && refused.is_refusal()
+    {
+        eprintln!("Error: {refused}");
+        std::process::exit(i32::from(crate::contacts::EXIT_REFUSED));
+    }
     result
 }
 
@@ -184,6 +194,8 @@ enum Command {
     Plan,
     /// #13437: `tasks lists|list-new|add|show|edit|done|reopen|cancel|share …`.
     Tasks,
+    /// #13436: `contacts ingest|list|threshold|export|import …`.
+    Contacts,
     /// #12951: `runner run|install-agent`, the Assistant Runner.
     Runner,
     Unknown(String),
@@ -220,6 +232,7 @@ fn classify(args: &[String]) -> Command {
         Some("okg") => Command::Okg,
         Some("plan") => Command::Plan,
         Some("tasks") => Command::Tasks,
+        Some("contacts") => Command::Contacts,
         Some("runner") => Command::Runner,
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -278,6 +291,7 @@ pub async fn run() -> Result<()> {
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
         Command::Plan => crate::plan::cli::run(&args[2..]).await,
         Command::Tasks => crate::tasks::cli::run(&args[2..]).await,
+        Command::Contacts => crate::contacts::cli::run(&args[2..]).await,
         Command::Runner => crate::runner::cli(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
@@ -757,6 +771,11 @@ mod tests {
         assert_eq!(
             classify(&argv(&["decline", "assistant", "k"])),
             Command::Decline
+        );
+        // #13436
+        assert_eq!(
+            classify(&argv(&["contacts", "list", "--assistant", "a"])),
+            Command::Contacts
         );
     }
 

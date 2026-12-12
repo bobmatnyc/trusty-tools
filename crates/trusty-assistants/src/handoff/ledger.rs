@@ -115,6 +115,21 @@ pub(crate) trait JsonlRecord: Serialize + DeserializeOwned {
     const VERSION: u32;
     /// The version this record carries.
     fn version(&self) -> u32;
+
+    /// Whether this build reads a line that parsed; the default accepts
+    /// exactly [`Self::VERSION`].
+    ///
+    /// Why: #13436 — the contact store reads every version up to its own and
+    /// keeps a newer build's line as a skipped record with a warning, so it
+    /// overrides this; every other record keeps the exact-version rule.
+    /// Test: `crate::tasks::tests::store_tests::an_unknown_version_is_an_error`,
+    /// `crate::contacts::tests::store_tests::a_newer_or_unknown_line_is_skipped_with_a_warning`.
+    fn readable(&self) -> Result<(), String> {
+        match self.version() {
+            v if v == Self::VERSION => Ok(()),
+            v => Err(format!("unknown record version {v}")),
+        }
+    }
 }
 
 impl JsonlRecord for LedgerRecord {
@@ -200,10 +215,7 @@ impl<R: JsonlRecord> LockedJsonl<R> {
             let record = std::str::from_utf8(&raw[offset..offset + len])
                 .map_err(|e| e.to_string())
                 .and_then(|text| serde_json::from_str::<R>(text).map_err(|e| e.to_string()))
-                .and_then(|r| match r.version() {
-                    v if v == R::VERSION => Ok(r),
-                    v => Err(format!("unknown record version {v}")),
-                })
+                .and_then(|r| r.readable().map(|()| r))
                 .map_err(|reason| HandoffError::CorruptLedger {
                     path: self.path.clone(),
                     line,
@@ -466,10 +478,7 @@ fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<
     std::str::from_utf8(bytes)
         .map_err(|e| e.to_string())
         .and_then(|text| serde_json::from_str::<R>(text).map_err(|e| e.to_string()))
-        .and_then(|r| match r.version() {
-            v if v == R::VERSION => Ok(r),
-            v => Err(format!("unknown record version {v}")),
-        })
+        .and_then(|r| r.readable().map(|()| r))
         .map_err(|reason| HandoffError::CorruptLedger {
             path: path.to_path_buf(),
             line,
