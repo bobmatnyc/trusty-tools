@@ -26,7 +26,9 @@ clap.workspace = true
 # Local embedding classifier: all-MiniLM-L6-v2 on ONNX Runtime, at the release
 # the other trusty crates lock, so the ORT binaries and the model download are
 # shared. No image models.
-fastembed = { workspace = true, features = ["ort-download-binaries-native-tls", "hf-hub-native-tls"] }
+# #12262: rustls for both the ORT download and hf-hub, so the release binary
+# needs no system libssl (native-tls linked libssl.so.3).
+fastembed = { workspace = true, features = ["ort-download-binaries-rustls-tls", "hf-hub-rustls-tls"] }
 # getuid and poll for the warm server (unix socket, owner checks).
 libc.workspace = true
 serde.workspace = true
@@ -37,8 +39,9 @@ sha2.workspace = true
 thiserror = "2"
 toml = "1"
 # Blocking HTTP client for OpenAI-compatible endpoints; the same major release
-# hf-hub links. native-tls matches fastembed's TLS choice.
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+# hf-hub links. #12262: rustls (ring, webpki roots) matches fastembed's TLS
+# choice and links no OpenSSL.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 tempfile.workspace = true
