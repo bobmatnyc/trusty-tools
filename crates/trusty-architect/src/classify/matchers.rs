@@ -330,11 +330,10 @@ fn hit_your_limit(s: &[char]) -> bool {
     word > 0 && tail.get(word) == Some(&' ') && usage_limit(&tail[word + 1..])
 }
 
-/// `ERROR.search(line)`: `Traceback|API Error|Error: Exit code`.
+/// `ERROR.search(line)`: `Traceback|API Error`.
 pub(crate) fn is_error(line: &str) -> bool {
-    ["Traceback", "API Error", "Error: Exit code"]
-        .iter()
-        .any(|m| line.contains(m))
+    // #13398: `Error: Exit code N` is a session's own command result (Python 212bfadc84).
+    ["Traceback", "API Error"].iter().any(|m| line.contains(m))
 }
 
 fn digits_at(s: &[char], i: usize) -> usize {
