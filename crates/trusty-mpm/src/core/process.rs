@@ -524,7 +524,9 @@ mod tests {
     /// A live process at `<tmp>/.claude/worktrees/y/target/debug/tm`, the
     /// #13363 shape: on macOS `ps -o comm=` reports that whole path. A
     /// symlink to `/bin/sh`, since a multicall `sleep` (uutils) refuses to
-    /// run under another name; killed and reaped on drop.
+    /// run under another name. The shell blocks in the `read` builtin on a
+    /// piped stdin (`child.stdin`, held open by the struct), so it forks no
+    /// child; drop kills and reaps the only process.
     struct DotClaudeShim {
         child: std::process::Child,
         _dir: tempfile::TempDir,
@@ -537,13 +539,18 @@ mod tests {
             std::fs::create_dir_all(&bin).expect("mkdir");
             let tm = bin.join("tm");
             std::os::unix::fs::symlink("/bin/sh", &tm).expect("symlink");
-            // `; :` keeps the shell from exec-ing `sleep` in its place.
+            // A builtin, so no grandchild outlives the kill in `Drop`.
             let child = Command::new(&tm)
-                .args(["-c", "sleep 60; :"])
+                .args(["-c", "read _; :"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
                 .expect("spawn shim");
-            wait_for_exec(child.id());
-            Self { child, _dir: dir }
+            // Built before the wait, so a panic there still kills the shim.
+            let shim = Self { child, _dir: dir };
+            wait_for_exec(shim.pid());
+            shim
         }
 
         fn pid(&self) -> u32 {
