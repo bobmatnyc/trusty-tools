@@ -6,12 +6,14 @@
 //! Before #13406 the BM25 lane filled the page; after it, the page came back
 //! empty under a `200`, which reads as "nothing matched".
 //! What: handler-level tests, one per missing piece, each expecting the
-//! `503 vector_unavailable` family with its own `reason`, plus a control: an
-//! index whose lane runs over an empty corpus still answers an empty `200`.
+//! `503 vector_unavailable` family with its own `reason` (one of them over an
+//! idle-evicted chunk map), plus a control: an index whose lane runs over an
+//! empty corpus still answers an empty `200`.
 //! Test: this file.
 
 use super::*;
 use crate::core::chunker::{ChunkType, RawChunk};
+use crate::core::corpus::CorpusStore;
 use crate::core::embed::{Embedder, MockEmbedder};
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry, StageStatus};
@@ -44,6 +46,22 @@ fn chunk() -> RawChunk {
     }
 }
 
+/// Commit [`chunk`] with no embedding, so the store gains no vector for it.
+async fn commit_chunk(indexer: &CodeIndexer) {
+    let parsed = ParsedBatch {
+        chunks: vec![chunk()],
+        embeddings: vec![None],
+        entities_by_file: vec![],
+        parse_ms: 0,
+        embed_ms: 0,
+        vector_count: 0,
+    };
+    indexer
+        .commit_parsed_batch(parsed, false)
+        .await
+        .expect("commit");
+}
+
 /// Register `indexer` with every stage `Ready`, so the handler's own #5068
 /// stage check passes and the query reaches the vector-only path.
 async fn state_with(
@@ -53,18 +71,7 @@ async fn state_with(
     with_chunk: bool,
 ) -> Arc<SearchAppState> {
     if with_chunk {
-        let parsed = ParsedBatch {
-            chunks: vec![chunk()],
-            embeddings: vec![None],
-            entities_by_file: vec![],
-            parse_ms: 0,
-            embed_ms: 0,
-            vector_count: 0,
-        };
-        indexer
-            .commit_parsed_batch(parsed, false)
-            .await
-            .expect("commit");
+        commit_chunk(&indexer).await;
     }
     let handle = IndexHandle::bare(
         IndexId::new(id),
@@ -139,6 +146,36 @@ async fn a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page()
     let indexer = CodeIndexer::new(id, tmp.path()).with_components(embedder, store);
     let state = state_with(id, indexer, tmp.path(), true).await;
     assert_refused(semantic(&state, id).await, "no_vectors");
+}
+
+/// The chunk map is idle-evicted while the durable corpus holds the chunk and
+/// the store holds no vector: still `reason: no_vectors`, never an empty `200`.
+/// The test holds the corpus scan gate so the query's rehydrate cannot refill
+/// the map before the guard reads it (#13406).
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_semantic_query_over_evicted_chunks_with_no_vectors_is_503_not_an_empty_page() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let id = "semantic-evicted-no-vectors-13406";
+    let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(DIM));
+    let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let mut indexer = CodeIndexer::new(id, tmp.path()).with_components(embedder, store);
+    let corpus = CorpusStore::open(&tmp.path().join("index.redb")).expect("open corpus");
+    indexer.set_corpus_store(Arc::new(corpus));
+    commit_chunk(&indexer).await;
+    let evicted = indexer
+        .evict_chunks_if_idle(std::time::Duration::from_nanos(1))
+        .await;
+    assert_eq!(evicted, 1, "the chunk map must be evicted for this test");
+    assert_eq!(indexer.chunk_count(), 0, "the in-memory map reads empty");
+    // Keep the detached rehydrate from refilling the map during the query.
+    let _scan_hold = indexer.scan_gate_for_test().read_owned().await;
+    let state = state_with(id, indexer, tmp.path(), false).await;
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(60), semantic(&state, id))
+        .await
+        .expect("the query must not wait on the held rehydrate");
+    assert_refused(reply, "no_vectors");
 }
 
 /// Control: the lane runs over an empty corpus, so an empty `200` is the
