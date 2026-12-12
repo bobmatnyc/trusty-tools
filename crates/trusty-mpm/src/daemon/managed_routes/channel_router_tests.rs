@@ -195,3 +195,66 @@ async fn daemon_router_env_without_channel_router_takes_the_owner_path() {
     );
     assert_eq!(ask.connections(), 0, "asked");
 }
+
+/// 🔴 #13417 S2 (C3): the routed reply's token comes from the host's
+/// `bot_ref` alone: the door is asked for the registry variable `slack`
+/// maps to and nothing else, a user or app ref never reaches the door, the
+/// production env uses this door, and no router source names the retired
+/// unit's `com.trusty.agents.slack.*` Keychain items or any other secret
+/// reader.
+#[tokio::test]
+async fn routed_reply_bot_token_comes_from_bot_ref_without_keychain() {
+    use crate::channels::slack_bot::{bot_ref, resolve_bot_token_with};
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let (_state, home) = daemon(tmp.path()).await;
+    write_config(&home, &router_section());
+    let named = bot_ref(Some(&home)).expect("bot_ref");
+    assert_eq!(named, "slack");
+    let asked = Mutex::new(Vec::new());
+    let token = resolve_bot_token_with(&named, |var| {
+        asked.lock().expect("asked").push(var.to_owned());
+        Ok("xoxb-test".to_owned())
+    })
+    .expect("token");
+    assert_eq!(token.expose(), "xoxb-test");
+    assert_eq!(*asked.lock().expect("asked"), ["SLACK_BOT_TOKEN"]);
+    for refused in ["slack-user", "slack-app", ""] {
+        let called = std::sync::atomic::AtomicBool::new(false);
+        let out = resolve_bot_token_with(refused, |_| {
+            called.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok("leaked".to_owned())
+        });
+        assert!(out.is_err(), "{refused}");
+        assert!(
+            !called.load(std::sync::atomic::Ordering::SeqCst),
+            "{refused}: door asked"
+        );
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let env_file = src.join("daemon/managed_routes/channel_router.rs");
+    let env_text = std::fs::read_to_string(&env_file).expect("read env source");
+    assert!(env_text.contains("token: slack_bot::resolve_bot_token,"));
+    assert!(env_text.contains("slack_bot::bot_ref(home.as_deref())"));
+    let mut files = vec![src.join("channels/router.rs"), env_file];
+    for entry in std::fs::read_dir(src.join("channels/router")).expect("dir") {
+        files.push(entry.expect("entry").path());
+    }
+    let forbidden = [
+        "com.trusty.agents",
+        "find-generic-password",
+        "security_framework",
+        "keyring",
+        "env::var",
+        "var_os(",
+        "SLACK_BOT_TOKEN",
+        "SLACK_APP_TOKEN",
+        "resolve_secret(",
+        "dotenv",
+    ];
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read source");
+        for needle in forbidden {
+            assert!(!text.contains(needle), "{} names {needle}", file.display());
+        }
+    }
+}

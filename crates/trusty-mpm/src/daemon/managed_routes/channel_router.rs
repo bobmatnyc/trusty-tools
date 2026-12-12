@@ -11,7 +11,8 @@
 //! Test: `router_tests.rs` (the dispatch arms over a fake env);
 //! `daemon_router_env_reads_channel_router_beside_channels`,
 //! `daemon_router_env_routes_a_dm_and_posts_with_the_bot_ref_token`,
-//! `daemon_router_env_without_channel_router_takes_the_owner_path`.
+//! `daemon_router_env_without_channel_router_takes_the_owner_path`,
+//! `routed_reply_bot_token_comes_from_bot_ref_without_keychain` (#13417 S2).
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use trusty_channels::policy::{Channel, HostChannel, parse_host};
 use trusty_common::credential_registry::env_var_for;
-use trusty_common::credentials::Secret;
+use trusty_common::credentials::{Secret, SecretResolveError};
 
 /// The production Slack Web API base. Never read from the environment.
 pub const SLACK_API_BASE: &str = "https://slack.com/api";
@@ -270,11 +270,28 @@ pub fn host_file(home: &Path) -> std::path::PathBuf {
 /// Test: `resolve_bot_token_refuses_the_user_token`,
 /// `slack_refs_resolve_the_store_before_the_environment_9936`.
 pub fn resolve_bot_token(bot_ref: &str) -> Result<Secret<String>, String> {
+    // #9936: store first, so a session's env cannot pick the daemon's Slack app.
+    resolve_bot_token_with(bot_ref, crate::secret_source::resolve_store_first_gated)
+}
+
+/// [`resolve_bot_token`] with the credential door a parameter.
+///
+/// Why: #13417 C3: a routed reply's token must come from the host's
+/// `bot_ref` through the daemon's door alone, never from the retired
+/// unit's `com.trusty.agents.slack.*` Keychain items; a test proves which
+/// name the door is asked for without reaching a store.
+/// What: refuses any key but [`SLACK_BOT_REF`] before `resolve` runs, maps
+/// the key to its registry variable, then calls `resolve` with that name
+/// alone. The error names the kind, never a value.
+/// Test: `routed_reply_bot_token_comes_from_bot_ref_without_keychain`.
+pub fn resolve_bot_token_with(
+    bot_ref: &str,
+    resolve: impl FnOnce(&str) -> Result<String, SecretResolveError>,
+) -> Result<Secret<String>, String> {
     check_bot_ref(bot_ref)?;
     let var = env_var_for(bot_ref)
         .ok_or_else(|| format!("bot_ref {bot_ref:?} is not in the credential registry"))?;
-    // #9936: store first, so a session's env cannot pick the daemon's Slack app.
-    crate::secret_source::resolve_store_first_gated(var)
+    resolve(var)
         .map(Secret::new)
         .map_err(|e| format!("{var} could not be resolved: {}", e.kind()))
 }
