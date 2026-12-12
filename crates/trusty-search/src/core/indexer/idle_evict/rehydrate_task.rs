@@ -648,6 +648,11 @@ impl CodeIndexer {
                     let map = Arc::clone(&chunks_map);
                     // #10193: build BM25 off the live index's write guard and
                     // off the async workers, from the published map.
+                    // Known stall, accepted for #10193: the
+                    // read guard below is held for the whole build, so an
+                    // unfenced chunk writer (a memory-pressure reclaim) queued
+                    // here makes later chunk readers, grep included, wait
+                    // until the build ends. See the follow-up issue on #10193.
                     tokio::task::spawn_blocking(move || -> Result<RestoredCorpus> {
                         #[cfg(test)]
                         sleep_if_bm25_build_delayed(commit_panic_key);
