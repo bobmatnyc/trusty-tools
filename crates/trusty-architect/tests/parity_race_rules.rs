@@ -1,0 +1,425 @@
+//! #11826 Architect ruling (2026-12-12 03:32Z): a row leaves the match
+//! percent only when timestamps prove its race; an inferred race, a row at
+//! the window's end edge and a live row in a failed shadow slot stay counted
+//! and are listed. Synthetic sessions, ids and times only.
+//!
+//! The fixture: 60 s shadow cycles at 00:00 (ok), 00:01 (failed record),
+//! 00:02 (`runs.jsonl` timeout, no record), 00:03 (ok, raises `owner_answer`
+//! `Dsh` and `Dsx`) and 00:04 (ok, started 00:04:05, raises `ctx` `e1`).
+//! Live `pm_message` rows: `X` (the brief's case: live 00:03:05, message
+//! +15 s, ack +40 s, next ok shadow start +60 s), `Y` (acked 140 s after the
+//! live row, before the next ok shadow start) and `Z` (acked inside the next
+//! ok shadow cycle). Live `ctx` `f1` sits in the failed slot; live
+//! `question` `q1` and shadow `e1` sit at the window's end edge.
+
+mod common;
+mod sched_support;
+
+use std::fs;
+use std::path::Path;
+
+use common::{key, record};
+use sched_support::{T0, layout};
+use trusty_architect::inbox::cursor::Inbox;
+use trusty_architect::sched::cutover::Thresholds;
+use trusty_architect::sched::parity;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// `sha1(X_MSG)[:12]`, and so on; checked against the inbox by `messages`.
+const X: &str = "892cc555bdc6";
+const X_MSG: &str =
+    r#"{"ts": "2023-11-15T00:03:20Z", "session": "mcp:x", "kind": "decision", "text": "x"}"#;
+const Y: &str = "4de4ddbc12fa";
+const Y_MSG: &str =
+    r#"{"ts": "2023-11-15T00:00:40Z", "session": "mcp:y", "kind": "decision", "text": "y"}"#;
+const Z: &str = "ce683ab6c4f9";
+const Z_MSG: &str =
+    r#"{"ts": "2023-11-15T00:03:20Z", "session": "mcp:z", "kind": "decision", "text": "z"}"#;
+/// Answered after the live owner read's bound (00:02:49.010): raced.
+const DSH: &str = "Dsh@2023-11-15T00:02:52.380Z";
+/// Answered before that bound: no proof, counted.
+const DSX: &str = "Dsx@2023-11-15T00:02:48.500Z";
+
+fn iso(hms: &str) -> String {
+    format!("2023-11-15T{hms}Z")
+}
+
+fn alert_row(hms: &str, s: &str, k: &str, f: &str) -> String {
+    format!(
+        "{{\"ts\": \"{}\", \"session\": \"{s}\", \"pane\": \"\", \"kind\": \"{k}\", \"fingerprint\": \"{f}\"}}\n",
+        iso(hms)
+    )
+}
+
+fn ack_row(hms: &str, id: &str) -> String {
+    format!(
+        "{{\"ts\": \"{}\", \"id\": \"{id}\", \"outcome\": \"o\"}}\n",
+        iso(hms)
+    )
+}
+
+fn run_row(slot: i64, start: i64, end: i64, outcome: &str) -> String {
+    format!(
+        "{{\"ts\": \"x\", \"job\": \"poll\", \"slot\": {slot}, \"start\": {start}, \"end\": {end}, \"exit\": 0, \"outcome\": \"{outcome}\"}}\n"
+    )
+}
+
+/// One `poll-phases.jsonl` record: the cycle ended at `end` after `total`
+/// s; 7 s of laps ran after `owner_alerts` (deps, fleet_alerts, triage,
+/// wake), so the owner read was no later than `end` + 1 s - 7 s.
+fn phases_row(end: &str) -> String {
+    format!(
+        "{{\"ts\": \"{}\", \"phases\": {{\"panes\": 2.0, \"pane_scan\": 5.0, \"owner_alerts\": 11.0, \
+         \"deps\": 1.0, \"fleet_alerts\": 3.0, \"triage\": 2.0, \"wake\": 1.0}}, \"total\": 25.0}}\n",
+        iso(end)
+    )
+}
+
+/// Writes `inbox/pm-messages.jsonl` and checks each id is the inbox's own
+/// `sha1(line)[:12]`.
+fn messages(dir: &Path) -> TestResult {
+    let text = format!("{Y_MSG}\n{X_MSG}\n{Z_MSG}\n");
+    fs::write(dir.join("inbox/pm-messages.jsonl"), text)?;
+    let inbox = Inbox {
+        dir: dir.join("inbox"),
+    };
+    let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, [Y, X, Z], "the ids are sha1(line)[:12]");
+    Ok(())
+}
+
+/// The fixture in the module doc; `phases` false writes no
+/// `poll-phases.jsonl`, so the live owner read cannot be bounded.
+fn fixture(dir: &Path, phases: bool) -> TestResult<parity::Report> {
+    let l = layout(dir);
+    fs::create_dir_all(dir.join("inbox"))?;
+    fs::create_dir_all(dir.join("local/meta"))?;
+    let mut failed = record(T0 + 60, vec![], vec![]);
+    failed.ok = false;
+    failed.error = Some("exit Some(1)".to_owned());
+    let owner = [DSH, DSX].map(|f| key("", "owner_answer", f)).to_vec();
+    let mut last = record(T0 + 240, vec![key("tm-e", "ctx", "e1")], vec![]);
+    last.ts = iso("00:04:05");
+    let records = [
+        record(T0, vec![], vec![]),
+        failed,
+        record(T0 + 180, owner, vec![]),
+        last,
+    ];
+    let mut log = String::new();
+    for r in &records {
+        log += &format!("{}\n", serde_json::to_string(r)?);
+    }
+    fs::write(l.shadow_log(), log)?;
+    let runs = run_row(T0, T0, T0 + 20, "ok")
+        + &run_row(T0 + 60, T0 + 60, T0 + 70, "fail")
+        + &run_row(T0 + 120, T0 + 120, T0 + 180, "timeout")
+        + &run_row(T0 + 180, T0 + 180, T0 + 200, "ok")
+        + &run_row(T0 + 240, T0 + 245, T0 + 265, "ok");
+    fs::write(l.runs(), runs)?;
+    let rows = alert_row("00:00:30", "mcp:y", "pm_message", Y)
+        + &alert_row("00:01:30", "tm-f", "ctx", "f1")
+        + &alert_row("00:03:05", "mcp:x", "pm_message", X)
+        + &alert_row("00:03:05", "mcp:z", "pm_message", Z)
+        + &alert_row("00:04:30", "tm-q", "question", "q1");
+    fs::write(l.alerts(), rows)?;
+    messages(dir)?;
+    let acks = ack_row("00:02:50", Y) + &ack_row("00:03:45", X) + &ack_row("00:04:10", Z);
+    fs::write(dir.join("inbox/pm-acks.jsonl"), acks)?;
+    if phases {
+        // The 00:02:30 cycle is the last one that may have started by the
+        // 00:03:00 shadow start; the 00:01:30 and 00:03:30 cycles are not.
+        let text = phases_row("00:01:55") + &phases_row("00:02:55") + &phases_row("00:03:55");
+        fs::write(dir.join("inbox/poll-phases.jsonl"), text)?;
+    }
+    Ok(parity::load(&l, T0)?)
+}
+
+/// The `--by-kind` report text.
+fn full(rep: &parity::Report) -> String {
+    parity::render_by_kind(rep, &Thresholds::default(), Some(0))
+}
+
+/// The brief's case and the ruling's pm_message rule: a poller-only `mcp:*`
+/// `pm_message` whose earliest ack predates the start of the first ok
+/// shadow cycle that started after the message arrived is proven raced and
+/// excluded, with no cap on the ack's distance from the live row.
+/// Red on 9186fc5eff: `X` was excluded as `inferred` (the label fails), and
+/// `Y` (ack 140 s after the live row, over the old 120 s cap) was counted,
+/// so poller-only was 3 and the summary said `alerts 1`.
+#[test]
+fn race_rules_exclude_a_pm_message_the_ack_beat_to_the_shadow_read() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    assert_eq!(rep.alerts.poller_only, 2, "X, Y out; Z, q1 in: {rep:?}");
+    let text = full(&rep);
+    assert!(
+        text.contains("pm_message ack-raced rows excluded (#11826 Dfp): alerts 2 (scheduler-only 0, poller-only 2), wakes 0 (scheduler-only 0, poller-only 0)\n"),
+        "{text}"
+    );
+    let x = format!(
+        "  alerts poller-only {X}@2023-11-15T00:03:05Z mcp:x: proven: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:03:45Z, before the start 2023-11-15T00:04:05Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n"
+    );
+    assert!(text.contains(&x), "{text}");
+    let y = format!(
+        "  alerts poller-only {Y}@2023-11-15T00:00:30Z mcp:y: proven: message arrived 2023-11-15T00:00:40Z; earliest ack or reply 2023-11-15T00:02:50Z, before the start 2023-11-15T00:03:00Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n"
+    );
+    assert!(text.contains(&y), "{text}");
+    Ok(())
+}
+
+/// An ack between the start and the end of that shadow cycle is only
+/// inferred: the intake's second is not logged. `Z` stays counted and is
+/// listed as a possible race with its times.
+/// Red on 9186fc5eff: no listed section.
+#[test]
+fn race_rules_count_and_list_an_ack_inside_the_shadow_cycle() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    let text = full(&rep);
+    let z = format!(
+        "  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, between the start 2023-11-15T00:04:05Z and the end 2023-11-15T00:04:25Z of the first ok shadow cycle after the arrival; the intake second is not logged\n"
+    );
+    assert!(text.contains(&z), "{text}");
+    let record: String = text
+        .lines()
+        .skip_while(|l| !l.starts_with("ack-raced proof record"))
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .collect();
+    assert!(!record.contains(Z), "Z is not excluded: {record}");
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(pm.map(|c| c.poller_only), Some(1), "Z counted: {rep:?}");
+    Ok(())
+}
+
+/// The 2026-11-28 owner_answer ruling: a scheduler-only `owner_answer`
+/// whose `answered_at` is after the latest possible owner read of the live
+/// cycle that may have started by the shadow cycle start is excluded, with
+/// the times that prove it; one answered before that bound stays counted.
+/// Red on 9186fc5eff: `Dsh` was counted (scheduler-only 3) and the report
+/// had no owner_answer line.
+#[test]
+fn race_rules_exclude_an_owner_answer_answered_after_the_live_read() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    assert_eq!(rep.alerts.scheduler_only, 2, "Dsh out: {rep:?}");
+    let text = full(&rep);
+    assert!(
+        text.contains("owner_answer raced rows excluded (#11826): alerts 1, wakes 0\n"),
+        "{text}"
+    );
+    let dsh = format!(
+        "  alerts scheduler-only {DSH}@2023-11-15T00:03:00Z -: proven: answered 2023-11-15T00:02:52.380Z; the live cycle that started no earlier than 2023-11-15T00:02:29.990Z read the owner queue no later than 2023-11-15T00:02:49.010Z (poll-phases end 2023-11-15T00:02:55Z + 1 s - 7.000 s of laps after owner_alerts); the shadow cycle starting 2023-11-15T00:03:00Z raised it\n"
+    );
+    assert!(text.contains(&dsh), "{text}");
+    assert!(
+        text.contains("owner_answer raced proof record (#11826): 1 rows excluded\n"),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("{DSX}@2023-11-15T00:03:00Z -: proven")),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// With no `poll-phases.jsonl` the live read cannot be bounded, so no
+/// `owner_answer` row leaves the comparison.
+/// Red on 9186fc5eff: the report had no owner_answer line.
+#[test]
+fn race_rules_keep_an_owner_answer_when_the_live_read_is_unbounded() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), false)?;
+    assert_eq!(rep.alerts.scheduler_only, 3, "Dsh, Dsx, e1 in: {rep:?}");
+    let text = parity::render(&rep);
+    assert!(
+        text.contains("owner_answer raced rows excluded (#11826): alerts 0, wakes 0\n"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// Rows within one poll interval of the window's end, and a live row in a
+/// failed shadow slot, are listed apart and keep their counts.
+/// Red on 9186fc5eff: no listed line or section.
+#[test]
+fn race_rules_list_edge_and_failed_run_rows_without_excluding_them() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    let text = full(&rep);
+    assert!(
+        text.contains("listed, still counted (#11826): possible race 1, window edge 2, not compared (failed shadow run) 1\n"),
+        "{text}"
+    );
+    for line in [
+        "  window edge: alerts scheduler-only e1@2023-11-15T00:04:00Z tm-e: within one poll interval (60 s) of the window end 2023-11-15T00:05:00Z\n",
+        "  window edge: alerts poller-only q1@2023-11-15T00:04:30Z tm-q: within one poll interval (60 s) of the window end 2023-11-15T00:05:00Z\n",
+        "  not compared (failed shadow run): alerts poller-only f1@2023-11-15T00:01:30Z tm-f: in the failed shadow slot 2023-11-15T00:01:00Z (exit Some(1)); no ok shadow cycle covers it\n",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    // Listing moves no count: e1 and q1 stay one-sided, f1 was never in.
+    let kinds = &rep.alerts_by_kind.kinds;
+    assert_eq!(kinds.get("ctx").map(|c| c.scheduler_only), Some(1));
+    assert_eq!(kinds.get("question").map(|c| c.poller_only), Some(1));
+    assert_eq!(kinds.get("ctx").map(|c| c.poller_only), Some(0));
+    assert_eq!(rep.failed_cycles, 1, "{rep:?}");
+    Ok(())
+}
+
+/// #11826 follow-up A: the plain report, without `--by-kind`, lists every
+/// excluded and every listed row in full.
+/// Red on 614db4d287: the rows printed only with `--by-kind`.
+#[test]
+fn race_rules_print_every_row_without_by_kind() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    let text = parity::render(&rep);
+    let rows = [
+        format!("  alerts poller-only {X}@2023-11-15T00:03:05Z mcp:x: proven: "),
+        format!("  alerts poller-only {Y}@2023-11-15T00:00:30Z mcp:y: proven: "),
+        format!("  alerts scheduler-only {DSH}@2023-11-15T00:03:00Z -: proven: "),
+        format!("  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: "),
+        "  window edge: alerts scheduler-only e1@2023-11-15T00:04:00Z tm-e: ".to_owned(),
+        "  window edge: alerts poller-only q1@2023-11-15T00:04:30Z tm-q: ".to_owned(),
+        "  not compared (failed shadow run): alerts poller-only f1@".to_owned(),
+    ];
+    for row in &rows {
+        assert_eq!(text.matches(row.as_str()).count(), 1, "{row}\n{text}");
+    }
+    // `--by-kind` adds the per-kind section and repeats no row.
+    let full = full(&rep);
+    for row in &rows {
+        assert_eq!(full.matches(row.as_str()).count(), 1, "{row}\n{full}");
+    }
+    Ok(())
+}
+
+/// #11826 fix round: a scheduler-only `owner_answer` row is kept and listed
+/// as a possible race, not excluded: `Dsh` stays counted.
+fn assert_dsh_kept(rep: &parity::Report) {
+    assert_eq!(rep.alerts.scheduler_only, 3, "Dsh, Dsx, e1 in: {rep:?}");
+    let text = parity::render(rep);
+    let head = format!(
+        "  possible race: alerts scheduler-only {DSH}@2023-11-15T00:03:00Z -: owner answer not proven: "
+    );
+    assert!(text.contains(&head), "{text}");
+    assert!(
+        text.contains("owner_answer raced rows excluded (#11826): alerts 0, wakes 0\n"),
+        "{text}"
+    );
+}
+
+/// Critic HIGH 1: the only phases record ended 65 s before the shadow
+/// start, more than one 60 s poll interval: a gap, so its read bound is
+/// stale proof. Red on 102b9986a0: `Dsh` was excluded on it.
+#[test]
+fn race_rules_keep_an_owner_answer_across_a_phases_gap() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let path = dir.path().join("inbox/poll-phases.jsonl");
+    fs::write(path, phases_row("00:01:55"))?;
+    let rep = parity::load(&layout(dir.path()), T0)?;
+    assert_dsh_kept(&rep);
+    Ok(())
+}
+
+/// Critic HIGH 2: one `poll-phases.jsonl` line whose `ts` does not parse
+/// (an offset other than UTC) is counted and printed, and no owner_answer
+/// row is proven while it is. Red on 102b9986a0: the line was dropped
+/// silently and `Dsh` excluded.
+#[test]
+fn race_rules_keep_an_owner_answer_when_a_phases_line_is_unreadable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let path = dir.path().join("inbox/poll-phases.jsonl");
+    let bad = r#"{"ts": "2023-11-15T00:02:58+01:00", "phases": {}, "total": 1.0}"#;
+    fs::write(&path, fs::read_to_string(&path)? + bad + "\n")?;
+    let rep = parity::load(&layout(dir.path()), T0)?;
+    assert_dsh_kept(&rep);
+    let text = parity::render(&rep);
+    assert!(
+        text.contains(
+            "proof inputs unreadable (#11826): poll-phases.jsonl 1, shadow start times 0\n"
+        ),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// Critic HIGH 2: a shadow record whose `ts` does not parse no longer falls
+/// back to its slot; it is counted and no owner_answer row is proven.
+/// Red on 102b9986a0: the slot stood in for the start and `Dsh` was excluded.
+#[test]
+fn race_rules_keep_an_owner_answer_when_a_shadow_start_is_unreadable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let l = layout(dir.path());
+    let log = fs::read_to_string(l.shadow_log())?;
+    let at = r#""ts":"2023-11-15T00:03:00Z""#;
+    assert!(log.contains(at), "{log}");
+    fs::write(l.shadow_log(), log.replace(at, r#""ts":"x""#))?;
+    let rep = parity::load(&l, T0)?;
+    assert_dsh_kept(&rep);
+    let text = parity::render(&rep);
+    assert!(
+        text.contains(
+            "proof inputs unreadable (#11826): poll-phases.jsonl 0, shadow start times 1\n"
+        ),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// Critic MEDIUM 3: `answered_at` after the shadow cycle's logged end
+/// cannot have been read by that cycle, so the row stays counted.
+/// Red on 102b9986a0: no end check, `Dsh` excluded.
+#[test]
+fn race_rules_keep_an_owner_answer_answered_after_the_shadow_end() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let l = layout(dir.path());
+    let runs = fs::read_to_string(l.runs())?;
+    let ok_c3 = format!("\"start\": {}, \"end\": {},", T0 + 180, T0 + 200);
+    let early = format!("\"start\": {}, \"end\": {},", T0 + 180, T0 + 170);
+    assert!(runs.contains(&ok_c3), "{runs}");
+    fs::write(l.runs(), runs.replace(&ok_c3, &early))?;
+    let rep = parity::load(&l, T0)?;
+    assert_dsh_kept(&rep);
+    Ok(())
+}
+
+/// `sha1(W_MSG)[:12]`: a message whose arrival is after its own ack.
+const W: &str = "25e1c5b15c1c";
+const W_MSG: &str =
+    r#"{"ts": "2023-11-15T00:03:50Z", "session": "mcp:w", "kind": "decision", "text": "w"}"#;
+
+/// Critic LOW 4: an ack before the message's arrival proves nothing about
+/// the shadow read, so the poller-only row stays counted and is listed.
+/// Red on 102b9986a0: `W` was excluded (poller-only 2).
+#[test]
+fn race_rules_keep_a_pm_message_acked_before_it_arrived() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let l = layout(dir.path());
+    let inbox = dir.path().join("inbox");
+    let add = |name: &str, line: &str| -> TestResult {
+        let path = inbox.join(name);
+        fs::write(&path, fs::read_to_string(&path)? + line)?;
+        Ok(())
+    };
+    add(
+        "alerts.jsonl",
+        &alert_row("00:03:05", "mcp:w", "pm_message", W),
+    )?;
+    add("pm-messages.jsonl", &format!("{W_MSG}\n"))?;
+    add("pm-acks.jsonl", &ack_row("00:03:40", W))?;
+    let rep = parity::load(&l, T0)?;
+    assert_eq!(rep.alerts.poller_only, 3, "Z, q1, W in: {rep:?}");
+    let text = parity::render(&rep);
+    let head = format!("  possible race: alerts poller-only {W}@2023-11-15T00:03:05Z mcp:w: ");
+    assert!(text.contains(&head), "{text}");
+    Ok(())
+}

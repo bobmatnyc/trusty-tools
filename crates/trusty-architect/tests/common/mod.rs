@@ -14,6 +14,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use trusty_architect::classify::Alert;
 use trusty_architect::sched::shadow::{EventKey, ShadowAlert, ShadowRecord, WokenKey};
+use trusty_architect::sched::slot::day_key;
 
 /// A test scanner: nothing is secret-shaped (#10063 PR 2: a store with no
 /// scan refuses writes).
@@ -83,11 +84,19 @@ pub fn key(s: &str, k: &str, f: &str) -> EventKey {
     }
 }
 
-/// A successful `poll` shadow record at `slot` with these alert and woken keys.
+/// `YYYY-MM-DDTHH:MM:SSZ` for Unix seconds `t`.
+pub fn iso_s(t: i64) -> String {
+    let s = t.rem_euclid(86_400);
+    let (h, m) = (s / 3600, s % 3600 / 60);
+    format!("{}T{h:02}:{m:02}:{:02}Z", day_key(t), s % 60)
+}
+
+/// A successful `poll` shadow record at `slot` with these alert and woken
+/// keys, started at its slot (#11826: a readable `ts`).
 /// Test: `parity_reports_identity_and_fallback_numbers`.
 pub fn record(slot: i64, alerts: Vec<EventKey>, woken: Vec<EventKey>) -> ShadowRecord {
     ShadowRecord {
-        ts: "x".into(),
+        ts: iso_s(slot),
         job: "poll".into(),
         slot,
         mode: "shadow".into(),
@@ -108,6 +117,7 @@ pub fn record(slot: i64, alerts: Vec<EventKey>, woken: Vec<EventKey>) -> ShadowR
             })
             .collect(),
         digest_sha: "d".into(),
+        band_load15: None,
         error: None,
         haiku_woken: Some(0),
         alert_keys: Some(alerts),

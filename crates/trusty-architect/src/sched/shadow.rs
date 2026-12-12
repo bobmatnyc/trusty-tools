@@ -19,7 +19,9 @@
 //! back to [`parse_display`], which knows the displays that do not have the
 //! `[session]: kind:` shape. [`record`] appends one [`ShadowRecord`] to
 //! `inbox/shadow-wakes.jsonl`; the alert detail text is dropped.
+//! The record carries the band row's `load15` (#11826).
 //! Test: `parse_decision_reads_the_cycle_and_alerts`,
+//! `shadow_record_carries_the_band_load15`,
 //! `parse_decision_prefers_structured_keys`, `parse_display_keys_the_mis_keyed_displays`,
 //! `shadow_plan_seeds_a_scratch_inbox_and_never_writes_the_live_one`,
 //! `shadow_plan_keeps_the_dry_runs_own_state`,
@@ -126,6 +128,10 @@ pub struct ShadowRecord {
     /// The alerts triage woke for; absent before the MB1595 fix round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub woken_keys: Option<Vec<WokenKey>>,
+    /// `<load15>/<cores>` as the cycle's `band` row printed it, so parity
+    /// can prove a band row (#11826); absent when the cycle raised none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_load15: Option<String>,
 }
 
 /// The parsed dry-run output.
@@ -151,6 +157,16 @@ pub struct Decision {
     pub keys: Option<Vec<EventKey>>,
     /// `would wake key:` lines; `Some` once the keys marker is seen.
     pub woken_keys: Option<Vec<WokenKey>>,
+    /// The `band` row's `load15 <value>/<cores>` (#11826).
+    pub band_load15: Option<String>,
+}
+
+/// `9.4/16` from a band display `band: builder band a -> b (load15 9.4/16
+/// cores, ...)` (`poller/band.rs`); `None` for any other display.
+fn band_load15(display: &str) -> Option<String> {
+    let rest = display.strip_prefix("band: builder band ")?;
+    let (_, tail) = rest.split_once("(load15 ")?;
+    Some(tail.split_once(" cores")?.0.to_owned())
 }
 
 fn kv<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -177,6 +193,10 @@ pub fn parse_decision(stdout: &str) -> Decision {
             }
         } else if let Some(alert) = t.strip_prefix("would alert: ") {
             d.alerts.push(parse_display(alert));
+            // #11826: the band decision's load15, for the parity proof.
+            if let Some(load) = band_load15(alert) {
+                d.band_load15 = Some(load);
+            }
         } else if let Some(n) = line.trim_start().strip_prefix("triage haiku-path wakes: ") {
             d.haiku_woken = n.trim().parse().ok();
         } else if line.contains(" panes=") && line.contains(" woken=") {
@@ -489,6 +509,7 @@ pub fn record(
         haiku_woken: d.haiku_woken,
         alert_keys: d.keys,
         woken_keys: d.woken_keys,
+        band_load15: d.band_load15,
     };
     append_jsonl(&layout.shadow_log(), &rec)
 }

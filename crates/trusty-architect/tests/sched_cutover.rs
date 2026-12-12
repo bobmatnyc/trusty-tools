@@ -72,6 +72,7 @@ fn seed_shadow(l: &Layout, n: i64) -> i64 {
             wake_target: None,
             alerts: vec![],
             digest_sha: "d".into(),
+            band_load15: None,
             error: None,
             haiku_woken: None,
             alert_keys: None,
