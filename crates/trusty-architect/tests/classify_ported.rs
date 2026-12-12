@@ -434,7 +434,6 @@ fn test_error_alerts_only_for_lines_new_since_last_cycle() {
     assert!(kinds(&run(&screen(&new, agents_x()), &mut ps, 0.0).1).is_empty());
 }
 
-// Python: test_exit_code_lines_raise_no_error_alert_but_tracebacks_do
 // #13398: `Error: Exit code N` is a session's own failed command, not a pane error.
 #[test]
 fn test_exit_code_lines_raise_no_error_alert_but_tracebacks_do() {
