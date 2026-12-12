@@ -75,10 +75,12 @@ const DECLINE_USAGE: &str = concat!(
     "Usage: ",
     env!("TA_BIN_NAME"),
     " decline <instance> <key>\n\n\
-Decline a handoff an assistant proposed. The decline is recorded in the\n\
-instance's approvals ledger; the proposal is never handed off, and a later\n\
+Decline a handoff or a write action (`pa-` id) an assistant proposed. The\n\
+decline is recorded in the instance's approvals ledger, or for a write action\n\
+in its pending-action store; it is never handed off or run, and a later\n\
 `approve` of the key is refused. Declining a declined key again records\n\
-nothing and prints the same line. A dispatched proposal cannot be declined.\n\
+nothing and prints the same line. A dispatched proposal, or an approved\n\
+write action, cannot be declined.\n\
 In chat, the owner's reply `decline <key>` or `cancel <key>` does the same.\n\
 Prints one JSON line: the key and when it was declined.\n\n\
 Options:\n  -h, --help  Print this help\n",

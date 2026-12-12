@@ -201,6 +201,12 @@ The proposal is never handed off, and a later `ta approve` of the key is
 refused. Declining it again records nothing and prints the same line. A
 proposal that was already dispatched cannot be declined.
 
+A pending write action (`pa-` id) is declined the same way: `ta decline
+<instance> <pa-id>`, or the chat reply `decline <pa-id>`. The decline is
+recorded in the instance's `pending_actions.jsonl`; the write never runs,
+and a later `ta approve` of the id is refused. An action that was already
+approved cannot be declined.
+
 ## Where it keeps data
 
 The rename did not move any data:

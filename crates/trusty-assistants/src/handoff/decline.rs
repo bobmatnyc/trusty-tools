@@ -203,13 +203,17 @@ pub fn reply_key(text: &str) -> Option<&str> {
 /// Why: #13350 criterion 1 — a chat "no" or "cancel" recorded nothing.
 /// What: only on an owner channel ([`AskOrigin::is_owner_channel`]), only
 /// for a [`reply_key`] naming a proposal the store holds; otherwise `None`
-/// and the ask runs as before. A home with no approvals store is `None` and
-/// no store is created. The lookup and the decline share one lock. A store
-/// that cannot be opened, and every decline error, is `Some(Err)`
+/// and the ask runs as before. #13369: a key the pending-action store holds
+/// is declined there first
+/// ([`crate::ask::tools::approved_write::decline::decline_reply`]). A home
+/// with no approvals store is `None` and no store is created. The lookup
+/// and the decline share one lock. A store that cannot be opened, and every decline error, is `Some(Err)`
 /// ([`AskError::Decline`]), so the owner sees it and no model runs.
 /// Test: `crate::ask::tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`,
 /// `crate::ask::tests::decline_reply_tests::a_decline_reply_off_the_owner_channel_declines_nothing`,
-/// `crate::ask::tests::decline_reply_tests::a_failed_decline_reply_is_an_error_and_records_nothing`.
+/// `crate::ask::tests::decline_reply_tests::a_failed_decline_reply_is_an_error_and_records_nothing`,
+/// `crate::ask::tests::approved_write_decline_tests::an_owner_decline_reply_declines_a_write_action_and_runs_no_model`,
+/// `crate::ask::tests::approved_write_decline_tests::a_write_action_decline_reply_off_the_owner_channel_declines_nothing`.
 pub async fn decline_reply(
     home: &AssistantHome,
     origin: Option<AskOrigin>,
@@ -219,6 +223,11 @@ pub async fn decline_reply(
         return None;
     }
     let key = reply_key(question)?;
+    // #13369: a pending write action (`pa-` id) is declined in its own store.
+    if let Some(answer) = crate::ask::tools::approved_write::decline::decline_reply(home, key).await
+    {
+        return Some(answer);
+    }
     let path = Approvals::path_for(home);
     if matches!(path.try_exists(), Ok(false)) {
         return None;

@@ -9,8 +9,9 @@
 //! instance, thread and file session), `approved` (the sealed
 //! [`ApprovalProof`], written before the run) and `decided` (the outcome).
 //! An action with `approved` and no `decided` has an unknown outcome and is
-//! never run again. The presence check is the existing
-//! [`PresenceGate`] with audience [`ACTION_AUDIENCE`]; the proof binds the
+//! never run again. #13369: a declined action is a `decided` line marked
+//! [`Declined`] ([`super::decline`]); it never runs. The presence check is
+//! the existing [`PresenceGate`] with audience [`ACTION_AUDIENCE`]; the proof binds the
 //! tool as `kind` and the tool plus the argument hash as `text`.
 //! Test: `crate::ask::tests::approved_write_tests` — the store and step tests.
 
@@ -32,6 +33,7 @@ use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
 use crate::handoff::approvals::Approvals;
 use crate::handoff::architect;
+use crate::handoff::decline::{DeclineVia, Declined};
 use crate::handoff::ledger::{JsonlRecord, LockedJsonl, now};
 use crate::handoff::proof::{ApprovalProof, Binding};
 
@@ -76,12 +78,16 @@ pub(crate) enum ActionRecord {
         at: String,
         proof: ApprovalProof,
     },
-    /// Written after the run returned.
+    /// Written after the run returned, or by a decline (#13369).
     Decided {
         v: u32,
         id: String,
         at: String,
         outcome: ActionOutcome,
+        /// #13369: set on a decline, whose `outcome` is a failure that ran
+        /// nothing; an older binary ignores the field and refuses to approve.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declined: Option<Declined>,
     },
 }
 
@@ -113,6 +119,8 @@ pub enum ActionState {
     OutcomeUnknown,
     /// Ran once.
     Decided(ActionOutcome),
+    /// #13369: declined by the owner; nothing ran and approving it is refused.
+    Declined { at: String, via: DeclineVia },
 }
 
 /// One proposed action folded with its later lines.
@@ -209,6 +217,14 @@ pub enum ActionError {
     /// again refuses as outcome unknown.
     #[error("write action `{id}` ran, but its outcome could not be recorded: {reason}")]
     OutcomeNotRecorded { id: String, reason: String },
+    /// #13369: the owner declined the action; it never runs.
+    #[error("write action `{id}` was declined by the owner; nothing was run")]
+    Declined { id: String },
+    /// #13369: the decline could not be read or written; still pending.
+    #[error(
+        "write action `{id}` was not declined: {reason}; it is still pending and nothing was run"
+    )]
+    DeclineNotRecorded { id: String, reason: String },
 }
 
 /// What `ta approve` produced for an id.
@@ -269,6 +285,22 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                     && action.state == ActionState::Pending
                 {
                     action.state = ActionState::OutcomeUnknown;
+                }
+            }
+            // #13369: a decline counts only on a pending action; the first wins.
+            ActionRecord::Decided {
+                id,
+                at,
+                declined: Some(Declined { via }),
+                ..
+            } => {
+                if let Some(action) = out.get_mut(id)
+                    && action.state == ActionState::Pending
+                {
+                    action.state = ActionState::Declined {
+                        at: at.clone(),
+                        via: *via,
+                    };
                 }
             }
             ActionRecord::Decided { id, outcome, .. } => {
@@ -359,6 +391,7 @@ fn review(home: &AssistantHome, action: &StoredAction) -> String {
         ActionState::OutcomeUnknown => "approved, outcome unknown".to_string(),
         ActionState::Decided(ActionOutcome::Ran { .. }) => "ran".to_string(),
         ActionState::Decided(ActionOutcome::Failed { error }) => format!("failed: {error}"),
+        ActionState::Declined { at, .. } => format!("declined at {at}"),
     };
     let args = serde_json::to_string_pretty(&action.args).unwrap_or_else(|_| "?".into());
     let args: Vec<String> = args.split('\n').map(shown).collect();
@@ -381,30 +414,13 @@ fn exists(path: &Path) -> Result<bool, ActionError> {
 }
 
 /// The checks every approve runs under the store lock, before the prompt
-/// and again after it.
+/// and again after it. #13369: a declined action is refused at both.
 fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError> {
     let id = action.id.clone();
-    match &action.state {
-        ActionState::Pending => {}
-        ActionState::OutcomeUnknown => {
-            return Err(ActionError::AlreadyApproved {
-                id,
-                outcome: "it started and its outcome is unknown".into(),
-            });
-        }
-        ActionState::Decided(ActionOutcome::Ran { .. }) => {
-            return Err(ActionError::AlreadyApproved {
-                id,
-                outcome: "it ran".into(),
-            });
-        }
-        ActionState::Decided(ActionOutcome::Failed { error }) => {
-            return Err(ActionError::AlreadyApproved {
-                id,
-                outcome: format!("it failed: {error}"),
-            });
-        }
+    if let ActionState::Declined { .. } = action.state {
+        return Err(ActionError::Declined { id });
     }
+    settled(action)?;
     if action.instance != home.id().as_str() {
         return Err(ActionError::InstanceMismatch { id });
     }
@@ -426,6 +442,22 @@ fn check(home: &AssistantHome, action: &StoredAction) -> Result<(), ActionError>
         });
     }
     Ok(())
+}
+
+/// Refuse an action that was approved: it ran, failed, or started with its
+/// outcome unknown. A pending or declined action passes (#13369: the
+/// decline step, [`super::decline`], shares it).
+pub(super) fn settled(action: &StoredAction) -> Result<(), ActionError> {
+    let outcome = match &action.state {
+        ActionState::Pending | ActionState::Declined { .. } => return Ok(()),
+        ActionState::OutcomeUnknown => "it started and its outcome is unknown".to_string(),
+        ActionState::Decided(ActionOutcome::Ran { .. }) => "it ran".to_string(),
+        ActionState::Decided(ActionOutcome::Failed { error }) => format!("it failed: {error}"),
+    };
+    Err(ActionError::AlreadyApproved {
+        id: action.id.clone(),
+        outcome,
+    })
 }
 
 /// Refuse a Google write whose account binding is not the one it was
@@ -486,7 +518,12 @@ fn check_binding(
 /// and again under the lock, `check_binding` refuses a Google write whose
 /// account binding changed since the proposal, and the run is held to the
 /// recorded account where each tool resolves it ([`run_as_approved`]).
+/// #13369: `check` refuses a declined action ([`ActionError::Declined`]),
+/// before the prompt and under the lock, so a decline recorded during the
+/// prompt writes no `approved` line and runs nothing.
 /// Test: `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`,
+/// `crate::ask::tests::approved_write_decline_tests::approving_a_declined_action_is_refused_and_runs_nothing`,
+/// `crate::ask::tests::approved_write_decline_tests::a_decline_during_the_approve_prompt_runs_nothing`,
 /// `crate::ask::tests::approved_write_tests::changed_arguments_are_refused_before_any_prompt`,
 /// `crate::ask::tests::approved_write_tests::a_non_granted_presence_approves_nothing`,
 /// `crate::ask::tests::approved_write_tests::a_review_shows_the_action_and_runs_nothing`,
@@ -599,6 +636,7 @@ pub async fn approve_action_step(
             id: id.to_string(),
             at: now(),
             outcome: outcome.clone(),
+            declined: None,
         }),
         Err(e) => Err(e),
     };
