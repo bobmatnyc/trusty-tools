@@ -495,7 +495,7 @@ SAMPEOF
 	# worktree of origin/main); `<SUT> --dry-run-wt` / `--dry-run-r2b`, so a
 	# pre-change copy can be tested too (WT_SUT).
 	sut4="${WT_SUT:-$HERE/$(basename "$SELF_PATH")}"
-	gitq() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+	gitq() { git -c user.name=t -c user.email=perf-timer@example.com -c commit.gpgsign=false \
 		-c init.defaultBranch=main -c core.hooksPath=/dev/null "$@"; }
 	wt_repos() { # in $bb: origin.git, seed, main, wt; sets sha_a, sha_b
 		gitq init -q --bare "$bb/origin.git"

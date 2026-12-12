@@ -33,7 +33,7 @@ check() { # $1 name, rest: command that must succeed
 	if "$@"; then echo "ok   $name"; else echo "FAIL $name"; fails=$((fails + 1)); fi
 }
 lacks() { ! grep -q "$1" "$2"; } # $1 pattern, $2 file
-gitq() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+gitq() { git -c user.name=t -c user.email=perf-timer@example.com -c commit.gpgsign=false \
 	-c init.defaultBranch=main -c core.hooksPath=/dev/null "$@"; }
 
 src="$work/src"
