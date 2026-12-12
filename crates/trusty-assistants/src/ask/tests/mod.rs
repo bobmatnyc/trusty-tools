@@ -21,6 +21,8 @@ mod config_tests;
 mod coverage_totals_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
+// #13350: the owner's chat reply that declines a handoff proposal.
+mod decline_reply_tests;
 mod engine_tests;
 // #12453 M24: event and unknown-origin turns get a read-only registry.
 mod event_turn_tools_tests;
