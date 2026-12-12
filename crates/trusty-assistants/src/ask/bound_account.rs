@@ -146,10 +146,7 @@ tokio::task_local! {
 /// so the tool sends nothing. `None` runs `fut` unscoped. The scope holds
 /// on `fut`'s own task; the approved run dispatches inline, spawning none.
 /// Test: `crate::ask::tests::google_writes_tests::a_rebind_after_the_approve_check_sends_nothing`.
-pub async fn run_as_approved<F: std::future::Future>(
-    account: Option<String>,
-    fut: F,
-) -> F::Output {
+pub async fn run_as_approved<F: std::future::Future>(account: Option<String>, fut: F) -> F::Output {
     match account {
         Some(account) => APPROVED_ACCOUNT.scope(account, fut).await,
         None => fut.await,

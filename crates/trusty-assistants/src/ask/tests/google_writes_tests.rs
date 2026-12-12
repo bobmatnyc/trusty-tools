@@ -25,10 +25,10 @@ use crate::ask::about_me::AboutTurn;
 use crate::ask::approval::payload_hash;
 use crate::ask::bound_account::forced_account;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
-use crate::ask::gw_backend::{AccountSource, BackendError, GWORKSPACE_PROVIDER};
 use crate::ask::gw_backend::tests::{
     ALPHA_ACCOUNT, FixedProbe, alpha_home, alpha_row, alpha_source,
 };
+use crate::ask::gw_backend::{AccountSource, BackendError, GWORKSPACE_PROVIDER};
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
@@ -856,8 +856,12 @@ impl ActionRunner for RebindingRunner {
     }
 
     fn bound_account(&self, home: &AssistantHome) -> Result<String, String> {
-        forced_account(&Self::binding(home), home.id().as_str(), GWORKSPACE_PROVIDER)
-            .map_err(|e| e.to_string())
+        forced_account(
+            &Self::binding(home),
+            home.id().as_str(),
+            GWORKSPACE_PROVIDER,
+        )
+        .map_err(|e| e.to_string())
     }
 }
 
