@@ -62,7 +62,12 @@ impl PrivateTmux {
 
 impl Drop for PrivateTmux {
     fn drop(&mut self) {
-        let _ = self.run(&["kill-server"]);
+        // #13384: not `run`, which panics on a spawn error; a panic while unwinding aborts the target
+        let _ = Command::new("tmux")
+            .env("TMUX_TMPDIR", &self.dir)
+            .env_remove("TMUX")
+            .arg("kill-server")
+            .output();
     }
 }
 

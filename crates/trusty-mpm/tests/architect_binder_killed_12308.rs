@@ -160,7 +160,8 @@ impl Fixture {
 
     /// Start the private server with this test's one session. The server's
     /// environment, which the pane inherits, is confined to the scratch home.
-    fn start_session(&self) {
+    /// Returns `false` when no `tmux` binary is on `PATH`.
+    fn start_session(&self) -> bool {
         let mut cmd = self.tmux();
         common::isolate_spawned_tm(&mut cmd, &self.home());
         cmd.env("SHELL", "/bin/sh").args([
@@ -174,8 +175,13 @@ impl Fixture {
             "50",
             "/bin/sh",
         ]);
-        let out = cmd.stdin(Stdio::null()).output().expect("tmux new-session");
+        // #13384: tmux absent (NotFound) is a skip, not a failure; any other error still panics
+        let out = match cmd.stdin(Stdio::null()).output() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            other => other.expect("tmux new-session"),
+        };
         assert!(out.status.success(), "tmux new-session: {}", text(&out));
+        true
     }
 
     /// Spawn the binder: it types the shim line into the pane, then holds
@@ -221,13 +227,25 @@ impl Drop for Fixture {
             let _ = binder.wait();
         }
         // List this test's socket first; kill only this test's session there.
-        let listed = self.tmux_run(&["list-sessions", "-F", "#{session_name}"]);
+        // #13384: never panic here; a tmux spawn error while unwinding aborts the target
+        let Ok(listed) = self
+            .tmux()
+            .args(["list-sessions", "-F", "#{session_name}"])
+            .stdin(Stdio::null())
+            .output()
+        else {
+            return;
+        };
         let ours = String::from_utf8_lossy(&listed.stdout)
             .lines()
             .any(|name| name == self.session);
         if ours {
             let target = trusty_common::tmux::exact_session_target(&self.session);
-            let _ = self.tmux_run(&["kill-session", "-t", &target]);
+            let _ = self
+                .tmux()
+                .args(["kill-session", "-t", &target])
+                .stdin(Stdio::null())
+                .output();
         }
     }
 }
@@ -260,7 +278,11 @@ fn records_and_sidecars(root: &Path) -> (usize, usize) {
 fn a_binder_killed_between_spawn_and_bind_leaves_no_unbound_architect_12308() {
     let mut f = Fixture::new();
     let spec = f.granted_spec();
-    f.start_session();
+    // #13384: skip with a reason where tmux is absent, as the #8878 Architect send-keys test does
+    if !f.start_session() {
+        eprintln!("tmux not available (NotFound on PATH); skipping #12308 binder-kill test");
+        return;
+    }
     let line = trusty_mpm::runtime::cli_launch::pane_line(common::tm_bin(), &spec);
     f.spawn_binder(&line);
 
