@@ -171,6 +171,8 @@ pub struct Grant {
     pub max_actions: u32,
     /// Counted actions already run; persisted before the call runs.
     pub actions_used: u32,
+    /// Handed over to a person (#13166): calls refused, idle TTL stopped, until resume.
+    pub paused: bool,
 }
 
 impl Grant {
@@ -195,7 +197,8 @@ impl Grant {
             Some("revoked")
         } else if now >= self.expires_at {
             Some("expired")
-        } else if now - self.last_used >= self.idle_ttl {
+        } else if !self.paused && now - self.last_used >= self.idle_ttl {
+            // #13166: a paused grant does not go idle; `expires_at` above still holds.
             Some("idle")
         } else {
             None
@@ -207,7 +210,8 @@ impl Grant {
             "window_id": self.scope.window_id, "tools": self.tools, "expires_at": self.expires_at,
             "idle_ttl": self.idle_ttl, "revoked": self.revoked, "sensitive": self.sensitive,
             "started_us": self.started_us, "aborted": self.aborted,
-            "max_actions": self.max_actions, "actions_used": self.actions_used})
+            "max_actions": self.max_actions, "actions_used": self.actions_used,
+            "paused": self.paused})
     }
 
     fn from_json(v: &Value, now: f64) -> Option<Grant> {
@@ -246,6 +250,11 @@ impl Grant {
             actions_used: match v.get("actions_used") {
                 None => 0,
                 Some(n) => u32::try_from(n.as_u64()?).ok()?,
+            },
+            // #13166: as `aborted`; a malformed pause drops the row, never resumes it.
+            paused: match v.get("paused") {
+                None => false,
+                Some(b) => b.as_bool()?,
             },
         })
     }
@@ -326,6 +335,7 @@ impl Grants {
             aborted: false,
             max_actions: req.max_actions,
             actions_used: 0,
+            paused: false,
         };
         let mut next = self.grants.clone();
         next.insert(grant.id.clone(), grant.clone());
@@ -357,9 +367,11 @@ impl Grants {
             // clipboard flag grants its one tool. Checked before the policy
             // row, since a clipboard flag shares the driver tool's DENY name.
             // #11696 Phase D: the `app_quit` flag grants `quit_app` the same way.
+            // #13165: the `clipboard_paste` flag grants `paste_text` the same way.
             if tool == crate::window_mgmt::GRANT_FLAG
                 || crate::clipboard::FLAGS.contains(&tool.as_str())
                 || tool == crate::app_quit::GRANT_FLAG
+                || tool == crate::paste::GRANT_FLAG
             {
                 tools.insert(tool.clone());
                 continue;
@@ -368,6 +380,7 @@ impl Grants {
                 || crate::window_mgmt::is_window_tool(tool)
                 || crate::clipboard::is_clipboard_tool(tool)
                 || tool == crate::app_quit::QUIT_TOOL
+                || tool == crate::paste::PASTE_TOOL
             {
                 return Err(GrantError::BadTool(tool.clone()));
             }
@@ -432,6 +445,24 @@ impl Grants {
         let mut next = self.grants.clone();
         if let Some(g) = next.get_mut(id) {
             g.actions_used += 1;
+        }
+        self.persist(&next)?;
+        self.grants = next;
+        Ok(())
+    }
+
+    /// Pause or resume `id` (#13166); it changes only once `grants.json` holds it.
+    ///
+    /// Why: a pause must survive a broker restart, and a resume that could not
+    /// be written must leave the grant paused (fail closed).
+    /// Test: `the_pause_survives_a_restart`, `handover_pauses_every_call_until_the_operator_resumes`.
+    pub fn set_paused(&mut self, id: &str, paused: bool) -> Result<(), GrantError> {
+        if !self.grants.contains_key(id) {
+            return Err(GrantError::Unknown(id.to_owned()));
+        }
+        let mut next = self.grants.clone();
+        if let Some(g) = next.get_mut(id) {
+            g.paused = paused;
         }
         self.persist(&next)?;
         self.grants = next;

@@ -136,19 +136,19 @@ A relaunched app has a new pid and needs a rescope.
 A grant covers the default tools only. Every other tool needs its name in
 `--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
 scroll at a coordinate), `window_management` (focus, move, resize),
-`clipboard_read`, `clipboard_write`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
+`clipboard_read`, `clipboard_write`, `clipboard_paste`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
 `type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
 `get_session`, `list_sessions`, `start_session`, `end_session` and
 `check_permissions`. The broker refuses a
 grant that names `click_at`, `drag_at`, `scroll_at`, `focus_window`, `move_window`,
-`resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
+`resize_window`, `read_clipboard`, `write_clipboard`, `paste_text` or `quit_app` directly.
 
 Browsers, terminals, Finder, System Settings and password managers need
 `--allow-sensitive`. Grants persist in `grants.json` (0600) until they expire
 or are revoked. Default TTL 30 min, idle TTL 5 min.
 
-Operator verbs: `grants`, `revoke <grant-id>`, `abort [grant-id]`, `status`,
-`lease`, and `lockout`.
+Operator verbs: `grants`, `revoke <grant-id>`, `abort [grant-id]`,
+`resume <grant-id>`, `status`, `lease`, and `lockout`.
 
 `abort` is the stop signal (#12940). It ends one grant, or every live grant
 when no id is given, through the revoke path. Every later call on an aborted
@@ -158,6 +158,19 @@ holds even when the audit write fails. The reason is stored in `grants.json`,
 so the code survives a broker restart. There is no un-abort: a new grant with
 a new dialog code re-enables. No MCP tool reaches `abort`; it exists only on
 `operator.sock`.
+
+Handover (#13166): at a sign-in or a captcha the agent calls
+`computer_handover` (optional `reason`, at most 200 characters) instead of
+typing. The grant is paused: every call, read, replay and `computer_refresh`
+on it is refused `grant_paused` with no driver call, and neither the grant's
+idle TTL nor the lease's idle expiry runs. The absolute TTL still runs, so a
+pause never extends a grant past it. The person acts; the operator runs
+`trusty-computer resume <grant-id>`, which restarts the idle clocks. Resume
+exists only on `operator.sock`, and `abort` ends a paused grant. The signal and
+the resume are audited (op `handover` with the reason, op `resume`); a resume
+whose audit line fails is not applied. The pause is stored in `grants.json`, so
+it survives a broker restart. `computer_status` and `computer_grants` report
+`paused`.
 
 Action cap (#12941): each grant allows a maximum number of counted actions.
 The default is 200, set by `DEFAULT_MAX_ACTIONS`; it is provisional, a
@@ -208,10 +221,12 @@ stops the daemon and exits the broker.
 | `computer_resize_window` | Resize the granted window to width x height desktop points (1 to 16384), origin kept; same grant flag and refusals as `computer_focus`. |
 | `computer_clipboard_read` | Plain text of the clipboard, when the grant names `clipboard_read`. Refused above 102400 bytes; passwords, API keys, tokens and private keys are replaced with `[REDACTED]`. Text only. |
 | `computer_clipboard_write` | Replace the clipboard with plain text, when the grant names `clipboard_write`. Refused above 102400 bytes; never an image or a file. |
+| `computer_clipboard_paste` | Paste plain or RTF text (`format`: `plain` or `rtf`) into the granted window, when the grant names `clipboard_paste`. RTF with a field, an OLE object, form-field data, a template or a drawing shape is refused `paste_rtf_active`. Before anything is written, the broker reads the clipboard's type list and refuses `paste_prior_not_text` unless every type is plain text or RTF (`public.utf8-plain-text`, `public.utf16-plain-text`, `public.utf16-external-plain-text`, `public.plain-text`, `public.rtf`, `NSStringPboardType`, `NSRTFPboardType`, `com.apple.traditional-mac-plain-text`); a file, an image, HTML, a browser's source URL or any `dyn.` type could not be restored whole. An empty clipboard, one over 102400 bytes or one that cannot be read is refused too. The broker then writes the text, refuses `paste_window_not_front` unless the granted window is its app's front window, sends `cmd+v` with `press_key`, confirms by read-back, waits 250 ms and writes the previous clipboard back, also when the write, the window check or the key fails. A failed restore clears the clipboard and answers `clipboard_restore_failed` (`cleared` says whether the clear worked). Limits: the element with focus inside the granted window receives the text, and an app that reads the clipboard later than 250 ms after the key pastes the restored previous content. Counted. |
 | `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
 | `computer_zoom` | JPEG crop of the region `x1,y1`-`x2,y2` of the granted window (window-local, top-left origin, the coordinate space of `computer_screenshot`; the driver pads 20% per side and returns at most 500 wide), when the grant names `zoom_window`. The broker reads the window before the crop and again after it; each read must pass the `computer_screenshot` refusals (incomplete tree, password field, unproven capture), and the region must lie inside the first read's frame (`region_out_of_bounds`, no crop). Returns `window_id`, `pid`, `mime_type`, `region` and `image`; uncounted; a replay returns a note, not the image. The driver's own `zoom` stays denied. |
 | `computer_displays` | Each display's id, main flag, origin and size in desktop points, backing size and scale factor, when the grant names `list_displays`. Read by the broker from CoreGraphics (the driver's `get_screen_size` reports the main display only); no argument, no image, uncounted. |
 | `computer_permissions` | Accessibility and Screen Recording as the driver holds them, and Event Synthesizing as the broker holds it (`CGPreflightPostEventAccess`; macOS has no public preflight of another process). The broker posts no input, so its Event Synthesizing value does not gate or predict the driver's input; the reply says so in `notes.event_synthesizing`. Each is `granted`, `denied` or `unknown`, when the grant names `check_permissions`. The broker sends the driver `prompt: false` and `probe_direct_capture: false` whatever the agent asks; a prompt flag is refused `tcc_prompt`, any other key `bad_args`. Never shows a prompt; uncounted. |
+| `computer_handover` | Hand the granted app to the person (a sign-in, a captcha) and pause the grant until the operator runs `trusty-computer resume`; see "Handover" above. Calls are refused `grant_paused` meanwhile. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
 

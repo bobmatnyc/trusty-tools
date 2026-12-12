@@ -1,4 +1,4 @@
-//! The `trusty-computer-mcp` server: 33 static `computer_*` tools over stdio JSON-RPC.
+//! The `trusty-computer-mcp` server: 35 static `computer_*` tools over stdio JSON-RPC.
 //!
 //! Why: agents speak MCP; the broker speaks newline JSON on `agent.sock`.
 //! This is a thin translator with a fixed tool list, so the exposed surface
@@ -15,10 +15,12 @@
 //! window-bounded coordinate tools. `computer_focus`, `computer_move_window`
 //! and `computer_resize_window` (#11696 Phase B) map to the broker's window tools;
 //! `computer_clipboard_read` and `computer_clipboard_write` (#11696 Phase C) to
-//! its clipboard tools; `computer_quit` (#11696 Phase D) to its `quit_app`;
+//! its clipboard tools, and `computer_clipboard_paste` (#13165) to its
+//! `paste_text`; `computer_quit` (#11696 Phase D) to its `quit_app`;
 //! `computer_displays` (#13161) to its `list_displays`; `computer_permissions`
 //! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
 //! (#13164) to the broker's `zoom_window`, answered as an image part.
+//! `computer_handover` (#13166) is the broker op `handover`.
 //! #13163: `computer_scroll` naming `x` or `y` goes to the broker's
 //! `scroll_at` ([`routed_tool`]).
 //! Test: `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
@@ -71,6 +73,7 @@ pub fn driver_tool(name: &str) -> Option<&'static str> {
         "computer_resize_window" => crate::window_mgmt::RESIZE_TOOL,
         "computer_clipboard_read" => crate::clipboard::READ_TOOL,
         "computer_clipboard_write" => crate::clipboard::WRITE_TOOL,
+        "computer_clipboard_paste" => crate::paste::PASTE_TOOL,
         "computer_quit" => crate::app_quit::QUIT_TOOL,
         "computer_displays" => crate::host::DISPLAYS_TOOL,
         "computer_permissions" => crate::permissions::DRIVER_TOOL,
@@ -114,6 +117,7 @@ fn broker_op(name: &str) -> Option<&'static str> {
         "computer_grants" => "grants",
         "computer_wait" => "wait",
         "computer_refresh" => "refresh",
+        "computer_handover" => "handover",
         _ => return None,
     })
 }

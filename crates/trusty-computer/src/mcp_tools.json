@@ -819,6 +819,42 @@
   }
  },
  {
+  "name": "computer_clipboard_paste",
+  "description": "Paste plain or RTF text into the focused element of the granted window (cmd+v), when the grant names clipboard_paste. The previous clipboard is restored after the paste, also when it fails; refused above 102400 bytes, or when the previous clipboard is not text. Counted.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pid": {
+     "type": "integer"
+    },
+    "window_id": {
+     "type": "integer"
+    },
+    "text": {
+     "type": "string",
+     "description": "Text to paste, at most 102400 UTF-8 bytes; RTF starts with {\\rtf."
+    },
+    "format": {
+     "type": "string",
+     "enum": [
+      "plain",
+      "rtf"
+     ],
+     "description": "plain (default) or rtf."
+    },
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": [
+    "pid",
+    "window_id",
+    "text"
+   ]
+  }
+ },
+ {
   "name": "computer_quit",
   "description": "Ask the granted app to quit gracefully, as its own Quit menu item would, when the grant names app_quit. Refused unless pid is the granted pid and bundle_id the granted app's bundle id; never a signal or force quit, and no other app is touched. status is accepted when the app answered, or pending when it has not answered within 10 s (typically a save prompt shown to the user); neither means the app has exited. The grant ends once its process is gone.",
   "inputSchema": {
@@ -915,6 +951,25 @@
     "x2",
     "y2"
    ]
+  }
+ },
+ {
+  "name": "computer_handover",
+  "description": "Hand the granted app to the person (a sign-in, a captcha) and pause the grant: every call is refused grant_paused and the idle TTL stops until the operator resumes or aborts it; the absolute TTL still runs. Poll computer_status for paused.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "reason": {
+     "type": "string",
+     "maxLength": 200,
+     "description": "What the person should do, at most 200 characters; audited."
+    },
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
   }
  },
  {

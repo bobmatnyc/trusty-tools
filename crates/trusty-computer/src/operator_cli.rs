@@ -1,4 +1,4 @@
-//! The operator CLI verbs: `grant`, `grants`, `revoke`, `abort`, `status`, `lease`, `lockout`, `unlock`.
+//! The operator CLI verbs: `grant`, `grants`, `revoke`, `abort`, `resume`, `status`, `lease`, `lockout`, `unlock`.
 //!
 //! Why: the operator mints from a terminal; an agent running the same CLI in
 //! Bash has no `/dev/tty`, so it cannot type the dialog code (plan section 6;
@@ -353,6 +353,8 @@ pub fn run(args: &[String]) -> u8 {
             }
         },
         ("revoke", [id]) => json!({"op": "revoke", "grant_id": id}),
+        // #13166: end an agent's handover pause.
+        ("resume", [id]) => json!({"op": "resume", "grant_id": id}),
         // #12940: `abort` with no id ends every live grant.
         ("abort", [id]) => json!({"op": "abort", "grant_id": id}),
         ("grants" | "status" | "lease" | "lockout" | "abort", []) => json!({"op": verb}),

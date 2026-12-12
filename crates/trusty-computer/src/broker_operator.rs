@@ -153,7 +153,7 @@ pub fn grant_view(g: &Grant, now: f64) -> Value {
         "tools": g.tools, "expires_in": (g.expires_at - now).max(0.0).round(),
         "state": g.dead_reason(now).unwrap_or("live"), "sensitive": g.sensitive,
         "max_actions": g.max_actions, "actions_used": g.actions_used,
-        "actions_remaining": g.actions_remaining()})
+        "actions_remaining": g.actions_remaining(), "paused": g.paused})
 }
 
 impl<L: Launcher> Broker<L> {

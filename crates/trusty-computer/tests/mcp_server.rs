@@ -15,7 +15,7 @@ use trusty_computer::policy::{self, Verdict};
 /// Plan section 5, in table order, plus `computer_screenshot` (#11694) and
 /// `computer_invoke_menu` (#11695), and the later tools in surface order
 /// (`computer_displays`, #13161; `computer_permissions`, #13162; `computer_zoom`, #13164).
-const PLAN_TOOLS: [&str; 33] = [
+const PLAN_TOOLS: [&str; 35] = [
     "computer_connect",
     "computer_status",
     "computer_release",
@@ -43,10 +43,12 @@ const PLAN_TOOLS: [&str; 33] = [
     "computer_resize_window",
     "computer_clipboard_read",
     "computer_clipboard_write",
+    "computer_clipboard_paste",
     "computer_quit",
     "computer_displays",
     "computer_permissions",
     "computer_zoom",
+    "computer_handover",
     "computer_wait",
     "computer_refresh",
 ];

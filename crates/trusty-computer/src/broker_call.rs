@@ -26,6 +26,8 @@
 //! A clipboard call (#11696 Phase C) needs its own grant flag and is run by
 //! [`clipboard::run`] on the broker's pasteboard (size cap, redaction), not
 //! by the daemon.
+//! `paste_text` (#13165) is run by `Inner::paste` (`paste.rs`): the clipboard
+//! is written, `cmd+v` sent with `press_key`, and the prior clipboard restored.
 //! `list_displays` (#13161) is answered by the broker from [`host::HostProbe`].
 //! `zoom_window` (#13164) is run by `Inner::zoom_window` (`broker_zoom.rs`)
 //! and kept out of the journal as a screenshot is.
@@ -56,6 +58,7 @@ use crate::host;
 use crate::journal::{self, Outcome};
 use crate::launcher::Launcher;
 use crate::menu;
+use crate::paste;
 use crate::permissions;
 use crate::pointer;
 use crate::policy::{self, Verdict};
@@ -226,6 +229,14 @@ impl<L: Launcher> Inner<L> {
             Ok(g) => g.clone(),
             Err(e) => return self.refuse(rec, e.code(), &e.to_string()),
         };
+        // #13166: handed over to a person; no call, read or replay until the operator resumes.
+        if grant.paused {
+            return self.refuse(
+                rec,
+                "grant_paused",
+                "handed over to a person; wait for resume",
+            );
+        }
         if let Err(e) = self.lease.check(&ctx.session, grant_id, now) {
             return self.refuse(rec, e.code(), &e.to_string());
         }
@@ -276,6 +287,9 @@ impl<L: Launcher> Inner<L> {
             flag
         } else if tool == app_quit::QUIT_TOOL {
             app_quit::GRANT_FLAG
+        } else if tool == paste::PASTE_TOOL {
+            // #13165: the paste writes the clipboard, so it has its own flag.
+            paste::GRANT_FLAG
         } else {
             pointer::grant_name(&tool)
         };
@@ -401,6 +415,11 @@ impl<L: Launcher> Inner<L> {
             let (reply, fields) = app_quit::run(&*self.quitter, grant.scope.pid, &grant.bundle_id);
             rec.extend(fields);
             (reply, Outcome::Known)
+        } else if tool == paste::PASTE_TOOL {
+            // #13165: clipboard write, cmd+v, read-back, prior clipboard restored.
+            let (reply, outcome, fields) = self.paste(&args_map, grant.scope);
+            rec.extend(fields);
+            (reply, outcome)
         } else if tool == zoom::ZOOM_TOOL {
             self.zoom_window(&args_map, grant.scope)
         } else if tool == host::DISPLAYS_TOOL {
@@ -571,7 +590,7 @@ impl<L: Launcher> Inner<L> {
     /// Test: `broker_click_confirmation_by_readback_button`,
     /// `broker_click_confirmation_by_readback_inert`, `unverifiable_effect_is_not_confirmed`,
     /// `readback_failure_is_not_confirmed`.
-    fn confirm(&mut self, key: Option<(u32, u64)>, result: &Value) -> Value {
+    pub(crate) fn confirm(&mut self, key: Option<(u32, u64)>, result: &Value) -> Value {
         let effect = result
             .pointer("/structuredContent/effect")
             .cloned()

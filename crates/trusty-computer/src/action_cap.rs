@@ -62,6 +62,7 @@ mod tests {
             crate::window_mgmt::RESIZE_TOOL,
             crate::clipboard::WRITE_TOOL,
             crate::app_quit::QUIT_TOOL,
+            crate::paste::PASTE_TOOL,
         ] {
             assert!(is_counted(tool), "{tool} must count");
         }
