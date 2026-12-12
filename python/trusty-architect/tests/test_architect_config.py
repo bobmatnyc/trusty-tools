@@ -313,8 +313,15 @@ def test_briefs_archive_root_env_hides_a_bad_file_value(tmp_path):
 
 
 def test_the_plain_install_default_constants_are_exported():
-    assert ac.DEFAULT_PROJECTS_ROOT == "~/trusty-mpm-projects"
-    assert ac.DEFAULT_CLAUDE_CONFIG_DIR == "~/.trusty-tools/trusty-mpm/claude-config"
+    # The shared resolver names the paths; a fixed HOME turns its answers into the `~/` form.
+    spec = importlib.util.spec_from_file_location(
+        "install_paths_t", os.path.join(os.path.dirname(os.path.dirname(ROOT)), "scripts", "lib", "install_paths.py"))
+    ip = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = ip  # the module's dataclasses resolve their own module by name
+    spec.loader.exec_module(ip)
+    env = {"HOME": "/fixture-home"}
+    assert ac.DEFAULT_PROJECTS_ROOT == ip.projects_root(env).replace("/fixture-home", "~", 1)
+    assert ac.DEFAULT_CLAUDE_CONFIG_DIR == ip.managed_claude_config_dir(env).replace("/fixture-home", "~", 1)
 
 
 def test_install_mpm_root_is_the_config_dir_tm_root_task_tag_reads(tmp_path):
