@@ -147,7 +147,7 @@ pub fn claude_child_of(shell_pid: u32) -> Option<u32> {
     if let Some(pid) = children
         .iter()
         .copied()
-        .find(|&pid| process_name_contains_claude(pid) && !is_disclaim_wrapper(pid))
+        .find(|&pid| process_name_contains_claude(pid))
     {
         return Some(pid);
     }
