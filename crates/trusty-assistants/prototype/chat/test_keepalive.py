@@ -1,0 +1,152 @@
+"""A live ask's stream stays awake, and a client that leaves never loses the reply (#13419).
+
+Why: a phone drops an SSE connection that is quiet for long, and a live ask
+can take 90 s with no byte sent. The ask must also finish and store when the
+browser leaves mid-ask (owner ruling: the browser leaving never cancels it).
+What: ``SlowConsole`` is a fake console whose ask answers once ``answer`` is
+set. ``KeepaliveTests`` runs an ask of ten keepalive periods and reads the
+events with their arrival times; the period is scaled down (0.2 s for the real
+5 s), so no test waits 90 s. ``DisconnectTests`` closes the stream in the
+middle of the ask, then lets the console answer, and reads the stored turn.
+Run: ``python3 -m unittest -v test_keepalive`` from this directory.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import console_backend  # noqa: E402
+from test_threads import ChatCase  # noqa: E402
+
+PERIOD = 0.2  # the scaled keepalive period; the server's default is 5 s
+PERIODS = 10  # the ask runs this many periods
+ANSWER = "KEEPALIVE-7 from the slow console"
+WAIT = 10.0
+
+
+class SlowConsole(ThreadingHTTPServer):
+    """A console whose ask answers once ``answer`` is set."""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), SlowHandler)
+        self.asked = threading.Event()
+        self.answer = threading.Event()
+        self.answered = threading.Event()
+
+
+class SlowHandler(BaseHTTPRequestHandler):
+    server: SlowConsole
+
+    def log_message(self, *_args: Any) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.server.asked.set()
+        self.server.answer.wait(WAIT * 3)
+        data = json.dumps({"instance": "uat", "answer": ANSWER}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        self.server.answered.set()
+
+
+class SlowCase(ChatCase):
+    def setUp(self) -> None:
+        self.fake = SlowConsole()
+        threading.Thread(target=self.fake.serve_forever, daemon=True).start()
+        self.addCleanup(self.fake.server_close)
+        self.addCleanup(self.fake.shutdown)
+        self.addCleanup(self.fake.answer.set)
+        self.backend = console_backend.ConsoleBackend(port=self.fake.server_address[1])
+        super().setUp()
+        self.srv.keepalive_secs = PERIOD
+
+    def open_stream(self, turn_id: str) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=WAIT)
+        conn.request("GET", f"/api/assistants/uat/chat/stream/{turn_id}")
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 200)
+        return conn, resp
+
+    def saved(self, tid: str, turn_id: str) -> dict[str, Any]:
+        status, item = self.call(f"/api/assistants/uat/threads/{tid}")
+        self.assertEqual(status, 200, item)
+        return next(t for t in item["turns"] if t["turn_id"] == turn_id)
+
+
+def read_events(resp: http.client.HTTPResponse) -> list[tuple[float, str, dict[str, Any]]]:
+    """Every event up to the end of the stream, each with the monotonic time its ``event:`` line arrived."""
+    events: list[tuple[float, str, dict[str, Any]]] = []
+    name, at = "", 0.0
+    for raw in iter(resp.readline, b""):
+        line = raw.decode("utf-8").rstrip("\n")
+        if line.startswith("event: "):
+            name, at = line[len("event: "):], time.monotonic()
+        elif line.startswith("data: "):
+            events.append((at, name, json.loads(line[len("data: "):])))
+    return events
+
+
+class KeepaliveTests(SlowCase):
+    def test_a_long_ask_sends_an_event_every_period_then_chunk_and_done(self) -> None:
+        d = self.turn("uat", "a slow question")
+        tid, turn_id = d["thread"]["id"], d["turn_id"]
+        conn, resp = self.open_stream(turn_id)
+        self.addCleanup(conn.close)
+        self.assertTrue(self.fake.asked.wait(WAIT), "the console never got the ask")
+        started = time.monotonic()
+        threading.Timer(PERIOD * PERIODS, self.fake.answer.set).start()
+        events = read_events(resp)
+        names = [e[1] for e in events]
+        self.assertEqual(names[-2:], ["chunk", "done"], names)
+        before = names[:names.index("chunk")]
+        # AC1 scaled: a 90 s ask with a 10 s longest gap is the same ratio as ten periods here.
+        self.assertGreater(len(before), 8, f"events before chunk: {names}")
+        self.assertEqual(set(before), {"keepalive"}, names)
+        times = [started] + [e[0] for e in events]
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        self.assertLess(max(gaps), PERIOD * 2, f"longest gap {max(gaps):.3f} s of {gaps}")
+        # The store ran before the chunk went out.
+        self.assertEqual(events[names.index("chunk")][2]["text"], ANSWER)
+        self.assertEqual(self.saved(tid, turn_id)["state"], "done")
+
+
+class DisconnectTests(SlowCase):
+    def test_a_client_that_leaves_mid_ask_still_gets_a_stored_done_turn(self) -> None:
+        d = self.turn("uat", "a question the browser leaves")
+        tid, turn_id = d["thread"]["id"], d["turn_id"]
+        conn, resp = self.open_stream(turn_id)
+        self.assertTrue(self.fake.asked.wait(WAIT), "the console never got the ask")
+        resp.close()  # the browser leaves at 3 s of a 6 s ask, scaled
+        conn.close()
+        time.sleep(PERIOD * 5)  # keepalive writes into the closed socket fail meanwhile
+        self.assertFalse(self.fake.answered.is_set())
+        self.fake.answer.set()
+        self.assertTrue(self.fake.answered.wait(WAIT), "the console ask was cancelled, not answered")
+        deadline = time.monotonic() + WAIT
+        while self.saved(tid, turn_id)["state"] == "open" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        turn = self.saved(tid, turn_id)
+        self.assertEqual(turn["state"], "done", turn)
+        status, item = self.call(f"/api/assistants/uat/threads/{tid}")
+        self.assertEqual(status, 200, item)
+        self.assertIn(ANSWER, json.dumps(item["turns"]), item)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
