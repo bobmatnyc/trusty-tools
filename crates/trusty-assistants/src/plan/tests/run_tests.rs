@@ -427,7 +427,10 @@ async fn a_missed_wake_is_caught_by_the_safety_check() {
         .await
         .expect("add");
     tokio::time::sleep(SAFETY_CHECK - Duration::from_secs(1)).await;
-    assert!(poster.keys().is_empty(), "no wake, no timer yet: not posted");
+    assert!(
+        poster.keys().is_empty(),
+        "no wake, no timer yet: not posted"
+    );
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         run.drain(),

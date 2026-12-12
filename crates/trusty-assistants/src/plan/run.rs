@@ -95,7 +95,9 @@ fn arm<W: StoreWatch>(
 fn fault_report(why: &str) -> TickReport {
     TickReport {
         runs: Vec::new(),
-        errors: vec![format!("{WATCH_FAILED}: {why}; re-arming it at the next safety check")],
+        errors: vec![format!(
+            "{WATCH_FAILED}: {why}; re-arming it at the next safety check"
+        )],
     }
 }
 
