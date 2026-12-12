@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::json;
+use trusty_code::llm::ToolCallExtractError;
 use trusty_code::mcp::McpToolSet;
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
@@ -127,7 +128,8 @@ async fn a_chat_turn_is_offered_none_of_the_store_tools() {
 
 /// #13461 red proof: an end-to-end `chat` ask whose model calls
 /// `save_markdown` and `propose_handoff` writes no file and queues no record;
-/// neither tool is offered, and each call gets the unknown-tool answer.
+/// neither tool is offered, and each call gets the loop's unknown-tool
+/// answer (`ToolCallExtractError::UnknownTool`), so no tool runs.
 #[tokio::test]
 async fn a_chat_ask_that_calls_save_markdown_writes_no_file() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -154,7 +156,10 @@ async fn a_chat_ask_that_calls_save_markdown_writes_no_file() {
         .filter_map(|m| m.content.clone())
         .collect();
     for tool in [SAVE_MARKDOWN_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME] {
-        let unknown = format!("no tool registered with name '{tool}'");
+        // #13461: the loop refuses an unregistered call at schema lookup,
+        // before dispatch, so the reply is the extractor's unknown-tool text.
+        let name = tool.to_string();
+        let unknown = ToolCallExtractError::UnknownTool { name }.to_string();
         assert!(
             replies.iter().any(|r| r.contains(&unknown)),
             "{tool}: {replies:?}"
