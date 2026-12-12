@@ -17,10 +17,10 @@
 # RUSTSEC-2026-0367 / -0368 / -0369 — zip extract-to-disk bugs, patched only in
 # zip >= 9.0.0. Pinned upstream with no zip-9 release: candle-core 0.10.2 via
 # fastembed (7.2.0), candle-core 0.8.4 optional candle (1.1.4),
-# utoipa-swagger-ui 9.0.2 build-only swagger-ui (3.0.0). calamine 0.38.0 is on
-# zip 9.0.5. No
+# utoipa-swagger-ui 9.0.2 build-only swagger-ui (3.0.0). calamine 0.39.0 is on
+# zip 9.4.1. No
 # extract-to-disk use: workspace reads zip in memory only (ZipArchive::new), see
-# #10019. Review by 2026-11-20 (Architect ruling df-D59); the date also sits in
+# #10019. Review by 2027-02-10 (renewed on #12999, owner ruling Du5, 2026-12-12; was df-D59 2026-11-20); the date also sits in
 # each id's `deny.toml` reason.
 #
 # RUSTSEC-2026-0429 — zip `ZipArchive::extract` aborts on a symlink entry with a
@@ -28,8 +28,8 @@
 # zip 9: candle-core 0.10.2 via fastembed (zip 7.2.0), candle-core 0.8.4 optional
 # candle (zip 1.1.4), utoipa-swagger-ui 9.0.2 build-only swagger-ui (zip 3.0.0).
 # No call to extract() on zip < 9 is reachable from a shipped crate. Owner
-# accepted these three old zip copies as recorded exceptions (#10651). EXPIRES
-# 2027-01-06 (Architect ruling df-D97). See #10651 (move to zip 9 when upstream
+# accepted these three old zip copies as recorded exceptions (#10651). REVIEW BY
+# 2027-02-10 (renewed on #12999, owner ruling Du5, 2026-12-12; was EXPIRES 2027-01-06, df-D97). See #10651 (move to zip 9 when upstream
 # releases; re-check on expiry) and #10788. Same reason as in `deny.toml`.
 #
 # RUSTSEC-2026-0545 / -0546 / -0547 / -0548 — zip AES entry returned without an
@@ -37,7 +37,7 @@
 # ZipStreamReader name mismatch. They hit the old zips only: candle-core 0.10.2
 # (zip 7.2.0), candle-core 0.8.4 (zip 1.1.4), utoipa-swagger-ui 9.0.2 build-only
 # (zip 3.0.0). No extract, ZipStreamReader, legacy-decoder or AES use from our
-# crates. Review by 2026-11-20 (Architect ruling df-T29); the date also sits in
+# crates. Review by 2027-02-10 (renewed on #12999, owner ruling Du5, 2026-12-12; was df-T29 2026-11-20); the date also sits in
 # each id's `deny.toml` reason.
 #
 # RUSTSEC-2023-0071 — rsa Marvin Attack (timing side channel in RSA
