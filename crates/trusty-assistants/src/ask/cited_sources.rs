@@ -19,7 +19,9 @@
 //!   path, an absolute path inside that directory, an OKG-rooted `/…` path,
 //!   or `okg://<this instance>/…`. A path with a `..` component never
 //!   resolves through the OKG. A file `save_markdown` saved this turn also
-//!   resolves by its project-relative `media/<kind>/<file>` path (#12795).
+//!   resolves by its project-relative `media/<kind>/<file>` path (#12795),
+//!   and so does the path a `save_markdown` refusal names as already saved
+//!   with this exact text, since that refusal found the file on disk.
 //! - An answer whose cited paths all resolve is returned byte for byte.
 //!   Each unresolved one — the whole link, or the token with any enclosing
 //!   backticks — is replaced by [`conversation_note`], which says the fact
@@ -38,7 +40,8 @@ use regex::Regex;
 
 use super::live_state::{ToolCallRecord, fenced};
 use super::save_markdown::category::MEDIA_DIR;
-use super::save_markdown::saved_files;
+use super::save_markdown::gated::already_saved;
+use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, saved_files};
 use crate::assistants::AssistantHome;
 
 /// File extensions a cited path must carry: the ones `okg_search` reads.
@@ -57,8 +60,10 @@ const NOTE_TAIL: &str = "` exists in this assistant's knowledge base)";
 /// What: the evidence is `question` and the text of every call in `calls`
 /// that succeeded; a failed call's text (which can echo a path it never
 /// read) is not evidence. A project file this turn saved adds its
-/// [`media_relative`] path. Then applies [`check`].
+/// [`media_relative`] path, and a refused duplicate save the path it names
+/// ([`already_saved`]). Then applies [`check`].
 /// Test: `super::tests::cited_sources_tests::a_chat_only_correction_never_cites_a_missing_file`,
+/// `super::tests::cited_sources_tests::an_already_saved_refusal_is_evidence_only_for_the_path_it_names`,
 /// `super::tests::cited_sources_tests::a_compliant_answer_is_returned_byte_for_byte`,
 /// `super::tests::cited_sources_tests::a_path_the_user_typed_is_not_rewritten`,
 /// `super::tests::cited_sources_tests::a_tool_error_that_echoes_the_path_does_not_make_it_real`.
@@ -75,6 +80,14 @@ pub fn checked<'a>(
         saved_files(calls)
             .iter()
             .filter_map(|(_, p)| media_relative(p)),
+    );
+    // #12831: a refused duplicate save names a file that is on disk.
+    read.extend(
+        calls
+            .iter()
+            .filter(|c| c.name == SAVE_MARKDOWN_TOOL_NAME)
+            .filter_map(|c| already_saved(&c.text))
+            .map(str::to_string),
     );
     check(answer, home, &read)
 }

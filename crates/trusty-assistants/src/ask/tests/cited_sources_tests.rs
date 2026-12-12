@@ -374,3 +374,48 @@ fn a_media_path_not_saved_this_turn_still_gets_the_note() {
         format!("Saved at {}.", conversation_note(&saved))
     );
 }
+
+// #12831: a duplicate-save refusal names a file that is on disk.
+
+/// A failed `name` call answering `rel` is already saved, as the gated
+/// project save words it.
+fn already_saved_refusal(name: &str, rel: &str) -> ToolCallRecord {
+    ToolCallRecord {
+        name: name.into(),
+        server: crate::ask::live_state::BUILTIN_SERVER.into(),
+        ok: false,
+        text: format!(
+            "save_markdown: not saved: `{rel}` is already saved with this exact text. \
+             Nothing was saved. No file was written"
+        ),
+    }
+}
+
+#[test]
+fn an_already_saved_refusal_is_evidence_only_for_the_path_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let saved = format!("media/docs/{SAVED_DOC}.md");
+    let refused = [already_saved_refusal(
+        crate::ask::SAVE_MARKDOWN_TOOL_NAME,
+        &saved,
+    )];
+    let cites = |path: &str| format!("That exact text is already at `{path}`.");
+    let noted = |path: &str| format!("That exact text is already at {}.", conversation_note(path));
+
+    // The refused save's own path is on disk: no note.
+    let answer = cites(&saved);
+    assert_eq!(checked(&answer, &home, "save it again", &refused), answer);
+    // Another path the refusal does not name still gets the note.
+    let other = "media/docs/never-saved-00000000.md";
+    assert_eq!(
+        checked(&cites(other), &home, "save it again", &refused),
+        noted(other)
+    );
+    // The same words from another tool are not a save refusal.
+    let foreign = [already_saved_refusal("mcp__notes__save", &saved)];
+    assert_eq!(
+        checked(&cites(&saved), &home, "save it again", &foreign),
+        noted(&saved)
+    );
+}

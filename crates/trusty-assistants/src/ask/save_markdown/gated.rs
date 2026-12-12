@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trusty_code::tools::ToolResult;
 
-use super::category::{ProjectTarget, project_root, write_new};
+use super::category::{ALREADY_SAVED, ProjectTarget, project_root, write_new};
 use super::{
     Body, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, labelled, provenance, read_source,
     retyped_document, text_arg,
@@ -129,11 +129,33 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// What follows the tool name in every [`not_saved`] message.
+const NOT_SAVED_HEAD: &str = ": not saved: ";
+
 /// A gated write that was not made.
 fn not_saved(why: &str) -> ToolResult {
     ToolResult::err(format!(
-        "{SAVE_MARKDOWN_TOOL_NAME}: not saved: {why}. No file was written"
+        "{SAVE_MARKDOWN_TOOL_NAME}{NOT_SAVED_HEAD}{why}. No file was written"
     ))
+}
+
+/// The `media/<kind>/<file>` path a duplicate-save refusal names, read from
+/// the refused call's `text`; `None` for any other text.
+///
+/// Why: #12831 — the refusal fires only when [`ProjectTarget::check_free`]
+/// found the file on disk, so its path is evidence the file exists.
+/// What: `text` must be exactly [`not_saved`] over the
+/// [`super::category::ALREADY_SAVED`] refusal; the path is the backticked
+/// span before that phrase and holds no backtick.
+/// Test: `crate::ask::tests::cited_sources_tests::an_already_saved_refusal_is_evidence_only_for_the_path_it_names`,
+/// `crate::ask::tests::approved_save_tests::a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note`.
+pub fn already_saved(text: &str) -> Option<&str> {
+    let why = text
+        .strip_prefix(SAVE_MARKDOWN_TOOL_NAME)?
+        .strip_prefix(NOT_SAVED_HEAD)?
+        .strip_prefix('`')?;
+    let (path, _) = why.split_once(ALREADY_SAVED)?;
+    (!path.is_empty() && !path.contains('`')).then_some(path)
 }
 
 /// Run one gated call of `tool`.

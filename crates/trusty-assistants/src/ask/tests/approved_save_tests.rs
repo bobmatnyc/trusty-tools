@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::cited_sources::conversation_note;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::save_markdown::ASSISTANT_WRITTEN;
@@ -482,5 +483,39 @@ async fn a_second_save_of_the_same_text_is_refused_before_any_proposal() {
     assert_eq!(after, lines);
     assert_eq!(std::fs::read(&path).unwrap(), labelled(BRIEF).as_bytes());
     assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+    assert_eq!(snapshot(&project).len(), 1);
+}
+
+/// Why: #12831 — the text was saved in an earlier turn; this turn's re-save
+/// is refused as already saved, and the reply that cites the file on disk
+/// keeps its path with no "no file … exists" note. Fails before the fix: the
+/// refusal is a failed call, so the path it names was not evidence. "the Q4
+/// brief" also runs the engine's source lookup, which finds nothing, so the
+/// no-match rule (`writing::unmatched_path`) must take the refusal too.
+#[tokio::test]
+async fn a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    approved(&home, brief_args()).await;
+    assert!(brief_path(&project, "briefs").is_file());
+    let named = format!("media/briefs/{}.md", brief_id());
+    // The live reply's form: the refused save cites the existing path.
+    let reply = format!(
+        "The save was refused: that exact text under the title \"Q4 brief\" in `briefs` \
+         already exists at `{named}`."
+    );
+    let steps = vec![
+        tool_call(SAVE_MARKDOWN_TOOL_NAME, brief_args()),
+        text(&reply),
+    ];
+    let answer = AskEngine::new(home.clone(), Arc::new(Scripted::new(steps)))
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
+        .ask(DRAFT_ASK)
+        .await
+        .unwrap();
+
+    assert!(!answer.contains(&conversation_note(&named)), "{answer}");
+    assert!(answer.contains(&format!("`{named}`")), "{answer}");
     assert_eq!(snapshot(&project).len(), 1);
 }
