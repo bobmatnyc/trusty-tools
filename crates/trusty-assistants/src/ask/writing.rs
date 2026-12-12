@@ -92,7 +92,11 @@ static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
 async fn documents(home: &AssistantHome, lookup: bool) -> Vec<Document> {
     let okg = home.okg_dir();
     // #12832: a lookup reads only front matter and heading, so no budget.
-    let budget = if lookup { usize::MAX } else { MAX_FILES_SCANNED };
+    let budget = if lookup {
+        usize::MAX
+    } else {
+        MAX_FILES_SCANNED
+    };
     tokio::task::spawn_blocking(move || okg_docs::documents(&okg, budget))
         .await
         .unwrap_or_else(|e| {
