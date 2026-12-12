@@ -388,7 +388,7 @@ pub fn replay_window(turns: &[TurnRecord], max_turns: usize, max_chars: usize) -
 /// `ta ask` reply with a `thread-name:` line.
 /// What: each stored question loses the window's naming request
 /// ([`super::owner_turns::owner_part`]) and each stored answer its closing
-/// name line ([`super::writing::split_name`]); the log is not rewritten.
+/// name line ([`super::writing::split_name_line`]); the log is not rewritten.
 /// `question` goes in unchanged, so a window turn is still asked for a name.
 /// Test: `super::tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `super::tests::turn_log_tests::replay_drops_the_naming_request_and_name_line`.
@@ -419,8 +419,9 @@ fn replayed_question(turn: &TurnRecord) -> &str {
 /// #13225: `turn`'s answer without its closing `thread-name:` line; an answer
 /// with no name line is replayed byte for byte.
 fn replayed_answer(turn: &TurnRecord) -> String {
-    match super::writing::split_name(&turn.answer) {
-        (body, Some(_)) => body.to_string(),
-        (_, None) => turn.answer.clone(),
+    // #13197: the raw-line split; an empty name line is dropped too.
+    match super::writing::split_name_line(&turn.answer) {
+        Some((body, _)) => body.trim_end().to_string(),
+        None => turn.answer.clone(),
     }
 }

@@ -501,7 +501,8 @@ pub(crate) fn qualified<'a>(
     calls: &[ToolCallRecord],
 ) -> (Cow<'a, str>, bool) {
     // #13237: the checks and the line go before a closing thread-name line.
-    let (kept, _) = super::writing::split_name(answer);
+    // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
+    let kept = super::writing::split_name(answer).0.trim_end();
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
         return (Cow::Borrowed(answer), false);
     }
