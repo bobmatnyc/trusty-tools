@@ -787,3 +787,211 @@ async fn a_failed_recheck_posts_nothing_and_leaves_the_slot_for_retry() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].state, RunState::Done);
 }
+
+/// A `fired` record for `id`'s `slot`, claimed at the slot with the next run
+/// a day later and never settled: what a runner that died mid-claim leaves.
+async fn crashed_claim(store: &PlanStore, id: &str, slot: DateTime<Utc>) {
+    let key = slot_key(id, slot);
+    let thread = crate::ask::threads::thread_id(Origin::Task, &key);
+    let id = id.to_string();
+    store
+        .apply_many(move |_| {
+            Ok(vec![PlanRecord::Fired {
+                v: PLAN_RECORD_VERSION,
+                id,
+                at: slot,
+                slot,
+                key,
+                thread,
+                next_run: Some(slot + chrono::TimeDelta::days(1)),
+                skipped: 0,
+            }])
+        })
+        .await
+        .expect("fired");
+}
+
+/// #12453 R5: on its first post, runs a second tick on the same store at the
+/// same instant, the way a second runner waking mid-post would; records how
+/// many runs that racing tick reported.
+struct RacingPoster {
+    other: PlanStore,
+    now: DateTime<Utc>,
+    raced: Mutex<Option<usize>>,
+    inner: FakePoster,
+}
+
+#[async_trait::async_trait]
+impl Poster for RacingPoster {
+    async fn post(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+    ) -> Result<String, String> {
+        let first = self.raced.lock().expect("raced").is_none();
+        if first {
+            *self.raced.lock().expect("raced") = Some(0);
+            let runs = tick_store(&self.other, self, self.now)
+                .await
+                .map_err(|e| e.to_string())?;
+            *self.raced.lock().expect("raced") = Some(runs.len());
+        }
+        self.inner.post(assistant, text, thread).await
+    }
+}
+
+/// #12453 R5 dedup: two ticks that both find one slot fired long ago and
+/// never settled replay it once between them: one post, one settled record.
+#[tokio::test]
+async fn two_ticks_replaying_one_unsettled_slot_post_it_once() {
+    let (_dir, store) = store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let slot = utc("2027-01-01T09:00:00Z");
+    crashed_claim(&store, &p.id, slot).await;
+    let now = slot + RETRY_AFTER + chrono::TimeDelta::minutes(1);
+    let poster = RacingPoster {
+        other: PlanStore::at(store.path()),
+        now,
+        raced: Mutex::new(None),
+        inner: FakePoster::default(),
+    };
+    let runs = tick_store(&store, &poster, now).await.expect("tick");
+    assert_eq!(
+        *poster.raced.lock().expect("raced"),
+        Some(0),
+        "the racing tick finds the replay in flight and posts nothing"
+    );
+    assert_eq!(
+        poster.inner.keys(),
+        vec![slot_key(&p.id, slot)],
+        "one dispatch of the replayed slot"
+    );
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(
+        settled_for(&store, &p.id, slot),
+        vec![(RunState::Done, None)],
+        "one result for the slot"
+    );
+}
+
+/// Runs each post through the home's thread store under
+/// `OpenTurns::RecoverOrphan`, as the ask daemon does under its ask lock,
+/// and counts the turns that actually ran.
+struct ThreadPoster {
+    threads: crate::ask::ThreadStore,
+    ran: Mutex<usize>,
+    texts: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl Poster for ThreadPoster {
+    async fn post(&self, _: &str, text: &str, thread: &ThreadRef) -> Result<String, String> {
+        use crate::ask::threads::{Begin, OpenTurns};
+        self.texts.lock().expect("texts").push(text.to_string());
+        let begun = self
+            .threads
+            .begin(thread, text, OpenTurns::RecoverOrphan)
+            .map_err(|e| e.to_string())?;
+        match begun {
+            Begin::Answered(reply) => Ok(reply),
+            Begin::Run(turn) => {
+                *self.ran.lock().expect("ran") += 1;
+                turn.done("brief ready").map_err(|e| e.to_string())?;
+                Ok("brief ready".to_string())
+            }
+        }
+    }
+}
+
+/// #12453 R5 dedup: a slot posted but never settled (the runner died after
+/// the post) is replayed under its key with the same text, so its thread
+/// answers from the stored reply and the work runs once.
+#[tokio::test]
+async fn a_slot_posted_but_never_settled_runs_its_work_once_on_replay() {
+    let (_root, homes, store) = home_store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let poster = ThreadPoster {
+        threads: crate::ask::ThreadStore::for_home(&homes[0]),
+        ran: Mutex::new(0),
+        texts: Mutex::default(),
+    };
+    let slot = utc("2027-01-01T09:00:00Z");
+    tick_store(&store, &poster, slot).await.expect("tick");
+
+    // The runner died between the post and its settled record.
+    let text = std::fs::read_to_string(store.path()).expect("store");
+    let unsettled: String = text
+        .lines()
+        .filter(|l| {
+            !matches!(
+                serde_json::from_str::<PlanRecord>(l),
+                Ok(PlanRecord::Settled { .. })
+            )
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(store.path(), unsettled).expect("rewrite");
+    let fold = store.fold().await.expect("fold");
+    assert_eq!(
+        fold.get(&p.id).expect("plan").last_state,
+        Some(RunState::Running)
+    );
+
+    let replay = slot + RETRY_AFTER + chrono::TimeDelta::minutes(1);
+    let runs = tick_store(&store, &poster, replay).await.expect("tick");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].state, RunState::Done);
+    let texts = poster.texts.lock().expect("texts").clone();
+    assert_eq!(texts.len(), 2, "the replay posts under the slot's key");
+    assert_eq!(texts[0], texts[1], "the replay text is the first post's");
+    assert_eq!(*poster.ran.lock().expect("ran"), 1, "the work ran once");
+    let key = ThreadRef {
+        origin: Origin::Task,
+        key: slot_key(&p.id, slot),
+    };
+    let thread = poster
+        .threads
+        .load(&key)
+        .expect("load")
+        .expect("the slot's thread");
+    assert_eq!(thread.turns.len(), 1, "{thread:?}");
+    assert_eq!(thread.turns[0].state, crate::ask::threads::TurnState::Done);
+}
+
+/// #12453 R5 cancel: a plan paused or deleted while a slot of it sits fired
+/// and unsettled (its runner died) is posted neither by the replay nor at
+/// its next slot.
+#[tokio::test]
+async fn a_plan_cancelled_while_its_slot_is_unsettled_is_never_replayed() {
+    for pause in [true, false] {
+        let (_dir, store) = store();
+        let p = store
+            .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+            .await
+            .expect("add");
+        let slot = utc("2027-01-01T09:00:00Z");
+        crashed_claim(&store, &p.id, slot).await;
+        let at = utc("2027-01-01T09:01:00Z");
+        if pause {
+            store.pause(&p.id, at).await.expect("pause");
+        } else {
+            store.delete(&p.id, at).await.expect("delete");
+        }
+        let poster = FakePoster::default();
+        for now in [
+            slot + RETRY_AFTER + chrono::TimeDelta::minutes(1),
+            utc("2027-01-02T09:00:00Z"),
+        ] {
+            let runs = tick_store(&store, &poster, now).await.expect("tick");
+            assert!(runs.is_empty(), "pause={pause} at {now}: {runs:?}");
+        }
+        assert!(poster.keys().is_empty(), "pause={pause}: nothing posted");
+    }
+}
