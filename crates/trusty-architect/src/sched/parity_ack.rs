@@ -15,6 +15,8 @@
 //! and the ack files key MCP message ids, which only `pm_message` carries.
 //! #11826: a poller-only row is excluded only when the
 //! times prove it; an ack inside the shadow cycle is listed, still counted.
+//! #13397: when the shadow cycle logged its PM-intake read, that read decides
+//! the row: proven, [`NOT_A_RACE`] (listed, counted), or in its second.
 //! [`apply`] also takes out the `owner_answer` races of
 //! [`super::parity_race`].
 //! Test: `dfp_excludes_ack_raced_rows_with_evidence`,
@@ -35,7 +37,7 @@ use serde_json::Value;
 use super::parity::{Counts, Report};
 use super::parity_kind::{ByKind, Unmatched};
 use super::parity_live;
-use super::parity_race::{self, Listed, LiveRead, POSSIBLE, ShadowCycle, head, iso_ms};
+use super::parity_race::{self, Listed, LiveRead, NOT_A_RACE, POSSIBLE, ShadowCycle, head, iso_ms};
 use super::slot::parse_iso;
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, is_mcp_session};
@@ -74,6 +76,19 @@ pub enum Evidence {
         arrived: i64,
         /// The first ok shadow cycle start after `arrived`.
         next_shadow: i64,
+    },
+    /// Poller-only (#13397): the earliest ack or reply came whole seconds
+    /// before the logged PM-intake read of the first shadow cycle to read
+    /// the queue after the message `arrived`, so that read held it.
+    IntakeRead {
+        /// The earliest ack or reply.
+        ack: i64,
+        /// The message's `pm-messages.jsonl` `ts`.
+        arrived: i64,
+        /// The reading cycle's start.
+        shadow_start: i64,
+        /// The read's start and end, Unix ms.
+        intake: (i64, i64),
     },
     /// Scheduler-only `owner_answer` ([`parity_race::owner_races`]): the
     /// answer came after the live cycle's latest possible owner read.
@@ -158,6 +173,18 @@ impl AckRace {
                 iso(*arrived as f64),
                 iso(*ack as f64),
                 iso(*next_shadow as f64)
+            ),
+            Evidence::IntakeRead {
+                ack,
+                arrived,
+                shadow_start,
+                intake,
+            } => format!(
+                "message arrived {}; earliest ack or reply {}, before the PM-intake read {} of the shadow cycle starting {}, the first to read the queue after the arrival, so that read held it as answered",
+                iso(*arrived as f64),
+                iso(*ack as f64),
+                intake_span(*intake),
+                iso(*shadow_start as f64)
             ),
             Evidence::OwnerRead {
                 answered_ms,
@@ -248,24 +275,200 @@ pub fn arrivals(inbox: &Path) -> HashMap<String, i64> {
     out
 }
 
+/// What one row's times say about the ack race.
+enum Verdict {
+    /// Proven or observed: the row leaves the comparison.
+    Raced(Evidence),
+    /// Counted and listed under a class, with its times.
+    Listed(&'static str, String),
+    /// Counted, not listed: the ack race has nothing to say about it.
+    Counted,
+}
+
+/// `<start>-<end>` of a PM-intake read, in ms.
+fn intake_span((s, e): (i64, i64)) -> String {
+    format!("{}-{}", iso_ms(s), iso_ms(e))
+}
+
+/// The poller-only rule of [`classify`] for one row acked at `ack`.
+fn poller_verdict(
+    u: &Unmatched,
+    id: &str,
+    ack: i64,
+    arrived: &HashMap<String, i64>,
+    cycles: &[ShadowCycle],
+) -> Verdict {
+    // #11826: the message's arrival, not the live
+    // row; the shadow intake holds only an MCP message as answered.
+    let Some(t_msg) = arrived
+        .get(id)
+        .copied()
+        .filter(|_| is_mcp_session(&u.session))
+    else {
+        return Verdict::Counted;
+    };
+    // #13397: a cycle reads the queue at its logged intake, else no earlier
+    // than its start; the reader is the first to read after the arrival.
+    let read_lo = |c: &ShadowCycle| c.intake.map_or(c.start * 1000, |(s, _)| s);
+    let after = (t_msg + 1) * 1000;
+    let reader = cycles
+        .iter()
+        .filter(|c| read_lo(c) >= after)
+        .min_by_key(|c| read_lo(c));
+    let Some(c) = reader else {
+        return Verdict::Counted;
+    };
+    let (arr, acked) = (iso(t_msg as f64), iso(ack as f64));
+    // #11826 critic LOW 4: an ack before the arrival proves nothing about
+    // the shadow read; the row stays counted and is listed.
+    if ack < t_msg {
+        return Verdict::Listed(
+            POSSIBLE,
+            format!(
+                "message arrived {arr}; earliest ack or reply {acked}, before the arrival, so it proves no shadow read"
+            ),
+        );
+    }
+    // #13397: an intake read in the arrival's second may have been first.
+    let same = cycles
+        .iter()
+        .filter_map(|c| c.intake)
+        .find(|(s, e)| *s < after && *e >= t_msg * 1000);
+    if let Some(span) = same {
+        return Verdict::Listed(
+            POSSIBLE,
+            format!(
+                "message arrived {arr}, in the second of the PM-intake read {}; which shadow cycle read it first is not logged",
+                intake_span(span)
+            ),
+        );
+    }
+    // #13397: the intake decides only when the cycle before it, without a
+    // logged intake, cannot have read the message (fail-open otherwise).
+    let prev = cycles
+        .iter()
+        .filter(|p| p.start < c.start)
+        .max_by_key(|p| p.start);
+    let prev_unknown = prev.is_some_and(|p| p.intake.is_none() && p.end.is_none_or(|e| e >= t_msg));
+    if let Some(span @ (s, e)) = c.intake.filter(|_| !prev_unknown) {
+        let start = iso(c.start as f64);
+        return if (ack + 1) * 1000 <= s {
+            Verdict::Raced(Evidence::IntakeRead {
+                ack,
+                arrived: t_msg,
+                shadow_start: c.start,
+                intake: span,
+            })
+        } else if ack * 1000 > e {
+            Verdict::Listed(
+                NOT_A_RACE,
+                format!(
+                    "message arrived {arr}; earliest ack or reply {acked}, after the PM-intake read {} of the shadow cycle starting {start}, the first to read the queue after the arrival; that read saw no ack",
+                    intake_span(span)
+                ),
+            )
+        } else {
+            Verdict::Listed(
+                POSSIBLE,
+                format!(
+                    "message arrived {arr}; earliest ack or reply {acked}, in the second of the PM-intake read {} of the shadow cycle starting {start}",
+                    intake_span(span)
+                ),
+            )
+        };
+    }
+    if ack < c.start {
+        return Verdict::Raced(Evidence::ShadowRead {
+            ack,
+            arrived: t_msg,
+            next_shadow: c.start,
+        });
+    }
+    // #11826: inside the cycle, the intake second is not logged.
+    match c.end.filter(|e| ack <= *e) {
+        Some(end) => Verdict::Listed(
+            POSSIBLE,
+            format!(
+                "message arrived {arr}; earliest ack or reply {acked}, between the start {} and the end {} of the first ok shadow cycle after the arrival; the intake second is not logged",
+                iso(c.start as f64),
+                iso(end as f64)
+            ),
+        ),
+        None => Verdict::Counted,
+    }
+}
+
+/// The scheduler-only rule of [`classify`] for one row acked at `ack`.
+fn scheduler_verdict(
+    u: &Unmatched,
+    id: &str,
+    ack: i64,
+    held: &HashMap<String, Vec<i64>>,
+    cycles: &[ShadowCycle],
+) -> Verdict {
+    let live_held = held
+        .get(id)
+        .filter(|_| (0..=ACK_RACE_S).contains(&(ack - u.ts)));
+    // #13397: the cycle that raised the row logged its intake read.
+    let intake = cycles
+        .iter()
+        .find(|c| c.slot == u.ts)
+        .and_then(|c| c.intake);
+    if let Some(span @ (s, _)) = intake {
+        let acked = iso(ack as f64);
+        if (ack + 1) * 1000 <= s {
+            return Verdict::Listed(
+                NOT_A_RACE,
+                format!(
+                    "earliest ack or reply {acked}, before the PM-intake read {} of the shadow cycle that raised it; that read saw the ack",
+                    intake_span(span)
+                ),
+            );
+        }
+        if live_held.is_none() {
+            return Verdict::Listed(
+                NOT_A_RACE,
+                format!(
+                    "earliest ack or reply {acked}, at or after the PM-intake read {}; no live cycle held it as answered",
+                    intake_span(span)
+                ),
+            );
+        }
+    }
+    match live_held {
+        Some(times) => Verdict::Raced(Evidence::LiveHeld {
+            held: times.clone(),
+            ack,
+        }),
+        None => Verdict::Counted,
+    }
+}
+
 /// The unmatched rows of one section the ack race explains, each with its
-/// own evidence, and the poller-only rows it may explain (listed, counted).
+/// own evidence, and the rows it may explain or rules out (listed, counted).
 ///
 /// Why: the Dfp ruling excludes a row only on that row's evidence, never by
 /// kind (#11826): only times that prove the race
 /// exclude a row, and a poller-only row is timed by its message's arrival,
-/// not by the live row.
+/// not by the live row. #13397: the shadow's logged PM-intake read decides
+/// the rows its start alone left open.
 /// What: only [`ACK_RACE_KIND`] rows with an id and an ack or reply in
 /// `acked`. A scheduler-only row counts when `held` (the live triage's
 /// held-as-answered cycle start times by id; #11826: a triage `ts` is the
 /// cycle start, not the hold time) has its id and its earliest ack or reply
-/// lies 0 to [`ACK_RACE_S`] s after its cycle start. A poller-only row needs
+/// lies 0 to [`ACK_RACE_S`] s after its cycle start; when its cycle logged
+/// an intake read, an ack whole seconds before that read, or no live hold,
+/// makes it [`NOT_A_RACE`]. A poller-only row needs
 /// an `mcp:*` session ([`is_mcp_session`]) and an arrival in `arrived`
-/// ([`arrivals`]); take the first ok shadow cycle in `cycles` that started
-/// after the arrival. An ack from the arrival to before its start is proven
-/// ([`Evidence::ShadowRead`]); an ack before the arrival, or from its start
-/// to its `runs.jsonl` end, is a [`POSSIBLE`] listed row.
-/// Anything else stays in, unlisted.
+/// ([`arrivals`]); its reader is the first ok shadow cycle in `cycles`
+/// whose logged intake read (else its start) is after the arrival. An ack
+/// before the arrival, or an intake read in the arrival's second, is a
+/// [`POSSIBLE`] listed row. With the reader's intake logged: an ack whole
+/// seconds before the read is proven ([`Evidence::IntakeRead`]), after the
+/// read [`NOT_A_RACE`], in its second [`POSSIBLE`]. Without it (or when the
+/// cycle before, unlogged, may have read the message): an ack before its
+/// start is proven ([`Evidence::ShadowRead`]); from its start to its
+/// `runs.jsonl` end, [`POSSIBLE`]. Anything else stays in, unlisted.
 /// Test: `dfp_excludes_ack_raced_rows_with_evidence`,
 /// `dfp_excludes_nothing_without_evidence`,
 /// `poller_only_ack_race_reads_the_shadow_side`,
@@ -273,7 +476,10 @@ pub fn arrivals(inbox: &Path) -> HashMap<String, i64> {
 /// `poller_only_row_that_arrived_before_its_shadow_window_stays_in`,
 /// `race_rules_exclude_a_pm_message_the_ack_beat_to_the_shadow_read`,
 /// `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`,
-/// `race_rules_keep_a_pm_message_acked_before_it_arrived`.
+/// `race_rules_keep_a_pm_message_acked_before_it_arrived`,
+/// `intake_record_proves_an_ack_before_the_shadow_read`,
+/// `intake_record_rules_out_an_ack_after_the_shadow_read`,
+/// `intake_record_rules_out_a_scheduler_only_row_acked_before_the_read`.
 pub fn classify(
     section: &'static str,
     unmatched: &[Unmatched],
@@ -282,7 +488,6 @@ pub fn classify(
     arrived: &HashMap<String, i64>,
     cycles: &[ShadowCycle],
 ) -> (Vec<AckRace>, Vec<Listed>) {
-    let near = |t: i64, start: i64| (0..=ACK_RACE_S).contains(&(t - start));
     let (mut out, mut listed) = (Vec::new(), Vec::new());
     for u in unmatched.iter().filter(|u| u.kind == ACK_RACE_KIND) {
         let Some((id, ack)) = u
@@ -292,72 +497,24 @@ pub fn classify(
         else {
             continue;
         };
-        let evidence = if u.poller {
-            // #11826: the message's arrival, not the live
-            // row; the shadow intake holds only an MCP message as answered.
-            let at = arrived
-                .get(id)
-                .copied()
-                .filter(|_| is_mcp_session(&u.session));
-            let next = at.and_then(|a| {
-                let after = cycles.iter().filter(|c| c.start > a);
-                Some((a, after.min_by_key(|c| c.start)?))
-            });
-            let Some((t_msg, c)) = next else {
-                continue;
-            };
-            // #11826 critic LOW 4: an ack before the arrival proves nothing
-            // about the shadow read; the row stays counted and is listed.
-            if ack < t_msg {
-                listed.push(Listed {
-                    class: POSSIBLE,
-                    section,
-                    row: u.clone(),
-                    why: format!(
-                        "message arrived {}; earliest ack or reply {}, before the arrival, so it proves no shadow read",
-                        iso(t_msg as f64),
-                        iso(ack as f64)
-                    ),
-                });
-                continue;
-            }
-            if ack >= c.start {
-                // #11826: inside the cycle, the intake second is not logged.
-                if let Some(end) = c.end.filter(|e| ack <= *e) {
-                    listed.push(Listed {
-                        class: POSSIBLE,
-                        section,
-                        row: u.clone(),
-                        why: format!(
-                            "message arrived {}; earliest ack or reply {}, between the start {} and the end {} of the first ok shadow cycle after the arrival; the intake second is not logged",
-                            iso(t_msg as f64),
-                            iso(ack as f64),
-                            iso(c.start as f64),
-                            iso(end as f64)
-                        ),
-                    });
-                }
-                continue;
-            }
-            Some(Evidence::ShadowRead {
-                ack,
-                arrived: t_msg,
-                next_shadow: c.start,
-            })
+        let verdict = if u.poller {
+            poller_verdict(u, id, ack, arrived, cycles)
         } else {
-            held.get(id)
-                .filter(|_| near(ack, u.ts))
-                .map(|times| Evidence::LiveHeld {
-                    held: times.clone(),
-                    ack,
-                })
+            scheduler_verdict(u, id, ack, held, cycles)
         };
-        if let Some(evidence) = evidence {
-            out.push(AckRace {
+        match verdict {
+            Verdict::Raced(evidence) => out.push(AckRace {
                 section,
                 row: u.clone(),
                 evidence,
-            });
+            }),
+            Verdict::Listed(class, why) => listed.push(Listed {
+                class,
+                section,
+                row: u.clone(),
+                why,
+            }),
+            Verdict::Counted => {}
         }
     }
     (out, listed)
@@ -457,7 +614,7 @@ pub fn summary(races: &[AckRace]) -> String {
     let (a, ap) = (count("alerts", false), count("alerts", true));
     let (w, wp) = (count("wakes", false), count("wakes", true));
     format!(
-        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (proven) with an `mcp:*` session and the earliest ack or reply, at or after the arrival, before the start of the first ok shadow cycle that started after the message arrived; an ack from that start to the cycle's end is a possible race, listed and counted\n",
+        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (proven) with an `mcp:*` session and the earliest ack or reply, at or after the arrival, before the start of the first ok shadow cycle that started after the message arrived; an ack from that start to the cycle's end is a possible race, listed and counted; with the cycle's PM-intake read logged (#13397) the read replaces the start: an ack whole seconds before it is proven, after it not a race, in its second a possible race, and a scheduler-only row acked before the read that raised it, or never held live, is not a race\n",
         a + ap,
         w + wp,
     )

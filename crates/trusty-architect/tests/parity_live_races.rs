@@ -204,7 +204,7 @@ fn live_races_keep_and_list_a_dialog_without_an_overrun() -> TestResult {
     let n = "  possible race: alerts poller-only d2@2023-11-15T00:00:30Z tm-n: dialog overrun not proven: no overrun slot logged between the ok shadow cycles that started 2023-11-15T00:00:00Z and 2023-11-15T00:01:10Z\n";
     assert!(text.contains(n), "{text}");
     assert!(
-        text.contains("listed, still counted (#11826): possible race 2, window edge 0, not compared (failed shadow run) 0\n"),
+        text.contains("listed, still counted (#11826): possible race 2, not a race 0, window edge 0\nlisted, not counted (#13397): not compared (failed shadow run) 0\n"),
         "{text}"
     );
     Ok(())

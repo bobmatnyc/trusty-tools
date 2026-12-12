@@ -19,8 +19,10 @@
 //! back to [`parse_display`], which knows the displays that do not have the
 //! `[session]: kind:` shape. [`record`] appends one [`ShadowRecord`] to
 //! `inbox/shadow-wakes.jsonl`; the alert detail text is dropped.
-//! The record carries the band row's `load15` (#11826).
+//! The record carries the band row's `load15` (#11826) and the PM-inbox
+//! intake read's start and end ([`PmIntake`], #13397).
 //! Test: `parse_decision_reads_the_cycle_and_alerts`,
+//! `parse_decision_reads_the_pm_intake_line`,
 //! `shadow_record_carries_the_band_load15`,
 //! `parse_decision_prefers_structured_keys`, `parse_display_keys_the_mis_keyed_displays`,
 //! `shadow_plan_seeds_a_scratch_inbox_and_never_writes_the_live_one`,
@@ -132,7 +134,32 @@ pub struct ShadowRecord {
     /// can prove a band row (#11826); absent when the cycle raised none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub band_load15: Option<String>,
+    /// When the cycle read the PM inbox and checked acks and replies
+    /// (#13397); absent in records written before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pm_intake: Option<PmIntake>,
 }
+
+/// The PM-inbox intake read of one shadow cycle, UTC ISO with milliseconds
+/// (#13397).
+///
+/// Why: a `pm_message` ack race turns on whether the ack landed before or
+/// after the shadow read the queue and the ack and reply files; the record's
+/// `ts` is only the run start, in whole seconds.
+/// What: `ts` is the wall clock just before `pm_intake_alerts` read
+/// `pm-messages.jsonl` (the name `poll-phases.jsonl` gives its time), `end`
+/// just after it returned; the ack and reply files are read between them.
+/// Test: `parse_decision_reads_the_pm_intake_line`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PmIntake {
+    /// The read's start.
+    pub ts: String,
+    /// The read's end.
+    pub end: String,
+}
+
+/// The prefix of the dry run's PM-intake line: a [`PmIntake`] as JSON.
+pub const PM_INTAKE_PREFIX: &str = "shadow pm intake: ";
 
 /// The parsed dry-run output.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -159,6 +186,8 @@ pub struct Decision {
     pub woken_keys: Option<Vec<WokenKey>>,
     /// The `band` row's `load15 <value>/<cores>` (#11826).
     pub band_load15: Option<String>,
+    /// The [`PM_INTAKE_PREFIX`] line (#13397).
+    pub pm_intake: Option<PmIntake>,
 }
 
 /// `9.4/16` from a band display `band: builder band a -> b (load15 9.4/16
@@ -187,6 +216,9 @@ pub fn parse_decision(stdout: &str) -> Decision {
             if let Ok(k) = serde_json::from_str(j) {
                 d.keys.get_or_insert_with(Vec::new).push(k);
             }
+        } else if let Some(j) = t.strip_prefix(PM_INTAKE_PREFIX) {
+            // #13397: an unreadable line leaves the intake unknown.
+            d.pm_intake = serde_json::from_str(j).ok();
         } else if let Some(j) = t.strip_prefix("would wake key: ") {
             if let Ok(k) = serde_json::from_str(j) {
                 d.woken_keys.get_or_insert_with(Vec::new).push(k);
@@ -510,6 +542,7 @@ pub fn record(
         alert_keys: d.keys,
         woken_keys: d.woken_keys,
         band_load15: d.band_load15,
+        pm_intake: d.pm_intake,
     };
     append_jsonl(&layout.shadow_log(), &rec)
 }

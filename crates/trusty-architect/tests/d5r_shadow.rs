@@ -245,6 +245,31 @@ fn shadow_seeds_state_once_and_never_writes_the_inbox() -> TestResult {
     Ok(())
 }
 
+/// #13397 AC1: a shadow cycle logs when it read the PM inbox and checked
+/// the acks and replies, in milliseconds, as the line the shadow record
+/// reads. Red on e471b9e0c1: no such line.
+#[test]
+fn shadow_cycle_logs_its_pm_intake_read() -> TestResult {
+    let mut env = Env::new(&[])?;
+    env.config.shadow = true;
+    let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(50));
+    let clock = FakeClock::new(now());
+    env.runner(&tmux, &clock, &QuietHost).run_single("60")?;
+    let log = env.log();
+    let line = log
+        .lines()
+        .find_map(|l| Some(l.split_once("  shadow pm intake: ")?.1))
+        .ok_or_else(|| format!("no intake line: {log}"))?;
+    let v: serde_json::Value = serde_json::from_str(line)?;
+    for k in ["ts", "end"] {
+        let t = v[k].as_str().unwrap_or_default();
+        let ms = t.strip_suffix('Z').and_then(|t| t.rsplit_once('.'));
+        assert!(ms.is_some_and(|(_, f)| f.len() == 3), "{k}: {line}");
+    }
+    assert!(v["ts"].as_str() <= v["end"].as_str(), "{line}");
+    Ok(())
+}
+
 #[test]
 fn shadow_seed_copy_failure_is_an_error() -> TestResult {
     let mut env = Env::new(&[])?;

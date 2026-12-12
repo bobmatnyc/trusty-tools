@@ -35,6 +35,7 @@ use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
 use super::dep_health::{dep_health_step, read_tm_health};
+use super::dry_keys::{pm_intake_line, wall_ms};
 use super::effort_step::effort_alerts;
 use super::events::read_events_with;
 use super::host::{HostProbe, host_alerts};
@@ -323,6 +324,7 @@ pub fn collect<T: Tmux + ?Sized>(
     let read_inbox = Inbox {
         dir: s.config.read_inbox.clone(),
     };
+    let intake_start = wall_ms();
     candidates.extend(pm_intake_alerts(
         &mut state.other,
         pm,
@@ -331,6 +333,11 @@ pub fn collect<T: Tmux + ?Sized>(
         s.dry_run,
         &mut log,
     ));
+    // #13397: the shadow record keeps when the intake read the queue and the
+    // acks, so parity can prove or rule out a pm_message ack race.
+    if s.dry_run && s.config.shadow {
+        log.push(pm_intake_line(intake_start, wall_ms()));
+    }
     match host_alerts(s.probe, s.config, now, Some(&mut state.band)) {
         Ok(found) => candidates.extend(found),
         Err(e) => return Err(failed(CycleError::Host(e), log)),
