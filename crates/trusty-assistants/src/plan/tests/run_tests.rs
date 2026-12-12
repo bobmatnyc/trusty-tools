@@ -17,12 +17,11 @@ use notify::{Event, EventKind};
 use super::tick_tests::FakePoster;
 use super::utc;
 use crate::plan::rule::{Rule, parse_every};
-use crate::plan::run::{run_loop, wait_for};
+use crate::plan::run::{SAFETY_CHECK, run_loop, wait_for};
 use crate::plan::store::{NewPlan, PlanStore};
 use crate::plan::tick::{Poster, TickReport};
 use crate::plan::watch::{
-    EventSink, NEW_DIR_SETTLE, NotifyWatch, Signal, StoreEvents, StoreFilter, StoreWatch,
-    WATCH_FAILED,
+    EventSink, NotifyWatch, Signal, StoreEvents, StoreFilter, StoreWatch, WATCH_FAILED,
 };
 
 /// One report the loop handed out: how many runs, and its error lines.
@@ -178,10 +177,17 @@ fn a_due_plan_wait_is_floored_and_never_capped() {
     );
 }
 
-// #13293 AC1/AC4: with nothing due and no store change, the loop runs one
-// pass and then nothing; the old loop re-read the stores every 30 s.
+// #13293 (Du6): the one periodic timer is never shorter than ten minutes.
+#[test]
+fn the_safety_check_is_at_least_ten_minutes() {
+    assert!(SAFETY_CHECK >= Duration::from_secs(600), "{SAFETY_CHECK:?}");
+}
+
+// #13293 AC2/AC4: with nothing due and no store change, the only pass after
+// the first is the safety check, once per ten minutes; the old loop re-read
+// the stores every 30 s (60 passes in 30 minutes).
 #[tokio::test(start_paused = true)]
-async fn no_pass_runs_without_a_store_change_or_a_due_plan() {
+async fn only_the_safety_check_runs_without_a_change_or_a_due_plan() {
     let root = tempfile::tempdir().expect("root");
     let watch = FakeWatch::default();
     let mut run = start(
@@ -192,11 +198,19 @@ async fn no_pass_runs_without_a_store_change_or_a_due_plan() {
     );
     let first = run.next().await;
     assert_eq!(first, (0, Vec::new()), "the first pass");
-    tokio::time::sleep(Duration::from_secs(600)).await;
+    tokio::time::sleep(SAFETY_CHECK - Duration::from_secs(1)).await;
     assert_eq!(
         run.drain(),
         Vec::<Seen>::new(),
-        "no pass in 10 minutes without a change or a due plan"
+        "no pass before the safety check without a change or a due plan"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(run.drain(), vec![(0, Vec::new())], "one safety check");
+    tokio::time::sleep(SAFETY_CHECK * 2).await;
+    assert_eq!(
+        run.drain().len(),
+        2,
+        "one safety check per interval over 30 minutes, no busy loop"
     );
     assert_eq!(watch.arms(), 1, "armed once, before the first pass");
     run.stop().await;
@@ -283,12 +297,12 @@ fn an_event_for_another_file_does_not_wake_the_loop() {
     let folder = EventKind::Create(CreateKind::Folder);
     assert_eq!(
         filter.classify(&event(folder, &root.join("demo-a").join("stores"))),
-        Some(Signal::NewDir),
-        "a new stores directory: its plans.jsonl may predate the watch on it"
+        Some(Signal::Wake),
+        "a new stores directory"
     );
     assert_eq!(
         filter.classify(&event(folder, &root.join("demo-b"))),
-        Some(Signal::NewDir),
+        Some(Signal::Wake),
         "a new instance home"
     );
     assert_eq!(
@@ -312,10 +326,11 @@ fn a_watch_error_or_lost_events_is_a_fault() {
     assert!(matches!(filter.classify(&gone), Some(Signal::Fault(_))));
 }
 
-// #13293 (supervisor): a watcher error re-arms once, runs one catch-up pass,
-// and then the loop is quiet again; a burst of errors is one fault.
+// #13293: a watcher error is reported once, disarms the watch and runs one
+// pass at once; the re-arm waits for the next safety check, never a backoff
+// timer of its own. A burst of errors is one fault.
 #[tokio::test(start_paused = true)]
-async fn a_watcher_error_rearms_and_runs_one_catch_up_pass() {
+async fn a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check() {
     let root = tempfile::tempdir().expect("root");
     let events = StoreEvents::new();
     let sink = events.sink();
@@ -336,24 +351,28 @@ async fn a_watcher_error_rearms_and_runs_one_catch_up_pass() {
     assert!(errors[0].contains(WATCH_FAILED), "{errors:?}");
     assert!(errors[0].contains("inotify queue overflow"), "{errors:?}");
     assert_eq!(run.next().await, (0, Vec::new()), "the catch-up pass");
-    assert_eq!(watch.arms(), 2, "armed at start, re-armed once");
     assert_eq!(watch.disarms(), 1);
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    assert_eq!(run.drain(), Vec::<Seen>::new(), "quiet after the catch-up");
+    tokio::time::sleep(SAFETY_CHECK - Duration::from_secs(1)).await;
+    assert_eq!(run.drain(), Vec::<Seen>::new(), "quiet until the check");
+    assert_eq!(watch.arms(), 1, "no re-arm before the safety check");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(run.drain(), vec![(0, Vec::new())], "the safety check");
+    assert_eq!(watch.arms(), 2, "re-armed at the safety check");
+    tokio::time::sleep(SAFETY_CHECK).await;
+    assert_eq!(run.drain().len(), 1, "one more safety check");
     assert_eq!(watch.arms(), 2, "no re-arm while healthy");
     run.stop().await;
 }
 
-// #13293: a watch that cannot be armed is reported once, retried with a
-// growing backoff, and one catch-up pass follows the arm that works.
+// #13293: a watch that cannot be armed is reported, and the arm is retried
+// only at each safety check.
 #[tokio::test(start_paused = true)]
-async fn a_failing_arm_is_reported_once_and_retried_with_backoff() {
+async fn a_failing_arm_is_retried_only_at_the_safety_check() {
     let root = tempfile::tempdir().expect("root");
     let watch = FakeWatch {
-        fail_first: 3,
+        fail_first: 2,
         ..FakeWatch::default()
     };
-    let started = tokio::time::Instant::now();
     let mut run = start(
         root.path(),
         Arc::new(FakePoster::default()),
@@ -366,49 +385,38 @@ async fn a_failing_arm_is_reported_once_and_retried_with_backoff() {
         "{errors:?}"
     );
     assert_eq!(run.next().await, (0, Vec::new()), "the first pass");
-    assert_eq!(run.next().await, (0, Vec::new()), "the catch-up pass");
-    assert_eq!(watch.arms(), 4, "three refused, the fourth armed");
-    let waited = started.elapsed();
-    assert!(
-        waited >= Duration::from_secs(7) && waited < Duration::from_secs(8),
-        "retries after 1 s, 2 s and 4 s: {waited:?}"
-    );
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    assert_eq!(run.drain(), Vec::<Seen>::new(), "no further fault report");
-    assert_eq!(watch.arms(), 4);
+    tokio::time::sleep(SAFETY_CHECK - Duration::from_secs(1)).await;
+    assert_eq!(watch.arms(), 1, "no retry before the safety check");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let seen = run.drain();
+    assert_eq!(seen.len(), 2, "a report and the safety pass: {seen:?}");
+    assert!(seen[0].1[0].contains(WATCH_FAILED), "{seen:?}");
+    assert_eq!(watch.arms(), 2);
+    tokio::time::sleep(SAFETY_CHECK).await;
+    assert_eq!(run.drain(), vec![(0, Vec::new())], "armed, no report");
+    assert_eq!(watch.arms(), 3, "three tries, the third armed");
     run.stop().await;
 }
 
-// #13293 (supervisor): a plan written in a new home before notify watches
-// it sends no event; the one delayed catch-up pass after the directory
-// event still posts it. A burst of new directories gives one such pass.
+// #13293 (Du6): a plan written with no change event (a missed wake) is still
+// posted, by the safety check, within one interval and not before it.
 #[tokio::test(start_paused = true)]
-async fn a_new_home_gets_one_delayed_catch_up_pass() {
-    let (root, _) = root_with_home();
-    let events = StoreEvents::new();
-    let sink = events.sink();
+async fn a_missed_wake_is_caught_by_the_safety_check() {
+    let (root, home) = root_with_home();
     let poster = Arc::new(FakePoster::default());
     let mut run = start(
         root.path(),
         Arc::clone(&poster),
-        events,
+        StoreEvents::new(),
         FakeWatch::default(),
     );
     run.next().await;
 
-    // A new home appears; its directory event wakes the loop.
-    let home = root.path().join("demo-b");
-    std::fs::create_dir_all(&home).expect("home");
-    std::fs::write(home.join("instructions.md"), "You help.\n").expect("md");
-    sink.new_dir();
-    assert_eq!(run.next().await, (0, Vec::new()), "the wake pass");
-
-    // Its plan lands after the wake pass, with no event of its own. A
-    // daily slot one minute overdue: due now, next due a day away.
+    // A daily slot one minute overdue, written with no event: due now, next
+    // due a day away.
     PlanStore::at(home.join("stores").join("plans.jsonl"))
         .add(
             NewPlan {
-                assistant: "demo-b".to_string(),
                 rule: Rule::Every {
                     secs: parse_every("24h").expect("24h"),
                 },
@@ -418,36 +426,20 @@ async fn a_new_home_gets_one_delayed_catch_up_pass() {
         )
         .await
         .expect("add");
-    assert!(poster.keys().is_empty(), "nothing posted before the delay");
-    tokio::time::sleep(NEW_DIR_SETTLE + Duration::from_millis(500)).await;
+    tokio::time::sleep(SAFETY_CHECK - Duration::from_secs(1)).await;
+    assert!(poster.keys().is_empty(), "no wake, no timer yet: not posted");
+    tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         run.drain(),
         vec![(1_usize, Vec::<String>::new())],
-        "exactly one catch-up pass, and it posted the plan"
+        "the safety check posted the missed plan"
     );
     assert_eq!(poster.keys().len(), 1);
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    assert_eq!(run.drain(), Vec::<Seen>::new(), "never periodic");
-
-    // A burst of new directories: any number of wake passes now, one
-    // catch-up pass after the delay.
-    for _ in 0..3 {
-        sink.new_dir();
-    }
-    run.next().await;
-    tokio::time::sleep(NEW_DIR_SETTLE / 2).await;
-    run.drain();
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    assert_eq!(
-        run.drain(),
-        vec![(0_usize, Vec::<String>::new())],
-        "one catch-up pass for the burst"
-    );
     run.stop().await;
 }
 
-// #12836, #13293: the real watcher, no timer at all: only the store-change
-// event can wake the loop for the new plan.
+// #12836, #13293: the real watcher; the safety check is ten minutes away, so
+// only the store-change event can wake the loop for the new plan in 60 s.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_picks_up_a_plan_added_by_another_writer() {
     let (root, home) = root_with_home();

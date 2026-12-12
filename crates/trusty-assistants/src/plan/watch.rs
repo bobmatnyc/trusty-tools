@@ -1,62 +1,38 @@
 //! The plan-store watch behind `ta plan run` (#13293).
 //!
 //! Why: the runner re-read every plan store every 30 s whether or not
-//! anything changed. A file watch wakes it only when a store changes, so an
-//! idle runner does no work.
+//! anything changed. A file watch wakes it at once when a store changes, so
+//! an idle runner does no work between safety checks.
 //! What: [`NotifyWatch`] arms a recursive `notify` watch on the assistants
 //! root. Its callback runs [`StoreFilter::classify`] and feeds an
 //! [`EventSink`]: a change is one permit on a `tokio::sync::Notify` (a burst
-//! coalesces into one wake), a fault goes on a channel. [`Rearm`] is the
-//! fault state [`super::run::run_loop`] keeps. The loop has two timers, and
-//! neither runs while the watch is healthy and quiet: the re-arm backoff
-//! after a fault, and one [`NEW_DIR_SETTLE`] catch-up pass after a new
-//! store directory appears.
+//! coalesces into one wake), a fault goes on a channel. This module has no
+//! timer; the one periodic timer is [`super::run::SAFETY_CHECK`], which also
+//! re-arms a watch that failed.
 //! Test: `super::tests::run_tests` — `an_event_for_another_file_does_not_wake_the_loop`,
-//! `a_new_home_gets_one_delayed_catch_up_pass`,
 //! `a_watch_error_or_lost_events_is_a_fault`,
-//! `a_watcher_error_rearms_and_runs_one_catch_up_pass`,
-//! `a_failing_arm_is_reported_once_and_retried_with_backoff`.
+//! `a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use notify::event::{CreateKind, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use tokio::sync::{Notify, mpsc};
-use tokio::time::Instant;
 
-use super::run::MIN_WAIT;
 use super::store::PLANS_FILE;
-use super::tick::TickReport;
 use crate::assistants::STORES_DIR;
 
 /// The words every watch-fault report starts with.
 pub const WATCH_FAILED: &str = "store watch failed";
-
-/// How long after a new store directory the loop runs its one catch-up pass.
-///
-/// Why (#13293): notify's inotify backend reports a new directory, then
-/// adds the watch on it after its read batch. A `plans.jsonl` written in
-/// that gap sends no event. The gap is microseconds to milliseconds; 2 s
-/// covers a loaded host and a writer's lock wait plus `fsync`, and stays
-/// far inside #12836's 60 s pickup bound.
-/// Test: `a_new_home_gets_one_delayed_catch_up_pass`.
-pub const NEW_DIR_SETTLE: Duration = Duration::from_secs(2);
-
-/// The longest wait between two re-arm attempts.
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 /// What one watcher event means to the runner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
     /// A plan store may have changed: run a pass.
     Wake,
-    /// #13293: a new `stores` directory or instance home appeared: run a
-    /// pass now and one catch-up pass [`NEW_DIR_SETTLE`] later.
-    NewDir,
-    /// The watch can no longer be trusted: re-arm it, then run a pass.
+    /// The watch can no longer be trusted: run a pass, re-arm at the next
+    /// safety check.
     Fault(String),
 }
 
@@ -67,11 +43,10 @@ pub enum Signal {
 /// cause another.
 /// What: an error, a rescan notice (inotify queue overflow) or a remove or
 /// rename of the root itself is a [`Signal::Fault`]. A create, remove, data
-/// change or rename of a `plans.jsonl` is a [`Signal::Wake`]. A new
-/// `stores` directory or instance home is a [`Signal::NewDir`]: notify's
-/// inotify backend watches a new directory only after it reports it, so a
-/// store created in it at once sends no event of its own. Everything else
-/// is `None`.
+/// change or rename of a `plans.jsonl` is a [`Signal::Wake`], and so is a
+/// new `stores` directory or instance home. A store written into a new
+/// directory before notify watches it sends no event; the safety check
+/// reads it. Everything else is `None`.
 /// Test: `an_event_for_another_file_does_not_wake_the_loop`,
 /// `a_watch_error_or_lost_events_is_a_fault`.
 #[derive(Debug, Clone)]
@@ -110,12 +85,12 @@ impl StoreFilter {
         {
             return Some(Signal::Fault("the assistants root was removed".to_string()));
         }
-        if event.kind == EventKind::Create(CreateKind::Folder) {
-            // #13293: the run loop adds one delayed catch-up pass for these.
-            let new = event.paths.iter().any(|p| self.is_new_store_dir(p));
-            return new.then_some(Signal::NewDir);
-        }
         let wakes = match event.kind {
+            // #13293: a new home or `stores` directory wakes at once; a
+            // store written before its watch is the safety check's.
+            EventKind::Create(CreateKind::Folder) => {
+                event.paths.iter().any(|p| self.is_new_store_dir(p))
+            }
             EventKind::Create(_)
             | EventKind::Remove(_)
             | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any | ModifyKind::Name(_)) => {
@@ -145,8 +120,6 @@ fn is_plans_file(path: &Path) -> bool {
 #[derive(Debug, Clone)]
 pub struct EventSink {
     pub(super) changed: Arc<Notify>,
-    /// #13293: set by a new store directory, taken by the loop on its wake.
-    new_dir: Arc<AtomicBool>,
     faults: mpsc::UnboundedSender<String>,
 }
 
@@ -155,19 +128,6 @@ impl EventSink {
     /// during a pass causes exactly one more pass.
     pub fn wake(&self) {
         self.changed.notify_one();
-    }
-
-    /// A new store directory appeared: a wake that also asks for one
-    /// delayed catch-up pass. The flag is set before the permit, so the wake
-    /// it causes always sees it.
-    pub fn new_dir(&self) {
-        self.new_dir.store(true, Ordering::SeqCst);
-        self.changed.notify_one();
-    }
-
-    /// Whether a new store directory appeared since the last call.
-    pub(super) fn take_new_dir(&self) -> bool {
-        self.new_dir.swap(false, Ordering::SeqCst)
     }
 
     /// The watch failed with `why`.
@@ -180,7 +140,6 @@ impl EventSink {
     fn feed(&self, filter: &StoreFilter, event: &notify::Result<Event>) {
         match filter.classify(event) {
             Some(Signal::Wake) => self.wake(),
-            Some(Signal::NewDir) => self.new_dir(),
             Some(Signal::Fault(why)) => self.fault(why),
             None => {}
         }
@@ -188,7 +147,7 @@ impl EventSink {
 }
 
 /// The events [`super::run::run_loop`] waits on: store changes and faults.
-/// Test: `no_pass_runs_without_a_store_change_or_a_due_plan`.
+/// Test: `only_the_safety_check_runs_without_a_change_or_a_due_plan`.
 #[derive(Debug)]
 pub struct StoreEvents {
     sink: EventSink,
@@ -208,7 +167,6 @@ impl StoreEvents {
         Self {
             sink: EventSink {
                 changed: Arc::new(Notify::new()),
-                new_dir: Arc::new(AtomicBool::new(false)),
                 faults: tx,
             },
             faults,
@@ -228,11 +186,11 @@ impl StoreEvents {
 
 /// Something that can (re-)arm the store watch.
 ///
-/// Why: the loop must rebuild the watch after a fault, and tests must drive
-/// the loop without a real filesystem.
+/// Why: the loop rebuilds the watch after a fault, and tests drive the loop
+/// without a real filesystem.
 /// What: `arm` drops any old watch and starts a new one feeding `sink`;
-/// `disarm` drops it.
-/// Test: `a_watcher_error_rearms_and_runs_one_catch_up_pass`.
+/// `disarm` drops it, so a faulted watcher stops queueing faults.
+/// Test: `a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`.
 pub trait StoreWatch {
     /// Start watching, replacing any watch this value held.
     fn arm(&mut self, sink: &EventSink) -> Result<(), String>;
@@ -277,53 +235,5 @@ impl StoreWatch for NotifyWatch {
 
     fn disarm(&mut self) {
         self.watcher = None;
-    }
-}
-
-/// The watch's fault state: armed, or waiting to re-arm.
-///
-/// What: [`Self::fault`] starts a retry at [`MIN_WAIT`] and returns the one
-/// report for the fault; each failed retry doubles the wait up to
-/// [`MAX_BACKOFF`] and reports nothing; [`Self::armed`] clears it.
-/// Test: `a_failing_arm_is_reported_once_and_retried_with_backoff`.
-#[derive(Debug, Default)]
-pub(super) struct Rearm {
-    retry_at: Option<Instant>,
-    backoff: Duration,
-}
-
-impl Rearm {
-    /// Whether a re-arm is pending.
-    pub(super) fn faulted(&self) -> bool {
-        self.retry_at.is_some()
-    }
-
-    /// When to try the next re-arm, if one is pending.
-    pub(super) fn retry_at(&self) -> Option<Instant> {
-        self.retry_at
-    }
-
-    /// Record a new fault; the report to hand out once.
-    pub(super) fn fault(&mut self, why: &str) -> TickReport {
-        self.backoff = MIN_WAIT;
-        self.retry_at = Some(Instant::now() + self.backoff);
-        TickReport {
-            runs: Vec::new(),
-            errors: vec![format!(
-                "{WATCH_FAILED}: {why}; re-arming it, then one catch-up pass"
-            )],
-        }
-    }
-
-    /// A re-arm failed again: wait longer, report nothing.
-    pub(super) fn retry_failed(&mut self, why: &str) {
-        self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
-        self.retry_at = Some(Instant::now() + self.backoff);
-        tracing::debug!(%why, backoff = ?self.backoff, "plan store watch: re-arm failed");
-    }
-
-    /// The watch is armed again.
-    pub(super) fn armed(&mut self) {
-        self.retry_at = None;
     }
 }

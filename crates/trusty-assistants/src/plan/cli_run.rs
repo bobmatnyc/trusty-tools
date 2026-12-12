@@ -25,7 +25,7 @@ use super::load::{
     LoadStamp, LoadTarget, SystemLaunchctl, changed_since_load, current_uid, dry_run_lines,
     load_recorded, stamp_path,
 };
-use super::run::run_loop;
+use super::run::{SAFETY_CHECK, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
 use super::watch::{NotifyWatch, StoreEvents};
 use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
@@ -71,12 +71,14 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
             _ = int.recv() => {}
         }
     };
-    // #13293: the runner wakes on a plan-store change or a due plan, never
-    // on a rescan timer.
+    // #13293 (Du6): the runner wakes on a plan-store change or a due plan;
+    // its one timer is the ten-minute safety check.
     eprintln!(
-        "{} plan run: watching {}; wakes when a plan store changes or a plan is due",
+        "{} plan run: watching {}; wakes when a plan store changes or a plan is due, \
+         and re-reads the stores every {}s as a safety check",
         crate::cli::BIN_NAME,
         root.display(),
+        SAFETY_CHECK.as_secs()
     );
     let watch = NotifyWatch::new(&root);
     run_loop(
