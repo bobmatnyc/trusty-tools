@@ -268,8 +268,9 @@ fn check(view: &str) {
 
 /// Whether every character of `path` encodes alike under `[/.]` and `[^A-Za-z0-9]`.
 // #12294: a view whose encoder keeps `_` cannot match a root holding `_`.
-// #12910: viz now encodes `_` (`viz_dirs.rs` `enc`); `tasks` still reads
-// `dash_ctx::enc`, which keeps it, so the other views keep this fallback.
+// #12910: viz now encodes `_` (`viz_dirs.rs` `enc`); the tasks view keys on
+// the stored `[/.]` encoding (`dash_ctx::enc`), which keeps `_`, while this
+// harness writes `$ENCROOT` in viz's encoding, so the other views keep this fallback.
 fn decodable(path: &Path) -> bool {
     path.to_string_lossy()
         .chars()
@@ -419,6 +420,42 @@ fn tasks_matches_python_goldens() {
 #[test]
 fn tasks_stream_matches_python_goldens() {
     check_kind("tasks", Some("stream"));
+}
+
+/// Why: the tasks view finds the Architect's rows by `project == enc(architect_root)`,
+/// and `tasks.db` stores `project` in the `[/.]` encoding (`dash_ctx::enc`).
+/// What: the `main` tasks case under a root holding `_`, its `$ENCROOT` written
+/// as `cli_ingest` stores it; the Architect chat row must still be there.
+/// Test: this test.
+#[test]
+fn tasks_architect_chat_row_holds_under_a_root_with_an_underscore() {
+    // #12910: `tasks.rs` keyed `arch` with `viz_dirs::enc`, which turns `_` into `-`.
+    let g = golden("tasks");
+    let case = g
+        .arr("cases")
+        .iter()
+        .find(|c| c.s("name") == "main")
+        .expect("main case");
+    let outer = tempfile::tempdir_in("/tmp").expect("tempdir");
+    let job = outer.path().join("job_temp");
+    std::fs::create_dir(&job).expect("job temp dir");
+    let base = std::fs::canonicalize(&job).expect("canonical root");
+    let base_len = base.to_string_lossy().chars().count();
+    assert!(base_len + 2 <= ROOT_LEN, "temp root too long to pad");
+    let root = base.join("r".repeat(ROOT_LEN - base_len - 1));
+    std::fs::create_dir(&root).expect("padded root");
+    let root_s = root.to_string_lossy().into_owned();
+    let stored = trusty_architect::tasks::track::dash_ctx::enc(&root_s);
+    assert!(stored.contains('_'), "the stored key keeps `_`: {stored}");
+    let stored_json =
+        |j: &Json| Json::parse(&j.dump().replace("$ENCROOT", &stored)).expect("case JSON");
+    materialize(&root_s, &stored_json(case.get("files").expect("files")));
+    let call = expand_json(&stored_json(case.get("call").expect("call")), &root_s);
+    let got = run("tasks", &call).expect("tasks view");
+    assert!(
+        got.contains("\"chat_label\": \"Architect chat (#view/chat)\""),
+        "no Architect chat row: {got}"
+    );
 }
 
 /// #12299: Python's `connect` raises "unable to open database file" outside

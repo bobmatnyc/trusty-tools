@@ -206,7 +206,8 @@ fn columns(
 /// by creation then id; counts, agents, children (titled from the ledger
 /// timeline) and the newest bricks come from `tasks.db` (none when it is
 /// absent); `files` lists only the transcripts a shown brick points at.
-/// Test: `tasks_matches_python_goldens`.
+/// Test: `tasks_matches_python_goldens`,
+/// `tasks_architect_chat_row_holds_under_a_root_with_an_underscore`.
 ///
 /// # Errors
 /// A `state.json` of the wrong shape, a timeline that cannot load, or any
@@ -217,7 +218,9 @@ pub fn build(inp: &TasksInputs, now: f64, days: i64) -> Result<String, ViewsErro
     let store = inp.store.as_ref();
     let il = il_columns(inp, &docs(store, "items"))?;
     let goal_title = goal_maps(&docs(store, "goals"), &docs(store, "sessions")).1;
-    let arch = super::viz_dirs::enc(&inp.architect_root);
+    // #12910: the `[/.]` key `cli_ingest` stores in `project`, so `fref` and the
+    // timeline match it; `viz_dirs::enc` also turns `_` into `-`.
+    let arch = crate::tasks::track::dash_ctx::enc(&inp.architect_root);
     let datg = inp.il_dir.join(".trusty-mpm").join("datg");
     // Departure: the port's timeline reports only the exception class.
     let tl = Timeline::load(&repo_datg_dirs(&inp.repos_root, &arch, &datg))
