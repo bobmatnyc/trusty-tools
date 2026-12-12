@@ -151,12 +151,17 @@ impl Env {
         wait_until("a settled record", || !self.records("settled").is_empty());
     }
 
-    /// Assert the slot due at `due` was claimed once, posted once to one
-    /// thread, and settled done; return the `fired` record.
-    fn assert_posted_once(&self, due: DateTime<Utc>) -> serde_json::Value {
-        let fired = self.records("fired");
-        assert_eq!(fired.len(), 1, "one claim: {fired:?}");
-        let fired = fired[0].clone();
+    /// Assert the slot due at `due` was claimed `claims` times, all for that
+    /// one slot and key, posted once to one thread, and settled done; return
+    /// the first `fired` record. #12453 R5: a replayed claim adds a record.
+    fn assert_posted_once(&self, due: DateTime<Utc>, claims: usize) -> serde_json::Value {
+        let all = self.records("fired");
+        assert_eq!(all.len(), claims, "claim records: {all:?}");
+        let fired = all[0].clone();
+        for other in &all {
+            assert_eq!(other["slot"], fired["slot"], "one slot: {all:?}");
+            assert_eq!(other["key"], fired["key"], "one key: {all:?}");
+        }
         let slot: DateTime<Utc> = serde_json::from_value(fired["slot"].clone()).expect("slot");
         assert_eq!(slot.timestamp(), due.timestamp(), "the due slot: {fired}");
         let key = format!(
@@ -305,7 +310,7 @@ fn a_once_plan_fires_once_after_the_runner_waiting_for_it_is_killed() {
 
     let second = env.runner();
     env.wait_settled();
-    env.assert_posted_once(due);
+    env.assert_posted_once(due, 1);
     let printed = second.stop();
     assert_eq!(printed.matches(": done").count(), 1, "{printed}");
     env.wait_idle();
@@ -313,13 +318,13 @@ fn a_once_plan_fires_once_after_the_runner_waiting_for_it_is_killed() {
 
 /// Why (#13141): a runner killed after it claimed a slot and before it settled
 /// it leaves the slot `running`. A later runner must post that slot again
-/// under the claim's own key, once, and must not claim it a second time.
+/// under the claim's own key, once, and must not claim another slot.
 /// What: add a once plan due in 3 s, start a runner, SIGKILL it once its
 /// `fired` record is in the store and before any `settled` one. Move the
 /// claim time back past `RETRY_AFTER`, the wait before a crashed claim is
-/// retried, then start a second runner. The store still holds one claim and
-/// one `done` result for that slot, and the store holds one thread file, the
-/// claim's, with one turn.
+/// retried, then start a second runner. The store holds the claim and the
+/// replay's re-stamp of it (#12453 R5), both for that slot, one `done`
+/// result, and one thread file, the claim's, with one turn.
 /// Test: itself.
 #[test]
 fn a_slot_claimed_by_a_killed_runner_is_posted_once_under_its_key() {
@@ -338,8 +343,9 @@ fn a_slot_claimed_by_a_killed_runner_is_posted_once_under_its_key() {
 
     let second = env.runner();
     env.wait_settled();
-    // One `fired` record: the resume re-posted the claim, it did not re-claim.
-    let fired = env.assert_posted_once(due);
+    // #12453 R5: the claim and its replay's re-stamp, both for the one slot;
+    // the resume re-posted the claim, it did not claim another slot.
+    let fired = env.assert_posted_once(due, 2);
     let settled = env.records("settled");
     assert_eq!(
         settled[0]["slot"], fired["slot"],
@@ -367,7 +373,7 @@ fn a_slot_missed_while_no_runner_was_up_fires_once_when_one_starts() {
 
     let runner = env.runner();
     env.wait_settled();
-    let fired = env.assert_posted_once(due);
+    let fired = env.assert_posted_once(due, 1);
     let claimed: DateTime<Utc> = serde_json::from_value(fired["at"].clone()).expect("at");
     assert!(
         claimed - due >= TimeDelta::seconds(1),
@@ -389,7 +395,7 @@ fn two_runners_on_one_store_post_a_due_slot_once() {
     let due = env.add_once(TimeDelta::seconds(6));
     let (one, two) = (env.runner(), env.runner());
     env.wait_settled();
-    env.assert_posted_once(due);
+    env.assert_posted_once(due, 1);
     let printed = [one.stop(), two.stop()].concat();
     assert_eq!(printed.matches(": done").count(), 1, "{printed}");
     assert_eq!(

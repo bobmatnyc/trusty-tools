@@ -97,7 +97,8 @@ pub(crate) fn on_session_end(session_id: &str, payload: Option<&Value>) {
 ///
 /// What: [`drift::on_prompt`] over the live inputs, rendered by
 /// [`render::notice_json`]. `None` for no session id, no state dir, an error
-/// (logged) or no drift.
+/// (logged) or nothing to report. A probe that timed out is reported as "could
+/// not verify" (#13370); the notice never blocks the turn.
 /// Test: `tests/tm_hook_mcp_drift_12715.rs`.
 pub(crate) fn prompt_notice(payload: &Value) -> Option<Value> {
     let session_id = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
@@ -123,7 +124,8 @@ pub(crate) fn prompt_notice(payload: &Value) -> Option<Value> {
     }
 }
 
-/// `tm doctor`'s stale-MCP-server rows: one per drift in a live session.
+/// `tm doctor`'s stale-MCP-server rows: one per drift, and per server whose
+/// version could not be verified (#13370), in a live session.
 ///
 /// What: a record counts when its `claude` pid still runs with the recorded
 /// start time. No drift, no row.

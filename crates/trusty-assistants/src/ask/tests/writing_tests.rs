@@ -961,3 +961,33 @@ async fn a_found_title_keeps_an_answer_that_holds_the_link() {
     );
     assert_no_access_gone(BY_TITLE, &answer);
 }
+
+/// #12832 item 11: a by-title lookup finds a draft whose OKG file is read
+/// after the [`MAX_FILES_SCANNED`] budget (a live OKG `sources/` held 2726
+/// files); the reply gives its source path and editor link, never "not
+/// found".
+///
+/// [`MAX_FILES_SCANNED`]: crate::ask::okg_search::MAX_FILES_SCANNED
+#[tokio::test]
+async fn a_by_title_request_finds_a_draft_past_the_scan_budget() {
+    use crate::ask::okg_search::MAX_FILES_SCANNED;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    // `0` sorts before `sources/`, so every filler is read before the draft.
+    let okg = home.okg_dir();
+    for i in 0..MAX_FILES_SCANNED {
+        std::fs::write(okg.join(format!("0filler-{i:05}.md")), "filler\n").unwrap();
+    }
+
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, BY_TITLE).await;
+    assert!(!answer.contains("was not found"), "{answer}");
+    assert!(
+        answer.contains(&sources[0].display().to_string()),
+        "{answer}"
+    );
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
+    assert_no_access_gone(BY_TITLE, &answer);
+}

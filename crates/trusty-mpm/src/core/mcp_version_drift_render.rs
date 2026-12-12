@@ -7,13 +7,15 @@
 //! server, Reconnect), or, for a tm-managed session with a tmux name, restart
 //! it with `tm session restart <name>`. [`notice_json`] is the
 //! `UserPromptSubmit` response; [`doctor_rows`] one `Warn` row per drift.
+//! #13370: a server whose version could not be verified gets its own line and
+//! row, naming the probe budget and the check to run.
 //! Automatic restart is out of scope.
 //! Test: `mcp_version_drift_tests.rs`.
 
 use serde_json::{Value, json};
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
-use crate::core::mcp_version_drift::Drift;
+use crate::core::mcp_version_drift::{Check, Drift, Unverified, UnverifiedReason};
 
 /// Stable `tm doctor` row name.
 pub const CHECK_NAME: &str = "mcp_version_drift";
@@ -22,11 +24,15 @@ pub const CHECK_NAME: &str = "mcp_version_drift";
 ///
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`.
 pub fn fix_text(drift: &Drift) -> String {
+    fix_for(&drift.server, drift.session_name.as_deref())
+}
+
+/// The fix for `server` in the session named `session_name`, if any.
+fn fix_for(server: &str, session_name: Option<&str>) -> String {
     let reload = format!(
-        "reload the MCP server: run `/mcp` in the session, select `{}`, choose Reconnect",
-        drift.server
+        "reload the MCP server: run `/mcp` in the session, select `{server}`, choose Reconnect"
     );
-    match &drift.session_name {
+    match session_name {
         Some(name) => format!("{reload}; or restart the session: `tm session restart {name}`"),
         None => format!("{reload}; or restart the session: exit `claude` and relaunch it"),
     }
@@ -43,24 +49,57 @@ fn drift_line(drift: &Drift) -> String {
     )
 }
 
-/// The notice text for `drifts`, `None` when there are none.
-pub fn notice_text(drifts: &[Drift]) -> Option<String> {
-    if drifts.is_empty() {
-        return None;
+/// One line naming an unverified server, why, and what to do.
+///
+/// Test: `a_probe_timeout_is_reported_not_passed`.
+// #13370: a timed-out probe is reported, never passed as "no drift".
+fn unverified_line(u: &Unverified) -> String {
+    let fix = fix_for(&u.server, u.session_name.as_deref());
+    let bin = u.binary.display();
+    match &u.reason {
+        UnverifiedReason::TimedOut(budget) => format!(
+            "MCP server `{}`: tm could not verify its version: `{bin} --version` did not \
+             answer within {} ms, so a stale server may go unreported. Check: run \
+             `{bin} --version`; if it is newer than the version the server started with, {fix}.",
+            u.server,
+            budget.as_millis()
+        ),
+        UnverifiedReason::LaunchUnknown(installed) => format!(
+            "MCP server `{}`: tm could not read the version it launched with (its \
+             `--version` probe timed out) and {installed} is installed now, so it may be \
+             stale. Fix: {fix}.",
+            u.server
+        ),
     }
-    let lines: Vec<String> = drifts.iter().map(drift_line).collect();
-    Some(format!(
-        "Stale MCP server (#12715): this session launched before an upgrade.\n{}",
-        lines.join("\n")
-    ))
 }
 
-/// The `UserPromptSubmit` hook response for `drifts`: `systemMessage` for the
-/// user, `additionalContext` for the model. `None` when there are no drifts.
+/// The notice text for `check`, `None` when there is nothing to report.
+pub fn notice_text(check: &Check) -> Option<String> {
+    let mut parts = Vec::new();
+    if !check.drifts.is_empty() {
+        let lines: Vec<String> = check.drifts.iter().map(drift_line).collect();
+        parts.push(format!(
+            "Stale MCP server (#12715): this session launched before an upgrade.\n{}",
+            lines.join("\n")
+        ));
+    }
+    if !check.unverified.is_empty() {
+        let lines: Vec<String> = check.unverified.iter().map(unverified_line).collect();
+        parts.push(format!(
+            "MCP server version not verified (#13370).\n{}",
+            lines.join("\n")
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+/// The `UserPromptSubmit` hook response for `check`: `systemMessage` for the
+/// user, `additionalContext` for the model. `None` when there is nothing to
+/// report.
 ///
 /// Test: `equal_versions_raise_no_notice_and_no_row`.
-pub fn notice_json(event: &str, drifts: &[Drift]) -> Option<Value> {
-    let text = notice_text(drifts)?;
+pub fn notice_json(event: &str, check: &Check) -> Option<Value> {
+    let text = notice_text(check)?;
     Some(json!({
         "systemMessage": text,
         "hookSpecificOutput": {
@@ -94,21 +133,28 @@ pub fn merge_notice(base: Option<Value>, notice: Option<Value>) -> Option<Value>
     Some(base)
 }
 
-/// One `Warn` row per drift, naming the session, server, both versions and
-/// the fix. Empty when nothing is stale.
+/// One `Warn` row per drift and per unverified server, naming the session,
+/// server and the fix. Empty when there is nothing to report.
 ///
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
-/// `equal_versions_raise_no_notice_and_no_row`.
-pub fn doctor_rows(drifts: &[Drift]) -> Vec<DoctorCheck> {
-    drifts
+/// `equal_versions_raise_no_notice_and_no_row`,
+/// `a_probe_timeout_is_reported_not_passed`.
+pub fn doctor_rows(check: &Check) -> Vec<DoctorCheck> {
+    let row = |session_name: &Option<String>, session_id: &str, line: String| {
+        let session = session_name.as_deref().unwrap_or(session_id);
+        DoctorCheck::new(
+            CHECK_NAME,
+            CheckStatus::Warn,
+            format!("session `{session}`: {line}"),
+        )
+    };
+    let drifts = check
+        .drifts
         .iter()
-        .map(|d| {
-            let session = d.session_name.as_deref().unwrap_or(&d.session_id);
-            DoctorCheck::new(
-                CHECK_NAME,
-                CheckStatus::Warn,
-                format!("session `{session}`: {}", drift_line(d)),
-            )
-        })
-        .collect()
+        .map(|d| row(&d.session_name, &d.session_id, drift_line(d)));
+    let unverified = check
+        .unverified
+        .iter()
+        .map(|u| row(&u.session_name, &u.session_id, unverified_line(u)));
+    drifts.chain(unverified).collect()
 }
