@@ -515,3 +515,71 @@ async fn a_held_session_hears_grant_ended_after_a_new_browser_incarnation() {
     drop(worker);
     broker.close().await;
 }
+
+/// #12639 AC3: `browser_disconnect` closes the agent's socket and `browser_connect` attaches again.
+/// The browser's grant, which carries the extension's host reach and so every tab's `access`, must
+/// stay listed through that: the same grant answers the new attach, the worker hears no
+/// `grant_end`, and no second Connect (the owner's click) is needed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disconnect_then_connect_keeps_the_browser_grant() {
+    let dir = state_dir();
+    let state = dir.path();
+    let clock = Manual(Arc::new(Mutex::new(1000.0)));
+    let broker = start(state, &clock);
+    let grant = connected(state).await;
+    let mut worker = handshake(state, "inc-1").await;
+
+    // One agent attaches, then disconnects (its socket closes).
+    let mut first = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    let attached = call(&mut first, r#"{"op":"attach"}"#).await;
+    assert_eq!(
+        attached.get("grant").and_then(Json::as_str),
+        Some(grant.as_str()),
+        "{attached:?}"
+    );
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        listed(state).await,
+        1,
+        "a disconnect must not end the grant"
+    );
+
+    // Any agent connects again, by default or naming the profile: the same grant, no click.
+    for hello in [
+        r#"{"op":"attach"}"#.to_owned(),
+        format!(r#"{{"op":"attach","profile":"{PROFILE}"}}"#),
+    ] {
+        let again = once(state, "agent.sock", &hello).await;
+        assert_eq!(
+            again.get("grant").and_then(Json::as_str),
+            Some(grant.as_str()),
+            "{hello}: {again:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(listed(state).await, 1);
+
+    // The worker keeps its row and its host reach: no grant_end reached it.
+    let mut head = [0u8; 4];
+    if let Ok(read) =
+        tokio::time::timeout(Duration::from_millis(300), worker.read_exact(&mut head)).await
+    {
+        read.expect("worker frame head");
+        let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
+        worker.read_exact(&mut body).await.expect("worker frame");
+        let frame = Json::parse(&body).expect("json");
+        assert_ne!(
+            frame.get("op").and_then(Json::as_str),
+            Some("grant_end"),
+            "{frame:?}"
+        );
+    }
+    drop(worker);
+    broker.close().await;
+    let audit = fs::read_to_string(state.join("audit.jsonl")).expect("audit");
+    assert!(!audit.contains(r#""event":"grant_end""#), "{audit}");
+    assert_eq!(audit.matches(r#""event":"connect""#).count(), 1, "{audit}");
+}

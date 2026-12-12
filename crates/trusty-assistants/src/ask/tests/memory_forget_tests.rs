@@ -19,7 +19,9 @@ use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::tools::assistant_memory::m47_tests::{
+    Drawers, failing_forget_daemon, slot_daemon, unaudited_daemon,
+};
 
 /// The current marker and an older one, as in the live report.
 const CURRENT: &str = "Test marker is CEDAR-OTTER-1209-B";
@@ -161,6 +163,122 @@ async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
     assert!(!answer.contains("Pending action"), "{answer}");
 }
 
+/// Why: #12453 R2 — the daemon log must show each real removal with its
+/// drawer id: the queued call's `result=ok` line deleted nothing, so only
+/// this line says which drawer went. Ids only, no drawer text.
+/// Test: this test.
+#[tokio::test]
+async fn a_real_removal_logs_one_line_with_the_drawer_id_and_no_text() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (capture, _guard, _second) = capture_logs();
+
+    ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    let out = capture.contents();
+    let line = format!(
+        "ask: memory forget removal instance=izzie drawer={} result=audited",
+        ids[0]
+    );
+    assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
+    assert!(!out.contains("CEDAR-OTTER"), "drawer text leaked: {out}");
+}
+
+/// Install an info-level capture as this thread's default subscriber. The
+/// second live dispatcher and `rebuild_interest_cache` keep a sibling test
+/// from caching "never" for these callsites (see `crate::test_env::CaptureWriter`).
+fn capture_logs() -> (
+    crate::test_env::CaptureWriter,
+    tracing::subscriber::DefaultGuard,
+    tracing::Dispatch,
+) {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    (capture, guard, second)
+}
+
+/// One queued forget of `id` by `home` on `socket`, with the turn's log;
+/// asserts it logged `not removed` for `id` and no `removal` line.
+async fn assert_no_removal_logged(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+    id: &str,
+) -> String {
+    let (capture, _guard, _second) = capture_logs();
+    let (_, answer) = ask(
+        tmp,
+        home,
+        "Forget that fact",
+        socket,
+        &[("memory_forget", json!({"drawer_id": id}))],
+    )
+    .await;
+    let out = capture.contents();
+    assert!(
+        !out.contains("ask: memory forget removal"),
+        "a removal was logged: {out}"
+    );
+    let line = format!(
+        "ask: memory forget not removed instance={} drawer={id}",
+        home.id().as_str()
+    );
+    assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
+    answer
+}
+
+/// Why: #12453 R2 — a forget of a drawer the own palace does not hold (the
+/// daemon answers `not_found`) removed nothing, so it logs no `removal` line.
+#[tokio::test]
+async fn a_not_found_forget_logs_no_removal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let b = home(&tmp, "home-b");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
+
+    let answer = assert_no_removal_logged(&tmp, &b, daemon.socket(), &ids[0]).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{answer}");
+}
+
+/// Why: #12453 R2 — a delete the daemon answers with an error removed
+/// nothing, so it logs no `removal` line.
+#[tokio::test]
+async fn a_failed_delete_logs_no_removal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = failing_forget_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let answer = assert_no_removal_logged(&tmp, &a, daemon.socket(), &ids[0]).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{answer}");
+    assert!(
+        answer.contains(&format!("Drawer {} was not forgotten", ids[0])),
+        "{answer}"
+    );
+}
+
 /// Why: #13152 — the owner can still forget several drawers: a forget naming
 /// both deletes nothing and asks; after the owner's yes, one call with the
 /// listed drawers and the approval id forgets both. A call with the id but
@@ -237,6 +355,84 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
         "{answer}"
     );
     assert!(answer.contains("refused"), "{answer}");
+}
+
+/// Why: #13235 — trusty-memory answers `-32008` when it removed the drawer but
+/// could not write its audit record. The answer must not say the drawer was
+/// forgotten, and must not read as a failed forget either: it says the forget
+/// is not confirmed because the removal could not be audited.
+#[tokio::test]
+async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![(own, OLDER.into())],
+        "the daemon removed it"
+    );
+    let id = &ids[0];
+    assert!(!answer.contains(&format!("Forgot drawer {id}")), "{answer}");
+    assert!(!answer.contains("was not forgotten"), "{answer}");
+    assert!(
+        answer.contains(&format!("Forget of drawer {id} is not confirmed")),
+        "{answer}"
+    );
+    assert!(answer.contains("could not be audited"), "{answer}");
+}
+
+/// Why: #13235 — on the owner's yes to forget several drawers, a removal
+/// trusty-memory could not audit stops the run: that call is an error naming
+/// the lost audit, not "deleted", and the next drawer is not attempted.
+#[tokio::test]
+async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": ids}))],
+    )
+    .await;
+    let approval = pending_id(&asked);
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[(
+            "memory_forget",
+            json!({"drawer_ids": ids, "approval_id": approval}),
+        )],
+    )
+    .await;
+
+    assert!(results[0].contains("could not be audited"), "{results:?}");
+    assert!(
+        !results[0].contains("\"status\":\"deleted\""),
+        "{results:?}"
+    );
+    assert!(results[0].contains("Not attempted"), "{results:?}");
+    assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {results:?}");
 }
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On

@@ -193,6 +193,22 @@ pub fn run(
         return print_dry_run(&selected, service_enabled, json);
     }
 
+    // #13349: `tm fleet init` runs python3; refuse before any prereq install,
+    // download or placement, so a host without it is left untouched.
+    let mpm_selected = selected.iter().any(|m| m.crate_name == "trusty-mpm");
+    if super::python_prereq::required(mpm_selected, service_enabled) {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let path_var = std::env::var_os("PATH");
+        if let Err(msg) = super::python_prereq::check(path_var.as_deref(), &cwd) {
+            if json {
+                let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return 3;
+        }
+    }
+
     // Phase 6: detect and optionally install external prerequisites.
     // Prints ✓ lines for found tools and offers interactive install for missing ones.
     {
@@ -209,7 +225,6 @@ pub fn run(
         // If trusty-mpm is selected and tmux is still missing after the phase,
         // decide (via the pure #3821 gate) whether to prompt, warn, or abort
         // BEFORE installing anything else.
-        let mpm_selected = selected.iter().any(|m| m.crate_name == "trusty-mpm");
         let tmux_missing = phase_result
             .still_missing
             .iter()

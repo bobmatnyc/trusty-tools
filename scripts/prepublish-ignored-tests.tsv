@@ -311,5 +311,18 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 # #13186: `a_fact_survives_a_daemon_restart` is now a row above; the job
 # builds trusty-memory before the run. 162 - 1 -> 161.
 #
+# #11881 (PR for #11826) adds one: trusty-architect
+# `owner_kinds_match_fleet_poll_on_one_store` (tests/owner_kinds_py_diff.rs),
+# `#[ignore = "needs the architect checkout: set ARCHITECT_FLEET_POLL to its
+# scripts/fleet-poll.py"]`. It runs the Python poller's owner-alert code
+# against the port's fixture store, so it needs the private architect
+# checkout (ARCHITECT_FLEET_POLL=<checkout>/scripts/fleet-poll.py; optional
+# ARCHITECT_PYTHON, default python3). This job has no such checkout, so it
+# stays unselected. Run it by hand:
+# `ARCHITECT_FLEET_POLL=... cargo test -p trusty-architect --test
+# owner_kinds_py_diff -- --ignored`. 162 + 1 -> 163.
+#
+# Both notes start from 162, so together: 162 - 1 + 1 -> 162.
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 161
+# UNSELECTED-BASELINE: 162

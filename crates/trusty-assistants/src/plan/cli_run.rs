@@ -10,18 +10,23 @@
 //! `plan_run_exits_zero_on_sigterm`,
 //! `install_agent_writes_the_plist_under_home_only`.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::Utc;
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::PlanError;
 use super::agent::{
-    AgentSpec, Unit, ask_agent_data_dirs, choose_data_dir, install_unit, render_unit_plist,
-    resolve_ta,
+    AgentSpec, Unit, ask_agent_data_dirs, ask_agent_roots, choose_data_dir, choose_root,
+    install_unit, render_unit_plist, resolve_ta,
 };
 use super::cli::{Flags, no_positional, root};
+use super::load::{
+    LoadStamp, LoadTarget, SystemLaunchctl, changed_since_load, current_uid, dry_run_lines,
+    load_recorded, stamp_path,
+};
 use super::run::{RESCAN, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
+use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
 
 /// Print a tick's runs on stdout and its store errors on stderr.
 fn print_report(report: &TickReport) {
@@ -75,10 +80,34 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
     Ok(())
 }
 
-/// `ta plan install-agent [--dry-run]` and (#12951) `ta runner
-/// install-agent [--dry-run]`: write (or print) `unit`'s launchd plist.
+/// The root the runner's plist sets: the live ask agents' `TA_ASSISTANTS_DIR`
+/// when they set one, else this process's root. An explicit root in this
+/// process's environment that differs from theirs is refused.
+/// Test: `install_agent_takes_the_live_ask_agents_root` (`tests/plan_runner.rs`).
+fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
+    // #13141: the runner must read the plan stores the ask daemons use.
+    let live = ask_agent_roots(home)
+        .map_err(|e| PlanError::Homes(format!("read the ask agent plists: {e}")))?;
+    let explicit = [ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()));
+    let env = if explicit { Some(root()?) } else { None };
+    match choose_root(env, &live).map_err(PlanError::DataDir)? {
+        Some(theirs) => Ok(theirs),
+        None => Ok(root()?),
+    }
+}
+
+/// `ta plan install-agent [--dry-run] [--load]` and (#12951) `ta runner
+/// install-agent [--dry-run] [--load]`: write (or print) `unit`'s launchd
+/// plist. #13141: `--load` then loads it through [`load_recorded`] (bootstrap
+/// when not loaded, nothing when the load stamp matches this plist and `ta`,
+/// bootout and bootstrap when either differs or `--restart` is given); with
+/// `--dry-run` it prints those steps on stderr and runs no launchctl.
 /// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
-/// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`).
+/// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`),
+/// `install_agent_load_dry_run_prints_the_steps_and_runs_nothing`
+/// (`tests/plan_runner.rs`), `super::tests::load_tests`.
 pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     no_positional(flags)?;
     let ta = resolve_ta(std::env::var_os("PATH").as_deref()).ok_or_else(|| {
@@ -106,21 +135,56 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     );
     let spec = AgentSpec {
         ta,
+        assistants_root: agreed_root(&home)?,
         home,
-        assistants_root: root()?,
         data_dir,
+    };
+    let load = flags.has("--load");
+    let restart = flags.has("--restart");
+    if restart && !load {
+        return Err(PlanError::Usage("--restart needs --load".to_string()).into());
+    }
+    // #13141: "changed" is against the stamp of the last successful load
+    // (plist body and `ta` binary), never the plist on disk, which this run
+    // writes before it loads.
+    let rendered = render_unit_plist(&spec, unit);
+    let current = LoadStamp::of(&rendered, &spec.ta)
+        .with_context(|| format!("read {}", spec.ta.display()))?;
+    let stamp = stamp_path(&spec.home, &unit.label());
+    let target = LoadTarget {
+        uid: current_uid(),
+        label: unit.label(),
+        changed: changed_since_load(&stamp, &current),
+        plist: spec.plist_path_of(unit),
+        restart,
     };
     if flags.has("--dry-run") {
         eprintln!("data dir: {shown}");
-        print!("{}", render_unit_plist(&spec, unit));
+        if load {
+            for line in dry_run_lines(&target) {
+                eprintln!("{line}");
+            }
+        }
+        print!("{rendered}");
         return Ok(());
     }
     let path = install_unit(&spec, unit)?;
     println!("data dir: {shown}");
     println!("wrote {}", path.display());
-    println!(
-        "not loaded; to start it: launchctl bootstrap gui/$(id -u) {}",
-        path.display()
-    );
+    if !load {
+        println!(
+            "not loaded; to start it: launchctl bootstrap gui/$(id -u) {} (or re-run with --load)",
+            path.display()
+        );
+        return Ok(());
+    }
+    // #13141: the stamp is written only after the load succeeded.
+    let steps = load_recorded(&SystemLaunchctl, &target, &stamp, &current)?;
+    if steps.is_empty() {
+        println!("already loaded from this plist and ta; nothing to do");
+    }
+    for step in &steps {
+        println!("ran {}", step.command_line());
+    }
     Ok(())
 }

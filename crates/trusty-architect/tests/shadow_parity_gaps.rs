@@ -149,6 +149,7 @@ fn record(slot: i64, woken: u64, wake: Option<&str>) -> ShadowRecord {
         wake_target: None,
         alerts: Vec::<ShadowAlert>::new(),
         digest_sha: "d".into(),
+        band_load15: None,
         error: None,
         haiku_woken: None,
         alert_keys: None,

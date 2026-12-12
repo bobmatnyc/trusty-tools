@@ -826,12 +826,83 @@ joined cycles (default 120) and both percentages at or above
 verdict. A wake is a cycle whose triage woke (`woken` > 0), never the dry
 run's `would send` phrase, which repeats a backlog a dry run cannot clear.
 
+The tool has no `--help`. Its flags:
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--root DIR` | the Architect root | where `inbox/` and `local/meta/` live |
+| `--since <N>[smhd]` | `2h` | report window: shadow records and live rows at or after now minus N |
+| `--min-cycles N` | `120` | joined cycles PASS needs |
+| `--min-match-pct P` | `95` | alert and wake match percent PASS needs |
+| `--by-kind` | off | adds the per-kind section |
+| `--examples N` | 0 | as `--by-kind`, with up to N unmatched rows per kind |
+
+A row leaves the match percent only when logged times prove its race
+(#11826). The excluded rows, each always counted in its own line:
+
+- `pm_message`, scheduler-only (`observed`): the live triage held it as
+  answered and the earliest ack or reply came 0-120 s after the shadow
+  cycle start.
+- `pm_message`, poller-only (`proven`): the session is `mcp:*` and the
+  earliest ack or reply (`pm-acks.jsonl`, `mcp-replies.jsonl`) is at or
+  after the message's `pm-messages.jsonl` `ts` and predates the start of
+  the first ok shadow cycle that started after that `ts`.
+- `owner_answer`, scheduler-only (`proven`): `answered_at` is later than the
+  latest owner read of the last live cycle that may have started by the
+  shadow cycle start. That bound comes from `inbox/poll-phases.jsonl`: the
+  record's `ts` + 1 s minus the laps after `owner_alerts`. `answered_at` is
+  also no later than the shadow cycle's `runs.jsonl` end, when logged, and
+  that live cycle ended within one poll interval of the shadow start. With
+  no phases record, or across a gap in it, the row stays counted.
+- `idle`, scheduler-only (`proven`, idle adopt): the shadow cycle started
+  inside a live cycle (after its latest possible start, at or before its
+  `poll-phases.jsonl` end), and the pane's next live `idle_since` is the
+  start of a later live cycle. The shadow had adopted the stale epoch from
+  the live `poll-state.json`, which the live poll saves only at cycle end.
+- `dialog`, poller-only (`proven`, dialog overrun): captured strictly
+  between two consecutive ok shadow captures, bounded by their cycle starts
+  (capture times are not logged), a slot between them logged as
+  `overrun` in `runs.jsonl`, and no dialog for the session in either
+  capture.
+
+The listed rows stay counted. `listed, still counted` gives their numbers:
+
+- possible race: a poller-only `pm_message` acked between the start and the
+  `runs.jsonl` end of that shadow cycle (the intake second is not logged)
+  or acked before it arrived, and every one-sided `owner_answer`, `idle` or
+  `dialog` row its rule does not prove, with the condition it failed.
+- window edge: an unmatched row within one poll interval of the window end.
+- not compared (failed shadow run): a live row in a slot whose shadow run
+  failed (a failed record, or a `runs.jsonl` `poll` run neither `ok` nor
+  `skipped`); no ok cycle covers it, so it was never in the counts.
+
+A `poll-phases.jsonl` line or file, or an ok shadow record `ts`, that does
+not parse is counted on the `proof inputs unreadable` line. While either
+count is above 0 no `owner_answer` or `idle` row is proven; each is listed
+as a possible race and stays counted. Times parse as RFC 3339 UTC, with an
+optional fraction and `Z` or `+00:00`.
+
+The plain report prints every excluded row with the times that prove it,
+and every listed row with the times that place it; nothing is capped:
+
+```
+owner_answer raced proof record (#11826): 1 rows excluded
+  alerts scheduler-only Dsh@2023-11-15T00:02:52.380Z@2023-11-15T00:03:00Z -: proven: answered 2023-11-15T00:02:52.380Z; the live cycle that started no earlier than 2023-11-15T00:02:29.990Z read the owner queue no later than 2023-11-15T00:02:49.010Z (poll-phases end 2023-11-15T00:02:55Z + 1 s - 7.000 s of laps after owner_alerts); the shadow cycle starting 2023-11-15T00:03:00Z raised it
+listed rows, still counted (#11826): 4
+  possible race: alerts poller-only ce683ab6c4f9@2023-11-15T00:03:05Z mcp:z: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, between the start 2023-11-15T00:04:05Z and the end 2023-11-15T00:04:25Z of the first ok shadow cycle after the arrival; the intake second is not logged
+  window edge: alerts poller-only q1@2023-11-15T00:04:30Z tm-q: within one poll interval (60 s) of the window end 2023-11-15T00:05:00Z
+```
+
 The poll cycle ports `pm_intake.py` (`pm_message`) and `alert_triage.py`'s
 rules; `runtime_selftest.py` stays a Python job the poller only reads
 (`selftest_fail`). A shadow reads those queues from the live inbox
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
+
+Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
+(`<load15>/<cores>`, one decimal as the band display prints it) when its
+cycle raised a `band` row, so a later window can prove band rows.
 
 ## License
 
