@@ -19,6 +19,8 @@ A broken, unreadable or unknown-key install.toml raises `ConfigError`, never a
 leave a key undecided. The managed claude-config dir is
 `<config_dir>/.trusty-tools/trusty-mpm/claude-config`, as tm derives it, and tm's root
 `install_mpm_root()` is `<config_dir>/.trusty-mpm` (#11821 P7).
+`briefs_archive_root` (#12289) is the folder scripts/briefs_archive.py moves old briefs to and the dashboard
+reads them back from (`ARCHITECT_BRIEFS_ARCHIVE` overrides; "" means <checkout>/local/briefs-archive).
 `poll_interval_s` is the poller's cycle length in whole seconds (default 60): the one
 cadence every start path reads (#11369).
 What: `load()` reads `<root>/local/architect.json`, where `root` is the parent
@@ -51,7 +53,7 @@ DEFAULT_POLL_INTERVAL_S = 60
 _SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 # #11002: `schema_version` is the seeded file's ADR-0077 version; known, so it is never `unknown`.
 _KNOWN = ("owner_name", "memory_palace", "dashboard_port", "tailnet_url", "repos", "caps",
-          "projects_root", "claude_config_dir", "poll_interval_s", "schema_version")
+          "projects_root", "claude_config_dir", "poll_interval_s", "schema_version", "briefs_archive_root")
 # #11821 P6b: the install-path names trusty-common's resolver uses (install_paths/mod.rs).
 PROJECTS_ROOT_ENV = "TRUSTY_MPM_WORKSPACE_ROOT"
 CONFIG_DIR_ENV = "TRUSTY_MPM_CONFIG_DIR"
@@ -61,6 +63,9 @@ _TOOLS_DIR = ".trusty-tools"
 _PROJECTS_DIR = "trusty-mpm-projects"
 _MPM_DIR = ".trusty-mpm"
 _MANAGED_CLAUDE = (_TOOLS_DIR, "trusty-mpm", "claude-config")
+# #12289: the plain-install defaults, kept for importers of the Architect's copy; load() resolves through the chain above.
+DEFAULT_PROJECTS_ROOT = "~/" + _PROJECTS_DIR
+DEFAULT_CLAUDE_CONFIG_DIR = "~/" + "/".join(_MANAGED_CLAUDE)
 _REPO_FIELDS = ("slug", "gh_config_dir", "checkout")
 _EMPTY: Mapping[str, Any] = types.MappingProxyType({})
 
@@ -100,6 +105,7 @@ class Config:
     projects_root: str = ""
     claude_config_dir: str = ""
     poll_interval_s: int = DEFAULT_POLL_INTERVAL_S
+    briefs_archive_root: str = ""   # #12289: "" = scripts/brief_views.py default; set absolute when given
 
 
 def default_claude_config_dir(environ: Optional[Mapping[str, str]] = None) -> str:
@@ -245,13 +251,16 @@ def load(root: Optional[str] = None, environ: Optional[Mapping[str, str]] = None
     # broken install.toml cannot block an explicit value.
     projects_root = env.get("ARCHITECT_PROJECTS_ROOT") or projects_root or install_projects_root(env)
     claude_dir = env.get("CLAUDE_CONFIG_DIR") or claude_dir or managed_claude_config_dir(env)
+    # #12289: the env wins and hides the file value, as the Architect's copy reads it.
+    briefs_archive = env.get("ARCHITECT_BRIEFS_ARCHIVE") or _string(path, data, "briefs_archive_root")
     if env.get("LOAD_FACTOR"):
         caps["load_factor"] = _positive(
             "environment", "LOAD_FACTOR", _env_number(env, "LOAD_FACTOR", float))
     return Config(path=path, owner_name=owner, memory_palace=palace, dashboard_port=port,
                   tailnet_url=tailnet, repos=types.MappingProxyType(repos), caps=types.MappingProxyType(caps),
                   unknown=tuple(sorted(unknown)), projects_root=_abs(projects_root),
-                  claude_config_dir=_abs(claude_dir), poll_interval_s=interval)
+                  claude_config_dir=_abs(claude_dir), poll_interval_s=interval,
+                  briefs_archive_root=_abs(briefs_archive) if briefs_archive else "")
 
 
 def _abs(value: str) -> str:
