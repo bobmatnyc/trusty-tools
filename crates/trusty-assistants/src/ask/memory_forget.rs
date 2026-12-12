@@ -173,19 +173,29 @@ enum Removal {
     Unaudited(String),
 }
 
-/// Delete drawer `id` of `assistant` in palace `own`.
+/// Delete drawer `id` of `assistant` in palace `own`, and log the outcome.
 async fn delete(assistant: &str, own: &str, id: &str) -> Result<Removal, String> {
     let args = json!({ "drawer_id": id });
-    match execute_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args).await {
-        trusty_agents_common::ToolResult::Success(_) => Ok(Removal::Audited),
-        // #13235: the drawer is gone; only its audit record is missing.
-        trusty_agents_common::ToolResult::Error { message, .. }
-            if message.starts_with(UNAUDITED_REMOVAL) =>
-        {
-            Ok(Removal::Unaudited(message))
-        }
-        trusty_agents_common::ToolResult::Error { message, .. } => Err(message),
-    }
+    let removal =
+        match execute_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args).await {
+            trusty_agents_common::ToolResult::Success(_) => Ok(Removal::Audited),
+            // #13235: the drawer is gone; only its audit record is missing.
+            trusty_agents_common::ToolResult::Error { message, .. }
+                if message.starts_with(UNAUDITED_REMOVAL) =>
+            {
+                Ok(Removal::Unaudited(message))
+            }
+            trusty_agents_common::ToolResult::Error { message, .. } => Err(message),
+        };
+    // See #12453 R2: the one line per real removal, from `settle` and
+    // `forget_all`; ids only, never drawer text or the error message.
+    let result = match &removal {
+        Ok(Removal::Audited) => "audited",
+        Ok(Removal::Unaudited(_)) => "unaudited",
+        Err(_) => "failed",
+    };
+    tracing::info!("ask: memory forget removal instance={assistant} drawer={id} result={result}");
+    removal
 }
 
 /// The distinct drawer ids this turn's forget calls queued, and its

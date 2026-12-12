@@ -161,6 +161,45 @@ async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
     assert!(!answer.contains("Pending action"), "{answer}");
 }
 
+/// Why: #12453 R2 — the daemon log must show each real removal with its
+/// drawer id: the queued call's `result=ok` line deleted nothing, so only
+/// this line says which drawer went. Ids only, no drawer text.
+/// Test: this test.
+#[tokio::test]
+async fn a_real_removal_logs_one_line_with_the_drawer_id_and_no_text() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+
+    ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    let out = capture.contents();
+    let line = format!(
+        "ask: memory forget removal instance=izzie drawer={} result=audited",
+        ids[0]
+    );
+    assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
+    assert!(!out.contains("CEDAR-OTTER"), "drawer text leaked: {out}");
+}
+
 /// Why: #13152 — the owner can still forget several drawers: a forget naming
 /// both deletes nothing and asks; after the owner's yes, one call with the
 /// listed drawers and the approval id forgets both. A call with the id but
