@@ -110,7 +110,7 @@
 #   SANDBOX_MEMORY_WAIT_SECS (default 60) for its socket
 #   <dir>/mem/data/trusty-memory/trusty-memory.sock, and pins
 #   TRUSTY_MEMORY_SOCKET to that socket instead of <dir>/no-memory-daemon.sock.
-#   That launcher's own `env -i`, sandbox HOME and `.env.local` refusal apply
+#   That launcher's own `env -i`, sandbox HOME and dotenv-local-file refusal apply
 #   to the daemon; FASTEMBED_CACHE_DIR is dropped, so no model cache under the
 #   real home is read (a model download lands in <dir>/mem/home). On EXIT, INT
 #   or TERM, a refusal included, the launcher runs
