@@ -260,3 +260,42 @@ async fn a_forbidden_list_reads_like_a_missing_one() {
     let ops = call(&registry, json!({ "action": "tasks", "list": "Ops" })).await;
     assert_eq!(ops, "Ops: 0 open. Nothing matches.");
 }
+
+#[tokio::test]
+async fn open_tasks_read_soonest_due_first_then_in_creation_order() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let store = TaskStore::for_home(&home);
+    let owner = Principal::owner();
+    // One timestamp for every record, so only file order can break a tie.
+    let now = Utc::now();
+    let new = NewList {
+        name: "Errands".to_string(),
+        owner: owner.clone(),
+        target: None,
+        source: None,
+    };
+    store.create_list(&owner, new, now).await.expect("list");
+    for (title, due) in [
+        ("Pay rent", None),
+        ("File taxes", Some("2026-12-20")),
+        ("Buy stamps", None),
+        ("Renew passport", Some("2026-12-15")),
+        ("Water plants", None),
+    ] {
+        let new = NewTask {
+            list: "Errands".to_string(),
+            title: title.to_string(),
+            due: due.map(str::to_string),
+            ..NewTask::default()
+        };
+        store.add_task(&owner, new, now).await.expect("task");
+    }
+    let registry = registry_for(&home, Some(AskOrigin::Cli), None);
+    let tasks = call(&registry, json!({ "action": "tasks", "list": "Errands" })).await;
+    assert_eq!(
+        tasks,
+        "Errands: 5 open. Renew passport, due Dec 15; File taxes, due Dec 20; \
+         Pay rent; Buy stamps; Water plants."
+    );
+}

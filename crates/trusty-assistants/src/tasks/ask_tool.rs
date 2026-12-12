@@ -238,10 +238,15 @@ fn lists_text(fold: &TaskFold, viewer: &Principal, request: &Request) -> String 
 }
 
 /// `Work: 3 open. Draft the Q1 note, due Dec 14; …` for one list.
+///
+/// What: tasks with a due date come first, soonest first; then the undated
+/// ones. Within a group the order is [`TaskFold::tasks_in`]'s creation order
+/// (the sort is stable). `limit` cuts after this order.
+/// Test: `crate::ask::tests::task_lists_tests::open_tasks_read_soonest_due_first_then_in_creation_order`.
 fn tasks_text(fold: &TaskFold, list: &TaskList, request: &Request) -> String {
     let all = fold.tasks_in(&list.id);
     let open = all.iter().filter(|t| t.state.is_live()).count();
-    let shown: Vec<&Task> = all
+    let mut shown: Vec<&Task> = all
         .into_iter()
         .filter(|t| match request.state {
             Some(state) => t.state == state,
@@ -249,6 +254,11 @@ fn tasks_text(fold: &TaskFold, list: &TaskList, request: &Request) -> String {
         })
         .filter(|t| request.assignee.is_none() || t.assignee == request.assignee)
         .collect();
+    // #13437: dated before undated (`false < true`), then the soonest date.
+    shown.sort_by_key(|t| {
+        let due = t.due.as_deref().and_then(due_date);
+        (due.is_none(), due)
+    });
     let mut text = format!("{}: {open} open.", list.name);
     if shown.is_empty() {
         text.push_str(" Nothing matches.");
@@ -299,10 +309,15 @@ fn phrase(task: &Task) -> String {
 
 /// `2026-12-14` as `Dec 14`; any other text as given.
 fn spoken_date(due: &str) -> String {
-    let date = NaiveDate::parse_from_str(due, "%Y-%m-%d").ok().or_else(|| {
+    due_date(due).map_or_else(|| due.to_string(), |d| d.format("%b %-d").to_string())
+}
+
+/// The calendar date of a stored due value: `YYYY-MM-DD`, or the date of an
+/// RFC 3339 time in its own offset.
+fn due_date(due: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(due, "%Y-%m-%d").ok().or_else(|| {
         DateTime::parse_from_rfc3339(due)
             .ok()
             .map(|t| t.date_naive())
-    });
-    date.map_or_else(|| due.to_string(), |d| d.format("%b %-d").to_string())
+    })
 }

@@ -88,6 +88,10 @@ pub struct Task {
     /// The creator's idempotency key, when the add gave one.
     #[serde(skip)]
     pub idem: Option<String>,
+    /// Position of the task's `task_created` record among the fold's tasks;
+    /// breaks a `created_at` tie in file order. See #13437.
+    #[serde(skip)]
+    pub seq: usize,
 }
 
 /// Every list and task in one store.
@@ -174,6 +178,8 @@ impl TaskFold {
                 if !self.lists.contains_key(list) {
                     return;
                 }
+                // Tasks are never removed, so the count is the file position.
+                let seq = self.tasks.len();
                 self.tasks.entry(id.clone()).or_insert_with(|| Task {
                     id: id.clone(),
                     list: list.clone(),
@@ -190,6 +196,7 @@ impl TaskFold {
                     updated_at: *at,
                     last_by: creator.clone(),
                     idem: idem.clone(),
+                    seq,
                 });
             }
             TaskRecord::TaskEdited { .. }
@@ -319,10 +326,12 @@ impl TaskFold {
             .ok_or_else(|| TaskError::NoSuchTask(id.to_string()))
     }
 
-    /// The tasks of list `id`, oldest first.
+    /// The tasks of list `id`, oldest first; a `created_at` tie goes in file
+    /// order, never by the random id (#13437).
+    /// Test: `crate::ask::tests::task_lists_tests::open_tasks_read_soonest_due_first_then_in_creation_order`.
     pub fn tasks_in(&self, id: &str) -> Vec<&Task> {
         let mut out: Vec<&Task> = self.tasks.values().filter(|t| t.list == id).collect();
-        out.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        out.sort_by_key(|t| (t.created_at, t.seq));
         out
     }
 
