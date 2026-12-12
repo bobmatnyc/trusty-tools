@@ -262,7 +262,8 @@ async fn search_for_context(
         branch_files: None,
         branch_boost: SearchQuery::default_branch_boost(),
         branch: None,
-        mode: crate::core::indexer::SearchMode::default(),
+        // #11349: the UI search box sends no mode; run it unpenalised.
+        mode: crate::core::indexer::SearchMode::All,
         exclude_archived: false,
         stage: None,
         refine_query: None,
