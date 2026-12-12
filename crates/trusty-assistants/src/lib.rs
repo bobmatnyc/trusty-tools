@@ -89,6 +89,8 @@ pub mod registry;
 pub mod rpc;
 // #13437: native task lists, their store, `ta tasks` and the `task_lists` ask tool.
 pub mod tasks;
+// #13436: native work and personal contact tables, their tiers and `ta contacts`.
+pub mod contacts;
 // #11632: only the skill catalog the memory-tool grant check reads.
 pub mod skills;
 pub mod state_writer;
