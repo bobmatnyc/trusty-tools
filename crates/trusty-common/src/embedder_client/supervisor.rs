@@ -467,7 +467,11 @@ async fn spawn_child_with_call_timeout(
         .take()
         .context("child stdout handle missing (expected Stdio::piped)")?;
 
-    let client = StdioEmbedderClient::with_call_timeout(stdin, stdout, call_timeout);
+    // #12582: the probe below is the client's first request; it gets the
+    // probe budget, not the shorter per-call timeout.
+    let probe_timeout = startup_probe_timeout(config, kind);
+    let client =
+        StdioEmbedderClient::with_call_timeouts(stdin, stdout, call_timeout, Some(probe_timeout));
 
     // Startup probe: send an empty embed request and wait up to
     // `startup_timeout_secs` for a response. An empty batch short-circuits
@@ -479,7 +483,6 @@ async fn spawn_child_with_call_timeout(
     // model call: the daemon's `BatchQueue` will embed it once and discard the
     // result. The cost is ~1 ONNX call on startup, which is negligible
     // compared to model-load time.
-    let probe_timeout = startup_probe_timeout(config, kind);
     let probe_result = tokio::time::timeout(
         probe_timeout,
         client.embed_batch(vec!["trusty-embedderd startup probe".to_string()]),
