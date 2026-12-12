@@ -1,7 +1,7 @@
 """Records the W3c-2 hook goldens for tests/hooks_w3c2_parity.rs (#12291 W3c-2).
 
-Run: python3 -I gen_w3c2.py <architect checkout> <sha> > golden_w3c2.json
-Exports scripts/ at <sha> (freeze_source.py) and runs ilio-stop.py's main() and the functions of
+Run: python3 -I gen_w3c2.py <architect checkout> <sha> <trusty-tools checkout> <bundled commit> > golden_w3c2.json
+Exports scripts/ at <sha> (freeze_source.py), technical_level.py replaced by the bundled copy (#12291), and runs ilio-stop.py's main() and the functions of
 pending_hook_dedupe.py in process on synthetic worlds under one temp dir written as <W>. ilio.apply_block and the
 sibling modules build_output reads (owner_answers, user_state, pm_cursor, aliases, instructions_intake, il_remind,
 datg, stalled_tasks, model_cases) are replaced by fakes each case describes, so nothing live is read or written.
@@ -25,6 +25,8 @@ import freeze_source  # noqa: E402
 
 CHECKOUT, SHA = sys.argv[1], sys.argv[2]
 SRC = freeze_source.extract(CHECKOUT, SHA)
+# #12291: technical_level.py comes from the bundled copy at <bundled commit> (argv 3 and 4).
+BUNDLED = freeze_source.overlay_bundled(SRC, sys.argv[3], sys.argv[4])
 sys.path.insert(0, SRC)
 NOW = 1790000000.5
 _gmtime = time.gmtime
@@ -300,16 +302,6 @@ def dedupe_cases():
     ])
 
 
-def level_cases():
-    return _cases(lambda p, x: PHD.level_line(p, "s1", x["level"], NOW), [
-        ("level-first", None, {"level": "engineer"}),
-        ("level-unknown", None, {"level": "wizard"}),
-        ("level-repeat", {"s1": {"fp": "x", "tl": "cto", "tl_last": NOW - 5}}, {"level": "cto"}),
-        ("level-after", {"s1": {"tl": "cto", "tl_last": NOW - 901, "us": "a"}}, {"level": "cto"}),
-        ("level-change", {"s1": {"tl": "pm", "tl_last": NOW - 5}}, {"level": "cto"}),
-    ])
-
-
 def unread_cases():
     b = lambda block, prompt=False: {"text": block, "force": prompt}
     return _cases(lambda p, x: PHD.unread_block(x["text"], "s1", x["force"], NOW, p), [
@@ -495,7 +487,8 @@ def build_cases():
 
 def main():
     stop = stop_cases()
-    ded = {"decide": dedupe_cases(), "level": level_cases(), "unread": unread_cases(), "intake": intake_cases(),
+    # #12291: the `level` cases moved to gen_level_bundled.py (the bundled level_line).
+    ded = {"decide": dedupe_cases(), "unread": unread_cases(), "intake": intake_cases(),
            "owner": owner_cases(), "build": build_cases()}
     # The owner's name in the reminders line is read from the frozen script, never written here.
     text = open(os.path.join(SRC, "pending_hook_dedupe.py"), encoding="utf-8").read()
@@ -506,7 +499,9 @@ def main():
     for k in ("owner_answers", "user_state", "pm_cursor", "aliases", "instructions", "instructions_intake",
               "il_remind", "datg", "stalled_tasks", "model_cases"):
         src["scripts"].pop(k + ".py", None)
-    json.dump({"source": src, "now": NOW, "state": STATE, "stop": rel(stop), "dedupe": rel(ded)}, sys.stdout,
+    for n in freeze_source.OVERLAID:   # #12291: recorded under bundled_source
+        src["scripts"].pop(n, None)
+    json.dump({"source": src, "bundled_source": BUNDLED, "now": NOW, "state": STATE, "stop": rel(stop), "dedupe": rel(ded)}, sys.stdout,
               indent=1, ensure_ascii=False)
     sys.stdout.write("\n")
     shutil.rmtree(W, ignore_errors=True)

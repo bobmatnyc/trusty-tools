@@ -9,6 +9,9 @@
 //! land in the shadow. The error arms check one stderr line per failing
 //! source and no state advance on an empty stdout. The binary smoke runs the
 //! built entry with and without the knob. Owner `Ann`; ids are `aq-` ids.
+//! #12291: the golden's `technical_level.py` is the bundled copy
+//! (`bundled_source`); with no transcript folder the port drops the intake
+//! line ([`NO_FOLDER_LINE`]).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -132,8 +135,28 @@ fn ascii_escaped(text: &str) -> String {
     out
 }
 
+/// #12291: the one named difference from the checkout's script: with no
+/// transcript folder the port prints no intake line, as the bundled
+/// `pending_hook_dedupe.py` (no intake step) prints none. The golden's
+/// JSON-escaped `\n<line>` is dropped; the stderr warning stays.
+const NO_FOLDER_LINE: &str =
+    "\\nINSTRUCTIONS INTAKE: check failed (IntakeError: transcript folder not found: ";
+
+fn without_no_folder_intake(stdout: &str) -> String {
+    let Some(at) = stdout.find(NO_FOLDER_LINE) else {
+        return stdout.to_owned();
+    };
+    let rest = &stdout[at + NO_FOLDER_LINE.len()..];
+    let end = [rest.find("\\n"), rest.find("\"}}")]
+        .into_iter()
+        .flatten()
+        .min()
+        .expect("the line ends");
+    format!("{}{}", &stdout[..at], &rest[end..])
+}
+
 fn expected_stdout(wd: &World, step: &Value) -> String {
-    let out = ascii_escaped(&wd.sub(&s(&step["stdout"])));
+    let out = ascii_escaped(&wd.sub(&without_no_folder_intake(&s(&step["stdout"]))));
     if out.is_empty() { out } else { out + "\n" }
 }
 
@@ -323,6 +346,92 @@ fn every_live_source_failure_fails_open_with_one_stderr_line() {
     }
 }
 
+/// Why: #12291: the bundled `pending_hook_dedupe.py` has no intake step, so no
+/// intake failure of any kind may reach the hook's stdout (critic HIGH).
+/// What: `e-intake-no-folder` with each other intake failure set up (an
+/// unreadable transcript, an unreadable store): stdout is the golden with no
+/// intake line, stderr is one `instructions intake` line, and a seeded
+/// `intake:s1` dedupe entry in the shadow is left as it was.
+/// Test: this test.
+#[test]
+fn every_intake_failure_goes_to_stderr_only() {
+    let g = golden();
+    let c = case(&g, "e-intake-no-folder");
+    let seeded = "{\"intake:s1\": {\"fp\": \"INSTRUCTIONS UNFILED: old\", \"last\": 1789999000.0}}";
+    // (arm, setup): each leaves a failure other than the missing folder.
+    type Setup<'a> = &'a dyn Fn(&World, &mut Vec<(String, String)>);
+    let arms: [(&str, Setup); 2] = [
+        ("unreadable transcript", &|wd, _| {
+            let bad = wd.w.join("transcripts").join(&wd.proj).join("bad.jsonl");
+            std::fs::create_dir_all(bad).expect("dir named .jsonl");
+        }),
+        ("unreadable store", &|wd, vars| {
+            std::fs::create_dir_all(wd.w.join("transcripts").join(&wd.proj)).expect("folder");
+            let root = wd.w.join("not-a-store");
+            std::fs::write(&root, "a file\n").expect("file root");
+            vars.push(("DASHBOARD_ROOT".into(), root.to_string_lossy().into_owned()));
+        }),
+    ];
+    for (arm, setup) in arms {
+        let wd = world(c);
+        let mut vars = vars(c, &wd, Some("live"));
+        setup(&wd, &mut vars);
+        let state = shadow_dir(&wd.w).join("pending-hook-state.json");
+        std::fs::create_dir_all(state.parent().expect("shadow")).expect("shadow");
+        std::fs::write(&state, seeded).expect("seed");
+        let step = &c["steps"][0];
+        let out = run_step(&wd, &vars, &step["d"], step["now"].as_f64().expect("now"));
+        assert!(
+            !out.stdout.contains("INSTRUCTIONS INTAKE"),
+            "{arm}: {}",
+            out.stdout
+        );
+        assert_eq!(out.stdout, expected_stdout(&wd, step), "{arm}: stdout");
+        let lines: Vec<&str> = out.stderr.lines().collect();
+        assert_eq!(lines.len(), 1, "{arm}: {}", out.stderr);
+        assert!(
+            lines[0].starts_with("hooks: live: instructions intake: ")
+                && !lines[0].contains("transcript folder not found"),
+            "{arm}: {}",
+            out.stderr
+        );
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&state).expect("state")).expect("json");
+        let before: Value = serde_json::from_str(seeded).expect("json");
+        assert_eq!(
+            after["intake:s1"], before["intake:s1"],
+            "{arm}: state advanced"
+        );
+        assert_live_untouched(c, &wd, arm);
+    }
+}
+
+/// Why: #12291: a corrupt `intake:<session>` dedupe entry failed the throttle
+/// with no stderr line, so every intake failure was not one stderr line.
+/// What: `smoke` (intake succeeds) with `"intake:s1": 5` seeded: stdout has no
+/// intake line and stderr is exactly one `hooks: live:` line naming the error.
+/// Test: this test.
+#[test]
+fn a_corrupt_intake_throttle_entry_goes_to_stderr_only() {
+    let g = golden();
+    let c = case(&g, "smoke");
+    let wd = world(c);
+    let vars = vars(c, &wd, Some("live"));
+    let state = shadow_dir(&wd.w).join("pending-hook-state.json");
+    std::fs::create_dir_all(state.parent().expect("shadow")).expect("shadow");
+    std::fs::write(&state, "{\"intake:s1\": 5}").expect("seed");
+    let step = &c["steps"][0];
+    let out = run_step(&wd, &vars, &step["d"], step["now"].as_f64().expect("now"));
+    assert!(
+        !out.stdout.contains("INSTRUCTIONS INTAKE"),
+        "{}",
+        out.stdout
+    );
+    let lines: Vec<&str> = out.stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "{}", out.stderr);
+    assert!(lines[0].starts_with(LIVE_PREFIX), "{}", out.stderr);
+}
+
 /// Why: the owner-signal write is shadowed, so a later call must still see
 /// it, as the script sees its own store write.
 /// What: `signal-sequence`: the owner turn writes the overlay under the
@@ -391,7 +500,8 @@ fn no_sources_stay_the_default() {
     let c = case(&g, "smoke");
     let step = &c["steps"][0];
     let now = step["now"].as_f64().expect("now");
-    let want = "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}\n";
+    // #12291: the bundled label.
+    let want = "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}\n";
     for (knob, warn) in [(None, 0), (Some("none"), 0), (Some("bogus"), 1)] {
         let wd = world(c);
         let out = run_step(&wd, &vars(c, &wd, knob), &step["d"], now);
@@ -445,7 +555,8 @@ fn the_binary_prints_the_live_golden_only_with_the_knob() {
     let off = bin(&wd, &vars(c, &wd, None), &step["d"].to_string());
     let text = String::from_utf8_lossy(&off.stdout);
     assert!(
-        text.contains("\"additionalContext\": \"TECHNICAL LEVEL: pm ("),
+        // #12291: the bundled label.
+        text.contains("\"additionalContext\": \"TECH LEVEL: pm ("),
         "{text}"
     );
     assert!(!text.contains("OWNER ANSWERS"), "{text}");

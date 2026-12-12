@@ -54,6 +54,30 @@ output of `ilio.py check` at `57cb71a473` (`OK`, `IL-WARN LONG done: 306 > 240`)
 `generate.py` no longer runs at that commit (its base ledger step is refused),
 so only that step was re-recorded.
 
+## #12291: `technical_level.py` from the bundled copy
+
+The bundled `python/trusty-architect/scripts` is the truth (#12433). Its
+`technical_level.py` prints `TECH LEVEL`; the Architect checkout's printed
+`TECHNICAL LEVEL`, and the port had copied it.
+
+- `gen_level_bundled.py` exports the bundled scripts at a `BUNDLED` commit
+  and records `technical_level.line()` per level (`line`) and the
+  `level_line()` throttle cases (`level`, moved here from `gen_w3c2.py`) into
+  `golden_level_bundled.json`, with a `bundled_source` record.
+- `gen_w3c2.py`, `gen_w3c5.py` and `gen_route.py` take two more arguments,
+  `<trusty-tools checkout> <bundled commit>`, and copy the bundled
+  `technical_level.py` over the freeze export (`freeze_source.overlay_bundled`);
+  the golden names it under `bundled_source`, not `source`. Re-recorded at the
+  same freezes with bundled `6ef3c3d5ad`, each golden differs from the last
+  recording only in the label and those records. `golden_route.json` was
+  recorded with `tests/fixtures/il/base_datg` as of `8d0ba47f41`, the inputs
+  of its last recording.
+
+Regenerate:
+`python3 -I gen_level_bundled.py <trusty-tools checkout> 6ef3c3d5ad > golden_level_bundled.json`;
+add `<trusty-tools checkout> 6ef3c3d5ad` to the `gen_w3c2.py`, `gen_w3c5.py`
+and `gen_route.py` commands in this file.
+
 ## W3c-4 (#12291): hook latency, AC3 of #12034
 
 AC3: "Hook latency stays under today's shell start time, measured and recorded;

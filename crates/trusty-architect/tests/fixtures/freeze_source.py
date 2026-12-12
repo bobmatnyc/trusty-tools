@@ -57,3 +57,19 @@ def bundled_source(checkout, commit, names):
     full = rev(commit + "^{commit}")
     return {"repo": BUNDLED_REPO, "commit": full, "scripts_tree": rev(f"{full}:{BUNDLED_DIR}"),
             "scripts": {n: rev(f"{full}:{BUNDLED_DIR}/{n}") for n in sorted(names)}}
+
+
+# #12291: a freeze export with some scripts replaced by their bundled copies (the bundled copy is the truth).
+OVERLAID = ("technical_level.py",)
+
+
+def overlay_bundled(src, tools, commit, names=OVERLAID):
+    """Copy `names` from the bundled scripts at `commit` over the freeze export `src`; returns their `bundled_source`.
+
+    The caller drops `names` from its freeze `source` record, so each script is attributed to the copy that ran.
+    """
+    import shutil
+    bundled = extract_bundled(tools, commit)
+    for n in names:
+        shutil.copyfile(os.path.join(bundled, n), os.path.join(src, n))
+    return bundled_source(tools, commit, names)

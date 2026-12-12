@@ -12,7 +12,7 @@
   "reads": [
     "q/meta/settings.json"
   ],
-  "stdout": "read engineer\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\n",
+  "stdout": "read engineer\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\n",
   "stderr": "",
   "exit": 0,
   "writes": {}

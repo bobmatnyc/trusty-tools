@@ -582,7 +582,8 @@ fn pending_output_error_arms() {
     let src = Quiet(Ok("[]".into()), Default::default(), None);
     let out = prun(b"\xff not json", &src, &ctx);
     assert!(
-        out.error.is_none() && out.stdout.contains("TECHNICAL LEVEL: pm"),
+        // #12291: the bundled label.
+        out.error.is_none() && out.stdout.contains("TECH LEVEL: pm"),
         "{out:?}"
     );
     let src = Quiet(Ok("[]".into()), Default::default(), None);

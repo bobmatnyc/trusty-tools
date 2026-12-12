@@ -11,6 +11,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard_store as ds  # noqa: E402
 import technical_level as tl  # noqa: E402
 
+# #12291: the bundled technical_level.py (the truth) has no below_engineer; its definition, a level that ranks below
+# "engineer" after normalize, is applied here over the module's own LEVELS and normalize.
+below_engineer = getattr(tl, "below_engineer", None) or (
+    lambda v: tl.LEVELS.index(tl.normalize(v)) < tl.LEVELS.index("engineer"))
+
 
 def main(argv):
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
@@ -22,7 +27,7 @@ def main(argv):
         return 0
     if cmd == "value" and rest:
         for v in rest:
-            print(f"{v!r} normalize={tl.normalize(v)} below_engineer={tl.below_engineer(v)}")
+            print(f"{v!r} normalize={tl.normalize(v)} below_engineer={below_engineer(v)}")
             print(tl.line(v))
         return 0
     if cmd == "read" and len(rest) == 1:

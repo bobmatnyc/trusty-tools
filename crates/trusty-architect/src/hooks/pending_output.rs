@@ -55,6 +55,11 @@ pub trait Sources {
     fn resolve_names(&self, prompt: &str) -> Result<String, PyErr>;
     /// `instructions_intake.line(instructions.Ctx())`, `""` for none.
     fn intake(&self) -> Result<String, PyErr>;
+    /// #12291: `true` drops the `INSTRUCTIONS INTAKE: check failed` line (the
+    /// sources report the failure on stderr themselves); the throttle is skipped either way.
+    fn quiet_intake_failure(&self) -> bool {
+        false
+    }
     /// `os.path.isfile(datg.paths(il_remind.il_dir())[1])`.
     fn remind_ready(&self) -> Result<bool, PyErr>;
     /// `il_remind.ack(project, prompt, clock)` (a write): `(acked, problems)`.
@@ -283,17 +288,24 @@ pub(crate) fn build_output(
             parts.push(names);
         }
     }
-    match src.intake().and_then(|t| {
-        throttle(
+    // #12291: an `intake()` failure is already one stderr line from the live
+    // source; a failed throttle (a corrupt `intake:<session>` entry) has none.
+    match src.intake() {
+        Ok(t) => match throttle(
             ctx.state_path,
             &format!("intake:{session}"),
             &t,
             false,
             ctx.now,
-        )
-    }) {
-        Ok(Some(t)) => parts.push(t),
-        Ok(None) => {}
+        ) {
+            Ok(Some(t)) => parts.push(t),
+            Ok(None) => {}
+            Err(e) if src.quiet_intake_failure() => out
+                .stderr
+                .push(format!("hooks: live: intake throttle: {}", e.line())),
+            Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
+        },
+        Err(_) if src.quiet_intake_failure() => {}
         Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
     }
     match reminder_lines(d, src, ctx) {

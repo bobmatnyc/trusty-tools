@@ -1,6 +1,8 @@
 """Records the routed-hook parity goldens for tests/hooks_route_parity.rs (#12599 PR 4, AC4).
 
-Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> <sha> > golden_route.json
+Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> <sha>
+<trusty-tools checkout> <bundled commit> > golden_route.json
+#12291: technical_level.py in the export is the bundled copy at <bundled commit> (bundled_source).
 AC4: "Every current hook keeps its output, proved by a before-and-after comparison on recorded inputs." Exports
 scripts/ at <sha> (freeze_source.py) into a synthetic Architect checkout <W> and, per case, runs every hook entry the
 Architect's .claude/settings.json runs for the case's event, each as settings runs it (`/bin/sh <W>/scripts/<x>.sh
@@ -36,6 +38,8 @@ OWNER = "QQQ"
 BASE = os.path.join(os.path.dirname(HERE), "il", "base_datg")
 
 SRC = freeze_source.extract(CHECKOUT, SHA)
+# #12291: technical_level.py comes from the bundled copy at <bundled commit> (argv 3 and 4).
+BUNDLED = freeze_source.overlay_bundled(SRC, sys.argv[3], sys.argv[4])
 with open(os.path.join(SRC, "datg.py"), encoding="utf-8") as f:
     REAL = re.search(r"act on them this turn; (\S+) acks with", f.read()).group(1)
 LIVE = os.path.realpath(CHECKOUT) + "/scripts/"
@@ -386,7 +390,9 @@ ran = ["datg-hook.sh", "ilio-start.sh", "ilio-stop.sh", "dash-footer-stop.sh", "
        "secondary-guard.sh", "secondary-guard.py", "datg.py", "ilio-start.py", "ilio-stop.py", "dash-footer-stop.py",
        "pending_hook_dedupe.py"]
 src = freeze_source.source(CHECKOUT, SHA, ran, os.path.join(W, "scripts"))
-json.dump({"source": src, "now": NOW, "w_len": W_LEN, "now_iso": NOW_ISO, "owner": OWNER, "repointed": REPOINTED,
+for n in freeze_source.OVERLAID:   # #12291: recorded under bundled_source
+    src["scripts"].pop(n, None)
+json.dump({"source": src, "bundled_source": BUNDLED, "now": NOW, "w_len": W_LEN, "now_iso": NOW_ISO, "owner": OWNER, "repointed": REPOINTED,
            "env": ENV, "tmux_env": TMUX_ENV,
            "cases": out}, sys.stdout, indent=1, ensure_ascii=False)
 sys.stdout.write("\n")

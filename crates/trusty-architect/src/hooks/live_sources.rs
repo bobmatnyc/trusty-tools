@@ -29,8 +29,11 @@
 //! intake, reminders) also leaves one `hooks: live: <source>: <error>`
 //! line in [`LiveSources::take_warnings`], for the binary's stderr; the
 //! script's own stderr lines (the tick, the sync refusal) are kept as they are.
+//! #12291: no intake failure adds a context line or a dedupe state change, as
+//! the bundled script (no intake step) prints none; the warning stays.
 //! Test: `live_sources_match_python_goldens`,
-//! `every_live_source_failure_fails_open_with_one_stderr_line` (tests/hooks_live_sources.rs),
+//! `every_live_source_failure_fails_open_with_one_stderr_line`,
+//! `every_intake_failure_goes_to_stderr_only` (tests/hooks_live_sources.rs),
 //! `tests/hooks_live_writes.rs`.
 
 use std::cell::RefCell;
@@ -342,8 +345,13 @@ impl Sources for LiveSources<'_> {
             owner: self.d.owner.clone(),
             projects: Vec::new(),
         };
-        let r = intake_line(&o).map_err(intake_err);
-        self.noted("instructions intake", r)
+        self.noted("instructions intake", intake_line(&o).map_err(intake_err))
+    }
+
+    // #12291: the bundled pending_hook_dedupe.py has no intake step, so no intake
+    // failure reaches stdout; `noted` leaves its one stderr line.
+    fn quiet_intake_failure(&self) -> bool {
+        true
     }
 
     fn remind_ready(&self) -> Result<bool, PyErr> {
