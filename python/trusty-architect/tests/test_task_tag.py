@@ -199,6 +199,43 @@ class RelayCase(unittest.TestCase):
         old = dict(self.config(""), TASK_TAG_MODE="refuse")   # removed: named, ignored, so warn sends
         self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "do it"], env=old, capture_output=True).returncode, 0)
 
+    # #12289: the Architect's own copy's sources, kept for mode() callers (datg, its relay.sh); relay-check ignores them.
+    def mode_with(self, body, **env):
+        cfg = os.path.join(self.config(body)["TRUSTY_MPM_CONFIG_DIR"], ".trusty-mpm", "config.toml")
+        with mock.patch.dict(os.environ, env), mock.patch.object(task_tag, "config_file", lambda: cfg):
+            return task_tag.mode()
+
+    def test_mode_reads_task_tag_mode_when_the_setting_is_unset(self):
+        self.assertEqual(self.mode_with("", TASK_TAG_MODE="refuse"), "refuse")
+        self.assertEqual(self.mode_with("", TASK_TAG_MODE="bogus"), "warn")
+        self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "warn"\n', TASK_TAG_MODE="refuse"), "warn")
+
+    def test_mode_reads_local_task_mode_after_the_env(self):
+        os.makedirs(os.path.join(self.tmp.name, "local"))
+        with open(os.path.join(self.tmp.name, "local", "task-mode"), "w", encoding="utf-8") as f:
+            f.write("refuse\n")
+        with mock.patch.object(task_tag, "ROOT", self.tmp.name):
+            self.assertEqual(self.mode_with(""), "refuse")
+            self.assertEqual(self.mode_with("", TASK_TAG_MODE="warn"), "warn")
+            self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "warn"\n'), "warn")
+
+
+class LegacyGrammarCase(unittest.TestCase):
+    """#12289: the Architect's own copy's grammar: VOICE_RE, base-34 dashboard ids."""
+
+    def test_voice_re_matches_the_voice_tag_of_any_marker_name(self):
+        for text in ("[Ada via Codex 22:50Z] go", "[A] [Jean-Luc via Codex voice] go"):
+            self.assertTrue(task_tag.VOICE_RE.search(text), text)
+        for text in ("via Codex", "[via Codex]", "[1 via Codex]"):
+            self.assertFalse(task_tag.VOICE_RE.search(text), text)
+
+    def test_dashboard_ids_are_base_34(self):
+        self.assertEqual([t["id"] for t in task_tag.find_tasks("Task: Tgh and Task: Tz9k")], ["Tgh", "Tz9k"])
+        self.assertEqual(task_tag.parse_pulse("Task: Tgh | pct: 5")[1]["id"], "Tgh")
+        self.assertEqual(task_tag.strip_tags("Task: Tmn"), "")
+        for text in ("Task: Tl0", "Task: To1", "Task: TGH"):   # no l, no o, lowercase only
+            self.assertFalse(task_tag.has_task(text), text)
+
 
 if __name__ == "__main__":
     unittest.main()

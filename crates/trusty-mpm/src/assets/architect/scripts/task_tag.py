@@ -23,6 +23,9 @@ Mode: warn (default) or refuse: `[pm] task_ref_mode` in tm's config.toml, the on
 Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (scripts/relay.sh calls it before typing),
   `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`; not `T93`) and exempts by
   flag only: --urgent, --no-task (a framework cue) and --owner (the owner's own words). No text exempts a relay (#12897).
+#12289: mode() (the Python API datg and the Architect's own relay.sh call) still reads $TASK_TAG_MODE, then
+  local/task-mode, when the setting above is unset; mode_read and relay-check do not. VOICE_RE is the voice-relay tag
+  for those callers; relay_check never reads it (relay.sh exempts only the owner's own tag).
 Test: tests/test_task_tag.py, tests/test_il_block.py
 """
 import argparse
@@ -36,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}"   # #11135: base 34 (ids36.DIGIT_RE); hex ids still match
-DASH_ID = r"T[0-9a-f]{2,4}"
+DASH_ID = r"T[0-9a-km-np-z]{2,4}"   # #12289: base 34, as IL_ID and the Rust is_dash_id
 LOOSE_RE = re.compile(
     rf"(?<![\w-])Task:[ \t]*(?:(?P<il>{IL_ID})(?:@(?P<stamp>\d{{4}}))?|(?P<dash>{DASH_ID}))(?![\w@-])")
 STRICT_RE = re.compile(
@@ -47,6 +50,8 @@ STRICT_RE = re.compile(
     r"(?: \| pct: (?P<pct>\d{1,3})%?)?$")
 # #12897: the relay check's ledger-only token: an IL id, optional @MMDD; never a dashboard id.
 IL_REF_RE = re.compile(rf"(?<![\w-])Task:[ \t]*{IL_ID}(?:@\d{{4}})?(?![\w@-])")
+# #12289: the voice-relay tag `[<name> via Codex`, for callers that exempt it; any marker name, no fixed owner.
+VOICE_RE = re.compile(r"\[[A-Za-z][A-Za-z -]* via Codex")
 GRAMMAR = "Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>"
 MODES = ("warn", "refuse")
 DEFAULT_MODE = "warn"   # #12897: TaskRefMode's compiled default in trusty-mpm
@@ -283,10 +288,35 @@ def config_file():
 
 def mode(override=None):
     """warn (default) or refuse: a caller's override (relay-check passes the mode it already read), else
-    `[pm] task_ref_mode` (mode_read; its notes are dropped here)."""
+    `[pm] task_ref_mode` (mode_read; its notes are dropped here), else $TASK_TAG_MODE, then local/task-mode."""
     if override in MODES:
         return override
+    legacy = _legacy_mode()   # #12289: the setting wins when set; else the legacy sources, as the live copy read them
+    if legacy and not _config_sets_mode():
+        return legacy
     return mode_read()[0]
+
+
+def _config_sets_mode():
+    """True when tm's config.toml names a valid task_ref_mode; a fault or an absent key is False."""
+    try:
+        with open(config_file(), encoding="utf-8") as f:
+            return mode_in(f.read())[0] is not None
+    except (OSError, ValueError):
+        return False
+
+
+def _legacy_mode():
+    """#12289: $TASK_TAG_MODE, then the one word in local/task-mode, for mode() only; None when neither is a mode."""
+    env = os.environ.get("TASK_TAG_MODE")
+    if env in MODES:
+        return env
+    try:
+        with open(os.path.join(ROOT, "local", "task-mode"), encoding="utf-8") as f:
+            word = f.read().strip()
+    except OSError:
+        return None
+    return word if word in MODES else None
 
 
 def log_miss(kind, reason, who=""):

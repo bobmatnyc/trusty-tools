@@ -50,6 +50,8 @@ def _no_caller_task_mode(monkeypatch, tmp_path_factory):
     import task_tag
     cfg = str(tmp_path_factory.mktemp("tm-config") / "config.toml")
     monkeypatch.setattr(task_tag, "config_file", lambda: cfg)
+    # #12289: mode() reads <ROOT>/local/task-mode; a checkout's own file never sets a test's mode.
+    monkeypatch.setattr(task_tag, "ROOT", str(tmp_path_factory.mktemp("task-mode-root")))
 
 
 @pytest.fixture(autouse=True)
