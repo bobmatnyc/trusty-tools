@@ -164,3 +164,62 @@ fn an_import_with_problems_exits_2_and_writes_nothing() {
         "a refused import created the store"
     );
 }
+
+/// Why: #13436 — a store holding a newer build's line (`v:2`) and one of an
+/// unknown kind: every verb that reads before writing names them in its
+/// `--json` output or its refusal, `ingest`, `threshold` and
+/// `import --apply` exit 2 and write nothing, and `--allow-unread-lines`
+/// writes and still reports them.
+#[test]
+fn writes_over_unread_lines_exit_2_and_every_read_warns() {
+    let home = home();
+    let fixture = file(&home, "work.json", &fixture());
+    let ingest = ["ingest", "--table", "work", "--fixture", &fixture, "--json"];
+    assert_eq!(json_of(&ta(&home, &ingest))["added"], 2);
+    let store = store_of(&home);
+    let mut text = String::from_utf8(bytes(&store)).expect("utf8");
+    text.push_str(
+        r#"{"v":2,"kind":"contact_set","table":"work","email":"bob@example.com","tier2":"off"}"#,
+    );
+    text.push('\n');
+    text.push_str(r#"{"v":1,"kind":"tier3_label","email":"ada@example.com"}"#);
+    text.push('\n');
+    std::fs::write(&store, text).expect("write");
+    let before = bytes(&store);
+    let unread = "store line 3: skipped a `contact_set` record of version 2";
+
+    let doc = json!({
+        "schema": "trusty-assistants.contacts",
+        "version": 1,
+        "contacts": [{ "table": "work", "email": "bob@example.com", "tier2": "on" }],
+    });
+    let import = file(&home, "import.json", &doc);
+    let preview = json_of(&ta(&home, &["import", "--file", &import, "--json"]));
+    assert_eq!(preview["plan"]["unread_lines"], 2);
+    let first = preview["plan"]["warnings"][0].as_str().expect("warning");
+    assert!(first.starts_with(unread), "{first}");
+    let threshold = json_of(&ta(&home, &["threshold", "--json"]));
+    assert_eq!(threshold["warnings"].as_array().expect("warnings").len(), 2);
+
+    for args in [
+        &["import", "--file", &import, "--apply"][..],
+        &ingest[..],
+        &["threshold", "--messages", "3"][..],
+    ] {
+        let out = ta(&home, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        assert!(stderr(&out).contains(unread), "{args:?}: {}", stderr(&out));
+        assert!(
+            stderr(&out).contains("--allow-unread-lines"),
+            "{}",
+            stderr(&out)
+        );
+    }
+    assert_eq!(bytes(&store), before, "a refused write wrote");
+
+    let mut allowed = ingest.to_vec();
+    allowed.push("--allow-unread-lines");
+    let report = json_of(&ta(&home, &allowed));
+    let first = report["warnings"][0].as_str().expect("warning");
+    assert!(first.starts_with(unread), "{first}");
+}

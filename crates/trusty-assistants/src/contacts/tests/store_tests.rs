@@ -3,7 +3,9 @@
 
 use serde_json::json;
 
-use super::{HOME, WORK, bytes, fixture, got, ingest, now, sent, store, tiers, view};
+use super::{
+    HOME, WORK, add_unread_lines, bytes, fixture, got, ingest, now, sent, store, tiers, view,
+};
 use crate::contacts::fold::{Basis, Settings};
 use crate::contacts::record::Table;
 use crate::contacts::store::ContactStore;
@@ -271,7 +273,7 @@ async fn a_new_store_instance_reads_the_same_tables() {
 
 /// Why: the forward-compatibility rule — a newer build's line, or a kind
 /// this build does not know, is skipped with a warning; the rest is read and
-/// the store stays writable.
+/// the store stays writable with the explicit override (#13436).
 #[tokio::test]
 async fn a_newer_or_unknown_line_is_skipped_with_a_warning() {
     let (_dir, store) = store();
@@ -297,13 +299,74 @@ async fn a_newer_or_unknown_line_is_skipped_with_a_warning() {
         vec![1]
     );
     ingest(
-        &store,
+        &ContactStore::at(store.path()).allowing_unread(true),
         Table::Work,
         WORK,
         vec![sent(WORK, "msgb", 1, "bo@example.com")],
     )
     .await;
     assert_eq!(tiers(&view(&store, Table::Work, "bo@example.com")), vec![1]);
+}
+
+/// Why: #13436 — a write planned against a read that omits a newer build's
+/// line could override it (bob's tier2 off) or bind an account twice, so
+/// `ingest` and `threshold` refuse, naming every unread line, and write
+/// nothing; with `allowing_unread` the ingest writes and its report carries
+/// the store's warnings.
+#[tokio::test]
+async fn a_write_over_unread_lines_is_refused_unless_allowed() {
+    let (_dir, store) = store();
+    ingest(
+        &store,
+        Table::Work,
+        WORK,
+        vec![sent(WORK, "msga", 1, "ada@example.com")],
+    )
+    .await;
+    add_unread_lines(&store);
+    assert_eq!(store.fold().expect("fold").unread_lines(), 2);
+    let before = bytes(&store);
+    let msgs = fixture(WORK, vec![sent(WORK, "msgb", 1, "bob@example.com")]);
+    let err = store
+        .ingest(Table::Personal, &msgs, now())
+        .await
+        .expect_err("ingest over unread lines");
+    let text = err.to_string();
+    assert!(err.is_refusal(), "{text}");
+    assert!(text.contains("2 line(s) this build cannot read"), "{text}");
+    assert!(
+        text.contains("store line 2: skipped a `contact_set` record of version 2"),
+        "{text}"
+    );
+    assert!(
+        text.contains("store line 3: skipped a `tier3_label` record of version 1"),
+        "{text}"
+    );
+    assert!(text.contains("--allow-unread-lines"), "{text}");
+    let wide = Settings {
+        tier2_min_messages: 9,
+        tier2_window_days: 30,
+    };
+    let err = store
+        .set_threshold(wide, now())
+        .await
+        .expect_err("threshold");
+    assert!(err.to_string().contains("cannot read"), "{err}");
+    assert_eq!(bytes(&store), before, "a refused write wrote");
+
+    let allowed = ContactStore::at(store.path()).allowing_unread(true);
+    let report = allowed
+        .ingest(Table::Work, &msgs, now())
+        .await
+        .expect("allowed ingest");
+    assert_eq!(report.added, 1);
+    assert_eq!(
+        &report.warnings[..2],
+        [
+            "store line 2: skipped a `contact_set` record of version 2, written by a newer build or of an unknown kind",
+            "store line 3: skipped a `tier3_label` record of version 1, written by a newer build or of an unknown kind",
+        ]
+    );
 }
 
 /// Why: a known kind whose fields do not parse, or a line with no version,

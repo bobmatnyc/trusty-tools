@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{WORK, bytes, got, ingest, now, sent, store, view};
+use super::{WORK, add_unread_lines, bytes, got, ingest, now, sent, store, view};
 use crate::contacts::ContactError;
 use crate::contacts::fold::Settings;
 use crate::contacts::record::{Table, TierOverride};
@@ -116,6 +116,46 @@ async fn apply_is_idempotent() {
     assert!(second.is_noop(), "{second:?}");
     assert_eq!(second.unchanged, 2);
     assert_eq!(bytes(&store), before, "a second apply wrote");
+}
+
+/// Why: #13436 — the preview of a store holding a newer build's line shows
+/// bob as new; it must say which store lines it could not read, and
+/// `--apply` must refuse instead of appending a v1 line that would override
+/// the newer one. The override writes and still reports them.
+#[tokio::test]
+async fn an_import_over_unread_lines_warns_and_apply_is_refused() {
+    let (_dir, store) = store();
+    ingest(
+        &store,
+        Table::Work,
+        WORK,
+        vec![sent(WORK, "msga", 1, "ada@example.com")],
+    )
+    .await;
+    add_unread_lines(&store);
+    let before = bytes(&store);
+    let text = doc(json!([{ "table": "work", "email": "bob@example.com", "tier2": "on" }]));
+    let unread = [
+        "store line 2: skipped a `contact_set` record of version 2, written by a newer build or of an unknown kind",
+        "store line 3: skipped a `tier3_label` record of version 1, written by a newer build or of an unknown kind",
+    ];
+    let preview = transfer::plan(&store.fold().expect("fold"), &text).expect("plan");
+    assert_eq!(preview.warnings, unread);
+    assert_eq!(preview.unread_lines, 2);
+
+    let err = transfer::apply(&store, &text, now())
+        .await
+        .expect_err("apply over unread lines");
+    assert!(err.is_refusal(), "{err}");
+    assert!(err.to_string().contains(unread[0]), "{err}");
+    assert_eq!(bytes(&store), before, "a refused import wrote");
+
+    let allowed = ContactStore::at(store.path()).allowing_unread(true);
+    let applied = transfer::apply(&allowed, &text, now())
+        .await
+        .expect("allowed");
+    assert_eq!(applied.warnings, unread);
+    assert_eq!(applied.changes.len(), 1);
 }
 
 /// Why: criterion 4 — export then readback keeps the configuration: the

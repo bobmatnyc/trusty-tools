@@ -14,7 +14,10 @@
 //! untouched, and nothing is ever deleted. A bad entry or a second entry for
 //! one contact is a problem; an unknown field is a warning. [`plan`] never
 //! writes. [`apply`] re-plans under the store lock, refuses the whole file
-//! when it has any problem, and writes one record per changed contact.
+//! when it has any problem, and writes one record per changed contact. The
+//! plan carries the store's own warnings; a store holding lines this build
+//! cannot read refuses `apply` unless allowed (#13436, see
+//! [`ContactStore::allowing_unread`]).
 //! Test: `super::tests::transfer_tests` — the whole module.
 
 use std::collections::BTreeSet;
@@ -143,8 +146,11 @@ pub struct ImportPlan {
     pub unchanged: usize,
     /// Refusals; any problem refuses the whole import.
     pub problems: Vec<String>,
-    /// Ignored input, reported.
+    /// The store's warnings (`store line N: …`), then ignored input.
     pub warnings: Vec<String>,
+    /// #13436: store lines this build cannot read; while non-zero, `--apply`
+    /// is refused unless `--allow-unread-lines` is given.
+    pub unread_lines: usize,
     #[serde(skip)]
     settings_to: Option<Settings>,
 }
@@ -163,7 +169,8 @@ impl ImportPlan {
 /// problem or a warning in the plan.
 /// Test: `super::tests::transfer_tests::preview_reports_and_never_writes`,
 /// `super::tests::transfer_tests::a_newer_version_is_refused_and_older_reads`,
-/// `super::tests::transfer_tests::duplicates_and_bad_entries_are_problems`.
+/// `super::tests::transfer_tests::duplicates_and_bad_entries_are_problems`,
+/// `super::tests::transfer_tests::an_import_over_unread_lines_warns_and_apply_is_refused`.
 pub fn plan(fold: &ContactFold, text: &str) -> Result<ImportPlan, ContactError> {
     let doc: Value = serde_json::from_str(text)
         .map_err(|e| ContactError::Invalid(format!("the import does not parse: {e}")))?;
@@ -184,8 +191,11 @@ pub fn plan(fold: &ContactFold, text: &str) -> Result<ImportPlan, ContactError> 
                 "the import is version {version}; this build reads versions 1 to {EXPORT_VERSION}"
             ))
         })?;
+    // #13436: the plan is made against a read that omits unread lines; say so.
     let mut out = ImportPlan {
         version,
+        warnings: fold.store_warnings(),
+        unread_lines: fold.unread_lines(),
         ..ImportPlan::default()
     };
     unknown_keys(doc, TOP_KEYS, "the document", &mut out.warnings);
@@ -227,7 +237,9 @@ pub fn plan(fold: &ContactFold, text: &str) -> Result<ImportPlan, ContactError> 
 /// a change made since is seen. Any problem refuses the import and writes
 /// nothing; otherwise writes the settings record (if changed) and one
 /// `contact_set` per change. A second apply of the same file writes nothing.
+/// A store with unread lines refuses it in `ContactStore::apply` (#13436).
 /// Test: `super::tests::transfer_tests::apply_is_idempotent`,
+/// `super::tests::transfer_tests::an_import_over_unread_lines_warns_and_apply_is_refused`,
 /// `super::tests::transfer_tests::duplicates_and_bad_entries_are_problems`.
 pub async fn apply(
     store: &ContactStore,

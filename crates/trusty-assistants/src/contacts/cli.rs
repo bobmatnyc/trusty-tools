@@ -9,7 +9,9 @@
 //! refused request is a [`ContactError`] whose [`ContactError::is_refusal`]
 //! maps to exit [`super::EXIT_REFUSED`] in `cli::run_to_completion`; a
 //! store failure exits 1. `import` previews and writes nothing unless
-//! `--apply` is given.
+//! `--apply` is given. Every verb that reads the store shows the store's
+//! warnings; a write over lines this build cannot read is refused unless
+//! `--allow-unread-lines` is given (#13436).
 //! Test: `tests/contacts_cli.rs`.
 
 use std::collections::BTreeMap;
@@ -46,7 +48,10 @@ An assistant's work and personal contact tables, kept in\n\
 the contact. Tier 2 (proposed): at least <n> messages within <days> days,\n\
 5 in 365 by default. A Gmail account feeds one table. Ingesting a fixture\n\
 again adds nothing. import shows what it would change and writes nothing;\n\
---apply writes it. A refused request exits 2; a store failure exits 1.\n",
+--apply writes it. A store line from a newer build or of an unknown kind\n\
+is skipped with a warning by every verb, and ingest, threshold and\n\
+import --apply refuse to write over it unless --allow-unread-lines is\n\
+given. A refused request exits 2; a store failure exits 1.\n",
 );
 
 const VERBS: &[&str] = &["ingest", "list", "threshold", "export", "import"];
@@ -59,7 +64,7 @@ const ONE_VALUE: &[&str] = &[
     "--days",
     "--file",
 ];
-const SWITCHES: &[&str] = &["--json", "--apply", "--help", "-h"];
+const SWITCHES: &[&str] = &["--json", "--apply", "--allow-unread-lines", "--help", "-h"];
 
 /// One verb's parsed argv: flag values and switches.
 #[derive(Debug, Default)]
@@ -148,7 +153,8 @@ async fn run_verb(verb: &str, flags: &Flags) -> Result<(), ContactError> {
     let id = flags.need("--assistant", "id")?;
     let home = crate::ask::daemon::resolve_home(None, id)
         .map_err(|e| ContactError::UnknownAssistant(e.to_string()))?;
-    let store = ContactStore::for_home(&home);
+    // #13436: writing over unread store lines needs this explicit switch.
+    let store = ContactStore::for_home(&home).allowing_unread(flags.has("--allow-unread-lines"));
     let json = flags.has("--json");
     let now = Utc::now();
     match verb {
@@ -174,7 +180,9 @@ async fn run_verb(verb: &str, flags: &Flags) -> Result<(), ContactError> {
             print_list(&views, fold.warnings(), json);
         }
         "threshold" => {
-            let current = store.fold()?.settings();
+            // #13436: the threshold read shows the store's warnings too.
+            let fold = store.fold()?;
+            let current = fold.settings();
             let (messages, days) = (flags.number("--messages")?, flags.number("--days")?);
             let settings = match (messages, days) {
                 (None, None) => current,
@@ -186,7 +194,7 @@ async fn run_verb(verb: &str, flags: &Flags) -> Result<(), ContactError> {
                     store.set_threshold(wanted, now).await?
                 }
             };
-            print_threshold(settings, json);
+            print_threshold(settings, &fold.store_warnings(), json);
         }
         "export" => {
             let fold = store.fold()?;
@@ -266,10 +274,18 @@ fn print_list(views: &[ContactView], warnings: &[String], json: bool) {
     }
 }
 
-fn print_threshold(settings: Settings, json: bool) {
+fn print_threshold(settings: Settings, warnings: &[String], json: bool) {
     if json {
-        println!("{}", json!(settings));
+        println!(
+            "{}",
+            json!({
+                "tier2_min_messages": settings.tier2_min_messages,
+                "tier2_window_days": settings.tier2_window_days,
+                "warnings": warnings,
+            })
+        );
     } else {
+        warn_all(warnings);
         println!(
             "Tier 2 (proposed): at least {} messages within {} days",
             settings.tier2_min_messages, settings.tier2_window_days
@@ -314,7 +330,12 @@ fn print_plan(plan: &ImportPlan, applied: bool, json: bool) {
     for problem in &plan.problems {
         println!("problem: {problem}");
     }
-    if !applied && !plan.problems.is_empty() {
+    if !applied && plan.unread_lines > 0 {
+        println!(
+            "--apply would be refused: the store holds {} line(s) this build cannot read (--allow-unread-lines writes anyway)",
+            plan.unread_lines
+        );
+    } else if !applied && !plan.problems.is_empty() {
         println!("--apply would be refused until every problem is fixed");
     } else if !applied && !plan.is_noop() {
         println!("run again with --apply to write these changes");

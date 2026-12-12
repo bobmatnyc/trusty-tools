@@ -7,7 +7,9 @@
 //! locks the file (created owner-only, 0600), folds it, decides the records,
 //! appends them one by one (each synced) and drops the lock. A failed append
 //! is an error and the caller reports no success; the lines already appended
-//! are whole and a retry skips them, because every write is keyed.
+//! are whole and a retry skips them, because every write is keyed. A write
+//! over lines this build cannot read is refused unless the store was made
+//! with [`ContactStore::allowing_unread`] (#13436).
 //! [`ContactStore::fold`] reads without the lock, so a reader never waits.
 //! Test: `super::tests::store_tests` — the whole module.
 
@@ -43,7 +45,8 @@ pub struct IngestReport {
     pub added: usize,
     /// Interactions the store already held.
     pub already: usize,
-    /// One line per skipped message or address.
+    /// The store's warnings (`store line N: …`), then one line per skipped
+    /// message or address of the fixture.
     pub warnings: Vec<String>,
 }
 
@@ -52,6 +55,8 @@ pub struct IngestReport {
 #[derive(Debug, Clone)]
 pub struct ContactStore {
     path: PathBuf,
+    /// #13436: write even when the store holds lines this build cannot read.
+    allow_unread: bool,
 }
 
 impl ContactStore {
@@ -62,7 +67,18 @@ impl ContactStore {
 
     /// The store at `path`. Touches no filesystem.
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            allow_unread: false,
+        }
+    }
+
+    /// This store, writing over unread lines when `allow` is true (the
+    /// `--allow-unread-lines` flag). Off by default.
+    /// Test: `super::tests::store_tests::a_write_over_unread_lines_is_refused_unless_allowed`.
+    pub fn allowing_unread(mut self, allow: bool) -> Self {
+        self.allow_unread = allow;
+        self
     }
 
     /// The store file's path.
@@ -85,20 +101,25 @@ impl ContactStore {
     /// interaction count.
     /// What: refuses an account already bound to the other table. Writes one
     /// `interaction` per (message, address, direction) the store does not
-    /// hold; a held one counts in `already`. Fixture warnings are returned.
+    /// hold; a held one counts in `already`. The store's warnings, then the
+    /// fixture's, are returned.
     /// Test: `super::tests::store_tests::ingest_twice_adds_no_duplicate`,
-    /// `super::tests::store_tests::an_account_stays_in_its_first_table`.
+    /// `super::tests::store_tests::an_account_stays_in_its_first_table`,
+    /// `super::tests::store_tests::a_write_over_unread_lines_is_refused_unless_allowed`.
     pub async fn ingest(
         &self,
         table: Table,
         fixture: &GmailFixture,
         now: DateTime<Utc>,
     ) -> Result<IngestReport, ContactError> {
-        let (seen, warnings) = interactions(fixture);
+        let (seen, fixture_warnings) = interactions(fixture);
         let account = fixture.account.clone();
         let mut already = 0;
+        let mut warnings = Vec::new();
         let (_, added) = self
             .apply(|fold| {
+                // #13436: the report carries what the planning read skipped.
+                warnings = fold.store_warnings();
                 if let Some(bound) = fold.account_table(&account)
                     && bound != table
                 {
@@ -133,6 +154,7 @@ impl ContactStore {
                 Ok(records)
             })
             .await?;
+        warnings.extend(fixture_warnings);
         Ok(IngestReport {
             account: fixture.account.clone(),
             table,
@@ -159,19 +181,43 @@ impl ContactStore {
 
     /// One locked operation: open, fold, decide, append every record, fold
     /// again, drop the lock. Returns the new fold and how many were appended.
-    /// Test: `super::tests::store_tests::ingest_twice_adds_no_duplicate`.
+    ///
+    /// Why (#13436): a line this build cannot read may hold a value the write
+    /// would override (a newer build's tier2 off, an account's binding).
+    /// What: when the fold holds unread lines and the store was not made with
+    /// [`Self::allowing_unread`], refuses with every store warning and
+    /// writes nothing, so an unknown state never silently advances.
+    /// Test: `super::tests::store_tests::ingest_twice_adds_no_duplicate`,
+    /// `super::tests::store_tests::a_write_over_unread_lines_is_refused_unless_allowed`.
     pub(crate) async fn apply<F>(&self, decide: F) -> Result<(ContactFold, usize), ContactError>
     where
         F: FnOnce(&ContactFold) -> Result<Vec<ContactRecord>, ContactError>,
     {
         let mut log = LockedJsonl::<ContactLine>::open(&self.path).await?;
-        let records = decide(&ContactFold::from_lines(log.records()))?;
+        let fold = ContactFold::from_lines(log.records());
+        refuse_unread(&fold, self.allow_unread)?;
+        let records = decide(&fold)?;
         let added = records.len();
         for record in records {
             log.append(ContactLine::Record(record))?;
         }
         Ok((ContactFold::from_lines(log.records()), added))
     }
+}
+
+/// #13436: [`ContactError::Invalid`] when `fold` holds lines this build cannot
+/// read and `allow` is false; it names every store warning.
+fn refuse_unread(fold: &ContactFold, allow: bool) -> Result<(), ContactError> {
+    if allow || fold.unread_lines() == 0 {
+        return Ok(());
+    }
+    Err(ContactError::Invalid(format!(
+        "the contact store holds {} line(s) this build cannot read; nothing was written:\n  {}\n\
+         a newer build may have written them, and a write here could override them; \
+         upgrade, or rerun with --allow-unread-lines to write anyway",
+        fold.unread_lines(),
+        fold.store_warnings().join("\n  ")
+    )))
 }
 
 /// The `settings` record that moves `fold` to `settings`, if it differs.

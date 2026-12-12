@@ -111,6 +111,8 @@ pub struct ContactFold {
     keys: HashSet<(Table, String, String, String, Direction)>,
     settings: Settings,
     warnings: Vec<String>,
+    /// #13436: lines this build could not read (newer version, unknown kind).
+    unread: usize,
 }
 
 impl ContactFold {
@@ -120,10 +122,13 @@ impl ContactFold {
         for (index, line) in lines.iter().enumerate() {
             match line {
                 ContactLine::Record(record) => fold.apply(index + 1, record),
-                ContactLine::Skipped { v, kind, .. } => fold.warnings.push(format!(
-                    "line {}: skipped a `{kind}` record of version {v}, written by a newer build or of an unknown kind",
-                    index + 1
-                )),
+                ContactLine::Skipped { v, kind, .. } => {
+                    fold.unread += 1;
+                    fold.warnings.push(format!(
+                        "line {}: skipped a `{kind}` record of version {v}, written by a newer build or of an unknown kind",
+                        index + 1
+                    ))
+                }
             }
         }
         fold
@@ -213,6 +218,20 @@ impl ContactFold {
     /// One warning per skipped line, in file order.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The warnings labelled as the store's, for output that also carries
+    /// warnings about an input file. #13436: every reading command shows them.
+    pub fn store_warnings(&self) -> Vec<String> {
+        self.warnings.iter().map(|w| format!("store {w}")).collect()
+    }
+
+    /// How many lines this build could not read (newer version or unknown
+    /// kind); a write over them is refused by default, see
+    /// `ContactStore::apply`.
+    /// Test: `super::tests::store_tests::a_write_over_unread_lines_is_refused_unless_allowed`.
+    pub fn unread_lines(&self) -> usize {
+        self.unread
     }
 
     /// The table `account` is bound to, if it has been ingested.

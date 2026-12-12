@@ -96,3 +96,16 @@ fn tiers(view: &ContactView) -> Vec<u8> {
 fn bytes(store: &ContactStore) -> Vec<u8> {
     std::fs::read(store.path()).unwrap_or_default()
 }
+
+/// #13436: append a newer build's line (`v:2`, work bob tier2 off) and a line
+/// of an unknown kind to the store, as lines 2 and 3 when one line is held.
+fn add_unread_lines(store: &ContactStore) {
+    let mut text = String::from_utf8(bytes(store)).expect("utf8");
+    text.push_str(
+        r#"{"v":2,"kind":"contact_set","table":"work","email":"bob@example.com","tier2":"off"}"#,
+    );
+    text.push('\n');
+    text.push_str(r#"{"v":1,"kind":"tier3_label","email":"ada@example.com"}"#);
+    text.push('\n');
+    std::fs::write(store.path(), text).expect("write");
+}
