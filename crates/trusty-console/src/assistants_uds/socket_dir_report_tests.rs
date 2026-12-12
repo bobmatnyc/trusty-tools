@@ -25,7 +25,7 @@ fn sockets_present_give_the_info_line_only() {
     assert_eq!(report.warning, None, "{report:?}");
     let info = report.info_line();
     assert!(info.contains(&dir.display().to_string()), "{info}");
-    assert!(info.contains('2'), "{info}");
+    assert!(info.contains("; 2 ask socket(s) present"), "{info}");
 }
 
 #[test]
