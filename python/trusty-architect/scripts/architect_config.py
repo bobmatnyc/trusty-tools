@@ -19,7 +19,7 @@ A broken, unreadable or unknown-key install.toml raises `ConfigError`, never a
 leave a key undecided. The managed claude-config dir is
 `<config_dir>/.trusty-tools/trusty-mpm/claude-config`, as tm derives it, and tm's root
 `install_mpm_root()` is `<config_dir>/.trusty-mpm` (#11821 P7).
-`briefs_archive_root` (#12289) is the folder scripts/briefs_archive.py moves old briefs to and the dashboard
+`briefs_archive_root` (#12289) is the folder the Architect's brief archiver moves old briefs to and the dashboard
 reads them back from (`ARCHITECT_BRIEFS_ARCHIVE` overrides; "" means <checkout>/local/briefs-archive).
 `poll_interval_s` is the poller's cycle length in whole seconds (default 60): the one
 cadence every start path reads (#11369).
@@ -105,7 +105,7 @@ class Config:
     projects_root: str = ""
     claude_config_dir: str = ""
     poll_interval_s: int = DEFAULT_POLL_INTERVAL_S
-    briefs_archive_root: str = ""   # #12289: "" = scripts/brief_views.py default; set absolute when given
+    briefs_archive_root: str = ""   # #12289: "" = the brief reader's default; set absolute when given
 
 
 def default_claude_config_dir(environ: Optional[Mapping[str, str]] = None) -> str:
