@@ -310,3 +310,69 @@ async fn typeahead_blended_mode_returns_results_tagged_by_source() {
         );
     }
 }
+
+/// Why: #13406 made `SearchStage::Semantic` vector-only. Blended typeahead
+/// drove that stage, so every hit became `semantic` and the chunk that carries
+/// the typed identifier lost its exact-match rank and its `lexical` tag.
+/// Blended must keep the hybrid answer it gave before #13406, including on an
+/// index whose vector lane is blocked (#10664), which answered from the text
+/// lanes rather than refusing.
+/// What: index one chunk carrying an identifier and two that do not. A blended
+/// query for the identifier ranks that chunk first, tagged `lexical`; the same
+/// query still answers after the vector gate is blocked.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags() {
+    use crate::core::embedder_identity::EmbedderIdentity;
+    use crate::core::indexer::typeahead::TypeaheadMode;
+
+    let (state, idx_arc, _tmp) = make_state_with_index("blended-hybrid-idx").await;
+    {
+        let idx = idx_arc.read().await;
+        for (path, content) in [
+            (
+                "src/needle.rs",
+                "pub fn needle_lookup(key: &str) -> bool { key.is_empty() }\n",
+            ),
+            (
+                "src/walk.rs",
+                "pub fn walk_tree(depth: usize) -> usize { depth + 1 }\n",
+            ),
+            (
+                "src/parse.rs",
+                "pub fn parse_tokens(input: &str) -> usize { input.len() }\n",
+            ),
+        ] {
+            idx.index_file(path, content).await.expect("index_file");
+        }
+    }
+    let blended = || TypeaheadParams {
+        q: "needle_lookup".to_string(),
+        limit: Some(6),
+        mode: Some(TypeaheadMode::Blended),
+    };
+
+    let resp = typeahead_report(&state, "blended-hybrid-idx", blended())
+        .await
+        .expect("blended typeahead must succeed");
+    assert_eq!(resp.mode, "blended");
+    let top = resp
+        .hits
+        .first()
+        .expect("blended must return the needle hit");
+    assert!(top.path.ends_with("needle.rs"), "{:#?}", resp.hits);
+    assert_eq!(top.source, "lexical", "{:#?}", resp.hits);
+
+    // #10664 D3b: a blocked vector lane leaves blended on the text lanes.
+    idx_arc.read().await.vector_gate.block(
+        EmbedderIdentity::new("other-model", 16, false),
+        EmbedderIdentity::new("mock", 16, false),
+    );
+    let blocked = typeahead_report(&state, "blended-hybrid-idx", blended())
+        .await
+        .expect("a blocked vector lane must not fail blended typeahead");
+    let top = blocked.hits.first().expect("text lanes still answer");
+    assert!(top.path.ends_with("needle.rs"), "{:#?}", blocked.hits);
+    assert_eq!(top.source, "lexical", "{:#?}", blocked.hits);
+}
