@@ -3028,3 +3028,7 @@ mod repo_skills;
 // #11899 step 2: hosted repo skills read through the Contents API, end to end.
 #[path = "runner_hosted_skills_tests.rs"]
 mod hosted_repo_skills;
+
+// #13456: `--skills-repo`/`--skills-base-sha` skills for a diff file, end to end.
+#[path = "runner_skills_pin_tests.rs"]
+mod skills_pin;

@@ -1,0 +1,2 @@
+Added
+- `run --skills-repo <OWNER/REPO> --skills-base-sha <SHA>` loads repo review skills for a `--local-diff` file or stdin diff, read at that commit through the GitHub Contents API. A failure is a named skip in `repo_skills` and never fails the review; loading stops after 30 seconds; a repository with no skills config records `"none_configured": true`. Without the flags, output is unchanged (#13456).

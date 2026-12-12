@@ -3,7 +3,7 @@
 **Status:** Draft
 **Subsystem:** trusty-review — `.trusty-review.toml` handling (`config/`), system-prompt assembly (`pipeline/prompt.rs`), the contents-at-ref reader (`integrations/context/contents_at_ref.rs`), the CLI `run` command, the local MCP `review_pr` tool, and the webhook drain
 **Owner:** owner
-**Last-updated:** 2026-11-26
+**Last-updated:** 2026-12-12
 **Spec ID:** `SPEC-REVSKILL-01~draft` … `SPEC-REVSKILL-11~draft` (DOC-93)
 **Builds on:** [DOC-38](./spec-linked-documentation.md#SPEC-SLD-01~draft) (spec grammar). Extends the per-project review-template mechanism of #2995 (`[review] template`).
 
@@ -18,7 +18,7 @@ Requirement ids are `RS-n`. "MUST" marks a testable requirement. "Design intent"
 - RS-3. A skill adds checks to a review. It never changes the verdict rules or the output schema.
 - RS-4. A skill never makes a review fail.
 
-Today trusty-review reads `.trusty-review.toml` from the git root of the checkout. The file selects a voice package, a principles flag and one named review template. The template text ships with trusty-review, not with the repository. The CLI `run` command and the local MCP `review_pr` tool load the skills §2 to §9 describe. The hosted webhook and HTTP service paths load no skill today (§9).
+Today trusty-review reads `.trusty-review.toml` from the git root of the checkout. The file selects a voice package, a principles flag and one named review template. The template text ships with trusty-review, not with the repository. The CLI `run` command, the local MCP `review_pr` tool and the hosted webhook load the skills §2 to §9 describe. `run` also loads them for a diff file or standard input when `--skills-repo` and `--skills-base-sha` name the repository and base commit (§9, #13456). The HTTP service `POST /review` and MCP `review_diff` load no skill (§9).
 
 ## 2. Configuration {#SPEC-REVSKILL-02~draft}
 
@@ -107,7 +107,7 @@ Other frontmatter keys are ignored. Files beside `SKILL.md` in the skill directo
 - RS-21. A pull request from a fork loads no repository skill. The fork test is `head_is_fork`: the head label owner and the base label owner differ, or a label has no `owner:` prefix. A fork pull request with no configured skill is silent: no `repo_skills` record and no notice (RS-36). A fork pull request records `repo_skills` with `fork: true` and the base sha only when the base configuration lists skills or cannot be read. When the base commit is readable and lists skills, every entry is listed as skipped with kind `fork`. When the base configuration is unreadable (RS-45), the record carries `fork: true` and the entry is skipped with kind `config_unreadable`. The review body then says: "none loaded. This PR comes from a fork, so repository skills were not loaded and no repository skill text was used."
 - RS-22. A same-repository pull request loads skills at the base commit.
 - RS-44. A review of a range, `--base <ref>`, reads the configuration and skills at the commit `<ref>` resolves to in the repository root. A range review has no fork signal, so it never sets `fork`. An empty `<ref>`, or one starting with `-`, is refused and no skill loads.
-- RS-45. Reading the base commit needs a local checkout that holds it. A GitHub pull request review with no checkout, or whose base commit is not fetched, reads nothing. So does a review of a diff file or standard input. The configuration cannot be read, so no skill loads and no record is written. A fork pull request is the exception: it records `fork: true` and the base sha, and the fork notice appears (RS-21). A configuration file that is present at the base commit but cannot be read (a git error or timeout, over its size cap, not a regular file, not UTF-8, or not valid TOML) is one skip of kind `config_unreadable`, named `.trusty-review.toml`, with the cause as its reason. An absent file, or one with no or an empty `[[review.skills]]` list, is silent. A review given an explicit request list records every request as skipped with kind `no_base`.
+- RS-45. On the local path, reading the base commit needs a local checkout that holds it. A GitHub pull request review with no checkout, or whose base commit is not fetched, reads nothing. So does a review of a diff file or standard input, unless `--skills-repo` and `--skills-base-sha` name a repository and base commit (RS-53); then it reads through the Contents API, never from a checkout. Otherwise the configuration cannot be read, so no skill loads and no record is written. A fork pull request is the exception: it records `fork: true` and the base sha, and the fork notice appears (RS-21). A configuration file that is present at the base commit but cannot be read (a git error or timeout, over its size cap, not a regular file, not UTF-8, or not valid TOML) is one skip of kind `config_unreadable`, named `.trusty-review.toml`, with the cause as its reason. An absent file, or one with no or an empty `[[review.skills]]` list, is silent. A review given an explicit request list records every request as skipped with kind `no_base`.
 
 Reading the base commit rather than the head means the skills are the ones the target branch already accepted. A skill added by the pull request itself takes effect for later pull requests, after it merges.
 
@@ -166,7 +166,7 @@ The system prompt is layered today: the stock rubric, then principles, then voic
 - RS-33. The review record carries a `repo_skills` object: `{base_sha, fork, loaded[{name, sha256, bytes}], skipped[{name, kind, reason}]}`. `base_sha` is the commit the configuration was read at, and is empty when none was read. `fork` is true for a fork pull request. `loaded` lists each loaded skill's `name`, content hash and size in bytes.
 - RS-34. The content hash is the SHA-256 of the exact `SKILL.md` bytes read, in lowercase hex.
 - RS-35. `skipped` lists each skipped skill with its `kind` and `reason` (§6).
-- RS-36. The record fields are additive and optional. A consumer that ignores them keeps working. The `repo_skills` key is present only when skills are configured or the base configuration cannot be read, and is absent otherwise (RS-21, RS-45).
+- RS-36. The record fields are additive and optional. A consumer that ignores them keeps working. The `repo_skills` key is present only when skills are configured or the base configuration cannot be read, and is absent otherwise (RS-21, RS-45). One exception: a review run with `--skills-repo` and `--skills-base-sha` always records `repo_skills` (RS-57).
 
 The hash lets a reader compare two reviews of different repositories, or of one repository over time, and tell whether the same skill text applied.
 
@@ -175,11 +175,16 @@ The hash lets a reader compare two reviews of different repositories, or of one 
 **ID:** SPEC-REVSKILL-09~draft
 
 - RS-37. The CLI `run` command and the local MCP `review_pr` tool read from the local checkout. The configuration is found at the git root of the working directory. Skill files and the configuration are read from the base commit through the git object store of that checkout, not from the working tree.
-- RS-38. (Design intent.) The hosted webhook path has no checkout. It reads `.trusty-review.toml` and each `SKILL.md` at the base commit through the contents-at-ref reader (`DocFetcher`), which validates the path and requires a full commit SHA before any request.
-- RS-39. (Design intent.) On the hosted path, an unreadable file is a skip with reason `unreadable`. A fork pull request makes no skill request at all (RS-21).
-- RS-40. API changes are additive and optional. The existing `[review]` keys, CLI flags and MCP arguments keep their meaning. No new flag or argument is required to use the feature; the configuration file drives it.
+- RS-38. The hosted webhook path has no checkout. It reads `.trusty-review.toml` and each `SKILL.md` at the base commit through the contents-at-ref reader (`DocFetcher`), which validates the path and requires a full commit SHA before any request.
+- RS-39. On the hosted path, an unreadable file is a skip with reason `unreadable`. A fork pull request makes no skill request at all (RS-21).
+- RS-40. API changes are additive and optional. The existing `[review]` keys, CLI flags and MCP arguments keep their meaning. No new flag or argument is required to use the feature on a checkout, a range or a pull request; the configuration file drives it. A diff file or standard input has no base commit, so it needs the two opt-in `run` flags of RS-53 to name one. Without them, `run`'s prompts and `--json` output are unchanged.
 - RS-48. The CLI `--config` option does not disable repository skills.
-- RS-49. The webhook and HTTP service paths pass no skill input today. They load no skill and write no `repo_skills` record until RS-38 is implemented.
+- RS-49. The webhook path loads skills through RS-38. The HTTP service `POST /review` and the MCP `review_diff` tool pass no skill input: they load no skill and write no `repo_skills` record.
+- RS-53. `run --skills-repo <OWNER/REPO> --skills-base-sha <SHA>` names the repository and base commit for a `--local-diff` file or standard-input diff (#13456). Each flag requires the other. Both conflict with the positional `OWNER REPO PR` form and with `--base`, which already have a base commit. A caller detects support by finding both flags in `run --help`.
+- RS-54. With both flags, `.trusty-review.toml` and each `SKILL.md` are read at `--skills-base-sha` through the RS-38 contents-at-ref reader, with `fork` false. The working tree and the working directory are never consulted. Everything after the read is as on the hosted path: the RS-23, RS-24 and RS-51 caps, the §7 block after principles, voice and template, `apply_to` matched against the diff's changed files, and the block in every map-reduce per-file call. Synthesis and the verifier are unchanged. The token comes from `GITHUB_TOKEN`, then `GH_TOKEN`, then `gh auth token`; it is never in argv, a log line, `--json` output or a `Debug` rendering.
+- RS-55. A failure never fails the review; the exit code and verdict are unchanged. A `--skills-repo` that is not `OWNER/REPO` (names in `[A-Za-z0-9._-]`, no leading `.`), a `--skills-base-sha` that is not 40 lowercase hex characters, or no token is one skip of kind `no_base`, named `.trusty-review.toml`, whose reason ends "no request was made"; no request is made. A 401, 403, rate limit, 5xx, timeout or unreadable configuration is one `config_unreadable` skip (RS-45); the same failure on a skill file is an `unreadable` skip.
+- RS-56. Loading has a total budget of 30 seconds. A read still running at the deadline is dropped, no read starts after it, and each file not read is a skip whose reason names the budget: `config_unreadable` for the configuration, `unreadable` for a skill.
+- RS-57. With both flags, `repo_skills` is always recorded. The Contents API answers a plain 404 for a missing file, an unknown repository and a private one the token cannot see, so a 404 configuration counts as absent only after a probe of the commit (`GET /repos/{owner}/{repo}/commits/{sha}`, inside the RS-56 budget) proves the repository and commit readable; otherwise it is a `config_unreadable` skip whose reason says the repository or commit is not readable with this token. When the configuration at `--skills-base-sha` is absent or lists no skill, the record is `{"base_sha": "<sha>", "fork": false, "loaded": [], "skipped": [], "none_configured": true}`: checked, none configured. The prompt has no skills block and the review body no skills notice. `none_configured` is serialized only when true, so no other record changes shape. An absent `repo_skills` key still means skills were not checked.
 
 ## 10. Acceptance tests {#SPEC-REVSKILL-10~draft}
 
@@ -190,7 +195,7 @@ The hash lets a reader compare two reviews of different repositories, or of one 
 - (c) A pull request from a fork gets no repository skill text in its prompt, and the review says so.
 - (d) The review record lists the name and content hash of each loaded skill.
 
-Unit coverage owed by the implementation: name validation (RS-5), frontmatter validation (RS-11 to RS-13), both caps, `apply_to` matching, symlink and traversal rejection, a prompt golden test showing block placement (RS-28), and the base-commit read on the local path. The base-commit read on the hosted path is owed with RS-38.
+Unit coverage owed by the implementation: name validation (RS-5), frontmatter validation (RS-11 to RS-13), both caps, `apply_to` matching, symlink and traversal rejection, a prompt golden test showing block placement (RS-28), and the base-commit read on the local path. The hosted path's base-commit read is covered by `hosted_tests.rs`, and the RS-53 to RS-57 pinned read by `pin_tests.rs` and `runner_skills_pin_tests.rs`.
 
 ## 11. Out of scope {#SPEC-REVSKILL-11~draft}
 
