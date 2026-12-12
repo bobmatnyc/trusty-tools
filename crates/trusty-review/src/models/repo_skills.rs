@@ -34,6 +34,19 @@ pub struct RepoSkillsRecord {
     /// Skills that were requested but not used, with the reason.
     #[serde(default)]
     pub skipped: Vec<SkippedSkill>,
+    /// #13456: the review was asked to read skills (`run --skills-repo`
+    /// `--skills-base-sha`) and the base commit's `.trusty-review.toml` is
+    /// absent or lists no skill. Serialized only when true, so a record from
+    /// any other path keeps its JSON shape; `loaded` and `skipped` are then
+    /// empty and the review body carries no skills notice.
+    /// Test: `pinned_without_config_records_checked_none_and_no_notice`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub none_configured: bool,
+}
+
+/// serde `skip_serializing_if` helper for [`RepoSkillsRecord::none_configured`].
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// One skill whose text reached the system prompt (#11899).

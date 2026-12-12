@@ -858,6 +858,41 @@ Rules:
 
 The hosted webhook path loads repo skills too: it reads `.trusty-review.toml` and `.claude/skills/<name>/SKILL.md` through the GitHub Contents API at the PR base SHA (test `hosted_review_options_read_through_the_contents_api`). A fork PR gets no skill text.
 
+#### Skills for a diff file or stdin: `--skills-repo` and `--skills-base-sha`
+
+A `--local-diff` file or stdin diff has no base commit, so by default it loads
+no repo skill. Two opt-in `run` flags name the repository and the base commit
+(#13456, DOC-93 RS-53 to RS-57):
+
+```bash
+git diff origin/main...HEAD | trusty-review run --local-diff - --json \
+  --skills-repo acme/billing \
+  --skills-base-sha 0123456789abcdef0123456789abcdef01234567
+```
+
+- Each flag requires the other. Both conflict with the positional
+  `OWNER REPO PR` form and with `--base`, which already have a base commit.
+  Callers detect support by finding both flags in `run --help`.
+- `.trusty-review.toml` and each `SKILL.md` are read at `--skills-base-sha`
+  through the GitHub Contents API, the same reader the webhook uses, never as
+  a fork. The working tree and the working directory are never read. All the
+  rules above apply unchanged.
+- The token is `GITHUB_TOKEN`, then `GH_TOKEN`, then `gh auth token`. It is
+  never passed on the command line and never printed.
+- A failure never fails the review or changes its exit code. It is a named
+  skip in `repo_skills`: a `--skills-repo` that is not `OWNER/REPO`, a
+  `--skills-base-sha` that is not 40 lowercase hex characters, or no token
+  (kind `no_base`, no request made); a 401, 403, rate limit, 5xx, timeout or
+  unreadable config (kind `config_unreadable`); the same failure on a skill
+  file (kind `unreadable`).
+- Loading stops after 30 seconds in total; a file not read by then is a
+  named skip.
+- With the flags, `repo_skills` is always present in `--json`. A repository
+  with no `.trusty-review.toml`, or one listing no skill, gets no prompt
+  block and no notice, and the record reads `"none_configured": true` with
+  empty `loaded` and `skipped`. An absent `repo_skills` means skills were not
+  checked. Without the flags, prompts and `--json` output are unchanged.
+
 ## Report generation
 
 `trusty-review report` generates a CAST-style technical due-diligence report

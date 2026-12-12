@@ -89,6 +89,9 @@ pub(crate) fn body_notice(record: Option<&RepoSkillsRecord>) -> String {
     let Some(record) = record else {
         return String::new();
     };
+    if record.none_configured {
+        return String::new(); // #13456: checked, none configured — no notice
+    }
     let mut out = String::from("\n\n---\n**Repository review skills**");
     if record.fork {
         out.push_str(

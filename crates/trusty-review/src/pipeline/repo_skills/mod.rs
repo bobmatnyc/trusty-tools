@@ -13,12 +13,15 @@
 //! `load::load_skills` applies the rules. CLI `run` and MCP `review_pr` read
 //! a local checkout's git object store; the hosted webhook path reads the
 //! same files through the Contents API at the base SHA (`contents_store`,
-//! `SkillsReader::ContentsAtRef`).
-//! Test: `tests.rs` and `hosted_tests.rs` in this directory.
+//! `SkillsReader::ContentsAtRef`). A diff file or stdin reads them through
+//! that same reader when `run --skills-repo --skills-base-sha` names the
+//! repository and base commit (#13456, [`SkillsPin`]).
+//! Test: `tests.rs`, `hosted_tests.rs` and `pin_tests.rs` in this directory.
 
 mod contents_store; // #11899 step 2: the hosted reader
 mod git_store;
 mod load;
+mod pin; // #13456: the repository and base commit a diff file or stdin names
 mod render;
 mod skill_format;
 
@@ -28,12 +31,13 @@ use std::sync::Arc;
 use crate::config::repo_config::REPO_CONFIG_FILENAME;
 use crate::config::review_skills::{SkillEntry, parse_skill_entries};
 use crate::integrations::context::contents_at_ref::DocFetcher;
-use crate::models::{ReviewResult, SkipKind, SkippedSkill};
+use crate::models::{RepoSkillsRecord, ReviewResult, SkipKind, SkippedSkill};
 use crate::pipeline::diff::{DiffSource, extract_changed_files};
 use crate::pipeline::optional_context::{ReviewOptions, seams::PrHead};
 use crate::voice::VoiceConfig;
 pub(crate) use git_store::{BaseTree, BlobRead, GitObjectStore};
 pub(crate) use load::{SkillOrigin, load_skills};
+pub use pin::{SKILLS_BUDGET, SkillsPin};
 pub(crate) use render::body_notice;
 
 /// Largest `SKILL.md` loaded, in bytes (about 2k tokens) — DOC-93 RS-23.
@@ -114,6 +118,7 @@ impl RepoSkillsInput {
 pub(crate) struct SkillsCall<'a> {
     input: Option<&'a RepoSkillsInput>,
     reader: SkillsReader,
+    pin: Option<&'a SkillsPin>, // #13456
     fetcher: Option<&'a Arc<dyn DocFetcher>>,
     source: &'a DiffSource,
     head: &'a PrHead,
@@ -144,6 +149,7 @@ impl<'a> SkillsCall<'a> {
         Self {
             input: options.repo_skills.as_ref(),
             reader: options.repo_skills_reader,
+            pin: options.repo_skills_pin.as_ref(),
             fetcher: options.doc_fetcher.as_ref(),
             source,
             head,
@@ -154,11 +160,16 @@ impl<'a> SkillsCall<'a> {
     /// Load the skills through the review's reader (#11899).
     ///
     /// Why: the hosted path has no checkout; its reads are network calls.
-    /// What: `ContentsAtRef` reads the base config and skills through the
+    /// What: a [`SkillsPin`] (#13456) reads the repository and commit it
+    /// names through the Contents API ([`contents_store::find_pinned_base`]),
+    /// or records the one named skip that stopped it before any request.
+    /// Otherwise `ContentsAtRef` reads the base config and skills through the
     /// Contents API first ([`contents_store::find_base`]), then applies the
     /// same rules as [`Self::attach`]; `Checkout` is [`Self::attach`].
     /// Test: `hosted_skill_loads_at_base_and_reaches_the_prompt`,
-    /// `runner_hosted_review_loads_base_skill_into_the_system_prompt`.
+    /// `runner_hosted_review_loads_base_skill_into_the_system_prompt`,
+    /// `pinned_skill_loads_at_the_given_sha_and_reaches_the_prompt`,
+    /// `malformed_pin_is_a_named_skip_with_no_request`.
     pub(crate) async fn resolve(
         self,
         voice: VoiceConfig,
@@ -167,6 +178,18 @@ impl<'a> SkillsCall<'a> {
         let Some(input) = self.input else {
             return voice;
         };
+        if let Some(pin) = self.pin {
+            let base = match pin.target() {
+                Ok(target) => {
+                    contents_store::find_pinned_base(target, self.fetcher, &input.source).await
+                }
+                Err(record) => {
+                    result.repo_skills = Some(record); // #13456: no request was made
+                    return voice;
+                }
+            };
+            return self.finish(input, base, voice, result);
+        }
         if self.reader == SkillsReader::Checkout {
             return self.attach(voice, result);
         }
@@ -203,6 +226,15 @@ impl<'a> SkillsCall<'a> {
         // base config cannot be read here still records and says so.
         let config_unknown = input.source == SkillsSource::RepoConfig && base.store.is_none();
         if entries.is_empty() && !(base.fork && config_unknown) {
+            if self.pin.is_some() {
+                // #13456: a pinned read says "checked, none configured" in the
+                // record only; no prompt block, no notice.
+                result.repo_skills = Some(RepoSkillsRecord {
+                    base_sha: base.sha.clone(),
+                    none_configured: true,
+                    ..RepoSkillsRecord::default()
+                });
+            }
             return voice;
         }
         let origin = match (&base.store, base.fork) {
@@ -325,3 +357,7 @@ mod tests;
 // #11899 step 2: the hosted Contents API reader against a fake.
 #[cfg(test)]
 pub(crate) mod hosted_tests;
+
+// #13456: `--skills-repo`/`--skills-base-sha` through the same reader.
+#[cfg(test)]
+mod pin_tests;

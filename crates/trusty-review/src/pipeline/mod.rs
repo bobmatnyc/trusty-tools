@@ -140,7 +140,7 @@ pub use prompt::{
     reviewer_system_prompt_with_coverage,
 };
 pub use prompt_templates::{PromptContentError, ReviewerPrompts};
-pub use repo_skills::{RepoSkillsInput, SkillRequest, SkillsSource}; // #11899
+pub use repo_skills::{RepoSkillsInput, SkillRequest, SkillsPin, SkillsSource}; // #11899, #13456
 pub use runner::{CallerContext, ReviewDeps, ReviewInput, run_review, run_review_with};
 pub use trigger::{TriggerDecision, classify_review_request, effective_dry_run};
 pub use verify::{maybe_verify, run_verification_round, select_candidates};

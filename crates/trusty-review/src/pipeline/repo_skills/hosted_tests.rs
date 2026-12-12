@@ -26,7 +26,7 @@ pub(crate) const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; // pra
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; // pragma: allowlist secret
 const CONFIG: &str = ".trusty-review.toml";
 
-type Reply = Result<Option<ContentsEntry>, DocFetchError>;
+pub(crate) type Reply = Result<Option<ContentsEntry>, DocFetchError>;
 
 /// A scripted Contents API: path → reply; an unscripted path is a 404.
 #[derive(Default)]
@@ -36,7 +36,7 @@ pub(crate) struct Fake {
 }
 
 impl Fake {
-    fn reply(mut self, path: &str, reply: Reply) -> Self {
+    pub(crate) fn reply(mut self, path: &str, reply: Reply) -> Self {
         self.replies.insert(path.to_string(), reply);
         self
     }

@@ -33,8 +33,8 @@ use trusty_review::{
     llm::build_provider,
     models::{ContextSourceRecord, ReviewResult, SourceState},
     pipeline::{
-        CallerContext, DiffSource, IssueDoc, OptionalContextRequest, RepoSkillsInput, ReviewDeps,
-        ReviewInput, ReviewOptions, TriggerDecision, log_json_path,
+        CallerContext, DiffSource, IssueDoc, OptionalContextRequest, ReviewDeps, ReviewInput,
+        TriggerDecision, log_json_path,
         post::{FinalizeAction, decide_action},
         pr_index::{IndexPin, PrIndex, resolve_pr_index},
         run_review_with,
@@ -45,6 +45,7 @@ use trusty_review::{
 
 use crate::cli_verify;
 use crate::commands::diff_source::{LocalDiffFlags, resolve_local_diff_source};
+use crate::commands::run_skills::run_review_options;
 
 // ─── run args (re-used by compare) ─────────────────────────────────────────
 
@@ -268,6 +269,24 @@ pub struct RunArgs {
     /// Reports context sources.
     #[arg(long)]
     pub fetch_linked_issues: bool,
+
+    /// Read the repository review skills of OWNER/REPO for a `--local-diff`
+    /// file or stdin diff (#13456). Requires `--skills-base-sha`. The
+    /// `.trusty-review.toml` `[[review.skills]]` entries and each
+    /// `.claude/skills/<name>/SKILL.md` are read at that commit through the
+    /// GitHub Contents API, never from the working tree. Token:
+    /// `GITHUB_TOKEN`, then `GH_TOKEN`, then `gh auth token`. A malformed
+    /// value, a missing token or a failed read is recorded in `repo_skills`
+    /// and never fails the review. Conflicts with OWNER REPO PR and `--base`.
+    #[arg(long, value_name = "OWNER/REPO", requires = "skills_base_sha",
+          conflicts_with_all = ["owner", "repo", "pr", "base"])]
+    pub skills_repo: Option<String>,
+
+    /// The base commit `--skills-repo` reads the skills at: 40 lowercase hex
+    /// characters (#13456). Requires `--skills-repo`.
+    #[arg(long, value_name = "SHA", requires = "skills_repo",
+          conflicts_with_all = ["owner", "repo", "pr", "base"])]
+    pub skills_base_sha: Option<String>,
 }
 
 // ─── handler ─────────────────────────────────────────────────────────────────
@@ -399,8 +418,9 @@ pub async fn cmd_run(
         &config_with_overrides,
         input,
         deps,
-        // #11899: `[[review.skills]]` read at the base commit of the cwd's git root.
-        ReviewOptions::new(request).with_repo_skills(RepoSkillsInput::from_cwd()),
+        // #11899: `[[review.skills]]` at the base commit of the cwd's git root;
+        // #13456: or of the repository `--skills-repo` names.
+        run_review_options(&config_with_overrides, &args, request).await,
     );
     let outcome = outcome.await;
     let result = &outcome.result;
