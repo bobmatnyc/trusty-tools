@@ -110,6 +110,8 @@ include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
+http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
 with any URL removed, and a `next` step. A leftover attachment of

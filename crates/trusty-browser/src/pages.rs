@@ -394,7 +394,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
             return Err(invalid());
         }
         if floor_host(Some(url)).is_none() {
-            return Err(Refusal::new("InvalidUrl"));
+            return Err(crate::refusal::url_refusal()); // #12639: name the policy and remedy.
         }
     }
     Ok(op)
