@@ -277,6 +277,15 @@ pub struct TrustyToolsConfig {
     /// section back unchanged instead of deleting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<serde_yaml::Value>,
+
+    /// The channel router's bindings (the `channel_router:` YAML section,
+    /// #13417), beside `channels:` and never inside it.
+    ///
+    /// Opaque here, as `channels` is: `channels::router::config` parses it.
+    /// Held only so a console Config save keeps it and the unknown-key
+    /// report does not name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_router: Option<serde_yaml::Value>,
 }
 
 /// The `disk:` section of `~/.trusty-tools/trusty-mpm/config.yaml` (#6927).
