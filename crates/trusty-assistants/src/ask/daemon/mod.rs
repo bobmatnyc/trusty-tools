@@ -13,7 +13,8 @@
 //! - `server` — [`bind`] and [`BoundDaemon::serve`]: the accept loop, the
 //!   peer check, one ask at a time, cancel on client hang-up, idle exit;
 //! - `client` — [`ask_instance`]: start the daemon on demand, then ask;
-//! - `run` — [`run_daemon`], the `ta ask-daemon` body.
+//! - `run` — [`run_daemon`], the `ta ask-daemon` body;
+//! - `turn_timing` — the one `ask turn timing:` line per ask (#13441).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
@@ -29,6 +30,7 @@
 mod client;
 mod run;
 mod server;
+mod turn_timing;
 
 #[cfg(test)]
 mod tests;

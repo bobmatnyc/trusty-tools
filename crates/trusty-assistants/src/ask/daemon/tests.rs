@@ -28,6 +28,10 @@ use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, Wai
 #[path = "origin_tests.rs"]
 mod origin_tests;
 
+// #13441: one timing line per ask turn.
+#[path = "turn_timing_tests.rs"]
+mod turn_timing_tests;
+
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()

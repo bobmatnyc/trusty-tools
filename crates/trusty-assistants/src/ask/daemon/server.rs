@@ -18,10 +18,12 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Mutex, Notify, watch};
 use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 
+use super::turn_timing::{TurnOutcome, TurnTiming};
 use super::{
     AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION, MAX_LINE_BYTES,
     MIN_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
 };
+use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, SharedMcp};
 
 /// Builds the engine for one ask. A fresh engine per ask gives each ask its
@@ -403,8 +405,10 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
 /// at once, cancelling any call in flight; no answer is logged for it and it
 /// counts as `abandoned`. When the dropped ask held the ask lock, the shared
 /// MCP set is reset first, so a tool call cut mid-frame never reaches the
-/// next ask and the old stdio children are killed.
+/// next ask and the old stdio children are killed. #13441: every request
+/// that parses logs one [`TurnTiming`] line when its turn ends.
 /// Test: `super::tests::a_hang_up_mid_model_call_drops_the_call_and_logs_nothing`,
+/// `super::tests::turn_timing_tests::one_turn_writes_one_ordered_timing_line_with_no_text`,
 /// `super::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`,
 /// `super::tests::a_client_disconnect_cancels_its_ask`.
 async fn handle(stream: UnixStream, shared: &Shared) {
@@ -432,12 +436,16 @@ async fn handle(stream: UnixStream, shared: &Shared) {
     };
     // #12453: reply in the client's version, so a version-1 client reads it.
     let protocol = request.protocol;
+    // #13441: the turn's submit; its one timing line is logged at its end.
+    let timing = TurnTiming::submitted(&request);
 
     let cancel = Arc::new(AtomicBool::new(false));
     // #12453: set once the ask holds the lock and may touch the MCP set.
     let began = AtomicBool::new(false);
     // #12453: boxed, so `drop(work)` below drops the ask itself.
-    let mut work = Box::pin(run_ask(shared, request, Arc::clone(&cancel), &began));
+    // #13441: the ask stores its first model event in the turn's slot.
+    let ask = run_ask(shared, request, Arc::clone(&cancel), &began, &timing);
+    let mut work = Box::pin(recording_first_model_event(timing.first_model_slot(), ask));
     let finished = tokio::select! {
         result = &mut work => Some(result),
         () = client_gone(&mut read, &mut stop) => None,
@@ -454,19 +462,28 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             shared.mcp.reset();
         }
         drop(work);
-        let ended = if *stop.borrow() {
-            "dropped: daemon stopping"
+        // #13441: the second name is the timing line's `final_reply_absent`.
+        let (ended, why) = if *stop.borrow() {
+            ("dropped: daemon stopping", "daemon_stopping")
         } else {
-            "dropped: client hung up"
+            ("dropped: client hung up", "client_hung_up")
         };
         tracing::info!(ended, "ask daemon: client left mid-ask");
         shared.count(|c| c.abandoned += 1);
+        // #13441: no reply is written; the line says why.
+        timing.finish(TurnOutcome::Abandoned, None, Some(why));
         return;
     };
-    let (outcome, files) = match result {
+    // #13441: ends the ask's borrow of `timing`.
+    drop(work);
+    let (outcome, files, turn_end) = match result {
         Ok((answer, files)) => {
             shared.count(|c| c.answered += 1);
-            (ReplyOutcome::Answer { answer }, files)
+            (
+                ReplyOutcome::Answer { answer },
+                files,
+                TurnOutcome::Answered,
+            )
         }
         Err(e) => {
             shared.count(|c| c.failed += 1);
@@ -474,10 +491,12 @@ async fn handle(stream: UnixStream, shared: &Shared) {
                 kind: ReplyErrorKind::Ask,
                 message: e.to_string(),
             };
-            (outcome, Vec::new())
+            (outcome, Vec::new(), TurnOutcome::Error)
         }
     };
     write_reply(&mut write, protocol, outcome, files).await;
+    // #13441: the final reply is the reply line written (or attempted).
+    timing.finish(turn_end, Some(std::time::Instant::now()), None);
 }
 
 /// The request in `line`, or the reply-error to send instead.
@@ -515,9 +534,12 @@ async fn run_ask(
     request: AskRequest,
     cancel: Arc<AtomicBool>,
     began: &AtomicBool,
+    timing: &TurnTiming,
 ) -> Result<(String, Vec<String>), AskError> {
     let _turn = shared.ask_lock.lock().await;
     began.store(true, Ordering::SeqCst);
+    // #13441: the handler starts once the ask holds the lock.
+    timing.handler_started();
     // A client that left while queued never reaches the model.
     if cancel.load(Ordering::SeqCst) {
         return Err(AskError::Cancelled);
@@ -538,6 +560,8 @@ async fn run_ask(
         // #12945: display only; `about_me` prints it, no gate reads it.
         .with_client_surface(request.client_surface)
         .under_ask_lock();
+    // #13441: the engine's home names the turn's instance and thread.
+    timing.instance(engine.home.id());
     engine.ask_with_files(&request.question, cancel).await
 }
 
