@@ -749,7 +749,8 @@ async fn a_forget_refused_before_any_delete_says_nothing_was_forgotten() {
 /// Why: #13439 review, criterion 3 — an approved forget that removed one
 /// memory and then failed on the next led "I can't confirm that was
 /// forgotten". Its lead now says some of it was forgotten and then something
-/// went wrong, and never that it is all done; it is still an error.
+/// went wrong, and claims neither that the rest is forgotten nor that it is
+/// not (#13439 delta review: the last removal may have run); still an error.
 #[tokio::test]
 async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -787,7 +788,8 @@ async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
     let lead = assert_plain_error(&results[0], flags[0], &named, "Deleted before it");
     assert!(lead.contains("some of it"), "{lead}");
     assert!(lead.contains("went wrong"), "{lead}");
-    assert!(!lead.contains("can't confirm"), "{lead}");
+    assert!(lead.contains("can't confirm the rest"), "{lead}");
+    assert!(!lead.contains("not all of it"), "{lead}");
     assert!(!lead.contains("nothing was forgotten"), "{lead}");
     assert!(
         rows(&drawers).is_empty(),

@@ -337,6 +337,38 @@ async fn a_save_refused_before_any_write_says_nothing_was_saved() {
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 }
 
+/// Why: #13439 delta review — a save refused before the daemon call whose
+/// message lacks the `refused: … nothing was saved` wording, such as a
+/// malformed `fact_key`, led "can't confirm that was saved". It now says
+/// nothing was saved, and is still an error that keeps the details.
+#[tokio::test]
+async fn a_save_with_a_malformed_fact_key_says_nothing_was_saved() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let calls = [(
+        "memory_remember",
+        json!({"text": "x", "fact_key": "no slot"}),
+    )];
+
+    let ((_, refused), flags) = with_error_flags(ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    ))
+    .await;
+
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    let lead = assert_plain_error(&refused[0], flags[0], &[], "fact_key `no slot` must be");
+    assert!(lead.contains("nothing was saved"), "{lead}");
+    assert!(!lead.contains("can't confirm"), "{lead}");
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
 /// Why: #13439 review, criterion 3 — a save whose outcome is not known (the
 /// daemon cannot be reached mid-call) must not say it was saved, nor that
 /// nothing was: its lead keeps saying it cannot confirm.
