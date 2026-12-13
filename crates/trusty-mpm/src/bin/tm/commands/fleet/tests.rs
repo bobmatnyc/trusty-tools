@@ -1757,6 +1757,34 @@ fn every_dashboard_asset_is_seeded() {
     );
 }
 
+/// Why: #12718 — the Live page showed "All sources live." over a stale or
+/// failed snapshot because it never read the server's `meta`.
+/// What: the seeded Live page reads `meta.age_s`, `meta.stale`, `meta.error`
+/// and `meta.last_ok_epoch`, carries the age tag and the alert banner, writes
+/// the error with `textContent`, and suppresses "All sources live." when bad.
+#[test]
+fn the_live_page_shows_snapshot_age_and_build_error() {
+    let page = seeded_files()
+        .into_iter()
+        .find(|f| f.dest == "templates/dashboard/live.html")
+        .expect("live.html is seeded")
+        .contents;
+    for needle in [
+        r#"<span class="tag" id="age""#,
+        r#"<div id="stalebar" class="stalebar" role="alert" hidden></div>"#,
+        "m.age_s",
+        "m.stale === true",
+        "m.error",
+        "m.last_ok_epoch",
+        "bar.textContent =",
+        "if (st !== metaState) { console.warn(",
+        r#": bad ? "Source status is from an old snapshot." : "All sources live.""#,
+    ] {
+        assert!(page.contains(needle), "live.html lacks {needle:?}");
+    }
+    assert!(!page.contains("bar.innerHTML"), "the error must not be HTML");
+}
+
 /// #9997 AC5: a seed carrying one more skill writes it with no change to
 /// `seed.rs`; the table is built from the seed's skills.
 #[test]
