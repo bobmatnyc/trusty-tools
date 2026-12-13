@@ -246,12 +246,16 @@ pub fn inject_block_at(
     let shown_mcp: Vec<&&Message> = shown.iter().filter(|m| needs(m)).collect();
     let shown_pm: Vec<&&Message> = shown.iter().filter(|m| !needs(m)).collect();
     if !shown_mcp.is_empty() {
-        // #12320 (bundled #12249): name only seeded commands; none writes a reply yet.
-        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)".to_owned());
+        // #13477: the Rust reply writer, then the no-reply ack (the "no seeded command" line was stale).
+        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; reply with: trusty-architect-mcp reply <id> \"<text>\"; a plain ack is refused, so ack without a reply with: trusty-architect-inbox ack <id> --outcome ... --no-reply-needed)".to_owned());
         lines.extend(shown_mcp.iter().map(|m| format!("[MCP] {}", line(m))));
     }
     if !shown_pm.is_empty() {
-        lines.push("PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)".to_owned());
+        // #13477: name the Rust binary.
+        lines.push(
+            "PM MESSAGES UNREAD (ack with trusty-architect-inbox ack <id> --outcome ...)"
+                .to_owned(),
+        );
         lines.extend(shown_pm.iter().map(|m| line(m)));
     }
     if wake.len() > MAX_LINES {
@@ -265,7 +269,8 @@ pub fn inject_block_at(
         .map(|(k, _)| k.clone())
         .collect();
     if !ids.is_empty() {
-        lines.push(format!("PUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): {}", ids.join(" ")));
+        // #13477: name the Rust binary.
+        lines.push(format!("PUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `trusty-architect-inbox push-due --mark`): {}", ids.join(" ")));
     }
     Ok(Some(lines.join("\n")))
 }
@@ -298,7 +303,8 @@ pub fn summary_doc(count: usize, oldest: Option<&Message>, now: f64, architect: 
                 (
                     "detail",
                     text(&format!(
-                        "{}\nList: python3 scripts/pm_intake.py unread --wake-only\nAck: python3 scripts/pm_intake.py ack <id> --outcome '<text>'",
+                        // #13477: name the Rust binary.
+                        "{}\nList: trusty-architect-inbox unread --wake-only\nAck: trusty-architect-inbox ack <id> --outcome '<text>'",
                         line(o)
                     )),
                 ),
