@@ -32,20 +32,26 @@ pub(crate) fn outcome(stdout: String, stderr: String, code: i32) -> Outcome {
 /// The file at the root of an Architect checkout.
 pub const CHECKOUT_MARKER: &str = "ARCHITECT.md";
 
+/// The instance config `tm fleet init` seeds at the root of every Architect
+/// project (#13477): a fresh install has it, and no `ARCHITECT.md`.
+pub const SEEDED_MARKER: &str = "local/architect.json";
+
 /// The Architect checkout at or above `start`: the nearest directory holding
-/// [`CHECKOUT_MARKER`].
+/// [`CHECKOUT_MARKER`] or [`SEEDED_MARKER`].
 ///
 /// Why: the scripts take the checkout from their own location
 /// (`dirname(dirname(abspath(__file__)))`); a binary has no such location,
 /// and the working directory alone let a run outside the checkout reuse ids
-/// and write stray files (#12073).
+/// and write stray files (#12073). #13477: `tm fleet init` seeds no
+/// `ARCHITECT.md`, so a fresh install is found by its seeded config instead.
 /// What: walks `start`'s ancestors, `start` first; `None` when none holds
-/// the marker. Callers refuse on `None`, never fall back to `start`.
-/// Test: `shipped_brief_id_finds_the_checkout_from_a_foreign_directory`.
+/// either marker. Callers refuse on `None`, never fall back to `start`.
+/// Test: `shipped_brief_id_finds_the_checkout_from_a_foreign_directory`; the
+/// fresh-install case is in trusty-mpm's fleet tests (#13477).
 pub fn find_checkout(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
-        .find(|d| d.join(CHECKOUT_MARKER).is_file())
+        .find(|d| d.join(CHECKOUT_MARKER).is_file() || d.join(SEEDED_MARKER).is_file())
         .map(Path::to_path_buf)
 }
 
