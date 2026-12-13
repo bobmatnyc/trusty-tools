@@ -32,8 +32,11 @@ const PALACE_READS: &[&str] = &[
     "memory_list",
     "kg_query",
     "kg_list_subjects",
-    "palace_info",
 ];
+
+/// A palace-probing read that takes `palace` but reads no memory; not offered
+/// (#13470).
+const PALACE_PROBES: &[&str] = &["palace_info"];
 
 /// Reads that cross palaces: `memory_recall_all` and `palace_list` by design,
 /// and the two prompt-fact reads, which gather facts from every palace.
@@ -49,6 +52,7 @@ fn memory_server(dir: &Path) -> super::connector_scope_tests::Fixture {
     let tools: Vec<&str> = PALACE_READS
         .iter()
         .chain(CROSS_PALACE_READS)
+        .chain(PALACE_PROBES)
         .copied()
         .collect();
     fixture(dir, "memory", &tools)
@@ -255,6 +259,7 @@ fn refusing_server(dir: &Path, code: i64, message: &str) -> Refusing {
     let listed: Vec<String> = PALACE_READS
         .iter()
         .chain(CROSS_PALACE_READS)
+        .chain(PALACE_PROBES)
         .map(|t| {
             format!(
                 r#"{{"name":"{t}","description":"fixture tool","inputSchema":{{"type":"object","properties":{{}}}}}}"#
