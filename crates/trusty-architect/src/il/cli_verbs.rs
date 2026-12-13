@@ -7,7 +7,7 @@
 //! in `cli_read.rs`. `update`/`batch` with `esc=architect` then run
 //! `$DATG_NOTIFY_CMD` (a failure is logged and printed, never fatal).
 //! #12294: `close`, `update` and `batch` then close each `ar-T` task they closed on
-//! the dashboard (`crate::ilsync::close`); a failure is a `warning:` line, never fatal.
+//! the dashboard (`close_from_env`); a failure is a `warning:` line, never fatal.
 //! Test: `golden_steps_match_python_byte_for_byte`, `session_set_merges_and_validates`,
 //! `usage_errors_exit_two_and_write_nothing`.
 
@@ -263,7 +263,7 @@ fn notify_escalations(cx: &mut Cx, w: &Where, evs: &[Ev], st: &Json) -> IlResult
 
 /// #12294: `datg.close_on_dashboard(project, evs)` after `close`, `update` and `batch`
 /// (datg.py 2066-2104): the `datg` commands' form, lock wait 15 s, each call bounded at the
-/// ilsync child bound, 300 s (datg.py 1400 leaves them unbounded).
+/// dashboard-sync child bound, 300 s (datg.py 1400 leaves them unbounded).
 fn close_on_dashboard(cx: &mut Cx, w: &Where, evs: &[Ev]) -> IlResult<()> {
     let ledger = cx.ledger(w)?;
     let env = |k: &str| cx.env.get(k).map(str::to_owned);

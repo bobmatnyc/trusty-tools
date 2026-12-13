@@ -10,7 +10,7 @@
 //! and log one `reject` metrics row per line (#12294, #13005); a write the ledger
 //! refuses past the dry run exits 2 as `ilio: <msg>`. `record`
 //! is not ported. `apply` writes the ledger (see `apply.rs`), then closes each `ar-T`
-//! task it closed on the dashboard, bounded (#12294, `crate::ilsync::close`). #12502: an
+//! task it closed on the dashboard, bounded (#12294, `close_from_env`). #12502: an
 //! accepted `check` or `apply` prints its `IL-WARN LONG` lines on stderr.
 //! Test: `tests/il_ilio.rs`.
 
