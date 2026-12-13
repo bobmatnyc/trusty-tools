@@ -37,18 +37,55 @@ pub const MEMORY_FORGET_TOOL_NAME: &str = "memory_forget";
 /// The lead of a memory write refused off the owner's channel (#13439).
 const NOT_OWNER: &str =
     "I can change my memory only when the owner asks me directly, so nothing was changed.";
-/// The lead of a failed save (#13439); a correction may have half run.
+/// The lead of a save refused before any write ran (#13439 review).
+const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.";
+/// The lead of a save whose outcome is not known (#13439).
 const SAVE_FAILED: &str = "Something went wrong, so I can't confirm that was saved.";
-/// The lead of a failed or refused forget (#13439); an approved run may
-/// have forgotten some before it stopped.
+/// The lead of a forget refused before any delete ran (#13439 review).
+const FORGET_REFUSED: &str = "I couldn't forget that as asked, so nothing was forgotten.";
+/// The lead of an approved forget that removed some, then stopped (#13439 review).
+const FORGET_PARTWAY: &str =
+    "I forgot some of it, then something went wrong, so not all of it is forgotten.";
+/// The lead of a forget whose outcome is not known (#13439).
 const FORGET_FAILED: &str = "Something went wrong, so I can't confirm that was forgotten.";
 
-/// The plain lead of a failed `tool` call (#13439).
-fn failed_lead(tool: &str) -> &'static str {
-    match tool {
-        MEMORY_REMEMBER_TOOL_NAME => SAVE_FAILED,
-        MEMORY_FORGET_TOOL_NAME => FORGET_FAILED,
+/// How far a failed memory call got; it picks the plain lead (#13439 review).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reached {
+    /// Refused before any write or delete ran.
+    NotRun,
+    /// A forget that removed some memories, then stopped.
+    Partway,
+    /// Not known: the call may have run.
+    Unknown,
+}
+
+/// The plain lead of a failed `tool` call that got as far as `reached`.
+/// Test: `super::tests::memory_write_tests::a_save_refused_before_any_write_says_nothing_was_saved`,
+/// `super::tests::memory_forget_tests::an_approved_forget_that_stops_partway_says_some_was_forgotten`.
+fn failed_lead(tool: &str, reached: Reached) -> &'static str {
+    match (tool, reached) {
+        (MEMORY_REMEMBER_TOOL_NAME, Reached::NotRun) => SAVE_REFUSED,
+        (MEMORY_REMEMBER_TOOL_NAME, _) => SAVE_FAILED,
+        (MEMORY_FORGET_TOOL_NAME, Reached::NotRun) => FORGET_REFUSED,
+        (MEMORY_FORGET_TOOL_NAME, Reached::Partway) => FORGET_PARTWAY,
+        (MEMORY_FORGET_TOOL_NAME, Reached::Unknown) => FORGET_FAILED,
         _ => READ_FAILED,
+    }
+}
+
+/// How far a failed save got, from its error `message`.
+///
+/// Why: #13439 review — [`execute_in_palace`] answers a string, with no
+/// variant for "refused before the call". Its pre-call refusals start
+/// `refused:` and say "nothing was saved"; any other error may have run.
+/// Test: `super::tests::memory_write_tests::a_save_refused_before_any_write_says_nothing_was_saved`,
+/// `super::tests::memory_write_tests::a_save_with_an_unknown_outcome_still_cannot_confirm`.
+fn save_reached(message: &str) -> Reached {
+    if message.starts_with("refused:") && message.contains("nothing was saved") {
+        Reached::NotRun
+    } else {
+        Reached::Unknown
     }
 }
 
@@ -165,7 +202,8 @@ impl ToolExecutor for OwnMemoryTool {
 
     /// Refuse off the engine's owner-channel turn or without an own palace;
     /// else run the operation held to the own palace. #13439: every error,
-    /// a forget's included, is a [`plain_error`].
+    /// a forget's included, is a [`plain_error`] whose lead follows how far
+    /// the call got ([`Reached`]).
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
     /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_keeps_the_details`.
     async fn execute(&self, args: Value) -> ToolResult {
@@ -187,19 +225,21 @@ impl ToolExecutor for OwnMemoryTool {
         };
         let assistant = self.home.id().as_str();
         // #13152: a forget is queued; the turn's end decides what is deleted.
-        let result = if self.name == MEMORY_FORGET_TOOL_NAME {
-            super::memory_forget::execute(&self.home, assistant, own, args).await
+        let (reached, detail) = if self.name == MEMORY_FORGET_TOOL_NAME {
+            match super::memory_forget::execute(&self.home, assistant, own, args).await {
+                Ok(result) => return result,
+                Err(failed) => failed,
+            }
         } else {
             // The daemon helper answers in the agent loop's result type.
             match execute_in_palace(&socket(), assistant, own, &self.name, args).await {
-                trusty_agents_common::ToolResult::Success(text) => ToolResult::ok(text),
-                trusty_agents_common::ToolResult::Error { message, .. } => ToolResult::err(message),
+                trusty_agents_common::ToolResult::Success(text) => return ToolResult::ok(text),
+                trusty_agents_common::ToolResult::Error { message, .. } => {
+                    (save_reached(&message), message)
+                }
             }
         };
-        if result.is_error() {
-            // #13439: a plain lead the model can repeat; the raw error as details.
-            return plain_error(&self.name, failed_lead(&self.name), result.content());
-        }
-        result
+        // #13439: a plain lead that follows the outcome; the raw error as details.
+        plain_error(&self.name, failed_lead(&self.name, reached), &detail)
     }
 }
