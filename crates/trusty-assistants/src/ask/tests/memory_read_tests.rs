@@ -20,7 +20,8 @@ use trusty_code::mcp::composed_name;
 
 use super::connector_scope_tests::{fixture, global, home};
 use super::{Scripted, text, tool_call};
-use crate::ask::AskEngine;
+use crate::ask::tool_fence::fenced_body;
+use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
 
 /// The server name.
@@ -434,5 +435,133 @@ async fn palace_probing_tools_are_not_offered() {
     for probe in ["palace_info", "palace_list"] {
         let name = composed_name(MEMORY, probe);
         assert!(!offered.contains(&name), "{name} was offered: {offered:?}");
+    }
+}
+
+/// The marker between a memory tool error's plain lead and its details
+/// (#13439).
+pub(super) const DETAILS: &str = "Details, only if the user asks for them:";
+
+/// The terms #13439 keeps out of a memory error's lead.
+const INTERNAL_TERMS: &[&str] = &[
+    "palace",
+    "drawer",
+    "okg",
+    "json-rpc",
+    "jsonrpc",
+    "namespace",
+    "trusty-memory",
+    "mcp__",
+    "memory_",
+];
+
+/// Asserts the memory tool error `reply` leads with a plain sentence and
+/// keeps `detail` after [`DETAILS`] (#13439 criterion 4). The lead holds no
+/// internal term, no digit (a raw error code), no `id` word and none of
+/// `ids`.
+pub(super) fn assert_plain_error(reply: &str, ids: &[&str], detail: &str) {
+    let body = fenced_body(reply);
+    let (lead, details) = body
+        .split_once(DETAILS)
+        .unwrap_or_else(|| panic!("no details part: {reply}"));
+    let lower = lead.trim().to_lowercase();
+    assert!(lower.ends_with('.'), "the lead is not a sentence: {reply}");
+    for term in INTERNAL_TERMS {
+        assert!(!lower.contains(term), "`{term}` in the lead: {reply}");
+    }
+    let id_word = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "id" || w == "ids");
+    assert!(!id_word, "an id word in the lead: {reply}");
+    assert!(
+        !lower.chars().any(|c| c.is_ascii_digit()),
+        "an error code in the lead: {reply}"
+    );
+    for id in ids {
+        assert!(!lead.contains(id), "`{id}` in the lead: {reply}");
+    }
+    assert!(details.contains(detail), "`{detail}` lost: {reply}");
+}
+
+/// Why: #13439 criterion 4 — a memory read the daemon fails, or that the ask
+/// refuses, reached the model as raw text naming the palace and the error
+/// code, and the reply repeated it. Each now leads with a plain sentence;
+/// the raw reason stays after the details marker for a user who asks.
+#[tokio::test]
+async fn a_failed_or_refused_memory_read_leads_plainly_and_keeps_the_details() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = refusing_server(
+        tmp.path(),
+        -32603,
+        "internal error: the drawer store is locked",
+    );
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let recall = composed_name(MEMORY, "memory_recall");
+    let calls = vec![
+        (recall.clone(), json!({ "query": "plans" })),
+        (
+            recall.clone(),
+            json!({ "palace": "home-b", "query": "plans" }),
+        ),
+        (recall, json!({ "namespace": "home-b", "query": "plans" })),
+    ];
+
+    let replies = tool_replies(a, &servers, &calls).await;
+
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    let ids = ["a-notes", "home-b"];
+    assert_plain_error(&replies[0], &ids, "the drawer store is locked");
+    assert_plain_error(&replies[1], &ids, "home-b");
+    assert_plain_error(&replies[2], &ids, "namespace");
+}
+
+/// Why: #13439 criterion 4 — an own palace that cannot be resolved refused
+/// every read with its raw reason; the refusal now leads plainly and keeps
+/// the reason as its details. No read reaches the server.
+#[tokio::test]
+async fn an_unresolvable_own_palace_read_leads_plainly_and_keeps_the_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    std::fs::write(a.config_path(), "[memory]\npalace = \"../home-b\"\n").unwrap();
+    let calls = vec![(
+        composed_name(MEMORY, "memory_recall"),
+        json!({ "query": "plans" }),
+    )];
+
+    let replies = tool_replies(a, &servers, &calls).await;
+
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_plain_error(&replies[0], &["home-a", "home-b"], "cannot be resolved");
+    assert_eq!(
+        memory.calls(),
+        "",
+        "a memory read ran without an own palace"
+    );
+}
+
+/// The prompt's rule on memory wording (#13439).
+const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: never name a \
+     palace, drawer, OKG, internal id or tool name unless the user asks for details. When a \
+     memory tool fails, say so in the plain words of its first sentence, and share the part \
+     after `Details` only if the user asks for details.\n";
+
+/// Why: #13439 (c) — the prompt called memory a "palace", and the model
+/// repeated the word. The offered prompt now holds the memory-wording rule,
+/// and outside that rule never says "palace", on a full and on an event
+/// turn holding `memory_recall`.
+#[test]
+fn the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = home(tmp.path(), "home-a");
+    let loaded = [composed_name(MEMORY, "memory_recall")];
+    for origin in [Some(AskOrigin::Cli), Some(AskOrigin::Event)] {
+        let prompt = turn_prompt(&a, "be brief", origin, &loaded);
+        assert!(prompt.contains(&loaded[0]), "{origin:?}: {prompt}");
+        assert!(prompt.contains(MEMORY_WORDS), "{origin:?}: {prompt}");
+        let rest = prompt.replacen(MEMORY_WORDS, "", 1).to_lowercase();
+        assert!(!rest.contains("palace"), "{origin:?}: {prompt}");
     }
 }

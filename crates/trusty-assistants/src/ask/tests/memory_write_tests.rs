@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 
+use super::memory_read_tests::assert_plain_error;
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::memory_read::{own_palace_in, own_palace_of};
@@ -245,6 +246,54 @@ async fn a_turn_off_the_owner_channel_cannot_write_memory() {
         "{}",
         call.content()
     );
+    // #13439: the refusal leads plainly; the reason stays as its details.
+    assert_plain_error(call.content(), &[], "owner's channel");
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 criterion 4 — a memory write that is refused, that cannot
+/// reach the memory daemon, or whose own palace cannot be resolved reached
+/// the model as raw text naming the palace or the daemon error. Each now
+/// leads with a plain sentence, with the raw reason kept as its details.
+#[tokio::test]
+async fn a_failed_or_refused_memory_write_leads_plainly_and_keeps_the_details() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let expiry = json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"});
+
+    let (_, refused) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[("memory_remember", expiry)],
+    )
+    .await;
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_plain_error(&refused[0], &[own.as_str()], "expires_at needs a fact_key");
+
+    let nowhere = Path::new("/nonexistent/trusty-memory.sock");
+    let calls = [
+        ("memory_remember", json!({"text": "x"})),
+        ("memory_list", json!({})),
+    ];
+    let (_, failed) = ask(&tmp, &a, cli, false, nowhere, &calls).await;
+    assert_eq!(failed.len(), 2, "{failed:?}");
+    for result in &failed {
+        assert_plain_error(result, &[own.as_str()], "Durable memory operation failed");
+    }
+
+    let b = home(&tmp, "home-b");
+    std::fs::write(b.config_path(), "[memory]\npalace = \"../home-b\"\n").expect("config");
+    let calls = [("memory_remember", json!({"text": "x"}))];
+    let (_, unresolved) = ask(&tmp, &b, cli, false, daemon.socket(), &calls).await;
+    assert_eq!(unresolved.len(), 1, "{unresolved:?}");
+    assert_plain_error(&unresolved[0], &["home-b"], "cannot be resolved");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 }
 

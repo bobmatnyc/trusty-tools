@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::memory_read_tests::assert_plain_error;
 use super::memory_write_tests::{home, rows};
 use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND};
@@ -667,7 +668,44 @@ async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
         "{results:?}"
     );
     assert!(results[0].contains("Not attempted"), "{results:?}");
+    // #13439: the error leads plainly, with no id; the ids stay as details.
+    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_plain_error(&results[0], &named, "Not attempted");
     assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {results:?}");
+}
+
+/// Why: #13439 criterion 4 — a refused forget call reached the model as raw
+/// text naming drawer ids and the approval id. It now leads with a plain
+/// sentence holding no id; the raw reason stays as its details.
+#[tokio::test]
+async fn a_refused_forget_leads_plainly_and_keeps_the_details() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = ["d-17", "wa-404"];
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &[
+            (
+                "memory_forget",
+                json!({"drawer_id": "d-17", "approval_id": "wa-404"}),
+            ),
+            (
+                "memory_forget",
+                json!({"drawer_ids": ["d-17"], "approval_id": "wa-404"}),
+            ),
+        ],
+    )
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_plain_error(&results[0], &ids, "approval_id goes with drawer_ids");
+    assert_plain_error(&results[1], &ids, "nothing was forgotten");
 }
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On
