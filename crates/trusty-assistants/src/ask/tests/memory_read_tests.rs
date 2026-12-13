@@ -340,8 +340,14 @@ async fn a_read_of_an_own_palace_not_yet_created_finds_no_memories() {
 
     assert_eq!(replies.len(), 2, "{replies:?}");
     for reply in &replies {
-        assert!(reply.contains(r#""results":[]"#), "not an empty result: {reply}");
-        assert!(!reply.contains("palace not found"), "the error leaked: {reply}");
+        assert!(
+            reply.contains(r#""results":[]"#),
+            "not an empty result: {reply}"
+        );
+        assert!(
+            !reply.contains("palace not found"),
+            "the error leaked: {reply}"
+        );
     }
     assert_eq!(
         received(&memory.calls()),
@@ -406,7 +412,11 @@ async fn other_memory_errors_still_reach_the_model_as_errors() {
 
         assert_eq!(replies.len(), 1, "{message}: {replies:?}");
         assert!(replies[0].contains(*message), "{message}: {}", replies[0]);
-        assert!(!replies[0].contains(r#""results":[]"#), "{message}: {}", replies[0]);
+        assert!(
+            !replies[0].contains(r#""results":[]"#),
+            "{message}: {}",
+            replies[0]
+        );
     }
 }
 

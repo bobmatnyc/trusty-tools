@@ -43,12 +43,8 @@ pub const MEMORY_RECALL: &str = "memory_recall";
 /// its "not found" became the model's "the palace ID is being rejected".
 /// Test: `super::tests::memory_read_tests::cross_palace_memory_reads_are_not_offered`,
 /// `super::tests::memory_read_tests::palace_probing_tools_are_not_offered`.
-pub const MEMORY_READ_TOOLS: &[&str] = &[
-    MEMORY_RECALL,
-    "memory_list",
-    "kg_query",
-    "kg_list_subjects",
-];
+pub const MEMORY_READ_TOOLS: &[&str] =
+    &[MEMORY_RECALL, "memory_list", "kg_query", "kg_list_subjects"];
 
 /// What a read of an own palace that does not exist yet answers (#13470).
 pub const NO_MEMORIES_YET: &str = r#"{"results":[],"note":"Nothing is saved in memory yet."}"#;
