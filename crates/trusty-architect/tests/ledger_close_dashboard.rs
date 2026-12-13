@@ -6,7 +6,7 @@
 //! hook path (`ilio.apply_block`) must also never hang on a stuck
 //! `dashboard-db`: it tries the sync lock once, bounds each call at
 //! `CLOSE_CALL_TIMEOUT_S` (5 s) and all closes together at `CLOSE_DEADLINE_S`
-//! (10 s). The `datg` commands stay unbounded. A dashboard failure is a
+//! (10 s). The `datg` commands take the 300 s ilsync child bound. A dashboard failure is a
 //! `warning:` line; the ledger close stands.
 //! What: each test copies `tests/fixtures/il/base_datg` as an `ar` ledger (its `fx`
 //! ids renamed at run time; the source names them `fx-T..`, see [`to_ar`], so no
@@ -19,7 +19,7 @@
 //! `ledger_close_calls_dashboard_db_with_bounded_timeout`,
 //! `ilio_apply_close_keeps_the_ledger_close_when_the_dashboard_update_fails`,
 //! `ilio_apply_close_tries_the_sync_lock_once`,
-//! `datg_close_reaches_the_dashboard_unbounded`.
+//! `datg_close_reaches_the_dashboard_past_the_hook_bound`.
 
 mod exec_stub;
 
@@ -332,10 +332,10 @@ fn ilio_apply_close_tries_the_sync_lock_once() -> R {
     Ok(())
 }
 
-/// #12294: `datg close` reaches the dashboard too and stays unbounded: a 6 s
-/// update completes there, while the hook path cuts the same call at 5 s.
+/// #12294: `datg close` reaches the dashboard too, under the 300 s ilsync child
+/// bound: a 6 s update completes there, while the hook path cuts the same call at 5 s.
 #[test]
-fn datg_close_reaches_the_dashboard_unbounded() -> R {
+fn datg_close_reaches_the_dashboard_past_the_hook_bound() -> R {
     let r = rig()?;
     let project = r.project.to_string_lossy().into_owned();
     let out = run(

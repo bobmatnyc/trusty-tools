@@ -11,7 +11,8 @@
 //! is the Architect's own (`<checkout>/local/il/.trusty-mpm/datg`). Each result
 //! is one `datg: [warning: ]dashboard: ...` line for stderr; nothing fails the
 //! close. `wait: None` is the `datg` commands' form: the sync lock waits
-//! [`CLOSE_LOCK_WAIT`] and no call is bounded. `wait: Some(w)` is the hook
+//! [`CLOSE_LOCK_WAIT`] and each call gets the ilsync child bound
+//! ([`super::run::CHILD_TIMEOUT`], 300 s; #12294: the script's datg commands wait without one). `wait: Some(w)` is the hook
 //! path's (`ilio.apply_block` passes 0): each call gets [`CLOSE_CALL_TIMEOUT`],
 //! all closes together [`CLOSE_DEADLINE`]. A timeout or a passed deadline is
 //! a `warning:` line the next sync run retries.
@@ -27,7 +28,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::docs::dumps;
-use super::run::{Proc, now_utc};
+use super::run::{CHILD_TIMEOUT, Proc, now_utc};
 use super::{Crash, OPEN, acquire, cut, data, id_of, is_in, ref_of, sv, ver_of};
 use crate::Clock;
 use crate::il::json::obj;
@@ -64,7 +65,8 @@ impl Bound {
 
 /// Runs one dashboard-db command; a timeout is a `TimeoutExpired` [`Crash`].
 pub trait DashDb {
-    /// `db(args, env, timeout)`; `None` waits as long as the child runs.
+    /// `db(args, env, timeout)`; `None` is the `datg` commands' call, bounded at
+    /// [`super::run::CHILD_TIMEOUT`] (#12294: `datg.py` 1400 leaves it unbounded).
     ///
     /// # Errors
     /// `TimeoutExpired` past `timeout` (the child is killed); a spawn or wait failure.
@@ -102,15 +104,10 @@ impl DashDb for SystemDashDb {
         if let Some(root) = &self.root {
             cmd.env("DASHBOARD_ROOT", root);
         }
-        let ran = match timeout {
-            // #12294: the group is killed, so a grandchild holding the pipes cannot outlive the bound.
-            Some(t) => run_bounded_group(cmd, t).map(|f| (f.status, f.stdout, f.stderr)),
-            // `datg.py` 1400: the datg commands stay unbounded, as `subprocess.run` with no timeout.
-            None => cmd
-                .output()
-                .map(|o| (o.status, o.stdout, o.stderr))
-                .map_err(RunFailure::Spawn),
-        };
+        // #12294: no child runs unbounded; the datg commands' calls take the ilsync child bound.
+        let t = timeout.unwrap_or(CHILD_TIMEOUT);
+        // #12294: the group is killed, so a grandchild holding the pipes cannot outlive the bound.
+        let ran = run_bounded_group(cmd, t).map(|f| (f.status, f.stdout, f.stderr));
         match ran {
             Ok((status, stdout, stderr)) => Ok(Proc {
                 code: status
@@ -126,7 +123,7 @@ impl DashDb for SystemDashDb {
                     format!(
                         "Command '[{}]' timed out after {} seconds",
                         argv.join(", "),
-                        timeout.map_or_else(String::new, secs_text)
+                        secs_text(t)
                     ),
                 ))
             }
@@ -207,7 +204,7 @@ fn crash_text(e: &Crash) -> String {
 /// What: `close_task(t, env, wait_s, timeout, deadline)` (`il_dashboard_sync.py` 244-275): under
 /// the sync lock on `root` (waiting `wait`), marks every open dashboard task item linked to
 /// `t["id"]` (`il`, else `task`) done. Returns `[(ok, line)]`; `ok` false leaves the item
-/// open for the next sync run. Never fails. `bound` is the hook path's limit (`None`: unbounded).
+/// open for the next sync run. Never fails. `bound` is the hook path's limit (`None`: each call at `CHILD_TIMEOUT`).
 /// Test: `ilio_apply_close_marks_the_linked_dashboard_task_done`,
 /// `ledger_close_calls_dashboard_db_with_bounded_timeout`,
 /// `ilio_apply_close_keeps_the_ledger_close_when_the_dashboard_update_fails`,
@@ -351,11 +348,11 @@ fn architect_il(checkout: &Path) -> PathBuf {
 /// What: `close_on_dashboard(project, evs, wait_s)` (`datg.py` 1393-1419): the `ar-T` ids of
 /// `done` events, when `DASHBOARD_ROOT` is set or `ledger` is the Architect's own ledger; each
 /// task's archived record goes through [`close_task`]. `wait: None` is the `datg` commands'
-/// form (lock wait [`CLOSE_LOCK_WAIT`], unbounded calls); `Some(w)` the hook path's (lock wait
+/// form (lock wait [`CLOSE_LOCK_WAIT`], each call at `CHILD_TIMEOUT`, 300 s); `Some(w)` the hook path's (lock wait
 /// `w`, [`Bound::hook`]). Returns the stderr lines, `datg: [warning: ]dashboard: ...`.
 /// Test: `ilio_apply_close_marks_the_linked_dashboard_task_done`,
 /// `ledger_close_calls_dashboard_db_with_bounded_timeout`,
-/// `datg_close_reaches_the_dashboard_unbounded`.
+/// `datg_close_reaches_the_dashboard_past_the_hook_bound`.
 pub fn close_on_dashboard(
     d: &Dash<'_>,
     ledger: &Paths,
@@ -420,7 +417,7 @@ pub fn close_on_dashboard(
 /// `DASHBOARD_DB_CMD` that does not split is one warning naming every task, as `datg.py`
 /// 1405-1407 reports a sync module that does not load.
 /// Test: `ilio_apply_close_marks_the_linked_dashboard_task_done`,
-/// `datg_close_reaches_the_dashboard_unbounded`.
+/// `datg_close_reaches_the_dashboard_past_the_hook_bound`.
 pub fn close_from_env(
     env: &dyn Fn(&str) -> Option<String>,
     clock: &dyn Clock,

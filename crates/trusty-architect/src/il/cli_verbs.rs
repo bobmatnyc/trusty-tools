@@ -262,7 +262,8 @@ fn notify_escalations(cx: &mut Cx, w: &Where, evs: &[Ev], st: &Json) -> IlResult
 }
 
 /// #12294: `datg.close_on_dashboard(project, evs)` after `close`, `update` and `batch`
-/// (datg.py 2066-2104): the `datg` commands' form, lock wait 15 s, calls unbounded (datg.py 1400).
+/// (datg.py 2066-2104): the `datg` commands' form, lock wait 15 s, each call bounded at the
+/// ilsync child bound, 300 s (datg.py 1400 leaves them unbounded).
 fn close_on_dashboard(cx: &mut Cx, w: &Where, evs: &[Ev]) -> IlResult<()> {
     let ledger = cx.ledger(w)?;
     let env = |k: &str| cx.env.get(k).map(str::to_owned);

@@ -15,6 +15,7 @@
 //! without python3. `ready` keeps `datg_ready`'s rule: no act gap.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -256,19 +257,23 @@ fn state_dir_picks_the_named_session_only_when_it_holds_a_state() -> R {
 
 /// #12294: the `datg.py` carrying the act-gap rule (Architect `82c838b8b2`,
 /// `78fc1e2888`): `$TRUSTY_ARCHITECT_DATG_PY` when set, else the bundled copy;
-/// `None` (with a note) when the chosen script predates the rule.
+/// `None` when the chosen script is missing or predates the rule; that skip prints
+/// one `SKIP python parity` line per run.
 fn post_drift_datg_py() -> Option<PathBuf> {
     let path = std::env::var_os("TRUSTY_ARCHITECT_DATG_PY").map_or_else(datg_py, PathBuf::from);
-    let text = fs::read_to_string(&path).ok()?;
-    if text.contains("def newest_act(") {
-        Some(path)
-    } else {
-        eprintln!(
-            "{}: no act-gap rule (pre-drift datg.py); gap parity against python not run",
+    if fs::read_to_string(&path).is_ok_and(|t| t.contains("def newest_act(")) {
+        return Some(path);
+    }
+    static SKIP: std::sync::Once = std::sync::Once::new();
+    SKIP.call_once(|| {
+        // #12294: written to the process stderr, not `eprintln!`, which libtest captures on a pass.
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIP python parity: set TRUSTY_ARCHITECT_DATG_PY to a post-drift datg.py ({} has no act-gap rule)",
             path.display()
         );
-        None
-    }
+    });
+    None
 }
 
 /// #12294: `f` equals post-drift `datg.py fresh` on `dir` (code and stdout line), when one runs.
