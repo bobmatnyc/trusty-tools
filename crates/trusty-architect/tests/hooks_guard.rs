@@ -427,3 +427,266 @@ fn a_hung_tmux_lookup_still_denies_within_the_guard_deadline() {
     );
     eprintln!("a_hung_tmux_lookup: wall {took:?}");
 }
+
+/// A PreToolUse payload the way Claude Code sends it: the tool and its input.
+fn pre_tool_call(tool: &str, input: &Value) -> String {
+    json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input}).to_string()
+}
+
+/// The `permissionDecision` and its reason from a PreToolUse hook document.
+fn decision(out: &Output) -> (String, String) {
+    let doc: Value = serde_json::from_str(&text(&out.stdout)).unwrap_or(Value::Null);
+    let h = &doc["hookSpecificOutput"];
+    let get = |k: &str| h[k].as_str().unwrap_or_default().to_owned();
+    (get("permissionDecision"), get("permissionDecisionReason"))
+}
+
+/// Why: #12286 (W2f) closes once the Architect's hook program, the route
+/// the D4x ruling chose over a `tm hook --secondary-guard` switch, is shown
+/// to deny what `tm hook --egress-guard` does not cover: an ops-class
+/// `Agent` call (SU-21) and a `SendMessage` to a secondary user (SU-3).
+/// What: runs `trusty-architect-hooks` with no verb, as the settings entry
+/// does, over PreToolUse JSON on stdin (secondary user `zz`, session
+/// `tm-a`). Live request: a `vercel-ops` Agent call is denied (SU-14, the
+/// architect role's ops rule), a `research` Agent call is allowed, and a
+/// `SendMessage` to `zz` is denied (SU-10). No live request: a `SendMessage`
+/// to `zz` must be denied with SU-3, one to a stranger is allowed. The SU-21
+/// and SU-3 rules live in the `--role pm` branch, which the router runs
+/// after the `architect` role since #12286 (owner ruling D5d).
+/// Each deny is the PreToolUse deny document with exit 0.
+/// Test: this test.
+// See #12286
+#[test]
+fn hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user() {
+    let ops = pre_tool_call(
+        "Agent",
+        &json!({"subagent_type": "vercel-ops", "prompt": "x"}),
+    );
+    let research = pre_tool_call(
+        "Agent",
+        &json!({"subagent_type": "research", "prompt": "x"}),
+    );
+    let to_user = pre_tool_call("SendMessage", &json!({"to": "zz", "message": "hello"}));
+    let to_stranger = pre_tool_call(
+        "SendMessage",
+        &json!({"to": "fx-other", "message": "hello"}),
+    );
+    let (_live, w) = world(true);
+
+    let out = bin(HOOKS, &[], &ops, &w, &[]);
+    let (verdict, reason) = decision(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "ops agent: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(verdict, "deny", "ops agent: {}", text(&out.stdout));
+    assert!(
+        reason.contains("SU-14 ops is excluded always"),
+        "ops agent: {reason}"
+    );
+
+    let out = bin(HOOKS, &[], &research, &w, &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        decision(&out).0,
+        "",
+        "control, research agent: {}",
+        text(&out.stdout)
+    );
+
+    let out = bin(HOOKS, &[], &to_user, &w, &[]);
+    let (verdict, reason) = decision(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "live send: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(verdict, "deny", "live send to zz: {}", text(&out.stdout));
+    assert!(reason.contains("SU-10"), "live send to zz: {reason}");
+
+    let (_idle, w) = world(false);
+    let out = bin(HOOKS, &[], &to_stranger, &w, &[]);
+    assert_eq!(
+        decision(&out).0,
+        "",
+        "control, stranger: {}",
+        text(&out.stdout)
+    );
+
+    let out = bin(HOOKS, &[], &to_user, &w, &[]);
+    let (verdict, reason) = decision(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "idle send: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        verdict,
+        "deny",
+        "SU-3: SendMessage to a registered secondary user with no live request is allowed \
+         by the routed hook (decide_pm runs only for --role pm; route.rs run_guard passes \
+         --role architect); stdout {:?}",
+        text(&out.stdout)
+    );
+    assert!(reason.contains("SU-3"), "idle send to zz: {reason}");
+}
+
+/// Why: #12286 (D5d) keeps the guard fail-closed when the router runs the
+/// `pm` role: its rules apply with no live request, so a call too malformed
+/// to judge must be denied then too, not allowed.
+/// What: no live request; a routed PreToolUse whose `tool_input` is not an
+/// object is denied with the SU-20 malformed-call reason, exit 0. The
+/// standalone `pre-tool --role architect` entry still allows it (its Dc6
+/// short-circuit is unchanged).
+/// Test: this test.
+// See #12286
+#[test]
+fn the_routed_hook_denies_a_malformed_call_with_no_live_request() {
+    let bad = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": "x"})
+        .to_string();
+    let (routed, named) = both(false, &bad, &PRE, &[]);
+    let (verdict, reason) = decision(&routed);
+    assert_eq!(routed.status.code(), Some(0), "{}", text(&routed.stderr));
+    assert_eq!(verdict, "deny", "malformed, idle: {}", text(&routed.stdout));
+    assert!(reason.contains("SU-20 malformed hook call"), "{reason}");
+    assert_eq!(
+        (text(&named.stdout), named.status.code()),
+        (String::new(), Some(0))
+    );
+}
+
+/// A `fakebin` in `w` whose `tmux` exits 1, and a PATH that finds it first,
+/// so the guard's session lookup (`TMUX_PANE` then tmux) fails.
+fn failing_tmux_path(w: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = w.join("fakebin");
+    std::fs::create_dir_all(&fake).expect("mkdir");
+    let tmux = fake.join("tmux");
+    std::fs::write(&tmux, "#!/bin/sh\nexit 1\n").expect("write");
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    format!(
+        "{}:{}",
+        fake.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+/// The Architect's replies to live requester `zz` on its own channel `sp`.
+fn replies() -> [String; 2] {
+    [
+        pre_tool_call(
+            "mcp__slack-mcp__slack_send_message",
+            &json!({"channel_id": "sp", "text": "done"}),
+        ),
+        pre_tool_call(
+            "mcp__gchat-mcp__gchat_answer",
+            &json!({"space": "sp", "text": "done"}),
+        ),
+    ]
+}
+
+/// Why: #12286 Architect requirement: running the `pm` role in the routed
+/// hook must not refuse the Architect's own reply to a secondary user when
+/// that role's session lookup fails or names another session.
+/// What: a live request from `zz`; a Slack and a Google Chat reply to the
+/// requester's channel `sp` are allowed (empty stdout, exit 0) when the
+/// lookup fails (no session variable, `TMUX_PANE` set, tmux exits 1) and
+/// when it names a PM session (`SECONDARY_GUARD_SESSION=tm-proj-01`). The
+/// `architect` role's SU-19 allow decides; the `pm` role does not run.
+/// Test: this test.
+// See #12286
+#[test]
+fn the_architect_reply_stays_allowed_when_the_session_lookup_fails() {
+    let (_live, w) = world(true);
+    let path = failing_tmux_path(&w);
+    let failed = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-0/default,1,0"),
+        ("TMUX_PANE", "%1"),
+    ];
+    let pm = [("SECONDARY_GUARD_SESSION", "tm-proj-01")];
+    for (variant, env) in [("lookup fails", &failed[..]), ("pm session", &pm[..])] {
+        for reply in replies() {
+            let out = bin(HOOKS, &[], &reply, &w, env);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{variant}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(
+                text(&out.stdout),
+                "",
+                "{variant}: the Architect's reply {reply} was refused"
+            );
+        }
+    }
+}
+
+/// Why: #12286 Fail-Open Check for the reply allow: it must come from the
+/// live request, never from a failed session lookup.
+/// What: no live request and a failing lookup (as above); the same replies
+/// and a `SendMessage` to `zz` are each denied with SU-3, exit 0.
+/// Test: this test.
+// See #12286
+#[test]
+fn a_failed_session_lookup_with_no_live_request_still_denies_su3() {
+    let (_idle, w) = world(false);
+    let path = failing_tmux_path(&w);
+    let env = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-0/default,1,0"),
+        ("TMUX_PANE", "%1"),
+    ];
+    let send = pre_tool_call("SendMessage", &json!({"to": "zz", "message": "hello"}));
+    let [slack, gchat] = replies();
+    for call in [slack, gchat, send] {
+        let out = bin(HOOKS, &[], &call, &w, &env);
+        let (verdict, reason) = decision(&out);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(verdict, "deny", "{call}: {}", text(&out.stdout));
+        assert!(reason.contains("SU-3"), "{call}: {reason}");
+    }
+}
+
+/// Why: #12286 critic MEDIUM: with no live request, a PM session that could
+/// write `current.json` would forge one, and the `architect` role would then
+/// allow a channel reply that SU-3 denies.
+/// What: no live request, no session name; Write, Edit, MultiEdit and
+/// NotebookEdit on the users directory's `current.json`, by its full path
+/// and by a `local/users/current.json` suffix, are each denied with the
+/// SU-8 request-file reason, exit 0, and no `current.json` appears.
+/// Test: this test.
+// See #12286
+#[test]
+fn a_pm_session_cannot_forge_a_live_request() {
+    let (_idle, w) = world(false);
+    let exact = w.join("local/users/current.json");
+    let paths = [
+        exact.to_string_lossy().into_owned(),
+        "/elsewhere/local/users/current.json".to_owned(),
+    ];
+    for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+        for path in &paths {
+            let call = pre_tool_call(tool, &json!({"file_path": path, "content": "{}"}));
+            let out = bin(HOOKS, &[], &call, &w, &[]);
+            let (verdict, reason) = decision(&out);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{tool} {path}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(verdict, "deny", "{tool} {path}: {}", text(&out.stdout));
+            assert!(
+                reason.contains("SU-8 request file writes are"),
+                "{tool} {path}: {reason}"
+            );
+        }
+    }
+    assert!(!exact.exists(), "the hook created current.json");
+}
