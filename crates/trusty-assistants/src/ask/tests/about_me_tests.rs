@@ -471,7 +471,9 @@ fn the_system_prompt_points_at_about_me() {
     let tmp = tempfile::tempdir().unwrap();
     let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
     assert!(
-        prompt.contains("For your model, tools, limits or palace, call `about_me`; do not guess."),
+        prompt.contains(
+            "For your model, tools, limits or memory settings, call `about_me`; do not guess."
+        ),
         "{prompt}"
     );
     assert!(!prompt.contains(crate::agents::FALLBACK_MODEL), "{prompt}");

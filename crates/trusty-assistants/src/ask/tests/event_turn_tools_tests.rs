@@ -630,7 +630,7 @@ fn recall_name() -> String {
 /// `okg_search` receives it.
 fn palace() -> String {
     format!(
-        "Facts the owner told you earlier live in your memory palace. Call `{}` for them \
+        "Facts the owner told you earlier live in your memory. Call `{}` for them \
          before `{OKG_SEARCH_TOOL_NAME}`, and before you say you do not know.\n",
         recall_name()
     )
@@ -686,8 +686,10 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 
 /// The system prompt exactly as `ask/mod.rs` built it at 2fa2f34224, copied
 /// verbatim, except #13178's one change: the static "Apart from ..., your
-/// tools are read-only" line is now "You cannot run commands.", and #12795's:
-/// "you cannot edit an existing file" became the `replace` revise sentence;
+/// tools are read-only" line is now "You cannot run commands.", #12795's:
+/// "you cannot edit an existing file" became the `replace` revise sentence,
+/// and #13439's: the memory-wording rule follows the Primary OKG line and
+/// `about_me` is for "memory settings", not "palace";
 /// the pin for `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
@@ -695,6 +697,7 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
+         {memory_words}\
          You cannot run commands.\n\
          The one way to save a file is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
          draft or save a document, save it with that tool (markdown text only, never a \
@@ -702,7 +705,7 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          document, pass its title or OKG path as `source`: the tool copies the document's own \
          text. Never retype or paraphrase a document into `content`; `content` is only for \
          text you wrote.\n\
-         For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
+         For your model, tools, limits or memory settings, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
          For a local Trusty service or its health, call `service_directory`; do not guess.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
@@ -747,6 +750,11 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
          asked to schedule something, and never more than one.\n",
+        // #13439: describe memory in plain words; details only on request.
+        memory_words = "In your reply, describe your memory in plain words: never name a \
+         palace, drawer, OKG, internal id or tool name unless the user asks for details. When a \
+         memory tool fails, say so in the plain words of its first sentence, and share the part \
+         after `Details` only if the user asks for details.\n",
         // #12981: the instructions of this home's own skills; empty when none.
         skills = crate::ask::skills::skills_prompt(home),
         instructions = instructions.trim_end(),
