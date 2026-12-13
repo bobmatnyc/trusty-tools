@@ -55,6 +55,7 @@ mod presence_key_sandbox_8878;
 mod sandbox_opt_in_applied_8928;
 mod scratch_home_tmux_gate;
 mod scratch_root_tmux_gate;
+mod manager_digest_live_evo;
 mod session_manager_mvp;
 mod session_new_requires_a_local_path;
 // #10476: a bridge-spawned session records its parent; a bad parent is dropped.
