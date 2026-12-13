@@ -203,9 +203,9 @@ fn remaining(deps: &Deps) -> Duration {
 /// What: a `hooks::cli` verb's printed outcome and its swallowed error. The
 /// secondary guard (#12599 PR 2) runs, on PreToolUse, both its roles in one
 /// in-process call (#12286, owner ruling D5d:
-/// [`guard::pre_tool_both_roles`]; the first deny wins, the `architect`
-/// role's first), else its `prompt` command line (load-time `check` allows
-/// no other event). The guard keeps its
+/// [`guard::pre_tool_both_roles`]; the `architect` role decides when it is
+/// engaged, the `pm` role when it is inactive), else its `prompt` command
+/// line (load-time `check` allows no other event). The guard keeps its
 /// fail-closed wrapper; its wait is the process deadline's remainder
 /// ([`remaining`], at most `SECONDARY_GUARD_TIMEOUT`, default 4 s): a
 /// fault, a panic or a timeout is its own SU-20 deny on stdout, and it

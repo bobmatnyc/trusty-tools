@@ -558,3 +558,97 @@ fn the_routed_hook_denies_a_malformed_call_with_no_live_request() {
         (String::new(), Some(0))
     );
 }
+
+/// A `fakebin` in `w` whose `tmux` exits 1, and a PATH that finds it first,
+/// so the guard's session lookup (`TMUX_PANE` then tmux) fails.
+fn failing_tmux_path(w: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = w.join("fakebin");
+    std::fs::create_dir_all(&fake).expect("mkdir");
+    let tmux = fake.join("tmux");
+    std::fs::write(&tmux, "#!/bin/sh\nexit 1\n").expect("write");
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    format!(
+        "{}:{}",
+        fake.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+/// The Architect's replies to live requester `zz` on its own channel `sp`.
+fn replies() -> [String; 2] {
+    [
+        pre_tool_call(
+            "mcp__slack-mcp__slack_send_message",
+            &json!({"channel_id": "sp", "text": "done"}),
+        ),
+        pre_tool_call(
+            "mcp__gchat-mcp__gchat_answer",
+            &json!({"space": "sp", "text": "done"}),
+        ),
+    ]
+}
+
+/// Why: #12286 Architect requirement: running the `pm` role in the routed
+/// hook must not refuse the Architect's own reply to a secondary user when
+/// that role's session lookup fails or names another session.
+/// What: a live request from `zz`; a Slack and a Google Chat reply to the
+/// requester's channel `sp` are allowed (empty stdout, exit 0) when the
+/// lookup fails (no session variable, `TMUX_PANE` set, tmux exits 1) and
+/// when it names a PM session (`SECONDARY_GUARD_SESSION=tm-proj-01`). The
+/// `architect` role's SU-19 allow decides; the `pm` role does not run.
+/// Test: this test.
+// See #12286
+#[test]
+fn the_architect_reply_stays_allowed_when_the_session_lookup_fails() {
+    let (_live, w) = world(true);
+    let path = failing_tmux_path(&w);
+    let failed = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-0/default,1,0"),
+        ("TMUX_PANE", "%1"),
+    ];
+    let pm = [("SECONDARY_GUARD_SESSION", "tm-proj-01")];
+    for (variant, env) in [("lookup fails", &failed[..]), ("pm session", &pm[..])] {
+        for reply in replies() {
+            let out = bin(HOOKS, &[], &reply, &w, env);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{variant}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(
+                text(&out.stdout),
+                "",
+                "{variant}: the Architect's reply {reply} was refused"
+            );
+        }
+    }
+}
+
+/// Why: #12286 Fail-Open Check for the reply allow: it must come from the
+/// live request, never from a failed session lookup.
+/// What: no live request and a failing lookup (as above); the same replies
+/// and a `SendMessage` to `zz` are each denied with SU-3, exit 0.
+/// Test: this test.
+// See #12286
+#[test]
+fn a_failed_session_lookup_with_no_live_request_still_denies_su3() {
+    let (_idle, w) = world(false);
+    let path = failing_tmux_path(&w);
+    let env = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-0/default,1,0"),
+        ("TMUX_PANE", "%1"),
+    ];
+    let send = pre_tool_call("SendMessage", &json!({"to": "zz", "message": "hello"}));
+    let [slack, gchat] = replies();
+    for call in [slack, gchat, send] {
+        let out = bin(HOOKS, &[], &call, &w, &env);
+        let (verdict, reason) = decision(&out);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(verdict, "deny", "{call}: {}", text(&out.stdout));
+        assert!(reason.contains("SU-3"), "{call}: {reason}");
+    }
+}

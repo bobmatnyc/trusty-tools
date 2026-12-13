@@ -443,15 +443,16 @@ fn wrapped_pre_tool(
 /// role's rules (SU-3, SU-8, SU-21) as well as the `architect` role's, in
 /// one in-process call with no second guard run and no new setting.
 /// What: `pre-tool` with both roles over one parsed call, one clock and one
-/// audit row: the `architect` role first, then the `pm` role unless the
-/// first denies. The first deny wins; with none, the `architect` decision
-/// stands. The wait is `cap` (at most [`limit`]), as in [`run_within`].
+/// audit row: the `architect` role first, then the `pm` role only when the
+/// first is inactive (no live request). The `architect` role's allow or
+/// deny is final. The wait is `cap` (at most [`limit`]), as in [`run_within`].
 /// There is no Dc6 short-circuit: the `pm` rules need no live request, so
 /// a malformed call is the SU-20 deny even when none is live. No users
 /// directory, unreadable stdin, a fault, a panic or the timeout deny as
 /// the wrapper does.
 /// Test: `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user`,
 /// `the_routed_hook_denies_a_malformed_call_with_no_live_request`,
+/// `the_architect_reply_stays_allowed_when_the_session_lookup_fails`,
 /// `a_hung_or_faulting_guard_denies_through_the_router` (tests/hooks_guard.rs).
 pub(crate) fn pre_tool_both_roles(
     stdin: ReadStdin<'_>,
@@ -513,9 +514,16 @@ fn pre_tool(args: &[String], input: &[u8], d: &Path, opts: &Options) -> Outcome 
     decide_roles(input, d, opts, &[role])
 }
 
-/// `pre_tool`'s decision over `roles` in order: the first deny wins, else
-/// the first role's decision; only that one is audited, so a call denied by
-/// two roles counts once toward a burst (#12286).
+/// Why: one decision and one audit row per call, however many roles run
+/// (#12286): a call denied by two roles counts once toward a burst, and
+/// the Architect's reply to its live requester is not refused by the `pm`
+/// role when that role cannot read the session.
+/// What: `pre_tool`'s decision over `roles` in order: the first role that
+/// is not inactive decides (its allow or deny is final, later roles do not
+/// run); when every role is inactive, inactive. Only the deciding role's
+/// decision is audited.
+/// Test: `the_architect_reply_stays_allowed_when_the_session_lookup_fails`,
+/// `a_failed_session_lookup_with_no_live_request_still_denies_su3`.
 fn decide_roles(input: &[u8], d: &Path, opts: &Options, roles: &[Role]) -> Outcome {
     let sess = || session::current(opts);
     let run = || -> Result<_, PyErr> {
@@ -529,16 +537,15 @@ fn decide_roles(input: &[u8], d: &Path, opts: &Options, roles: &[Role]) -> Outco
             session: &sess,
             owner: &opts.owner,
         };
-        // #12286: a later role runs only while no earlier one has denied.
+        // #12286: the first engaged role decides. The `architect` role's
+        // allow exists only under a live request it grants (SU-19), so the
+        // `pm` role, and its session lookup, never overrule it.
         let mut chosen: Option<Decision> = None;
         for &role in roles {
             let dec = decide(&call, role, &g)?;
-            if dec.decision == "deny" {
+            if dec.decision != "inactive" {
                 chosen = Some(dec);
                 break;
-            }
-            if chosen.is_none() {
-                chosen = Some(dec);
             }
         }
         let dec = chosen.unwrap_or_else(Decision::inactive);
