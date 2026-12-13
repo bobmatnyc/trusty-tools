@@ -330,8 +330,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            // #12441: the memory-limit default is 25% of host RAM, clamped.
-            "b38719727540f36bb369f39d63afdb3ade72d233ef8f20d8d32711d1a5ca72dc",
+            // #12441: the two memory-limit defaults are 25% / 75% of host RAM.
+            "201d52dde9033faee3f43d3cc45ada2202e82a1d28c6fa7bc78743591b97c2fb",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

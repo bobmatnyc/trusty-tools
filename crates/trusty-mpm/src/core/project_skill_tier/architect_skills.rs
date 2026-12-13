@@ -297,6 +297,9 @@ const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
         // #12441: the text that gave the memory-limit default as 8192 MB; the
         // daemon sets 25% of host RAM at start (MemoryPolicy::detect).
         "5b5412b2531c682cfc56a1f26e64581e680f19aad3657cf0d44ec8ff9e4277e2",
+        // #12441: the text that gave the index-memory-limit default as
+        // memory-limit; the daemon sets 75% of host RAM at start.
+        "b38719727540f36bb369f39d63afdb3ade72d233ef8f20d8d32711d1a5ca72dc",
     ],
 };
 
