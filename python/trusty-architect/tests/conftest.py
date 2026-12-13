@@ -9,6 +9,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 
 @pytest.fixture(autouse=True)
+def _inbox_bin_stand_in(tmp_path_factory, monkeypatch):
+    """#13477: pm-notify.sh execs trusty-architect-inbox from PATH; with no Rust build here the
+    stand-in (tests/fake_inbox_bin.py) is first on PATH under that name."""
+    bindir = tmp_path_factory.mktemp("inbox-bin")
+    os.symlink(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_inbox_bin.py"),
+               bindir / "trusty-architect-inbox")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+@pytest.fixture(autouse=True)
 def _scratch_dashboard_root(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("DASHBOARD_ROOT", str(tmp_path_factory.mktemp("dashroot")))
 
