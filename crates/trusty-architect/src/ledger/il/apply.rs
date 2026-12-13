@@ -297,6 +297,7 @@ pub fn apply(
     if !packet.is_empty() {
         super::route::mark_applied(paths, &packet).map_err(IlError::Act)?;
     }
+    // See #12294: dashboard close not wired; hook killed at 5 s
     Ok(Applied {
         packet,
         replayed: false,

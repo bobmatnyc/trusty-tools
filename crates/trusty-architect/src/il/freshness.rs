@@ -67,10 +67,11 @@ pub fn fresh_checked(
 }
 
 /// The newest act's `str(ts)` and its time; or the first unreadable act log and one `cannot read` line per log.
-type NewestAct = Result<Option<(String, Option<f64>)>, (String, Vec<String>)>;
+pub(crate) type NewestAct = Result<Option<(String, Option<f64>)>, (String, Vec<String>)>;
 
 /// `newest_act`: the newest act, or the act logs that exist but cannot be read.
-fn newest_act(paths: &Paths, now: f64) -> NewestAct {
+// #12294: also read by `ledger::fresh::fresh`, the restart gate's `datg.py fresh`.
+pub(crate) fn newest_act(paths: &Paths, now: f64) -> NewestAct {
     let mut errors = Vec::new();
     let acts = read_acts_checked(paths, None, None, Some(1), now, &mut errors);
     if let Some((first, _)) = errors.first() {
@@ -104,7 +105,7 @@ fn py_eq_int(v: &Json, gap: i64) -> bool {
 }
 
 /// The gap rule once the write passed the floor and `--max-age`.
-fn gap_verdict(
+pub(crate) fn gap_verdict(
     st: &Json,
     written_at: &str,
     w: f64,

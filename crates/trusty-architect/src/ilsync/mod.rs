@@ -33,6 +33,7 @@
 //! `tests/ilsync_fail_closed.rs`.
 
 pub mod cli;
+pub mod close; // #12294: close_task and datg.close_on_dashboard (Architect b9538e34a3..9f42dfee19)
 pub mod docs;
 mod mirror; // #12294: run_mirror and --only, out of sync.rs
 mod owner_uncut; // #12294: owner_item_check.uncut and the PM-doc alerts (2b2096bf06)
