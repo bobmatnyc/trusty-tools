@@ -5,13 +5,21 @@
 //! read. Every case asserts its expected code; when `python3` is on PATH the
 //! same directory is also run through the bundled `datg.py` and the codes
 //! (and `fresh`'s one line) must match.
+//!
+//! #12294: `fresh` also applies the act-gap rule of `datg.py` at Architect
+//! `82c838b8b2` and `78fc1e2888` (an unreadable act log, or a SESSION block
+//! older than the newest act by more than the gap, is stale). The bundled
+//! `datg.py` predates it, so the gap cases compare against
+//! `$TRUSTY_ARCHITECT_DATG_PY` when it names a post-drift script, and replay
+//! the golden `tests/fixtures/fresh/golden.json` recorded at `78fc1e2888`
+//! without python3. `ready` keeps `datg_ready`'s rule: no act gap.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
-use trusty_architect::ledger::fresh::{fresh, ready, state_dir};
+use trusty_architect::ledger::fresh::{Verdict, fresh, ready, state_dir};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 /// (name, store dir, expected fresh code, expected ready code).
@@ -30,8 +38,13 @@ fn datg_py() -> PathBuf {
 
 /// `datg.py --state-dir <dir> <verb>`: (exit code, stdout), or `None` without python3.
 fn python(dir: &Path, verb: &str) -> Option<(i32, String)> {
+    python_at(&datg_py(), dir, verb)
+}
+
+/// [`python`] against the script at `script`.
+fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
     let out = Command::new("python3")
-        .arg(datg_py())
+        .arg(script)
         .args(["--project"])
         .arg(dir)
         .arg("--state-dir")
@@ -238,5 +251,199 @@ fn state_dir_picks_the_named_session_only_when_it_holds_a_state() -> R {
         base.join("tm-architect")
     );
     assert_eq!(state_dir(tmp.path(), None), base);
+    Ok(())
+}
+
+/// #12294: the `datg.py` carrying the act-gap rule (Architect `82c838b8b2`,
+/// `78fc1e2888`): `$TRUSTY_ARCHITECT_DATG_PY` when set, else the bundled copy;
+/// `None` (with a note) when the chosen script predates the rule.
+fn post_drift_datg_py() -> Option<PathBuf> {
+    let path = std::env::var_os("TRUSTY_ARCHITECT_DATG_PY").map_or_else(datg_py, PathBuf::from);
+    let text = fs::read_to_string(&path).ok()?;
+    if text.contains("def newest_act(") {
+        Some(path)
+    } else {
+        eprintln!(
+            "{}: no act-gap rule (pre-drift datg.py); gap parity against python not run",
+            path.display()
+        );
+        None
+    }
+}
+
+/// #12294: `f` equals post-drift `datg.py fresh` on `dir` (code and stdout line), when one runs.
+fn gap_parity(name: &str, dir: &Path, f: &Verdict) {
+    let Some(script) = post_drift_datg_py() else {
+        return;
+    };
+    if let Some((code, line)) = python_at(&script, dir, "fresh") {
+        assert_eq!(code, f.code, "{name}: fresh vs {}", script.display());
+        assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
+    }
+}
+
+/// Appends one `act` line with time `ts` to `dir`'s `log.jsonl`, as `datg.append_log` writes it.
+fn act_at(dir: &Path, ts: &str) -> R {
+    let p = dir.join("log.jsonl");
+    let mut text = fs::read_to_string(&p).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let rec =
+        json!({"ts": ts, "kind": "act", "session": "", "who": "architect", "what": "merged PR 1"});
+    text.push_str(&format!("{rec}\n"));
+    fs::write(p, text)?;
+    Ok(())
+}
+
+/// #12294: a SESSION block more than `FRESH_GAP_S` (3600 s) older than the newest act is stale.
+#[test]
+fn fresh_is_stale_when_session_written_at_trails_newest_act_by_over_gap() -> R {
+    let tmp = tempfile::tempdir()?;
+    // pm-small wrote at 09:10:14Z (`WRITTEN`); 10:11Z is 3646 s later, past the gap.
+    let past = copy(tmp.path(), "pm-small", "past-gap")?;
+    act_at(&past, "2026-10-21T10:11Z")?;
+    let f = fresh(&past, None, None, 0.0);
+    assert_eq!(f.code, 1, "{f:?}");
+    assert_eq!(
+        f.reasons,
+        [
+            "stale: SESSION block 60 min older than the newest act 2026-10-21T10:11Z; written_at=2026-10-21T09:10Z"
+        ]
+    );
+    // `datg_ready.op_ready` asks `datg_read.op_fresh`, which has no act rule.
+    assert_eq!(ready(&past, None, None, 0.0).code, 0);
+    gap_parity("past the gap", &past, &f);
+    // 10:10Z is 3586 s after the write: inside the gap.
+    let within = copy(tmp.path(), "pm-small", "within-gap")?;
+    act_at(&within, "2026-10-21T10:10Z")?;
+    let f = fresh(&within, None, None, 0.0);
+    assert_eq!(f.code, 0, "{f:?}");
+    gap_parity("within the gap", &within, &f);
+    Ok(())
+}
+
+/// #12294: an act log that exists but cannot be read may hold a newer act: stale (`78fc1e2888`).
+#[test]
+fn fresh_unreadable_act_log_is_stale() -> R {
+    let tmp = tempfile::tempdir()?;
+    let dir = copy(tmp.path(), "pm-small", "log-dir")?;
+    fs::remove_file(dir.join("log.jsonl"))?;
+    fs::create_dir(dir.join("log.jsonl"))?;
+    let f = fresh(&dir, None, None, 0.0);
+    assert_eq!(f.code, 1, "{f:?}");
+    assert_eq!(
+        f.reasons,
+        [format!(
+            "stale: act log unreadable: {}",
+            dir.join("log.jsonl").display()
+        )]
+    );
+    assert_eq!(
+        ready(&dir, None, None, 0.0).code,
+        0,
+        "ready reads no act log"
+    );
+    gap_parity("log.jsonl is a directory", &dir, &f);
+    // A rotated log that cannot be read is stale too; log.jsonl holds no act, so it is read.
+    let rot = copy(tmp.path(), "pm-small", "rotated-dir")?;
+    fs::create_dir(rot.join("log-20261020.jsonl"))?;
+    let f = fresh(&rot, None, None, 0.0);
+    assert_eq!(
+        f.reasons,
+        [format!(
+            "stale: act log unreadable: {}",
+            rot.join("log-20261020.jsonl").display()
+        )]
+    );
+    gap_parity("rotated log is a directory", &rot, &f);
+    Ok(())
+}
+
+/// #12294: a positive int `config.fresh_gap_s` replaces the 3600 s gap; any other value falls back.
+#[test]
+fn fresh_config_gap_overrides_default() -> R {
+    let tmp = tempfile::tempdir()?;
+    // 09:40Z is 1786 s after the write: fresh under the default gap.
+    let dir = copy(tmp.path(), "pm-small", "gap")?;
+    act_at(&dir, "2026-10-21T09:40Z")?;
+    assert_eq!(fresh(&dir, None, None, 0.0).code, 0);
+    edit_state(&dir, |st| st["config"]["fresh_gap_s"] = json!(1200))?;
+    let f = fresh(&dir, None, None, 0.0);
+    assert_eq!(f.code, 1, "{f:?}");
+    assert_eq!(
+        f.reasons,
+        [
+            "stale: SESSION block 29 min older than the newest act 2026-10-21T09:40Z; written_at=2026-10-21T09:10Z"
+        ]
+    );
+    gap_parity("config gap 1200", &dir, &f);
+    for bad in [
+        json!("1200"),
+        json!(0),
+        json!(-60),
+        json!(true),
+        json!(1.5),
+        Value::Null,
+    ] {
+        let shown = bad.to_string();
+        edit_state(&dir, move |st| st["config"]["fresh_gap_s"] = bad)?;
+        let f = fresh(&dir, None, None, 0.0);
+        assert_eq!(f.code, 0, "fresh_gap_s={shown}: {f:?}");
+        gap_parity(&format!("config gap {shown}"), &dir, &f);
+    }
+    Ok(())
+}
+
+/// #12294: `fresh` replays the `datg.py op_fresh` golden recorded at Architect
+/// `78fc1e2888` (`tests/fixtures/fresh/golden.json`, the act-gap freeze; `datg.py`
+/// is unchanged from there to `486272eaa7`). No python3 is needed.
+#[test]
+fn fresh_replays_the_act_gap_golden() -> R {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fresh/golden.json");
+    let g: Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+    let now = g["now"].as_f64().ok_or("now")?;
+    let (mut bad, mut ran) = (Vec::new(), 0);
+    for c in g["cases"].as_array().ok_or("cases")? {
+        let name = c["name"].as_str().ok_or("name")?;
+        // `fresh` takes epoch seconds; an unparsable `--since` is the CLI's own error.
+        let since = match c["since"].as_str() {
+            None => None,
+            Some("2026-12-02T22:30Z") => Some(1_796_250_600.0),
+            Some(s) => match s.parse::<f64>() {
+                Ok(v) => Some(v),
+                Err(_) => continue,
+            },
+        };
+        let t = tempfile::tempdir()?;
+        for (rel, body) in c["files"].as_object().ok_or("files")? {
+            let p = t.path().join(rel);
+            fs::create_dir_all(p.parent().ok_or("parent")?)?;
+            if body["dir"] == json!(true) {
+                fs::create_dir_all(&p)?;
+            } else {
+                fs::write(&p, body.as_str().ok_or("text")?)?;
+            }
+        }
+        let dir = t.path().join("proj/.trusty-mpm/datg");
+        let f = fresh(&dir, since, c["max_age"].as_f64(), now);
+        let want = &c["result"]["ok"];
+        let code = want[0].as_i64().ok_or("code")?;
+        let tmp = t.path().to_string_lossy().into_owned();
+        let line = f.reasons[0].replace(&tmp, "{tmp}");
+        ran += 1;
+        // A code-2 line carries the loader's own text; `--max-age` prints Python's float.
+        let check_line = code != 2 && c["max_age"].is_null();
+        if i64::from(f.code) != code || (check_line && want[1] != json!(line)) {
+            bad.push(format!("{name}: want {want}, got {} {line:?}", f.code));
+        }
+    }
+    assert!(ran >= 40, "{ran} cases replayed");
+    assert!(
+        bad.is_empty(),
+        "{} mismatches:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
     Ok(())
 }
