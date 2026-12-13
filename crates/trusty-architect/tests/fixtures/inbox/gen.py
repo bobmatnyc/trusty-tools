@@ -11,6 +11,8 @@ a path), the full freeze sha, and every script that ran with its blob id.
 from that repo's `python/trusty-architect/scripts/` at that sha (the port's
 source of truth, see #12320); their `source.scripts`
 entries name that repo and sha instead of the freeze.
+#13477: a `main` op runs `pm_intake.py ARGV` as a process (its own top-level
+usage, which exits 1); no `main` op appends, since that process has no pinned clock.
 """
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -89,6 +91,13 @@ def cli(argv):
     return {"stdout": name_ids(out.getvalue()), "stderr": name_ids(err.getvalue()), "code": code}
 
 
+def main_cli(argv):
+    """#13477: `python3 pm_intake.py ARGV` as a process, for its own top-level usage (`sys.exit(str)`, exit 1)."""
+    p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pm_intake.py"), *argv], capture_output=True,
+                       text=True, env=dict(os.environ, ARCHITECT_INBOX_DIR=INBOX), timeout=30)
+    return {"stdout": name_ids(p.stdout), "stderr": name_ids(p.stderr), "code": p.returncode}
+
+
 def iso(t):
     return pm_intake.iso(t)
 
@@ -156,6 +165,14 @@ OPS = [
     {"op": "cli", "argv": ["ack", "@last", "--outcome", "picked"], "now": NOW + 8220},
     {"op": "cli", "argv": ["receipt", "@last"], "now": NOW + 8230},
     {"op": "cli", "argv": ["pm-notify", "--kind", "blocker", "--session", "tm-x-02", "stuck"], "now": NOW + 8300, "inbox": "blocked"},
+    # #13477: pm_intake.py's own command line, which the exec shim hands to the binary unchanged.
+    {"op": "main", "argv": [], "now": NOW + 8400},
+    {"op": "main", "argv": ["bogus"], "now": NOW + 8400},
+    {"op": "main", "argv": ["-h"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt", "@1", "@2"], "now": NOW + 8400},
+    {"op": "main", "argv": ["notify"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt", "@last"], "now": NOW + 8400},
 ]
 
 
@@ -178,6 +195,8 @@ def run_ops():
                 os.environ["ARCHITECT_INBOX_DIR"] = INBOX
         elif op["op"] == "cli":
             row["got"] = cli([expand(a) for a in op["argv"]])
+        elif op["op"] == "main":
+            row["got"] = main_cli([expand(a) for a in op["argv"]])
         elif op["op"] == "inject":
             calls, script = [], list(op["sync"])
 

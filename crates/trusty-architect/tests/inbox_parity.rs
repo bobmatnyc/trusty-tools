@@ -225,7 +225,8 @@ fn inbox_cursor_matches_python_goldens() {
             sync: &sync,
         };
         let got = match op["op"].as_str().unwrap() {
-            "cli" => {
+            // #13477: `pm_intake.py ARGV` as a process; the exec shim hands ARGV to the binary unchanged.
+            "cli" | "main" => {
                 let argv: Vec<String> = op["argv"]
                     .as_array()
                     .unwrap()
@@ -303,6 +304,78 @@ fn inbox_cursor_matches_python_goldens() {
         failed.len(),
         failed.join("\n")
     );
+}
+
+/// `pm_intake.py`'s own usage error: `sys.exit(str)`, which exits 1 (#13477).
+const PY_USAGE_EXIT: i32 = 1;
+
+/// Why: C1 of #13477. `pm_intake.py` with no verb, an unknown verb or a
+/// `receipt` of the wrong arity exits 1 (`sys.exit(str)`), not argparse's 2,
+/// and no caller depends on 2; the exec shim passes argv through unchanged,
+/// so the binary must answer the same.
+/// What: every recorded `main` op that printed the top-level usage line
+/// exited [`PY_USAGE_EXIT`] in Python, and the port prints the same stderr,
+/// nothing on stdout, and exits [`PY_USAGE_EXIT`]. `notify` (the script's
+/// verb) reaches the `pm-notify` parser, whose argparse error exits 2.
+/// Test: this test.
+#[test]
+fn pm_intake_top_level_usage_exits_1_like_python() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("inbox");
+    std::fs::create_dir_all(&dir).unwrap();
+    let hook = |p: &Path| format!("NOTIFY_CMD {}", p.display());
+    let sync = Scripted {
+        replies: RefCell::new(Vec::new()),
+        calls: RefCell::new(Vec::new()),
+        ids: RefCell::new(Vec::new()),
+    };
+    let opts = Options {
+        checkout: None,
+        environ: vec![(
+            "ARCHITECT_INBOX_DIR".to_owned(),
+            dir.to_string_lossy().into_owned(),
+        )],
+        clock: Arc::new(FakeClock::new(0.0)),
+        hook_command: &hook,
+        sync: &sync,
+    };
+    let mut usage_cases = 0;
+    for row in golden()["ops"].as_array().unwrap() {
+        let op = &row["op"];
+        if op["op"] != "main" {
+            continue;
+        }
+        let argv: Vec<String> = op["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap().to_owned())
+            .collect();
+        if argv.first().map(String::as_str) == Some("notify") {
+            let out = run(&argv, &opts);
+            assert_eq!(out.code, 2, "{argv:?}: {}", out.stderr);
+            assert!(
+                out.stderr.starts_with("usage: pm-notify.sh"),
+                "{argv:?}: {}",
+                out.stderr
+            );
+            continue;
+        }
+        let want = row["got"]["stderr"].as_str().unwrap();
+        if !want.starts_with("usage: pm_intake.py notify") {
+            continue;
+        }
+        usage_cases += 1;
+        assert_eq!(row["got"]["code"], PY_USAGE_EXIT, "{argv:?}: golden");
+        // An `@N` id is not expanded: the usage path never reads the inbox.
+        let out = run(&argv, &opts);
+        assert_eq!(
+            (out.stdout.as_str(), out.stderr.as_str(), out.code),
+            ("", want, PY_USAGE_EXIT),
+            "{argv:?}"
+        );
+    }
+    assert!(usage_cases >= 5, "only {usage_cases} usage goldens");
 }
 
 /// A dashboard-db stand-in: records each argv after the prefix, answers one reply.

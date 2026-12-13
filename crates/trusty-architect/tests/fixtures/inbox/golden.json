@@ -1379,6 +1379,147 @@
     "pm-wake-alert.json": null,
     "pm-messages.jsonl": 19
    }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py notify --kind K --session S [--pr N --head SHA --urgent] text | receipt <id> | unread [--wake-only] | ack <id>... --outcome T [--no-reply-needed] | ack-through <id> --outcome T [--no-reply-needed] | push-due [--mark]\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [
+     "bogus"
+    ],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py notify --kind K --session S [--pr N --head SHA --urgent] text | receipt <id> | unread [--wake-only] | ack <id>... --outcome T [--no-reply-needed] | ack-through <id> --outcome T [--no-reply-needed] | push-due [--mark]\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [
+     "-h"
+    ],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py notify --kind K --session S [--pr N --head SHA --urgent] text | receipt <id> | unread [--wake-only] | ack <id>... --outcome T [--no-reply-needed] | ack-through <id> --outcome T [--no-reply-needed] | push-due [--mark]\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [
+     "receipt"
+    ],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py notify --kind K --session S [--pr N --head SHA --urgent] text | receipt <id> | unread [--wake-only] | ack <id>... --outcome T [--no-reply-needed] | ack-through <id> --outcome T [--no-reply-needed] | push-due [--mark]\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [
+     "receipt",
+     "@1",
+     "@2"
+    ],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py notify --kind K --session S [--pr N --head SHA --urgent] text | receipt <id> | unread [--wake-only] | ack <id>... --outcome T [--no-reply-needed] | ack-through <id> --outcome T [--no-reply-needed] | push-due [--mark]\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [
+     "notify"
+    ],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: the following arguments are required: --kind, --session, text\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "main",
+    "argv": [
+     "receipt",
+     "@last"
+    ],
+    "now": 1796048400.0
+   },
+   "got": {
+    "stdout": "acked @13: picked\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
   }
  ],
  "summary": [
