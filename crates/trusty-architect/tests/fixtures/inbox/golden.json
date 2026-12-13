@@ -50,13 +50,13 @@
    },
    "scripts/pm_cursor.py": {
     "repo": "trusty-tools",
-    "sha": "37fdedff8a98e4e26950b5ffd28191f15859873d",
+    "sha": "7a121259f21b4d05e44c8fc08d01aaaecedef8bc",
     "blob": "d8ce5b5bcda3b51a4d2ed3afdb817735d08e1de9"
    },
    "scripts/pm_intake.py": {
     "repo": "trusty-tools",
-    "sha": "37fdedff8a98e4e26950b5ffd28191f15859873d",
-    "blob": "6875e09fbad624d7c122febfc757519c8c36403b"
+    "sha": "7a121259f21b4d05e44c8fc08d01aaaecedef8bc",
+    "blob": "6f9d6c90511321d54769cc670eef3e51b9c54a2c"
    },
    "scripts/task_tag.py": {
     "repo": "architect",
@@ -913,7 +913,7 @@
     "now": 1796047000.0
    },
    "got": {
-    "stdout": "queued-local @11: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt @11)\n",
+    "stdout": "queued-local @11: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt @11)\n",
     "stderr": "",
     "code": 0
    },
@@ -971,7 +971,7 @@
     "now": 1796047002.0
    },
    "got": {
-    "stdout": "queued-local 297cac2511f8: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt 297cac2511f8)\n",
+    "stdout": "queued-local 297cac2511f8: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt 297cac2511f8)\n",
     "stderr": "",
     "code": 0
    },
@@ -998,7 +998,7 @@
     "now": 1796047003.0
    },
    "got": {
-    "stdout": "queued-local @12: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt @12)\n",
+    "stdout": "queued-local @12: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt @12)\n",
     "stderr": "",
     "code": 0
    },
@@ -1278,7 +1278,7 @@
     "now": 1796048200.0
    },
    "got": {
-    "stdout": "queued-local @13: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt @13)\n",
+    "stdout": "queued-local @13: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt @13)\n",
     "stderr": "",
     "code": 0
    },

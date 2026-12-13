@@ -164,14 +164,18 @@ def test_pm_notify_defaults_the_inbox_to_its_own_checkout(tmp_path):
     shim.chmod(0o755)
     (tmp_path / "bin").mkdir()
     fake = tmp_path / "bin" / "trusty-architect-inbox"
-    fake.write_text('#!/bin/sh\necho "$ARCHITECT_INBOX_DIR|$*"\nexit 3\n')
+    # One `[arg]` per argument, so a split, dropped or globbed argument shows.
+    fake.write_text('#!/bin/sh\nprintf "%s|" "$ARCHITECT_INBOX_DIR"\nfor a in "$@"; do printf "[%s]" "$a"; done\n'
+                    'echo\nexit 3\n')
     fake.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if k not in ("ARCHITECT_INBOX_DIR", "SUPERVISOR_INBOX_DIR")}
     env["PATH"] = f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin"
-    r = subprocess.run([str(shim), "--kind", "fyi", "a b"], capture_output=True, text=True, env=env,
+    odd = ["a  b", "*", "", "line one\nline two"]  # two spaces, a glob, empty, two lines
+    r = subprocess.run([str(shim), "--kind", "fyi", *odd], capture_output=True, text=True, env=env,
                        cwd=str(tmp_path / "scripts"))
     real = os.path.realpath(tmp_path)
-    assert (r.returncode, r.stdout) == (3, f"{real}/inbox|pm-notify --kind fyi a b\n")
+    args = "".join(f"[{a}]" for a in ["pm-notify", "--kind", "fyi", *odd])
+    assert (r.returncode, r.stdout) == (3, f"{real}/inbox|{args}\n")
 
 
 def test_different_decision_texts_from_one_session_both_wake(tmp_path):

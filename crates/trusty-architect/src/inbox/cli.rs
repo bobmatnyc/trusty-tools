@@ -213,9 +213,10 @@ fn notify(args: &[String], inbox: &Inbox, now: f64) -> Outcome {
         .chars()
         .take(12)
         .collect();
+    // #13477: the receipt hint names the Rust verb.
     outcome(
         format!(
-            "queued-local {mid}: appended to {}, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt {mid})\n",
+            "queued-local {mid}: appended to {}, delivery unconfirmed (not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt {mid})\n",
             path.display()
         ),
         String::new(),
