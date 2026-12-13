@@ -5,7 +5,7 @@
 //! ledger holds a fresh checkpoint. Only `datg.py` computed that verdict, so
 //! the gate needs it in Rust. `datg.py` itself stays Python (ruling Dpe).
 //! What: [`fresh`] and [`ready`] read a `datg` state directory (`state.json`
-//! plus the optional `stamp.json`) and return the same exit code `datg.py
+//! plus the optional `stamp.json`; [`fresh`] also the act logs, #12294) and return the same exit code `datg.py
 //! fresh` / `datg.py ready` print: 0 fresh/ready, 1 stale/not ready,
 //! 2 missing or unreadable. Read-only; never writes the store.
 //! Test: `tests/ledger_fresh.rs`.
@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::dashboard::ids::truthy;
+use crate::il::Json;
+use crate::il::Paths as IlPaths;
+use crate::il::freshness::{gap_verdict, newest_act};
 
 /// Session values `datg.py` treats as no value at all (`datg_store.VAGUE`).
 const VAGUE: [&str; 11] = [
@@ -101,15 +104,46 @@ fn parse_ts(v: Option<&Value>) -> Option<i64> {
     Some(days * 86_400 + n(11..13)? * 3_600 + n(14..16)? * 60 + n(17..19)?)
 }
 
-/// `datg.py fresh [--since EPOCH] [--max-age MIN]` against the store in `dir`.
-///
-/// Fresh when the session was written after the last recorded change
-/// (`stamp.json` `changed_epoch`, or `since`) and, with `max_age_min`, no
-/// older than that. A store that cannot be read is code 2, never fresh.
+/// Why: the restart gate asks `datg.py fresh`, which since Architect
+/// `82c838b8b2`/`78fc1e2888` also fails a SESSION block the act log has
+/// outrun, and an act log it cannot read (#12294).
+/// What: `datg.py fresh [--since EPOCH] [--max-age MIN]` against the store in
+/// `dir`. Fresh when the session was written after the last recorded change
+/// (`stamp.json` `changed_epoch`, or `since`), with `max_age_min` no older
+/// than that, and no older than the newest act by more than the gap
+/// (`FRESH_GAP_S`, 3600 s; a positive int `config.fresh_gap_s` overrides).
+/// An act log that exists but cannot be read is stale. A store that cannot be
+/// read is code 2, never fresh. The stderr notes `datg.py` prints are dropped.
+/// Test: `fresh_is_stale_when_session_written_at_trails_newest_act_by_over_gap`,
+/// `fresh_unreadable_act_log_is_stale`, `fresh_config_gap_overrides_default`,
+/// `fresh_replays_the_act_gap_golden`.
 pub fn fresh(dir: &Path, since: Option<f64>, max_age_min: Option<f64>, now: f64) -> Verdict {
+    verdict(dir, since, max_age_min, now, true)
+}
+
+/// `op_fresh`; `acts` adds the act-log rules of `datg.op_fresh` (#12294). Without
+/// them it is `datg_read.op_fresh`, the one `datg_ready.op_ready` reads.
+fn verdict(
+    dir: &Path,
+    since: Option<f64>,
+    max_age_min: Option<f64>,
+    now: f64,
+    acts: bool,
+) -> Verdict {
     let st = match load_state(dir) {
         Ok(st) => st,
         Err(e) => return Verdict::new(2, format!("unreadable: {e}")),
+    };
+    // #12294: an act log that exists but cannot be read may hold a newer act: stale (datg.py 1630-1634).
+    let act = if acts {
+        match newest_act(&IlPaths::at(dir.to_path_buf()), now) {
+            Ok(a) => a,
+            Err((first, _)) => {
+                return Verdict::new(1, format!("stale: act log unreadable: {first}"));
+            }
+        }
+    } else {
+        None
     };
     let empty = Map::new();
     let ses = st
@@ -155,7 +189,22 @@ pub fn fresh(dir: &Path, since: Option<f64>, max_age_min: Option<f64>, now: f64)
     if let Some(max) = max_age_min.filter(|m| now - w > m * 60.0) {
         return Verdict::new(1, format!("stale: write older than {max} min; {info}"));
     }
+    if let Some(a) = act {
+        // #12294: the SESSION block may trail the newest act by the gap only (datg.py 1648-1657).
+        let written_at = ses
+            .get("written_at")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let (code, msg) = gap_verdict(&il_state(&st), written_at, w, a, &info, &mut Vec::new());
+        return Verdict::new(code, msg);
+    }
     Verdict::new(0, format!("fresh: {info}"))
+}
+
+/// The state as [`gap_verdict`] reads it: only `config` matters there.
+fn il_state(st: &Map<String, Value>) -> Json {
+    // serde_json wrote this text, so it parses; an empty object reads as no config (the default gap).
+    Json::parse(&Value::Object(st.clone()).to_string()).unwrap_or(Json::Obj(Vec::new()))
 }
 
 /// `_placeholder`: no value, under 3 characters, a vague word or the seeded marker.
@@ -280,7 +329,8 @@ pub fn ready(dir: &Path, since: Option<f64>, max_age_min: Option<f64>, now: f64)
             .to_owned()
         })
         .collect();
-    let f = fresh(dir, since, max_age_min, now);
+    // #12294: `datg_ready` reads `datg_read.op_fresh`, which has no act rule.
+    let f = verdict(dir, since, max_age_min, now, false);
     match f.code {
         0 => {}
         2 => {

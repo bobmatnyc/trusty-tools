@@ -9,7 +9,8 @@
 //! every `IL-REJECT ...` line on stdout for a grammar, planning or dry-run refusal,
 //! and log one `reject` metrics row per line (#12294, #13005); a write the ledger
 //! refuses past the dry run exits 2 as `ilio: <msg>`. `record`
-//! is not ported. `apply` writes the ledger only (see `apply.rs`). #12502: an
+//! is not ported. `apply` writes the ledger (see `apply.rs`), then closes each `ar-T`
+//! task it closed on the dashboard, bounded (#12294, `crate::ilsync::close`). #12502: an
 //! accepted `check` or `apply` prints its `IL-WARN LONG` lines on stderr.
 //! Test: `tests/il_ilio.rs`.
 
@@ -169,7 +170,20 @@ fn stdin_verb(
             }
             let who = cx.env.get("ILIO_WHO").unwrap_or("tm-architect").to_owned();
             let mut ctx = cx.ctx();
-            let msg = apply_block(ledger, &mut ctx, text, &who, no_dash)?;
+            let (msg, evs) = apply_block(ledger, &mut ctx, text, &who, no_dash)?;
+            // #12294: an `ar-T` close reaches the dashboard now; the sync lock is tried once and
+            // every call is bounded, as `ilio.apply_block` passes `wait_s=0` (ilio.py 596-605).
+            let env = |k: &str| cx.env.get(k).map(str::to_owned);
+            let lines = crate::ilsync::close::close_from_env(
+                &env,
+                cx.clock,
+                &ledger.paths,
+                &evs,
+                Some(std::time::Duration::ZERO),
+            );
+            for line in &lines {
+                cx.out.eprintln(line);
+            }
             cx.out.println(&msg);
             warn(cx, "apply", text);
             cx.flush_warnings(&ctx, "datg");
