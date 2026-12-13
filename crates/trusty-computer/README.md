@@ -135,7 +135,7 @@ A relaunched app has a new pid and needs a rescope.
 
 A grant covers the default tools only. Every other tool needs its name in
 `--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
-scroll at a coordinate), `window_management` (focus, move, resize),
+scroll at a coordinate), `modified_click` (a coordinate click holding modifiers; off unless named, never implied by `coordinate_input`), `window_management` (focus, move, resize),
 `clipboard_read`, `clipboard_write`, `app_quit`, `list_displays` and `zoom_window`. The driver tools are
 `type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
 `get_session`, `list_sessions`, `start_session`, `end_session` and
@@ -201,7 +201,7 @@ stops the daemon and exits the broker.
 | `computer_hotkey` | A chord to the granted app, same refusals. |
 | `computer_launch` | Launch the granted bundle id in the background. |
 | `computer_invoke_menu` | Invoke a menu item by its label path (2 to 16 labels, a menu and an item, each up to 200 characters), when the grant names `invoke_menu`. The path must be one `computer_read` listed; the Apple and app menus and the denied labels are never listed. Activates the target app. |
-| `computer_click_at` | Left click at a window-local point (top-left origin), when the grant names `coordinate_input`. Refused unless the point lies inside the window's frame, read just before the click. |
+| `computer_click_at` | Left click at a window-local point (top-left origin), when the grant names `coordinate_input`. Refused unless the point lies inside the window's frame, read just before the click. Optional `modifiers`, only when the grant also names `modified_click` (else refused `modified_click_not_granted`): 1 to 3 of `cmd`, `shift`, `option` (aliases folded; `ctrl` and every other key refused `modifier_not_allowed`, a malformed list `bad_modifiers`). A modified click is delivered in the foreground: it activates the app and is refused unless the granted window is on top at the point. Element tools still refuse any modifier (`no_modifiers`). Counted. |
 | `computer_drag` | Left-button drag between two window-local points, when the grant names `coordinate_input`. Both points must lie inside the window's frame. Refused `drag_blocked_window_not_on_top` unless the granted window is on screen and nothing is in front of it on the drag path; activates the target app and restores the prior app. See "Known gaps" for notifications. |
 | `computer_focus` | Bring the granted window to the front, when the grant names `window_management`. Refused unless the window is the granted one and the daemon lists it under the granted pid. Takes the foreground from the user's current app. |
 | `computer_move_window` | Move the granted window's top-left corner to x, y in desktop points (-16384 to 16384), size kept; same grant flag and refusals as `computer_focus`. |
