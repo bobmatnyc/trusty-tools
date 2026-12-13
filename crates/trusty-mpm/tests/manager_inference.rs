@@ -512,3 +512,81 @@ async fn manager_digest_live_provider() {
     // are non-panicking. Assert only that the surface answered.
     assert!(resp.status().is_success() || resp.status().is_server_error());
 }
+
+/// Why: live proof that the production digest path honours
+/// `TRUSTY_MANAGER_DIGEST_MODEL` and reaches a local OpenAI-compatible server
+/// (EVO lemonade over an ssh tunnel on 127.0.0.1:13305) while chat/route_task
+/// keep the shared manager model. See Bob ruling D2n (2026-12-13).
+/// What: sets the digest model and `OLLAMA_HOST` in this process only, builds a
+/// fresh `DaemonState` (production `ManagerInference::provision`), seeds
+/// real-shaped portfolio state, calls the real digest route over loopback HTTP,
+/// and prints only `generated_by`, `model` and elapsed ms.
+/// Test: itself; run with `--ignored --nocapture manager_digest_live_evo_digest_model`.
+#[tokio::test]
+#[ignore = "live: EVO tunnel"]
+async fn manager_digest_live_evo_digest_model() {
+    use trusty_mpm::daemon::manager::inference::{DIGEST_MODEL_ENV, resolve_manager_model};
+    const DIGEST_MODEL: &str = "ollama/Qwen4-35B-A3B-Q4";
+    // SAFETY: run alone by name; set before the state reads the env at provision.
+    unsafe {
+        std::env::set_var(DIGEST_MODEL_ENV, DIGEST_MODEL);
+        std::env::set_var("OLLAMA_HOST", "http://127.0.0.1:13305");
+    }
+    let state = fresh_state().await;
+    register_project(&state, "alpha", "https://github.com/acme/alpha").await;
+    register_project(&state, "beta", "https://github.com/acme/beta").await;
+    seed_session(
+        &state,
+        "https://github.com/acme/alpha",
+        "fix flaky pm_guard test",
+    )
+    .await;
+    seed_session(
+        &state,
+        "https://github.com/acme/beta",
+        "port digest model setting",
+    )
+    .await;
+    seed_deliverable(&state, "alpha", DeliverableStatus::Blocked).await;
+    seed_deliverable(&state, "beta", DeliverableStatus::InProgress).await;
+
+    // Isolation: chat/route_task still resolve the shared manager model.
+    let manager = state.manager_state();
+    let inference = manager.inference();
+    let shared = resolve_manager_model();
+    assert_eq!(inference.model(), shared);
+    assert_ne!(inference.model(), DIGEST_MODEL);
+    if let Ok((m, _)) = inference.resolve() {
+        assert_eq!(
+            m, shared,
+            "chat/route_task resolve must keep the manager model"
+        );
+    }
+    let (digest_model, _) = inference.resolve_for_digest().expect("digest adapter");
+    assert_eq!(digest_model, DIGEST_MODEL);
+    println!("isolation: chat/route_task model={shared} digest model={digest_model}");
+
+    let base = serve(Arc::clone(&state)).await;
+    let started = std::time::Instant::now();
+    let resp = reqwest::Client::new()
+        .get(format!("{base}/api/v1/manager/digest?scope=portfolio"))
+        .send()
+        .await
+        .unwrap();
+    let elapsed = started.elapsed().as_millis();
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap();
+    println!(
+        "status={status} generated_by={} model={} elapsed_ms={elapsed}",
+        body["generated_by"], body["model"]
+    );
+    assert_eq!(body["generated_by"], "llm", "error={}", body["error"]);
+    assert!(
+        body["model"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Qwen4-35B-A3B-Q4"),
+        "model={}",
+        body["model"]
+    );
+}
