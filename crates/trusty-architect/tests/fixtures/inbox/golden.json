@@ -50,12 +50,12 @@
    },
    "scripts/pm_cursor.py": {
     "repo": "trusty-tools",
-    "sha": "7a121259f21b4d05e44c8fc08d01aaaecedef8bc",
+    "sha": "9a363295a616af4bfebf20075219f4b00f4b5480",
     "blob": "d8ce5b5bcda3b51a4d2ed3afdb817735d08e1de9"
    },
    "scripts/pm_intake.py": {
     "repo": "trusty-tools",
-    "sha": "7a121259f21b4d05e44c8fc08d01aaaecedef8bc",
+    "sha": "9a363295a616af4bfebf20075219f4b00f4b5480",
     "blob": "6f9d6c90511321d54769cc670eef3e51b9c54a2c"
    },
    "scripts/task_tag.py": {
