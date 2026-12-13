@@ -427,3 +427,134 @@ fn a_hung_tmux_lookup_still_denies_within_the_guard_deadline() {
     );
     eprintln!("a_hung_tmux_lookup: wall {took:?}");
 }
+
+/// A PreToolUse payload the way Claude Code sends it: the tool and its input.
+fn pre_tool_call(tool: &str, input: &Value) -> String {
+    json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input}).to_string()
+}
+
+/// The `permissionDecision` and its reason from a PreToolUse hook document.
+fn decision(out: &Output) -> (String, String) {
+    let doc: Value = serde_json::from_str(&text(&out.stdout)).unwrap_or(Value::Null);
+    let h = &doc["hookSpecificOutput"];
+    let get = |k: &str| h[k].as_str().unwrap_or_default().to_owned();
+    (get("permissionDecision"), get("permissionDecisionReason"))
+}
+
+/// Why: #12286 (W2f) closes once the Architect's hook program, the route
+/// the D4x ruling chose over a `tm hook --secondary-guard` switch, is shown
+/// to deny what `tm hook --egress-guard` does not cover: an ops-class
+/// `Agent` call (SU-21) and a `SendMessage` to a secondary user (SU-3).
+/// What: runs `trusty-architect-hooks` with no verb, as the settings entry
+/// does, over PreToolUse JSON on stdin (secondary user `zz`, session
+/// `tm-a`). Live request: a `vercel-ops` Agent call is denied (SU-14, the
+/// architect role's ops rule), a `research` Agent call is allowed, and a
+/// `SendMessage` to `zz` is denied (SU-10). No live request: a `SendMessage`
+/// to `zz` must be denied with SU-3, one to a stranger is allowed. The SU-21
+/// and SU-3 rules live in the `--role pm` branch only, which the router
+/// never runs, so the SU-3 step fails today (see the assertion message).
+/// Each deny is the PreToolUse deny document with exit 0.
+/// Test: this test.
+// See #12286
+#[test]
+fn hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user() {
+    let ops = pre_tool_call(
+        "Agent",
+        &json!({"subagent_type": "vercel-ops", "prompt": "x"}),
+    );
+    let research = pre_tool_call(
+        "Agent",
+        &json!({"subagent_type": "research", "prompt": "x"}),
+    );
+    let to_user = pre_tool_call("SendMessage", &json!({"to": "zz", "message": "hello"}));
+    let to_stranger = pre_tool_call(
+        "SendMessage",
+        &json!({"to": "fx-other", "message": "hello"}),
+    );
+    let (_live, w) = world(true);
+
+    let out = bin(HOOKS, &[], &ops, &w, &[]);
+    let (verdict, reason) = decision(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "ops agent: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(verdict, "deny", "ops agent: {}", text(&out.stdout));
+    assert!(
+        reason.contains("SU-14 ops is excluded always"),
+        "ops agent: {reason}"
+    );
+
+    let out = bin(HOOKS, &[], &research, &w, &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        decision(&out).0,
+        "",
+        "control, research agent: {}",
+        text(&out.stdout)
+    );
+
+    let out = bin(HOOKS, &[], &to_user, &w, &[]);
+    let (verdict, reason) = decision(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "live send: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(verdict, "deny", "live send to zz: {}", text(&out.stdout));
+    assert!(reason.contains("SU-10"), "live send to zz: {reason}");
+
+    let (_idle, w) = world(false);
+    let out = bin(HOOKS, &[], &to_stranger, &w, &[]);
+    assert_eq!(
+        decision(&out).0,
+        "",
+        "control, stranger: {}",
+        text(&out.stdout)
+    );
+
+    let out = bin(HOOKS, &[], &to_user, &w, &[]);
+    let (verdict, reason) = decision(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "idle send: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        verdict,
+        "deny",
+        "SU-3: SendMessage to a registered secondary user with no live request is allowed \
+         by the routed hook (decide_pm runs only for --role pm; route.rs run_guard passes \
+         --role architect); stdout {:?}",
+        text(&out.stdout)
+    );
+    assert!(reason.contains("SU-3"), "idle send to zz: {reason}");
+}
+
+/// Why: #12286 (D5d) keeps the guard fail-closed when the router runs the
+/// `pm` role: its rules apply with no live request, so a call too malformed
+/// to judge must be denied then too, not allowed.
+/// What: no live request; a routed PreToolUse whose `tool_input` is not an
+/// object is denied with the SU-20 malformed-call reason, exit 0. The
+/// standalone `pre-tool --role architect` entry still allows it (its Dc6
+/// short-circuit is unchanged).
+/// Test: this test.
+// See #12286
+#[test]
+fn the_routed_hook_denies_a_malformed_call_with_no_live_request() {
+    let bad = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": "x"})
+        .to_string();
+    let (routed, named) = both(false, &bad, &PRE, &[]);
+    let (verdict, reason) = decision(&routed);
+    assert_eq!(routed.status.code(), Some(0), "{}", text(&routed.stderr));
+    assert_eq!(verdict, "deny", "malformed, idle: {}", text(&routed.stdout));
+    assert!(reason.contains("SU-20 malformed hook call"), "{reason}");
+    assert_eq!(
+        (text(&named.stdout), named.status.code()),
+        (String::new(), Some(0))
+    );
+}

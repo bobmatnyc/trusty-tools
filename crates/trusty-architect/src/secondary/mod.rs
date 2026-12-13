@@ -10,7 +10,8 @@
 //! the audit trail and burst suspension in `audit`, intake and prompt
 //! tagging in `intake`, the reply filter and retention in `reply`. Nothing
 //! here sends a message or touches a channel.
-//! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs).
+//! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs),
+//! `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user` (tests/hooks_guard.rs).
 
 mod audit;
 mod bash;
