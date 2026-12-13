@@ -222,10 +222,23 @@ fn recipients(inp: &PyValue) -> Vec<String> {
     out
 }
 
+/// Why: `_decide_pm`, which the routed hook now runs on every call (#12286).
+/// What: inactive in the Architect session, else [`pm_rules`]. The session
+/// is asked only when a rule would deny: the rules only read files, so the
+/// answer is the script's, and a call no rule denies costs no tmux spawn.
+/// Test: the `pm-*` goldens (`pm-architect-session`),
+/// `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user`.
 fn decide_pm(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr> {
-    if (g.session)() == ARCHITECT_SESSION {
+    // #12286: rules first, session second; same result, fewer lookups.
+    let d = pm_rules(tool, inp, g)?;
+    if d.decision == "inactive" || (g.session)() == ARCHITECT_SESSION {
         return Ok(Decision::inactive());
     }
+    Ok(d)
+}
+
+/// The `pm` rules of `_decide_pm` after its session check.
+fn pm_rules(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr> {
     if WRITE_TOOLS.contains(&tool) {
         let fp = get(inp, "file_path").map_or_else(String::new, py_str);
         let exact = g.dir.join("registry.json").to_string_lossy().into_owned();

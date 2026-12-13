@@ -1,0 +1,2 @@
+Fixed
+- `trusty-architect-hooks` (no-verb PreToolUse routing) runs the secondary guard's `pm` role checks after its `architect` role checks, in the same in-process call, so a `SendMessage` or channel tool aimed at a registered secondary user is denied (SU-3) with or without a live request; the first deny wins and is the one audited. A routed call too malformed to judge is now denied (SU-20) with no live request too (#12286).

@@ -451,8 +451,8 @@ fn decision(out: &Output) -> (String, String) {
 /// architect role's ops rule), a `research` Agent call is allowed, and a
 /// `SendMessage` to `zz` is denied (SU-10). No live request: a `SendMessage`
 /// to `zz` must be denied with SU-3, one to a stranger is allowed. The SU-21
-/// and SU-3 rules live in the `--role pm` branch only, which the router
-/// never runs, so the SU-3 step fails today (see the assertion message).
+/// and SU-3 rules live in the `--role pm` branch, which the router runs
+/// after the `architect` role since #12286 (owner ruling D5d).
 /// Each deny is the PreToolUse deny document with exit 0.
 /// Test: this test.
 // See #12286
