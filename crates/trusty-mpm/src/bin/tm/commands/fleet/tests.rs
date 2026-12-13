@@ -1782,7 +1782,10 @@ fn the_live_page_shows_snapshot_age_and_build_error() {
     ] {
         assert!(page.contains(needle), "live.html lacks {needle:?}");
     }
-    assert!(!page.contains("bar.innerHTML"), "the error must not be HTML");
+    assert!(
+        !page.contains("bar.innerHTML"),
+        "the error must not be HTML"
+    );
 }
 
 /// #9997 AC5: a seed carrying one more skill writes it with no change to
