@@ -652,3 +652,41 @@ fn a_failed_session_lookup_with_no_live_request_still_denies_su3() {
         assert!(reason.contains("SU-3"), "{call}: {reason}");
     }
 }
+
+/// Why: #12286 critic MEDIUM: with no live request, a PM session that could
+/// write `current.json` would forge one, and the `architect` role would then
+/// allow a channel reply that SU-3 denies.
+/// What: no live request, no session name; Write, Edit, MultiEdit and
+/// NotebookEdit on the users directory's `current.json`, by its full path
+/// and by a `local/users/current.json` suffix, are each denied with the
+/// SU-8 request-file reason, exit 0, and no `current.json` appears.
+/// Test: this test.
+// See #12286
+#[test]
+fn a_pm_session_cannot_forge_a_live_request() {
+    let (_idle, w) = world(false);
+    let exact = w.join("local/users/current.json");
+    let paths = [
+        exact.to_string_lossy().into_owned(),
+        "/elsewhere/local/users/current.json".to_owned(),
+    ];
+    for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+        for path in &paths {
+            let call = pre_tool_call(tool, &json!({"file_path": path, "content": "{}"}));
+            let out = bin(HOOKS, &[], &call, &w, &[]);
+            let (verdict, reason) = decision(&out);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{tool} {path}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(verdict, "deny", "{tool} {path}: {}", text(&out.stdout));
+            assert!(
+                reason.contains("SU-8 request file writes are"),
+                "{tool} {path}: {reason}"
+            );
+        }
+    }
+    assert!(!exact.exists(), "the hook created current.json");
+}

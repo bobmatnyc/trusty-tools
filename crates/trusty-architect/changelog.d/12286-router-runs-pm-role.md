@@ -1,2 +1,3 @@
 Fixed
 - `trusty-architect-hooks` (no-verb PreToolUse routing) runs the secondary guard's `pm` role checks after its `architect` role checks, in the same in-process call, so a `SendMessage` or channel tool aimed at a registered secondary user is denied (SU-3) when no request is live; while one is live the `architect` role decides, so the Architect's reply to its requester stays allowed even when the `pm` role cannot read the session. One decision per call is audited. A routed call too malformed to judge is now denied (SU-20) with no live request too (#12286).
+- The `pm` role denies Write, Edit, MultiEdit and NotebookEdit on the users directory's `current.json` (SU-8, as for `registry.json`), so a PM session cannot forge a live request to unlock a channel reply (#12286).

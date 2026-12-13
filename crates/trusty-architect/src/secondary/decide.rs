@@ -237,17 +237,33 @@ fn decide_pm(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr
     Ok(d)
 }
 
-/// The `pm` rules of `_decide_pm` after its session check.
+/// The users-directory files only the Architect may edit (SU-8), each with
+/// the name its deny reason gives it.
+// #12286: `current.json` too; a forged live request would let the
+// `architect` role allow a channel reply the `pm` role's SU-3 denies.
+const ARCHITECT_ONLY_FILES: [(&str, &str); 2] = [
+    ("registry.json", "registry"),
+    ("current.json", "request file"),
+];
+
+/// Why: the `pm` rules of `_decide_pm` after its session check.
+/// What: SU-8 for a write tool on a file in [`ARCHITECT_ONLY_FILES`] (by
+/// its `local/users/` suffix or its path in the users directory), SU-21,
+/// then SU-3 and the registry's SU-20; else inactive.
+/// Test: the `pm-*` goldens,
+/// `a_pm_session_cannot_forge_a_live_request` (tests/hooks_guard.rs).
 fn pm_rules(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr> {
     if WRITE_TOOLS.contains(&tool) {
         let fp = get(inp, "file_path").map_or_else(String::new, py_str);
-        let exact = g.dir.join("registry.json").to_string_lossy().into_owned();
-        if fp.ends_with("local/users/registry.json") || fp == exact {
-            let why = format!(
-                "registry writes are {}-only; only tm-architect may edit it",
-                g.owner
-            );
-            return Ok(Decision::new("deny", "SU-8", &why));
+        for (file, label) in ARCHITECT_ONLY_FILES {
+            let exact = g.dir.join(file).to_string_lossy().into_owned();
+            if fp.ends_with(&format!("local/users/{file}")) || fp == exact {
+                let why = format!(
+                    "{label} writes are {}-only; only tm-architect may edit it",
+                    g.owner
+                );
+                return Ok(Decision::new("deny", "SU-8", &why));
+            }
         }
         return Ok(Decision::inactive());
     }
