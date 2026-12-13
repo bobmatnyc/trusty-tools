@@ -322,24 +322,62 @@ async fn run_in_policy(
     args: Value,
     replaces: Replaces,
 ) -> ToolResult {
+    match prepare(policy, tool, args, replaces) {
+        Ok(prepared) => run_prepared(socket, policy, prepared, replaces).await,
+        Err(refused) => ToolResult::err(refused),
+    }
+}
+
+/// A memory call checked and ready for the daemon: its method, its
+/// arguments, and a remember's [`args::WritePlan`].
+struct Prepared {
+    method: String,
+    args: Value,
+    plan: Option<args::WritePlan>,
+}
+
+/// Every check of `tool` with `args` that runs before the daemon is called.
+///
+/// Why: #13439 delta review — the ask path tells "refused before anything
+/// ran" from "may have run" by this phase, not by an error's wording.
+/// What: [`arguments`] and [`args::write_plan`], and the `replaces` grant;
+/// an `Err` means no daemon call was made.
+/// Test: `crate::ask::tests::memory_write_tests::a_save_with_a_malformed_fact_key_says_nothing_was_saved`,
+/// `replaces_needs_the_forget_grant_and_is_refused_before_any_write`.
+fn prepare(
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+    replaces: Replaces,
+) -> Result<Prepared, String> {
     // #13138: what a remember asked for, so its result states what was done.
     let plan = args::write_plan(&args);
-    let (method, args) = match arguments(policy, tool, args) {
-        Ok(value) => value,
-        Err(e) => return ToolResult::err(e),
-    };
+    let (method, args) = arguments(policy, tool, args)?;
     let plan = match plan {
         _ if method != "memory_remember" => None,
         // #13138: removing drawers needs the forget grant; refused before any write.
         Ok(plan) if !plan.replaces.is_empty() && replaces == Replaces::Refused => {
-            return ToolResult::err(
+            return Err(
                 "refused: replaces removes drawers, which needs the memory_forget permission; \
-                 nothing was saved",
+                 nothing was saved"
+                    .into(),
             );
         }
         Ok(plan) => Some(plan),
-        Err(e) => return ToolResult::err(e),
+        Err(e) => return Err(e),
     };
+    Ok(Prepared { method, args, plan })
+}
+
+/// The daemon part of [`run_in_policy`]: [`call`], then a remember's `replaces`.
+/// Test: `fact_key_writes_replace_and_plain_writes_accumulate`.
+async fn run_prepared(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    prepared: Prepared,
+    replaces: Replaces,
+) -> ToolResult {
+    let Prepared { method, args, plan } = prepared;
     let mut result = match call(socket, policy, &method, args).await {
         Ok(result) => result,
         // #13235: removed, but its audit record was lost; never a plain failure.
@@ -406,6 +444,26 @@ pub(crate) async fn execute_in_palace(
     tool: &str,
     args: Value,
 ) -> ToolResult {
+    match try_in_palace(socket, assistant, palace, tool, args).await {
+        Ok(result) => result,
+        Err(refused) => ToolResult::err(refused),
+    }
+}
+
+/// [`execute_in_palace`], with a refusal before the daemon call as `Err`.
+///
+/// Why: #13439 delta review — a save refused before any write must say
+/// nothing was saved, whatever its error says; `Ok` holds every result,
+/// an error included, of a call that reached [`call`].
+/// Test: `crate::ask::tests::memory_write_tests::a_save_with_a_malformed_fact_key_says_nothing_was_saved`,
+/// `crate::ask::tests::memory_write_tests::a_save_with_an_unknown_outcome_still_cannot_confirm`.
+pub(crate) async fn try_in_palace(
+    socket: &std::path::Path,
+    assistant: &str,
+    palace: &str,
+    tool: &str,
+    args: Value,
+) -> Result<ToolResult, String> {
     let policy = MemoryPolicy {
         assistant_id: assistant.into(),
         namespace: palace.into(),
@@ -416,7 +474,8 @@ pub(crate) async fn execute_in_palace(
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
     // for the same owner-channel turn (`ask::memory_write`), so it may replace.
     // #13152: the turn's end removes the drawers, as it settles forgets.
-    run_in_policy(socket, &policy, tool, args, Replaces::AtTurnEnd).await
+    let prepared = prepare(&policy, tool, args, Replaces::AtTurnEnd)?;
+    Ok(run_prepared(socket, &policy, prepared, Replaces::AtTurnEnd).await)
 }
 
 /// [`BoundMemory`]'s schema for `tool` with no palace-selecting argument.

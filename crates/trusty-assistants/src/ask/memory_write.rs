@@ -7,7 +7,7 @@
 //! What: [`register`] adds [`MEMORY_WRITE_TOOLS`] as [`OwnMemoryTool`]s when
 //! [`owner_may_write`] holds for the turn. Each call is refused again unless
 //! the running [`AskTurn`] is the engine's owner-channel turn, then runs
-//! through [`execute_in_palace`] on the trusty-memory daemon with the palace
+//! through [`try_in_palace`] on the trusty-memory daemon with the palace
 //! [`super::memory_read::own_palace_of`] resolved, the one the reads use. The
 //! model never names the palace; a call naming another is refused.
 //! #13439: every error reaches the model as a [`plain_error`].
@@ -25,7 +25,7 @@ use super::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, plain_error};
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::tools::{ToolScope, scope_for_turn};
 use crate::assistants::{AssistantHome, memory_policy};
-use crate::tools::assistant_memory::{execute_in_palace, own_palace_schema};
+use crate::tools::assistant_memory::{own_palace_schema, try_in_palace};
 
 /// Saves a fact, optionally into a `fact_key` slot that a later write replaces.
 pub const MEMORY_REMEMBER_TOOL_NAME: &str = "memory_remember";
@@ -44,8 +44,9 @@ const SAVE_FAILED: &str = "Something went wrong, so I can't confirm that was sav
 /// The lead of a forget refused before any delete ran (#13439 review).
 const FORGET_REFUSED: &str = "I couldn't forget that as asked, so nothing was forgotten.";
 /// The lead of an approved forget that removed some, then stopped (#13439 review).
+// #13439: the last removal may have run unaudited, so claim neither way.
 const FORGET_PARTWAY: &str =
-    "I forgot some of it, then something went wrong, so not all of it is forgotten.";
+    "I forgot some of it, then something went wrong, so I can't confirm the rest was forgotten.";
 /// The lead of a forget whose outcome is not known (#13439).
 const FORGET_FAILED: &str = "Something went wrong, so I can't confirm that was forgotten.";
 
@@ -71,21 +72,6 @@ fn failed_lead(tool: &str, reached: Reached) -> &'static str {
         (MEMORY_FORGET_TOOL_NAME, Reached::Partway) => FORGET_PARTWAY,
         (MEMORY_FORGET_TOOL_NAME, Reached::Unknown) => FORGET_FAILED,
         _ => READ_FAILED,
-    }
-}
-
-/// How far a failed save got, from its error `message`.
-///
-/// Why: #13439 review — [`execute_in_palace`] answers a string, with no
-/// variant for "refused before the call". Its pre-call refusals start
-/// `refused:` and say "nothing was saved"; any other error may have run.
-/// Test: `super::tests::memory_write_tests::a_save_refused_before_any_write_says_nothing_was_saved`,
-/// `super::tests::memory_write_tests::a_save_with_an_unknown_outcome_still_cannot_confirm`.
-fn save_reached(message: &str) -> Reached {
-    if message.starts_with("refused:") && message.contains("nothing was saved") {
-        Reached::NotRun
-    } else {
-        Reached::Unknown
     }
 }
 
@@ -232,10 +218,14 @@ impl ToolExecutor for OwnMemoryTool {
             }
         } else {
             // The daemon helper answers in the agent loop's result type.
-            match execute_in_palace(&socket(), assistant, own, &self.name, args).await {
-                trusty_agents_common::ToolResult::Success(text) => return ToolResult::ok(text),
-                trusty_agents_common::ToolResult::Error { message, .. } => {
-                    (save_reached(&message), message)
+            // #13439: an `Err` is a refusal before the daemon call, so nothing ran.
+            match try_in_palace(&socket(), assistant, own, &self.name, args).await {
+                Err(refused) => (Reached::NotRun, refused),
+                Ok(trusty_agents_common::ToolResult::Success(text)) => {
+                    return ToolResult::ok(text);
+                }
+                Ok(trusty_agents_common::ToolResult::Error { message, .. }) => {
+                    (Reached::Unknown, message)
                 }
             }
         };
