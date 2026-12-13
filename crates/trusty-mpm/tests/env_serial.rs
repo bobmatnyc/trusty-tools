@@ -42,6 +42,8 @@ mod launch_files_sandbox_architect_12077;
 // #11821 P2: a broken install.toml fails clone and delete paths closed.
 mod inproject_git_failure;
 mod install_paths_fail_closed_11821;
+// Live digest-model proof; skips unless TRUSTY_DIGEST_LIVE_HOST is set.
+mod manager_digest_live_evo;
 mod mcp_spawn_gate;
 // #8988: the owner_config doctor row, under a scratch $HOME.
 mod owner_config_8988;
@@ -55,7 +57,6 @@ mod presence_key_sandbox_8878;
 mod sandbox_opt_in_applied_8928;
 mod scratch_home_tmux_gate;
 mod scratch_root_tmux_gate;
-mod manager_digest_live_evo;
 mod session_manager_mvp;
 mod session_new_requires_a_local_path;
 // #10476: a bridge-spawned session records its parent; a bad parent is dropped.

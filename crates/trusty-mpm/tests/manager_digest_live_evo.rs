@@ -1,8 +1,9 @@
-//! Live EVO proof for `TRUSTY_MANAGER_DIGEST_MODEL` (Bob ruling D2n, 2026-12-13).
+//! Live build-host proof for `TRUSTY_MANAGER_DIGEST_MODEL` (Bob ruling D2n, 2026-12-13).
 //!
 //! Why: the test sets process env, so it lives in the serial `env_serial`
 //! target (#8345), not the parallel `integration` target.
-//! What: `#[ignore]` live test; run with
+//! What: `#[ignore]` live test; set `TRUSTY_DIGEST_LIVE_HOST` to the
+//! OpenAI-compatible base URL, then run
 //! `cargo test -p trusty-mpm --test env_serial -- --ignored --nocapture manager_digest_live_evo_digest_model`.
 
 use std::future::IntoFuture;
@@ -18,7 +19,44 @@ use trusty_mpm::project::Project;
 use trusty_mpm::runtime::RuntimeKind;
 use trusty_mpm::session_manager::ManagedSessionId;
 
-use crate::common;
+/// Base URL of the live OpenAI-compatible server; the test skips when unset.
+const LIVE_HOST_ENV: &str = "TRUSTY_DIGEST_LIVE_HOST";
+
+/// Sets env vars for one test and restores each prior value on drop, panic too.
+///
+/// Why: `env_serial` modules must not leave `$HOME` repointed (#6127).
+/// Test: `no_env_serial_module_keeps_a_process_wide_scratch_home` scans for it.
+struct EnvRestore {
+    prev: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl EnvRestore {
+    fn set(vars: &[(&'static str, &std::ffi::OsStr)]) -> Self {
+        let prev = vars
+            .iter()
+            .map(|(k, _)| (*k, std::env::var_os(k)))
+            .collect();
+        for (k, v) in vars {
+            // SAFETY: `env_serial` runs one test at a time (#8345).
+            unsafe { std::env::set_var(k, v) };
+        }
+        Self { prev }
+    }
+}
+
+impl Drop for EnvRestore {
+    fn drop(&mut self) {
+        for (k, v) in self.prev.drain(..).rev() {
+            // SAFETY: see `set`.
+            unsafe {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+}
 
 /// Serve the real router on an ephemeral loopback port; return its base URL.
 async fn serve(state: Arc<DaemonState>) -> String {
@@ -31,7 +69,6 @@ async fn serve(state: Arc<DaemonState>) -> String {
 
 /// A fresh, hermetic daemon state under a temp framework root.
 async fn fresh_state() -> Arc<DaemonState> {
-    common::scratch_home(); // #6671
     let root = tempfile::tempdir().unwrap().keep();
     Arc::new(DaemonState::with_root_isolated_managed(root).await)
 }
@@ -110,22 +147,29 @@ async fn seed_deliverable(state: &Arc<DaemonState>, project_name: &str, status: 
 
 /// Why: live proof that the production digest path honours
 /// `TRUSTY_MANAGER_DIGEST_MODEL` and reaches a local OpenAI-compatible server
-/// (EVO lemonade over an ssh tunnel on 127.0.0.1:13305) while chat/route_task
+/// (`TRUSTY_DIGEST_LIVE_HOST`, e.g. an ssh tunnel to the build host) while chat/route_task
 /// keep the shared manager model. See Bob ruling D2n (2026-12-13).
-/// What: sets the digest model and `OLLAMA_HOST` in this process only, builds a
+/// What: under a scratch `$HOME`, sets the digest model and `OLLAMA_HOST` (all
+/// restored on drop), builds a
 /// fresh `DaemonState` (production `ManagerInference::provision`), seeds
 /// real-shaped portfolio state, calls the real digest route over loopback HTTP,
 /// and prints only `generated_by`, `model` and elapsed ms.
 /// Test: itself; run with `--ignored --nocapture manager_digest_live_evo_digest_model`.
 #[tokio::test]
-#[ignore = "live: EVO tunnel"]
+#[ignore = "live: build-host tunnel"]
 async fn manager_digest_live_evo_digest_model() {
     const DIGEST_MODEL: &str = "ollama/Qwen4-35B-A3B-Q4";
-    // SAFETY: run alone by name; set before the state reads the env at provision.
-    unsafe {
-        std::env::set_var(DIGEST_MODEL_ENV, DIGEST_MODEL);
-        std::env::set_var("OLLAMA_HOST", "http://127.0.0.1:13305");
-    }
+    let Some(host) = std::env::var_os(LIVE_HOST_ENV) else {
+        println!("skipped: set {LIVE_HOST_ENV} to the live OpenAI-compatible base URL");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap(); // #6671, #6127
+    // Set before the state reads the env at provision.
+    let _env = EnvRestore::set(&[
+        ("HOME", home.path().as_os_str()),
+        (DIGEST_MODEL_ENV, DIGEST_MODEL.as_ref()),
+        ("OLLAMA_HOST", &host),
+    ]);
     let state = fresh_state().await;
     register_project(&state, "alpha", "https://github.com/acme/alpha").await;
     register_project(&state, "beta", "https://github.com/acme/beta").await;
