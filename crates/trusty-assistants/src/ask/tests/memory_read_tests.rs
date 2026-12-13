@@ -456,10 +456,17 @@ const INTERNAL_TERMS: &[&str] = &[
 ];
 
 /// Asserts the memory tool error `reply` leads with a plain sentence and
-/// keeps `detail` after [`DETAILS`] (#13439 criterion 4). The lead holds no
+/// keeps `detail` after [`DETAILS`] (#13439 criterion 4), and that its tool
+/// result was an error (`is_error`, Fail-Open check 4). The lead holds no
 /// internal term, no digit (a raw error code), no `id` word and none of
-/// `ids`.
-pub(super) fn assert_plain_error(reply: &str, ids: &[&str], detail: &str) {
+/// `ids`. Returns the lead, for a test of what it says.
+pub(super) fn assert_plain_error(
+    reply: &str,
+    is_error: bool,
+    ids: &[&str],
+    detail: &str,
+) -> String {
+    assert!(is_error, "not an error result: {reply}");
     let body = fenced_body(reply);
     let (lead, details) = body
         .split_once(DETAILS)
@@ -481,6 +488,36 @@ pub(super) fn assert_plain_error(reply: &str, ids: &[&str], detail: &str) {
         assert!(!lead.contains(id), "`{id}` in the lead: {reply}");
     }
     assert!(details.contains(detail), "`{detail}` lost: {reply}");
+    lower
+}
+
+/// `ask` run under a log capture: its output and, in call order, whether
+/// each memory tool call of it returned an error (#13439 Fail-Open check 4).
+///
+/// What: reads the `ask: tool call` line each call logs with its outcome;
+/// the second dispatcher keeps a sibling test from caching "never" for that
+/// callsite (see `crate::test_env::CaptureWriter`).
+pub(super) async fn with_error_flags<T>(
+    ask: impl std::future::Future<Output = T>,
+) -> (T, Vec<bool>) {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    let out = ask.await;
+    drop(guard);
+    let flags = capture
+        .contents()
+        .lines()
+        .filter(|l| l.contains("ask: tool call name=") && l.contains("memory_"))
+        .map(|l| l.contains(" result=error"))
+        .collect();
+    (out, flags)
 }
 
 /// Why: #13439 criterion 4 — a memory read the daemon fails, or that the ask
@@ -507,13 +544,13 @@ async fn a_failed_or_refused_memory_read_leads_plainly_and_keeps_the_details() {
         (recall, json!({ "namespace": "home-b", "query": "plans" })),
     ];
 
-    let replies = tool_replies(a, &servers, &calls).await;
+    let (replies, flags) = with_error_flags(tool_replies(a, &servers, &calls)).await;
 
     assert_eq!(replies.len(), 3, "{replies:?}");
     let ids = ["a-notes", "home-b"];
-    assert_plain_error(&replies[0], &ids, "the drawer store is locked");
-    assert_plain_error(&replies[1], &ids, "home-b");
-    assert_plain_error(&replies[2], &ids, "namespace");
+    assert_plain_error(&replies[0], flags[0], &ids, "the drawer store is locked");
+    assert_plain_error(&replies[1], flags[1], &ids, "home-b");
+    assert_plain_error(&replies[2], flags[2], &ids, "namespace");
 }
 
 /// Why: #13439 criterion 4 — an own palace that cannot be resolved refused
@@ -531,10 +568,15 @@ async fn an_unresolvable_own_palace_read_leads_plainly_and_keeps_the_reason() {
         json!({ "query": "plans" }),
     )];
 
-    let replies = tool_replies(a, &servers, &calls).await;
+    let (replies, flags) = with_error_flags(tool_replies(a, &servers, &calls)).await;
 
     assert_eq!(replies.len(), 1, "{replies:?}");
-    assert_plain_error(&replies[0], &["home-a", "home-b"], "cannot be resolved");
+    assert_plain_error(
+        &replies[0],
+        flags[0],
+        &["home-a", "home-b"],
+        "cannot be resolved",
+    );
     assert_eq!(
         memory.calls(),
         "",

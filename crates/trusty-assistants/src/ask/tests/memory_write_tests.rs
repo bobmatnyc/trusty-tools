@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 
-use super::memory_read_tests::assert_plain_error;
+use super::memory_read_tests::{assert_plain_error, with_error_flags};
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::memory_read::{own_palace_in, own_palace_of};
@@ -247,7 +247,7 @@ async fn a_turn_off_the_owner_channel_cannot_write_memory() {
         call.content()
     );
     // #13439: the refusal leads plainly; the reason stays as its details.
-    assert_plain_error(call.content(), &[], "owner's channel");
+    assert_plain_error(call.content(), call.is_error(), &[], "owner's channel");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 }
 
@@ -265,36 +265,95 @@ async fn a_failed_or_refused_memory_write_leads_plainly_and_keeps_the_details() 
     let cli = Some(AskOrigin::Cli);
     let expiry = json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"});
 
-    let (_, refused) = ask(
-        &tmp,
-        &a,
-        cli,
-        false,
-        daemon.socket(),
-        &[("memory_remember", expiry)],
-    )
-    .await;
+    let calls = [("memory_remember", expiry)];
+    let ((_, refused), flags) =
+        with_error_flags(ask(&tmp, &a, cli, false, daemon.socket(), &calls)).await;
     assert_eq!(refused.len(), 1, "{refused:?}");
-    assert_plain_error(&refused[0], &[own.as_str()], "expires_at needs a fact_key");
+    let detail = "expires_at needs a fact_key";
+    assert_plain_error(&refused[0], flags[0], &[own.as_str()], detail);
 
     let nowhere = Path::new("/nonexistent/trusty-memory.sock");
     let calls = [
         ("memory_remember", json!({"text": "x"})),
         ("memory_list", json!({})),
     ];
-    let (_, failed) = ask(&tmp, &a, cli, false, nowhere, &calls).await;
+    let ((_, failed), flags) = with_error_flags(ask(&tmp, &a, cli, false, nowhere, &calls)).await;
     assert_eq!(failed.len(), 2, "{failed:?}");
-    for result in &failed {
-        assert_plain_error(result, &[own.as_str()], "Durable memory operation failed");
+    for (result, flag) in failed.iter().zip(flags) {
+        assert_plain_error(
+            result,
+            flag,
+            &[own.as_str()],
+            "Durable memory operation failed",
+        );
     }
 
     let b = home(&tmp, "home-b");
     std::fs::write(b.config_path(), "[memory]\npalace = \"../home-b\"\n").expect("config");
     let calls = [("memory_remember", json!({"text": "x"}))];
-    let (_, unresolved) = ask(&tmp, &b, cli, false, daemon.socket(), &calls).await;
+    let ((_, unresolved), flags) =
+        with_error_flags(ask(&tmp, &b, cli, false, daemon.socket(), &calls)).await;
     assert_eq!(unresolved.len(), 1, "{unresolved:?}");
-    assert_plain_error(&unresolved[0], &["home-b"], "cannot be resolved");
+    assert_plain_error(&unresolved[0], flags[0], &["home-b"], "cannot be resolved");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 review, criteria 3 and 4 — a save refused before any write
+/// led "I can't confirm that was saved", though nothing ran. Its lead now
+/// says plainly that nothing was saved; it is still an error result.
+#[tokio::test]
+async fn a_save_refused_before_any_write_says_nothing_was_saved() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let calls = [
+        (
+            "memory_remember",
+            json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"}),
+        ),
+        ("memory_remember", json!({"text": "x", "replaces": []})),
+    ];
+
+    let ((_, refused), flags) = with_error_flags(ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    ))
+    .await;
+
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    for (n, detail) in ["expires_at needs a fact_key", "replaces must list"]
+        .iter()
+        .enumerate()
+    {
+        let lead = assert_plain_error(&refused[n], flags[n], &[], detail);
+        assert!(lead.contains("nothing was saved"), "{lead}");
+        assert!(!lead.contains("can't confirm"), "{lead}");
+    }
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 review, criterion 3 — a save whose outcome is not known (the
+/// daemon cannot be reached mid-call) must not say it was saved, nor that
+/// nothing was: its lead keeps saying it cannot confirm.
+#[tokio::test]
+async fn a_save_with_an_unknown_outcome_still_cannot_confirm() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let nowhere = Path::new("/nonexistent/trusty-memory.sock");
+    let calls = [("memory_remember", json!({"text": "x"}))];
+
+    let ((_, failed), flags) =
+        with_error_flags(ask(&tmp, &a, Some(AskOrigin::Cli), false, nowhere, &calls)).await;
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    let lead = assert_plain_error(&failed[0], flags[0], &[], "Durable memory operation failed");
+    assert!(lead.contains("can't confirm"), "{lead}");
+    assert!(!lead.contains("nothing was saved"), "{lead}");
 }
 
 /// Why: ruling 4(c) — assistant B cannot write into assistant A's palace by
