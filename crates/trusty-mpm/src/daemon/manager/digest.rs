@@ -308,7 +308,7 @@ pub async fn digest_op(
     let scope_label = scope.label();
 
     // Resolve a live adapter; no provider → deterministic fallback (503).
-    let (model, adapter) = match state.manager_state().inference().resolve() {
+    let (model, adapter) = match state.manager_state().inference().resolve_for_digest() {
         Ok(pair) => pair,
         Err(unavailable) => {
             return Ok(DigestOutcome::Unavailable(DigestResponse {
