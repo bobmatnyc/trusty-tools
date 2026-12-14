@@ -19,6 +19,7 @@
 //! degrade / project-scope coverage in `tests/manager_inference.rs`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -36,6 +37,17 @@ use crate::daemon::state::DaemonState;
 const GENERATED_BY_LLM: &str = "llm";
 /// `generated_by` marker for the deterministic templated fallback.
 const GENERATED_BY_FALLBACK: &str = "deterministic_fallback";
+
+/// Ceiling on the digest's single chat call (#13490).
+///
+/// Why: the call had no bound, so a stalled provider held the request open
+/// forever; a local model legitimately takes about 90 s. 120 s sits below the
+/// client's 130 s `CHAT_REQUEST_TIMEOUT`, so the daemon answers its own 502
+/// fallback before the client hangs up.
+/// What: wraps `adapter.chat` in [`tokio::time::timeout`]; an elapsed bound is a
+/// failed call — [`DigestOutcome::Failed`], error `inference_failed`.
+/// Test: `a_stalled_provider_degrades_to_the_failed_fallback_13490`.
+pub const DIGEST_CHAT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Query parameters for `GET /api/v1/manager/digest`.
 ///
@@ -328,8 +340,9 @@ pub async fn digest_op(
     request.max_tokens = Some(MANAGER_MAX_TOKENS);
     request.temperature = Some(MANAGER_TEMPERATURE);
 
-    match adapter.chat(&request).await {
-        Ok(response) => match response.first_text().filter(|t| !t.trim().is_empty()) {
+    // #13490: bound the call; a stalled provider degrades to the 502 fallback.
+    match tokio::time::timeout(DIGEST_CHAT_TIMEOUT, adapter.chat(&request)).await {
+        Ok(Ok(response)) => match response.first_text().filter(|t| !t.trim().is_empty()) {
             Some(narrative) => Ok(DigestOutcome::Generated(DigestResponse {
                 scope: scope_label,
                 generated_by: GENERATED_BY_LLM,
@@ -345,12 +358,20 @@ pub async fn digest_op(
                 "provider returned an empty narrative",
             )),
         },
-        Err(e) => {
+        Ok(Err(e)) => {
             tracing::warn!("manager digest inference call failed: {e}");
             Ok(digest_call_failed(
                 scope_label,
                 scoped,
                 "inference call failed",
+            ))
+        }
+        Err(_elapsed) => {
+            tracing::warn!("manager digest inference call exceeded {DIGEST_CHAT_TIMEOUT:?}");
+            Ok(digest_call_failed(
+                scope_label,
+                scoped,
+                "inference call timed out",
             ))
         }
     }
