@@ -179,7 +179,9 @@ fn keeps_every_reason(v: &Value, docs: &[String]) -> bool {
 
 /// Why: AC1 and AC4 together: one binary per event replaces the event's
 /// entries, and Claude Code reads one document per hook command.
-/// What: per case, a fresh world and every embedded rule. No entry prints:
+/// What: per case, a fresh world and every embedded rule, turn-record-stop
+/// included (the golden's transcripts carry no uuid, so the routed turn
+/// record must add no output and no `turns.jsonl`). No entry prints:
 /// nothing. One entry prints: its bytes. More: one JSON object equal to the
 /// entries' outputs merged in rule order, ending in a newline.
 /// Test: this test.
@@ -190,11 +192,11 @@ fn every_event_prints_its_entries_as_one_document() {
     for case in g["cases"].as_array().expect("cases") {
         let name = text(case, "name");
         let (_d, w) = world(&g, case);
-        let mut set = load(Some(&w)).0;
-        // #12599: the golden predates the turn_record.py Stop entry; its rule is
-        // proved in tests/hooks_turn_record.rs, so it is left out of this replay.
-        set.rules.retain(|r| r.id != "turn-record-stop");
+        // #12599 AC4: the replay keeps turn-record-stop; every Stop case must
+        // still print and write exactly what the recorded entries did.
+        let set = load(Some(&w)).0;
         let order: Vec<&str> = set.rules.iter().map(|r| r.id.as_str()).collect();
+        assert!(order.contains(&"turn-record-stop"), "{name}: {order:?}");
         let mut printed: Vec<(usize, String)> = entries(case)
             .iter()
             .map(|e| {
