@@ -69,9 +69,9 @@ pub(crate) const READ_FAILED: &str =
 /// and the model copied them into its reply.
 /// What: `lead`, one plain sentence, then [`ERROR_DETAILS`] and the raw
 /// `detail` (ids and reason kept for a user who asks); `detail` is logged.
-/// Test: `super::tests::memory_read_tests::a_failed_or_refused_memory_read_leads_plainly_and_keeps_the_details`,
-/// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_keeps_the_details`,
-/// `super::tests::memory_forget_tests::a_refused_forget_leads_plainly_and_keeps_the_details`.
+/// Test: `super::tests::memory_read_tests::a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details`,
+/// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
+/// `super::tests::memory_forget_tests::a_refused_forget_leads_plainly_and_logs_the_details`.
 pub(crate) fn plain_error(tool: &str, lead: &str, detail: &str) -> ToolResult {
     tracing::warn!(tool = %tool, detail = %detail, "ask: memory tool error");
     ToolResult::err(format!("{lead}\n{ERROR_DETAILS} {detail}"))

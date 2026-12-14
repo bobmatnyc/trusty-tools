@@ -191,7 +191,7 @@ impl ToolExecutor for OwnMemoryTool {
     /// a forget's included, is a [`plain_error`] whose lead follows how far
     /// the call got ([`Reached`]).
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
-    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_keeps_the_details`.
+    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`.
     async fn execute(&self, args: Value) -> ToolResult {
         let turn = AskTurn::current_or(String::new());
         // #12453 M47: checked per call too, as `approval::propose` does.
