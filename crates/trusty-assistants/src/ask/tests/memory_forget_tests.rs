@@ -895,3 +895,35 @@ async fn a_queued_forget_plus_a_replaces_deletes_nothing_and_asks() {
     }
     assert!(answer.contains("Pending action "), "{answer}");
 }
+
+/// Why: #13439 criterion 1 — on "my test colour is now orange, not teal" the
+/// live reply read "Updated: … replacing teal." and then "I've forgotten
+/// that.": two completion statements for one correction. A correction whose
+/// `replaces` removal is confirmed keeps the model's save line as its only
+/// completion statement; the old fact is still removed.
+#[tokio::test]
+async fn a_confirmed_correction_states_its_completion_once() {
+    const UPDATED: &str = "Updated: your test marker is now CEDAR-OTTER-1209-B, replacing \
+         the older one.";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[OLDER]).await;
+
+    let (_, answer) = ask_saying(
+        &tmp,
+        &a,
+        "Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.",
+        daemon.socket(),
+        &[("memory_remember", json!({"text": CURRENT, "replaces": [ids[0]]}))],
+        UPDATED,
+    )
+    .await;
+
+    assert_eq!(rows(&drawers), vec![(own, CURRENT.into())], "{answer}");
+    assert_eq!(answer, UPDATED, "one completion statement");
+    assert!(!answer.contains(FORGOTTEN), "{answer}");
+    assert_plain(&answer);
+}

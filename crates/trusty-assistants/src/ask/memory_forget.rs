@@ -307,6 +307,16 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
     ids
 }
 
+/// Whether a forget call of this turn left an id pending; `false` when only
+/// a correction's `replaces` did (#13439).
+/// Test: `super::tests::memory_forget_tests::a_confirmed_correction_states_its_completion_once`.
+fn forget_asked(calls: &[ToolCallRecord]) -> bool {
+    calls
+        .iter()
+        .filter(|c| c.ok && c.name == MEMORY_FORGET_TOOL_NAME)
+        .any(|c| serde_json::from_str::<Value>(&c.text).is_ok_and(|r| r["status"] == PENDING))
+}
+
 /// `answer` with this turn's pending forgets settled (see the module doc).
 ///
 /// Every outcome is stated in the answer, after the model's own words, so a
@@ -315,9 +325,12 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
 /// owner language with no drawer or id, and each "not done" arm has its own
 /// line. A confirmed forget adds [`FORGOTTEN`] only when the model's words
 /// do not already say it is done ([`claims_done`]), so the reply states it
-/// once; a failure line is always added.
+/// once. A confirmed removal left only by a correction's `replaces` adds no
+/// line: the save the model reports is that correction's one completion
+/// statement. A failure line is always added.
 /// Test: `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
 /// `super::tests::memory_forget_tests::a_confirmed_forget_is_stated_once_in_plain_words`,
+/// `super::tests::memory_forget_tests::a_confirmed_correction_states_its_completion_once`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
 /// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`,
 /// `super::tests::memory_forget_tests::a_failed_delete_logs_no_removal`,
@@ -344,7 +357,8 @@ pub(crate) async fn settle(
     };
     if let [id] = ids.as_slice() {
         return match delete(assistant, &own, id).await {
-            Ok(Removal::Audited) if claims_done(&answer) => answer,
+            // #13439: a correction's save line is its one completion line.
+            Ok(Removal::Audited) if claims_done(&answer) || !forget_asked(calls) => answer,
             Ok(Removal::Audited) => with_note(&answer, FORGOTTEN),
             // #13235: neither "forgot" nor "not forgotten"; the drawer is gone.
             Ok(Removal::Unaudited(_)) => with_note(&answer, NOT_CONFIRMED),
