@@ -5,7 +5,8 @@
 //! the clearly-marked deterministic fallback, and the snapshot-grounded prompt.
 //! What: covers [`super::parse_scope`], [`super::deterministic_narrative`], and
 //! [`super::build_digest_messages`] against an empty deterministic snapshot,
-//! plus the #13490 stalled-provider bound and socket hang-up cancellation.
+//! plus the #13490 stalled-provider bound, socket hang-up cancellation, and the
+//! thinking-model empty narrative (budget, warn, fallback).
 //! Test: this file IS the test module.
 
 use std::sync::Arc;
@@ -225,5 +226,149 @@ async fn a_socket_hangup_cancels_the_digest_chat_call_13490() {
     assert!(
         matches!(result, Err(RpcServerError::ClientGone { .. })),
         "a hang-up must end as ClientGone"
+    );
+}
+
+/// Synthetic reasoning text a thinking model returns in place of a narrative.
+const SYNTHETIC_REASONING: &str = "synthetic-reasoning-marker: weighing the snapshot";
+
+/// The `max_tokens` value of every request a [`ThinkingAdapter`] received.
+type SeenMaxTokens = Arc<std::sync::Mutex<Vec<Option<u32>>>>;
+
+/// A thinking model that spends its whole budget on reasoning (#13490 AC4).
+///
+/// Why: a local thinking model ran out of `max_tokens` while still thinking, so
+/// `content` came back empty, `finish_reason` read `length`, and the text sat
+/// in `reasoning_content`. The digest fell back without a word in the log.
+/// What: records the `max_tokens` each request carries, then answers that
+/// response shape, parsed from synthetic wire JSON.
+/// Test: `the_digest_requests_the_thinking_budget_13490`,
+/// `an_empty_narrative_from_a_thinking_model_warns_and_falls_back_13490`.
+struct ThinkingAdapter {
+    max_tokens_seen: SeenMaxTokens,
+}
+
+#[async_trait]
+impl InferenceAdapter for ThinkingAdapter {
+    fn name(&self) -> &str {
+        "thinking"
+    }
+
+    fn capabilities(&self) -> &ProviderCapabilities {
+        capabilities(ProviderId::OpenAI)
+    }
+
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.max_tokens_seen
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(request.max_tokens);
+        let body = serde_json::json!({
+            "id": "gen-synthetic",
+            "model": "test/thinking",
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": SYNTHETIC_REASONING
+                },
+                "finish_reason": "length"
+            }],
+            "usage": {}
+        });
+        Ok(serde_json::from_value(body).expect("synthetic response parses"))
+    }
+}
+
+/// A hermetic daemon state whose manager seam serves a [`ThinkingAdapter`].
+fn thinking_state() -> (Arc<DaemonState>, tempfile::TempDir, SeenMaxTokens) {
+    let dir = tempfile::tempdir().expect("temp dir for hermetic DaemonState");
+    let state = Arc::new(DaemonState::with_paths(&FrameworkPaths::under(dir.path())));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let adapter: Arc<dyn InferenceAdapter> = Arc::new(ThinkingAdapter {
+        max_tokens_seen: Arc::clone(&seen),
+    });
+    state
+        .manager_state()
+        .inference()
+        .set_adapter(adapter, "test/thinking");
+    (state, dir, seen)
+}
+
+/// #13490 AC4: the digest asks for a budget a thinking model can finish in.
+/// Why: at 900 tokens a local thinking model spent every token reasoning on a
+/// 13k-token snapshot and wrote no narrative. Pre-fix the request carries 900.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn the_digest_requests_the_thinking_budget_13490() {
+    let (state, _dir, seen) = thinking_state();
+
+    digest_op(&state, DigestQuery { scope: None })
+        .await
+        .expect("an empty narrative is a degrade, never an error");
+
+    let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert_eq!(seen, [Some(4096)], "exactly one call, at 4096 max_tokens");
+}
+
+/// #13490 AC4: empty content from a thinking model warns, then falls back.
+/// Why: pre-fix the empty-narrative branch logs nothing, so an operator sees a
+/// 502 fallback with no cause. The warn names `finish_reason`, never the
+/// reasoning text, and the outcome stays a failure: the reasoning is never
+/// promoted to the narrative (fail-open check).
+/// What: captures the digest call's events through the crate's
+/// [`trusty_common::log_buffer::LogBufferLayer`] with `with_subscriber`, the
+/// `reconcile_warns_that_a_terminal_record_has_a_live_tmux_session` pattern.
+/// Test: this function IS the test.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_empty_narrative_from_a_thinking_model_warns_and_falls_back_13490() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    crate::test_support::enable_event_capture();
+    let (state, _dir, _seen) = thinking_state();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+
+    let outcome = digest_op(&state, DigestQuery { scope: None })
+        .with_subscriber(subscriber)
+        .await
+        .expect("an empty narrative is a degrade, never an error");
+
+    assert!(matches!(outcome, DigestOutcome::Failed(_)), "{outcome:?}");
+    assert_eq!(outcome.http_status(), StatusCode::BAD_GATEWAY);
+    let body = outcome.into_body();
+    assert_eq!(body.generated_by, "deterministic_fallback");
+    assert_eq!(body.error.as_deref(), Some("inference_failed"));
+    assert!(body.model.is_none());
+    assert_eq!(
+        body.narrative,
+        deterministic_narrative(&body.scope, &body.status)
+    );
+    assert!(
+        !body.narrative.contains(SYNTHETIC_REASONING),
+        "reasoning text must never become the narrative"
+    );
+
+    let lines = buffer.tail(64);
+    let warns: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.contains("WARN") && l.contains("empty narrative"))
+        .collect();
+    assert_eq!(
+        warns.len(),
+        1,
+        "exactly one empty-narrative warn: {lines:#?}"
+    );
+    let line = warns[0];
+    assert!(line.contains("finish_reason=length"), "{line}");
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains("synthetic-reasoning-marker")),
+        "the reasoning text must never be logged: {lines:#?}"
     );
 }
