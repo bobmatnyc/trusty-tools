@@ -491,7 +491,7 @@ async fn the_owners_yes_forgets_every_listed_drawer() {
     )
     .await;
 
-    // #13439 D5s: the refusal is plain words; "refused: ..." is logged only.
+    // #13439: the refusal is plain words; "refused: ..." is logged only.
     assert!(results[0].contains("nothing was forgotten"), "{results:?}");
     assert!(!results[0].contains("refused"), "{results:?}");
     assert!(results[1].contains("deleted"), "{results:?}");
@@ -561,7 +561,7 @@ async fn approving_the_shown_memories_deletes_exactly_those() {
     )
     .await;
 
-    // #13439 D5s: the refusal is plain words; "refused: ..." is logged only.
+    // #13439: the refusal is plain words; "refused: ..." is logged only.
     assert!(results[0].contains("nothing was forgotten"), "{results:?}");
     assert!(!results[0].contains("refused"), "{results:?}");
     assert!(results[1].contains("deleted"), "{results:?}");
@@ -672,7 +672,7 @@ async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
         !results[0].contains("\"status\":\"deleted\""),
         "{results:?}"
     );
-    // #13439 D5s: plain words with no id; the lost audit and the ids not
+    // #13439: plain words with no id; the lost audit and the ids not
     // attempted go to the log only.
     let named: Vec<&str> = ids.iter().map(String::as_str).collect();
     let lead = assert_plain_error(&results[0], flags[0], &named, "Not attempted");
@@ -686,7 +686,7 @@ async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
 
 /// Why: #13439 criterion 4 — a refused forget call reached the model as raw
 /// text naming drawer ids and the approval id. It is now one plain sentence
-/// holding no id; owner ruling D5s sends the raw reason to the log only.
+/// holding no id; the raw reason goes to the log only (#13439).
 #[tokio::test]
 async fn a_refused_forget_leads_plainly_and_logs_the_details() {
     let tmp = tempfile::tempdir().expect("tempdir");

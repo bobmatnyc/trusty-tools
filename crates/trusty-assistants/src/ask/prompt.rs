@@ -26,7 +26,7 @@ use crate::assistants::{AssistantHome, own_index_id};
 ///
 /// Why: the prompt called memory a "palace" and tool errors named drawers
 /// and codes; the reply repeated both. What: plain words only; a memory
-/// error's details stay in the log (owner ruling D5s).
+/// error's details stay in the log only (#13439).
 /// Test: `super::tests::memory_read_tests::the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule`.
 const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: never name a \
      palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \

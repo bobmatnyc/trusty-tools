@@ -249,7 +249,7 @@ async fn a_turn_off_the_owner_channel_cannot_write_memory() {
         "{}",
         call.content()
     );
-    // #13439 D5s: the refusal is plain words; its reason is logged only.
+    // #13439: the refusal is plain words; its reason is logged only.
     assert_plain_error(call.content(), call.is_error(), &[], "owner's channel");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 }
@@ -257,7 +257,7 @@ async fn a_turn_off_the_owner_channel_cannot_write_memory() {
 /// Why: #13439 criterion 4 — a memory write that is refused, that cannot
 /// reach the memory daemon, or whose own palace cannot be resolved reached
 /// the model as raw text naming the palace or the daemon error. Each is now
-/// one plain sentence; owner ruling D5s sends the raw reason to the log only.
+/// one plain sentence; the raw reason goes to the log only (#13439).
 #[tokio::test]
 async fn a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -587,7 +587,7 @@ async fn a_write_result_states_what_was_replaced_and_whether_it_expires() {
     assert_eq!(results.len(), 3, "{results:?}");
     // Refused, never stored without its expiry.
     assert!(results[0].contains("nothing was saved"), "{results:?}");
-    // #13439 D5s: the raw reason is logged, not shown to the model.
+    // #13439: the raw reason is logged, not shown to the model.
     assert!(!results[0].contains("no expiry was set"), "{results:?}");
     assert_logged(&log, "no expiry was set");
     // A plain write adds and does not expire.
@@ -711,7 +711,7 @@ async fn a_copied_pin_is_refused_on_the_ask_path() {
     .await;
     assert_eq!(results.len(), 3, "{results:?}");
     assert_eq!(flags.len(), 3, "{log}");
-    // #13439 D5s: each refusal is plain words; the pin mismatch is logged.
+    // #13439: each refusal is plain words; the pin mismatch is logged.
     for (result, flag) in results.iter().zip(flags) {
         let lead = assert_plain_error(result, flag, &[palace.as_str()], "does not match");
         assert_eq!(lead, MEMORY_UNAVAILABLE.to_lowercase(), "{results:?}");

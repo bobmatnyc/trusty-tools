@@ -750,7 +750,7 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
          asked to schedule something, and never more than one.\n",
-        // #13439 (owner ruling D5s): describe memory in plain words only.
+        // #13439: describe memory in plain words only.
         memory_words = "In your reply, describe your memory in plain words: never name a \
          palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
          plain words of its result.\n",

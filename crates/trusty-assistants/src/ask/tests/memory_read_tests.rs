@@ -381,7 +381,7 @@ async fn a_missing_own_palace_never_redirects_a_read_to_another_palace() {
     let replies = tool_replies(a, &servers, &calls).await;
 
     assert_eq!(replies.len(), 2, "{replies:?}");
-    // #13439 D5s: the refusal in plain words; its raw reason is logged.
+    // #13439: the refusal in plain words; its raw reason is logged.
     assert!(replies[0].contains("not allowed"), "{}", replies[0]);
     assert!(!replies[0].contains(r#""results":[]"#), "{}", replies[0]);
     assert!(replies[1].contains(r#""results":[]"#), "{}", replies[1]);
@@ -393,7 +393,7 @@ async fn a_missing_own_palace_never_redirects_a_read_to_another_palace() {
 
 /// Why: #13470 criterion 5 — only "palace not found" for the own palace reads
 /// as empty. Another palace's absence and any other daemon error still reach
-/// the model as an error; #13439 D5s: as the plain read-failed lead, with
+/// the model as an error; #13439: as the plain read-failed lead, with
 /// the daemon's message in the log only.
 #[tokio::test]
 async fn other_memory_errors_still_reach_the_model_as_errors() {
@@ -415,7 +415,7 @@ async fn other_memory_errors_still_reach_the_model_as_errors() {
         let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
 
         assert_eq!(replies.len(), 1, "{message}: {replies:?}");
-        // #13439 D5s: an error result in plain words; the raw message is logged.
+        // #13439: an error result in plain words; the raw message is logged.
         let ids = ["a-notes", "home-b"];
         let lead = assert_plain_error(&replies[0], flags[0], &ids, message);
         assert_eq!(lead, READ_FAILED.to_lowercase(), "{message}");
@@ -459,7 +459,7 @@ const INTERNAL_TERMS: &[&str] = &[
 ];
 
 /// Asserts the memory tool error `reply` is plain words only (#13439
-/// criterion 4, owner ruling D5s: logs only), and that its tool result was
+/// criterion 4: the raw detail goes to the log only), and that its tool result was
 /// an error (`is_error`, Fail-Open check 4). The result is one plain
 /// sentence: no "Details" offer, no raw `detail`, no internal term, no
 /// digit (a raw error code), no `id` word and none of `ids`. Returns it,
@@ -497,7 +497,7 @@ pub(super) fn assert_plain_error(
 }
 
 /// Asserts the raw `detail` a memory tool error left out of its result was
-/// logged at its error site (#13439, owner ruling D5s).
+/// logged at its error site (#13439).
 pub(super) fn assert_logged(log: &str, detail: &str) {
     let logged = log
         .lines()
@@ -544,8 +544,8 @@ pub(super) async fn with_error_log<T>(
 
 /// Why: #13439 criterion 4 — a memory read the daemon fails, or that the ask
 /// refuses, reached the model as raw text naming the palace and the error
-/// code, and the reply repeated it. Each is now one plain sentence; owner
-/// ruling D5s sends the raw reason to the log only.
+/// code, and the reply repeated it. Each is now one plain sentence;
+/// the raw reason goes to the log only (#13439).
 #[tokio::test]
 async fn a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details() {
     let tmp = tempfile::tempdir().unwrap();
@@ -572,7 +572,7 @@ async fn a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details() {
     let ids = ["a-notes", "home-b"];
     let details = ["the drawer store is locked", "home-b", "namespace"];
     for (n, detail) in details.iter().enumerate() {
-        // #13439 D5s: plain words in the result; the raw reason in the log.
+        // #13439: plain words in the result; the raw reason in the log.
         assert_plain_error(&replies[n], flags[n], &ids, detail);
         assert_logged(&log, detail);
     }
@@ -580,7 +580,7 @@ async fn a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details() {
 
 /// Why: #13439 criterion 4 — an own palace that cannot be resolved refused
 /// every read with its raw reason; the refusal is now plain words, and the
-/// reason is logged only (D5s). No read reaches the server.
+/// reason is logged only (#13439). No read reaches the server.
 #[tokio::test]
 async fn an_unresolvable_own_palace_read_leads_plainly_and_logs_the_reason() {
     let tmp = tempfile::tempdir().unwrap();
