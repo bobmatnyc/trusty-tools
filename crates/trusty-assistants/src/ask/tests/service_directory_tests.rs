@@ -31,6 +31,7 @@ use crate::ask::{AskEngine, TurnLog};
 use crate::channels::credentials::test_env::EnvVarGuard;
 use crate::uds_mock::{self, MockMemoryDaemon, RpcError};
 use trusty_common::control_bus::{TRUSTY_EVENTS_SOCKET_ENV, events_dial_socket_path};
+use trusty_common::credentials::test_sandbox::CredentialSandbox;
 use trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV;
 
 /// Put in every temp path and every stub error text; never printed.
@@ -638,6 +639,9 @@ async fn an_unresolvable_data_dir_keeps_its_wording() {
 #[serial_test::serial]
 async fn a_refused_non_path_value_is_withheld() {
     const TOKEN: &str = "MARKER123";
+    // #9123: the sandbox holds HOME and the credential variables; `lock_home`
+    // and the env guards inside `live_probe` nest within it and restore first.
+    let _sandbox = CredentialSandbox::enter();
     let data = TempDir::new().expect("data dir");
     let data_path = data.path().to_str().expect("utf-8 temp path");
     let value = format!("https://x.invalid/?token={TOKEN}");
