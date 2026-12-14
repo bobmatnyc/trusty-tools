@@ -12,6 +12,8 @@ const [readJs, emulationJs, framesJs, timingJs, pagesJs] = await Promise.all(
 const email = "qa@example.org";
 const SECRET = "SECRET-13486";
 const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+// #13486: an opaque token segment (20 characters) is masked; a 19-character word is kept.
+const OPAQUE = "tok_AbCdEfGhIjKlMnOp", WORD = "nineteen-characters";
 const ALL = ["navigation", "paint", "lcp", "interaction", "layout_shift"];
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 // Values built in the vm realm compare by shape, not by prototype.
@@ -53,7 +55,8 @@ function pageContext({hidden = false, visibility = null, clicks = 1} = {}) {
     PerformanceObserver, setTimeout, clearTimeout, URL,
     performance:{getEntriesByType:type => entries[type] || []},
     location:{protocol:"https:", origin:"https://app.example",
-      pathname:`/portfolio/12345/summary/${UUID}`, href:`https://app.example/portfolio/12345/summary/${UUID}?token=${SECRET}#${SECRET}`,
+      pathname:`/portfolio/12345/summary/${UUID}/${WORD}/${OPAQUE}`,
+      href:`https://app.example/portfolio/12345/summary/${UUID}?token=${SECRET}#${SECRET}`,
       search:`?token=${SECRET}`, hash:`#${SECRET}`},
     document:{visibilityState:hidden ? "hidden" : "visible", cookie:`session=${SECRET}`, title:SECRET,
       body:{innerText:SECRET}},
@@ -70,7 +73,7 @@ test("the in-page observer returns origin plus path and tag names only, and leav
   const text = JSON.stringify(out);
   assert.ok(!text.includes(SECRET), text);
   assert.ok(!text.includes("?") && !text.includes("#"), text);
-  assert.equal(out.page, "https://app.example/portfolio/:id/summary/:id");
+  assert.equal(out.page, `https://app.example/portfolio/:id/summary/:id/${WORD}/:id`);
   assert.deepEqual(out.lcp, {time_ms:812.1, size:48000, element:"img"});
   assert.deepEqual(out.interactions, [{kind:"click", start_ms:1500, duration_ms:96, input_delay_ms:8.3,
     processing_ms:32.3, presentation_delay_ms:55.5, target:"button"}]);
@@ -97,7 +100,7 @@ test("a tab that loaded hidden is flagged by its first visibility-state entry", 
 
 test("the result carries no query, cookie, header, token or page text", () => {
   const {ctx} = pageContext();
-  const raw = {ok:true, stopped:null, loaded_hidden:false, page:`https://u:${SECRET}@app.example/a/42?token=${SECRET}#x`,
+  const raw = {ok:true, stopped:null, loaded_hidden:false, page:`https://u:${SECRET}@app.example/a/42/${WORD}/${OPAQUE}?token=${SECRET}#x`,
     cookie:SECRET, headers:{Authorization:SECRET}, text:SECRET,
     navigation:{type:"navigate", ttfb_ms:1, dom_content_loaded_ms:2, load_ms:3, transfer_size:4, name:SECRET},
     paint:{first_paint_ms:5, first_contentful_paint_ms:null, url:SECRET},
@@ -110,7 +113,7 @@ test("the result carries no query, cookie, header, token or page text", () => {
   const out = plain(ctx.TrustyTiming.summarize(raw, req, null));
   const text = JSON.stringify(out);
   assert.ok(!text.includes(SECRET), text);
-  assert.equal(out.page, "https://app.example/a/:id");
+  assert.equal(out.page, `https://app.example/a/:id/${WORD}/:id`);
   assert.equal(out.lcp.element, null);
   assert.equal(out.interactions[0].target, null);
   assert.deepEqual(Object.keys(out), ["document", "page", "drawn", "drawn_reason", "stopped", "navigation", "paint",
@@ -141,7 +144,7 @@ function worker({hidden = true, busy = false, timing, sameDocAfterFailure = true
       onDetach:{addListener(){}}, onEvent:{addListener(){}, removeListener(){}},
     },
     scripting:{executeScript:async ({target, func, args}) => {
-      calls.push(["executeScript", func.name, target.documentIds?.[0] ?? null]);
+      calls.push(["executeScript", func.name, target.documentIds?.[0] ?? null, args?.[0]]);
       if (func.name === "pageProbe") {
         return [{documentId:doc, result:["https://app.example", "T", "https://app.example/x", hidden ? "hidden" : "visible"]}];
       }
@@ -155,7 +158,7 @@ function worker({hidden = true, busy = false, timing, sameDocAfterFailure = true
     }},
   };
   const timers = fastTimers ? {setTimeout:fn => setTimeout(fn, 0), clearTimeout} : {setTimeout, clearTimeout};
-  const ctx = vm.createContext({chrome, URL, TextEncoder, Date, ...timers});
+  const ctx = vm.createContext({chrome, URL, TextEncoder, Date, crypto, ...timers});
   for (const source of [readJs, emulationJs, framesJs, timingJs, pagesJs]) vm.runInContext(source, ctx);
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
@@ -240,4 +243,32 @@ test("page_timing refuses a code-like setting and a moved document before anythi
   const moved = await w.run({document:"D0"});
   assert.equal(moved.error, "DocumentChanged");
   assert.deepEqual(w.changes(), []);
+});
+
+// #13486: each observation has its own stop slot, so a second run on the tab or an early cancel cannot end the
+//   wrong one.
+test("each observation stops through its own slot", async () => {
+  const page = pageContext();
+  const a = page.ctx.TrustyTiming.pageTiming({kinds:["paint"], windowMs:30000, maxEntries:50, stopKey:"__trustyTimingStop_a"});
+  const b = page.ctx.TrustyTiming.pageTiming({kinds:["paint"], windowMs:20, maxEntries:50, stopKey:"__trustyTimingStop_b"});
+  await settle();
+  page.ctx.TrustyTiming.pageTimingStop("__trustyTimingStop_a");
+  assert.equal((await a).stopped, "cancelled");
+  assert.equal((await b).stopped, null, "the other run was not stopped");
+  assert.equal(page.ctx.__trustyTimingStop_a, undefined);
+  assert.equal(page.ctx.__trustyTimingStop_b, undefined);
+  // Two runs on one tab get distinct random keys, and a grant end stops each through its own key.
+  const w = worker({hidden:false, timing:args => new Promise(done => setTimeout(() => done([{documentId:"D1",
+    result:{ok:true, stopped:null, loaded_hidden:false, page:"https://app.example/x", truncated:{}}}]), args.windowMs ? 50 : 0))});
+  const runs = [w.run({window_ms:30000}), w.run({window_ms:30000})];
+  await settle();
+  await w.ctx.TrustyTiming.cancelGrant("g-1");
+  const replies = await Promise.all(runs);
+  assert.ok(replies.every(r => r.ok && r.result.stopped === "cancelled"), JSON.stringify(replies));
+  const keys = w.calls.filter(([k, f]) => k === "executeScript" && f === "pageTiming").map(([, , , a]) => a.stopKey);
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  assert.ok(keys.every(k => /^__trustyTimingStop_[0-9a-f]{32}$/.test(k)), JSON.stringify(keys));
+  const stops = w.calls.filter(([k, f]) => k === "executeScript" && f === "pageTimingStop").map(([, , , a]) => a);
+  assert.deepEqual([...stops].sort(), [...keys].sort());
 });

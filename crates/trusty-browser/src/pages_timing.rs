@@ -13,6 +13,9 @@
 //! in `src/pages_timing_tests.rs`; `page_timing_round_trip_relays_the_typed_result`
 //! in `tests/parity_pages.rs`; `page_timing_tool_sends_the_op_and_returns_its_result`
 //! in `tests/parity_mcp.rs`.
+//!
+//! # Spec References
+//! - [`SPEC-BROWSEOBS-05~draft`](docs/specs/DOC-97-trusty-browser-observe-capabilities.md#SPEC-BROWSEOBS-05~draft)
 
 use std::sync::Arc;
 
@@ -271,6 +274,8 @@ fn tag(v: Option<&Json>) -> Json {
 }
 
 /// A path segment of digits or a UUID shape (DOC-97 4.8).
+/// A path segment masked as `:id`: digits, a UUID, or (#13486) an opaque token
+/// of 20 or more `[A-Za-z0-9_-]`, the same rule as `timing.js`.
 fn id_like(segment: &str) -> bool {
     let b = segment.as_bytes();
     let digits = !b.is_empty() && b.iter().all(u8::is_ascii_digit);
@@ -279,12 +284,15 @@ fn id_like(segment: &str) -> bool {
             8 | 13 | 18 | 23 => *c == b'-',
             _ => c.is_ascii_hexdigit(),
         });
-    digits || uuid
+    let opaque = b.len() >= 20
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
+    digits || uuid || opaque
 }
 
 /// `url` as origin plus path: no user info, query or fragment, id-like segments `:id`.
 ///
-/// Test: `the_broker_rebuilds_a_redacted_result`.
+/// Test: `the_broker_rebuilds_a_redacted_result`, `a_page_path_masks_ids_and_opaque_tokens`.
 pub(crate) fn redact_page(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if !matches!(scheme, "https" | "http") {

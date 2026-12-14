@@ -17,11 +17,13 @@ globalThis.TrustyTiming = (() => {
   // Bound on a whole observation past window_ms: claim's 4 s worst case plus the injection. The broker waits
   //   PAGE_WAIT (8 s) past window_ms, so this refusal always reaches it.
   const SLACK = 6000;
-  // The isolated-world slot of the running observation's stop function; deleted when it returns.
-  const STOP = "__trustyTimingStop";
+  // Prefix of an observation's isolated-world stop slot; each run adds a random suffix, so two runs on one tab
+  //   and an early cancel never reach each other's slot (#13486). The slot is deleted when the run returns.
+  const STOP = "__trustyTimingStop_";
   const NAV_TYPES = ["navigate", "reload", "back_forward", "prerender"];
   const TAG = /^[a-z][a-z0-9-]{0,63}$/;
-  const ID = /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  // A path segment masked as `:id`: digits, a UUID, or an opaque token of 20 or more [A-Za-z0-9_-] (#13486).
+  const ID = /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9_-]{20,})$/i;
   // The broker sends the settings the worker validates; trace_id stays in the broker.
   const spec = {
     kinds:v => Array.isArray(v) && v.length >= 1 && v.length <= KINDS.length && new Set(v).size === v.length &&
@@ -31,8 +33,9 @@ globalThis.TrustyTiming = (() => {
     focus_emulation:v => typeof v === "boolean",
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
-  // tab -> {grant, document, cancelled} of the observation running there.
+  // stop key -> {tab, grant, document, key, cancelled} of each running observation.
   const running = new Map();
+  const stopKey = () => STOP + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 
   // Injected into the lease's document and serialized by Chrome, so it is self-contained. Reads only the page's
   //   own performance entries; returns numbers, enum names and tag names. Every observer is disconnected and the
@@ -71,7 +74,7 @@ globalThis.TrustyTiming = (() => {
       const name = node?.tagName;
       return typeof name === "string" && /^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name) ? name.toLowerCase() : null;
     };
-    const ID = /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+    const ID = /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9_-]{20,})$/i;
     const paints = performance.getEntriesByType("paint");
     const visibility = supported.includes("visibility-state") ? performance.getEntriesByType("visibility-state") : [];
     const out = {ok:true, stopped,
@@ -118,7 +121,7 @@ globalThis.TrustyTiming = (() => {
   const whole = v => Number.isInteger(v) && v >= 0 ? v : 0;
   const tagOf = v => typeof v === "string" && TAG.test(v) ? v : null;
   const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
-  // Origin plus path, each digit or UUID segment as `:id`; null for anything but http(s) (DOC-97 4.8).
+  // Origin plus path, each digit, UUID or opaque-token segment as `:id`; null for anything but http(s) (DOC-97 4.8).
   function redactPage(url) {
     let u;
     try { u = new URL(String(url)); } catch { return null; }
@@ -158,7 +161,7 @@ globalThis.TrustyTiming = (() => {
 
   // Runs pageTiming in the lease's document, bounded at `deadline`; a refused injection on a moved document is
   //   DocumentChanged, on the lease's document ObserveUnsupported.
-  async function inject(req, deps, windowMs, deadline) {
+  async function inject(req, deps, windowMs, deadline, key) {
     let timer, hit;
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(refuse("BrowserDisconnected", {tab:req.tab, reason:"observer_timeout",
@@ -166,7 +169,7 @@ globalThis.TrustyTiming = (() => {
     });
     try {
       [hit] = await Promise.race([chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageTiming, args:[{kinds:req.kinds, windowMs, maxEntries:req.max_entries, stopKey:STOP}]}), late]);
+        func:pageTiming, args:[{kinds:req.kinds, windowMs, maxEntries:req.max_entries, stopKey:key}]}), late]);
     } catch (error) {
       if (error?.fields) throw error;
       const now = await deps.probe(req.tab);
@@ -190,8 +193,8 @@ globalThis.TrustyTiming = (() => {
     const first = await deps.probe(req.tab);
     if (!first.access || first.document !== req.document) throw changed(first);
     const deadline = Date.now() + req.window_ms + SLACK;
-    const run = {grant:req.grant, document:req.document, cancelled:false};
-    running.set(req.tab, run);
+    const run = {tab:req.tab, grant:req.grant, document:req.document, key:stopKey(), cancelled:false};
+    running.set(run.key, run);
     const cdp = (method, params) => chrome.debugger.sendCommand({tabId:req.tab}, method, params);
     let turn = null, focusing = false, reason = null;
     try {
@@ -205,29 +208,29 @@ globalThis.TrustyTiming = (() => {
           }
         }
       }
-      const raw = await inject(req, deps, run.cancelled ? 0 : req.window_ms, deadline);
+      const raw = await inject(req, deps, run.cancelled ? 0 : req.window_ms, deadline, run.key);
       return summarize(run.cancelled ? {...raw, stopped:"cancelled"} : raw, req, reason);
     } finally {
-      if (running.get(req.tab) === run) running.delete(req.tab);
+      running.delete(run.key);
       if (focusing) await cdp("Emulation.setFocusEmulationEnabled", {enabled:false}).catch(() => {});
       if (turn) await turn.release(turn.own);
     }
   }
 
-  // Ends the observation on `tabId` early; it returns its partial result with stopped "cancelled".
-  async function cancel(tabId) {
-    const run = running.get(tabId);
-    if (!run || run.cancelled) return;
+  // Ends one observation early through its own stop slot; it returns its partial result with stopped "cancelled".
+  async function stop(run) {
+    if (run.cancelled) return;
     run.cancelled = true;
-    await chrome.scripting.executeScript({target:{tabId, documentIds:[run.document]}, func:pageTimingStop, args:[STOP]})
-      .catch(() => {});
+    await chrome.scripting.executeScript({target:{tabId:run.tab, documentIds:[run.document]}, func:pageTimingStop,
+      args:[run.key]}).catch(() => {});
   }
+  const stopWhere = keep => Promise.all([...running.values()].filter(keep).map(stop));
+  // Ends every observation running on `tabId`.
+  const cancel = tabId => stopWhere(run => run.tab === tabId);
   return {
     spec, KINDS, observe, cancel, summarize, pageTiming, pageTimingStop,
     // #13486: an observation ends with its grant, and with the native link (worker.js reconnect).
-    async cancelGrant(grant) {
-      await Promise.all([...running].filter(([, r]) => r.grant === grant).map(([tabId]) => cancel(tabId)));
-    },
-    async cancelAll() { await Promise.all([...running.keys()].map(cancel)); },
+    async cancelGrant(grant) { await stopWhere(run => run.grant === grant); },
+    async cancelAll() { await stopWhere(() => true); },
   };
 })();

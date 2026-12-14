@@ -5,8 +5,10 @@
 if (!globalThis.TrustyPageRead && typeof importScripts === "function") importScripts("pages_read.js");
 // #11371: tab emulation, which act() shares its debugger attachment with.
 if (!globalThis.TrustyEmulation && typeof importScripts === "function") importScripts("emulation.js");
-// #11808: actions inside cross-origin child frames. #13486: timing.js, the rendering timing observer (page_timing).
-if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js", "timing.js");
+// #11808: actions inside cross-origin child frames.
+if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
+// #13486: the rendering timing observer (page_timing), under its own guard.
+if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
 globalThis.TrustyPages = (() => {
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).

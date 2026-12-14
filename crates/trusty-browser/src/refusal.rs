@@ -176,6 +176,12 @@ pub const ACT_TIMEOUT_CAUSE: &str =
 /// #12660: the `cause` of a reply the broker stopped waiting for after `PAGE_WAIT` (8 s).
 pub const REPLY_TIMEOUT_CAUSE: &str = "The browser did not answer within 8 s; the tab's page is likely busy. The browser link stays connected";
 
+/// #13486: the `reason` of a `page_timing` observation that outran its window plus the worker's bound.
+pub const OBSERVER_TIMEOUT: &str = "observer_timeout";
+
+/// #13486: the `cause` of [`OBSERVER_TIMEOUT`] (`timing.js` `timing.bound`).
+pub const OBSERVER_TIMEOUT_CAUSE: &str = "The page did not return its timings within the window plus 6 s; its main thread is likely busy. The browser link stays connected";
+
 /// #12660: the `next` step after a timeout, the same for every op.
 pub const TIMEOUT_NEXT: &str = "Wait for the page to settle, then page_read on the same lease to check what happened before retrying; if that answers StaleLease, browser_select the tab again";
 
@@ -184,9 +190,12 @@ pub const TIMEOUT_NEXT: &str = "Wait for the page to settle, then page_read on t
 /// Why: a bare `reason:"timed_out"` told the agent neither why nor what to do,
 /// so it retried into the same stalled page (#12660).
 /// What: reason `timed_out` at site `act.bound` gets [`ACT_TIMEOUT_CAUSE`],
-/// reason [`REPLY_TIMEOUT`] gets [`REPLY_TIMEOUT_CAUSE`]; both get
-/// [`TIMEOUT_NEXT`]. Any other refusal, or one already naming a `cause`, is unchanged.
-/// Test: `a_timed_out_click_names_its_cause_and_next_step` in `tests/parity_pages.rs`,
+/// reason [`REPLY_TIMEOUT`] gets [`REPLY_TIMEOUT_CAUSE`], reason
+/// [`OBSERVER_TIMEOUT`] at site `timing.bound` gets [`OBSERVER_TIMEOUT_CAUSE`]
+/// (#13486); each gets [`TIMEOUT_NEXT`]. Any other refusal, or one already
+/// naming a `cause`, is unchanged.
+/// Test: `a_timed_out_click_names_its_cause_and_next_step`,
+/// `page_timing_keeps_the_lease_when_the_observer_times_out` in `tests/parity_pages.rs`,
 /// `timeouts_name_a_cause_and_next_step`.
 pub fn with_timeout_next(refusal: Refusal) -> Refusal {
     let cause = {
@@ -198,6 +207,8 @@ pub fn with_timeout_next(refusal: Refusal) -> Refusal {
             (_, _, Some(_)) => None,
             (Some("timed_out"), Some("act.bound"), None) => Some(ACT_TIMEOUT_CAUSE),
             (Some(REPLY_TIMEOUT), _, None) => Some(REPLY_TIMEOUT_CAUSE),
+            // #13486: a page_timing observation that outran its bound.
+            (Some(OBSERVER_TIMEOUT), Some("timing.bound"), None) => Some(OBSERVER_TIMEOUT_CAUSE),
             _ => None,
         }
     };
@@ -221,18 +232,22 @@ pub fn with_timeout_next(refusal: Refusal) -> Refusal {
 /// and any `reason`; true for a non-[`MUTATING`] op whose reason is
 /// [`REPLY_TIMEOUT`]. A lost reply with no `reason`, and another mutating op's
 /// [`REPLY_TIMEOUT`], answer false. #13486: true for `page_timing`'s
-/// `ObserveUnsupported`, which read nothing.
+/// `ObserveUnsupported` and its [`OBSERVER_TIMEOUT`], which changed nothing.
 /// Test: `unfinished_clicks_and_reads_keep_their_lease`,
 /// `an_unknown_click_naming_its_reason_keeps_the_lease`,
 /// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
 /// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`,
-/// `page_timing_keeps_the_lease_when_the_page_cannot_be_observed` in `tests/parity_pages.rs`.
+/// `page_timing_keeps_the_lease_when_the_page_cannot_be_observed`,
+/// `page_timing_keeps_the_lease_when_the_observer_times_out` in `tests/parity_pages.rs`.
 pub(crate) fn unfinished_keeps_lease(op: &str, exc: &Refusal) -> bool {
-    // #13486: an observer that could not read the page changed nothing.
-    if op == crate::pages_timing::OP && exc.code == crate::pages_timing::OBSERVE_UNSUPPORTED {
+    let reason = exc.details.iter().find(|(k, _)| k == "reason");
+    // #13486: an observer that could not read the page, or outran its bound, changed nothing.
+    if op == crate::pages_timing::OP
+        && (exc.code == crate::pages_timing::OBSERVE_UNSUPPORTED
+            || reason.and_then(|(_, v)| v.as_str()) == Some(OBSERVER_TIMEOUT))
+    {
         return true;
     }
-    let reason = exc.details.iter().find(|(k, _)| k == "reason");
     match reason.map(|(_, v)| v.as_str()) {
         None => false,
         // #12660: the broker stopped waiting; a read changed nothing, a click ended at its 5 s

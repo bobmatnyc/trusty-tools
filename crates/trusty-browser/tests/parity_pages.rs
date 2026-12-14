@@ -2266,3 +2266,44 @@ async fn page_timing_keeps_the_lease_when_the_page_cannot_be_observed() {
     assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
     broker.close().await;
 }
+
+/// #13486: a `page_timing` observation that outran its bound
+/// (`BrowserDisconnected`, reason `observer_timeout`, site `timing.bound`) is
+/// relayed with its cause and next step and keeps the lease, as
+/// `ObserveUnsupported` and `reply_timeout` do: the next call reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_timing_keeps_the_lease_when_the_observer_times_out() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let (request, fixture) = timing_request(A_LEASE);
+    send_json(&mut a, &wire(&request)).await;
+    let fields = r#","tab":7,"reason":"observer_timeout","site":"timing.bound""#;
+    refuse_next(&mut worker, "BrowserDisconnected", fields).await;
+    let reply = recv_json(&mut a).await;
+    let text = |k: &str| reply.get(k).and_then(Json::as_str).map(str::to_owned);
+    assert_eq!(
+        text("error").as_deref(),
+        Some("BrowserDisconnected"),
+        "{}",
+        wire(&reply)
+    );
+    assert_eq!(text("reason").as_deref(), Some("observer_timeout"));
+    assert_eq!(text("site").as_deref(), Some("timing.bound"));
+    assert_eq!(
+        text("cause").as_deref(),
+        Some(trusty_browser::refusal::OBSERVER_TIMEOUT_CAUSE)
+    );
+    assert_eq!(
+        text("next").as_deref(),
+        Some(trusty_browser::refusal::TIMEOUT_NEXT)
+    );
+    send_json(&mut a, &wire(&request)).await;
+    answer(&mut worker, &wire(fixture.get("worker").expect("worker"))).await;
+    let again = recv_json(&mut a).await;
+    assert_eq!(again.get("ok"), Some(&Json::Bool(true)), "{}", wire(&again));
+    broker.close().await;
+}

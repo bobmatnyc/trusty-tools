@@ -156,3 +156,30 @@ fn extra_wait_covers_the_window_only_for_page_timing() {
     assert_eq!(extra_wait("page_read", &args), 0.0);
     assert_eq!(extra_wait(OP, &[("window_ms", Json::Int(90_000))]), 30.0);
 }
+
+/// #13486 (security review): an opaque token segment of 20 or more
+/// `[A-Za-z0-9_-]` is masked like a digit or UUID segment; a 19-character word
+/// and a segment with another character are kept.
+#[test]
+fn a_page_path_masks_ids_and_opaque_tokens() {
+    for (url, page) in [
+        (
+            "https://app.example/s/tok_AbCdEfGhIjKlMnOp/view",
+            "https://app.example/s/:id/view",
+        ),
+        (
+            "https://app.example/nineteen-characters/42",
+            "https://app.example/nineteen-characters/:id",
+        ),
+        (
+            "https://app.example/a.very.long.dotted.segment.name",
+            "https://app.example/a.very.long.dotted.segment.name",
+        ),
+        (
+            "http://127.0.0.1:8765/r/eyJhbGciOiJIUzI1NiJ9-x_y?q=1",
+            "http://127.0.0.1:8765/r/:id",
+        ),
+    ] {
+        assert_eq!(redact_page(url).as_deref(), Some(page), "{url}");
+    }
+}
