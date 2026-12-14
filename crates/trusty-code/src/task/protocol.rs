@@ -524,6 +524,8 @@ async fn task_run_with_permissions(
         // request, so a caller cannot widen its own permissions.
         permission_broker: permissions,
         permission_mode: crate::permissions::PermissionMode::resolve(None),
+        // #12707: a tm-managed run is checked by tm's pm-guard.
+        managed_session_id: managed.clone(),
         // #8031: a single-agent run. #8184: on the reuse path this is the
         // SESSION's persisted shape (the guard above rejects a call that
         // would differ), on the mint path this call's own param, which the

@@ -29,6 +29,7 @@ use crate::tools::{
 
 use super::config::RuleDecision;
 use super::matcher::subjects_for_in_root;
+use super::pm_guard::PmGuard;
 use super::protocol::PermissionDecision;
 use super::redact::redact_subject;
 use super::session::SessionPermissions;
@@ -281,7 +282,8 @@ pub trait PermissionEvents: Send + Sync {
 /// [`subjects_for_in_root`] needs to decide an absolute in-root path against a
 /// relatively-written rule; `None` restricts matching to the spelling the model
 /// wrote. #8288: `delegator` names the delegating top-level agent; see
-/// [`DELEGATOR_DENIED_TOOLS`].
+/// [`DELEGATOR_DENIED_TOOLS`]. #12707: `pm_guard` is set only in a
+/// tm-managed session; see [`super::pm_guard`].
 /// Test: `headless_ask_is_denied`, `ask_emits_requested_then_resolved`,
 /// `absolute_in_root_path_meets_a_relative_deny`.
 #[derive(Clone)]
@@ -293,6 +295,7 @@ pub struct PermissionContext {
     pub events: Option<Arc<dyn PermissionEvents>>,
     pub root: Option<PathBuf>,
     pub delegator: Option<String>,
+    pub pm_guard: Option<Arc<PmGuard>>,
 }
 
 /// The tools a delegating top-level agent may never call itself (#8288).
@@ -323,6 +326,7 @@ impl PermissionContext {
             events: None,
             root: None,
             delegator: None,
+            pm_guard: None,
         }
     }
 
@@ -331,6 +335,13 @@ impl PermissionContext {
     /// Test: `delegator_write_is_denied_before_any_rule`.
     pub fn with_delegator(mut self, agent: impl Into<String>) -> Self {
         self.delegator = Some(agent.into());
+        self
+    }
+
+    /// Check every call this context gates with tm's pm-guard (#12707).
+    /// Test: `managed_bash_deny_never_dispatches`.
+    pub fn with_pm_guard(mut self, guard: Arc<PmGuard>) -> Self {
+        self.pm_guard = Some(guard);
         self
     }
 

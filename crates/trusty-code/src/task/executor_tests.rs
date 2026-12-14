@@ -43,6 +43,7 @@ fn params(agents: &TempDir, project: &TempDir, session_id: &str) -> TaskRunParam
     TaskRunParams {
         permission_broker: None,
         permission_mode: crate::permissions::PermissionMode::Default,
+        managed_session_id: None,
         session_id: session_id.to_string(),
         task: "do something".to_string(),
         agent_name: "pm".to_string(),
@@ -136,6 +137,7 @@ fn resolve_engineer_model_falls_back_to_embedded_when_disk_config_missing() {
     let p = TaskRunParams {
         permission_broker: None,
         permission_mode: crate::permissions::PermissionMode::Default,
+        managed_session_id: None,
         session_id: "s".to_string(),
         task: "do something".to_string(),
         agent_name: "pm".to_string(),

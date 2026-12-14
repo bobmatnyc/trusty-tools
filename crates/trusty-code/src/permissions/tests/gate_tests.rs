@@ -322,6 +322,7 @@ fn ctx_with_events(
         events: Some(Arc::clone(&events) as Arc<dyn PermissionEvents>),
         root: None,
         delegator: None,
+        pm_guard: None,
     };
     (ctx, events)
 }
@@ -525,6 +526,7 @@ async fn an_ask_on_an_unwatched_session_is_headless_while_a_sibling_is_watched()
         events: Some(Arc::clone(&registry) as Arc<dyn PermissionEvents>),
         root: None,
         delegator: None,
+        pm_guard: None,
     };
     let agent = Arc::new(ask_bash());
 

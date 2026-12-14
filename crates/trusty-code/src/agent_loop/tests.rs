@@ -1253,6 +1253,9 @@ mod output_cap;
 // #12707 `session.send` text reaches a running loop's next request.
 mod steering;
 
+// #12707 tm's pm-guard refuses a managed session's tool call before it runs.
+mod pm_guard;
+
 /// Live OpenRouter test: trivial task through the real client + a real tool.
 ///
 /// Why: End-to-end confidence that the loop drives a real model to a final

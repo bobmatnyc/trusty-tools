@@ -281,6 +281,7 @@ fn daemon_gate(broker: &PermissionBroker, registry: &Arc<SessionRegistry>) -> Pe
         events: Some(Arc::clone(registry) as Arc<dyn PermissionEvents>),
         root: None,
         delegator: None,
+        pm_guard: None,
     }
     .gate_for(ask_bash_agent(), "pm-1")
 }

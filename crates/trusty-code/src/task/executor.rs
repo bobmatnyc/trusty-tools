@@ -146,6 +146,10 @@ pub struct TaskRunParams {
     pub permission_broker: Option<Arc<crate::permissions::PermissionBroker>>,
     /// (#7948) What this run does with an `ask` it cannot put to a client.
     pub permission_mode: crate::permissions::PermissionMode,
+    /// (#12707) The tm-managed session id `task.run` carried, when it did.
+    /// `Some` makes every tool call of the run pass tm's pm-guard
+    /// (`permissions::pm_guard`); `None` keeps the unmanaged behaviour.
+    pub managed_session_id: Option<String>,
     /// (#8031) Run `agent_name` ALONE: `true` swaps [`DelegateToAgentTool`]
     /// on this run's registry for `agent_name`'s own tcode tools.
     ///
@@ -386,6 +390,7 @@ async fn run_and_record(
         // #8288: a delegating PM writes no source — not itself, and not by
         // delegating to its own card. A solo run keeps its tools.
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
+        pm_guard: None,
     };
 
     // #12707: instruction-file warnings go to the session event log.
