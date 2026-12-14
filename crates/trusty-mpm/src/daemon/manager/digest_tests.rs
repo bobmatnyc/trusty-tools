@@ -232,6 +232,9 @@ async fn a_socket_hangup_cancels_the_digest_chat_call_13490() {
 /// Synthetic reasoning text a thinking model returns in place of a narrative.
 const SYNTHETIC_REASONING: &str = "synthetic-reasoning-marker: weighing the snapshot";
 
+/// The `max_tokens` value of every request a [`ThinkingAdapter`] received.
+type SeenMaxTokens = Arc<std::sync::Mutex<Vec<Option<u32>>>>;
+
 /// A thinking model that spends its whole budget on reasoning (#13490 AC4).
 ///
 /// Why: a local thinking model ran out of `max_tokens` while still thinking, so
@@ -242,7 +245,7 @@ const SYNTHETIC_REASONING: &str = "synthetic-reasoning-marker: weighing the snap
 /// Test: `the_digest_requests_the_thinking_budget_13490`,
 /// `an_empty_narrative_from_a_thinking_model_warns_and_falls_back_13490`.
 struct ThinkingAdapter {
-    max_tokens_seen: Arc<std::sync::Mutex<Vec<Option<u32>>>>,
+    max_tokens_seen: SeenMaxTokens,
 }
 
 #[async_trait]
@@ -278,11 +281,7 @@ impl InferenceAdapter for ThinkingAdapter {
 }
 
 /// A hermetic daemon state whose manager seam serves a [`ThinkingAdapter`].
-fn thinking_state() -> (
-    Arc<DaemonState>,
-    tempfile::TempDir,
-    Arc<std::sync::Mutex<Vec<Option<u32>>>>,
-) {
+fn thinking_state() -> (Arc<DaemonState>, tempfile::TempDir, SeenMaxTokens) {
     let dir = tempfile::tempdir().expect("temp dir for hermetic DaemonState");
     let state = Arc::new(DaemonState::with_paths(&FrameworkPaths::under(dir.path())));
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -309,11 +308,7 @@ async fn the_digest_requests_the_thinking_budget_13490() {
         .expect("an empty narrative is a degrade, never an error");
 
     let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    assert_eq!(
-        seen,
-        vec![Some(4096)],
-        "exactly one call, at 4096 max_tokens"
-    );
+    assert_eq!(seen, [Some(4096)], "exactly one call, at 4096 max_tokens");
 }
 
 /// #13490 AC4: empty content from a thinking model warns, then falls back.
