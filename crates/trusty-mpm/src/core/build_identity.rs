@@ -42,6 +42,13 @@ pub fn build_id() -> &'static str {
     env!("TRUSTY_MPM_BUILD_ID")
 }
 
+/// The `--version` text for a crate version and an optional build commit.
+/// Test: `version_label_appends_the_commit_in_parentheses`,
+/// `version_label_is_the_bare_version_without_a_commit`.
+pub fn version_label(version: &str, _commit: Option<&str>) -> String {
+    version.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +97,23 @@ mod tests {
             id.chars().all(|c| c.is_ascii_digit()),
             "build id should be a decimal counter, got `{id}`"
         );
+    }
+
+    /// #13522: a build that knows its commit names it after the version, the
+    /// shape `tm --version` prints (`trusty-mpm 1.16.2 (67a884f16116)`).
+    #[test]
+    fn version_label_appends_the_commit_in_parentheses() {
+        assert_eq!(
+            version_label("1.16.2", Some("67a884f16116")),
+            "1.16.2 (67a884f16116)"
+        );
+    }
+
+    /// #13522: no commit (a source tree with no git and no packaged VCS info)
+    /// prints the bare version, with no placeholder such as `unknown`.
+    #[test]
+    fn version_label_is_the_bare_version_without_a_commit() {
+        assert_eq!(version_label("1.16.2", None), "1.16.2");
+        assert_eq!(version_label("1.16.2", Some("")), "1.16.2");
     }
 }
