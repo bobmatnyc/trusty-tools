@@ -2,9 +2,11 @@
 //! diffs (stdout, stderr, exit code, written files, stand-in calls) against
 //! the port.
 //!
-//! Recorded from the frozen script (Architect freeze `0fbbc81eed`; the
-//! script is unchanged since) through `fixtures/replay/architect_mcp/driver.py`,
-//! which `examples/replay_port.rs architect_mcp` mirrors. `serve-*` are
+//! Recorded from the frozen script (Architect freeze `0fbbc81eed`) through
+//! `fixtures/replay/architect_mcp/driver.py`; `reply-second`, `reply-force`
+//! and `reply-identical` from `ed5ef9b910`, where a second reply became a
+//! follow-up (#13503). `examples/replay_port.rs architect_mcp` mirrors the
+//! driver. `serve-*` are
 //! JSON-RPC sessions on stdin; `serve-malformed` is the malformed-request
 //! recording. Every inbox is the synthetic one `seeds.py` builds.
 
@@ -19,7 +21,7 @@ mod replay_support;
 const DIR: &str = "tests/fixtures/replay/architect_mcp";
 
 /// Every recording, sorted; a new one must be added here on purpose.
-const RECORDINGS: [&str; 52] = [
+const RECORDINGS: [&str; 53] = [
     "ack-bad-id.json",
     "ack-ok.json",
     "ack-unknown.json",
@@ -49,6 +51,7 @@ const RECORDINGS: [&str; 52] = [
     "list-unread.json",
     "reply-bad-id.json",
     "reply-force.json",
+    "reply-identical.json",
     "reply-ok-pane-pointer.json",
     "reply-ok-plain.json",
     "reply-pm-message.json",

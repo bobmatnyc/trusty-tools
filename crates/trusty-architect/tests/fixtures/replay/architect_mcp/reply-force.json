@@ -21,7 +21,7 @@
     "inbox/pm-acks.jsonl",
     "inbox/pm-messages.jsonl"
   ],
-  "stdout": "replied and acked 0f90db4f4b4d\n",
+  "stdout": "replied and acked 0f90db4f4b4d (follow-up)\n",
   "stderr": "",
   "exit": 0,
   "writes": {

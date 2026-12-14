@@ -592,7 +592,9 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   stdio and the exit code are the binary's. With no binary it exits 127 and
   writes nothing to stdout. Running server processes keep the old code until
   their sessions restart.
-- Parity: `tests/replay_architect_mcp.rs` replays 52 recordings of the frozen
+- `reply` writes a second reply to the same id as a follow-up; the same
+  text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
+- Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
   script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the

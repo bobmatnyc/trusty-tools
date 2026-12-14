@@ -288,3 +288,73 @@ fn reply_to_a_tm_sender_asks_for_a_pane_pointer() {
         )
     );
 }
+
+/// #13503: the script's own sequence (`test_architect_mcp.py`,
+/// `test_reply_refuses_short_and_writes_a_changed_second_reply_as_follow_up`
+/// at Architect `ed5ef9b910`): the same text again is a no-op, exit 0; a
+/// changed text is a follow-up written without `--force`; `--force` writes
+/// even the same text.
+#[test]
+fn a_changed_second_reply_is_a_follow_up_and_the_same_text_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = r#"{"ts": "2026-11-27T12:00:00Z", "session": "mcp:script-a", "kind": "question", "source": "mcp", "sender": "script-a", "nonce": "0000000c", "text": "q?"}"#;
+    std::fs::create_dir_all(dir.path().join("inbox")).unwrap();
+    std::fs::write(
+        dir.path().join("inbox/pm-messages.jsonl"),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    let mid: String = crate::sha1::sha1_hex(line.as_bytes())
+        .chars()
+        .take(12)
+        .collect();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let inbox = d.inbox().unwrap();
+    let rows = || {
+        std::fs::read_to_string(dir.path().join("inbox/mcp-replies.jsonl"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let say = |text: &str, force: bool| {
+        let o = super::verbs::reply(&mid, text, force, &d, &inbox);
+        (o.stdout, o.stderr, o.code)
+    };
+    let first = "use main, then rebase on green";
+    let second = "a second, long enough answer";
+
+    assert_eq!(
+        say(first, false),
+        (format!("replied and acked {mid}\n"), String::new(), 0)
+    );
+    assert_eq!(rows(), 1);
+    // Python compares `text.strip()`: padding does not make a new reply.
+    assert_eq!(
+        say(&format!("  {first}\n"), false),
+        (
+            format!("already replied {mid}: identical text, nothing written\n"),
+            String::new(),
+            0
+        )
+    );
+    assert_eq!(rows(), 1, "an identical reply writes no row");
+    assert_eq!(
+        say(second, false),
+        (
+            format!("replied and acked {mid} (follow-up)\n"),
+            String::new(),
+            0
+        )
+    );
+    assert_eq!(rows(), 2, "a changed second reply is written");
+    assert_eq!(
+        say(second, true),
+        (
+            format!("replied and acked {mid} (follow-up)\n"),
+            String::new(),
+            0
+        )
+    );
+    assert_eq!(rows(), 3, "--force writes even the same text");
+}

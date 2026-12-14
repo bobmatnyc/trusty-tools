@@ -4,9 +4,10 @@
 //! agent's `architect_get_reply` reads, then the ack), reads a full body with
 //! `show`, and clears MCP messages it will not answer with `ack`. Each
 //! refusal is a `sys.exit(<text>)`: the text on stderr, exit 1.
-//! What: [`reply`] (`reply_cmd`: id, length and second-reply checks, the
-//! reply row appended FIRST, then `pm_cursor.ack`; a `tm-` sender gets the
-//! pane-pointer line), [`show`] (`show_cmd`: `mcp-messages.jsonl`, then the
+//! What: [`reply`] (`reply_cmd`: id and length checks, the same text again
+//! is a no-op, a changed second reply is a follow-up, the reply row appended
+//! FIRST, then `pm_cursor.ack`; a `tm-` sender gets the pane-pointer line),
+//! [`show`] (`show_cmd`: `mcp-messages.jsonl`, then the
 //! queue), [`list`] (`list_cmd`: one line per MCP message, filtered by
 //! `--unread`, `--kind`, `--older-than`) and [`ack`] (`ack_cmd`: acks with
 //! `no_reply_needed`, so no reply row is written).
@@ -43,11 +44,13 @@ fn field(v: &PyValue, k: &str) -> String {
     get(v, k).map_or_else(|| "None".to_owned(), py_str)
 }
 
-/// `_has_reply(mid)`: `Err` is the crash text of an unreadable file.
-fn has_reply(path: &Path, mid: &str) -> Result<bool, String> {
+/// `_reply_texts(mid)`: every reply text already written for `mid`, oldest
+/// first, each `str(r.get("text") or "")`. `Err` is the crash text of an
+/// unreadable file.
+fn reply_texts(path: &Path, mid: &str) -> Result<Vec<String>, String> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(os_error(&e, &path.to_string_lossy())),
     };
     let Ok(t) = String::from_utf8(bytes) else {
@@ -56,13 +59,23 @@ fn has_reply(path: &Path, mid: &str) -> Result<bool, String> {
     Ok(crate::writers::universal_newlines(t)
         .split('\n')
         .filter_map(|l| loads(l).ok())
-        .any(|v| matches!(get(&v, "id"), Some(PyValue::Str(s)) if s == mid)))
+        .filter(|v| matches!(get(v, "id"), Some(PyValue::Str(s)) if s == mid))
+        .map(|v| {
+            get(&v, "text")
+                .filter(|t| truthy(t))
+                .map_or_else(String::new, py_str)
+        })
+        .collect())
 }
 
 /// Why: `reply_cmd(mid, text, force)`; the Architect's answer to an outside agent.
-/// What: as the module doc says.
+/// What: as the module doc says. The same text again (compared stripped)
+/// prints `already replied`, writes no row and acks nothing, exit 0; the
+/// stored row already holds that answer, so none is lost. Every refusal
+/// (bad id, short text, unknown id, unreadable replies file) still exits 1.
 /// Test: `reply-ok-pane-pointer`, `reply-short`, `reply-second`, `reply-force`,
-/// `reply-unknown`, `reply-bad-id`.
+/// `reply-identical`, `reply-unknown`, `reply-bad-id`,
+/// `a_changed_second_reply_is_a_follow_up_and_the_same_text_writes_nothing`.
 pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) -> Outcome {
     if !id_ok(mid) {
         return exit_msg("architect-mcp: id must be the 12-hex message id".to_owned());
@@ -73,17 +86,24 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
         ));
     }
     let replies = inbox.path("mcp-replies.jsonl");
-    if !force {
-        match has_reply(&replies, mid) {
-            Ok(false) => {}
-            Ok(true) => {
-                return exit_msg(format!(
-                    "architect-mcp: {mid} already has a reply; no second reply written (use --force)"
-                ));
-            }
-            Err(crash) => return exit_msg(crash),
-        }
+    // #13503: a second reply is a follow-up, not a refusal (Architect
+    // ed5ef9b910, IN0077); only the same text again is a no-op. The file is
+    // read even with --force, as the script does, so a bad file still crashes.
+    let earlier = match reply_texts(&replies, mid) {
+        Ok(earlier) => earlier,
+        Err(crash) => return exit_msg(crash),
+    };
+    let want = strip(body);
+    if !force && earlier.iter().any(|t| strip(t) == want) {
+        return printed(format!(
+            "already replied {mid}: identical text, nothing written"
+        ));
     }
+    let follow_up = if earlier.is_empty() {
+        ""
+    } else {
+        " (follow-up)"
+    };
     let msgs = inbox.messages();
     let Some(msg) = msgs.iter().find(|m| m.id == mid) else {
         return exit_msg(format!(
@@ -102,9 +122,12 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
     }
     let acks = inbox.path("pm-acks.jsonl").to_string_lossy().into_owned();
     let mut status = match inbox.ack(&[mid.to_owned()], "replied via architect-mcp", now, false) {
-        Ok(Ok(_)) => format!("replied and acked {mid}"),
-        Ok(Err(e)) => format!("replied {mid}; ack NOT written: {e}"),
-        Err(e) => format!("replied {mid}; ack NOT written: {}", errno_text(&e, &acks)),
+        Ok(Ok(_)) => format!("replied and acked {mid}{follow_up}"),
+        Ok(Err(e)) => format!("replied {mid}; ack NOT written: {e}{follow_up}"),
+        Err(e) => format!(
+            "replied {mid}; ack NOT written: {}{follow_up}",
+            errno_text(&e, &acks)
+        ),
     };
     let sender = msg
         .field("sender")
