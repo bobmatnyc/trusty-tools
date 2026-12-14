@@ -196,6 +196,14 @@ pub(crate) mod test_env {
             unsafe { std::env::set_var(name, value) };
             Self { name, previous }
         }
+
+        /// Unset `name`, remembering what was there (#12972).
+        pub(crate) fn clear(name: &'static str) -> Self {
+            let previous = std::env::var(name).ok();
+            // SAFETY: as `set`.
+            unsafe { std::env::remove_var(name) };
+            Self { name, previous }
+        }
     }
 
     impl Drop for EnvVarGuard {
