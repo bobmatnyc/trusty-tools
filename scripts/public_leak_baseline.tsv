@@ -1114,7 +1114,6 @@ crates/trusty-search/src/service/lazy_loader/residency.rs	RULING_DATED	2
 crates/trusty-search/src/service/reconcile_tests.rs	EMAIL	1
 crates/trusty-search/src/service/reindex/root_hijack_tests.rs	OPERATOR_PATH	1
 crates/trusty-search/src/service/server/indexes.rs	OPERATOR_PATH	1
-crates/trusty-search/tests/benchmark_open_mpm.rs	OPERATOR_PATH	1
 crates/trusty-secrets/CHANGELOG.md	HOSTNAME	1
 crates/trusty-secrets/CHANGELOG.md	RULING_DATED	2
 crates/trusty-secrets/src/ancestry_tests.rs	OPERATOR_PATH	1
