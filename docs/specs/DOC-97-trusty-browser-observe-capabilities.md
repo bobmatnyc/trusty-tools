@@ -55,7 +55,7 @@ What the capabilities build on. Each line cites the file that shows it.
 
 These rules bind all three capabilities.
 
-**4.1 One contract, two transports.** Each capability has one typed request, one typed result and one set of errors. The broker op (`agent.sock` frame) and the MCP tool MUST return the same result for the same input; a parity test replays one neutral fixture through both (section 8). The issues name an "HTTP API". Today the only agent transport is the Unix-socket frame, with MCP on top (section 3). Whether "API" means that frame or a new HTTP route is OPEN QUESTION 2.
+**4.1 One contract, two transports.** Each capability has one typed request, one typed result and one set of errors. The broker op (`agent.sock` frame) and the MCP tool MUST return the same result for the same input; a parity test replays one neutral fixture through both (section 8). The issues name an "HTTP API". Today the only agent transport is the Unix-socket frame, with MCP on top (section 3). Whether "API" means that frame or a new HTTP route is open question 2 (section 10).
 
 **4.2 Fixed observers, settings as data.** Every capability runs code that ships inside the extension. A request carries settings (numbers, enums, a closed list of kinds, an origin list) and nothing executable. A field that names code, a selector expression or a URL to fetch MUST be refused `InvalidRequest`.
 
@@ -65,7 +65,7 @@ These rules bind all three capabilities.
 
 **4.5 Budget.** A request carries a `budget` with `time_ms`, and where they apply, `pages` and `requests`. Every field has a daemon ceiling; a request above it is refused `InvalidRequest` naming the field. An exhausted budget ends the run with the partial result and `stopped: "budget"` and the field that ran out. It is not an error.
 
-**4.6 Progress and cancel.** A run longer than one reply (explorer, crawler) is a started run with a `run_id`. `run_status` returns counts and the current step; `run_cancel` stops it and returns the partial result with `stopped: "cancelled"`. Releasing the lease also cancels. The observer is one bounded reply (section 5.5); whether it also needs a run handle is OPEN QUESTION 3.
+**4.6 Progress and cancel.** A run longer than one reply (explorer, crawler) is a started run with a `run_id`. `run_status` returns counts and the current step; `run_cancel` stops it and returns the partial result with `stopped: "cancelled"`. Releasing the lease also cancels. The observer is one bounded reply (section 5.5); whether it also needs a run handle is open question 3 (section 10).
 
 **4.7 Trace id.** A request may carry `trace_id` (1 to 64 characters of `A-Za-z0-9._-`); without one the broker makes a uuid4, as it does for `request_id` (`src/mcp_tools.rs`). The id is echoed on every result and on every step, call and timing entry the run produces. It links a UI step, the API calls it caused and the render events around it.
 
@@ -92,7 +92,7 @@ Redaction runs inside the extension before a result leaves the page context, and
 
 Tracked under [#13486](https://github.com/bobmatnyc/trusty-tools/issues/13486). Ships alone, first.
 
-**5.1 What it is.** One fixed function bundled in the extension. It reads the page's own performance entries (navigation, paint, largest-contentful-paint, event, layout-shift) and returns a redacted summary. It does not navigate, click, type or reload. A caller who wants a cold-load measurement calls `page_navigate` or `page_reload`, then `page_timing`. The extension reads entries through the page's performance interfaces and needs no new manifest permission beyond the `scripting` it already holds (`extension/manifest.json`). Whether it needs `chrome.debugger` is settled by the live probe (OPEN QUESTION 1).
+**5.1 What it is.** One fixed function bundled in the extension. It reads the page's own performance entries (navigation, paint, largest-contentful-paint, event, layout-shift) and returns a redacted summary. It does not navigate, click, type or reload. A caller who wants a cold-load measurement calls `page_navigate` or `page_reload`, then `page_timing`. The extension reads entries through the page's performance interfaces and needs `scripting`, which it holds. Focus emulation (section 5.7) uses `chrome.debugger`, also already in `extension/manifest.json`; no new manifest permission is added.
 
 **5.2 Request.** Broker op `page_timing`; MCP tool `page_timing`.
 
@@ -103,6 +103,7 @@ Tracked under [#13486](https://github.com/bobmatnyc/trusty-tools/issues/13486). 
 | `kinds` | list of strings | all five | A non-empty subset of `navigation`, `paint`, `lcp`, `interaction`, `layout_shift`. Any other value is `InvalidRequest`. |
 | `window_ms` | integer | 0 | How long to keep observing for new entries after the call. 0 reports only what the document has recorded. Ceiling 30000. |
 | `max_entries` | integer | 50 | Cap per kind for `interaction` and `layout_shift`; ceiling 200. |
+| `focus_emulation` | boolean | true | Section 5.7. `false` observes the tab as it is. It exists so the two modes can be measured against each other. |
 | `trace_id` | string | generated | Section 4.7. |
 
 No field carries code, a selector or a URL. `page_timing` is not in `MUTATING`: it changes nothing, and a lost reply is retried, not `OutcomeUnknown`.
@@ -131,28 +132,27 @@ No field carries code, a selector or a URL. `page_timing` is not in `MUTATING`: 
 
 - A kind the caller did not request is absent. A requested kind the document has not recorded is `null` (for example `lcp` before any paint).
 - `page` is origin plus path, with query and fragment removed (section 4.8). `element` and `target` are tag names only.
-- `drawn` is true when the tab was drawing frames during the observation. When it is false, `drawn_reason` names why (OPEN QUESTION 1 fixes the allowed values). Paint, LCP and layout-shift entries of a tab that was never drawn are unreliable, and the result says so through this flag rather than returning them as if they were measured.
+- `drawn` is true when the tab was drawing frames during the observation. When it is false, `drawn_reason` names why: `hidden_tab` (the tab is hidden and focus emulation was off), `debugger_busy` (another client holds the debugger, so emulation could not start; same cause as `DebuggerBusy` in `src/refusal.rs`) or `background_load` (the tab loaded while hidden, so its paint timings do not describe a drawn load). When `drawn` is true, `drawn_reason` is null. When the reason is `background_load`, `lcp` is null; the other kinds are returned with the flag.
 
-**5.4 Read-only guarantee.** The observer MUST NOT dispatch input, navigate, reload, set emulation, or write to the page. It MUST NOT add a page script that persists after the call or leaves a listener on the page. It returns after the window, or at once for `window_ms` 0. A test that records every extension call during a run asserts none of these happen.
+**5.4 Read-only guarantee.** The observer MUST NOT dispatch input, navigate, reload, or write to the page. Its one state change is focus emulation (section 5.7): it enables it for the observation window and restores the tab's prior state on every exit path (normal return, error, cancel, lease release, disconnect). It sets no other emulation. It MUST NOT add a page script that persists after the call or leaves a listener on the page. It returns after the window, or at once for `window_ms` 0. A test that records every extension call during a run asserts that the only state-changing call is the focus-emulation enable and its matching restore, and nothing else.
 
-**5.5 Progress and cancel.** The call is one reply bounded by `window_ms` (at most 30 s). Releasing the lease ends it early with the entries seen so far and `stopped: "cancelled"`. A run handle is not proposed for this op (OPEN QUESTION 3).
+**5.5 Progress and cancel.** The call is one reply bounded by `window_ms` (at most 30 s). Releasing the lease ends it early with the entries seen so far and `stopped: "cancelled"`. A run handle is not proposed for this op (open question 3).
 
 **5.6 Errors.** `InvalidRequest` (unknown kind, `window_ms` or `max_entries` above ceiling, any field not in the table), `UnknownGrant`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged` (the document moved since the lease read it), `BrowserDisconnected`, `ObserveUnsupported`.
 
-**5.7 OPEN QUESTION 1: the drawn-tab behaviour.** A tab opened in the background draws no frames today (`extension/pages.js`, comment above `steps()`). Paint, LCP and layout-shift timings of such a tab do not describe what a user would see. The choice is NOT made here. It waits for a live Chrome probe. Candidates:
+**5.7 Drawn-tab behaviour.** A tab opened in the background draws no frames (`extension/pages.js`, comment above `steps()`), so its paint, LCP and layout-shift entries would not describe what a user sees. By default `page_timing` enables focus emulation (`Emulation.setFocusEmulationEnabled`) for its observation window. The page then draws without the tab being activated or its window taking focus; the click ops already do this for a hidden tab (`extension/pages.js`, `steps()`, #12660). The observer MUST restore the prior state on every exit path. `focus_emulation:false` skips it.
 
-- **(a) Focus the leased tab for the window.** The tab draws; timings are real. It steals focus from the user and needs the owner's approval before it is built.
-- **(b) Return `drawn:false` with a typed reason** (for example `drawn_reason: "hidden_tab"`) and report only the entries that do not depend on frames.
-- **(c) Draw without focusing.** The code already does this for clicks: `Emulation.setFocusEmulationEnabled` lets a hidden tab draw while attached, without activating the tab or focusing its window (`extension/pages.js`, `steps()`, #12660). The probe should show whether paint, LCP and layout-shift entries then match a tab drawn in the foreground. If they do, (c) avoids the owner approval that (a) needs. It requires `chrome.debugger`, which a page op can find held by another client (`DebuggerBusy`).
+- If emulation cannot start because another client holds the debugger, the observer does not fail: it observes the tab as it is and returns `drawn:false` with `drawn_reason: "debugger_busy"`.
+- A tab that loaded while hidden returns `lcp: null` and `drawn_reason: "background_load"`, even with emulation on for the window, because its load was not drawn.
 
-The probe records, for one neutral fixture page opened in the background and in the foreground: whether paint, LCP and layout-shift entries appear; their values against the foreground run; whether the tab and window focus change; and whether `DebuggerBusy` arises. Acceptance criterion 2 of the issue ("works for a drawn tab, or returns `drawn:false` with a typed reason") holds under any of (a), (b) or (c).
+The first implementation step measures both modes (`focus_emulation` true and false) on the neutral fixture, for a background tab and a foreground tab, and reports the difference: whether paint, LCP and layout-shift entries appear, their values against the foreground run, whether tab or window focus changes, and whether `debugger_busy` arises. The default stays true unless that measurement shows emulation does not make the entries match.
 
 **5.8 MCP tool.** `page_timing`, added to the connect-mode tool list with the fields of section 5.2, a read-only description, and the same result as the broker op. Its entry in `src/mcp_connect_tools.json` and its `Tool` row in `src/mcp_tools.rs` are covered by the existing byte-for-byte tools-list parity test.
 
 **5.9 Acceptance criteria.**
 
 1. One `page_timing` op on a leased tab returns navigation, paint, LCP, interaction and layout-shift timings. Settings are data only; a request carrying a code-like field is `InvalidRequest`.
-2. For a drawn tab it returns the timings. For a tab that is not drawn it follows the decision in section 5.7: either it focuses the tab with owner approval, or it returns `drawn:false` with a typed reason.
+2. For a drawn tab it returns the timings. For a hidden tab it enables focus emulation for the window and restores the prior state afterwards; when the tab is not drawn it returns `drawn:false` with a typed `drawn_reason`, and `lcp` is null for `background_load`.
 3. The broker op and the MCP tool return the same typed result on a neutral fixture page.
 4. The result carries no query string, cookie, header, token or page text. Tests seed a fixture with such values and assert none appear.
 
@@ -209,7 +209,7 @@ For each capability's PR:
 1. **Gates.** `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --no-fail-fast`, all `-p trusty-browser` in a clean worktree. The Studio check is a live run, not a build.
 2. **Parity.** `tests/parity_mcp.rs` gains the new tool in the tools-list comparison. `tests/parity_pages.rs` gains a frame replay of the op. A new test sends one neutral fixture request through the broker op and the MCP tool and asserts equal results.
 3. **Redaction tests.** A fixture page seeds a query string, cookie, `Authorization` header, token, element text, `id` and `class` values. Tests assert none appears in the extension's output or the relayed frame. Each such test is shown to fail with the redaction removed.
-4. **Read-only tests.** For the observer: a recording stub of the extension API asserts no input, navigation, emulation or write call. For the explorer: a step on a submit control answers `WriteRefused`. For the crawler: the stub asserts no network call originates from the extension.
+4. **Read-only tests.** For the observer: a recording stub of the extension API asserts no input, navigation or write call, and that the only state-changing call is the focus-emulation enable with its matching restore on every exit path (normal, error, cancel, lease release). For the explorer: a step on a submit control answers `WriteRefused`. For the crawler: the stub asserts no network call originates from the extension.
 5. **Settings-as-data tests.** A request with an unknown or code-like field is `InvalidRequest`.
 6. **Budget, progress, cancel** (explorer, crawler): ceiling refusal, `stopped:"budget"` partial result, `run_cancel` partial result.
 7. **Security review.** A required gate before merge, with the critic holding no open CRITICAL or HIGH finding.
@@ -230,7 +230,7 @@ The capability set is done when:
 
 **ID:** SPEC-BROWSEOBS-10~draft
 
-1. **Drawn-tab behaviour** (section 5.7). Undecided pending the live probe. Candidates (a) focus, (b) `drawn:false`, (c) draw without focus. Option (a) needs the owner's approval.
+1. Resolved: the drawn-tab behaviour is section 5.7.
 2. **"HTTP API" versus `agent.sock`.** The issues say the capabilities are exposed through "both its API and its MCP tools". The crate has no HTTP surface today (section 3). Options: treat the typed `agent.sock` op as the API and add no HTTP route; or add a loopback HTTP route, which is a new listener and a new attack surface that needs its own security review. This spec proceeds on the first reading until the owner rules.
 3. **Progress and cancel for the observer.** Every capability is to have progress and cancel. The observer is one reply of at most 30 s. This spec proposes cancel by lease release and no run handle. If `run_status` is wanted for it, the observer gains a start and poll form.
 4. **Result persistence.** None proposed: results return to the caller and are not stored by the broker. A consumer that needs history stores it.
