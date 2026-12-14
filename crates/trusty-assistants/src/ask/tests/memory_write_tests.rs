@@ -20,7 +20,7 @@ use super::memory_read_tests::{
 };
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
-use crate::ask::memory_read::{own_palace_in, own_palace_of};
+use crate::ask::memory_read::{MEMORY_UNAVAILABLE, own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
@@ -696,7 +696,7 @@ async fn a_copied_pin_is_refused_on_the_ask_path() {
     assert!(saved[0].contains("stored"), "{saved:?}");
     let drawer = drawers.lock().expect("lock")[0].1.clone();
 
-    let (_, results) = ask(
+    let ((_, results), flags, log) = with_error_log(ask(
         &tmp,
         &copy,
         cli,
@@ -707,12 +707,16 @@ async fn a_copied_pin_is_refused_on_the_ask_path() {
             ("memory_forget", json!({"drawer_id": drawer})),
             ("memory_list", json!({})),
         ],
-    )
+    ))
     .await;
     assert_eq!(results.len(), 3, "{results:?}");
-    for result in &results {
-        assert!(result.contains("does not match"), "{results:?}");
+    assert_eq!(flags.len(), 3, "{log}");
+    // #13439 D5s: each refusal is plain words; the pin mismatch is logged.
+    for (result, flag) in results.iter().zip(flags) {
+        let lead = assert_plain_error(result, flag, &[palace.as_str()], "does not match");
+        assert_eq!(lead, MEMORY_UNAVAILABLE.to_lowercase(), "{results:?}");
     }
+    assert_logged(&log, "does not match");
     assert_eq!(rows(&drawers), vec![(palace, "Izzie's fact".into())]);
 }
 

@@ -20,6 +20,7 @@ use trusty_code::mcp::composed_name;
 
 use super::connector_scope_tests::{fixture, global, home};
 use super::{Scripted, text, tool_call};
+use crate::ask::memory_read::READ_FAILED;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
@@ -392,7 +393,8 @@ async fn a_missing_own_palace_never_redirects_a_read_to_another_palace() {
 
 /// Why: #13470 criterion 5 — only "palace not found" for the own palace reads
 /// as empty. Another palace's absence and any other daemon error still reach
-/// the model as an error.
+/// the model as an error; #13439 D5s: as the plain read-failed lead, with
+/// the daemon's message in the log only.
 #[tokio::test]
 async fn other_memory_errors_still_reach_the_model_as_errors() {
     let cases: &[(i64, &str)] = &[
@@ -410,10 +412,14 @@ async fn other_memory_errors_still_reach_the_model_as_errors() {
             json!({ "query": "plans" }),
         )];
 
-        let replies = tool_replies(a, &servers, &calls).await;
+        let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
 
         assert_eq!(replies.len(), 1, "{message}: {replies:?}");
-        assert!(replies[0].contains(*message), "{message}: {}", replies[0]);
+        // #13439 D5s: an error result in plain words; the raw message is logged.
+        let ids = ["a-notes", "home-b"];
+        let lead = assert_plain_error(&replies[0], flags[0], &ids, message);
+        assert_eq!(lead, READ_FAILED.to_lowercase(), "{message}");
+        assert_logged(&log, message);
         assert!(
             !replies[0].contains(r#""results":[]"#),
             "{message}: {}",
