@@ -163,7 +163,7 @@ function worker({hidden = true, busy = false, timing, sameDocAfterFailure = true
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const frame = extra => ({id:"c1", op:"page_timing", email, grant:"g-1", tab:7, document:"D1", kinds:ALL, window_ms:0,
-    max_entries:50, focus_emulation:true, ...extra});
+    max_entries:50, focus_emulation:false, ...extra});
   const run = async extra => {
     try { return await cmds.command(frame(extra)); } catch (error) { return cmds.failure(frame(extra), error); }
   };
@@ -178,7 +178,7 @@ const RESTORE = 'Emulation.setFocusEmulationEnabled {"enabled":false}';
 
 test("a hidden tab is observed drawn and its focus emulation restored", async () => {
   const w = worker();
-  const reply = await w.run({});
+  const reply = await w.run({focus_emulation:true});
   assert.equal(reply.ok, true, JSON.stringify(reply));
   assert.equal(reply.result.drawn, true);
   assert.equal(reply.result.drawn_reason, null);
@@ -197,11 +197,11 @@ test("focus emulation is restored when the observer fails, is cancelled or times
       stopped:"cancelled", loaded_hidden:false, page:"https://app.example/x", truncated:{}}}]), args.windowMs > 0 ? 50 : 0))}),
     timeout:worker({timing:() => new Promise(() => {}), fastTimers:true}),
   };
-  const pending = exits.cancel.run({window_ms:30000});
+  const pending = exits.cancel.run({window_ms:30000, focus_emulation:true});
   await settle();
   await exits.cancel.ctx.TrustyTiming.cancelGrant("g-1");
   const replies = {cancel:await pending};
-  for (const name of ["error", "unsupported", "timeout"]) replies[name] = await exits[name].run({});
+  for (const name of ["error", "unsupported", "timeout"]) replies[name] = await exits[name].run({focus_emulation:true});
   assert.equal(replies.error.error, "ObserveUnsupported");
   assert.equal(replies.unsupported.error, "ObserveUnsupported");
   assert.equal(replies.timeout.error, "BrowserDisconnected");
@@ -217,17 +217,17 @@ test("focus emulation is restored when the observer fails, is cancelled or times
 
 test("without focus emulation, or with the debugger busy, the tab is observed as it is", async () => {
   const off = worker();
-  const plain = await off.run({focus_emulation:false});
+  const plain = await off.run({});
   assert.equal(plain.result.drawn, false);
   assert.equal(plain.result.drawn_reason, "hidden_tab");
   assert.deepEqual(off.changes(), []);
   const busy = worker({busy:true});
-  const held = await busy.run({});
+  const held = await busy.run({focus_emulation:true});
   assert.equal(held.ok, true, JSON.stringify(held));
   assert.equal(held.result.drawn_reason, "debugger_busy");
   assert.deepEqual(busy.changes(), []);
   const shown = worker({hidden:false});
-  const seen = await shown.run({});
+  const seen = await shown.run({focus_emulation:true});
   assert.equal(seen.result.drawn, true);
   assert.deepEqual(shown.changes(), [], "a visible tab is never attached");
   assert.ok(!shown.calls.some(([k]) => k === "debugger.attach"));

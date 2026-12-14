@@ -519,7 +519,7 @@ fn page_timing_schema_matches_its_tool_row() {
         .map(|(_, p)| p.get("default").map(|d| d.dumps(false).expect("dumps")))
         .map(Option::unwrap_or_default)
         .collect();
-    assert_eq!(defaults, ["null", "0", "50", "true", "null"]);
+    assert_eq!(defaults, ["null", "0", "50", "false", "null"]);
     let description = entry.get("description").and_then(Json::as_str);
     assert!(description.is_some_and(|d| d.contains("Read-only")));
 }

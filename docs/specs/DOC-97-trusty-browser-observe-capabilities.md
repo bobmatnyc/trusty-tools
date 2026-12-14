@@ -103,7 +103,7 @@ Tracked under [#13486](https://github.com/bobmatnyc/trusty-tools/issues/13486). 
 | `kinds` | list of strings | all five | A non-empty subset of `navigation`, `paint`, `lcp`, `interaction`, `layout_shift`. Any other value is `InvalidRequest`. |
 | `window_ms` | integer | 0 | How long to keep observing for new entries after the call. 0 reports only what the document has recorded. Ceiling 30000. |
 | `max_entries` | integer | 50 | Cap per kind for `interaction` and `layout_shift`; ceiling 200. |
-| `focus_emulation` | boolean | true | Section 5.7. `false` observes the tab as it is. It exists so the two modes can be measured against each other. |
+| `focus_emulation` | boolean | false | Section 5.7. `false` observes the tab as it is; `true` lets a hidden tab draw for the window. |
 | `trace_id` | string | generated | Section 4.7. |
 
 No field carries code, a selector or a URL. `page_timing` is not in `MUTATING`: it changes nothing, and a lost reply is retried, not `OutcomeUnknown`.
@@ -149,12 +149,12 @@ The result keeps the `stopped` field for an observation the extension ended earl
 
 **5.6 Errors.** `InvalidRequest` (unknown kind, `window_ms` or `max_entries` above ceiling, any field not in the table), `UnknownGrant`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged` (the document moved since the lease read it), `BrowserDisconnected`, `ObserveUnsupported`.
 
-**5.7 Drawn-tab behaviour.** A tab opened in the background draws no frames (`extension/pages.js`, comment above `steps()`), so its paint, LCP and layout-shift entries would not describe what a user sees. By default `page_timing` enables focus emulation (`Emulation.setFocusEmulationEnabled`) for its observation window. Focus emulation is applied to hidden tabs only. A visible tab already draws, and attaching the debugger to it would show the browser's debugging bar and change the layout being measured, so a visible tab is measured as it is. The page then draws without the tab being activated or its window taking focus; the click ops already do this for a hidden tab (`extension/pages.js`, `steps()`, #12660). The observer MUST restore the prior state on every exit path. `focus_emulation:false` skips it.
+**5.7 Drawn-tab behaviour.** A tab opened in the background draws no frames (`extension/pages.js`, comment above `steps()`), so its paint, LCP and layout-shift entries would not describe what a user sees. With `focus_emulation:true`, `page_timing` enables focus emulation (`Emulation.setFocusEmulationEnabled`) for its observation window; the default is false. Focus emulation is applied to hidden tabs only. A visible tab already draws, and attaching the debugger to it would show the browser's debugging bar and change the layout being measured, so a visible tab is measured as it is. The page then draws without the tab being activated or its window taking focus; the click ops already do this for a hidden tab (`extension/pages.js`, `steps()`, #12660). The observer MUST restore the prior state on every exit path. `focus_emulation:false`, the default, skips it.
 
 - If emulation cannot start because another client holds the debugger, the observer does not fail: it observes the tab as it is and returns `drawn:false` with `drawn_reason: "debugger_busy"`.
 - A tab that loaded while hidden returns `lcp: null` and `drawn_reason: "background_load"`, even with emulation on for the window, because its load was not drawn.
 
-The first implementation step measures both modes (`focus_emulation` true and false) on the neutral fixture, for a background tab and a foreground tab, and reports the difference: whether paint, LCP and layout-shift entries appear, their values against the foreground run, whether tab or window focus changes, and whether `debugger_busy` arises. The default stays true unless that measurement shows emulation does not make the entries match.
+The first implementation step measures both modes (`focus_emulation` true and false) on the neutral fixture, for a background tab and a foreground tab, and reports the difference: whether paint, LCP and layout-shift entries appear, their values against the foreground run, whether tab or window focus changes, and whether `debugger_busy` arises.
 
 Measured in headless Chromium with the shipped extension on the neutral fixture (`crates/trusty-browser/tests/fixtures/timing/neutral.html`, run by `crates/trusty-browser/tests/extension/test_timing.mjs`):
 
@@ -162,14 +162,14 @@ Measured in headless Chromium with the shipped extension on the neutral fixture 
 - A tab that loaded in the background returned `drawn:false`, `drawn_reason:"background_load"` and `lcp:null` in both modes. With focus emulation on for the window, its load is still not drawn, so its entries do not match the foreground run. Its paint entries carry the time the tab first drew, not a load time.
 - No run left the debugger attached or activated the tab. `debugger_busy` did not arise.
 
-The measurement on a real browser profile (section 8) still decides the default.
+Decision: `focus_emulation` defaults to false. Emulation does not recover LCP for a tab that loaded in the background, and it attaches the debugger for no gain there. A background load reports `drawn_reason:"background_load"` with `lcp:null`. A caller who wants a hidden tab to draw for the window opts in with `focus_emulation:true`.
 
 **5.8 MCP tool.** `page_timing`, added to the connect-mode tool list with the fields of section 5.2, a read-only description, and the same result as the broker op. Its entry in `src/mcp_connect_tools.json` and its `Tool` row in `src/mcp_tools.rs` are covered by the existing byte-for-byte tools-list parity test.
 
 **5.9 Acceptance criteria.**
 
 1. One `page_timing` op on a leased tab returns navigation, paint, LCP, interaction and layout-shift timings. Settings are data only; a request carrying a code-like field is `InvalidRequest`.
-2. For a drawn tab it returns the timings. For a hidden tab it enables focus emulation for the window and restores the prior state afterwards; when the tab is not drawn it returns `drawn:false` with a typed `drawn_reason`, and `lcp` is null for `background_load`.
+2. For a drawn tab it returns the timings. For a hidden tab with `focus_emulation:true` it enables focus emulation for the window and restores the prior state afterwards; when the tab is not drawn it returns `drawn:false` with a typed `drawn_reason`, and `lcp` is null for `background_load`.
 3. The broker op and the MCP tool return the same typed result on a neutral fixture page.
 4. The result carries no query string, cookie, header, token or page text. Tests seed a fixture with such values and assert none appear.
 

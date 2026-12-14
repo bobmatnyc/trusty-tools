@@ -6,7 +6,7 @@
     "kinds": null,
     "window_ms": 0,
     "max_entries": 50,
-    "focus_emulation": true,
+    "focus_emulation": false,
     "trace_id": "neutral-1"
   },
   "worker": {

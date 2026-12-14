@@ -51,7 +51,7 @@ pub(crate) fn defaults() -> Vec<(&'static str, Json)> {
         ("kinds", Json::Null),
         ("window_ms", Json::Int(0)),
         ("max_entries", Json::Int(DEFAULT_ENTRIES)),
-        ("focus_emulation", Json::Bool(true)),
+        ("focus_emulation", Json::Bool(false)), // #13486: off unless asked.
         ("trace_id", Json::Null),
     ]
 }
@@ -170,7 +170,7 @@ fn command(claim: &Leased, request: &Json, kinds: &[&str]) -> Vec<(&'static str,
         ),
         (
             "focus_emulation",
-            given(request, "focus_emulation", Json::Bool(true)),
+            given(request, "focus_emulation", Json::Bool(false)),
         ),
     ]
 }

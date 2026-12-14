@@ -255,7 +255,7 @@ pub const CONNECT: &[Tool] = &[
             field("kinds", K::OptListStr, D::Null),
             field("window_ms", K::Int, D::Int(0)),
             field("max_entries", K::Int, D::Int(50)),
-            field("focus_emulation", K::Bool, D::Bool(true)),
+            field("focus_emulation", K::Bool, D::Bool(false)),
             field("trace_id", K::OptStr, D::Null),
         ],
         "page_timing",
