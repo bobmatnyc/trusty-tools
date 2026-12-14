@@ -1,0 +1,17 @@
+[
+ {"id": "f01a", "threadId": "T01", "subject": "Launch pricing: A or B?", "date": "Sat, 12 Dec 2026 15:02:00 -0500", "body": "Hi all, we need to pick the launch pricing. Option A is flat $20, option B is tiered. Robin, Option A or B by Friday? Also, Robin, can you confirm the legal review is done?"},
+ {"id": "f01b", "threadId": "T01", "subject": "Re: Launch pricing: A or B?", "date": "Sat, 12 Dec 2026 16:40:00 -0500", "body": "I lean B, tiered fits enterprise. Priya, thoughts?"},
+ {"id": "f01c", "threadId": "T01", "subject": "Re: Launch pricing: A or B?", "date": "Sun, 13 Dec 2026 09:15:00 -0500", "body": "Either works for me, but we need Robin's call before Friday."},
+ {"id": "f02a", "threadId": "T02", "subject": "Partner deck", "date": "Fri, 11 Dec 2026 11:00:00 -0500", "body": "Thanks for the call. I'll send the deck Thursday."},
+ {"id": "f02b", "threadId": "T02", "subject": "Re: Partner deck", "date": "Fri, 11 Dec 2026 14:20:00 -0500", "body": "Great, Thursday works. Lena will review it first."},
+ {"id": "f02c", "threadId": "T02", "subject": "Re: Partner deck", "date": "Sat, 12 Dec 2026 10:05:00 -0500", "body": "Noted. Please include the integration timeline slide."},
+ {"id": "f03", "threadId": "T03", "subject": "Re: [acme/app] Fix retry (PR #12)", "date": "Sun, 13 Dec 2026 12:00:00 -0500", "body": "Alice commented on PR #12: looks good, please rebase. View it on GitHub."},
+ {"id": "f04", "threadId": "T04", "subject": "Deployment ready: acme-web", "date": "Sun, 13 Dec 2026 13:30:00 -0500", "body": "Your deployment acme-web-abc123 is ready. Production."},
+ {"id": "f05", "threadId": "T05", "subject": "ALARM: api-5xx-rate in us-east-1", "date": "Mon, 14 Dec 2026 02:10:00 -0500", "body": "ALARM - act now. api-5xx-rate breached threshold 5% for 3 datapoints."},
+ {"id": "f06", "threadId": "T06", "subject": "This week in dev tools", "date": "Mon, 14 Dec 2026 07:00:00 -0500", "body": "Top stories: new build tool, a database release. Unsubscribe at the bottom."},
+ {"id": "f07", "threadId": "T07", "subject": "quick call?", "date": "Sun, 13 Dec 2026 18:45:00 -0500", "body": "Hi Robin, I help teams cut cloud cost by 30%. Do you have 15 minutes for a quick call this week?"},
+ {"id": "f08a", "threadId": "T08", "subject": "Offsite logistics", "date": "Sat, 12 Dec 2026 09:00:00 -0500", "body": "Hi Robin, Noor and I are planning the offsite. Venue shortlist is attached in the doc."},
+ {"id": "f08b", "threadId": "T08", "subject": "Re: Offsite logistics", "date": "Sat, 12 Dec 2026 11:30:00 -0500", "body": "Thanks Maya. Also we should book by the 20th."},
+ {"id": "f09a", "threadId": "T09", "subject": "Quarterly 1:1 notes", "date": "Sat, 12 Dec 2026 17:00:00 -0500", "body": "Robin, here are my notes from our 1:1. Let me know if I missed anything."},
+ {"id": "f09b", "threadId": "T09", "subject": "Re: Quarterly 1:1 notes", "date": "Sun, 13 Dec 2026 08:30:00 -0500", "body": "Looks right, thanks."}
+]

@@ -20,6 +20,8 @@
 //!   state (#12881).
 //! - `relayed_status` — a relayed task's status comes only from the source
 //!   (#12881).
+//! - `reply_drafts` — the suggested reply drafts in an answer, flagged by
+//!   filter A, for the reply's `drafts` field (#13525).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
@@ -127,6 +129,8 @@ pub mod memory_write;
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
+// #13525: an answer's reply drafts and their review flags, display data only.
+pub mod reply_drafts;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
 // #12453 M24: the system prompt names only the turn's registered tools.
@@ -205,6 +209,7 @@ pub use prompt::{
 }; // #12453 F3: thread-scoped prompt.
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
+pub use reply_drafts::{AskOutcome, ReplyDraft}; // #13525: the reply's drafts.
 pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 pub use shared_mcp::SharedMcp;
 pub use threads::{Origin, ThreadRef, ThreadStore};
@@ -478,14 +483,16 @@ impl AskEngine {
     }
 
     /// [`Self::ask_with_cancel`], with the names of the files this turn's
-    /// `save_markdown` calls saved, in call order (#12832 Dc4). A repeated
+    /// `save_markdown` calls saved, in call order (#12832 Dc4), and #13525
+    /// the answer's reply drafts ([`reply_drafts::for_answer`]). A repeated
     /// done thread key returns its stored reply and no files.
-    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`,
+    /// `daemon::tests::a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire`.
     pub async fn ask_with_files(
         &self,
         question: &str,
         cancel: Arc<AtomicBool>,
-    ) -> Result<(String, Vec<String>), AskError> {
+    ) -> Result<AskOutcome, AskError> {
         // #12453: checked on every ask, so a daemon already running when the
         // instance was stopped refuses its next ask.
         // #13112: when the ask was received, before recall and the model call.
@@ -501,7 +508,7 @@ impl AskEngine {
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350: an owner's `decline <key>` reply is recorded; no model runs.
         if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
-            return r.map(|answer| (answer, Vec::new()));
+            return r.map(|answer| (answer, Vec::new(), Vec::new()));
         }
         let instructions = self
             .home
@@ -604,7 +611,11 @@ impl AskEngine {
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
         step_timing::timed("log_plain_turn", logged).await?;
-        Ok((answer, save_markdown::saved_names(&turn.calls)))
+        // #13525: after every settle step, so the drafts are the reply's own text.
+        let drafts = step_timing::sync("reply_drafts", || {
+            reply_drafts::for_answer(&answer, &turn.calls)
+        });
+        Ok((answer, save_markdown::saved_names(&turn.calls), drafts))
     }
 
     /// Run the loop over `window` and `question` under `system`; the trimmed,

@@ -27,11 +27,11 @@ use super::ask_timing::{self, AskClock};
 use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
-    AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
-    TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals, live_state,
-    memory_forget, owner_turns, relayed_status, replay_window, save_markdown, source_labels,
-    source_lookup, step_timing, store_claims, threads, turn_for, turn_prompt_in, writing,
-    writing_flow,
+    AskEngine, AskError, AskLimits, AskOutcome, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef,
+    ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals,
+    live_state, memory_forget, owner_turns, relayed_status, replay_window, reply_drafts,
+    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, turn_for,
+    turn_prompt_in, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -178,13 +178,17 @@ impl AskEngine {
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
         clock: &Arc<AskClock>,
-    ) -> Result<(String, Vec<String>), AskError> {
+    ) -> Result<AskOutcome, AskError> {
         // #12453 M48: the thread history read is this path's pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=thread");
         let recall_started = clock.elapsed_ms();
         let store = ThreadStore::for_home(&self.home);
         let open = match store.begin(thread, question, self.open_turns)? {
-            threads::Begin::Answered(reply) => return Ok((reply, Vec::new())),
+            // #13525: a stored reply's drafts, with no source text to read.
+            threads::Begin::Answered(reply) => {
+                let drafts = reply_drafts::for_answer(&reply, &[]);
+                return Ok((reply, Vec::new(), drafts));
+            }
             threads::Begin::Run(open) => open,
         };
         let history = open.history();
@@ -241,14 +245,20 @@ impl AskEngine {
                 let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
                 step_timing::timed("pending_action", pending)
                     .await
-                    .map(|answer| (answer, saved))
+                    .map(|answer| {
+                        // #13525: the settled answer's drafts, over this turn's sources.
+                        let drafts = step_timing::sync("reply_drafts", || {
+                            reply_drafts::for_answer(&answer, &turn.calls)
+                        });
+                        (answer, saved, drafts)
+                    })
             }
             Err(e) => Err(e),
         };
         match settled {
-            Ok((answer, saved)) => {
+            Ok((answer, saved, drafts)) => {
                 step_timing::sync("open_done", || open.done(&answer))?;
-                Ok((answer, saved))
+                Ok((answer, saved, drafts))
             }
             Err(e) => {
                 if let Err(write) = open.failed(&e.to_string()) {

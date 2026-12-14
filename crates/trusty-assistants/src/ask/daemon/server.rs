@@ -24,7 +24,7 @@ use super::{
     MIN_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
 };
 use crate::ask::ask_timing::recording_first_model_event;
-use crate::ask::{AskEngine, AskError, SharedMcp, step_timing};
+use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
 
 /// Builds the engine for one ask. A fresh engine per ask gives each ask its
 /// own adapter state; the turn log carries the context.
@@ -430,7 +430,14 @@ async fn handle(stream: UnixStream, shared: &Shared) {
         Ok(request) => request,
         Err((kind, message)) => {
             let outcome = ReplyOutcome::Error { kind, message };
-            write_reply(&mut write, FILES_PROTOCOL_VERSION, outcome, Vec::new()).await;
+            write_reply(
+                &mut write,
+                FILES_PROTOCOL_VERSION,
+                outcome,
+                Vec::new(),
+                Vec::new(),
+            )
+            .await;
             return;
         }
     };
@@ -491,12 +498,13 @@ async fn turn(
     };
     // #13441: ends the ask's borrow of `timing`.
     drop(work);
-    let (outcome, files, turn_end) = match result {
-        Ok((answer, files)) => {
+    let (outcome, files, drafts, turn_end) = match result {
+        Ok((answer, files, drafts)) => {
             shared.count(|c| c.answered += 1);
             (
                 ReplyOutcome::Answer { answer },
                 files,
+                drafts,
                 TurnOutcome::Answered,
             )
         }
@@ -506,11 +514,11 @@ async fn turn(
                 kind: ReplyErrorKind::Ask,
                 message: e.to_string(),
             };
-            (outcome, Vec::new(), TurnOutcome::Error)
+            (outcome, Vec::new(), Vec::new(), TurnOutcome::Error)
         }
     };
     // #13419: a client slow to read holds the turn here.
-    let reply = write_reply(&mut write, protocol, outcome, files);
+    let reply = write_reply(&mut write, protocol, outcome, files, drafts);
     step_timing::timed("write_reply", reply).await;
     // #13441: the final reply is the reply line written (or attempted).
     timing.finish(turn_end, Some(std::time::Instant::now()), None);
@@ -552,7 +560,7 @@ async fn run_ask(
     cancel: Arc<AtomicBool>,
     began: &AtomicBool,
     timing: &TurnTiming,
-) -> Result<(String, Vec<String>), AskError> {
+) -> Result<AskOutcome, AskError> {
     // #13419: a turn queued behind another ask waits here.
     let _turn = step_timing::timed("ask_lock_wait", shared.ask_lock.lock()).await;
     began.store(true, Ordering::SeqCst);
@@ -606,19 +614,21 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stopping| *stopping).await;
 }
 
-/// Write `outcome` and the ask's saved `files` as this daemon's reply; a
-/// client already gone is not an error.
+/// Write `outcome`, the ask's saved `files` and #13525 its reply `drafts` as
+/// this daemon's reply; a client already gone is not an error.
 async fn write_reply(
     write: &mut OwnedWriteHalf,
     protocol: u32,
     outcome: ReplyOutcome,
     files: Vec<String>,
+    drafts: Vec<ReplyDraft>,
 ) {
     let reply = AskReply {
         protocol,
         daemon_pid: std::process::id(),
         outcome,
         files,
+        drafts,
     };
     let mut line = match serde_json::to_string(&reply) {
         Ok(line) => line,
