@@ -917,7 +917,10 @@ async fn a_confirmed_correction_states_its_completion_once() {
         &a,
         "Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.",
         daemon.socket(),
-        &[("memory_remember", json!({"text": CURRENT, "replaces": [ids[0]]}))],
+        &[(
+            "memory_remember",
+            json!({"text": CURRENT, "replaces": [ids[0]]}),
+        )],
         UPDATED,
     )
     .await;
