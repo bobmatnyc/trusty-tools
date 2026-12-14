@@ -95,9 +95,15 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
     };
     let want = strip(body);
     if !force && earlier.iter().any(|t| strip(t) == want) {
-        return printed(format!("already replied {mid}: identical text, nothing written"));
+        return printed(format!(
+            "already replied {mid}: identical text, nothing written"
+        ));
     }
-    let follow_up = if earlier.is_empty() { "" } else { " (follow-up)" };
+    let follow_up = if earlier.is_empty() {
+        ""
+    } else {
+        " (follow-up)"
+    };
     let msgs = inbox.messages();
     let Some(msg) = msgs.iter().find(|m| m.id == mid) else {
         return exit_msg(format!(
@@ -118,7 +124,10 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
     let mut status = match inbox.ack(&[mid.to_owned()], "replied via architect-mcp", now, false) {
         Ok(Ok(_)) => format!("replied and acked {mid}{follow_up}"),
         Ok(Err(e)) => format!("replied {mid}; ack NOT written: {e}{follow_up}"),
-        Err(e) => format!("replied {mid}; ack NOT written: {}{follow_up}", errno_text(&e, &acks)),
+        Err(e) => format!(
+            "replied {mid}; ack NOT written: {}{follow_up}",
+            errno_text(&e, &acks)
+        ),
     };
     let sender = msg
         .field("sender")
