@@ -8,7 +8,8 @@
 //! [`Journal`] per grant and the last redacted snapshot per window.
 //! [`Broker::handle`] answers one request line for a session: `connect`
 //! (redeems a `tc-` code), `release`, `disconnect`, `grants`, `wait`,
-//! `refresh`, `status` and `call` on the agent socket; `status`, `start`,
+//! `refresh`, `status`, `request_access` (#13489, `broker_request.rs`) and `call`
+//! on the agent socket; `status`, `start`,
 //! `stop`, `restart`, `grant_request`, `grant_confirm`, `grants`, `lease`,
 //! `revoke` and `lockout` on the operator socket (`broker_operator.rs`). Every refusal is audited, and
 //! an audit failure refuses. Whenever the lease moves, the broker rescopes
@@ -229,6 +230,7 @@ impl<L: Launcher> Broker<L> {
         let now = self.now();
         let mut inner = self.lock();
         inner.consent.unbind(&ctx.session);
+        inner.consent.agent.forget(&ctx.session);
         if inner.lease.position(&ctx.session).is_some() {
             let moved = inner.lease.disconnect(&ctx.session, now);
             let _ = inner.audited(base(ctx, "disconnect"), json!({"ok": true}));
@@ -283,6 +285,8 @@ impl<L: Launcher> Broker<L> {
                 (true, Some("grant_request")) => return self.grant_request(req, ctx),
                 (true, Some("lockout")) => return self.lockout(ctx),
                 (false, Some("wait")) => return self.wait(req, ctx),
+                // #13489: the consent dialog runs without the broker lock.
+                (false, Some("request_access")) => return self.request_access(req, ctx),
                 _ => {}
             }
         }
@@ -449,7 +453,7 @@ impl<L: Launcher> Inner<L> {
         self.rescope(scope)
     }
 
-    fn connect(
+    pub(crate) fn connect(
         &mut self,
         req: &Map<String, Value>,
         mut rec: Map<String, Value>,
