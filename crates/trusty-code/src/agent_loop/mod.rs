@@ -803,9 +803,10 @@ impl AgentLoop {
             // #7948: the permission gate runs BEFORE any dispatch. A refusal
             // becomes a recoverable tool result and the tool never executes.
             // After `tool_started`, so a client sees the refused (or waiting)
-            // call rather than a silent gap.
+            // call rather than a silent gap. #12707: `&mut` so tm's `bash`
+            // rewrite (`updatedInput`) is what runs.
             if let Some(gate) = &self.permissions {
-                let outcome = gate.resolve(tool, &args).await;
+                let outcome = gate.resolve_call(tool, &mut args).await;
                 if let Some(message) = outcome.message() {
                     tracing::warn!(
                         tool = %tool,

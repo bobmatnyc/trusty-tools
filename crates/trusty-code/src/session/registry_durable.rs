@@ -164,6 +164,8 @@ impl SessionRegistry {
                 return existing.session.clone();
             }
             let mut entry = SessionEntry::fresh(session.clone());
+            // #12707: only a managed session has a durable record.
+            entry.managed = true;
             Self::apply_restored_rows(&mut entry, &state);
             sessions.insert(id.clone(), entry);
             store.track(&id, target, runs_completed, Some(history));
