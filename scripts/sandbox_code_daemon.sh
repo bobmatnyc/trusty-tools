@@ -14,6 +14,7 @@
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR_OVERRIDE=<dir>/data \
 #            TRUSTY_MEMORY_SOCKET=<dir>/no-memory-daemon.sock \
+#              (under --with-memory: <dir>/memory/data/trusty-memory/trusty-memory.sock)
 #            [<FORWARDED names the caller exported>] \
 #            <bin> serve --project <project>
 #   No other variable reaches the daemon: no token, no API key, no
@@ -94,10 +95,28 @@
 #   TM_BIN (#12707, unset by default): an executable tm for the daemon's own
 #   use. The launcher links <dir>/bin/tm to it and puts <dir>/bin first on the
 #   daemon PATH; nothing else from TM_BIN's directory becomes reachable.
+#   --with-memory (#12707 G2, off by default): a managed tcode session needs a
+#   trusty-memory that answers `palace_info`. The launcher starts one with
+#   scripts/sandbox_memory_daemon.sh --bin <memory bin> --dir <dir>/memory,
+#   itself under `env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin` (+ RUST_LOG and
+#   FASTEMBED_CACHE_DIR when exported), so the memory's data dir, socket,
+#   HOME and palaces are all under <dir>/memory and it inherits no caller
+#   variable. Its output goes to <dir>/memory/launcher.log. The memory bin is
+#   --memory-bin PATH, else the first trusty-memory on PATH outside a
+#   `*/shims/*` dir. The daemon starts only once that socket answers a
+#   JSON-RPC `tools/call palace_info` (any result or error) within the socket
+#   wait; else the launcher stops the memory and refuses. A live memory
+#   recorded in <dir>/memory/sandbox.pid refuses the launch. Teardown and
+#   `--stop DIR` end the daemon first, then the memory through
+#   `sandbox_memory_daemon.sh --stop <dir>/memory`: kill by its recorded pid,
+#   only while that pid's argv holds <dir>/memory/bin/trusty-memory serve
+#   --foreground. A <dir>/memory that is a symlink or resolves outside <dir>
+#   refuses and signals nothing.
 #
 # Usage: scripts/sandbox_code_daemon.sh [--bin PATH] [--dir DIR]
 #                                       [--project PATH] [--allow-stale]
 #                                       [--provider-key KEY] [--dry-run]
+#                                       [--with-memory [--memory-bin PATH]]
 #        scripts/sandbox_code_daemon.sh --stop DIR
 #   --bin PATH      the tcode binary (default: target/debug/tcode under
 #                   $CARGO_TARGET_DIR, else `tcode` on PATH). A build-lease
@@ -108,9 +127,13 @@
 #   --project PATH  an existing project directory (default: <dir>/project)
 #   --provider-key KEY  forward OPENROUTER_API_KEY read from vault key KEY
 #                   through `tm secrets exec`; see above
+#   --with-memory   start a sandbox trusty-memory under <dir>/memory and point
+#                   the daemon's TRUSTY_MEMORY_SOCKET at it; see above
+#   --memory-bin PATH  the trusty-memory binary for --with-memory
 #   --dry-run       print the exact env and argv, then exit 0; starts nothing
 #   TM_BIN=PATH     (env) put tm on the daemon PATH as <dir>/bin/tm
-#   --stop DIR      stop the daemon recorded in DIR/sandbox.pid
+#   --stop DIR      stop the daemon recorded in DIR/sandbox.pid, then the
+#                   memory recorded in DIR/memory/sandbox.pid
 # Exit: the daemon's status; 1 on a refusal; 2 on a usage error.
 #
 # Test: scripts/sandbox_code_daemon_selftest.sh.
@@ -145,6 +168,7 @@ die() {
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "usage: [TM_BIN=PATH] scripts/sandbox_code_daemon.sh [--bin PATH] [--dir DIR] [--project PATH] [--allow-stale] [--provider-key KEY] [--dry-run]" >&2
+  echo "                                   [--with-memory [--memory-bin PATH]]" >&2
   echo "       scripts/sandbox_code_daemon.sh --stop DIR" >&2
   exit 2
 }
@@ -285,6 +309,60 @@ stop_recorded() {
   echo "sandbox_code_daemon: stopped pid $pid"
 }
 
+# --- #12707 G2: the sandbox trusty-memory under <dir>/memory (--with-memory).
+
+# mem_live DIR: DIR/memory/sandbox.pid names a live process whose argv holds
+# DIR/memory/bin/trusty-memory serve --foreground. Signals nothing.
+mem_live() {
+  local pid="" args
+  [ -f "$1/memory/sandbox.pid" ] || return 1
+  read -r pid < "$1/memory/sandbox.pid" || true
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$pid" -gt 1 ] && is_alive "$pid" || return 1
+  args="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  case " $args " in *" $1/memory/bin/trusty-memory serve --foreground "*) return 0 ;; *) return 1 ;; esac
+}
+
+# stop_memory DIR: stop the memory recorded in DIR/memory/sandbox.pid through
+# `sandbox_memory_daemon.sh --stop`, which signals only that pid and only while
+# its argv names DIR/memory. DIR is physical. No pidfile: nothing to stop.
+stop_memory() {
+  local dir="$1" mdir="$1/memory"
+  [ -e "$mdir" ] || [ -L "$mdir" ] || return 0
+  if [ -L "$mdir" ]; then
+    echo "sandbox_code_daemon: refused: $mdir is a symlink; no memory signalled" >&2
+    return 1
+  fi
+  resolve "$mdir"
+  if [ "$RESOLVED" != "$mdir" ]; then
+    echo "sandbox_code_daemon: refused: $mdir resolves to '$RESOLVED', not inside $dir; no memory signalled" >&2
+    return 1
+  fi
+  [ -f "$mdir/sandbox.pid" ] || return 0
+  "${MEM_CMD[@]}" --stop "$mdir"
+}
+
+# probe_memory SOCKET: SOCKET answers a JSON-RPC `tools/call palace_info`
+# (newline-framed, as trusty-common's uds client sends) with a result or error.
+probe_memory() {
+  python3 -I -c 'import json, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(2)
+s.connect(sys.argv[1])
+req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+       "params": {"name": "palace_info", "arguments": {"palace": "sandbox-readiness-probe"}}}
+s.sendall((json.dumps(req) + "\n").encode())
+s.shutdown(socket.SHUT_WR)
+buf = b""
+while b"\n" not in buf:
+    part = s.recv(65536)
+    if not part:
+        break
+    buf += part
+r = json.loads(buf)
+sys.exit(0 if r.get("jsonrpc") == "2.0" and ("result" in r or "error" in r) else 1)' "$1" 2>/dev/null
+}
+
 # sha256_of FILE: the lowercase hex sha256 of FILE.
 sha256_of() {
   python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
@@ -334,6 +412,8 @@ STOP_DIR=""
 DRY_RUN=0
 ALLOW_STALE=0
 PROVIDER_KEY_REF=""
+WITH_MEMORY=0
+MEM_BIN_ARG=""
 # #12707: `tm secrets exec` derives the vault from the caller's checkout.
 CALLER_CWD="$(pwd -P)"
 while [ "$#" -gt 0 ]; do
@@ -347,16 +427,34 @@ while [ "$#" -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     --provider-key) [ "$#" -ge 2 ] || usage; PROVIDER_KEY_REF="$2"; shift 2 ;;
+    --with-memory) WITH_MEMORY=1; shift ;;
+    --memory-bin) [ "$#" -ge 2 ] || usage; MEM_BIN_ARG="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "sandbox_code_daemon: unknown argument: $1" >&2; usage ;;
   esac
 done
 
+# #12707 G2: the memory launcher runs under env -i too; it pins the memory's
+# own env. Only the knobs it forwards pass, and only when exported.
+MEM_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+MEM_CMD=(env -i "PATH=$MEM_PATH")
+for name in RUST_LOG FASTEMBED_CACHE_DIR; do
+  case " $(compgen -e | tr '\n' ' ') " in *" $name "*) MEM_CMD+=("$name=${!name}") ;; esac
+done
+MEM_CMD+=("$BASH" "$SCRIPT_DIR/sandbox_memory_daemon.sh")
+
 if [ -n "$STOP_DIR" ]; then
   resolve "$STOP_DIR"
-  [ -n "$RESOLVED" ] || die "--stop is not an existing directory: $STOP_DIR"
-  stop_recorded "$RESOLVED" || exit 1
-  exit 0
+  STOP_RESOLVED="$RESOLVED"
+  [ -n "$STOP_RESOLVED" ] || die "--stop is not an existing directory: $STOP_DIR"
+  STOP_RC=0
+  # The daemon first: it is the memory's client. A memory alone (its launcher
+  # died before the daemon started) is still stopped.
+  if [ -f "$STOP_RESOLVED/sandbox.pid" ] || [ ! -f "$STOP_RESOLVED/memory/sandbox.pid" ]; then
+    stop_recorded "$STOP_RESOLVED" || STOP_RC=1
+  fi
+  stop_memory "$STOP_RESOLVED" || STOP_RC=1
+  exit "$STOP_RC"
 fi
 
 if [ -z "$BIN" ]; then
@@ -377,6 +475,29 @@ resolve "$BIN_DIR"
 BIN="$RESOLVED/${BIN##*/}"
 # #10755: refuse a stale build artifact before anything is created.
 bin_fresh_check sandbox_code_daemon "$BIN" "$ALLOW_STALE" "${SANDBOX_SRC_ROOT:-$SCRIPT_DIR/..}" trusty-code || exit 1
+
+# #12707 G2: the trusty-memory binary for --with-memory, as an absolute path.
+MEM_BIN=""
+if [ "$WITH_MEMORY" -eq 1 ]; then
+  MEM_BIN="$MEM_BIN_ARG"
+  if [ -z "$MEM_BIN" ]; then
+    # Not a version-manager shim: a shim needs its manager's env, which env -i removes.
+    while IFS= read -r cand; do
+      case "$cand" in */shims/*) continue ;; esac
+      MEM_BIN="$cand"
+      break
+    done < <(type -ap trusty-memory || true)
+    [ -n "$MEM_BIN" ] || die "--with-memory needs trusty-memory: pass --memory-bin or put it on PATH outside a shims dir"
+  fi
+  [ -x "$MEM_BIN" ] && [ -f "$MEM_BIN" ] || die "--memory-bin is not an executable file: $MEM_BIN"
+  case "$MEM_BIN" in */*) mdir="${MEM_BIN%/*}"; [ -n "$mdir" ] || mdir=/ ;; *) mdir=. ;; esac
+  resolve "$mdir"
+  [ -n "$RESOLVED" ] || die "cannot resolve the directory of --memory-bin: $MEM_BIN"
+  MEM_BIN="$RESOLVED/${MEM_BIN##*/}"
+elif [ -n "$MEM_BIN_ARG" ]; then
+  echo "sandbox_code_daemon: --memory-bin needs --with-memory" >&2
+  usage
+fi
 
 # #12707: one provider key by vault key name; only the name is ever printed.
 PROVIDER_KEY_NAME=OPENROUTER_API_KEY
@@ -461,13 +582,22 @@ SOCKET="$SANDBOX/data/trusty-code/trusty-code.sock"
 if [ "${SANDBOX#<}" = "$SANDBOX" ] && [ "${#SOCKET}" -gt 103 ]; then
   die "the socket path $SOCKET is ${#SOCKET} bytes, over sun_path's 103; pick a shorter --dir (e.g. under /tmp)"
 fi
+# #12707 G2: unserved by default, so the turn recorder writes no palace.
+MEM_SOCKET="$SANDBOX/no-memory-daemon.sock"
+if [ "$WITH_MEMORY" -eq 1 ]; then
+  MEM_SOCKET="$SANDBOX/memory/data/trusty-memory/trusty-memory.sock"
+  # sandbox_memory_daemon.sh's own limit.
+  if [ "${SANDBOX#<}" = "$SANDBOX" ] && [ "${#MEM_SOCKET}" -gt 100 ]; then
+    die "the memory socket path $MEM_SOCKET is ${#MEM_SOCKET} bytes, over 100; pick a shorter --dir (e.g. under /tmp)"
+  fi
+fi
 
 # The FORWARDED names the caller exported, as NAME=value words for env -i.
 EXPORTED=" $(compgen -e | tr '\n' ' ') "
 [ -z "$TM_TARGET" ] || SANDBOX_PATH="$SANDBOX/bin:$SANDBOX_PATH"
 ENV_WORDS=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1"
   "TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data"
-  "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock")
+  "TRUSTY_MEMORY_SOCKET=$MEM_SOCKET")
 for name in $FORWARDED; do
   if [ "${EXPORTED#* "$name" }" != "$EXPORTED" ]; then
     ENV_WORDS+=("$name=${!name}")
@@ -482,6 +612,10 @@ for w in "${ENV_WORDS[@]}"; do echo "  $w"; done
 [ -z "$PROVIDER_KEY_REF" ] || echo "  $PROVIDER_KEY_NAME=<from vault key $PROVIDER_KEY_REF at launch; value not printed>"
 echo "sandbox_code_daemon: argv: ${ARGV[*]}"
 [ -z "$TM_TARGET" ] || echo "sandbox_code_daemon: tm: $SANDBOX/bin/tm -> $TM_TARGET"
+if [ "$WITH_MEMORY" -eq 1 ]; then
+  echo "sandbox_code_daemon: memory: ${MEM_CMD[*]} --bin $MEM_BIN --dir $SANDBOX/memory"
+  echo "sandbox_code_daemon: memory socket: $MEM_SOCKET (the daemon starts once it answers palace_info)"
+fi
 if [ -n "$PROVIDER_KEY_REF" ]; then
   echo "sandbox_code_daemon: launch (from $CALLER_CWD): $VAULT_TM secrets exec --env $PROVIDER_KEY_NAME=<key> -- $SCRIPT_DIR/lib/sandbox_ta_exec.sh $SANDBOX <env words above> -- ${ARGV[*]}"
 fi
@@ -511,6 +645,17 @@ if [ -f "$SANDBOX/sandbox.pid" ] && [ -f "$SANDBOX/sandbox.project" ]; then
     die "pid $prev is a running sandbox daemon of this dir; stop it with --stop $SANDBOX first"
   fi
 fi
+if [ "$WITH_MEMORY" -eq 1 ]; then
+  [ ! -L "$SANDBOX/memory" ] || die "$SANDBOX/memory is a symlink; the sandbox must own its memory dir"
+  if mem_live "$SANDBOX"; then
+    die "$SANDBOX/memory/sandbox.pid names a running sandbox memory of this dir; stop it with --stop $SANDBOX first"
+  fi
+  mkdir -p "$SANDBOX/memory"
+  resolve "$SANDBOX/memory"
+  [ "$RESOLVED" = "$SANDBOX/memory" ] || die "$SANDBOX/memory resolves outside the sandbox dir"
+  # Not live (above): stale. Gone now, so teardown never reads it as ours.
+  rm -f "$SANDBOX/memory/sandbox.pid"
+fi
 install_content
 # #12707: link tm into a bin dir the sandbox owns; a reused --dir must not
 # carry the link out of it.
@@ -524,8 +669,23 @@ fi
 printf '%s\n' "$PROJECT" > "$SANDBOX/sandbox.project"
 
 CHILD=""
-# teardown: end only the pid this script spawned, and only while its argv still
-# ends `serve --project <project>`. The pidfile goes only once the child is dead.
+MEM_LAUNCHER=""
+# end_memory: #12707 G2 — stop the memory this run started, by the pid its
+# launcher recorded. The launcher writes that pidfile just after it forks, so
+# wait up to 5 s for it while the launcher lives.
+# shellcheck disable=SC2329  # invoked by teardown
+end_memory() {
+  local i=0
+  while [ "$i" -lt 50 ] && [ ! -f "$SANDBOX/memory/sandbox.pid" ] && is_alive "$MEM_LAUNCHER"; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if stop_memory "$SANDBOX"; then
+    wait "$MEM_LAUNCHER" 2>/dev/null || true
+  fi
+}
+# teardown: end only the pids this script spawned, and only while their argv
+# still names this sandbox. The pidfile goes only once the child is dead.
 # shellcheck disable=SC2329  # invoked through the traps below
 teardown() {
   local dead=1
@@ -535,10 +695,30 @@ teardown() {
     wait "$CHILD" 2>/dev/null || true
   fi
   if [ "$dead" -eq 0 ]; then rm -f "$SANDBOX/sandbox.pid"; fi
+  [ -z "$MEM_LAUNCHER" ] || end_memory
 }
 trap teardown EXIT
 trap 'teardown; exit 130' INT
 trap 'teardown; exit 143' TERM
+
+# #12707 G2: the memory first; the daemon starts only once it answers.
+if [ "$WITH_MEMORY" -eq 1 ]; then
+  mem_log="$SANDBOX/memory/launcher.log"
+  "${MEM_CMD[@]}" --bin "$MEM_BIN" --dir "$SANDBOX/memory" > "$mem_log" 2>&1 &
+  MEM_LAUNCHER=$!
+  echo "sandbox_code_daemon: memory: started sandbox_memory_daemon.sh pid $MEM_LAUNCHER (log: $mem_log)"
+  deadline=$((SECONDS + SOCKET_WAIT_SECS))
+  mem_ready=0
+  while [ "$SECONDS" -lt "$deadline" ] && is_alive "$MEM_LAUNCHER"; do
+    if [ -S "$MEM_SOCKET" ] && probe_memory "$MEM_SOCKET"; then mem_ready=1; break; fi
+    sleep 0.2
+  done
+  if [ "$mem_ready" -eq 0 ]; then
+    tail -n 20 "$mem_log" | sed 's/^/  memory | /' >&2
+    die "the sandbox trusty-memory did not answer palace_info on $MEM_SOCKET within ${SOCKET_WAIT_SECS}s; no daemon started"
+  fi
+  echo "sandbox_code_daemon: memory: answers palace_info on $MEM_SOCKET"
+fi
 
 cd "$SANDBOX/home"
 if [ -n "$PROVIDER_KEY_REF" ]; then
