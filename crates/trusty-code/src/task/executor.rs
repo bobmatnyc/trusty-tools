@@ -390,7 +390,11 @@ async fn run_and_record(
         // #8288: a delegating PM writes no source — not itself, and not by
         // delegating to its own card. A solo run keeps its tools.
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
-        pm_guard: None,
+        // #12707: a tm-managed run checks every tool call with tm's pm-guard.
+        pm_guard: crate::permissions::PmGuard::for_managed_session(
+            params.managed_session_id.as_deref(),
+            &format!("pm-{session_id}"),
+        ),
     };
 
     // #12707: instruction-file warnings go to the session event log.

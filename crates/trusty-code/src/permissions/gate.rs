@@ -172,6 +172,8 @@ pub enum DenySource {
     Timeout,
     /// An `ask` a client answered with `deny`.
     Client,
+    /// tm's pm-guard refused the call, or could not be asked (#12707).
+    PmGuard,
 }
 
 impl DenySource {
@@ -182,6 +184,7 @@ impl DenySource {
             Self::Headless => "headless",
             Self::Timeout => "timeout",
             Self::Client => "client",
+            Self::PmGuard => "pm_guard",
         }
     }
 }
@@ -208,6 +211,8 @@ impl Outcome {
                 DenySource::Headless => format!("denied by policy ({rule}): headless run"),
                 DenySource::Timeout => format!("denied by policy ({rule}): no decision"),
                 DenySource::Client => format!("denied by policy ({rule}): denied by client"),
+                // #12707: tm's reason verbatim, as Claude Code shows it.
+                DenySource::PmGuard => rule.clone(),
             }),
         }
     }
@@ -449,9 +454,12 @@ impl PermissionGate {
     /// watching the session (#8100), emits `PermissionRequested`, awaits an
     /// answer for `ctx.timeout`, and emits `PermissionResolved`. Missing
     /// either is `Denied { source: Headless }`, returned at once rather than
-    /// after [`DEFAULT_ASK_TIMEOUT_SECS`].
+    /// after [`DEFAULT_ASK_TIMEOUT_SECS`]. #12707: an `Allow` is then put to
+    /// `ctx.pm_guard` when the run is tm-managed, whose refusal or failure is
+    /// `Denied { source: PmGuard }`.
     ///
     /// Test: `headless_ask_is_denied`, `allow_asks_mode_permits_an_ask`,
+    /// `managed_bash_deny_never_dispatches`, `a_missing_tm_refuses_the_call`,
     /// `ask_without_an_attached_prompter_denies_immediately`,
     /// `an_ask_on_an_unwatched_session_is_headless_while_a_sibling_is_watched`,
     /// `an_ask_with_no_event_sink_is_headless`,
@@ -461,6 +469,19 @@ impl PermissionGate {
     /// `allow_for_session_is_remembered_for_a_later_matching_call`,
     /// `remembered_grant_emits_a_resolution_event`.
     pub async fn resolve(&self, tool: &str, args: &Value) -> Outcome {
+        let outcome = self.resolve_map(tool, args).await;
+        // #12707: tm's pm-guard runs after the map, so it can only narrow it.
+        match (&outcome, &self.ctx.pm_guard) {
+            (Outcome::Allow, Some(guard)) => {
+                let (name, root) = (&self.agent.agent.name, self.ctx.root.as_deref());
+                guard.outcome(tool, args, name, &self.agent_id, root).await
+            }
+            _ => outcome,
+        }
+    }
+
+    /// The permission-map half of [`PermissionGate::resolve`].
+    async fn resolve_map(&self, tool: &str, args: &Value) -> Outcome {
         // #8288: first, so no rule, mode, remembered grant or malformed
         // argument can reach an allow for a delegator's own source write.
         // Case-insensitive: a card without `name:` is named by the requested
