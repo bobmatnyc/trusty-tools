@@ -265,6 +265,7 @@ fn agent_request_through_mcp_drives_the_app() {
     assert_eq!(unbound["structuredContent"]["code"], "not_connected");
 
     rig.dialog.set(Answer::Say(DialogOutcome::Confirmed));
+    rig.advance(61.0); // past the cooldown the Deny started
     let granted = mcp.call("computer_request_access", &ask);
     assert_eq!(granted["isError"], false, "{granted}");
     let read_args = json!({"pid": std::process::id(), "window_id": WINDOW});

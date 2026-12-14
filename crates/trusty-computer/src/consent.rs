@@ -66,15 +66,30 @@ pub struct Prompt {
 /// Longest run of one agent-influenced field the dialog shows (#13489).
 pub const SHOWN_MAX: usize = 80;
 
-/// `s` as the dialog may show it: no quote, backslash or control character, at most `max` chars.
+/// `s` as the dialog may show it: at most `max` chars of letters, digits,
+/// visible ASCII and plain spaces, never a quote or backslash.
 ///
 /// Why: a field an agent can influence must not add lines or buttons to the
-/// dialog or close the AppleScript string (#13489).
-/// Test: `agent_prompt_text_cannot_be_spoofed`.
+/// dialog, close the AppleScript string, or reorder or hide text with a
+/// bidi override, zero-width or line-separator character (#13489).
+/// What: an allow list: control and whitespace characters (U+2028, U+2029,
+/// no-break spaces) become a space; any other character outside ASCII
+/// graphic and alphanumeric (format characters such as U+202E, U+200B,
+/// U+FEFF) is dropped.
+/// Test: `agent_prompt_text_cannot_be_spoofed`, `format_characters_are_stripped`.
 pub fn shown(s: &str, max: usize) -> String {
     s.chars()
-        .filter(|c| *c != '"' && *c != '\\')
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter_map(|c| {
+            if c == '"' || c == '\\' {
+                None
+            } else if c.is_control() || c.is_whitespace() {
+                Some(' ')
+            } else if c.is_ascii_graphic() || c.is_alphanumeric() {
+                Some(c)
+            } else {
+                None
+            }
+        })
         .take(max)
         .collect()
 }

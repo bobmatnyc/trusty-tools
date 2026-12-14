@@ -160,6 +160,8 @@ fn refusals_are_distinct_and_mint_nothing() {
         assert_eq!(reply["code"], code, "{reply}");
         assert_eq!(rig.dialog.shown(), shown_before + 1);
         assert_eq!(grant_count(&rig), before, "{code} minted nothing");
+        // Past the cooldown a refused dialog starts.
+        rig.advance(61.0);
     }
     // A malformed request raises no dialog.
     let shown_before = rig.dialog.shown();
@@ -187,10 +189,12 @@ fn refusals_are_distinct_and_mint_nothing() {
 #[test]
 fn rate_limit_raises_no_dialog() {
     let rig = Rig::new();
-    rig.dialog.set(Answer::Say(DialogOutcome::Denied));
+    // A failed helper starts no cooldown, so only the session budget counts here.
+    rig.dialog
+        .set(Answer::Say(DialogOutcome::Failed("x".into())));
     let mut agent = Conn::open(&rig.server.agent);
     for _ in 0..3 {
-        assert_eq!(agent.send(&request(json!({})))["code"], "access_denied");
+        assert_eq!(agent.send(&request(json!({})))["code"], "access_failed");
     }
     let shown_before = rig.dialog.shown();
     let limited = agent.send(&request(json!({})));
@@ -202,11 +206,85 @@ fn rate_limit_raises_no_dialog() {
     );
     // Another session has its own budget; the window frees the first one.
     let other = Conn::open(&rig.server.agent).send(&request(json!({})));
-    assert_eq!(other["code"], "access_denied", "{other}");
+    assert_eq!(other["code"], "access_failed", "{other}");
     rig.advance(599.0);
     assert_eq!(agent.send(&request(json!({})))["code"], "rate_limited");
     rig.advance(2.0);
-    assert_eq!(agent.send(&request(json!({})))["code"], "access_denied");
+    assert_eq!(agent.send(&request(json!({})))["code"], "access_failed");
+}
+
+/// Raise `n` failed-helper dialogs on one new connection, then close it.
+fn spend(rig: &Rig, n: usize) {
+    let mut conn = Conn::open(&rig.server.agent);
+    for _ in 0..n {
+        let reply = conn.send(&request(json!({})));
+        assert_eq!(reply["code"], "access_failed", "{reply}");
+    }
+}
+
+#[test]
+fn reconnect_does_not_reset_the_budget() {
+    let rig = Rig::new();
+    rig.dialog
+        .set(Answer::Say(DialogOutcome::Failed("x".into())));
+    let before = grant_count(&rig);
+    // Connect, use the session budget, close, repeat: the broker-wide cap holds.
+    spend(&rig, 3);
+    spend(&rig, 3);
+    let shown_before = rig.dialog.shown();
+    let reply = Conn::open(&rig.server.agent).send(&request(json!({})));
+    assert_eq!(reply["code"], "rate_limited", "{reply}");
+    assert_eq!(
+        rig.dialog.shown(),
+        shown_before,
+        "no dialog after a reconnect"
+    );
+    assert_eq!(grant_count(&rig), before);
+}
+
+#[test]
+fn broker_wide_cap_holds_across_sessions() {
+    let rig = Rig::new();
+    rig.dialog
+        .set(Answer::Say(DialogOutcome::Failed("x".into())));
+    let before = grant_count(&rig);
+    for _ in 0..6 {
+        spend(&rig, 1);
+    }
+    let shown_before = rig.dialog.shown();
+    let reply = Conn::open(&rig.server.agent).send(&request(json!({})));
+    assert_eq!(reply["code"], "rate_limited", "{reply}");
+    assert_eq!(rig.dialog.shown(), shown_before, "no dialog past the cap");
+    assert_eq!(grant_count(&rig), before);
+    rig.advance(601.0);
+    spend(&rig, 1);
+}
+
+#[test]
+fn refused_dialog_starts_a_cooldown() {
+    let rig = Rig::new();
+    let before = grant_count(&rig);
+    for answer in [DialogOutcome::Denied, DialogOutcome::Dismissed] {
+        rig.dialog.set(Answer::Say(answer));
+        let first = Conn::open(&rig.server.agent).send(&request(json!({})));
+        assert_ne!(first["code"], "rate_limited", "{first}");
+        rig.dialog.set(Answer::Say(DialogOutcome::Confirmed));
+        let shown_before = rig.dialog.shown();
+        // Another connection, inside the cooldown: no dialog, no grant.
+        rig.advance(59.0);
+        let next = Conn::open(&rig.server.agent).send(&request(json!({})));
+        assert_eq!(next["code"], "rate_limited", "{next}");
+        assert_eq!(
+            rig.dialog.shown(),
+            shown_before,
+            "no dialog in the cooldown"
+        );
+        assert_eq!(grant_count(&rig), before);
+        rig.advance(2.0);
+    }
+    rig.dialog
+        .set(Answer::Say(DialogOutcome::Failed("x".into())));
+    spend(&rig, 1);
 }
 
 #[test]
@@ -298,6 +376,19 @@ fn agent_prompt_text_cannot_be_spoofed() {
     assert!(script.contains(r#"buttons {"Deny", "Allow"} default button "Deny" giving up"#));
     assert_eq!(shown(&"x".repeat(500), 80).len(), 80);
     assert_eq!(shown("a\u{7}b\r", 80), "a b ");
+}
+
+#[test]
+fn format_characters_are_stripped() {
+    let raw = "Safe\u{202E}ppA\u{200B}x\u{2028}y\u{2029}z\u{FEFF}\u{200D}\u{2066}\u{00A0}Caf\u{e9}";
+    assert_eq!(shown(raw, 80), "SafeppAx y z Caf\u{e9}");
+    let text = agent_prompt(raw, "s-1\u{202E}").text();
+    for bad in [
+        '\u{202E}', '\u{200B}', '\u{2028}', '\u{2029}', '\u{FEFF}', '\u{2066}',
+    ] {
+        assert!(!text.contains(bad), "{bad:?} in {text:?}");
+    }
+    assert_eq!(text.matches('\n').count(), 2, "{text:?}");
 }
 
 #[test]

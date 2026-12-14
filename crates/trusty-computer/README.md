@@ -144,8 +144,11 @@ timeout, a closed dialog and a failed helper answer `access_denied`,
 The request can ask for no more than an operator grant with defaults: `ttl` at
 most 1800 s, the default idle TTL and action cap, tools from the same list,
 and no sensitive app (those still need the operator's `--allow-sensitive`).
-Any other key is refused `bad_request`. Each session may raise 3 dialogs per
-10 minutes; a further request is refused `rate_limited` and shows no dialog.
+Any other key is refused `bad_request`. Agent dialogs are limited to 3 per
+session and 6 broker-wide per 10 minutes, and a denied, closed or unanswered
+dialog starts a 60 s cooldown for every session. Closing a connection resets
+no budget. A request over a limit is refused `rate_limited` and shows no
+dialog.
 Only one agent dialog is open at a time (`request_pending`). `abort`,
 `revoke`, `lockout` and the action cap apply to these grants as to any other.
 
@@ -198,7 +201,7 @@ stops the daemon and exits the broker.
 | Tool | What it does |
 |---|---|
 | `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued); with no code, reconnect the grant `computer_request_access` returned. |
-| `computer_request_access` | Ask the person at the Mac for one app window through a consent dialog; Allow grants this session and takes the lease. 3 requests per session per 10 minutes. |
+| `computer_request_access` | Ask the person at the Mac for one app window through a consent dialog; Allow grants this session and takes the lease. 3 per session and 6 broker-wide per 10 minutes; 60 s cooldown after a refused dialog. |
 | `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state, and per grant the action cap and actions remaining. |
 | `computer_release` | Give up the lease for the next grant. |
 | `computer_disconnect` | End the session and drop its grant bindings. |

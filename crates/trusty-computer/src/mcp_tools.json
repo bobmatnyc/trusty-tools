@@ -19,7 +19,7 @@
  },
  {
   "name": "computer_request_access",
-  "description": "Ask the person at the Mac for access to one app window. A dialog names this session, the app, the window and the duration; Allow grants this session and takes the lease, Deny, a timeout or a closed dialog grants nothing. At most 3 requests per session in 10 minutes; sensitive apps need an operator grant.",
+  "description": "Ask the person at the Mac for access to one app window. A dialog names this session, the app, the window and the duration; Allow grants this session and takes the lease, Deny, a timeout or a closed dialog grants nothing. At most 3 per session and 6 across all sessions in 10 minutes, with a 60 s pause after a refused dialog; sensitive apps need an operator grant.",
   "inputSchema": {
    "type": "object",
    "properties": {

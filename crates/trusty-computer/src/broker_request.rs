@@ -7,8 +7,9 @@
 //! beyond [`AGENT_KEYS`], `ttl` at most [`AGENT_MAX_TTL`], never
 //! `allow_sensitive`, `idle_ttl` or `max_actions`), resolves the pid to its
 //! real app, runs the same tool and sensitivity check as the operator grant,
-//! and refuses a rate-limited session or a second open request before any
-//! dialog. Then it shows a [`PromptKind::AgentRequest`] dialog (no broker lock
+//! and refuses a rate-limited request (per session, broker-wide, or inside the
+//! cooldown after a refused dialog) or a second open request before any
+//! dialog. Closing a connection resets no budget; times age out of the window. Then it shows a [`PromptKind::AgentRequest`] dialog (no broker lock
 //! held, no code) naming the session, app, pid, window, duration and tools.
 //! Allow mints the grant, binds it to the session and asks for the lease.
 //! Deny, a timeout, a dismissal and a failed helper each answer their own
@@ -28,8 +29,13 @@ use crate::launcher::Launcher;
 
 /// Dialogs one session may raise inside [`REQUEST_WINDOW`].
 pub const REQUEST_LIMIT: usize = 3;
+/// Agent dialogs the broker raises inside [`REQUEST_WINDOW`], across every
+/// session and connection (#13489: a reconnect gets a new session id).
+pub const BROKER_REQUEST_LIMIT: usize = 6;
 /// The rate-limit window, seconds (10 minutes).
 pub const REQUEST_WINDOW: f64 = 600.0;
+/// Seconds after a denied, dismissed or unanswered agent dialog before the next one.
+pub const REFUSAL_COOLDOWN: f64 = 60.0;
 /// The longest grant an agent may ask for: the operator default, 30 minutes.
 pub const AGENT_MAX_TTL: f64 = DEFAULT_TTL;
 /// The keys an agent request may carry; any other refuses `bad_request`.
@@ -43,34 +49,81 @@ pub const AGENT_KEYS: [&str; 7] = [
     "tools",
 ];
 
-/// Per-session dialog times and the one open agent dialog.
+/// Agent dialog times per session and broker-wide, the cooldown, and the one open dialog.
 #[derive(Debug, Default)]
 pub struct AgentRequests {
     times: HashMap<String, VecDeque<f64>>,
+    all: VecDeque<f64>,
+    /// No agent dialog before this time (set by a refused dialog).
+    cooldown_until: f64,
     /// True while an agent dialog is on screen; a second request is refused.
     pub(crate) open: bool,
 }
 
+/// Drop the times at the front of `times` that left the window at `now`.
+fn prune(times: &mut VecDeque<f64>, now: f64) {
+    while times.front().is_some_and(|t| now - t >= REQUEST_WINDOW) {
+        times.pop_front();
+    }
+}
+
+/// Seconds until the oldest time in `times` leaves the window.
+fn retry_in(times: &VecDeque<f64>, now: f64) -> f64 {
+    let oldest = times.front().copied().unwrap_or(now);
+    (oldest + REQUEST_WINDOW - now).max(0.0).ceil()
+}
+
 impl AgentRequests {
-    /// Count one dialog for `session` at `now`, or answer the seconds until one is allowed.
+    /// Count one dialog for `session` at `now`, or say why none may show.
     ///
-    /// Postcondition on `Ok`: the session has at most [`REQUEST_LIMIT`] times in the window.
-    pub(crate) fn admit(&mut self, session: &str, now: f64) -> Result<(), f64> {
-        let times = self.times.entry(session.to_owned()).or_default();
-        while times.front().is_some_and(|t| now - t >= REQUEST_WINDOW) {
-            times.pop_front();
+    /// Why: a reconnect gets a new session id, so the per-session budget alone
+    /// lets an agent prompt without end (#13489 review); the broker-wide budget
+    /// and the cooldown hold across connections.
+    /// What: prunes by window age only (no session is ever forgotten early, and
+    /// emptied sessions are dropped, so memory stays bounded by the window);
+    /// refuses inside the cooldown, at [`BROKER_REQUEST_LIMIT`] and at
+    /// [`REQUEST_LIMIT`] for the session; else records `now` in both.
+    /// Postcondition on `Ok`: at most [`BROKER_REQUEST_LIMIT`] broker-wide and
+    /// [`REQUEST_LIMIT`] session times lie in the window.
+    /// Test: `reconnect_does_not_reset_the_budget`, `broker_wide_cap_holds_across_sessions`,
+    /// `refused_dialog_starts_a_cooldown`.
+    pub(crate) fn admit(&mut self, session: &str, now: f64) -> Result<(), String> {
+        prune(&mut self.all, now);
+        self.times.retain(|_, t| {
+            prune(t, now);
+            !t.is_empty()
+        });
+        if now < self.cooldown_until {
+            let wait = (self.cooldown_until - now).ceil();
+            return Err(format!(
+                "the last access dialog was refused; retry in {wait} s"
+            ));
         }
-        if times.len() >= REQUEST_LIMIT {
-            let oldest = times.front().copied().unwrap_or(now);
-            return Err((oldest + REQUEST_WINDOW - now).max(0.0).ceil());
+        if self.all.len() >= BROKER_REQUEST_LIMIT {
+            let wait = retry_in(&self.all, now);
+            return Err(format!(
+                "{BROKER_REQUEST_LIMIT} agent dialogs per {REQUEST_WINDOW} s; retry in {wait} s"
+            ));
         }
-        times.push_back(now);
+        if let Some(times) = self.times.get(session)
+            && times.len() >= REQUEST_LIMIT
+        {
+            let wait = retry_in(times, now);
+            return Err(format!(
+                "{REQUEST_LIMIT} requests per session per {REQUEST_WINDOW} s; retry in {wait} s"
+            ));
+        }
+        self.times
+            .entry(session.to_owned())
+            .or_default()
+            .push_back(now);
+        self.all.push_back(now);
         Ok(())
     }
 
-    /// Forget a closed session.
-    pub(crate) fn forget(&mut self, session: &str) {
-        self.times.remove(session);
+    /// A dialog was denied, dismissed or left unanswered at `now`: start the cooldown.
+    pub(crate) fn refused(&mut self, now: f64) {
+        self.cooldown_until = now + REFUSAL_COOLDOWN;
     }
 }
 
@@ -101,8 +154,7 @@ impl<L: Launcher> Broker<L> {
     /// What: refusals before the dialog: `bad_request`, `bad_bundle`,
     /// `bad_ttl`, `bad_tool`, `sensitive_app`, `app_unresolved`,
     /// `bundle_mismatch`, `locked_out`, `request_pending` (another agent
-    /// dialog is open) and `rate_limited` (more than [`REQUEST_LIMIT`]
-    /// dialogs in [`REQUEST_WINDOW`] for the session). After it:
+    /// dialog is open) and `rate_limited` ([`AgentRequests::admit`]). After it:
     /// `access_denied`, `access_timeout`, `access_dismissed`, `access_failed`,
     /// `locked_out` (a lockout during the dialog) and `app_changed`. Allow
     /// answers the grant view and the `connect` reply for the new grant.
@@ -141,9 +193,7 @@ impl<L: Launcher> Broker<L> {
             if inner.consent.agent.open {
                 return inner.refuse(rec, "request_pending", "another access dialog is open");
             }
-            if let Err(wait) = inner.consent.agent.admit(&ctx.session, now) {
-                let detail =
-                    format!("{REQUEST_LIMIT} requests per {REQUEST_WINDOW} s; retry in {wait} s");
+            if let Err(detail) = inner.consent.agent.admit(&ctx.session, now) {
                 return inner.refuse(rec, "rate_limited", &detail);
             }
             inner.consent.agent.open = true;
@@ -173,6 +223,13 @@ impl<L: Launcher> Broker<L> {
             DialogOutcome::Failed(e) => Some(("access_failed", e)),
         };
         if let Some((code, detail)) = refused {
+            // #13489: a person who said no is not asked again at once.
+            if matches!(
+                code,
+                "access_denied" | "access_dismissed" | "access_timeout"
+            ) {
+                inner.consent.agent.refused(now);
+            }
             return inner.refuse(rec, code, &detail);
         }
         // #13489: a lockout during the dialog wins over the Allow.

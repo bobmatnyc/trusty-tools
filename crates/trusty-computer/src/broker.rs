@@ -230,7 +230,6 @@ impl<L: Launcher> Broker<L> {
         let now = self.now();
         let mut inner = self.lock();
         inner.consent.unbind(&ctx.session);
-        inner.consent.agent.forget(&ctx.session);
         if inner.lease.position(&ctx.session).is_some() {
             let moved = inner.lease.disconnect(&ctx.session, now);
             let _ = inner.audited(base(ctx, "disconnect"), json!({"ok": true}));
