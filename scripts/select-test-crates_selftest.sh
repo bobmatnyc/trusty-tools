@@ -388,13 +388,17 @@ echo 'echo "no signing here"' >"${SR}/scripts/nosign.sh"
 # #12648: launchd label scan scope — a Makefile, *.sh, *.plist or *.yml outside
 # a skipped directory, naming a com.trusty. / com.bobmatnyc. token.
 mkdir -p "${SR}/crates/bystander/macos" "${SR}/docs"
-echo 'launchctl bootstrap gui/501 com.trusty.stray-fixture' >"${SR}/scripts/label.sh"
-echo 'launchctl bootstrap gui/501 com.trusty.stray-fixture' >"${SR}/scripts/label.txt"
-echo 'label: com.bobmatnyc.stray-fixture' >"${SR}/.github/workflows/label.yml"
-printf 'install:\n\tlaunchctl bootstrap gui/501 com.trusty.stray-fixture\n' >"${SR}/crates/bystander/Makefile"
-echo '<key>Label</key><string>com.trusty.stray-fixture</string>' >"${SR}/crates/bystander/macos/agent.plist"
-echo 'launchctl bootstrap gui/501 com.trusty.stray-fixture' >"${SR}/crates/bystander/tests/label.sh"
-echo 'label: com.trusty.stray-fixture' >"${SR}/docs/label.yml"
+# The label prefixes are joined at runtime: the trusty-common launchd scan reads this
+# script too, and a literal stray label here would trip it.
+LBL_T="com"".trusty."
+LBL_B="com"".bobmatnyc."
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/scripts/label.sh"
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/scripts/label.txt"
+echo "label: ${LBL_B}stray-fixture" >"${SR}/.github/workflows/label.yml"
+printf "install:\n\tlaunchctl bootstrap gui/501 %sstray-fixture\n" "${LBL_T}" >"${SR}/crates/bystander/Makefile"
+echo "<key>Label</key><string>${LBL_T}stray-fixture</string>" >"${SR}/crates/bystander/macos/agent.plist"
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/crates/bystander/tests/label.sh"
+echo "label: ${LBL_T}stray-fixture" >"${SR}/docs/label.yml"
 (cd "${SR}" && git init -q . && git config user.email selftest@example.invalid &&
   git config user.name selftest && git add -A && git commit -qm base) >/dev/null 2>&1
 
