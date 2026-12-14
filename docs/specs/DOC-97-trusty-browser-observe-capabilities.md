@@ -73,7 +73,7 @@ These rules bind all three capabilities.
 
 | Never returned | Instead |
 |---|---|
-| A query string or fragment | The URL is reduced to origin plus path. A path segment that is purely digits or a UUID-shaped token is returned as `:id`. |
+| A query string or fragment | The URL is reduced to origin plus path. A path segment is returned as `:id` when it is purely digits, a UUID-shaped token, or an opaque token of 20 or more `[A-Za-z0-9_-]` that contains a digit or an uppercase letter. A lowercase word slug (`portfolio-summary-dashboard`, `quarterly_revenue_report`) is kept. |
 | Cookie, `Authorization`, or any header name or value | Not read. Request and response headers are never collected. |
 | A token, session id, CSRF value or API key | Not read. |
 | A request or response body | Not read. Only method, path, status and timing are kept. |

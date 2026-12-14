@@ -22,8 +22,9 @@ globalThis.TrustyTiming = (() => {
   const STOP = "__trustyTimingStop_";
   const NAV_TYPES = ["navigate", "reload", "back_forward", "prerender"];
   const TAG = /^[a-z][a-z0-9-]{0,63}$/;
-  // A path segment masked as `:id`: digits, a UUID, or an opaque token of 20 or more [A-Za-z0-9_-] (#13486).
-  const ID = /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9_-]{20,})$/i;
+  // A path segment masked as `:id`: digits, a UUID, or an opaque token of 20 or more [A-Za-z0-9_-] with a digit or
+  //   an uppercase letter (#13486). A lowercase word slug (`portfolio-summary-dashboard`) is kept.
+  const ID = /^(?:[0-9]+|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{20,})$/;
   // The broker sends the settings the worker validates; trace_id stays in the broker.
   const spec = {
     kinds:v => Array.isArray(v) && v.length >= 1 && v.length <= KINDS.length && new Set(v).size === v.length &&
@@ -74,7 +75,7 @@ globalThis.TrustyTiming = (() => {
       const name = node?.tagName;
       return typeof name === "string" && /^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name) ? name.toLowerCase() : null;
     };
-    const ID = /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9_-]{20,})$/i;
+    const ID = /^(?:[0-9]+|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{20,})$/;
     const paints = performance.getEntriesByType("paint");
     const visibility = supported.includes("visibility-state") ? performance.getEntriesByType("visibility-state") : [];
     const out = {ok:true, stopped,

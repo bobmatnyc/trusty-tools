@@ -273,9 +273,10 @@ fn tag(v: Option<&Json>) -> Json {
     }
 }
 
-/// A path segment of digits or a UUID shape (DOC-97 4.8).
-/// A path segment masked as `:id`: digits, a UUID, or (#13486) an opaque token
-/// of 20 or more `[A-Za-z0-9_-]`, the same rule as `timing.js`.
+/// A path segment masked as `:id` (DOC-97 4.8): digits, a UUID, or (#13486) an
+/// opaque token of 20 or more `[A-Za-z0-9_-]` with a digit or an uppercase
+/// letter, the same rule as `timing.js`. A lowercase word slug such as
+/// `portfolio-summary-dashboard` is kept.
 fn id_like(segment: &str) -> bool {
     let b = segment.as_bytes();
     let digits = !b.is_empty() && b.iter().all(u8::is_ascii_digit);
@@ -286,7 +287,9 @@ fn id_like(segment: &str) -> bool {
         });
     let opaque = b.len() >= 20
         && b.iter()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        && b.iter()
+            .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
     digits || uuid || opaque
 }
 

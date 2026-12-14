@@ -53,7 +53,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// worker.js carries its requests and replies over the native port through panel_link.js;
 /// #13486: timing.js holds the page_timing observer, which pages.js wires in and worker.js cancels when the
 /// link drops.
-const EMBEDDED_SIGNATURE: &str = "22fbbdebe2a9efcdb5d9397377af37dcadf5f15754338a5ccd419add8ab3a55d";
+const EMBEDDED_SIGNATURE: &str = "a5178c6c7f6b3100bd74de955639755f082778851e58c802fa151e2e67a5efa6";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

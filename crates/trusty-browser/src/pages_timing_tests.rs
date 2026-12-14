@@ -158,14 +158,19 @@ fn extra_wait_covers_the_window_only_for_page_timing() {
 }
 
 /// #13486 (security review): an opaque token segment of 20 or more
-/// `[A-Za-z0-9_-]` is masked like a digit or UUID segment; a 19-character word
-/// and a segment with another character are kept.
+/// `[A-Za-z0-9_-]` with a digit or an uppercase letter is masked like a digit
+/// or UUID segment; a lowercase word slug, a 19-character word and a segment
+/// with another character are kept.
 #[test]
 fn a_page_path_masks_ids_and_opaque_tokens() {
     for (url, page) in [
         (
             "https://app.example/s/tok_AbCdEfGhIjKlMnOp/view",
             "https://app.example/s/:id/view",
+        ),
+        (
+            "https://app.example/portfolio-summary-dashboard/quarterly_revenue_report",
+            "https://app.example/portfolio-summary-dashboard/quarterly_revenue_report",
         ),
         (
             "https://app.example/nineteen-characters/42",
