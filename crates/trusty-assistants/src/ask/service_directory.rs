@@ -10,7 +10,9 @@
 //! row second-hand through `console.fleet_status`) and its `may_do` (this
 //! turn's registered `mcp__<id>__*` tools). It prints no environment value,
 //! URL, hint, peer error text or absolute path; an unreachable socket is named
-//! relative to the data directory.
+//! relative to the data directory. One exception (#12972): a refused
+//! `TRUSTY_EVENTS_SOCKET` is named with the helper's bounded reason, which
+//! quotes that variable's own value.
 //! Test: `super::tests::service_directory_tests` — the whole module.
 
 pub(crate) mod health;
@@ -20,10 +22,10 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use trusty_common::console_rpc::{ConsoleFleetStatus, METHOD_FLEET_STATUS};
 use trusty_common::control_bus::{
-    EVENTS_HEALTH_OK, EVENTS_SERVICE, EventsHealth, METHOD_EVENTS_HEALTH,
+    EVENTS_HEALTH_OK, EVENTS_SERVICE, EventsHealth, METHOD_EVENTS_HEALTH, TRUSTY_EVENTS_SOCKET_ENV,
 };
 
-use health::{Probe, ReadFailure, read_unary};
+use health::{EventsSocket, Probe, ReadFailure, read_unary};
 
 /// The tool's name.
 pub(crate) const SERVICE_DIRECTORY_TOOL_NAME: &str = "service_directory";
@@ -122,10 +124,12 @@ impl ServiceDirectory {
         let events = async {
             let at = now();
             let read = match &self.probe.events {
-                Some(path) => {
+                EventsSocket::At(path) => {
                     read_unary::<EventsHealth>(path, METHOD_EVENTS_HEALTH, self.probe.timeout).await
                 }
-                None => Err(ReadFailure::SocketPathUnresolved),
+                EventsSocket::Unresolved => Err(ReadFailure::SocketPathUnresolved),
+                // #12972: a refused setting is its own state, never dialed.
+                EventsSocket::SettingRefused(_) => Err(ReadFailure::SocketSettingRefused),
             };
             (read, at)
         };
@@ -141,7 +145,17 @@ impl ServiceDirectory {
             (read, at)
         };
         let (events, console) = tokio::join!(events, console);
-        render(&self.tools, self.probe.overridden, &events, &console)
+        let reason = match &self.probe.events {
+            EventsSocket::SettingRefused(reason) => Some(reason.as_str()),
+            EventsSocket::At(_) | EventsSocket::Unresolved => None,
+        };
+        render(
+            &self.tools,
+            self.probe.overridden,
+            &events,
+            reason,
+            &console,
+        )
     }
 }
 
@@ -154,20 +168,22 @@ fn now() -> String {
 ///
 /// What: one row per [`SERVICES`] entry with `id`, `names`, `purpose`,
 /// `health` and `may_do`, plus a `runtime` object that says whether the data
-/// directory is overridden (never the directory itself).
+/// directory is overridden (never the directory itself). `events_reason` is
+/// the bounded reason for a refused event socket setting.
 /// Test: `super::tests::service_directory_tests::a_healthy_bus_is_up_with_its_source_and_time`,
 /// `super::tests::service_directory_tests::an_overridden_runtime_says_so_without_the_path`.
 pub(crate) fn render(
     tools: &[String],
     overridden: bool,
     events: &(Result<EventsHealth, ReadFailure>, String),
+    events_reason: Option<&str>,
     console: &(Result<ConsoleFleetStatus, ReadFailure>, String),
 ) -> Value {
     let services: Vec<Value> = SERVICES
         .iter()
         .map(|service| {
             let health = if service.id == EVENTS_SERVICE {
-                events_health(&events.0, &events.1)
+                events_health(&events.0, &events.1, events_reason)
             } else {
                 console_health(service.id, &console.0, &console.1)
             };
@@ -220,10 +236,16 @@ fn version_token(version: &str) -> &str {
 ///
 /// What: `up` only for an ok reply that names the event service; a reply
 /// naming another service is `wrong_service`, a non-ok one
-/// `reported_not_ok`. Neither echoes the peer's status or service text.
+/// `reported_not_ok`. Neither echoes the peer's status or service text. A
+/// refused setting names [`TRUSTY_EVENTS_SOCKET_ENV`] and `reason`.
 /// Test: `super::tests::service_directory_tests::a_not_ok_reply_is_never_up`,
-/// `super::tests::service_directory_tests::an_ok_reply_from_another_service_is_never_up`.
-fn events_health(read: &Result<EventsHealth, ReadFailure>, at: &str) -> Value {
+/// `super::tests::service_directory_tests::an_ok_reply_from_another_service_is_never_up`,
+/// `super::tests::service_directory_tests::a_bad_events_socket_setting_is_named`.
+fn events_health(
+    read: &Result<EventsHealth, ReadFailure>,
+    at: &str,
+    reason: Option<&str>,
+) -> Value {
     let mut out = json!({ "source": METHOD_EVENTS_HEALTH, "read": "direct", "read_at": at });
     match read {
         // #12453: only the event bus itself may report the event bus up.
@@ -241,7 +263,16 @@ fn events_health(read: &Result<EventsHealth, ReadFailure>, at: &str) -> Value {
             out["state"] = json!("reported_not_ok");
             out["meaning"] = json!("the service answered but did not report itself healthy");
         }
-        Err(failure) => failure_into(&mut out, *failure, EVENTS_SOCKET_LABEL),
+        Err(failure) => {
+            failure_into(&mut out, *failure, EVENTS_SOCKET_LABEL);
+            // #12972: name the refused setting and the helper's bounded reason.
+            if *failure == ReadFailure::SocketSettingRefused {
+                out["setting"] = json!(TRUSTY_EVENTS_SOCKET_ENV);
+                if let Some(reason) = reason {
+                    out["reason"] = json!(reason);
+                }
+            }
+        }
     }
     out
 }
@@ -298,7 +329,10 @@ fn failure_into(out: &mut Value, failure: ReadFailure, socket: &str) {
 fn failure_names_socket(failure: ReadFailure) -> bool {
     !matches!(
         failure,
-        ReadFailure::SocketPathUnresolved | ReadFailure::RpcError { .. } | ReadFailure::Undecodable
+        ReadFailure::SocketPathUnresolved
+            | ReadFailure::SocketSettingRefused
+            | ReadFailure::RpcError { .. }
+            | ReadFailure::Undecodable
     )
 }
 

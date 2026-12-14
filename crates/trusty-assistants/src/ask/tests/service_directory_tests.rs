@@ -22,7 +22,7 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
-use crate::ask::service_directory::health::{Probe, override_in_effect};
+use crate::ask::service_directory::health::{EventsSocket, Probe, override_in_effect};
 use crate::ask::service_directory::{
     EVENTS_SOCKET_LABEL, SERVICE_DIRECTORY_TOOL_NAME, ServiceDirectory, UNREADABLE_VERSION,
 };
@@ -73,7 +73,7 @@ fn socket_in(tmp: &TempDir) -> PathBuf {
 /// A probe reading `events` and `console`, not overridden.
 fn probe(events: Option<PathBuf>, console: Option<PathBuf>) -> Probe {
     Probe {
-        events,
+        events: events.map_or(EventsSocket::Unresolved, EventsSocket::At),
         console,
         overridden: false,
         timeout: STUB_TIMEOUT,
