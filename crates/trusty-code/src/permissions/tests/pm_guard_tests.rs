@@ -119,12 +119,16 @@ fn unparseable_output_is_quoted_in_the_error() {
     }
 }
 
+/// One mapping row: a tcode tool and its arguments, and the Claude Code calls
+/// tm's guard must see for it. #12707: named for `clippy::type_complexity`.
+type MappingCase = (&'static str, Value, Vec<(&'static str, Value)>);
+
 /// Each tcode tool maps to the Claude Code name and input fields tm's guard
 /// reads; an unknown tool still reaches the guard under its own name.
 /// Test: this test.
 #[test]
 fn claude_calls_maps_tcode_tools_to_claude_code_names() {
-    let cases: Vec<(&str, Value, Vec<(&str, Value)>)> = vec![
+    let cases: Vec<MappingCase> = vec![
         (
             "bash",
             json!({"command": "git push origin HEAD:main", "timeout_secs": 5}),
