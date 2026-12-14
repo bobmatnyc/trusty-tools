@@ -50,10 +50,6 @@ pub const MEMORY_READ_TOOLS: &[&str] =
 /// What a read of an own palace that does not exist yet answers (#13470).
 pub const NO_MEMORIES_YET: &str = r#"{"results":[],"note":"Nothing is saved in memory yet."}"#;
 
-/// The marker between a memory tool error's plain lead and its raw details
-/// (#13439); the ask prompt says to share the details only on request.
-pub const ERROR_DETAILS: &str = "Details, only if the user asks for them:";
-
 /// The lead of a read the ask refused before the call (#13439).
 const READ_REFUSED: &str = "That memory read was not allowed, so nothing was read.";
 /// The lead of a read, or a write, without a resolvable own memory (#13439).
@@ -67,14 +63,16 @@ pub(crate) const READ_FAILED: &str =
 ///
 /// Why: #13439 — raw errors named the palace, a drawer or a JSON-RPC code,
 /// and the model copied them into its reply.
-/// What: `lead`, one plain sentence, then [`ERROR_DETAILS`] and the raw
-/// `detail` (ids and reason kept for a user who asks); `detail` is logged.
+/// What: the result is `lead` alone, one plain sentence; the raw `detail`
+/// (ids, reason, daemon error) goes to the tracing log only (owner ruling
+/// D5s, 2026-12-14).
 /// Test: `super::tests::memory_read_tests::a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details`,
 /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
 /// `super::tests::memory_forget_tests::a_refused_forget_leads_plainly_and_logs_the_details`.
 pub(crate) fn plain_error(tool: &str, lead: &str, detail: &str) -> ToolResult {
     tracing::warn!(tool = %tool, detail = %detail, "ask: memory tool error");
-    ToolResult::err(format!("{lead}\n{ERROR_DETAILS} {detail}"))
+    // #13439 D5s: logs only; the model sees plain words.
+    ToolResult::err(lead)
 }
 
 /// The instance's own palace, or why it cannot be resolved.
@@ -210,7 +208,7 @@ impl ToolExecutor for MemoryReadTool {
                 if is_own_palace_missing(result.content(), own) {
                     return ToolResult::ok(NO_MEMORIES_YET);
                 }
-                // #13439: a plain lead the model can repeat; the raw error as details.
+                // #13439 D5s: a plain lead the model can repeat; the raw error is logged.
                 plain_error(&self.name, READ_FAILED, result.content())
             }
             Err(reason) => plain_error(&self.name, READ_REFUSED, &reason),

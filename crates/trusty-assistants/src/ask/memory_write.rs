@@ -229,7 +229,7 @@ impl ToolExecutor for OwnMemoryTool {
                 }
             }
         };
-        // #13439: a plain lead that follows the outcome; the raw error as details.
+        // #13439 D5s: a plain lead that follows the outcome; the raw error is logged.
         plain_error(&self.name, failed_lead(&self.name, reached), &detail)
     }
 }

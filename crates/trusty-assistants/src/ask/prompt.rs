@@ -25,14 +25,12 @@ use crate::assistants::{AssistantHome, own_index_id};
 /// How the assistant speaks about its memory (#13439).
 ///
 /// Why: the prompt called memory a "palace" and tool errors named drawers
-/// and codes; the reply repeated both. What: plain words, internal names only
-/// on request, and a memory error's details (after
-/// [`super::memory_read::ERROR_DETAILS`]) only on request.
+/// and codes; the reply repeated both. What: plain words only; a memory
+/// error's details stay in the log (owner ruling D5s).
 /// Test: `super::tests::memory_read_tests::the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule`.
 const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: never name a \
-     palace, drawer, OKG, internal id or tool name unless the user asks for details. When a \
-     memory tool fails, say so in the plain words of its first sentence, and share the part \
-     after `Details` only if the user asks for details.\n";
+     palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
+     plain words of its result.\n";
 
 /// How the assistant proposes a scheduled task.
 ///
