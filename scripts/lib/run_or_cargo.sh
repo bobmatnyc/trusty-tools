@@ -13,8 +13,9 @@
 #   (`cargo install`), running it directly takes no lock at all.
 #
 # What: run_or_cargo <bin-name> <crate> <cargo-bin-name> -- <args...>
-#   - <bin-name> is already on PATH and the last word of its `--version`
-#     line equals crates/<crate>/Cargo.toml's version: exec it directly with
+#   - <bin-name> is already on PATH and the first semver word of its `--version`
+#     line (`<name> X.Y.Z` or `<name> X.Y.Z (<sha>)`, #13522) equals
+#     crates/<crate>/Cargo.toml's version: exec it directly with
 #     <args...>. Fastest path; takes no cargo lock. A version mismatch, or a
 #     version either side cannot read, takes the cargo-run path below (#12219).
 #     NOTE: a matching version still trusts whatever build put the binary on
@@ -106,7 +107,7 @@ run_or_cargo() {
     # #12219: exec the PATH binary only when its --version matches the crate's
     # Cargo.toml version; a stale or unreadable one falls back to cargo run.
     local have want
-    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { print $NF }')" || have=""
+    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$/) { print $i; exit } }')" || have=""
     want="$(_run_or_cargo_source_version "$crate")"
     if [ -n "$want" ] && [ "$have" = "$want" ]; then
       echo "run_or_cargo: using installed '${installed}' ${have} (PATH) — no cargo build lock taken" >&2
