@@ -141,7 +141,7 @@ pub fn cut(text: &str) -> Result<Option<(String, usize)>, CutError> {
         all.push(commands(e, &format!("hooks.Stop[{i}]"))?);
     }
     let python = |c: &Option<String>| c.as_deref().is_some_and(|c| c.contains(PYTHON_HOOK));
-    let removed: usize = all.iter().flatten().filter(|c| python(*c)).count();
+    let removed: usize = all.iter().flatten().filter(|c| python(c)).count();
     if removed == 0 {
         return Ok(None);
     }
