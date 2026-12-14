@@ -1,0 +1,237 @@
+# DOC-97 — Trusty Browser read-only observe capabilities
+
+**Status:** Draft
+**Subsystem:** trusty-browser (extension `pages.js`, broker page ops, `trusty-browser-mcp` tools)
+**Owner:** owner
+**Last-updated:** 2026-12-13
+**Spec ID:** `SPEC-BROWSEOBS-01~draft` … `SPEC-BROWSEOBS-10~draft` (DOC-97)
+**Builds on:** [DOC-38](./spec-linked-documentation.md#SPEC-SLD-01~draft) (spec grammar).
+**Cross-ref:** [#13486](https://github.com/bobmatnyc/trusty-tools/issues/13486) (observer), [#13487](https://github.com/bobmatnyc/trusty-tools/issues/13487) (click-path explorer), [#13488](https://github.com/bobmatnyc/trusty-tools/issues/13488) (API crawler). Crate README: [`crates/trusty-browser/README.md`](../../crates/trusty-browser/README.md).
+
+"MUST" and "MUST NOT" mark testable requirements. Field and error names in sections 4 to 7 are proposals for review. Statements about today's code cite the file; line numbers are on `main` at e07c781b62 and will drift. Section 5 (observer) is the build target. Sections 6 and 7 are later phases and carry contract sketches only.
+
+## 1. Purpose and consumer {#SPEC-BROWSEOBS-01~draft}
+
+**ID:** SPEC-BROWSEOBS-01~draft
+
+Trusty Browser lets a local agent drive a signed-in Chrome profile. It cannot yet report how a page renders, which UI flows a page offers, or which API calls a page makes. This spec adds three read-only capabilities, in build order:
+
+1. **Rendering timing observer** (`page_timing`): navigation, paint, largest contentful paint, interaction and layout-shift timings for a leased tab.
+2. **Click-path explorer** (`page_explore`): an ordered map of page, action and resulting state for an approved read-only flow.
+3. **API crawler** (`page_crawl`): the API calls a page makes during ordinary use, redacted, deduplicated and linked to the click that caused each.
+
+The first consumer is Agentic BI issue 322 (rendering speed, Portfolio Summary first). That issue is in a private repository and is cited as text only. Trusty Browser holds no knowledge of that application: its routes, assertions and comparisons stay in the consumer.
+
+## 2. Scope and non-goals {#SPEC-BROWSEOBS-02~draft}
+
+**ID:** SPEC-BROWSEOBS-02~draft
+
+In scope: the three capabilities, one shared contract for requests, results and errors, and one tool per capability on each transport.
+
+Not in scope:
+
+- A general script-execution tool. A fixed observer replaces it. No op accepts caller-supplied code, a selector expression, a function body or a URL to fetch.
+- Application-specific routes, assertions or comparisons.
+- Any write: form submission, a request the page did not make itself, or a state change the caller did not already have a read-only way to reach.
+
+## 3. Today's surface {#SPEC-BROWSEOBS-03~draft}
+
+**ID:** SPEC-BROWSEOBS-03~draft
+
+What the capabilities build on. Each line cites the file that shows it.
+
+- **Transport.** The agent reaches the broker through `trusty-browser-mcp`, which connects to the broker's `agent.sock` (`crates/trusty-browser/README.md`, binaries table). `Cargo.toml` declares no HTTP server dependency and `src/` has no HTTP listener. The API of this spec is the typed `agent.sock` op (section 4.1).
+- **Op allowlist.** Page ops are the fixed table `OPS` (`src/pages.rs`); each entry lists its required fields. An op outside the table is refused by `validate` (`src/pages.rs`).
+- **MCP tools.** Each tool is a `Tool` with a name, fields, broker op and frame layout (`src/mcp_tools.rs`). The `tools/list` answers are static JSON (`src/mcp_connect_tools.json`), compared byte for byte by `tests/parity_mcp.rs`. Page-op frames are replayed by `tests/parity_pages.rs`.
+- **Refusals.** A refusal is `{"ok":false,"error":<name>,...}` built by `Refusal` (`src/refusal.rs`). The names a page op may return are the `PAGE_ERRORS` list; the detail fields relayed are `REFUSAL_FIELDS` (same file).
+- **Mutating versus read ops.** `MUTATING` (`src/refusal.rs`) lists the ops whose lost reply is `OutcomeUnknown`. `page_read`, `page_find` and `page_downloads` are not in it.
+- **Lease and grant.** One Connect click creates a standing profile grant; a lease takes one tab, expires 60 s after last use and pins the document an op read (`crates/trusty-browser/README.md`, "Consent and grant model").
+- **Extension permissions.** `extension/manifest.json` lists `scripting`, `activeTab`, `debugger` and `downloads`, among others.
+- **Hidden tabs.** `hidden()` in `extension/pages.js` reports a tab whose top document is hidden. `page_read` forces one frame for such a tab and reports `unpainted` when it cannot (`extension/pages.js`, `page_read`; `unpainted` in `src/pages_frames.rs`). Click ops call `Page.enable` and, for a hidden tab, `Emulation.setFocusEmulationEnabled` so the page draws without activating the tab or focusing its window (`extension/pages.js`, `steps()`, #12660).
+
+## 4. Shared principles {#SPEC-BROWSEOBS-04~draft}
+
+**ID:** SPEC-BROWSEOBS-04~draft
+
+These rules bind all three capabilities.
+
+**4.1 One contract, two transports.** Each capability has one typed request, one typed result and one set of errors. The broker op (`agent.sock` frame) and the MCP tool MUST return the same result for the same input; a parity test replays one neutral fixture through both (section 8). The API is the typed `agent.sock` op; the MCP tool is its second surface. The crate has no HTTP listener and this spec adds none. An HTTP route would be a new listener and security surface, and is a separate decision outside this spec.
+
+**4.2 Fixed observers, settings as data.** Every capability runs code that ships inside the extension. A request carries settings (numbers, enums, a closed list of kinds, an origin list) and nothing executable. A field that names code, a selector expression or a URL to fetch MUST be refused `InvalidRequest`.
+
+**4.3 Read-only.** A capability MUST NOT submit a form, send a request of its own, or take an action that is not on its read-only allowlist. The extension enforces this; the broker's op table and the tool schema state it. Each capability section names the exact guarantee.
+
+**4.4 Scope.** A request names its scope: the leased tab and document at minimum; the explorer and crawler also take an origin list. Any frame or navigation outside the scope is not followed and is reported `out_of_scope` in the result. The grant's site reach (`https://*/*` and loopback `http`, per the README) bounds scope from above, never widens it.
+
+**4.5 Budget.** A request carries a `budget` with `time_ms`, and where they apply, `pages` and `requests`. Every field has a daemon ceiling; a request above it is refused `InvalidRequest` naming the field. An exhausted budget ends the run with the partial result and `stopped: "budget"` and the field that ran out. It is not an error.
+
+**4.6 Progress and cancel.** A run longer than one reply (explorer, crawler) is a started run, and its start reply returns at once, with a `run_id`. `run_status` returns counts and the current step; `run_cancel` stops it and returns the partial result with `stopped: "cancelled"`. Releasing the lease also cancels. The explorer and the crawler need progress and cancel: each is a run with a `run_id`, progress events through `run_status`, and an explicit `run_cancel`. The observer does not: it is one bounded reply with no run handle and no progress (section 5.5).
+
+**4.7 Trace id.** A request may carry `trace_id` (1 to 64 characters of `A-Za-z0-9._-`); without one the broker makes a uuid4, as it does for `request_id` (`src/mcp_tools.rs`). The id is echoed on every result and on every step, call and timing entry the run produces. It links a UI step, the API calls it caused and the render events around it.
+
+**4.8 Redaction.** A result MUST NOT contain:
+
+| Never returned | Instead |
+|---|---|
+| A query string or fragment | The URL is reduced to origin plus path. A path segment that is purely digits or a UUID-shaped token is returned as `:id`. |
+| Cookie, `Authorization`, or any header name or value | Not read. Request and response headers are never collected. |
+| A token, session id, CSRF value or API key | Not read. |
+| A request or response body | Not read. Only method, path, status and timing are kept. |
+| Page text, an element's text, `id`, `class` or attribute value | An element is named by its tag name only. |
+| A script or resource URL from the page | Dropped. |
+
+Redaction runs inside the extension before a result leaves the page context, and again in the broker before the frame is relayed. Both layers have tests (section 8).
+
+**4.9 Lease and grant.** Every op takes a `lease`, like `page_read`. No new consent step exists: the standing profile grant and the lease are the only authority. A tab without host access answers `PermissionNeeded`, as page ops do today (README, "Site reach").
+
+**4.10 Errors.** A refusal uses the existing frame shape (`src/refusal.rs`). Existing names are reused where they fit: `InvalidRequest`, `UnknownGrant`, `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`, `BrowserDisconnected`. New names are added to `PAGE_ERRORS` and to the parity tests in the same PR as the op that returns them. Proposed new names: `ObserveUnsupported` (a document the observer cannot read, such as a `chrome:` page), `WriteRefused` (explorer, section 6), `RateLimited` (crawler, section 7).
+
+## 5. Rendering timing observer (`page_timing`) {#SPEC-BROWSEOBS-05~draft}
+
+**ID:** SPEC-BROWSEOBS-05~draft
+
+Tracked under [#13486](https://github.com/bobmatnyc/trusty-tools/issues/13486). Ships alone, first.
+
+**5.1 What it is.** One fixed function bundled in the extension. It reads the page's own performance entries (navigation, paint, largest-contentful-paint, event, layout-shift) and returns a redacted summary. It does not navigate, click, type or reload. A caller who wants a cold-load measurement calls `page_navigate` or `page_reload`, then `page_timing`. The extension reads entries through the page's performance interfaces and needs `scripting`, which it holds. Focus emulation (section 5.7) uses `chrome.debugger`, also already in `extension/manifest.json`; no new manifest permission is added.
+
+**5.2 Request.** Broker op `page_timing`; MCP tool `page_timing`.
+
+| Field | Type | Default | Rule |
+|---|---|---|---|
+| `op` | string | | `"page_timing"` |
+| `lease` | string | | Required, as for `page_read`. |
+| `kinds` | list of strings | all five | A non-empty subset of `navigation`, `paint`, `lcp`, `interaction`, `layout_shift`. Any other value is `InvalidRequest`. |
+| `window_ms` | integer | 0 | How long to keep observing for new entries after the call. 0 reports only what the document has recorded. Ceiling 30000. |
+| `max_entries` | integer | 50 | Cap per kind for `interaction` and `layout_shift`; ceiling 200. |
+| `focus_emulation` | boolean | true | Section 5.7. `false` observes the tab as it is. It exists so the two modes can be measured against each other. |
+| `trace_id` | string | generated | Section 4.7. |
+
+No field carries code, a selector or a URL. `page_timing` is not in `MUTATING`: it changes nothing, and a lost reply is retried, not `OutcomeUnknown`.
+
+**5.3 Result.** Times are milliseconds from navigation start, rounded to one decimal.
+
+```json
+{
+  "ok": true,
+  "trace_id": "…",
+  "document": "…",
+  "page": "https://host.example/path",
+  "drawn": true,
+  "window_ms": 0,
+  "navigation": {"type": "navigate", "ttfb_ms": 0.0, "dom_content_loaded_ms": 0.0,
+                 "load_ms": 0.0, "transfer_size": 0},
+  "paint": {"first_paint_ms": 0.0, "first_contentful_paint_ms": 0.0},
+  "lcp": {"time_ms": 0.0, "size": 0, "element": "img"},
+  "interactions": [{"kind": "click", "start_ms": 0.0, "duration_ms": 0.0,
+                    "input_delay_ms": 0.0, "processing_ms": 0.0,
+                    "presentation_delay_ms": 0.0, "target": "button"}],
+  "layout_shift": {"score": 0.0, "count": 0, "entries": [{"start_ms": 0.0, "value": 0.0}]},
+  "truncated": {"interactions": 0, "layout_shift": 0}
+}
+```
+
+- A kind the caller did not request is absent. A requested kind the document has not recorded is `null` (for example `lcp` before any paint).
+- `page` is origin plus path, with query and fragment removed (section 4.8). `element` and `target` are tag names only.
+- `drawn` is true when the tab was drawing frames during the observation. When it is false, `drawn_reason` names why: `hidden_tab` (the tab is hidden and focus emulation was off), `debugger_busy` (another client holds the debugger, so emulation could not start; same cause as `DebuggerBusy` in `src/refusal.rs`) or `background_load` (the tab loaded while hidden, so its paint timings do not describe a drawn load). When `drawn` is true, `drawn_reason` is null. When the reason is `background_load`, `lcp` is null; the other kinds are returned with the flag.
+
+**5.4 Read-only guarantee.** The observer MUST NOT dispatch input, navigate, reload, or write to the page. Its one state change is focus emulation (section 5.7): it enables it for the observation window and restores the tab's prior state on every exit path (normal return, error, cancel, lease release, disconnect). It sets no other emulation. It MUST NOT add a page script that persists after the call or leaves a listener on the page. It returns after the window, or at once for `window_ms` 0. A test that records every extension call during a run asserts that the only state-changing call is the focus-emulation enable and its matching restore, and nothing else.
+
+**5.5 Progress and cancel.** The call is one reply bounded by `window_ms` (at most 30 s). Releasing the lease ends it early and returns the entries seen so far with `stopped: "cancelled"`. The op has no run handle and reports no progress.
+
+**5.6 Errors.** `InvalidRequest` (unknown kind, `window_ms` or `max_entries` above ceiling, any field not in the table), `UnknownGrant`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged` (the document moved since the lease read it), `BrowserDisconnected`, `ObserveUnsupported`.
+
+**5.7 Drawn-tab behaviour.** A tab opened in the background draws no frames (`extension/pages.js`, comment above `steps()`), so its paint, LCP and layout-shift entries would not describe what a user sees. By default `page_timing` enables focus emulation (`Emulation.setFocusEmulationEnabled`) for its observation window. The page then draws without the tab being activated or its window taking focus; the click ops already do this for a hidden tab (`extension/pages.js`, `steps()`, #12660). The observer MUST restore the prior state on every exit path. `focus_emulation:false` skips it.
+
+- If emulation cannot start because another client holds the debugger, the observer does not fail: it observes the tab as it is and returns `drawn:false` with `drawn_reason: "debugger_busy"`.
+- A tab that loaded while hidden returns `lcp: null` and `drawn_reason: "background_load"`, even with emulation on for the window, because its load was not drawn.
+
+The first implementation step measures both modes (`focus_emulation` true and false) on the neutral fixture, for a background tab and a foreground tab, and reports the difference: whether paint, LCP and layout-shift entries appear, their values against the foreground run, whether tab or window focus changes, and whether `debugger_busy` arises. The default stays true unless that measurement shows emulation does not make the entries match.
+
+**5.8 MCP tool.** `page_timing`, added to the connect-mode tool list with the fields of section 5.2, a read-only description, and the same result as the broker op. Its entry in `src/mcp_connect_tools.json` and its `Tool` row in `src/mcp_tools.rs` are covered by the existing byte-for-byte tools-list parity test.
+
+**5.9 Acceptance criteria.**
+
+1. One `page_timing` op on a leased tab returns navigation, paint, LCP, interaction and layout-shift timings. Settings are data only; a request carrying a code-like field is `InvalidRequest`.
+2. For a drawn tab it returns the timings. For a hidden tab it enables focus emulation for the window and restores the prior state afterwards; when the tab is not drawn it returns `drawn:false` with a typed `drawn_reason`, and `lcp` is null for `background_load`.
+3. The broker op and the MCP tool return the same typed result on a neutral fixture page.
+4. The result carries no query string, cookie, header, token or page text. Tests seed a fixture with such values and assert none appear.
+
+## 6. Click-path explorer (`page_explore`) {#SPEC-BROWSEOBS-06~draft}
+
+**ID:** SPEC-BROWSEOBS-06~draft
+
+Tracked under [#13487](https://github.com/bobmatnyc/trusty-tools/issues/13487). Later phase; depends on section 5 and is sketched only.
+
+**6.1 What it is.** Given an approved read-only flow, it walks the flow on a leased tab and returns, per step, the page, the action taken and the resulting state. The caller supplies the flow as data: an ordered list of element references taken from `page_find` or `page_read` output on the leased document, or a role-and-name pair. The explorer chooses no flow of its own and takes no selector expression.
+
+**6.2 Request sketch.**
+
+| Field | Rule |
+|---|---|
+| `lease`, `trace_id`, `budget` | Sections 4.5, 4.7, 4.9. `budget` has `time_ms` and `pages`. |
+| `flow` | Ordered list of steps, each `{ref}` or `{role, name}`. Maximum steps set by a ceiling. |
+| `origins` | Scope list (section 4.4). A step that leaves it is recorded `out_of_scope` and not followed. |
+| run handle | The start reply returns `run_id`. `run_status(run_id)` returns progress: steps done, steps total, pages used and the current step index. `run_cancel(run_id)` stops the run after the current step and returns the partial result. |
+
+**6.3 Result sketch.** `{"ok":true,"trace_id":…,"stopped":null,"steps":[{"index":0,"trace_id":…,"page":"origin+path","action":{"kind":"click","target":"a"},"state":{"page":"origin+path","title_present":true,"drawn":true}}]}`. The state carries origin plus path and element tag names, never text. Each step carries the `trace_id` the crawler (section 7) uses to link calls to it.
+
+**6.4 Read-only guarantee.** The explorer MUST refuse a step whose target is a submit control, an element inside a form whose action would submit, a file input, or any element the read-only allowlist does not name. It MUST NOT type text. It answers `WriteRefused` naming the step index. The allowlist of action kinds starts with link navigation and disclosure controls; widening it needs a spec change.
+
+**6.5 Controls.** Budget `time_ms` and `pages` enforced. The run has a `run_id`, progress through `run_status` and an explicit `run_cancel`, per section 4.6.
+
+**6.6 Acceptance criteria.** As in the issue: an ordered page, action, state map for an approved flow; a typed refusal for form submission or any write, with a test; budget, progress and cancel work; the broker op and the MCP tool return the same typed result on a neutral fixture, each step carries the trace id, and the result carries no query string, cookie, header, token or page text.
+
+## 7. API crawler (`page_crawl`) {#SPEC-BROWSEOBS-07~draft}
+
+**ID:** SPEC-BROWSEOBS-07~draft
+
+Tracked under [#13488](https://github.com/bobmatnyc/trusty-tools/issues/13488). Later phase; depends on sections 5 and 6 and is sketched only.
+
+**7.1 What it is.** While the explorer runs a flow (or while the user's own clicks happen in a window the caller opens), the crawler records the API calls the page makes. It issues no request of its own. For each distinct call it keeps method, path, status and timing, and the `trace_id` of the click that caused it.
+
+**7.2 Request sketch.** `lease`, `trace_id`, `budget` (`time_ms`, `requests`), `origins`, and either `flow` (run the explorer's flow and record) or `window_ms` (record only). The start reply returns `run_id`; `run_status` reports calls recorded, requests used and elapsed time, and `run_cancel` stops recording and returns the partial result (section 4.6). `rate_limit` is a ceiling on the calls recorded per second; a page that exceeds it ends the run `RateLimited` with the partial result.
+
+**7.3 Result sketch.** `{"ok":true,"trace_id":…,"stopped":null,"calls":[{"method":"GET","path":"/api/:id/summary","status":200,"duration_ms":0.0,"count":3,"caused_by":"<trace_id of the step>"}]}`. Calls are deduplicated on method plus redacted path plus status; `count` records repeats.
+
+**7.4 Read-only guarantee.** The crawler MUST NOT send, replay, retry or modify any request. It only observes the page's own traffic. How it observes (the page's network events through the `debugger` permission, or a fixed in-page recorder) is a design choice for that phase, subject to the same security review. A call that is not a safe method (anything other than GET, HEAD or OPTIONS) is recorded by method and path and flagged `write_observed: true`; it is never repeated.
+
+**7.5 Redaction.** Section 4.8 applies. Headers, cookies, tokens and bodies are never read; paths carry no query string.
+
+**7.6 Acceptance criteria.** As in the issue: method, path, status and timing for page-made calls, deduplicated and linked by trace id to the causing click; a test proves the crawler issues no request beyond the page's own; request budget and rate limits are honored; header, cookie, token and body values are absent and paths carry no query string, with tests; broker op and MCP tool return the same typed result on a neutral fixture; progress and cancel work.
+
+## 8. Test plan {#SPEC-BROWSEOBS-08~draft}
+
+**ID:** SPEC-BROWSEOBS-08~draft
+
+Risk and rung follow the Rust test ladder in `CLAUDE.md`. Each capability's PR adds a MCP schema and a broker op, so it is rung 6 (UI / API surface), with the rung 5 security gate: the tools run inside signed-in sessions.
+
+For each capability's PR:
+
+1. **Gates.** `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --no-fail-fast`, all `-p trusty-browser` in a clean worktree. The Studio check is a live run, not a build.
+2. **Parity.** `tests/parity_mcp.rs` gains the new tool in the tools-list comparison. `tests/parity_pages.rs` gains a frame replay of the op. A new test sends one neutral fixture request through the broker op and the MCP tool and asserts equal results.
+3. **Redaction tests.** A fixture page seeds a query string, cookie, `Authorization` header, token, element text, `id` and `class` values. Tests assert none appears in the extension's output or the relayed frame. Each such test is shown to fail with the redaction removed.
+4. **Read-only tests.** For the observer: a recording stub of the extension API asserts no input, navigation or write call, and that the only state-changing call is the focus-emulation enable with its matching restore on every exit path (normal, error, cancel, lease release). For the explorer: a step on a submit control answers `WriteRefused`. For the crawler: the stub asserts no network call originates from the extension.
+5. **Settings-as-data tests.** A request with an unknown or code-like field is `InvalidRequest`.
+6. **Budget, progress, cancel** (explorer, crawler): ceiling refusal, `stopped:"budget"` partial result, `run_cancel` partial result.
+7. **Security review.** A required gate before merge, with the critic holding no open CRITICAL or HIGH finding.
+8. **Live check.** On the Studio, with the released binary: one run against a neutral fixture, broker op and MCP tool, results compared.
+
+## 9. Done definition {#SPEC-BROWSEOBS-09~draft}
+
+**ID:** SPEC-BROWSEOBS-09~draft
+
+The capability set is done when:
+
+- This spec names the three capabilities with their contracts.
+- There is one issue per capability (#13486, #13487, #13488), each with one to four testable criteria, linked from Agentic BI issue 322 (text reference).
+- The observer is released, installed on the Studio, and one run against a neutral fixture shows the API and the MCP tool return the same result.
+- The explorer and crawler ship as separate issues and PRs after the observer, in that order.
+
+## 10. Open questions {#SPEC-BROWSEOBS-10~draft}
+
+**ID:** SPEC-BROWSEOBS-10~draft
+
+1. Resolved: the drawn-tab behaviour is section 5.7.
+2. Resolved: the API is the typed `agent.sock` op, with the MCP tool as its second surface; no HTTP listener (sections 3 and 4.1). An HTTP route would be a new listener and security surface and is a separate decision, not part of this spec.
+3. Resolved: the observer is one reply of at most 30 s, cancelled by lease release with a partial result and `stopped:"cancelled"`, with no run handle and no progress (section 5.5). The explorer and crawler have a run handle, progress and an explicit cancel (sections 4.6, 6.5, 7.2).
+4. **Result persistence.** None proposed: results return to the caller and are not stored by the broker. A consumer that needs history stores it.

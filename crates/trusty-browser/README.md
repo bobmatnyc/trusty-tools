@@ -187,6 +187,8 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
+Planned read-only observe capabilities (timing observer, click-path explorer, API crawler) are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md); none ships yet.
+
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
 
 A narrower mode for a QA workflow tied to one enrolled page and identity.
