@@ -45,6 +45,9 @@
 #                 the output or a file; an unknown key or a locked vault exits
 #                 1 and starts nothing; a malformed or connector name, or no
 #                 tm, refuses; a dry run reads no vault
+#     provider-key-stop-noterm (#12707) under --provider-key a daemon that
+#                 ignores TERM is gone after `--stop`, and so is the stub tm:
+#                 no pid that held the fake key survives
 #     tm-bin*     (#12707) TM_BIN puts <dir>/bin/tm on the daemon PATH; a
 #                 missing or non-executable TM_BIN refuses
 #
@@ -62,8 +65,11 @@ LAUNCHER="$SCRIPT_DIR/sandbox_code_daemon.sh"
 WORK="$(mktemp -d /tmp/tcsb.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 DECOY=""
+ORPHAN=""
 cleanup() {
   [ -z "$DECOY" ] || kill "$DECOY" 2>/dev/null || true
+  # A failing provider-key-stop-noterm leaves its daemon; it ignores TERM.
+  [ -z "$ORPHAN" ] || kill -KILL "$ORPHAN" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -91,6 +97,7 @@ env > "\$HOME/../stub.env"
 printf '%s\n' "\$@" > "\$HOME/../stub.argv"
 pwd -P > "\$HOME/../stub.cwd"
 command -v tm > "\$HOME/../stub.tm" 2>/dev/null || :
+echo "\$\$" > "\$HOME/../stub.pid"
 exec "$PY" -c 'import os, signal, socket, sys, time
 p = os.path.join(os.environ["TRUSTY_DATA_DIR_OVERRIDE"], "trusty-code", "trusty-code.sock")
 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -102,6 +109,11 @@ while True:
     time.sleep(0.2)' "\$@"
 STUB_EOF
 chmod +x "$STUB"
+# #12707: the same stub, but it ignores TERM (provider-key-stop-noterm).
+STUB_NOTERM="$WORK/bin/tcode-noterm"
+sed 's/lambda \*_: sys.exit(0)/signal.SIG_IGN/' "$STUB" > "$STUB_NOTERM"
+chmod +x "$STUB_NOTERM"
+grep -q 'SIGTERM, signal.SIG_IGN' "$STUB_NOTERM" || { echo "sandbox_code_daemon_selftest: cannot build the TERM-ignoring stub" >&2; exit 1; }
 
 export GITHUB_TOKEN=fake-gh OPENROUTER_API_KEY=fake-or TELEGRAM_BOT_TOKEN=fake-tg
 export TCODE_MOCK_LLM=echo
@@ -374,7 +386,11 @@ case "$OUT1" in *"tm: "*) fail "default-path (dry run names a tm)" ;; esac
 
 # A stub vault: `tm secrets exec --env NAME=KEY -- CMD...` as the real one
 # does. It logs its argv, refuses key `missing-key` (unknown) and `locked-key`
-# (locked vault) with exit 1, else sets NAME to a fake value and execs CMD.
+# (locked vault) with exit 1, else sets NAME to a fake value and runs CMD.
+# Like real tm (crates/trusty-mpm/src/bin/tm/commands/secrets/exec.rs) it
+# forks CMD into its own process group, forwards TERM, INT and HUP to that
+# group and exits with CMD's status. Real tm also KILLs the group 5 s after a
+# signal; the stub does not, standing in for a tm that stalls past it.
 # The fake value is no real credential.
 FAKE_KEY=sk-or-stubfake
 VAULT="$WORK/vault"
@@ -391,7 +407,21 @@ case "${spec#*=}" in
   locked-key) echo "tm secrets exec: the vault is locked; nothing run" >&2; exit 1 ;;
 esac
 export "${spec%%=*}=sk-or-stubfake"
-exec "$@"
+# Job control: the background job gets its own process group, as
+# process_group(0) gives real tm's child.
+set -m
+"$@" &
+child=$!
+for sig in TERM INT HUP; do
+  # shellcheck disable=SC2064  # bind sig and child now
+  trap "kill -$sig -- -$child 2>/dev/null || :" "$sig"
+done
+rc=0
+while :; do
+  wait "$child" && rc=0 || rc=$?
+  kill -0 "$child" 2>/dev/null || break
+done
+exit "$rc"
 STUB
 chmod +x "$VAULT/tm"
 
@@ -422,6 +452,26 @@ grep -q 'OPENROUTER_API_KEY=<from vault key or-key at launch; value not printed>
 "$LAUNCHER" --stop "$D11" >/dev/null 2>&1 || fail "provider-key (--stop failed)"
 wait "$SS_PID" 2>/dev/null || true
 [ ! -f "$D11/sandbox.pid" ] || fail "provider-key (sandbox.pid kept)"
+
+# provider-key-stop-noterm: tm's child ignores TERM. `--stop` must still leave
+# neither the daemon nor tm alive; both are checked by pid.
+D15="$WORK/d15"; mkdir -p "$D15"
+PATH="$VAULT:$PATH" start_stubbed "$WORK/run15.out" "$D15" --provider-key or-key --bin "$STUB_NOTERM"
+grep -q "serving socket" "$WORK/run15.out" || fail_out "provider-key-stop-noterm (no socket)" "$WORK/run15.out"
+tm15="$(cat "$D15/sandbox.pid" 2>/dev/null || true)"
+ORPHAN="$(cat "$D15/stub.pid" 2>/dev/null || true)"
+if [ -z "$tm15" ] || [ -z "$ORPHAN" ] || [ "$tm15" = "$ORPHAN" ]; then
+  fail "provider-key-stop-noterm (tm pid [$tm15], daemon pid [$ORPHAN]: the stub tm did not fork)"
+fi
+grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$D15/stub.env" 2>/dev/null || fail "provider-key-stop-noterm (the daemon did not hold the fake key)"
+"$LAUNCHER" --stop "$D15" > "$WORK/stop15.out" 2>&1 || fail_out "provider-key-stop-noterm (--stop failed)" "$WORK/stop15.out"
+wait "$SS_PID" 2>/dev/null || true
+for p in $tm15 $ORPHAN; do
+  # A dead pid answers kill -0 with ESRCH; a zombie (unreaped) holds no env.
+  st="$(ps -p "$p" -o stat= 2>/dev/null || true)"
+  case "$st" in ''|Z*) ;; *) fail "provider-key-stop-noterm (pid $p, which held the fake key, is alive: $st)" ;; esac
+done
+[ ! -f "$D15/sandbox.pid" ] || fail "provider-key-stop-noterm (sandbox.pid kept)"
 
 # provider-key-refused: an unknown key or a locked vault exits 1 with tm's
 # message, starts no daemon and prints no value; a malformed or connector

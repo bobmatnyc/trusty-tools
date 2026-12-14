@@ -86,7 +86,11 @@
 #   variable, never the value; a dry run reads no vault. An unknown key or a
 #   locked or unreachable vault makes tm exit 1 before the daemon starts, and
 #   the launcher exits 1. `tm` is $SANDBOX_TM_BIN or `tm` on PATH. The recorded
-#   pid is tm's: TERM reaches the daemon through tm, a KILL would not.
+#   pid is tm's: TERM reaches the daemon through tm, a KILL would not. So
+#   teardown first notes tm's children whose argv ends `serve --project
+#   <project>` (tm forks the daemon into its own process group); a child
+#   still alive when tm needs KILL, or after tm has died, gets KILL on its
+#   whole group, before tm does.
 #   TM_BIN (#12707, unset by default): an executable tm for the daemon's own
 #   use. The launcher links <dir>/bin/tm to it and puts <dir>/bin first on the
 #   daemon PATH; nothing else from TM_BIN's directory becomes reachable.
@@ -197,20 +201,64 @@ wait_dead() {
   ! is_alive "$1"
 }
 
+# owned_children PID PROJECT: PID's direct children whose argv ends
+# `serve --project PROJECT`: under --provider-key, the daemon tm forked.
+owned_children() {
+  local c
+  for c in $(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do
+    if owned_pid "$c" "$2"; then echo "$c"; fi
+  done
+}
+
+# kill_owned_group PID PROJECT: KILL PID's process group when PID leads it
+# (as `tm secrets exec` makes its child), else PID; only while owned_pid holds.
+kill_owned_group() {
+  local pgid
+  owned_pid "$1" "$2" || return 0
+  pgid="$(ps -p "$1" -o pgid= 2>/dev/null | tr -d ' ' || true)"
+  if [ "$pgid" = "$1" ]; then
+    kill -KILL -- "-$1" 2>/dev/null || true
+  else
+    kill -KILL "$1" 2>/dev/null || true
+  fi
+}
+
+# end_children PROJECT KIDS...: once tm is gone, give each KID 5 s, then KILL
+# its group. Returns 0 only when every KID is dead.
+end_children() {
+  local project="$1" k rc=0
+  shift
+  for k in "$@"; do
+    wait_dead "$k" 50 && continue
+    kill_owned_group "$k" "$project"
+    wait_dead "$k" 50 && continue
+    echo "sandbox_code_daemon: daemon pid $k is still alive after KILL" >&2
+    rc=1
+  done
+  return "$rc"
+}
+
 # terminate_owned PID PROJECT: TERM, wait 10 s, KILL only while owned_pid still
-# holds, wait 5 s. Returns 0 only when PID is dead.
+# holds, wait 5 s. Returns 0 only when PID and every owned child of PID are dead.
 terminate_owned() {
-  local pid="$1" project="$2"
+  local pid="$1" project="$2" kids k
   is_alive "$pid" || return 0
   if ! owned_pid "$pid" "$project"; then
     echo "sandbox_code_daemon: refused: pid '$pid' is not a process whose argv ends 'serve --project $project'; nothing signalled" >&2
     return 1
   fi
+  # #12707: under --provider-key PID is tm and the daemon its child. Noted
+  # before the TERM: once tm dies the daemon is reparented and unfindable.
+  kids="$(owned_children "$pid" "$project")"
   kill -TERM "$pid" 2>/dev/null || true
-  wait_dead "$pid" 100 && return 0
+  # shellcheck disable=SC2086  # kids is a list of plain pids
+  if wait_dead "$pid" 100; then end_children "$project" $kids; return; fi
   if owned_pid "$pid" "$project"; then
+    # #12707: the daemon first, so no process keeps the key after tm.
+    for k in $kids; do kill_owned_group "$k" "$project"; done
     kill -KILL "$pid" 2>/dev/null || true
-    wait_dead "$pid" 50 && return 0
+    # shellcheck disable=SC2086  # kids is a list of plain pids
+    if wait_dead "$pid" 50; then end_children "$project" $kids; return; fi
   fi
   echo "sandbox_code_daemon: pid $pid is still alive after TERM and KILL; sandbox.pid kept" >&2
   return 1
