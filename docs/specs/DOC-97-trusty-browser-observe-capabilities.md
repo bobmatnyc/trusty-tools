@@ -40,7 +40,7 @@ Not in scope:
 
 What the capabilities build on. Each line cites the file that shows it.
 
-- **Transport.** The agent reaches the broker through `trusty-browser-mcp`, which connects to the broker's `agent.sock` (`crates/trusty-browser/README.md`, binaries table). `Cargo.toml` declares no HTTP server dependency and `src/` has no HTTP listener. Section 4.1 raises this against the issues' "HTTP API".
+- **Transport.** The agent reaches the broker through `trusty-browser-mcp`, which connects to the broker's `agent.sock` (`crates/trusty-browser/README.md`, binaries table). `Cargo.toml` declares no HTTP server dependency and `src/` has no HTTP listener. The API of this spec is the typed `agent.sock` op (section 4.1).
 - **Op allowlist.** Page ops are the fixed table `OPS` (`src/pages.rs`); each entry lists its required fields. An op outside the table is refused by `validate` (`src/pages.rs`).
 - **MCP tools.** Each tool is a `Tool` with a name, fields, broker op and frame layout (`src/mcp_tools.rs`). The `tools/list` answers are static JSON (`src/mcp_connect_tools.json`), compared byte for byte by `tests/parity_mcp.rs`. Page-op frames are replayed by `tests/parity_pages.rs`.
 - **Refusals.** A refusal is `{"ok":false,"error":<name>,...}` built by `Refusal` (`src/refusal.rs`). The names a page op may return are the `PAGE_ERRORS` list; the detail fields relayed are `REFUSAL_FIELDS` (same file).
@@ -55,7 +55,7 @@ What the capabilities build on. Each line cites the file that shows it.
 
 These rules bind all three capabilities.
 
-**4.1 One contract, two transports.** Each capability has one typed request, one typed result and one set of errors. The broker op (`agent.sock` frame) and the MCP tool MUST return the same result for the same input; a parity test replays one neutral fixture through both (section 8). The issues name an "HTTP API". Today the only agent transport is the Unix-socket frame, with MCP on top (section 3). Whether "API" means that frame or a new HTTP route is open question 2 (section 10).
+**4.1 One contract, two transports.** Each capability has one typed request, one typed result and one set of errors. The broker op (`agent.sock` frame) and the MCP tool MUST return the same result for the same input; a parity test replays one neutral fixture through both (section 8). The API is the typed `agent.sock` op; the MCP tool is its second surface. The crate has no HTTP listener and this spec adds none. An HTTP route would be a new listener and security surface, and is a separate decision outside this spec.
 
 **4.2 Fixed observers, settings as data.** Every capability runs code that ships inside the extension. A request carries settings (numbers, enums, a closed list of kinds, an origin list) and nothing executable. A field that names code, a selector expression or a URL to fetch MUST be refused `InvalidRequest`.
 
@@ -65,7 +65,7 @@ These rules bind all three capabilities.
 
 **4.5 Budget.** A request carries a `budget` with `time_ms`, and where they apply, `pages` and `requests`. Every field has a daemon ceiling; a request above it is refused `InvalidRequest` naming the field. An exhausted budget ends the run with the partial result and `stopped: "budget"` and the field that ran out. It is not an error.
 
-**4.6 Progress and cancel.** A run longer than one reply (explorer, crawler) is a started run with a `run_id`. `run_status` returns counts and the current step; `run_cancel` stops it and returns the partial result with `stopped: "cancelled"`. Releasing the lease also cancels. The observer is one bounded reply (section 5.5); whether it also needs a run handle is open question 3 (section 10).
+**4.6 Progress and cancel.** A run longer than one reply (explorer, crawler) is a started run, and its start reply returns at once, with a `run_id`. `run_status` returns counts and the current step; `run_cancel` stops it and returns the partial result with `stopped: "cancelled"`. Releasing the lease also cancels. The explorer and the crawler need progress and cancel: each is a run with a `run_id`, progress events through `run_status`, and an explicit `run_cancel`. The observer does not: it is one bounded reply with no run handle and no progress (section 5.5).
 
 **4.7 Trace id.** A request may carry `trace_id` (1 to 64 characters of `A-Za-z0-9._-`); without one the broker makes a uuid4, as it does for `request_id` (`src/mcp_tools.rs`). The id is echoed on every result and on every step, call and timing entry the run produces. It links a UI step, the API calls it caused and the render events around it.
 
@@ -136,7 +136,7 @@ No field carries code, a selector or a URL. `page_timing` is not in `MUTATING`: 
 
 **5.4 Read-only guarantee.** The observer MUST NOT dispatch input, navigate, reload, or write to the page. Its one state change is focus emulation (section 5.7): it enables it for the observation window and restores the tab's prior state on every exit path (normal return, error, cancel, lease release, disconnect). It sets no other emulation. It MUST NOT add a page script that persists after the call or leaves a listener on the page. It returns after the window, or at once for `window_ms` 0. A test that records every extension call during a run asserts that the only state-changing call is the focus-emulation enable and its matching restore, and nothing else.
 
-**5.5 Progress and cancel.** The call is one reply bounded by `window_ms` (at most 30 s). Releasing the lease ends it early with the entries seen so far and `stopped: "cancelled"`. A run handle is not proposed for this op (open question 3).
+**5.5 Progress and cancel.** The call is one reply bounded by `window_ms` (at most 30 s). Releasing the lease ends it early and returns the entries seen so far with `stopped: "cancelled"`. The op has no run handle and reports no progress.
 
 **5.6 Errors.** `InvalidRequest` (unknown kind, `window_ms` or `max_entries` above ceiling, any field not in the table), `UnknownGrant`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged` (the document moved since the lease read it), `BrowserDisconnected`, `ObserveUnsupported`.
 
@@ -171,12 +171,13 @@ Tracked under [#13487](https://github.com/bobmatnyc/trusty-tools/issues/13487). 
 | `lease`, `trace_id`, `budget` | Sections 4.5, 4.7, 4.9. `budget` has `time_ms` and `pages`. |
 | `flow` | Ordered list of steps, each `{ref}` or `{role, name}`. Maximum steps set by a ceiling. |
 | `origins` | Scope list (section 4.4). A step that leaves it is recorded `out_of_scope` and not followed. |
+| run handle | The start reply returns `run_id`. `run_status(run_id)` returns progress: steps done, steps total, pages used and the current step index. `run_cancel(run_id)` stops the run after the current step and returns the partial result. |
 
 **6.3 Result sketch.** `{"ok":true,"trace_id":…,"stopped":null,"steps":[{"index":0,"trace_id":…,"page":"origin+path","action":{"kind":"click","target":"a"},"state":{"page":"origin+path","title_present":true,"drawn":true}}]}`. The state carries origin plus path and element tag names, never text. Each step carries the `trace_id` the crawler (section 7) uses to link calls to it.
 
 **6.4 Read-only guarantee.** The explorer MUST refuse a step whose target is a submit control, an element inside a form whose action would submit, a file input, or any element the read-only allowlist does not name. It MUST NOT type text. It answers `WriteRefused` naming the step index. The allowlist of action kinds starts with link navigation and disclosure controls; widening it needs a spec change.
 
-**6.5 Controls.** Budget `time_ms` and `pages` enforced; `run_status` and `run_cancel` per section 4.6.
+**6.5 Controls.** Budget `time_ms` and `pages` enforced. The run has a `run_id`, progress through `run_status` and an explicit `run_cancel`, per section 4.6.
 
 **6.6 Acceptance criteria.** As in the issue: an ordered page, action, state map for an approved flow; a typed refusal for form submission or any write, with a test; budget, progress and cancel work; the broker op and the MCP tool return the same typed result on a neutral fixture, each step carries the trace id, and the result carries no query string, cookie, header, token or page text.
 
@@ -188,7 +189,7 @@ Tracked under [#13488](https://github.com/bobmatnyc/trusty-tools/issues/13488). 
 
 **7.1 What it is.** While the explorer runs a flow (or while the user's own clicks happen in a window the caller opens), the crawler records the API calls the page makes. It issues no request of its own. For each distinct call it keeps method, path, status and timing, and the `trace_id` of the click that caused it.
 
-**7.2 Request sketch.** `lease`, `trace_id`, `budget` (`time_ms`, `requests`), `origins`, and either `flow` (run the explorer's flow and record) or `window_ms` (record only). `rate_limit` is a ceiling on the calls recorded per second; a page that exceeds it ends the run `RateLimited` with the partial result.
+**7.2 Request sketch.** `lease`, `trace_id`, `budget` (`time_ms`, `requests`), `origins`, and either `flow` (run the explorer's flow and record) or `window_ms` (record only). The start reply returns `run_id`; `run_status` reports calls recorded, requests used and elapsed time, and `run_cancel` stops recording and returns the partial result (section 4.6). `rate_limit` is a ceiling on the calls recorded per second; a page that exceeds it ends the run `RateLimited` with the partial result.
 
 **7.3 Result sketch.** `{"ok":true,"trace_id":…,"stopped":null,"calls":[{"method":"GET","path":"/api/:id/summary","status":200,"duration_ms":0.0,"count":3,"caused_by":"<trace_id of the step>"}]}`. Calls are deduplicated on method plus redacted path plus status; `count` records repeats.
 
@@ -231,6 +232,6 @@ The capability set is done when:
 **ID:** SPEC-BROWSEOBS-10~draft
 
 1. Resolved: the drawn-tab behaviour is section 5.7.
-2. **"HTTP API" versus `agent.sock`.** The issues say the capabilities are exposed through "both its API and its MCP tools". The crate has no HTTP surface today (section 3). Options: treat the typed `agent.sock` op as the API and add no HTTP route; or add a loopback HTTP route, which is a new listener and a new attack surface that needs its own security review. This spec proceeds on the first reading until the owner rules.
-3. **Progress and cancel for the observer.** Every capability is to have progress and cancel. The observer is one reply of at most 30 s. This spec proposes cancel by lease release and no run handle. If `run_status` is wanted for it, the observer gains a start and poll form.
+2. Resolved: the API is the typed `agent.sock` op, with the MCP tool as its second surface; no HTTP listener (sections 3 and 4.1). An HTTP route would be a new listener and security surface and is a separate decision, not part of this spec.
+3. Resolved: the observer is one reply of at most 30 s, cancelled by lease release with a partial result and `stopped:"cancelled"`, with no run handle and no progress (section 5.5). The explorer and crawler have a run handle, progress and an explicit cancel (sections 4.6, 6.5, 7.2).
 4. **Result persistence.** None proposed: results return to the caller and are not stored by the broker. A consumer that needs history stores it.
