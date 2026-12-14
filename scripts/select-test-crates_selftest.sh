@@ -676,8 +676,19 @@ assert_eq "R4: credential mutation in tests/ still counts -> bystander + trusty-
 trusty-mpm" "$(sa_range crates/bystander/tests/cred_it.rs 'fn t() { std::env::set_var("SLACK_BOT_TOKEN", "x"); }')"
 assert_eq "R4: set_var of a non-credential name -> bystander only" \
   "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub fn f() { std::env::set_var("HOME_DIR", "x"); }')"
-assert_eq "R4: a *_PATH name is not a *_PAT credential -> bystander only" \
-  "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub fn f() { std::env::set_var("CARGO_PATH", "x"); }')"
+assert_eq "R4: a *_PAT name is not in MARKERS -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub fn f() { std::env::set_var("GH_PAT", "x"); }')"
+# #13502 shape: the mutation and the credential name sit on different added
+# lines of one file; the rule is per file, not per line.
+assert_eq "R4: mutation and credential name on separate added lines -> bystander + trusty-mpm" \
+  "bystander
+trusty-mpm" "$(sa_range crates/bystander/src/cred.rs 'fn t() { let _s = CredentialSandbox::enter(); }
+const TOKEN: &str = "x";')"
+assert_eq "R4: mutation on one added line, credential name only in another file -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/cred.rs 'fn t() { let _s = CredentialSandbox::enter(); }' crates/bystander/src/other.rs 'const TOKEN: &str = "x";')"
+assert_eq "R4: an added mutation beside an old credential line (not added) -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/old_cred.rs 'pub fn old() { std::env::set_var("GH_TOKEN", "x"); }
+fn t() { let _s = CredentialSandbox::enter(); }')"
 assert_eq "R4: a credential name with no mutation -> bystander only" \
   "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub const NAME: &str = "GH_TOKEN";')"
 assert_eq "R4: the credential line removed -> bystander only" \

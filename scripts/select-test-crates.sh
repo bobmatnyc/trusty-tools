@@ -105,9 +105,10 @@
 #      R1: a non-comment added line naming a LAUNCHD_SCAN_PREFIXES token, in a
 #          `.rs` file the label scan walks (no LAUNCHD_SCAN_SKIP_DIRS segment,
 #          not a `tests.rs` / `*_test(s).rs`)        -> trusty-common, direct.
-#      R4: an added line that both names a credential-test mutation
-#          (CRED_MUTATIONS) and carries an upper-case credential name
-#          (TOKEN, SECRET, PASSWORD, API_KEY, _KEY, _PAT), in ANY `.rs` file
+#      R4: per file: the file's added lines name a credential-test mutation
+#          (CRED_MUTATIONS) on any line and an upper-case credential name
+#          (TOKEN, SECRET, PASSWORD, API_KEY, _KEY) on any line, in ANY `.rs`
+#          file
 #          -> trusty-mpm (`every_credential_test_is_serial_and_sandboxed`),
 #          direct. Mirrors MUTATIONS / MARKERS in
 #          crates/trusty-mpm/src/credential_test_scan_tests.rs.
@@ -845,7 +846,7 @@ added_line_hits() {
       mre = ""
       for (i in m) mre = mre (mre == "" ? "" : "|") m[i]
       mre = "(^|[^[:alnum:]_])(" mre ")([^[:alnum:]_]|$)"
-      kre = "(TOKEN|SECRET|PASSWORD|API_KEY|_KEY|_PAT([^[:alnum:]_]|$))"
+      kre = "(TOKEN|SECRET|PASSWORD|API_KEY|_KEY)"
     }
     /^diff --git / { hdr = 1; file = ""; next }
     hdr && /^\+\+\+ / { file = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
@@ -855,8 +856,10 @@ added_line_hits() {
       line = substr($0, 2)
       if (!(("R1" SUBSEP file) in seen) && line !~ /^[ \t]*\/\// && label_scanned(file))
         for (i = 1; i <= np; i++) if (index(line, pre[i])) { seen["R1" SUBSEP file] = 1; print "R1 " file; break }
-      if (!(("R4" SUBSEP file) in seen) && line ~ mre && line ~ kre) { seen["R4" SUBSEP file] = 1; print "R4 " file }
-    }'
+      if (line ~ mre) mut[file] = 1
+      if (line ~ kre) mark[file] = 1
+    }
+    END { for (f in mut) if (f in mark) print "R4 " f }'
 }
 
 ADDED_HITS=""
