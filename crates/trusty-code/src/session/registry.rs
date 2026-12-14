@@ -38,7 +38,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::agent_loop::Transcript;
+use crate::agent_loop::{SteerInbox, Transcript};
 use crate::binding::ProjectBinding;
 use crate::events::{
     ContextBudgetSnapshot, Event, IndexReadinessSnapshot, SearchAuditRecord, SessionEventEnvelope,
@@ -288,6 +288,8 @@ struct Execution {
     /// #12453 (I1): this run's turn id and start, stamped on every envelope
     /// recorded while it is tracked.
     turn: TurnStamp,
+    /// #12707: `session.send` text queued for this run's next turn boundary.
+    steer: SteerInbox,
 }
 
 /// The daemon-owned session registry (Axiom 4).
@@ -693,6 +695,7 @@ impl SessionRegistry {
                     turn_id: Uuid::new_v4().to_string(),
                     started_at: Utc::now(),
                 },
+                steer: SteerInbox::default(),
             });
             (cancel, resumed)
         };
@@ -739,6 +742,21 @@ impl SessionRegistry {
         if let Some(entry) = sessions.get_mut(id) {
             entry.execution = None;
         }
+    }
+
+    /// The steering inbox of `id`'s running execution (#12707).
+    ///
+    /// Why: the executor hands this to the run's `AgentLoop`, so text that
+    /// `session.send` queues reaches the loop at its next turn boundary.
+    /// What: a clone of the inbox `begin_execution` minted for this run;
+    /// `None` when `id` is unknown or idle. Each run gets a fresh inbox, so a
+    /// send to an idle session never leaks into a later run.
+    /// Test: `registry_tests::send_during_a_running_task_reaches_its_inbox`,
+    /// `registry_tests::send_to_an_idle_session_queues_nothing_for_a_later_run`.
+    pub fn steer_inbox(&self, id: &str) -> Option<SteerInbox> {
+        let sessions = self.lock();
+        let execution = sessions.get(id)?.execution.as_ref()?;
+        Some(execution.steer.clone())
     }
 
     /// Whether `id` currently has a background execution in flight (#2056).

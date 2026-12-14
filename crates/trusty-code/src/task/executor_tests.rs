@@ -2027,3 +2027,86 @@ async fn delegating_pm_cannot_write_source_through_itself() {
         "a delegating PM must not write source by delegating to its own card"
     );
 }
+
+/// A model that calls `session.send` on its own session while its first
+/// call is in flight, and records every request's messages (#12707).
+struct SendingLlm {
+    registry: Arc<SessionRegistry>,
+    session_id: String,
+    text: &'static str,
+    cursor: AtomicUsize,
+    requests: Mutex<Vec<Vec<crate::llm::ChatMessage>>>,
+}
+
+#[async_trait]
+impl InferenceAdapter for SendingLlm {
+    crate::llm::mock_adapter_identity!("mock-sending");
+
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push(req.messages.clone());
+        let idx = self.cursor.fetch_add(1, Ordering::SeqCst);
+        let fixture = if idx == 0 {
+            self.registry
+                .send(&self.session_id, self.text)
+                .expect("send to the running session");
+            set_goal_tool_call_response("call_0")
+        } else {
+            stop_response("done")
+        };
+        Ok(serde_json::from_value(fixture).expect("valid ChatResponse fixture"))
+    }
+}
+
+/// #12707: `session.send` during a daemon-path run reaches the PM loop's
+/// next LLM request.
+///
+/// Why: the registry and loop halves are tested alone; this proves the
+/// executor hands the run's inbox to the loop it builds.
+/// What: the model sends on its own session during call 0 (a `set_goal`
+/// turn), then stops. Asserts request 0 lacks the text, request 1 carries it
+/// as a `user` turn, and the run finishes.
+/// Test: this test.
+#[tokio::test]
+async fn session_send_during_a_run_reaches_the_pm_loops_next_request() {
+    const STEER: &str = "switch to the b.rs fix";
+    let registry = Arc::new(SessionRegistry::new());
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let llm = Arc::new(SendingLlm {
+        registry: Arc::clone(&registry),
+        session_id: session.id.clone(),
+        text: STEER,
+        cursor: AtomicUsize::new(0),
+        requests: Mutex::new(Vec::new()),
+    });
+
+    spawn_task_run(
+        Arc::clone(&registry),
+        Arc::clone(&llm) as Arc<dyn InferenceAdapter>,
+        params(&agents, &project, &session.id),
+    )
+    .expect("run must start");
+    wait_for_terminal(&registry, &session.id).await;
+
+    let requests = llm.requests.lock().expect("requests lock").clone();
+    let carries = |messages: &[crate::llm::ChatMessage]| {
+        messages
+            .iter()
+            .any(|m| m.role == "user" && m.content.as_deref() == Some(STEER))
+    };
+    assert_eq!(requests.len(), 2, "one tool turn, then the stop");
+    assert!(!carries(&requests[0]));
+    assert!(
+        carries(&requests[1]),
+        "the PM's next request must carry the sent text: {:?}",
+        requests[1]
+    );
+    assert_eq!(
+        registry.status(&session.id).unwrap().status,
+        SessionStatus::Finished
+    );
+}

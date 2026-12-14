@@ -36,6 +36,8 @@
 //!
 //! [`AgentLoop::run_with_transcript`]: crate::agent_loop::AgentLoop::run_with_transcript
 
+// #12707: turn-boundary inputs (cancel, stop signal, steering inbox).
+mod boundary;
 // #12518: per-run cache placement.
 pub(crate) mod cache_placement;
 #[cfg(test)]
@@ -84,6 +86,7 @@ pub use compaction::CompactionConfig;
 // (#2260) Crate-internal re-export so `llm::bedrock::cache` can reuse the
 // same chars/4 token-estimate heuristic for its cachePoint min-size guard
 // instead of duplicating it.
+pub use boundary::SteerInbox;
 pub(crate) use compaction::estimate_tokens;
 pub use error::AgentLoopError;
 pub use goals::{GOAL_SLOT_COUNT, GoalSlot, GoalSlotError, GoalSlots, GoalSource};
@@ -304,6 +307,9 @@ pub struct AgentLoop {
     /// (#7948) This loop's permission gate, consulted before every dispatch.
     /// `None` means no gate runs, exactly as before #7948.
     permissions: Option<Arc<crate::permissions::PermissionGate>>,
+    /// #12707: messages `session.send` queued while this loop runs; see
+    /// [`Self::with_steer_inbox`].
+    steer: Option<SteerInbox>,
 }
 
 impl AgentLoop {
@@ -338,6 +344,7 @@ impl AgentLoop {
             finish_gate: None,
             suppress_redundant_reruns: false,
             permissions: None,
+            steer: None,
         }
     }
 
@@ -450,46 +457,6 @@ impl AgentLoop {
     /// Test: `agent_loop::tests::cadence_fire_writes_compression_telemetry`.
     pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
         self.session_id = Some(session_id.into());
-        self
-    }
-
-    /// Attach a cancellation flag checked once per turn boundary (#2056).
-    ///
-    /// Why: `session.cancel` on an in-flight daemon-driven run must stop the
-    /// loop cooperatively; sharing one `Arc<AtomicBool>` between the caller and
-    /// every loop it spawns (PM + any delegated sub-agent loops) is the
-    /// cheapest possible cancellation signal.
-    /// What: Builder-style setter; returns `self` for chaining. The flag is
-    /// checked with `Ordering::Relaxed` — only "has it been set at all" matters,
-    /// not fine-grained memory ordering with other state.
-    /// Test: `agent_loop::tests::cancel_flag_aborts_before_next_turn`.
-    pub fn with_cancel_flag(mut self, cancel: Arc<AtomicBool>) -> Self {
-        self.cancel = Some(cancel);
-        self
-    }
-
-    /// Attach an external stop condition checked once per turn boundary
-    /// (#2265 fix #5).
-    ///
-    /// Why: Some callers know, independently of this loop's own turn/timeout
-    /// budget, that a shared external condition has made further turns
-    /// pointless — `run_task`'s PM loop is the motivating case: once its
-    /// shared `redelegation::RedelegationCapSignal` latches (the engineer
-    /// delegation retry decorator has exhausted `MAX_REDELEGATIONS`), every
-    /// subsequent `delegate_to_agent` call is a guaranteed dead end, so the
-    /// PM must stop issuing them rather than silently burning its remaining
-    /// `max_turns` one doomed tool call at a time (the exact bake-off L1
-    /// regression this fix closes). Modelled as a boolean-returning closure,
-    /// not a narrower `RedelegationCapSignal`-specific hook, so `agent_loop`
-    /// stays generic and does not need to depend on `run_task`.
-    /// What: Builder-style setter; returns `self` for chaining. Checked with
-    /// the SAME turn-boundary placement as [`Self::with_cancel_flag`] — once
-    /// per iteration, before the next `chat` call, never mid-tool-call — so a
-    /// tool dispatch already in flight always completes and is answered
-    /// first.
-    /// Test: `agent_loop::tests::stop_signal_aborts_before_next_turn`.
-    pub fn with_stop_signal(mut self, signal: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
-        self.stop_signal = Some(signal);
         self
     }
 
