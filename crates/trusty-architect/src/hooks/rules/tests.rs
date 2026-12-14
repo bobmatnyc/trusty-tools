@@ -40,7 +40,7 @@ fn denied_by(v: &Verdict) -> Option<String> {
 
 /// Why: the embedded set ships in the binary; a broken one would leave
 /// every hook ruleless. What: it parses, and carries the AC3 rule and the
-/// seven built-in runs, the secondary guard's two included. Test: this test.
+/// nine built-in runs, the secondary guard's two included. Test: this test.
 #[test]
 fn the_embedded_set_loads() {
     let s = RuleSet::embedded().expect("embedded rules parse");
@@ -69,6 +69,8 @@ fn the_embedded_set_loads() {
             // #12599 PR 5: ilio-stop first, so its IL-REJECT leads the merged reason.
             (Event::Stop, Builtin::IlioStop),
             (Event::Stop, Builtin::DashFooter),
+            // #12599: AC1, the turn_record.py Stop entry.
+            (Event::Stop, Builtin::TurnRecord),
         ]
     );
 }
@@ -176,6 +178,15 @@ fn invalid_rules_refuse_the_file() {
                 json!("datg_start"),
             ),
             "datg_start runs on SessionStart only",
+        ),
+        // #12599: the turn record reads a Stop payload only.
+        (
+            with(
+                rule("x", "PostToolUse", any.clone(), "run"),
+                "run",
+                json!("turn_record"),
+            ),
+            "turn_record runs on Stop only",
         ),
         (rule("x", "Stop", any.clone(), "allow"), "allow applies"),
         (

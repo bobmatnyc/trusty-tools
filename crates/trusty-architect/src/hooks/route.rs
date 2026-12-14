@@ -212,8 +212,10 @@ fn remaining(deps: &Deps) -> Duration {
 /// exits 0; a nonzero exit is still reported as an error, so a
 /// `fail_closed` rule denies. `datg_start` (#12599 PR 3) runs
 /// [`super::datg_start::run`] with the owner name the Architect config
-/// gives; no checkout is its error.
+/// gives; no checkout is its error. `turn_record` (#12599) appends the
+/// per-turn line ([`super::turn_record::run`]) where `writes` says.
 /// Test: `secondary_guard_runs_on_routed_pre_tool`,
+/// `a_routed_stop_appends_the_turn_record_line`,
 /// `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user`,
 /// `the_routed_session_start_runs_datg_start_in_tm_architect_only`,
 /// `a_hung_or_faulting_guard_denies_through_the_router`,
@@ -229,6 +231,8 @@ fn builtin(
         (Some(hook), _) => (hook, cli::outcome(hook, stdin, deps.hooks, writes)),
         // #12599 PR 3: the datg SessionStart port.
         (None, Builtin::DatgStart) => ("datg-start", datg_start(stdin, deps.hooks)),
+        // #12599: AC1, the turn record moves off the `python3 scripts/turn_record.py` Stop entry.
+        (None, Builtin::TurnRecord) => ("turn-record", cli::record_turn(stdin, deps.hooks, writes)),
         // #12286 (D5d): routed PreToolUse runs both guard roles in one call.
         (None, Builtin::SecondaryGuard) if event == Event::PreToolUse => {
             let mut read = || Ok::<_, String>(stdin.to_vec());
