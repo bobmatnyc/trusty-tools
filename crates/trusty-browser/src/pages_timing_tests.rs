@@ -65,7 +65,7 @@ fn page_timing_settings_are_data_only() {
     assert!(!MUTATING.contains(&OP));
 }
 
-fn observed(kinds: &[&'static str]) -> Observed<'_> {
+fn observed<'a>(kinds: &'a [&'static str]) -> Observed<'a> {
     Observed {
         kinds,
         max: 50,
