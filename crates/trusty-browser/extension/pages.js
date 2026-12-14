@@ -7,6 +7,8 @@ if (!globalThis.TrustyPageRead && typeof importScripts === "function") importScr
 if (!globalThis.TrustyEmulation && typeof importScripts === "function") importScripts("emulation.js");
 // #11808: actions inside cross-origin child frames.
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
+// #13486: the rendering timing observer (page_timing), under its own guard.
+if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
 globalThis.TrustyPages = (() => {
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
@@ -750,8 +752,9 @@ TrustyPages.commands = deps => {
   const CAPTURE_BUDGET = 700000;
   // #12983: the tab group and marks (indicator.js); a harness that stubs the indicator has none.
   const marks = globalThis.TrustyControlIndicator ?? {};
-  // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in.
-  const UNMARKED = ["page_tab","page_downloads","page_close_tab"];
+  // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in. #13486: page_timing draws
+  //   nothing into the page it measures.
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing"];
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -778,7 +781,7 @@ TrustyPages.commands = deps => {
     page_open_tab:{url:v => typeof v === "string" && v.length > 0 && v.length <= 8192},
     page_close_tab:{tab},
     // #11211: viewport only; element capture is a non-goal.
-    page_screenshot:{tab, document:doc},
+    page_screenshot:{tab, document:doc}, page_timing:{tab, document:doc, ...TrustyTiming.spec}, // #13486: data only.
     page_click_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog},
     page_type_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog,
       text:v => typeof v === "string" && v.length <= 8192},
@@ -1599,10 +1602,10 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, new URL(req.url).origin);
       return arrived(req.tab, wait);
     },
-    page_back:req => step(req.tab, "goBack"),
-    page_forward:req => step(req.tab, "goForward"),
+    page_back:req => step(req.tab, "goBack"), page_forward:req => step(req.tab, "goForward"),
     page_reload:req => step(req.tab, "reload"),
     page_emulate:req => TrustyEmulation.apply(req),
+    page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
       if (row.scope === "tab") throw refuse("OutOfScope", {tab:req.tab});
@@ -1626,7 +1629,8 @@ TrustyPages.commands = deps => {
     if (req.op === "grant_end") {
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
-      await TrustyEmulation.resetGrant(req.grant); // #11371
+      // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
+      await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
