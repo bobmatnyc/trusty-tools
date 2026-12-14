@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::memory_read_tests::{
+    assert_logged, assert_plain_error, with_error_flags, with_error_log,
+};
 use super::memory_write_tests::{home, rows};
 use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND};
@@ -488,7 +491,9 @@ async fn the_owners_yes_forgets_every_listed_drawer() {
     )
     .await;
 
-    assert!(results[0].contains("refused"), "{results:?}");
+    // #13439: the refusal is plain words; "refused: ..." is logged only.
+    assert!(results[0].contains("nothing was forgotten"), "{results:?}");
+    assert!(!results[0].contains("refused"), "{results:?}");
     assert!(results[1].contains("deleted"), "{results:?}");
     assert!(rows(&drawers).is_empty(), "{:?} in {own}", rows(&drawers));
 }
@@ -556,7 +561,9 @@ async fn approving_the_shown_memories_deletes_exactly_those() {
     )
     .await;
 
-    assert!(results[0].contains("refused"), "{results:?}");
+    // #13439: the refusal is plain words; "refused: ..." is logged only.
+    assert!(results[0].contains("nothing was forgotten"), "{results:?}");
+    assert!(!results[0].contains("refused"), "{results:?}");
     assert!(results[1].contains("deleted"), "{results:?}");
     assert_eq!(rows(&drawers), vec![(own, SIMILAR.into())], "{results:?}");
 }
@@ -649,7 +656,7 @@ async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
     .await;
     let approval = pending_id(&asked);
 
-    let (results, _) = ask(
+    let ((results, _), flags, log) = with_error_log(ask(
         &tmp,
         &a,
         "yes",
@@ -658,16 +665,147 @@ async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
             "memory_forget",
             json!({"drawer_ids": ids, "approval_id": approval}),
         )],
-    )
+    ))
     .await;
 
-    assert!(results[0].contains("could not be audited"), "{results:?}");
     assert!(
         !results[0].contains("\"status\":\"deleted\""),
         "{results:?}"
     );
-    assert!(results[0].contains("Not attempted"), "{results:?}");
+    // #13439: plain words with no id; the lost audit and the ids not
+    // attempted go to the log only.
+    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let lead = assert_plain_error(&results[0], flags[0], &named, "Not attempted");
+    assert!(!results[0].contains("could not be audited"), "{results:?}");
+    assert_logged(&log, "could not be audited");
+    assert_logged(&log, "Not attempted");
+    // #13439 review: nothing was confirmed forgotten before it, so not known.
+    assert!(lead.contains("can't confirm"), "{lead}");
     assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {results:?}");
+}
+
+/// Why: #13439 criterion 4 — a refused forget call reached the model as raw
+/// text naming drawer ids and the approval id. It is now one plain sentence
+/// holding no id; the raw reason goes to the log only (#13439).
+#[tokio::test]
+async fn a_refused_forget_leads_plainly_and_logs_the_details() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = ["d-17", "wa-404"];
+
+    let ((results, _), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &refused_forgets(),
+    ))
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    let detail = "approval_id goes with drawer_ids";
+    assert_plain_error(&results[0], flags[0], &ids, detail);
+    assert_logged(&log, detail);
+    assert_plain_error(&results[1], flags[1], &ids, "refused:");
+    assert_logged(&log, "wa-404");
+}
+
+/// Two forget calls refused before any delete: an `approval_id` beside one
+/// `drawer_id`, and an approval id the owner never gave.
+fn refused_forgets() -> [(&'static str, Value); 2] {
+    [
+        (
+            "memory_forget",
+            json!({"drawer_id": "d-17", "approval_id": "wa-404"}),
+        ),
+        (
+            "memory_forget",
+            json!({"drawer_ids": ["d-17"], "approval_id": "wa-404"}),
+        ),
+    ]
+}
+
+/// Why: #13439 review, criteria 3 and 4 — a forget refused before any
+/// delete led "I can't confirm that was forgotten", though nothing ran. Its
+/// lead now says plainly that nothing was forgotten; it is still an error.
+#[tokio::test]
+async fn a_forget_refused_before_any_delete_says_nothing_was_forgotten() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let ((results, _), flags) = with_error_flags(ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &refused_forgets(),
+    ))
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    for (result, flag) in results.iter().zip(flags) {
+        let lead = assert_plain_error(result, flag, &["d-17", "wa-404"], "refused:");
+        assert!(lead.contains("nothing was forgotten"), "{lead}");
+        assert!(!lead.contains("can't confirm"), "{lead}");
+    }
+    assert_eq!(rows(&drawers).len(), ids.len(), "nothing was deleted");
+}
+
+/// Why: #13439 review, criterion 3 — an approved forget that removed one
+/// memory and then failed on the next led "I can't confirm that was
+/// forgotten". Its lead now says some of it was forgotten and then something
+/// went wrong, and claims neither that the rest is forgotten nor that it is
+/// not (#13439 delta review: the last removal may have run); still an error.
+#[tokio::test]
+async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": ids}))],
+    )
+    .await;
+    let approval = pending_id(&asked);
+    // The second delete, in sorted order, finds nothing: the run stops there.
+    let last = ids.iter().max().expect("two ids").clone();
+    drawers.lock().expect("lock").retain(|r| r.1 != last);
+
+    let ((results, _), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[(
+            "memory_forget",
+            json!({"drawer_ids": ids, "approval_id": approval}),
+        )],
+    ))
+    .await;
+
+    assert_eq!(results.len(), 1, "{results:?}");
+    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let lead = assert_plain_error(&results[0], flags[0], &named, "Deleted before it");
+    assert_logged(&log, "Deleted before it");
+    assert!(lead.contains("some of it"), "{lead}");
+    assert!(lead.contains("went wrong"), "{lead}");
+    assert!(lead.contains("can't confirm the rest"), "{lead}");
+    assert!(!lead.contains("not all of it"), "{lead}");
+    assert!(!lead.contains("nothing was forgotten"), "{lead}");
+    assert!(
+        rows(&drawers).is_empty(),
+        "the first one is gone: {results:?}"
+    );
 }
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On

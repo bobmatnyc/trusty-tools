@@ -7,9 +7,10 @@
 //! What: [`register`] adds [`MEMORY_WRITE_TOOLS`] as [`OwnMemoryTool`]s when
 //! [`owner_may_write`] holds for the turn. Each call is refused again unless
 //! the running [`AskTurn`] is the engine's owner-channel turn, then runs
-//! through [`execute_in_palace`] on the trusty-memory daemon with the palace
+//! through [`try_in_palace`] on the trusty-memory daemon with the palace
 //! [`super::memory_read::own_palace_of`] resolved, the one the reads use. The
 //! model never names the palace; a call naming another is refused.
+//! #13439: every error reaches the model as a [`plain_error`].
 //! Test: `super::tests::memory_write_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -20,10 +21,11 @@ use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::about_me::AboutTurn;
+use super::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, plain_error};
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::tools::{ToolScope, scope_for_turn};
 use crate::assistants::{AssistantHome, memory_policy};
-use crate::tools::assistant_memory::{execute_in_palace, own_palace_schema};
+use crate::tools::assistant_memory::{own_palace_schema, try_in_palace};
 
 /// Saves a fact, optionally into a `fact_key` slot that a later write replaces.
 pub const MEMORY_REMEMBER_TOOL_NAME: &str = "memory_remember";
@@ -31,6 +33,47 @@ pub const MEMORY_REMEMBER_TOOL_NAME: &str = "memory_remember";
 pub const MEMORY_LIST_TOOL_NAME: &str = "memory_list";
 /// Forgets own drawers by id; settled when the turn ends (#13152).
 pub const MEMORY_FORGET_TOOL_NAME: &str = "memory_forget";
+
+/// The lead of a memory write refused off the owner's channel (#13439).
+const NOT_OWNER: &str =
+    "I can change my memory only when the owner asks me directly, so nothing was changed.";
+/// The lead of a save refused before any write ran (#13439 review).
+const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.";
+/// The lead of a save whose outcome is not known (#13439).
+const SAVE_FAILED: &str = "Something went wrong, so I can't confirm that was saved.";
+/// The lead of a forget refused before any delete ran (#13439 review).
+const FORGET_REFUSED: &str = "I couldn't forget that as asked, so nothing was forgotten.";
+/// The lead of an approved forget that removed some, then stopped (#13439 review).
+// #13439: the last removal may have run unaudited, so claim neither way.
+const FORGET_PARTWAY: &str =
+    "I forgot some of it, then something went wrong, so I can't confirm the rest was forgotten.";
+/// The lead of a forget whose outcome is not known (#13439).
+const FORGET_FAILED: &str = "Something went wrong, so I can't confirm that was forgotten.";
+
+/// How far a failed memory call got; it picks the plain lead (#13439 review).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reached {
+    /// Refused before any write or delete ran.
+    NotRun,
+    /// A forget that removed some memories, then stopped.
+    Partway,
+    /// Not known: the call may have run.
+    Unknown,
+}
+
+/// The plain lead of a failed `tool` call that got as far as `reached`.
+/// Test: `super::tests::memory_write_tests::a_save_refused_before_any_write_says_nothing_was_saved`,
+/// `super::tests::memory_forget_tests::an_approved_forget_that_stops_partway_says_some_was_forgotten`.
+fn failed_lead(tool: &str, reached: Reached) -> &'static str {
+    match (tool, reached) {
+        (MEMORY_REMEMBER_TOOL_NAME, Reached::NotRun) => SAVE_REFUSED,
+        (MEMORY_REMEMBER_TOOL_NAME, _) => SAVE_FAILED,
+        (MEMORY_FORGET_TOOL_NAME, Reached::NotRun) => FORGET_REFUSED,
+        (MEMORY_FORGET_TOOL_NAME, Reached::Partway) => FORGET_PARTWAY,
+        (MEMORY_FORGET_TOOL_NAME, Reached::Unknown) => FORGET_FAILED,
+        _ => READ_FAILED,
+    }
+}
 
 /// The memory tools an owner-channel ask registers.
 pub const MEMORY_WRITE_TOOLS: &[&str] = &[
@@ -144,34 +187,49 @@ impl ToolExecutor for OwnMemoryTool {
     }
 
     /// Refuse off the engine's owner-channel turn or without an own palace;
-    /// else run the operation held to the own palace.
-    /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`.
+    /// else run the operation held to the own palace. #13439: every error,
+    /// a forget's included, is a [`plain_error`] whose lead follows how far
+    /// the call got ([`Reached`]).
+    /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
+    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`.
     async fn execute(&self, args: Value) -> ToolResult {
         let turn = AskTurn::current_or(String::new());
         // #12453 M47: checked per call too, as `approval::propose` does.
         if !turn.from_engine() || !turn.owner_channel() {
-            return ToolResult::err(
-                "refused: memory writes run only in an ask from the owner's channel",
-            );
+            let detail = "refused: memory writes run only in an ask from the owner's channel";
+            return plain_error(&self.name, NOT_OWNER, detail);
         }
         let own = match self.own.as_ref() {
             Ok(own) => own,
             Err(reason) => {
-                return ToolResult::err(format!(
+                let detail = format!(
                     "refused: this assistant's own palace cannot be resolved ({reason}); \
                      memory writes are unavailable"
-                ));
+                );
+                return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
             }
         };
         let assistant = self.home.id().as_str();
         // #13152: a forget is queued; the turn's end decides what is deleted.
-        if self.name == MEMORY_FORGET_TOOL_NAME {
-            return super::memory_forget::execute(&self.home, assistant, own, args).await;
-        }
-        // The daemon helper answers in the agent loop's result type.
-        match execute_in_palace(&socket(), assistant, own, &self.name, args).await {
-            trusty_agents_common::ToolResult::Success(text) => ToolResult::ok(text),
-            trusty_agents_common::ToolResult::Error { message, .. } => ToolResult::err(message),
-        }
+        let (reached, detail) = if self.name == MEMORY_FORGET_TOOL_NAME {
+            match super::memory_forget::execute(&self.home, assistant, own, args).await {
+                Ok(result) => return result,
+                Err(failed) => failed,
+            }
+        } else {
+            // The daemon helper answers in the agent loop's result type.
+            // #13439: an `Err` is a refusal before the daemon call, so nothing ran.
+            match try_in_palace(&socket(), assistant, own, &self.name, args).await {
+                Err(refused) => (Reached::NotRun, refused),
+                Ok(trusty_agents_common::ToolResult::Success(text)) => {
+                    return ToolResult::ok(text);
+                }
+                Ok(trusty_agents_common::ToolResult::Error { message, .. }) => {
+                    (Reached::Unknown, message)
+                }
+            }
+        };
+        // #13439: a plain lead that follows the outcome; the raw error is logged.
+        plain_error(&self.name, failed_lead(&self.name, reached), &detail)
     }
 }

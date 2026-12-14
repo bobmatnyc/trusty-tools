@@ -22,6 +22,16 @@ use super::{
 };
 use crate::assistants::{AssistantHome, own_index_id};
 
+/// How the assistant speaks about its memory (#13439).
+///
+/// Why: the prompt called memory a "palace" and tool errors named drawers
+/// and codes; the reply repeated both. What: plain words only; a memory
+/// error's details stay in the log only (#13439).
+/// Test: `super::tests::memory_read_tests::the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule`.
+const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: never name a \
+     palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
+     plain words of its result.\n";
+
 /// How the assistant proposes a scheduled task.
 ///
 /// Why: #13112 — the owner asks for a task on a schedule; the chat page shows
@@ -225,11 +235,13 @@ pub(super) fn prompt_offering(
         } else {
             String::new()
         };
+        // #13439: memory, never "memory palace".
         out.push_str(&format!(
-            "Facts the owner told you earlier live in your memory palace. Call `{recall}` for \
+            "Facts the owner told you earlier live in your memory. Call `{recall}` for \
              them{okg} before you say you do not know.\n"
         ));
     }
+    out.push_str(MEMORY_WORDS);
     let save = offers(SAVE_MARKDOWN_TOOL_NAME);
     let send = offers(SEND_EMAIL_TOOL_NAME);
     // #13178: which tools write is said once, from the turn's registry
@@ -249,7 +261,8 @@ pub(super) fn prompt_offering(
     }
     if offers(ABOUT_ME_TOOL_NAME) {
         out.push_str(&format!(
-            "For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n"
+            // #13439: "memory settings", not "palace".
+            "For your model, tools, limits or memory settings, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n"
         ));
     }
     if offers(SERVICE_DIRECTORY_TOOL_NAME) {

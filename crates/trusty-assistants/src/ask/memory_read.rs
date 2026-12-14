@@ -15,6 +15,7 @@
 //! refused, never forwarded unscoped.
 //! #13470: an own palace that does not exist yet (the assistant never saved)
 //! reads as empty ([`NO_MEMORIES_YET`]); the read creates nothing.
+//! #13439: every other error reaches the model through [`plain_error`].
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -48,6 +49,30 @@ pub const MEMORY_READ_TOOLS: &[&str] =
 
 /// What a read of an own palace that does not exist yet answers (#13470).
 pub const NO_MEMORIES_YET: &str = r#"{"results":[],"note":"Nothing is saved in memory yet."}"#;
+
+/// The lead of a read the ask refused before the call (#13439).
+const READ_REFUSED: &str = "That memory read was not allowed, so nothing was read.";
+/// The lead of a read, or a write, without a resolvable own memory (#13439).
+pub(crate) const MEMORY_UNAVAILABLE: &str =
+    "I couldn't reach my memory just now, so I can't use it for this.";
+/// The lead of a read the memory server failed (#13439).
+pub(crate) const READ_FAILED: &str =
+    "Something went wrong while reading my memory, so I couldn't check what is saved.";
+
+/// A memory tool error the model can repeat as it stands.
+///
+/// Why: #13439 — raw errors named the palace, a drawer or a JSON-RPC code,
+/// and the model copied them into its reply.
+/// What: the result is `lead` alone, one plain sentence; the raw `detail`
+/// (ids, reason, daemon error) goes to the tracing log only (#13439).
+/// Test: `super::tests::memory_read_tests::a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details`,
+/// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
+/// `super::tests::memory_forget_tests::a_refused_forget_leads_plainly_and_logs_the_details`.
+pub(crate) fn plain_error(tool: &str, lead: &str, detail: &str) -> ToolResult {
+    tracing::warn!(tool = %tool, detail = %detail, "ask: memory tool error");
+    // #13439: logs only; the model sees plain words.
+    ToolResult::err(lead)
+}
 
 /// The instance's own palace, or why it cannot be resolved.
 ///
@@ -158,28 +183,34 @@ impl ToolExecutor for MemoryReadTool {
     }
 
     /// Refuse without an own palace or with another palace; else forward.
-    /// A missing own palace reads as [`NO_MEMORIES_YET`] (#13470).
+    /// A missing own palace reads as [`NO_MEMORIES_YET`] (#13470); every
+    /// other error is a [`plain_error`] (#13439).
     /// Test: `super::tests::memory_read_tests` — the whole module.
     async fn execute(&self, args: Value) -> ToolResult {
         let own = match self.own.as_ref() {
             Ok(own) => own,
             Err(reason) => {
-                return ToolResult::err(format!(
+                let detail = format!(
                     "refused: this assistant's own palace cannot be resolved ({reason}); \
                      memory reads are unavailable"
-                ));
+                );
+                return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
             }
         };
         match scoped_args(own, args) {
             Ok(args) => {
                 let result = self.inner.dispatch(&self.name, args).await;
+                if !result.is_error() {
+                    return result;
+                }
                 // #13470: no palace until the first save; a read finds nothing.
-                if result.is_error() && is_own_palace_missing(result.content(), own) {
+                if is_own_palace_missing(result.content(), own) {
                     return ToolResult::ok(NO_MEMORIES_YET);
                 }
-                result
+                // #13439: a plain lead the model can repeat; the raw error is logged.
+                plain_error(&self.name, READ_FAILED, result.content())
             }
-            Err(reason) => ToolResult::err(reason),
+            Err(reason) => plain_error(&self.name, READ_REFUSED, &reason),
         }
     }
 }

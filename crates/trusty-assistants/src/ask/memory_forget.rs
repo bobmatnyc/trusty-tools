@@ -29,7 +29,7 @@ use super::approval::{self, ApprovalCtx};
 use super::live_state::ToolCallRecord;
 use super::memory_read::own_palace_of;
 use super::memory_write::{
-    MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, socket, write_palace,
+    MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, Reached, socket, write_palace,
 };
 use super::owner_turns::AskTurn;
 use super::writing::with_note;
@@ -141,22 +141,24 @@ fn request(args: &Value) -> Result<Request, String> {
 }
 
 /// Run one forget call of `assistant` in palace `own`, for `home`'s turn.
+/// A failed call is `Err`: how far it got (#13439 review) and the raw reason.
 /// Test: `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
-/// `super::tests::memory_forget_tests::the_owners_yes_forgets_every_listed_drawer`.
+/// `super::tests::memory_forget_tests::the_owners_yes_forgets_every_listed_drawer`,
+/// `super::tests::memory_forget_tests::a_forget_refused_before_any_delete_says_nothing_was_forgotten`.
 pub(super) async fn execute(
     home: &AssistantHome,
     assistant: &str,
     own: &str,
     args: Value,
-) -> ToolResult {
+) -> Result<ToolResult, (Reached, String)> {
     match request(&args) {
-        Err(e) => ToolResult::err(e),
+        Err(e) => Err((Reached::NotRun, e)),
         // #13152: no single call decides; `settle` does at the turn's end.
         // #13439: `forgotten: false`, so the model never reports it done.
-        Ok(Request::Queue(ids)) => ToolResult::ok(
+        Ok(Request::Queue(ids)) => Ok(ToolResult::ok(
             json!({"status":PENDING,"forgotten":false,"drawer_ids":ids,"note":PENDING_NOTE})
                 .to_string(),
-        ),
+        )),
         Ok(Request::Approved { ids, approval }) => {
             let ctx = ApprovalCtx {
                 home: home.path().to_path_buf(),
@@ -169,13 +171,16 @@ pub(super) async fn execute(
                 approval::permission(&ctx, FORGET_KIND, &approval, &payload)
             })
             .await;
+            // #13439 review: a refused approval runs no delete.
             match granted {
                 Ok(Ok(_)) => forget_all(assistant, own, &ids).await,
-                Ok(Err(refused)) => {
-                    ToolResult::err(format!("refused: {refused}; nothing was forgotten"))
-                }
-                Err(e) => ToolResult::err(format!(
-                    "refused: the approval check failed ({e}); nothing was forgotten"
+                Ok(Err(refused)) => Err((
+                    Reached::NotRun,
+                    format!("refused: {refused}; nothing was forgotten"),
+                )),
+                Err(e) => Err((
+                    Reached::NotRun,
+                    format!("refused: the approval check failed ({e}); nothing was forgotten"),
                 )),
             }
         }
@@ -184,26 +189,39 @@ pub(super) async fn execute(
 
 /// Delete each of `ids` now; an error names what was and was not deleted.
 /// #13235: a removal trusty-memory could not audit stops the run, since the
-/// next one would go unrecorded too.
-async fn forget_all(assistant: &str, own: &str, ids: &[String]) -> ToolResult {
+/// next one would go unrecorded too. #13439 review: a run that stops after a
+/// confirmed delete got [`Reached::Partway`]; one that stops at its first is
+/// [`Reached::Unknown`].
+/// Test: `super::tests::memory_forget_tests::an_approved_forget_that_stops_partway_says_some_was_forgotten`,
+/// `super::tests::memory_forget_tests::an_approved_forget_stops_at_a_removal_that_could_not_be_audited`.
+async fn forget_all(
+    assistant: &str,
+    own: &str,
+    ids: &[String],
+) -> Result<ToolResult, (Reached, String)> {
     let mut deleted = Vec::new();
     for (n, id) in ids.iter().enumerate() {
-        match delete(assistant, own, id).await {
-            Ok(Removal::Audited) => deleted.push(id.clone()),
-            Ok(Removal::Unaudited(e)) => {
-                return ToolResult::err(format!(
-                    "Drawer {id}: {e}. Deleted before it: {deleted:?}. Not attempted: {:?}",
-                    &ids[n + 1..]
-                ));
+        let failed = match delete(assistant, own, id).await {
+            Ok(Removal::Audited) => {
+                deleted.push(id.clone());
+                continue;
             }
-            Err(e) => {
-                return ToolResult::err(format!(
-                    "Drawer {id} was not forgotten: {e}. Deleted before it: {deleted:?}"
-                ));
-            }
-        }
+            Ok(Removal::Unaudited(e)) => format!(
+                "Drawer {id}: {e}. Deleted before it: {deleted:?}. Not attempted: {:?}",
+                &ids[n + 1..]
+            ),
+            Err(e) => format!("Drawer {id} was not forgotten: {e}. Deleted before it: {deleted:?}"),
+        };
+        let reached = if deleted.is_empty() {
+            Reached::Unknown
+        } else {
+            Reached::Partway
+        };
+        return Err((reached, failed));
     }
-    ToolResult::ok(json!({"status":"deleted","drawer_ids":deleted}).to_string())
+    Ok(ToolResult::ok(
+        json!({"status":"deleted","drawer_ids":deleted}).to_string(),
+    ))
 }
 
 /// Why/What: a delete that removed the drawer, with or without its audit

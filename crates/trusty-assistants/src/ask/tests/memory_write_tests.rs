@@ -15,9 +15,12 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 
+use super::memory_read_tests::{
+    assert_logged, assert_plain_error, with_error_flags, with_error_log,
+};
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
-use crate::ask::memory_read::{own_palace_in, own_palace_of};
+use crate::ask::memory_read::{MEMORY_UNAVAILABLE, own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
@@ -241,11 +244,152 @@ async fn a_turn_off_the_owner_channel_cannot_write_memory() {
         .await;
     assert!(call.is_error(), "{}", call.content());
     assert!(
-        call.content().contains("owner's channel"),
+        call.content()
+            .contains("only when the owner asks me directly"),
         "{}",
         call.content()
     );
+    // #13439: the refusal is plain words; its reason is logged only.
+    assert_plain_error(call.content(), call.is_error(), &[], "owner's channel");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 criterion 4 — a memory write that is refused, that cannot
+/// reach the memory daemon, or whose own palace cannot be resolved reached
+/// the model as raw text naming the palace or the daemon error. Each is now
+/// one plain sentence; the raw reason goes to the log only (#13439).
+#[tokio::test]
+async fn a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let expiry = json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"});
+
+    let calls = [("memory_remember", expiry)];
+    let ((_, refused), flags, log) =
+        with_error_log(ask(&tmp, &a, cli, false, daemon.socket(), &calls)).await;
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    let detail = "expires_at needs a fact_key";
+    assert_plain_error(&refused[0], flags[0], &[own.as_str()], detail);
+    assert_logged(&log, detail);
+
+    let nowhere = Path::new("/nonexistent/trusty-memory.sock");
+    let calls = [
+        ("memory_remember", json!({"text": "x"})),
+        ("memory_list", json!({})),
+    ];
+    let ((_, failed), flags, log) =
+        with_error_log(ask(&tmp, &a, cli, false, nowhere, &calls)).await;
+    assert_eq!(failed.len(), 2, "{failed:?}");
+    let detail = "Durable memory operation failed";
+    for (result, flag) in failed.iter().zip(flags) {
+        assert_plain_error(result, flag, &[own.as_str()], detail);
+    }
+    assert_logged(&log, detail);
+
+    let b = home(&tmp, "home-b");
+    std::fs::write(b.config_path(), "[memory]\npalace = \"../home-b\"\n").expect("config");
+    let calls = [("memory_remember", json!({"text": "x"}))];
+    let ((_, unresolved), flags, log) =
+        with_error_log(ask(&tmp, &b, cli, false, daemon.socket(), &calls)).await;
+    assert_eq!(unresolved.len(), 1, "{unresolved:?}");
+    assert_plain_error(&unresolved[0], flags[0], &["home-b"], "cannot be resolved");
+    assert_logged(&log, "cannot be resolved");
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 review, criteria 3 and 4 — a save refused before any write
+/// led "I can't confirm that was saved", though nothing ran. Its lead now
+/// says plainly that nothing was saved; it is still an error result.
+#[tokio::test]
+async fn a_save_refused_before_any_write_says_nothing_was_saved() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let calls = [
+        (
+            "memory_remember",
+            json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"}),
+        ),
+        ("memory_remember", json!({"text": "x", "replaces": []})),
+    ];
+
+    let ((_, refused), flags) = with_error_flags(ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    ))
+    .await;
+
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    for (n, detail) in ["expires_at needs a fact_key", "replaces must list"]
+        .iter()
+        .enumerate()
+    {
+        let lead = assert_plain_error(&refused[n], flags[n], &[], detail);
+        assert!(lead.contains("nothing was saved"), "{lead}");
+        assert!(!lead.contains("can't confirm"), "{lead}");
+    }
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 delta review — a save refused before the daemon call whose
+/// message lacks the `refused: … nothing was saved` wording, such as a
+/// malformed `fact_key`, led "can't confirm that was saved". It now says
+/// nothing was saved, and is still an error; its reason is logged only.
+#[tokio::test]
+async fn a_save_with_a_malformed_fact_key_says_nothing_was_saved() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let calls = [(
+        "memory_remember",
+        json!({"text": "x", "fact_key": "no slot"}),
+    )];
+
+    let ((_, refused), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    ))
+    .await;
+
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    let lead = assert_plain_error(&refused[0], flags[0], &[], "fact_key `no slot` must be");
+    assert_logged(&log, "fact_key `no slot` must be");
+    assert!(lead.contains("nothing was saved"), "{lead}");
+    assert!(!lead.contains("can't confirm"), "{lead}");
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #13439 review, criterion 3 — a save whose outcome is not known (the
+/// daemon cannot be reached mid-call) must not say it was saved, nor that
+/// nothing was: its lead keeps saying it cannot confirm.
+#[tokio::test]
+async fn a_save_with_an_unknown_outcome_still_cannot_confirm() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let nowhere = Path::new("/nonexistent/trusty-memory.sock");
+    let calls = [("memory_remember", json!({"text": "x"}))];
+
+    let ((_, failed), flags) =
+        with_error_flags(ask(&tmp, &a, Some(AskOrigin::Cli), false, nowhere, &calls)).await;
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    let lead = assert_plain_error(&failed[0], flags[0], &[], "Durable memory operation failed");
+    assert!(lead.contains("can't confirm"), "{lead}");
+    assert!(!lead.contains("nothing was saved"), "{lead}");
 }
 
 /// Why: ruling 4(c) — assistant B cannot write into assistant A's palace by
@@ -420,7 +564,7 @@ async fn a_write_result_states_what_was_replaced_and_whether_it_expires() {
     let a = home(&tmp, "home-a");
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let (_, results) = ask(
+    let ((_, results), _, log) = with_error_log(ask(
         &tmp,
         &a,
         Some(AskOrigin::Cli),
@@ -438,12 +582,14 @@ async fn a_write_result_states_what_was_replaced_and_whether_it_expires() {
                        "expires_at": "2026-12-10T05:00:00Z"}),
             ),
         ],
-    )
+    ))
     .await;
     assert_eq!(results.len(), 3, "{results:?}");
     // Refused, never stored without its expiry.
     assert!(results[0].contains("nothing was saved"), "{results:?}");
-    assert!(results[0].contains("no expiry was set"), "{results:?}");
+    // #13439: the raw reason is logged, not shown to the model.
+    assert!(!results[0].contains("no expiry was set"), "{results:?}");
+    assert_logged(&log, "no expiry was set");
     // A plain write adds and does not expire.
     assert!(results[1].contains("Saved as a new fact"), "{results:?}");
     assert!(
@@ -550,7 +696,7 @@ async fn a_copied_pin_is_refused_on_the_ask_path() {
     assert!(saved[0].contains("stored"), "{saved:?}");
     let drawer = drawers.lock().expect("lock")[0].1.clone();
 
-    let (_, results) = ask(
+    let ((_, results), flags, log) = with_error_log(ask(
         &tmp,
         &copy,
         cli,
@@ -561,12 +707,16 @@ async fn a_copied_pin_is_refused_on_the_ask_path() {
             ("memory_forget", json!({"drawer_id": drawer})),
             ("memory_list", json!({})),
         ],
-    )
+    ))
     .await;
     assert_eq!(results.len(), 3, "{results:?}");
-    for result in &results {
-        assert!(result.contains("does not match"), "{results:?}");
+    assert_eq!(flags.len(), 3, "{log}");
+    // #13439: each refusal is plain words; the pin mismatch is logged.
+    for (result, flag) in results.iter().zip(flags) {
+        let lead = assert_plain_error(result, flag, &[palace.as_str()], "does not match");
+        assert_eq!(lead, MEMORY_UNAVAILABLE.to_lowercase(), "{results:?}");
     }
+    assert_logged(&log, "does not match");
     assert_eq!(rows(&drawers), vec![(palace, "Izzie's fact".into())]);
 }
 
