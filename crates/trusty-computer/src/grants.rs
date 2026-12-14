@@ -135,7 +135,8 @@ pub struct OperatorMint {
 }
 
 impl OperatorMint {
-    /// Built only by the consent flow once the dialog code was entered (#11460, Phase 4).
+    /// Built only by the consent flow once the dialog code was entered (#11460, Phase 4),
+    /// or once the person at the Mac allowed an agent request (#13489, `broker_request.rs`).
     pub(crate) fn consented(req: crate::broker_operator::GrantRequest) -> OperatorMint {
         OperatorMint {
             bundle_id: req.bundle_id,

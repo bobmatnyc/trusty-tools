@@ -44,6 +44,7 @@ mod broker_banner;
 mod broker_call;
 pub mod broker_operator;
 mod broker_pointer;
+mod broker_request;
 pub mod broker_server;
 mod broker_unlock;
 mod broker_window;

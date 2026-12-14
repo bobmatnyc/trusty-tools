@@ -1,13 +1,50 @@
 [
  {
   "name": "computer_connect",
-  "description": "Redeem an operator code for a grant and ask for the desktop lease (held or queued).",
+  "description": "Redeem an operator code for a grant, or with no code reconnect the grant computer_request_access returned, and ask for the desktop lease (held or queued).",
   "inputSchema": {
    "type": "object",
    "properties": {
     "code": {
      "type": "string",
-     "description": "The tc- code the operator minted."
+     "description": "The tc- code the operator minted; omit to reconnect the grant computer_request_access returned."
+    },
+    "request_id": {
+     "type": "string",
+     "description": "Idempotency key; a uuid4 is filled when omitted."
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "computer_request_access",
+  "description": "Ask the person at the Mac for access to one app window. A dialog names this session, the app, the window and the duration; Allow grants this session and takes the lease, Deny, a timeout or a closed dialog grants nothing. At most 3 per session and 6 across all sessions in 10 minutes, with a 60 s pause after a refused dialog; sensitive apps need an operator grant.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "bundle_id": {
+     "type": "string",
+     "description": "Bundle id of the app; must match the pid."
+    },
+    "pid": {
+     "type": "integer",
+     "description": "Pid of the app process."
+    },
+    "window_id": {
+     "type": "integer",
+     "description": "The one window the grant covers."
+    },
+    "ttl": {
+     "type": "number",
+     "description": "Grant lifetime in seconds, 1 to 1800 (default 1800)."
+    },
+    "tools": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Tools beyond the defaults, as the operator grant's --tools takes them."
     },
     "request_id": {
      "type": "string",
@@ -15,7 +52,9 @@
     }
    },
    "required": [
-    "code"
+    "bundle_id",
+    "pid",
+    "window_id"
    ]
   }
  },

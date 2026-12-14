@@ -28,6 +28,8 @@ fn prompt(code: &str) -> Prompt {
         tools: vec!["click".into()],
         ttl_secs: 1800,
         code: code.into(),
+        session: String::new(),
+        window_id: 1,
     }
 }
 
