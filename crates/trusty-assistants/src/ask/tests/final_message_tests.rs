@@ -12,12 +12,16 @@
 
 use std::sync::Arc;
 
-use serde_json::json;
+use async_trait::async_trait;
+use serde_json::{Value, json};
 use trusty_code::llm::ChatResponse;
+use trusty_code::mcp::composed_name;
+use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::live_state::{ToolCallRecord, Turn, UNVERIFIED, UNVERIFIED_NOTE, guard_answer};
-use crate::ask::store_claims::{NO_SLACK_CALL, checked_for};
+use crate::ask::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
+use crate::ask::store_claims::{NO_SLACK_CALL, checked_for, slack_offered};
 use crate::ask::{AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME};
 
 /// Interim text from the 2026-12-14 live runs, written beside a tool call.
@@ -111,6 +115,34 @@ fn a_slack_turn_count_gets_the_no_slack_line_before_the_name_line() {
         "I have 25 messages from each account.\n\n{NO_SLACK_CALL}\n\nthread-name: Weekly digest"
     );
     assert_eq!(answer, want);
+}
+
+/// A stand-in tool that only has a name.
+struct Named(String);
+
+#[async_trait]
+impl ToolExecutor for Named {
+    fn name(&self) -> &str {
+        &self.0
+    }
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.0, "parameters": {} } })
+    }
+    async fn execute(&self, _args: Value) -> ToolResult {
+        ToolResult::ok(String::new())
+    }
+}
+
+/// Why: #13526 — the no-Slack line reads whether the turn offered Slack from
+/// the registry the model is given.
+#[test]
+fn a_registry_offers_slack_only_with_a_slack_mcp_tool() {
+    let mut registry = ToolRegistry::new();
+    registry.register(Arc::new(Named(OKG_SEARCH_TOOL_NAME.to_string())));
+    assert!(!slack_offered(&registry));
+    let search = composed_name(SLACK_SERVER, SEARCH_MESSAGES);
+    registry.register(Arc::new(Named(search)));
+    assert!(slack_offered(&registry));
 }
 
 /// A turn whose one live read returned task `t-1`.

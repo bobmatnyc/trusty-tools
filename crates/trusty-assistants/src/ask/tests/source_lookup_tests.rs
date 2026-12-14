@@ -597,7 +597,8 @@ fn a_refused_duplicate_save_keeps_its_path_through_both_settles() {
         let want = format!("{reply}\n\n{}", not_found_note(Q4_QUERY, error));
         assert_eq!(settled, want, "{lookup:?}");
         assert!(!settled.contains(NO_FILE_SAVED), "{settled}");
-        let (turn, _) = crate::ask::turn_settle::settled_saves(&looked, Q4_BUILD, &home, &calls);
+        let (turn, _) =
+            crate::ask::turn_settle::settled_saves(&looked, Q4_BUILD, &home, &calls, true);
         assert_eq!(turn, want, "{lookup:?}");
     }
 }
