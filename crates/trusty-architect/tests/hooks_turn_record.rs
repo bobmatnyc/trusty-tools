@@ -102,7 +102,8 @@ fn the_embedded_rules_route_stop_to_the_turn_record() {
 /// Why: the router must write what `turn_record.py` writes, or removing the
 /// Python entry loses the record. What: `test_il_block_turn`'s transcript:
 /// the il block's task leads, a `Task:` token in a tool input follows, usage
-/// counts once per message id, and the keys keep the script's order.
+/// counts once per message id, and the keys keep the script's order. The
+/// routed Stop prints nothing, as the script prints nothing.
 /// Test: this test.
 #[test]
 fn a_routed_stop_appends_the_turn_record_line() {
@@ -122,6 +123,12 @@ fn a_routed_stop_appends_the_turn_record_line() {
     ];
     let out = routed(&stop_payload(&w, &records, json!({})), &w);
     assert_eq!(out.status.code(), Some(0));
+    // #12599 AC4: a Stop hook's stdout is a decision document; the record adds none.
+    assert!(
+        out.stdout.is_empty(),
+        "stdout {:?}",
+        String::from_utf8_lossy(&out.stdout)
+    );
     let lines = turn_lines(&w);
     assert_eq!(
         lines.len(),

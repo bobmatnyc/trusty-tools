@@ -206,6 +206,17 @@ output, proved by a before-and-after comparison on recorded inputs."
   `writer <class> <coll>` claim lines in `owner-queue/.lock` (#12029 AC2) are
   dropped before the comparison. `tests/hooks_live_writes.rs` runs the fault
   cases one by one.
+- #12599 AC4: the Stop event also runs the turn record entry
+  (`turn-record-stop`, `python3 scripts/turn_record.py`). The script postdates
+  the baseline; it is overlaid from `3b43ab7f1e`, the commit that added it
+  (`source.overlay`), and its imports are the same blobs at both commits. The
+  Stop transcripts give every record a uuid and every assistant message an id
+  and a usage, so the entry writes one `local/ilio/turns.jsonl` line.
+- `base_datg` changed in #13011 after this golden was first recorded; record
+  from the frozen copy (`git show 8d0ba47f41:crates/trusty-architect/tests/fixtures/il/base_datg/state.json`
+  into `<dir>/state.json`). The Rust tests rebuild each world from the golden's
+  own `files`, so they do not see that drift.
 
-Regenerate:
-`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> 46b4c60a96 > golden_route.json`.
+Regenerate, from a scratch clone of the Architect repo (`--live-path` is only
+the text the wrappers carry; it is never opened):
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <scratch clone> 46b4c60a96 --live-path <live checkout root> --base-datg <dir> > golden_route.json`.
