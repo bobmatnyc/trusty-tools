@@ -141,9 +141,21 @@ fn a_routed_stop_appends_the_turn_record_line() {
         json!({"input": 2, "output": 10, "cache_read": 200, "cache_create": 10})
     );
     let ts = r["ts"].as_str().expect("ts");
-    assert!(ts.len() == 20 && ts.ends_with('Z') && ts.as_bytes()[10] == b'T', "{ts}");
+    assert!(
+        ts.len() == 20 && ts.ends_with('Z') && ts.as_bytes()[10] == b'T',
+        "{ts}"
+    );
     // `json.dumps(rec)`: `", "` and `": "`, keys in the script's order.
-    let keys = ["ts", "session", "transcript", "turn", "tasks", "primary", "owner_turn", "tokens"];
+    let keys = [
+        "ts",
+        "session",
+        "transcript",
+        "turn",
+        "tasks",
+        "primary",
+        "owner_turn",
+        "tokens",
+    ];
     let at: Vec<usize> = keys
         .iter()
         .map(|k| lines[0].find(&format!("\"{k}\": ")).expect(k))
@@ -159,9 +171,19 @@ fn an_owner_turn_records_only_its_own_tasks() {
     let (_d, w) = checkout();
     let records = [
         user("typed one"),
-        asst("o1", "mo", json!([{"type": "text", "text": "Task: qa-T11@1101"}]), 10),
+        asst(
+            "o1",
+            "mo",
+            json!([{"type": "text", "text": "Task: qa-T11@1101"}]),
+            10,
+        ),
         user("typed two"),
-        asst("a1", "m1", json!([{"type": "text", "text": "ok\nTask: T93"}]), 10),
+        asst(
+            "a1",
+            "m1",
+            json!([{"type": "text", "text": "ok\nTask: T93"}]),
+            10,
+        ),
     ];
     routed(&stop_payload(&w, &records, json!({})), &w);
     let lines = turn_lines(&w);
@@ -180,7 +202,12 @@ fn a_subagent_stop_records_nothing() {
     let (_d, w) = checkout();
     let records = [
         user("typed"),
-        asst("a1", "m1", json!([{"type": "text", "text": "Task: T93"}]), 10),
+        asst(
+            "a1",
+            "m1",
+            json!([{"type": "text", "text": "Task: T93"}]),
+            10,
+        ),
     ];
     let out = routed(&stop_payload(&w, &records, json!({"agent_id": "s1"})), &w);
     assert_eq!(out.status.code(), Some(0));

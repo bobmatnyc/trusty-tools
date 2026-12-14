@@ -44,9 +44,7 @@ fn stop_commands(v: &Value) -> Vec<String> {
 /// order; a shared entry keeps its other hooks. Test: this test.
 #[test]
 fn the_python_turn_record_hook_is_cut_and_the_router_kept() {
-    let (text, removed) = cut(&live().to_string())
-        .expect("cut")
-        .expect("a change");
+    let (text, removed) = cut(&live().to_string()).expect("cut").expect("a change");
     assert_eq!(removed, 1);
     assert!(text.ends_with("}\n"));
     let v: Value = serde_json::from_str(&text).expect("json");
@@ -97,7 +95,10 @@ fn bad_shapes_refuse_and_name_the_place() {
         (json!({"hooks": []}), "hooks"),
         (json!({"hooks": {"Stop": {}}}), "hooks.Stop"),
         (json!({"hooks": {"Stop": ["x"]}}), "hooks.Stop[0]"),
-        (json!({"hooks": {"Stop": [{"hooks": "x"}]}}), "hooks.Stop[0].hooks"),
+        (
+            json!({"hooks": {"Stop": [{"hooks": "x"}]}}),
+            "hooks.Stop[0].hooks",
+        ),
         (
             json!({"hooks": {"Stop": [entry(&[PYTHON]), {"hooks": [1]}]}}),
             "hooks.Stop[1].hooks[0]",

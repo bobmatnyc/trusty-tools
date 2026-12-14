@@ -247,7 +247,11 @@ fn summarize(prompt: &str, recs: &[Value]) -> Result<Option<Vec<(String, Json)>>
         }
         if let Some(u @ Value::Object(_)) = m.get("usage") {
             // Blocks of one message repeat its usage: keep one per id.
-            let key = if truthy(m.get("id")) { m.get("id") } else { r.get("uuid") };
+            let key = if truthy(m.get("id")) {
+                m.get("id")
+            } else {
+                r.get("uuid")
+            };
             let key = key.map_or_else(|| "null".to_owned(), Value::to_string);
             match usage.iter_mut().find(|(k, _)| *k == key) {
                 Some(slot) => slot.1 = u,

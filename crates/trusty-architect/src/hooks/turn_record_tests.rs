@@ -30,7 +30,10 @@ fn il_task_reads_the_last_closed_block() {
         ("```il\ntask: T9a7bc\n```", Some("T9a7b")),
         ("```il\ntask: qa-T1\n```", None),
         ("```il\nnext: x\ntask: zz\ntask: qa-Te7\n```", None),
-        ("```il\ntask: qa-Te7\n```\n```il\ntask: T93\n```", Some("T93")),
+        (
+            "```il\ntask: qa-Te7\n```\n```il\ntask: T93\n```",
+            Some("T93"),
+        ),
         ("```il\ntask: qa-Te7\n", None),
         ("```ilx\ntask: qa-Te7\n```", None),
         ("```il task: qa-Te7```", None),
