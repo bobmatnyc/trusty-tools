@@ -650,7 +650,9 @@ kill -KILL "$SS_PID" 2>/dev/null || true
 wait "$SS_PID" 2>/dev/null || true
 c18="$(cat "$D18/stub.pid" 2>/dev/null || true)"
 m18="$(cat "$D18/memory/mem.pid" 2>/dev/null || true)"
-[ -n "$c18" ] && ! gone "$c18" && [ -n "$m18" ] && ! gone "$m18" || fail "with-memory-kill (daemon [$c18] or memory [$m18] not running after the KILL)"
+if [ -z "$c18" ] || gone "$c18" || [ -z "$m18" ] || gone "$m18"; then
+  fail "with-memory-kill (daemon [$c18] or memory [$m18] not running after the KILL)"
+fi
 "$LAUNCHER" --stop "$D18" > "$WORK/stop18.out" 2>&1 || fail_out "with-memory-kill (--stop failed)" "$WORK/stop18.out"
 for p in $c18 $m18; do gone "$p" || fail "with-memory-kill (pid $p orphaned after --stop)"; done
 
