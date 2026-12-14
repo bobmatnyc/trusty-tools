@@ -17,7 +17,8 @@
 #            [<FORWARDED names the caller exported>] \
 #            <bin> serve --project <project>
 #   No other variable reaches the daemon: no token, no API key, no
-#   OPENROUTER*, ANTHROPIC*, AWS*, GITHUB*, TELEGRAM* or SLACK* name.
+#   OPENROUTER*, ANTHROPIC*, AWS*, GITHUB*, TELEGRAM* or SLACK* name, except
+#   OPENROUTER_API_KEY from the vault under --provider-key (below).
 #   FORWARDED (pass through only when exported): RUST_LOG, TCODE_MOCK_LLM,
 #   TCODE_PERMISSION_MODE, LANG, LC_ALL, TMPDIR. TCODE_MOCK_LLM lets a live
 #   check run `task.run` with the scripted offline client and no provider key.
@@ -70,10 +71,29 @@
 #   A missing content/, a failed packer or a cache resolving outside <dir>
 #   refuses before the daemon starts. The real home's ~/.trusty-mpm/content is
 #   never read: no path here is derived from $HOME.
+#   --provider-key KEY (#12707, off by default): ONE provider key for a live
+#   turn against a real model. tcode's default route is OpenRouter, so the
+#   variable is OPENROUTER_API_KEY and it is the only one forwarded. KEY is a
+#   key name of the caller's project vault, `<vault>/<key>`, or `secret://...`
+#   (same forms as sandbox_assistants_ask.sh). The launcher starts, from the
+#   caller's cwd (the checkout whose vault holds KEY) with the caller's env
+#   minus OPENROUTER_API_KEY:
+#     <tm> secrets exec --env OPENROUTER_API_KEY=KEY -- \
+#          scripts/lib/sandbox_ta_exec.sh <dir> <env words> -- <bin> serve ...
+#   `tm secrets exec` puts the value in the wrapper's environment, never on an
+#   argv or in a file; the wrapper clears every other variable, sets the same
+#   words `env -i` would, and execs the daemon. Output names the key and the
+#   variable, never the value; a dry run reads no vault. An unknown key or a
+#   locked or unreachable vault makes tm exit 1 before the daemon starts, and
+#   the launcher exits 1. `tm` is $SANDBOX_TM_BIN or `tm` on PATH. The recorded
+#   pid is tm's: TERM reaches the daemon through tm, a KILL would not.
+#   TM_BIN (#12707, unset by default): an executable tm for the daemon's own
+#   use. The launcher links <dir>/bin/tm to it and puts <dir>/bin first on the
+#   daemon PATH; nothing else from TM_BIN's directory becomes reachable.
 #
 # Usage: scripts/sandbox_code_daemon.sh [--bin PATH] [--dir DIR]
 #                                       [--project PATH] [--allow-stale]
-#                                       [--dry-run]
+#                                       [--provider-key KEY] [--dry-run]
 #        scripts/sandbox_code_daemon.sh --stop DIR
 #   --bin PATH      the tcode binary (default: target/debug/tcode under
 #                   $CARGO_TARGET_DIR, else `tcode` on PATH). A build-lease
@@ -82,7 +102,10 @@
 #   --dir DIR       an existing sandbox directory (default: a new `mktemp -d`);
 #                   must not be, or resolve to, the real home
 #   --project PATH  an existing project directory (default: <dir>/project)
+#   --provider-key KEY  forward OPENROUTER_API_KEY read from vault key KEY
+#                   through `tm secrets exec`; see above
 #   --dry-run       print the exact env and argv, then exit 0; starts nothing
+#   TM_BIN=PATH     (env) put tm on the daemon PATH as <dir>/bin/tm
 #   --stop DIR      stop the daemon recorded in DIR/sandbox.pid
 # Exit: the daemon's status; 1 on a refusal; 2 on a usage error.
 #
@@ -117,7 +140,7 @@ die() {
 
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
-  echo "usage: scripts/sandbox_code_daemon.sh [--bin PATH] [--dir DIR] [--project PATH] [--allow-stale] [--dry-run]" >&2
+  echo "usage: [TM_BIN=PATH] scripts/sandbox_code_daemon.sh [--bin PATH] [--dir DIR] [--project PATH] [--allow-stale] [--provider-key KEY] [--dry-run]" >&2
   echo "       scripts/sandbox_code_daemon.sh --stop DIR" >&2
   exit 2
 }
@@ -262,6 +285,9 @@ PROJECT=""
 STOP_DIR=""
 DRY_RUN=0
 ALLOW_STALE=0
+PROVIDER_KEY_REF=""
+# #12707: `tm secrets exec` derives the vault from the caller's checkout.
+CALLER_CWD="$(pwd -P)"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bin) [ "$#" -ge 2 ] || usage; BIN="$2"; shift 2 ;;
@@ -272,6 +298,7 @@ while [ "$#" -gt 0 ]; do
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
+    --provider-key) [ "$#" -ge 2 ] || usage; PROVIDER_KEY_REF="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "sandbox_code_daemon: unknown argument: $1" >&2; usage ;;
   esac
@@ -302,6 +329,34 @@ resolve "$BIN_DIR"
 BIN="$RESOLVED/${BIN##*/}"
 # #10755: refuse a stale build artifact before anything is created.
 bin_fresh_check sandbox_code_daemon "$BIN" "$ALLOW_STALE" "${SANDBOX_SRC_ROOT:-$SCRIPT_DIR/..}" trusty-code || exit 1
+
+# #12707: one provider key by vault key name; only the name is ever printed.
+PROVIDER_KEY_NAME=OPENROUTER_API_KEY
+VAULT_TM=""
+if [ -n "$PROVIDER_KEY_REF" ]; then
+  case "$PROVIDER_KEY_REF" in
+    *[!A-Za-z0-9._/:-]*) die "--provider-key must be a key name, <vault>/<key> or secret://..., [A-Za-z0-9._/:-] only" ;;
+    secret://?*) ;;
+    */*) PROVIDER_KEY_REF="secret://$PROVIDER_KEY_REF" ;;
+    *) ;;
+  esac
+  case "$PROVIDER_KEY_REF" in
+    *[Ss][Ll][Aa][Cc][Kk]*|*[Gg][Mm][Aa][Ii][Ll]*|*[Gg][Oo][Oo][Gg][Ll][Ee]*|*[Nn][Oo][Tt][Ii][Oo][Nn]*|*[Dd][Rr][Ii][Vv][Ee]*)
+      die "--provider-key names a connector credential (slack, gmail, google, notion, drive); only a model provider key is admitted" ;;
+  esac
+  VAULT_TM="${SANDBOX_TM_BIN:-$(command -v tm || true)}"
+  [ -n "$VAULT_TM" ] && [ -x "$VAULT_TM" ] && [ -f "$VAULT_TM" ] || die "--provider-key needs the tm binary: set SANDBOX_TM_BIN or put tm on PATH"
+  [ -x "$SCRIPT_DIR/lib/sandbox_ta_exec.sh" ] || die "no executable $SCRIPT_DIR/lib/sandbox_ta_exec.sh"
+fi
+# #12707: an explicit TM_BIN makes tm resolvable on the daemon PATH.
+TM_TARGET=""
+if [ -n "${TM_BIN:-}" ]; then
+  [ -x "$TM_BIN" ] && [ -f "$TM_BIN" ] || die "TM_BIN is not an executable file: $TM_BIN"
+  case "$TM_BIN" in */*) tdir="${TM_BIN%/*}"; [ -n "$tdir" ] || tdir=/ ;; *) tdir=. ;; esac
+  resolve "$tdir"
+  [ -n "$RESOLVED" ] || die "cannot resolve the directory of TM_BIN: $TM_BIN"
+  TM_TARGET="$RESOLVED/${TM_BIN##*/}"
+fi
 
 REAL_HOME="$(real_home)"
 [ -n "$REAL_HOME" ] || die "the password database names no home for this user"
@@ -361,6 +416,7 @@ fi
 
 # The FORWARDED names the caller exported, as NAME=value words for env -i.
 EXPORTED=" $(compgen -e | tr '\n' ' ') "
+[ -z "$TM_TARGET" ] || SANDBOX_PATH="$SANDBOX/bin:$SANDBOX_PATH"
 ENV_WORDS=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1"
   "TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data"
   "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock")
@@ -375,7 +431,12 @@ echo "sandbox_code_daemon: sandbox dir: $SANDBOX"
 echo "sandbox_code_daemon: socket: $SOCKET"
 echo "sandbox_code_daemon: env -i:"
 for w in "${ENV_WORDS[@]}"; do echo "  $w"; done
+[ -z "$PROVIDER_KEY_REF" ] || echo "  $PROVIDER_KEY_NAME=<from vault key $PROVIDER_KEY_REF at launch; value not printed>"
 echo "sandbox_code_daemon: argv: ${ARGV[*]}"
+[ -z "$TM_TARGET" ] || echo "sandbox_code_daemon: tm: $SANDBOX/bin/tm -> $TM_TARGET"
+if [ -n "$PROVIDER_KEY_REF" ]; then
+  echo "sandbox_code_daemon: launch (from $CALLER_CWD): $VAULT_TM secrets exec --env $PROVIDER_KEY_NAME=<key> -- $SCRIPT_DIR/lib/sandbox_ta_exec.sh $SANDBOX <env words above> -- ${ARGV[*]}"
+fi
 
 # #11793: the bundle comes from this checkout's content/, never from a home.
 resolve "$SCRIPT_DIR/.."
@@ -403,6 +464,15 @@ if [ -f "$SANDBOX/sandbox.pid" ] && [ -f "$SANDBOX/sandbox.project" ]; then
   fi
 fi
 install_content
+# #12707: link tm into a bin dir the sandbox owns; a reused --dir must not
+# carry the link out of it.
+if [ -n "$TM_TARGET" ]; then
+  [ ! -L "$SANDBOX/bin" ] || die "$SANDBOX/bin is a symlink; the sandbox must own its bin dir"
+  mkdir -p "$SANDBOX/bin"
+  in_sandbox "$SANDBOX/bin" || die "$SANDBOX/bin resolves outside the sandbox dir"
+  { [ ! -e "$SANDBOX/bin/tm" ] || [ -L "$SANDBOX/bin/tm" ]; } || die "$SANDBOX/bin/tm exists and is not a symlink"
+  ln -sfn "$TM_TARGET" "$SANDBOX/bin/tm"
+fi
 printf '%s\n' "$PROJECT" > "$SANDBOX/sandbox.project"
 
 CHILD=""
@@ -423,7 +493,14 @@ trap 'teardown; exit 130' INT
 trap 'teardown; exit 143' TERM
 
 cd "$SANDBOX/home"
-env -i "${ENV_WORDS[@]}" "${ARGV[@]}" &
+if [ -n "$PROVIDER_KEY_REF" ]; then
+  # #12707: tm puts the value in the wrapper's env; it is never on an argv.
+  # env -u: tm must not take the caller's own key as a fallback source.
+  (cd "$CALLER_CWD" && exec env -u "$PROVIDER_KEY_NAME" "$VAULT_TM" secrets exec --env "$PROVIDER_KEY_NAME=$PROVIDER_KEY_REF" -- \
+    "$SCRIPT_DIR/lib/sandbox_ta_exec.sh" "$SANDBOX" "${ENV_WORDS[@]}" -- "${ARGV[@]}") &
+else
+  env -i "${ENV_WORDS[@]}" "${ARGV[@]}" &
+fi
 CHILD=$!
 echo "$CHILD" > "$SANDBOX/sandbox.pid"
 echo "sandbox_code_daemon: started pid $CHILD (stop with: scripts/sandbox_code_daemon.sh --stop $SANDBOX)"
@@ -434,7 +511,9 @@ while [ "$waited" -lt $((SOCKET_WAIT_SECS * 5)) ] && [ ! -S "$SOCKET" ] && is_al
   sleep 0.2
   waited=$((waited + 1))
 done
+SERVED=0
 if [ -S "$SOCKET" ]; then
+  SERVED=1
   echo "sandbox_code_daemon: serving socket: $SOCKET"
 elif is_alive "$CHILD"; then
   echo "sandbox_code_daemon: no socket at $SOCKET after ${SOCKET_WAIT_SECS}s; the daemon is not serving yet" >&2
@@ -443,4 +522,9 @@ else
 fi
 STATUS=0
 wait "$CHILD" || STATUS=$?
+if [ -n "$PROVIDER_KEY_REF" ] && [ "$SERVED" -eq 0 ] && ! is_alive "$CHILD"; then
+  # #12707: fail closed; tm's own message (no value) is above.
+  echo "sandbox_code_daemon: refused: the vault did not supply $PROVIDER_KEY_NAME for key $PROVIDER_KEY_REF (unknown key, locked or unreachable vault), or the daemon exited at start; no daemon is serving" >&2
+  [ "$STATUS" -ne 0 ] || STATUS=1
+fi
 exit "$STATUS"

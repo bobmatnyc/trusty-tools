@@ -408,7 +408,9 @@ case "$out10" in *fake-or*|*"$FAKE_KEY"*) fail "provider-key-dry-run (a value wa
 D11="$WORK/d11"; mkdir -p "$D11"
 PATH="$VAULT:$PATH" start_stubbed "$WORK/run11.out" "$D11" --provider-key or-key
 grep -q "serving socket" "$WORK/run11.out" || fail_out "provider-key (no socket)" "$WORK/run11.out"
-want="HOME OPENROUTER_API_KEY PATH TCODE_MOCK_LLM TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TRUSTY_SANDBOX "
+# The default run's names (D2, which forwards whatever of the allowlist the
+# caller exported) plus OPENROUTER_API_KEY, and nothing else.
+want="$({ sed 's/=.*//' "$D2/stub.env"; echo OPENROUTER_API_KEY; } | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ' || true)"
 names="$(sed 's/=.*//' "$D11/stub.env" 2>/dev/null | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ' || true)"
 [ "$names" = "$want" ] || fail "provider-key (stub saw [$names], want [$want])"
 grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$D11/stub.env" 2>/dev/null || fail "provider-key (the vault value did not reach the daemon)"
