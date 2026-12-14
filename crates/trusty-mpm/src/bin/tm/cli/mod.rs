@@ -71,7 +71,8 @@ pub(crate) const DEFAULT_URL: &str = trusty_mpm::core::DEFAULT_DAEMON_URL;
 #[derive(Debug, Parser)]
 #[command(
     name = "trusty-mpm",
-    version,
+    // #13522: the version names the build commit when the build knew it.
+    version = trusty_mpm::core::build_identity::version(),
     about = "trusty-mpm — unified binary",
     // #6666: `--help` is where an operator looks after bare `tm` did something
     // they did not expect, so the outside-a-work-tree behaviour is stated here.
