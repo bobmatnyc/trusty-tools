@@ -9,10 +9,11 @@ use std::sync::atomic::Ordering;
 
 use common::rig::{Rig, WINDOW, pid};
 use serde_json::{Map, Value, json};
+use trusty_computer::host::Display;
 use trusty_computer::mcp::routed_tool;
 use trusty_computer::pointer::{CLICK_AT_TOOL, GRANT_FLAG, SCROLL_AT_TOOL, needs_on_top};
 use trusty_computer::policy::{Scope, Verdict, check_call, rule};
-use trusty_computer::window_order::{REFUSAL, UNAVAILABLE, WindowRecord};
+use trusty_computer::window_order::{NOTIFICATION_CENTER, REFUSAL, UNAVAILABLE, WindowRecord};
 
 fn scope() -> Scope {
     Scope {
@@ -344,6 +345,40 @@ fn covered_element_scroll_is_refused_before_the_driver() {
     };
     rig.windows.set(Ok(vec![beside, granted_on_screen()]));
     let reply = rig.call("scroll", "c4", args());
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(driver_calls(&rig, "scroll").len(), 1);
+}
+
+/// #13511: the element scroll gate skips the full-display Notification
+/// Center overlay as the drag gate does; the scroll reaches the driver.
+#[test]
+fn full_display_notification_overlay_admits_the_element_scroll() {
+    let mut rig = Rig::new();
+    rig.snap("s1");
+    rig.windows.set_executable(4343, NOTIFICATION_CENTER);
+    *rig.host.displays.lock().expect("displays") = Ok(vec![Display {
+        id: 1,
+        main: true,
+        x: 0.0,
+        y: 0.0,
+        width: 3440.0,
+        height: 1440.0,
+        pixel_width: 3440,
+        pixel_height: 1440,
+    }]);
+    let overlay = WindowRecord {
+        window_id: 19,
+        pid: 4343,
+        layer: 21,
+        x: 0.0,
+        y: 0.0,
+        width: 3440.0,
+        height: 1440.0,
+    };
+    rig.windows.set(Ok(vec![overlay, granted_on_screen()]));
+    let args = json!({"pid": pid(), "window_id": WINDOW, "element_token": "tok-field",
+        "direction": "down"});
+    let reply = rig.call("scroll", "o1", args);
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(driver_calls(&rig, "scroll").len(), 1);
 }
