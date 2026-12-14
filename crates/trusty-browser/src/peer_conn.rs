@@ -239,6 +239,8 @@ impl Peer {
             .iter()
             .find(|(k, _)| *k == "tab")
             .map(|(_, v)| v.clone());
+        // #13486: page_timing observes for its window before it answers.
+        let wait = PAGE_WAIT + crate::pages_timing::extra_wait(op, &args);
         for (k, v) in args {
             frame.insert(k, v);
         }
@@ -247,7 +249,7 @@ impl Peer {
             write_frame(&mut *w, &frame).await
         };
         let observed = match sent {
-            Ok(()) => tokio::time::timeout(Duration::from_secs_f64(PAGE_WAIT), rx).await,
+            Ok(()) => tokio::time::timeout(Duration::from_secs_f64(wait), rx).await,
             Err(_) => {
                 self.forget_id(&ident);
                 self.kill();

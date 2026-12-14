@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+  #13486: the neutral page_timing fixture (DOC-97 5.7 and 8.8). It loads nothing from the network and holds
+  no application data: one large paragraph (the LCP element, `p`), one block inserted above it 300 ms after
+  load (one layout shift inside a small viewport), and one button (an interaction when clicked).
+  tests/extension/test_timing.mjs runs page_timing on it in real Chromium.
+
+  Live measurement of both focus-emulation modes (needs a Studio slot with the released broker and extension):
+    1. Serve this directory on loopback:
+         python3 -m http.server 8765 --bind 127.0.0.1 --directory crates/trusty-browser/tests/fixtures/timing
+    2. Foreground tab: open http://127.0.0.1:8765/neutral.html in a visible tab, browser_select it, click the
+       button by hand, then call page_timing {lease, window_ms: 1000} with focus_emulation true and again false.
+    3. Background tab: browser_open_tab url=http://127.0.0.1:8765/neutral.html (it opens hidden), then
+       page_timing {lease, window_ms: 1000} with focus_emulation true and again false.
+    4. Record for each of the four runs: which kinds are non-null, their values against the foreground run,
+       drawn and drawn_reason, whether the tab or window took focus, and whether debugger_busy arose.
+  Run each call once through the broker op and once through the MCP tool; the two results must be equal.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neutral timing fixture</title>
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  #lead { font-size: 22px; line-height: 30px; margin: 0 0 8px; }
+  #late { height: 80px; background: #ddd; }
+</style>
+</head>
+<body>
+<h1>Neutral timing fixture</h1>
+<p id="lead">This paragraph is the largest element on the page, so it is the largest contentful paint. A block
+  is inserted above it three hundred milliseconds after load, which moves it down once: that move is the one
+  layout shift. The button below records an interaction when it is clicked. Nothing here is loaded from the
+  network and nothing here is private.</p>
+<button type="button" onclick="this.textContent = 'Clicked';">Click me</button>
+<script>
+  addEventListener("load", () => setTimeout(() => {
+    const block = document.createElement("div");
+    block.id = "late";
+    document.body.insertBefore(block, document.getElementById("lead"));
+  }, 300));
+</script>
+</body>
+</html>

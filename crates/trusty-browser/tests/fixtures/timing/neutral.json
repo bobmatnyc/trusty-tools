@@ -1,0 +1,111 @@
+{
+  "_comment": "#13486: one neutral page_timing observation, replayed through the broker op (tests/parity_pages.rs) and the MCP tool (tests/parity_mcp.rs). `request` is the agent.sock frame the MCP tool sends for {lease, trace_id}; the lease is filled in by each test. `worker` is the extension's answer; `reply` is the typed result both surfaces return.",
+  "request": {
+    "op": "page_timing",
+    "lease": "",
+    "kinds": null,
+    "window_ms": 0,
+    "max_entries": 50,
+    "focus_emulation": true,
+    "trace_id": "neutral-1"
+  },
+  "worker": {
+    "document": "doc-1",
+    "page": "https://example.test/neutral.html",
+    "drawn": true,
+    "drawn_reason": null,
+    "stopped": null,
+    "navigation": {
+      "type": "navigate",
+      "ttfb_ms": 12.3,
+      "dom_content_loaded_ms": 48.1,
+      "load_ms": 91.4,
+      "transfer_size": 2048
+    },
+    "paint": {
+      "first_paint_ms": 60.2,
+      "first_contentful_paint_ms": 60.2
+    },
+    "lcp": {
+      "time_ms": 75.5,
+      "size": 40000,
+      "element": "img"
+    },
+    "interactions": [
+      {
+        "kind": "click",
+        "start_ms": 1200.0,
+        "duration_ms": 48.0,
+        "input_delay_ms": 2.5,
+        "processing_ms": 20.1,
+        "presentation_delay_ms": 25.4,
+        "target": "button"
+      }
+    ],
+    "layout_shift": {
+      "score": 0.1,
+      "count": 1,
+      "entries": [
+        {
+          "start_ms": 300.0,
+          "value": 0.1
+        }
+      ]
+    },
+    "truncated": {
+      "interactions": 0,
+      "layout_shift": 0
+    }
+  },
+  "reply": {
+    "ok": true,
+    "trace_id": "neutral-1",
+    "document": "doc-1",
+    "page": "https://example.test/neutral.html",
+    "drawn": true,
+    "drawn_reason": null,
+    "window_ms": 0,
+    "stopped": null,
+    "navigation": {
+      "type": "navigate",
+      "ttfb_ms": 12.3,
+      "dom_content_loaded_ms": 48.1,
+      "load_ms": 91.4,
+      "transfer_size": 2048
+    },
+    "paint": {
+      "first_paint_ms": 60.2,
+      "first_contentful_paint_ms": 60.2
+    },
+    "lcp": {
+      "time_ms": 75.5,
+      "size": 40000,
+      "element": "img"
+    },
+    "interactions": [
+      {
+        "kind": "click",
+        "start_ms": 1200.0,
+        "duration_ms": 48.0,
+        "input_delay_ms": 2.5,
+        "processing_ms": 20.1,
+        "presentation_delay_ms": 25.4,
+        "target": "button"
+      }
+    ],
+    "layout_shift": {
+      "score": 0.1,
+      "count": 1,
+      "entries": [
+        {
+          "start_ms": 300.0,
+          "value": 0.1
+        }
+      ]
+    },
+    "truncated": {
+      "interactions": 0,
+      "layout_shift": 0
+    }
+  }
+}

@@ -75,6 +75,8 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("close_orphans", &["op", "request_id"]),
     // #11211: viewport only; element capture is a non-goal.
     ("page_screenshot", &["op", "lease"]),
+    // #13486: read-only rendering timings; every setting is optional data.
+    ("page_timing", &["op", "lease"]),
     (
         "page_click_at",
         &["op", "lease", "request_id", "capture_id", "x", "y"],
@@ -129,6 +131,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
         ],
         "page_click" => vec![("dialog", Json::from("dismiss"))],
         "close_orphans" => vec![("tabs", Json::Null)],
+        "page_timing" => crate::pages_timing::defaults(), // #13486
         _ => Vec::new(),
     }
 }
@@ -370,6 +373,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     }
     crate::pages_capture::validate(op, request)?;
     crate::pages_orphans::validate(request)?; // #12977
+    crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {

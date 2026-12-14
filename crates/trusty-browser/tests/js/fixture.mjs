@@ -14,6 +14,8 @@ const emulationSource = await readFile(new URL("../../extension/emulation.js",im
 const framesSource = await readFile(new URL("../../extension/pages_frames.js",import.meta.url),"utf8");
 // #12983: the real indicator, so the tab group and the marks it draws are exercised.
 const indicatorSource = await readFile(new URL("../../extension/indicator.js",import.meta.url),"utf8");
+// #13486: the rendering timing observer pages.js loads.
+const timingSource = await readFile(new URL("../../extension/timing.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
 const panelSource = await readFile(new URL("../../extension/panel_link.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
@@ -22,7 +24,7 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 // itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
-  "panel_link.js":panelSource};
+  "panel_link.js":panelSource, "timing.js":timingSource};
 const loader = ctx => (...files) => { for (const file of files) vm.runInContext(scripts[file], ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.

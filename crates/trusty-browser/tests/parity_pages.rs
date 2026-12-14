@@ -2175,3 +2175,94 @@ async fn no_socket_answers_a_typing_grant_verb() {
     recv_json(&mut a).await;
     broker.close().await;
 }
+
+/// #13486: the neutral `page_timing` fixture's request with `lease` filled in.
+fn timing_request(lease: &str) -> (Json, Json) {
+    let fixture = json("timing/neutral.json");
+    let mut request = fixture.get("request").expect("request").clone();
+    request.insert("lease", Json::from(lease));
+    (request, fixture)
+}
+
+/// #13486 (DOC-97 5, 8.2): `page_timing` reaches the worker as one command
+/// with the lease's tab and document and the settings only (no `trace_id`),
+/// and the agent gets the fixture's typed result with its own trace id. A
+/// code-like field is refused `InvalidRequest` and reaches no worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_timing_round_trip_relays_the_typed_result() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let (request, fixture) = timing_request(A_LEASE);
+    send_json(&mut a, &wire(&request)).await;
+    let observed = wire(fixture.get("worker").expect("worker"));
+    let cmd = answer(&mut worker, &observed).await;
+    let keys: Vec<&str> = match &cmd {
+        Json::Object(pairs) => pairs.iter().map(|(k, _)| k.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "op",
+            "email",
+            "grant",
+            "tab",
+            "document",
+            "kinds",
+            "window_ms",
+            "max_entries",
+            "focus_emulation"
+        ],
+        "{}",
+        wire(&cmd)
+    );
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_timing")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(7)));
+    assert_eq!(cmd.get("document"), Some(&Json::from("doc-1")));
+    let all = r#"["navigation","paint","lcp","interaction","layout_shift"]"#;
+    assert_eq!(cmd.get("kinds").map(wire).as_deref(), Some(all));
+    let reply = wire(&recv_json(&mut a).await);
+    assert_eq!(reply, wire(fixture.get("reply").expect("reply")));
+    let line = last_audit(state);
+    assert_eq!(line.get("op"), Some(&Json::from("page_timing")));
+    assert_eq!(line.get("outcome"), Some(&Json::from("ok")));
+    let mut code = request.clone();
+    code.insert("script", Json::from("document.cookie"));
+    send_json(&mut a, &wire(&code)).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"InvalidRequest"}"#
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "a refused page_timing reached the worker");
+    broker.close().await;
+}
+
+/// #13486: `ObserveUnsupported` is relayed with its tab and keeps the lease,
+/// so the next `page_timing` on the same lease reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_timing_keeps_the_lease_when_the_page_cannot_be_observed() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let (request, fixture) = timing_request(A_LEASE);
+    send_json(&mut a, &wire(&request)).await;
+    refuse_next(&mut worker, "ObserveUnsupported", r#","tab":7"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"ObserveUnsupported","tab":7}"#
+    );
+    send_json(&mut a, &wire(&request)).await;
+    answer(&mut worker, &wire(fixture.get("worker").expect("worker"))).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    broker.close().await;
+}

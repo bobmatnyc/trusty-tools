@@ -180,6 +180,8 @@ pub async fn route(
         "close_orphans" => crate::pages_orphans::close(core, session, grant, request).await,
         "page_screenshot" => screenshot(core, session, grant, request).await,
         "page_click_at" | "page_type_at" => act_at(core, session, grant, op, request).await,
+        // #13486: read-only; routed here because pages_ops.rs is at its SLOC cap.
+        "page_timing" => crate::pages_timing::run(core, session, grant, request).await,
         _ => return None,
     })
 }

@@ -220,12 +220,18 @@ pub fn with_timeout_next(refusal: Refusal) -> Refusal {
 /// What: true for `page_click` and `page_click_at` with code `OutcomeUnknown`
 /// and any `reason`; true for a non-[`MUTATING`] op whose reason is
 /// [`REPLY_TIMEOUT`]. A lost reply with no `reason`, and another mutating op's
-/// [`REPLY_TIMEOUT`], answer false.
+/// [`REPLY_TIMEOUT`], answer false. #13486: true for `page_timing`'s
+/// `ObserveUnsupported`, which read nothing.
 /// Test: `unfinished_clicks_and_reads_keep_their_lease`,
 /// `an_unknown_click_naming_its_reason_keeps_the_lease`,
 /// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
-/// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
+/// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`,
+/// `page_timing_keeps_the_lease_when_the_page_cannot_be_observed` in `tests/parity_pages.rs`.
 pub(crate) fn unfinished_keeps_lease(op: &str, exc: &Refusal) -> bool {
+    // #13486: an observer that could not read the page changed nothing.
+    if op == crate::pages_timing::OP && exc.code == crate::pages_timing::OBSERVE_UNSUPPORTED {
+        return true;
+    }
     let reason = exc.details.iter().find(|(k, _)| k == "reason");
     match reason.map(|(_, v)| v.as_str()) {
         None => false,
@@ -278,6 +284,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
     "NotTypable",
+    // #13486: a document page_timing's observer cannot read.
+    crate::pages_timing::OBSERVE_UNSUPPORTED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`
