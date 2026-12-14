@@ -544,6 +544,8 @@ impl AgentLoop {
         transcript: &mut Transcript,
         task: &str,
     ) -> Result<AgentOutput, AgentLoopError> {
+        // #12707: the steering inbox closes on every exit; a later send is refused.
+        let _steer_closed = self.steer_close_guard();
         // #12518: a set but unreadable override fails before any model call.
         crate::provider::RequestOverrides::resolved().map_err(|e| {
             AgentLoopError::Llm(crate::llm::InferenceError::Provider(e.to_string()))

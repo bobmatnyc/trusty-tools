@@ -21,35 +21,99 @@ use super::{AgentLoop, Transcript};
 ///
 /// Why: `session.send` arrives on a connection task while the run's loop
 /// works on another; the two need one shared queue the sender fills and the
-/// loop drains.
-/// What: a cloneable handle over one `Arc<Mutex<Vec<String>>>`. Every clone
-/// sees the same queue. A poisoned lock is recovered: a `Vec<String>` has no
-/// invariant a panicking holder can break.
+/// loop drains. Once the loop stops taking input, a later message would be
+/// acknowledged and never read, so the inbox closes and refuses it.
+/// What: a cloneable handle over one `Arc<Mutex<..>>` holding the queue and a
+/// `closed` flag. Every clone sees the same state. Push, take and close each
+/// run under the one lock, so a push either lands before the close or is
+/// refused. A poisoned lock is recovered: the state has no invariant a
+/// panicking holder can break.
 /// Test: `registry_tests::send_during_a_running_task_reaches_its_inbox`,
-/// `agent_loop::tests::steering::steer_sent_during_a_tool_turn_reaches_the_next_request`.
+/// `agent_loop::tests::steering::steer_sent_during_a_tool_turn_reaches_the_next_request`,
+/// `protocol::tests::send_after_the_loop_exits_is_refused_not_queued`.
 #[derive(Clone, Debug, Default)]
 pub struct SteerInbox {
-    queue: Arc<Mutex<Vec<String>>>,
+    queue: Arc<Mutex<InboxState>>,
+}
+
+/// The queue and the closed flag behind one [`SteerInbox`] lock.
+#[derive(Debug, Default)]
+struct InboxState {
+    messages: Vec<String>,
+    closed: bool,
 }
 
 impl SteerInbox {
-    /// Queue one message for the loop's next turn boundary.
-    pub fn push(&self, text: &str) {
-        self.lock().push(text.to_string());
+    /// Queue one message for the loop's next turn boundary. Returns `false`
+    /// and queues nothing once the loop has closed the inbox (#12707).
+    pub fn push(&self, text: &str) -> bool {
+        let mut state = self.lock();
+        if state.closed {
+            return false;
+        }
+        state.messages.push(text.to_string());
+        true
     }
 
     /// Remove and return every queued message, oldest first.
     pub fn take_all(&self) -> Vec<String> {
-        std::mem::take(&mut *self.lock())
+        std::mem::take(&mut self.lock().messages)
     }
 
     /// Whether no message is waiting.
     pub fn is_empty(&self) -> bool {
-        self.lock().is_empty()
+        self.lock().messages.is_empty()
     }
 
-    fn lock(&self) -> MutexGuard<'_, Vec<String>> {
+    /// Refuse every later push; return the messages queued but never taken.
+    pub fn close(&self) -> Vec<String> {
+        let mut state = self.lock();
+        state.closed = true;
+        std::mem::take(&mut state.messages)
+    }
+
+    /// `true` when a message waits; otherwise close the inbox and return
+    /// `false`, in one lock hold, so no push lands between the check and the
+    /// close (#12707).
+    fn close_unless_pending(&self) -> bool {
+        let mut state = self.lock();
+        if !state.messages.is_empty() {
+            return true;
+        }
+        state.closed = true;
+        false
+    }
+
+    fn lock(&self) -> MutexGuard<'_, InboxState> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Closes a loop's [`SteerInbox`] when the run that reads it ends (#12707).
+///
+/// Why: a drop guard closes the inbox on every exit of `run_with_transcript`
+/// — return, early error, timeout — so no path leaves it open.
+/// What: on drop, closes the inbox and warns when messages were queued but
+/// never read (one sent during a run's last turn).
+/// Test: `protocol::tests::send_after_the_loop_exits_is_refused_not_queued`.
+pub(super) struct SteerCloseGuard<'a> {
+    inbox: Option<&'a SteerInbox>,
+    agent: &'a str,
+}
+
+impl Drop for SteerCloseGuard<'_> {
+    fn drop(&mut self) {
+        let Some(inbox) = self.inbox else {
+            return;
+        };
+        let unread = inbox.close().len();
+        if unread > 0 {
+            tracing::warn!(
+                agent = self.agent,
+                unread,
+                "steering messages arrived after the run's last turn boundary and were not read"
+            );
+        }
     }
 }
 
@@ -104,8 +168,9 @@ impl AgentLoop {
     /// the run with no tool calls continues instead when a message waits and
     /// a turn is left. Limit: the inbox is read only at a turn boundary. A
     /// run blocked inside one long LLM call or tool call (a delegation
-    /// included) sees the message only after that call returns; a message
-    /// that arrives after the run's last boundary is not read by this run.
+    /// included) sees the message only after that call returns. The inbox
+    /// serves one run: it closes when the run ends, and a later push is
+    /// refused.
     /// Test: `agent_loop::tests::steering::steer_sent_during_a_tool_turn_reaches_the_next_request`,
     /// `agent_loop::tests::steering::steer_sent_during_the_final_turn_continues_the_run`.
     pub fn with_steer_inbox(mut self, inbox: SteerInbox) -> Self {
@@ -127,9 +192,24 @@ impl AgentLoop {
     }
 
     /// Whether a steering message waits and the run has a turn left to read
-    /// it (#12707).
-    /// Test: `agent_loop::tests::steering::steer_sent_during_the_final_turn_continues_the_run`.
+    /// it (#12707). Called only when the run would otherwise return: with a
+    /// turn left and nothing waiting it closes the inbox in the same lock
+    /// hold, so a send after this check is refused rather than dropped.
+    /// Test: `agent_loop::tests::steering::steer_sent_during_the_final_turn_continues_the_run`,
+    /// `protocol::tests::send_after_the_loop_exits_is_refused_not_queued`.
     pub(super) fn steering_pending(&self, turns_left: u32) -> bool {
-        turns_left > 1 && self.steer.as_ref().is_some_and(|inbox| !inbox.is_empty())
+        turns_left > 1
+            && self
+                .steer
+                .as_ref()
+                .is_some_and(SteerInbox::close_unless_pending)
+    }
+
+    /// The guard that closes this loop's inbox when the run ends (#12707).
+    pub(super) fn steer_close_guard(&self) -> SteerCloseGuard<'_> {
+        SteerCloseGuard {
+            inbox: self.steer.as_ref(),
+            agent: self.agent_name(),
+        }
     }
 }
