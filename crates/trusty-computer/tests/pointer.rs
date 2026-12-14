@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use trusty_computer::grants::DEFAULT_TOOLS;
+use trusty_computer::host::Display;
 use trusty_computer::pointer::{
     CLICK_AT_TOOL, DRAG_TOOL, Frame, GRANT_FLAG, disabled, frame, grant_name, within,
 };
@@ -529,4 +530,105 @@ fn operator_revoke_ends_a_notification_wait() {
     assert_ne!(reply["ok"], true, "{reply}");
     assert_ne!(reply["code"], NOTIFICATION, "{reply}");
     assert!(driver_calls(&rig, "drag").is_empty());
+}
+
+/// The release-gate Studio display: 3440 x 1440 points at the origin (#13511).
+fn studio_display(rig: &Rig) {
+    *rig.host.displays.lock().expect("displays") = Ok(vec![Display {
+        id: 1,
+        main: true,
+        x: 0.0,
+        y: 0.0,
+        width: 3440.0,
+        height: 1440.0,
+        pixel_width: 3440,
+        pixel_height: 1440,
+    }]);
+}
+
+/// The desktop-widget overlay of `pid` at `layer`: window 19, the whole display.
+fn widget_overlay(pid: u32, layer: i64) -> WindowRecord {
+    WindowRecord {
+        window_id: 19,
+        pid,
+        layer,
+        x: 0.0,
+        y: 0.0,
+        width: 3440.0,
+        height: 1440.0,
+    }
+}
+
+/// A drag under `cover` on the Studio display is refused `want` at once (one read, no wait).
+fn refused_at_once(cover: WindowRecord, want: &str) {
+    let mut rig = banner_rig(Duration::from_secs(5), Duration::from_millis(1));
+    rig.windows.set_executable(
+        4444,
+        "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+    );
+    studio_display(&rig);
+    rig.windows.set(Ok(vec![cover, granted_on_screen()]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["code"], want, "{reply}");
+    assert_eq!(rig.windows.reads.load(Ordering::SeqCst), 1);
+    assert!(driver_calls(&rig, "drag").is_empty());
+}
+
+/// #13511 (a): the full-display Notification Center overlay at layer 21 is
+/// no cover; the drag on the granted window reaches the driver on the first
+/// read, with no notification wait.
+#[test]
+fn full_display_notification_overlay_admits_the_drag() {
+    let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));
+    studio_display(&rig);
+    rig.windows
+        .set(Ok(vec![widget_overlay(NC, 21), granted_on_screen()]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(driver_calls(&rig, "drag").len(), 1);
+    assert_eq!(rig.windows.reads.load(Ordering::SeqCst), 1);
+    let forward = rig
+        .audit()
+        .into_iter()
+        .find(|r| r["phase"] == "forward" && r["tool"] == DRAG_TOOL)
+        .expect("forward line");
+    assert_eq!(forward["frame"]["on_top"]["windows_in_front"], 1);
+}
+
+/// #13511 (b): the same geometry and layer owned by another process (here
+/// one whose executable is named NotificationCenter) is an ordinary cover.
+#[test]
+fn overlay_geometry_of_another_process_still_refuses_the_drag() {
+    refused_at_once(widget_overlay(4444, 21), REFUSAL);
+}
+
+/// #13511 (c): a Notification Center window smaller than the display (a
+/// banner) on the drag path still covers, beside the overlay.
+#[test]
+fn notification_banner_beside_the_overlay_still_refuses_the_drag() {
+    let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));
+    studio_display(&rig);
+    rig.windows.set(Ok(vec![
+        banner(NC),
+        widget_overlay(NC, 21),
+        granted_on_screen(),
+    ]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["code"], NOTIFICATION, "{reply}");
+    assert!(driver_calls(&rig, "drag").is_empty());
+}
+
+/// #13511 (d): a display-sized Notification Center window at layer 0 or
+/// below is an ordinary cover, as before.
+#[test]
+fn display_sized_notification_window_at_a_normal_layer_still_refuses() {
+    refused_at_once(widget_overlay(NC, 0), REFUSAL);
+    refused_at_once(widget_overlay(NC, -1), REFUSAL);
+}
+
+/// #13511 (e): an overlay whose owner's executable cannot be read
+/// (`proc_pidpath` fails) is a cover (fail closed).
+#[test]
+fn overlay_with_an_unreadable_owner_still_refuses_the_drag() {
+    refused_at_once(widget_overlay(4545, 21), REFUSAL);
 }
