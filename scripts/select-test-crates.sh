@@ -92,6 +92,13 @@
 #      `codesign_scripts` in crates/trusty-common/src/launchd_labels/tests.rs,
 #      read by `codesign_scripts_name_identifiers_by_convention`; change the
 #      two together.
+#   Plus (#12648), for a path of ANY class: a file in trusty-common's
+#      launchd label scan (`no_stray_launchd_label_literals_in_workspace_sources`)
+#      — basename in LAUNCHD_SCAN_NAMES, no directory segment in
+#      LAUNCHD_SCAN_SKIP_DIRS — whose on-disk content names a
+#      LAUNCHD_SCAN_PREFIXES token -> trusty-common, direct only. A deleted
+#      file, or one naming no label, cannot add a stray and selects nothing.
+#      The selftest's drift guard fails when these lists and the test differ.
 #   5. `docs/**`, `website/**`, a root-level `*.md`
 #                                    -> NO crates.
 #   6. anything else                -> ALL crates (fail open on an
@@ -291,6 +298,14 @@ declare -A CARGO_ARGS_FEATURE_OVERRIDES=(
 CANARY_CRATES="trusty-common trusty-mpm"
 # The crate whose test scans every codesign script (rule 4, codesign_script).
 CODESIGN_CRATE="trusty-common"
+# #12648: the build/deploy-file half of trusty-common's launchd label scan
+# (`collect_scannable_files` and `extract_labels` in
+# crates/trusty-common/src/launchd_labels/tests.rs). One line each: the
+# selftest drift guard reads them back.
+LAUNCHD_SCAN_CRATE="trusty-common"
+LAUNCHD_SCAN_SKIP_DIRS="target tests benches node_modules docs .git .claude test-data testdata vmtest-harness"
+LAUNCHD_SCAN_NAMES="Makefile *.sh *.plist *.yml"
+LAUNCHD_SCAN_PREFIXES="com.trusty. com.bobmatnyc."
 # #12023: the ONE declaration of which scripts a crate's tests read or run
 # WITHOUT a `scripts/<name>` literal in Rust source (rule 4's scan cannot see
 # a path built with `.join(name)`). One `<crate> <path>` pair per line.
@@ -707,6 +722,33 @@ codesign_script() {
   [[ "$base_body" == *codesign* ]]
 }
 
+# launchd_scan_file <path> — #12648: true when <path> is a build/deploy file
+# trusty-common's launchd label scan reads AND its on-disk content names a
+# label prefix. Keep in step with LAUNCHD_SCAN_* above.
+launchd_scan_file() {
+  local path="$1" base="${1##*/}" dir seg name prefix hit=0
+  local -a segs=() names=()
+  # read -a, not an unquoted expansion: `*.sh` must not glob against the cwd.
+  read -r -a names <<<"$LAUNCHD_SCAN_NAMES"
+  for name in "${names[@]}"; do
+    # shellcheck disable=SC2053  # unquoted on purpose: a name may be a glob
+    [[ "$base" == $name ]] && hit=1 && break
+  done
+  [ "$hit" = "1" ] || return 1
+  dir="${path%/*}"
+  if [ "$dir" != "$path" ]; then
+    IFS=/ read -r -a segs <<<"$dir"
+    for seg in "${segs[@]}"; do
+      [[ " ${LAUNCHD_SCAN_SKIP_DIRS} " == *" ${seg} "* ]] && return 1
+    done
+  fi
+  [ -f "${WORKSPACE_ROOT}/${path}" ] || return 1
+  for prefix in $LAUNCHD_SCAN_PREFIXES; do
+    grep -qF "$prefix" "${WORKSPACE_ROOT}/${path}" 2>/dev/null && return 0
+  done
+  return 1
+}
+
 # declared_readers <path> — rule 4b (#12023): prints each crate SCRIPT_READERS
 # declares as reading <path>. Matches by name, so a deleted or renamed script
 # still selects its reader.
@@ -756,8 +798,11 @@ declare -A EXTRA_SET=()
 ANY_ALL=0
 CANARY_HIT=0
 CODESIGN_HIT=0
+LAUNCHD_HIT=0
 while IFS= read -r path; do
   [ -n "$path" ] || continue
+  # #12648: trusty-common's launchd label scan reads build files of any class.
+  launchd_scan_file "$path" && LAUNCHD_HIT=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     [ -n "${IS_MEMBER[$c]:-}" ] || fail_open "source-reader crate '${c}' is not a workspace member"
@@ -811,6 +856,12 @@ if [ "$CODESIGN_HIT" = "1" ]; then
   [ -n "${IS_MEMBER[$CODESIGN_CRATE]:-}" ] ||
     fail_open "codesign crate '${CODESIGN_CRATE}' is not a workspace member"
   EXTRA_SET["$CODESIGN_CRATE"]=1
+fi
+
+if [ "$LAUNCHD_HIT" = "1" ]; then
+  [ -n "${IS_MEMBER[$LAUNCHD_SCAN_CRATE]:-}" ] ||
+    fail_open "launchd scan crate '${LAUNCHD_SCAN_CRATE}' is not a workspace member"
+  EXTRA_SET["$LAUNCHD_SCAN_CRATE"]=1
 fi
 
 # Nothing owns a crate (docs, website, root md, an unreferenced script): print
