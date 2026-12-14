@@ -1250,6 +1250,9 @@ mod tool_order;
 // #12738 a reply cut off at max_tokens is retried once, then an error.
 mod output_cap;
 
+// #12707 `session.send` text reaches a running loop's next request.
+mod steering;
+
 /// Live OpenRouter test: trivial task through the real client + a real tool.
 ///
 /// Why: End-to-end confidence that the loop drives a real model to a final

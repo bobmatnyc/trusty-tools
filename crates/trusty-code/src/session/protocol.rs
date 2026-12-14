@@ -518,22 +518,27 @@ async fn status(
     Ok(json!(registry.status(&p.session_id)?))
 }
 
-/// `session.send(session_id, input) -> { acknowledged }` (vision spec
+/// `session.send(session_id, input) -> { acknowledged, queued }` (vision spec
 /// Axiom 4).
 ///
 /// Why: the client -> daemon input path.
 /// What: `-32007 session_not_found` if unknown; otherwise
-/// `{"acknowledged": true}` after `SessionRegistry::send` publishes the
-/// observable `Event::SessionInput`.
-/// Test: `protocol::tests::send_unknown_session_maps_to_session_not_found`.
+/// `{"acknowledged": true, "queued": <bool>}` after `SessionRegistry::send`
+/// publishes the observable `Event::SessionInput`. (#12707) `queued` is
+/// `true` when a running task will read the input at its next turn
+/// boundary, `false` when no task runs or its loop has stopped taking input.
+/// Test: `protocol::tests::send_unknown_session_maps_to_session_not_found`,
+/// `protocol::tests::send_after_the_loop_exits_is_refused_not_queued`,
+/// `registry_tests::send_during_a_running_task_reaches_its_inbox`.
 async fn send(
     registry: &SessionRegistry,
     params: Value,
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
     let p: SendParams = parse(params, "session.send")?;
-    registry.send(&p.session_id, &p.input)?;
-    Ok(json!({ "acknowledged": true }))
+    // #12707: `queued` tells a delivered send from a refused one.
+    let queued = registry.send(&p.session_id, &p.input)?;
+    Ok(json!({ "acknowledged": true, "queued": queued }))
 }
 
 /// `session.attach(session_id) -> { session_id, events, stream_url }`
