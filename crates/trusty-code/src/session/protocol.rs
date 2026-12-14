@@ -524,8 +524,10 @@ async fn status(
 /// Why: the client -> daemon input path.
 /// What: `-32007 session_not_found` if unknown; otherwise
 /// `{"acknowledged": true}` after `SessionRegistry::send` publishes the
-/// observable `Event::SessionInput`.
-/// Test: `protocol::tests::send_unknown_session_maps_to_session_not_found`.
+/// observable `Event::SessionInput` and (#12707) queues the input for a
+/// running task's next turn boundary. The response shape does not change.
+/// Test: `protocol::tests::send_unknown_session_maps_to_session_not_found`,
+/// `registry_tests::send_during_a_running_task_reaches_its_inbox`.
 async fn send(
     registry: &SessionRegistry,
     params: Value,

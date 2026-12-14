@@ -14,7 +14,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::AgentLoop;
+use super::{AgentLoop, Transcript};
 
 /// Messages sent to a running session, waiting for the loop's next turn
 /// boundary (#12707).
@@ -111,5 +111,25 @@ impl AgentLoop {
     pub fn with_steer_inbox(mut self, inbox: SteerInbox) -> Self {
         self.steer = Some(inbox);
         self
+    }
+
+    /// Append every queued steering message to `transcript` as a `user` turn
+    /// (#12707), oldest first; a no-op with no inbox or an empty one.
+    /// Test: `agent_loop::tests::steering::steer_sent_during_a_tool_turn_reaches_the_next_request`.
+    pub(super) fn take_steering(&self, transcript: &mut Transcript) {
+        let Some(inbox) = &self.steer else {
+            return;
+        };
+        for text in inbox.take_all() {
+            tracing::debug!(agent = self.agent_name(), "steering message taken up");
+            transcript.push_user(&text);
+        }
+    }
+
+    /// Whether a steering message waits and the run has a turn left to read
+    /// it (#12707).
+    /// Test: `agent_loop::tests::steering::steer_sent_during_the_final_turn_continues_the_run`.
+    pub(super) fn steering_pending(&self, turns_left: u32) -> bool {
+        turns_left > 1 && self.steer.as_ref().is_some_and(|inbox| !inbox.is_empty())
     }
 }

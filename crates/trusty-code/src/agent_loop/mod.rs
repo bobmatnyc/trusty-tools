@@ -591,11 +591,14 @@ impl AgentLoop {
     /// cancellation returns `Cancelled`; an observed (#2265 fix #5) external
     /// stop signal returns `StoppedBySignal` — all three with the partial
     /// transcript. (#12738) A reply cut off at its output-token limit is
-    /// retried once and then fails the turn (`output_cap`).
+    /// retried once and then fails the turn (`output_cap`). (#12707) Each
+    /// boundary appends queued `session.send` text as user turns; a final
+    /// turn continues while such text waits and a turn is left.
     /// Test: Same tests as `run`, plus `cancel_flag_aborts_before_next_turn`,
     /// `stop_signal_aborts_before_next_turn`,
     /// `explicit_finish_task_terminates_loop_with_structured_summary`,
-    /// `tests::sink_events::silent_terminal_turn_is_nudged_into_a_real_final_message`.
+    /// `tests::sink_events::silent_terminal_turn_is_nudged_into_a_real_final_message`,
+    /// `tests::steering::steer_sent_during_the_final_turn_continues_the_run`.
     async fn run_inner(
         &self,
         transcript: &mut Transcript,
@@ -631,6 +634,10 @@ impl AgentLoop {
                     partial: Box::new(build_output(transcript, perf)),
                 });
             }
+
+            // #12707: `session.send` text queued since the last boundary
+            // becomes a user turn, so this turn's request carries it.
+            self.take_steering(transcript);
 
             // #2346: cadence compression runs FIRST, same turn boundary as
             // the checks above — the continuous, turn-count-driven mechanism
@@ -683,7 +690,10 @@ impl AgentLoop {
             if tool_calls.is_empty() {
                 // #8238: a turn with neither tool calls NOR text is the run
                 // going idle with nothing said, not a completion.
-                if final_message::nudge_once(&response, transcript, &mut nudged, turns_left) {
+                // #12707: a message sent during this turn earns one more turn.
+                if final_message::nudge_once(&response, transcript, &mut nudged, turns_left)
+                    || self.steering_pending(turns_left)
+                {
                     continue;
                 }
                 return Ok(build_output(transcript, perf));

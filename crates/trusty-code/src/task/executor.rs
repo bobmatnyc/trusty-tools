@@ -183,7 +183,8 @@ pub struct TaskRunParams {
 /// then spawns [`run_and_record`] and immediately attaches the real
 /// `JoinHandle` back onto the registry (see `SessionRegistry::attach_execution_handle`'s
 /// docs for why that is a separate call).
-/// Test: `task::executor::tests::spawn_task_run_rejects_second_overlapping_run`;
+/// Test: `task::executor::tests::spawn_task_run_rejects_second_overlapping_run`,
+/// `task::executor::tests::session_send_during_a_run_reaches_the_pm_loops_next_request`;
 /// the full run is exercised by `tests/task_e2e.rs`.
 pub fn spawn_task_run(
     registry: Arc<SessionRegistry>,
@@ -587,7 +588,7 @@ async fn run_and_record(
         pm_loop_config.max_turns = turns;
     }
 
-    let pm_loop = AgentLoop::new(pm_loop_config, pm_llm, Arc::new(pm_registry))
+    let mut pm_loop = AgentLoop::new(pm_loop_config, pm_llm, Arc::new(pm_registry))
         .with_tool_event_sink(Arc::clone(&sink))
         // (UI Phase 1) Attribute this loop's tool events to the PM. `sink` is the
         // SAME `Arc` handed to `build_engineer_runner` above, so without this the
@@ -627,6 +628,11 @@ async fn run_and_record(
             Arc::clone(&transcript),
             Some(work_root.clone()),
         ));
+    // #12707: `session.send` during this run reaches the PM loop at its next
+    // turn boundary. `None` only if the session vanished since `begin_execution`.
+    if let Some(inbox) = registry.steer_inbox(&session_id) {
+        pm_loop = pm_loop.with_steer_inbox(inbox);
+    }
 
     // #2345: mark "how much assistant text exists before this run" so the
     // turn recorder can later scope its durable dual-write to just THIS

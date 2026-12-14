@@ -415,14 +415,19 @@ impl SessionRegistry {
     /// `session.send`: deliver input to a session and publish an observable
     /// event proving the daemon received it.
     ///
-    /// Why: #2054/#2055 do not wire a real agent loop (that is `task.*`,
-    /// #2056); publishing `Event::SessionInput` is what makes `session.send`
-    /// observably reach a `session.attach`ed client NOW, and gives #2056 a
-    /// concrete event to build real echo/ack behaviour on top of.
+    /// Why: `Event::SessionInput` makes `session.send` observable to a
+    /// `session.attach`ed client; (#12707) queueing the text on a running
+    /// task's inbox is what lets the send change what that task does.
     /// What: errors with `session_not_found` if `id` is unknown; otherwise
-    /// records+publishes `Event::SessionInput { session_id, input }`.
+    /// records+publishes `Event::SessionInput { session_id, input }`, then,
+    /// when a task is running, pushes `input` onto its [`SteerInbox`]. The
+    /// loop reads the inbox only at a turn boundary — see
+    /// `AgentLoop::with_steer_inbox` for that limit. With no task running
+    /// nothing is queued.
     /// Test: `registry_tests::send_publishes_input_event`,
-    /// `registry_tests::send_unknown_session_errors`.
+    /// `registry_tests::send_unknown_session_errors`,
+    /// `registry_tests::send_during_a_running_task_reaches_its_inbox`,
+    /// `registry_tests::send_to_an_idle_session_queues_nothing_for_a_later_run`.
     pub fn send(&self, id: &str, input: &str) -> Result<(), RpcError> {
         if !self.lock().contains_key(id) {
             return Err(RpcError::session_not_found(id));
@@ -434,6 +439,10 @@ impl SessionRegistry {
                 input: input.to_string(),
             },
         );
+        // #12707: a running task takes the text up at its next turn boundary.
+        if let Some(inbox) = self.steer_inbox(id) {
+            inbox.push(input);
+        }
         Ok(())
     }
 
