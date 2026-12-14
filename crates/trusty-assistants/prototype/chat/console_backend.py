@@ -33,6 +33,7 @@ import http.client
 import json
 import re
 import socket
+import sys
 import threading
 from typing import Any, Iterable, Optional
 
@@ -70,15 +71,19 @@ class Answer(str):
 
     #13193: ``owner`` is the console's word on whether the ask ran with the owner's write
     tools; ``None`` when the reply has no bool ``owner`` (an older console), never a guess.
+    #13525: ``drafts`` is the reply's ``drafts`` list as received, for display only; ``[]`` when absent.
     """
 
     files: tuple[str, ...]
     owner: Optional[bool]
+    drafts: list[Any]
 
-    def __new__(cls, text: str, files: Iterable[str] = (), owner: Optional[bool] = None) -> "Answer":
+    def __new__(cls, text: str, files: Iterable[str] = (), owner: Optional[bool] = None,
+                drafts: Optional[list[Any]] = None) -> "Answer":
         self = super().__new__(cls, text)
         self.files = tuple(files)
         self.owner = owner
+        self.drafts = list(drafts or [])
         return self
 
 
@@ -263,7 +268,8 @@ class ConsoleBackend:
         ``thread_key``; None leaves the body ``{"question"}``. An id the console would refuse
         (``THREAD_KEY_RE``) raises ``BackendError`` before any request, never an ask on the instance thread.
         #13193: the reply's bool ``owner`` rides on the ``Answer``; anything else is ``None``.
-        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``.
+        #13525: the reply's ``drafts`` list rides on the ``Answer`` unchanged; a non-list is dropped.
+        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
         payload: dict[str, Any] = {"question": question}
@@ -279,7 +285,11 @@ class ConsoleBackend:
         if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
             raise BackendError(f"console ask: files is not a list of names: {json.dumps(body)[:300]}")
         owner = body.get("owner")
-        return Answer(answer, files, owner if isinstance(owner, bool) else None)  # #13193
+        drafts = body.get("drafts")
+        if drafts is not None and not isinstance(drafts, list):  # #13525: the reply still shows, without drafts
+            sys.stderr.write(f"console ask: drafts is not a list, dropped: {json.dumps(drafts)[:120]}\n")
+            drafts = None
+        return Answer(answer, files, owner if isinstance(owner, bool) else None, drafts)  # #13193, #13525
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``.

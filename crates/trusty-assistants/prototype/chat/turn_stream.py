@@ -26,6 +26,10 @@ before ``done`` when that save fails.
 its text ends with as ``request`` (``owner_requests.finished``). A failed
 live ask whose ``failed`` save also fails sends one ``failure`` event whose
 error carries both the ask error and the save error.
+#13525: a live answer whose reply carries a non-empty ``drafts`` list sends one
+``drafts`` event ``{"drafts": [...]}``, the list unchanged, after the text and
+any ``viz``; the drafts are not stored with the turn
+(``test_draft_dialog.StreamDraftsTests``).
 #13193: a live answer whose console reply says ``owner: false`` sends one
 ``no_write_tools`` event ``{}`` after the reply's events and before ``done``;
 ``owner`` true or absent sends none.
@@ -188,6 +192,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         out._send_event("chunk", {"text": text})
         if found:  # after the text, never before it
             out._send_event("viz", found)
+        drafts = getattr(reply, "drafts", None)
+        if drafts:  # #13525: display only; never stored, sent or proposed
+            out._send_event("drafts", {"drafts": drafts})
         _settle(out, renamed, lost)
         if getattr(reply, "owner", None) is False:  # #13193: only the console's own false, never a guess
             out._send_event("no_write_tools", {})

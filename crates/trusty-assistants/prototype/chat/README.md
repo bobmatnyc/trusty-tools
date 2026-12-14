@@ -1074,6 +1074,7 @@ the files are written only. No route serves it.
 | Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
 | Copy-to-clipboard of a preview | real, client-side only; `copy_text` tested headless, the clipboard step untested in a real browser |
 | Copy of a reply block (code, path, command, link) | real, client-side only; the string handed to the clipboard tested headless against a stubbed clipboard, the clipboard step untested in a real browser |
+| Editable reply dialog (#13525) | real, client-side only: a live reply's `drafts` list reaches the page unchanged as one `drafts` stream event (not stored with the turn); each draft gets an Edit button opening a textarea, the flagged spans marked (rule on hover), the source thread and message ids, Copy, a `mailto:` link and Discard. The edit lives in page memory; a reload drops it. No route sends, proposes or stores a draft (`test_draft_dialog.py`) |
 | Assistant | live mode: real (`uat`, local Ollama model, read-only tools); mock mode: absent |
 | Assistant list, live mode | real: the console's `GET /api/console/assistants`; a turn on an instance whose ask daemon is not running shows the console's failure; the live check asked `uat` only |
 | Instructions label | a label naming the instance's own `instructions.md`; the file is not read |

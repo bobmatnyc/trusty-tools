@@ -286,6 +286,22 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #project-list { list-style: none; margin: 0; padding: var(--trusty-space-1) var(--trusty-space-3); max-height: 50dvh; overflow-y: auto; }
 #project-list li button { all: unset; cursor: pointer; display: block; padding: 6px 0; color: var(--trusty-accent); }
 #project-list li button[aria-current="true"] { font-weight: 700; }
+/* issue 13525: the editable reply dialog. Page memory only; the marks are display only. */
+.draft-edit { margin: 4px var(--trusty-space-2) 0 0; }
+#draft-dialog { width: min(40rem, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+#draft-dialog[open] { display: flex; flex-direction: column; }
+#draft-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
+#draft-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
+#draft-dialog .draft-body { overflow-y: auto; padding: var(--trusty-space-2) var(--trusty-space-3); display: flex; flex-direction: column; gap: var(--trusty-space-2); }
+#draft-text { width: 100%; min-height: 10rem; box-sizing: border-box; font: inherit; font-size: 14px; resize: vertical; }
+#draft-marks { white-space: pre-wrap; font-size: 13px; padding: var(--trusty-space-2); border: 1px dashed var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); }
+#draft-marks mark { background: color-mix(in srgb, var(--trusty-warning) 30%, transparent); color: inherit; }
+.draft-label { font-size: 12px; color: var(--trusty-text-muted); margin: 0; }
+#draft-source { font-size: 12px; margin: 0; }
+#draft-source dt { color: var(--trusty-text-muted); }
+#draft-source dd { margin: 0 0 4px; overflow-wrap: anywhere; }
+#draft-mailto { color: var(--trusty-accent); font-size: 13px; }
+.draft-foot .spacer { margin-right: auto; }
 /* issue 12616: thread selection covers the whole screen; back returns to the open thread. */
 #threads-screen { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--trusty-content-bg); padding-top: env(safe-area-inset-top); }
 #threads-screen[hidden] { display: none; }
@@ -420,6 +436,25 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     <span id="docs-count" class="mono"></span>
     <button type="button" class="btn btn-sm" id="docs-cancel">Cancel</button>
     <button type="button" class="btn btn-sm btn-primary" id="docs-attach" disabled>Attach</button>
+  </div>
+</dialog>
+<dialog id="draft-dialog" aria-labelledby="draft-title">
+  <h2 id="draft-title">Edit draft (not sent)</h2>
+  <div class="draft-body">
+    <textarea id="draft-text" aria-label="Draft text" spellcheck="true"></textarea>
+    <p class="draft-label" id="draft-flag-note"></p>
+    <div id="draft-marks" aria-label="The draft as written, flagged spans marked"></div>
+    <dl id="draft-source" aria-label="Source">
+      <dt>Thread</dt><dd id="draft-thread" class="mono"></dd>
+      <dt>Messages</dt><dd id="draft-messages" class="mono"></dd>
+    </dl>
+  </div>
+  <div class="docs-foot draft-foot">
+    <span class="draft-label spacer">Kept on this page only; a reload drops the edit.</span>
+    <button type="button" class="btn btn-sm" id="draft-discard">Discard</button>
+    <button type="button" class="btn btn-sm" id="draft-copy">Copy</button>
+    <a id="draft-mailto" href="mailto:">Open in mail client</a>
+    <button type="button" class="btn btn-sm btn-primary" id="draft-close">Close</button>
   </div>
 </dialog>
 <script>
@@ -1935,6 +1970,70 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     });
   }
 
+  // #13525 draft dialog begin: a reply's drafts, edited in page memory only. Nothing here stores or sends.
+  // A draft is { text, source: { thread_id, message_ids }, flags: [{ start, end, rule, match }] };
+  // start and end are code point indices into text (Array.from), end exclusive. A reload drops every edit.
+  const draftEdits = new Map(); // draft key -> the owner's edited text
+  let draftOpen = null; // the key of the draft in the dialog
+  // The draft cut into plain and flagged runs. A flag out of range or overlapping an earlier one is not marked.
+  function draftRuns(text, flags) {
+    const cps = Array.from(text), runs = [];
+    const ok = (f) => f && Number.isInteger(f.start) && Number.isInteger(f.end) && f.start >= 0 && f.start < f.end && f.end <= cps.length;
+    const sorted = (Array.isArray(flags) ? flags : []).filter(ok).sort((a, b) => a.start - b.start);
+    let at = 0;
+    for (const f of sorted) {
+      if (f.start < at) continue;
+      if (f.start > at) runs.push({ text: cps.slice(at, f.start).join("") });
+      runs.push({ text: cps.slice(f.start, f.end).join(""), rule: String(f.rule || "flagged") });
+      at = f.end;
+    }
+    if (at < cps.length) runs.push({ text: cps.slice(at).join("") });
+    return runs;
+  }
+  const draftMailto = (text) => "mailto:?body=" + encodeURIComponent(text);
+  function openDraft(key, d) {
+    draftOpen = key;
+    const text = draftEdits.has(key) ? draftEdits.get(key) : d.text;
+    $("draft-text").value = text;
+    $("draft-mailto").href = draftMailto(text);
+    const runs = draftRuns(d.text, d.flags), box = $("draft-marks");
+    box.replaceChildren();
+    for (const r of runs) {
+      if (!r.rule) { box.append(document.createTextNode(r.text)); continue; }
+      const m = el("mark"); m.title = r.rule; m.textContent = r.text; box.append(m);
+    }
+    const n = runs.filter((r) => r.rule).length;
+    $("draft-flag-note").textContent = n ? n + " flagged span" + (n === 1 ? "" : "s") + " in the draft as written (hover for the rule):"
+      : "No flagged spans in the draft as written:";
+    const src = d.source || {}, ids = Array.isArray(src.message_ids) ? src.message_ids.map(String) : [];
+    $("draft-thread").textContent = typeof src.thread_id === "string" && src.thread_id ? src.thread_id : "none";
+    $("draft-messages").textContent = ids.length ? ids.join(", ") : "none";
+    $("draft-dialog").showModal();
+  }
+  // One Edit control per draft, under the reply; a draft without text is skipped.
+  function addDraftControls(ev, turnId, drafts) {
+    if (!Array.isArray(drafts)) return;
+    const shown = drafts.filter((d) => d && typeof d.text === "string");
+    shown.forEach((d, i) => {
+      const b = el("button", "btn btn-sm draft-edit");
+      b.type = "button"; b.textContent = shown.length > 1 ? "Edit draft " + (i + 1) : "Edit draft";
+      b.onclick = () => openDraft(turnId + "/" + i, d);
+      (ev.extra || ev).append(b);
+    });
+  }
+  $("draft-text").oninput = () => {
+    if (draftOpen === null) return;
+    draftEdits.set(draftOpen, $("draft-text").value);
+    $("draft-mailto").href = draftMailto($("draft-text").value);
+  };
+  $("draft-copy").onclick = async () => { say(await copyText($("draft-text").value) ? "draft copied" : "copy failed"); };
+  $("draft-discard").onclick = () => {
+    if (draftOpen !== null) draftEdits.delete(draftOpen);
+    draftOpen = null; $("draft-text").value = ""; $("draft-dialog").close();
+  };
+  $("draft-close").onclick = () => { draftOpen = null; $("draft-dialog").close(); };
+  // #13525 draft dialog end
+
   // Client-side only: puts text on the clipboard; no request is made.
   async function copyText(text) {
     try {
@@ -2261,6 +2360,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     es.addEventListener("delegation", delegated);
     es.addEventListener("handoff", delegated);
     es.addEventListener("no_write_tools", () => noWriteNote(ev)); // #13193: sent only for owner false
+    es.addEventListener("drafts", (e) => { // #13525: display only; the drafts never go back to the server
+      let d = null;
+      try { d = JSON.parse(e.data); } catch (err) { return; }
+      addDraftControls(ev, turnId, d && d.drafts);
+    });
     const finish = (msg) => {
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
