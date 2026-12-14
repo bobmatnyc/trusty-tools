@@ -12,7 +12,7 @@
 //! URL, hint, peer error text or absolute path; an unreachable socket is named
 //! relative to the data directory. One exception (#12972): a refused
 //! `TRUSTY_EVENTS_SOCKET` is named with the helper's bounded reason, which
-//! quotes that variable's own value.
+//! quotes that variable's value only when it is an absolute path.
 //! Test: `super::tests::service_directory_tests` — the whole module.
 
 pub(crate) mod health;

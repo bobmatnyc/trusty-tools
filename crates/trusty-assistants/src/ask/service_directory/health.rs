@@ -9,9 +9,11 @@
 //! It creates no directory and no socket file. [`Probe`] holds what the tool
 //! reads: the event bus socket, the console socket, the timeout and whether
 //! the data directory is overridden. A refused `TRUSTY_EVENTS_SOCKET` keeps
-//! the helper's reason, bounded (#12972).
+//! the helper's reason, bounded, quoting the value only when it is an
+//! absolute path (#12972).
 //! Test: `super::super::tests::service_directory_tests` — the whole module.
 
+use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -119,8 +121,7 @@ impl ReadFailure {
 /// Why: #12972 — a refused [`TRUSTY_EVENTS_SOCKET_ENV`] and an unresolvable
 /// data directory are different facts, and only the first names a setting.
 /// What: `At` is the resolved path; `Unresolved` is the data-directory
-/// failure; `SettingRefused` carries the helper's error text, already cut by
-/// [`bounded_reason`].
+/// failure; `SettingRefused` carries the reason from [`setting_reason`].
 /// Test: `super::super::tests::service_directory_tests::a_bad_events_socket_setting_is_named`,
 /// `super::super::tests::service_directory_tests::an_unresolvable_data_dir_keeps_its_wording`.
 #[derive(Debug, Clone)]
@@ -136,18 +137,57 @@ pub(crate) enum EventsSocket {
 impl EventsSocket {
     /// Classify one [`events_dial_socket_path`] result.
     ///
-    /// What: an error while [`TRUSTY_EVENTS_SOCKET_ENV`] is set came from the
-    /// override check (the helper never falls back), so it keeps its text;
-    /// any other error is [`EventsSocket::Unresolved`], as before.
-    /// Test: `super::super::tests::service_directory_tests::a_refused_setting_reason_is_the_helpers_text_bounded`.
-    pub(crate) fn from_resolved(resolved: anyhow::Result<PathBuf>, setting_present: bool) -> Self {
-        match resolved {
-            Ok(path) => Self::At(path),
+    /// What: `setting` is the raw [`TRUSTY_EVENTS_SOCKET_ENV`] value. An
+    /// error while it is set came from the override check (the helper never
+    /// falls back), so it becomes [`setting_reason`]; any other error is
+    /// [`EventsSocket::Unresolved`], as before.
+    /// Test: `super::super::tests::service_directory_tests::a_refused_setting_reason_is_the_helpers_text_bounded`,
+    /// `super::super::tests::service_directory_tests::a_refused_non_path_value_is_withheld`.
+    pub(crate) fn from_resolved(
+        resolved: anyhow::Result<PathBuf>,
+        setting: Option<&OsStr>,
+    ) -> Self {
+        match (resolved, setting) {
+            (Ok(path), _) => Self::At(path),
             // #12972: keep the helper's reason instead of dropping it.
-            Err(e) if setting_present => Self::SettingRefused(bounded_reason(&format!("{e:#}"))),
-            Err(_) => Self::Unresolved,
+            (Err(e), Some(value)) => Self::SettingRefused(setting_reason(&format!("{e:#}"), value)),
+            (Err(_), None) => Self::Unresolved,
         }
     }
+}
+
+/// Printed in place of a refused value that is not an absolute path.
+const VALUE_WITHHELD: &str = "(value withheld: not an absolute path)";
+
+/// The reason printed for a refused [`TRUSTY_EVENTS_SOCKET_ENV`] `value`,
+/// from the helper's error `text`.
+///
+/// Why: #12972 review — the helper quotes the raw value, and a value that is
+/// not a path (a URL with a token, say) must not reach the model.
+/// What: an absolute value with no surrounding whitespace is a path, and the
+/// text is kept. Otherwise the text is cut at its first `(`, where every
+/// helper message that quotes the value starts quoting it, and
+/// [`VALUE_WITHHELD`] is appended. A text with no `(` is kept only for a
+/// blank value (the "set but empty" message); any other is replaced by a
+/// fixed sentence. The result goes through [`bounded_reason`].
+/// Test: `super::super::tests::service_directory_tests::a_refused_non_path_value_is_withheld`,
+/// `super::super::tests::service_directory_tests::a_refused_setting_reason_is_the_helpers_text_bounded`.
+pub(crate) fn setting_reason(text: &str, value: &OsStr) -> String {
+    let is_path = value
+        .to_str()
+        .is_some_and(|v| v.trim() == v && Path::new(v).is_absolute());
+    if is_path {
+        return bounded_reason(text);
+    }
+    let kept = match text.split_once('(') {
+        Some((head, _)) => format!("{head}{VALUE_WITHHELD}"),
+        None if value.to_string_lossy().trim().is_empty() => text.to_owned(),
+        None => format!(
+            "{TRUSTY_EVENTS_SOCKET_ENV} is set to a value that is not a usable socket path \
+             {VALUE_WITHHELD}"
+        ),
+    };
+    bounded_reason(&kept)
 }
 
 /// The longest refused-setting reason printed, in characters.
@@ -156,8 +196,8 @@ pub(crate) const MAX_REASON_CHARS: usize = 240;
 /// `text` with control characters replaced by spaces, cut to
 /// [`MAX_REASON_CHARS`] characters; a cut text ends in `…`.
 ///
-/// Why: #12972 — the helper's text names the variable and quotes its value;
-/// a long or odd value must not flood or reshape the tool's output.
+/// Why: #12972 — the helper's text names the variable and may quote an
+/// absolute path; a long or odd one must not flood or reshape the output.
 /// Test: `super::super::tests::service_directory_tests::a_refused_setting_reason_is_the_helpers_text_bounded`.
 pub(crate) fn bounded_reason(text: &str) -> String {
     let mut out: String = text
@@ -201,10 +241,11 @@ impl Probe {
     /// Test: `super::super::tests::service_directory_tests::the_override_flag_follows_the_variable`,
     /// `super::super::tests::service_directory_tests::a_bad_events_socket_setting_is_named`.
     pub(crate) fn live() -> Self {
-        // #12972: whether the setting is present decides which error this is.
-        let setting_present = std::env::var_os(TRUSTY_EVENTS_SOCKET_ENV).is_some();
+        // #12972: the raw setting decides which error this is, and whether
+        // its value may be quoted.
+        let setting = std::env::var_os(TRUSTY_EVENTS_SOCKET_ENV);
         Self {
-            events: EventsSocket::from_resolved(events_dial_socket_path(), setting_present),
+            events: EventsSocket::from_resolved(events_dial_socket_path(), setting.as_deref()),
             console: trusty_common::daemon_addr::daemon_socket_path_no_create(CONSOLE_SERVICE).ok(),
             overridden: override_in_effect(std::env::var(DATA_DIR_OVERRIDE_ENV).ok()),
             timeout: READ_TIMEOUT,

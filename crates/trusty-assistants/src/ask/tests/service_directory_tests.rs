@@ -584,17 +584,18 @@ async fn a_bad_events_socket_setting_is_named() {
     assert_ne!(health["state"], "up", "{health}");
 }
 
-/// #12972 criterion 2: the reason is the helper's own text, cut to
-/// [`REASON_BOUND`] characters, and carries no other environment value.
+/// #12972 criterion 2: for a refused absolute path, the reason is the
+/// helper's own text, cut to [`REASON_BOUND`] characters, and carries no
+/// other environment value.
 #[tokio::test]
 #[serial_test::serial]
 async fn a_refused_setting_reason_is_the_helpers_text_bounded() {
     let data = TempDir::new().expect("data dir");
     let data_path = data.path().to_str().expect("utf-8 temp path");
-    let long = format!("relative/{}.sock", "x".repeat(2000));
-    for value in ["relative/bus.sock", long.as_str()] {
+    let long = format!("/run/{}/", "x".repeat(2000));
+    for value in ["/run/trusty-events/", long.as_str()] {
         let (probe, helper) = live_probe(data_path, Some(value));
-        let helper = helper.expect("the helper refuses a relative path");
+        let helper = helper.expect("the helper refuses a path ending in '/'");
         let out = reply(probe).await;
         let health = &row(&out, "trusty-events")["health"];
         let reason = health["reason"].as_str().expect("a reason string");
@@ -629,4 +630,31 @@ async fn an_unresolvable_data_dir_keeps_its_wording() {
     assert!(health.get("setting").is_none(), "{health}");
     assert!(health.get("reason").is_none(), "{health}");
     assert!(!out.to_string().contains(TRUSTY_EVENTS_SOCKET_ENV), "{out}");
+}
+
+/// #12972 review: a refused value that is not a path never reaches the
+/// output; the reason still names the variable and the fault.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_refused_non_path_value_is_withheld() {
+    const TOKEN: &str = "MARKER123";
+    let data = TempDir::new().expect("data dir");
+    let data_path = data.path().to_str().expect("utf-8 temp path");
+    let value = format!("https://x.invalid/?token={TOKEN}");
+    for value in [value.clone(), format!(" {value}")] {
+        let (probe, helper) = live_probe(data_path, Some(value.as_str()));
+        assert!(
+            helper.is_some_and(|h| h.contains(TOKEN)),
+            "the helper quotes it"
+        );
+        let out = reply(probe).await;
+        let text = out.to_string();
+        assert!(!text.contains(TOKEN), "{text}");
+        assert!(text.contains(TRUSTY_EVENTS_SOCKET_ENV), "{text}");
+        let health = &row(&out, "trusty-events")["health"];
+        assert_eq!(health["state"], "socket_setting_refused", "{health}");
+        let reason = health["reason"].as_str().expect("a reason string");
+        assert!(reason.starts_with(TRUSTY_EVENTS_SOCKET_ENV), "{reason}");
+        assert!(reason.contains("withheld"), "{reason}");
+    }
 }
