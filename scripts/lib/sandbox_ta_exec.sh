@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # sandbox_ta_exec.sh — the credential launch wrapper for
-# scripts/sandbox_assistants_ask.sh --provider-key (issue #13322). Never run
-# by hand.
+# scripts/sandbox_assistants_ask.sh --provider-key (issue #13322) and
+# scripts/sandbox_code_daemon.sh --provider-key (#12707). Never run by hand.
 #
 # Why: `--provider-key REF` hands `ta ask` ONE provider key by vault
 #   reference. `tm secrets exec` resolves REF and sets OPENROUTER_API_KEY in
@@ -26,7 +26,8 @@
 #   environment (`ps eww`).
 # Exit: 1 on a refusal; otherwise the exec'd command's status.
 #
-# Test: scripts/sandbox_assistants_ask_selftest.sh (the `provider-key` case).
+# Test: scripts/sandbox_assistants_ask_selftest.sh (the `provider-key` case),
+#   scripts/sandbox_code_daemon_selftest.sh (the `provider-key` cases).
 # Portability: bash 3.2 (macOS) and bash 5 (Linux).
 
 set -euo pipefail

@@ -37,6 +37,19 @@
 #                 copied; a copy of the launcher whose tree
 #                 has no content/, or whose packaging fails, exits 1 naming the
 #                 cause and starts nothing
+#     default-path (#12707) with no opt-in the daemon PATH is /usr/bin:/bin
+#                 and no tm resolves on it
+#     provider-key* (#12707) `--provider-key KEY` reads OPENROUTER_API_KEY
+#                 through a stub `tm secrets exec` (a fake value, never a real
+#                 secret); the value reaches the daemon only, never an argv,
+#                 the output or a file; an unknown key or a locked vault exits
+#                 1 and starts nothing; a malformed or connector name, or no
+#                 tm, refuses; a dry run reads no vault
+#     provider-key-stop-noterm (#12707) under --provider-key a daemon that
+#                 ignores TERM is gone after `--stop`, and so is the stub tm:
+#                 no pid that held the fake key survives
+#     tm-bin*     (#12707) TM_BIN puts <dir>/bin/tm on the daemon PATH; a
+#                 missing or non-executable TM_BIN refuses
 #
 # Usage: ./scripts/sandbox_code_daemon_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -52,8 +65,11 @@ LAUNCHER="$SCRIPT_DIR/sandbox_code_daemon.sh"
 WORK="$(mktemp -d /tmp/tcsb.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 DECOY=""
+ORPHAN=""
 cleanup() {
   [ -z "$DECOY" ] || kill "$DECOY" 2>/dev/null || true
+  # A failing provider-key-stop-noterm leaves its daemon; it ignores TERM.
+  [ -z "$ORPHAN" ] || kill -KILL "$ORPHAN" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -80,6 +96,8 @@ cat > "$STUB" <<STUB_EOF
 env > "\$HOME/../stub.env"
 printf '%s\n' "\$@" > "\$HOME/../stub.argv"
 pwd -P > "\$HOME/../stub.cwd"
+command -v tm > "\$HOME/../stub.tm" 2>/dev/null || :
+echo "\$\$" > "\$HOME/../stub.pid"
 exec "$PY" -c 'import os, signal, socket, sys, time
 p = os.path.join(os.environ["TRUSTY_DATA_DIR_OVERRIDE"], "trusty-code", "trusty-code.sock")
 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -91,9 +109,16 @@ while True:
     time.sleep(0.2)' "\$@"
 STUB_EOF
 chmod +x "$STUB"
+# #12707: the same stub, but it ignores TERM (provider-key-stop-noterm).
+STUB_NOTERM="$WORK/bin/tcode-noterm"
+sed 's/lambda \*_: sys.exit(0)/signal.SIG_IGN/' "$STUB" > "$STUB_NOTERM"
+chmod +x "$STUB_NOTERM"
+grep -q 'SIGTERM, signal.SIG_IGN' "$STUB_NOTERM" || { echo "sandbox_code_daemon_selftest: cannot build the TERM-ignoring stub" >&2; exit 1; }
 
 export GITHUB_TOKEN=fake-gh OPENROUTER_API_KEY=fake-or TELEGRAM_BOT_TOKEN=fake-tg
 export TCODE_MOCK_LLM=echo
+# #12707: an ambient tm choice must not change the default cases.
+unset TM_BIN SANDBOX_TM_BIN
 
 # verify_content NAME CACHE: CACHE holds a content-lock.toml (only `tag` and
 # `sha256`) whose sha256 is that of CACHE/<tag>.tar.gz, a bundle whose first
@@ -174,6 +199,7 @@ start_stubbed() {
 # allowlist + argv (dry run)
 D1="$WORK/d1"; mkdir -p "$D1"
 out="$("$LAUNCHER" --bin "$STUB" --dir "$D1" --dry-run 2>&1)" || fail "dry-run exit"
+OUT1="$out"
 case "$out" in *fake-gh*|*fake-or*|*fake-tg*|*GITHUB_TOKEN*|*OPENROUTER*|*TELEGRAM*) fail "allowlist (dry run leaks a secret name or value)" ;; esac
 case "$out" in *"TRUSTY_SANDBOX=1"*) ;; *) fail "allowlist (TRUSTY_SANDBOX=1 missing)" ;; esac
 case "$out" in *"TCODE_MOCK_LLM=echo"*) ;; *) fail "allowlist (TCODE_MOCK_LLM not forwarded)" ;; esac
@@ -349,6 +375,148 @@ grep -q "package_content: source directory for 'skills' holds no files" "$WORK/r
 [ ! -e "$D9/stub.env" ] || fail "content-pack-fail (the daemon started)"
 [ ! -e "$D9/home/.trusty-mpm/content/content-lock.toml" ] || fail "content-pack-fail (a lock was written)"
 LAUNCHER="$LAUNCHER_REAL"
+
+# --- default-path / provider-key-* / tm-bin-* (#12707) --------------------
+# default-path: with neither opt-in the daemon PATH is exactly /usr/bin:/bin
+# and no tm resolves on it (D2's stubbed run above).
+grep -qx 'PATH=/usr/bin:/bin' "$D2/stub.env" || fail "default-path (daemon PATH is not /usr/bin:/bin)"
+[ ! -s "$D2/stub.tm" ] || fail "default-path (tm resolved on the daemon PATH: $(cat "$D2/stub.tm"))"
+case "$OUT1" in *"PATH=/usr/bin:/bin"$'\n'*) ;; *) fail "default-path (dry run PATH)" ;; esac
+case "$OUT1" in *"tm: "*) fail "default-path (dry run names a tm)" ;; esac
+
+# A stub vault: `tm secrets exec --env NAME=KEY -- CMD...` as the real one
+# does. It logs its argv, refuses key `missing-key` (unknown) and `locked-key`
+# (locked vault) with exit 1, else sets NAME to a fake value and runs CMD.
+# Like real tm (crates/trusty-mpm/src/bin/tm/commands/secrets/exec.rs) it
+# forks CMD into its own process group, forwards TERM, INT and HUP to that
+# group and exits with CMD's status. Real tm also KILLs the group 5 s after a
+# signal; the stub does not, standing in for a tm that stalls past it.
+# The fake value is no real credential.
+FAKE_KEY=sk-or-stubfake
+VAULT="$WORK/vault"
+mkdir -p "$VAULT"
+cat > "$VAULT/tm" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${0%/*}/tm.argv"
+[ "$1 $2 $3" = "secrets exec --env" ] || { echo "stub tm: unexpected argv" >&2; exit 64; }
+spec="$4"
+[ "$5" = "--" ] || exit 64
+shift 5
+case "${spec#*=}" in
+  missing-key) echo "tm secrets exec: key missing-key does not resolve; nothing run" >&2; exit 1 ;;
+  locked-key) echo "tm secrets exec: the vault is locked; nothing run" >&2; exit 1 ;;
+esac
+export "${spec%%=*}=sk-or-stubfake"
+# Job control: the background job gets its own process group, as
+# process_group(0) gives real tm's child.
+set -m
+"$@" &
+child=$!
+for sig in TERM INT HUP; do
+  # shellcheck disable=SC2064  # bind sig and child now
+  trap "kill -$sig -- -$child 2>/dev/null || :" "$sig"
+done
+rc=0
+while :; do
+  wait "$child" && rc=0 || rc=$?
+  kill -0 "$child" 2>/dev/null || break
+done
+exit "$rc"
+STUB
+chmod +x "$VAULT/tm"
+
+# provider-key-dry-run: names the key and the reference, reads no vault.
+D10="$WORK/d10"; mkdir -p "$D10"
+rc=0; out10="$(PATH="$VAULT:$PATH" "$LAUNCHER" --bin "$STUB" --dir "$D10" --provider-key or-key --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "provider-key-dry-run (exit $rc): $out10"
+case "$out10" in *"OPENROUTER_API_KEY=<from vault key or-key at launch; value not printed>"*) ;; *) fail "provider-key-dry-run (no key line): $out10" ;; esac
+case "$out10" in *fake-or*|*"$FAKE_KEY"*) fail "provider-key-dry-run (a value was printed)" ;; esac
+[ ! -e "$VAULT/tm.argv" ] || fail "provider-key-dry-run (the dry run read the vault)"
+
+# provider-key: the stubbed daemon gets OPENROUTER_API_KEY from the vault stub
+# (not the caller's exported fake-or); the value is in no argv, output or file.
+D11="$WORK/d11"; mkdir -p "$D11"
+PATH="$VAULT:$PATH" start_stubbed "$WORK/run11.out" "$D11" --provider-key or-key
+grep -q "serving socket" "$WORK/run11.out" || fail_out "provider-key (no socket)" "$WORK/run11.out"
+# The default run's names (D2, which forwards whatever of the allowlist the
+# caller exported) plus OPENROUTER_API_KEY, and nothing else.
+want="$({ sed 's/=.*//' "$D2/stub.env"; echo OPENROUTER_API_KEY; } | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ' || true)"
+names="$(sed 's/=.*//' "$D11/stub.env" 2>/dev/null | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ' || true)"
+[ "$names" = "$want" ] || fail "provider-key (stub saw [$names], want [$want])"
+grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$D11/stub.env" 2>/dev/null || fail "provider-key (the vault value did not reach the daemon)"
+grep -qE 'fake-gh|fake-or|fake-tg' "$D11/stub.env" 2>/dev/null && fail "provider-key (a caller secret reached the daemon)"
+grep -qx 'OPENROUTER_API_KEY=or-key' "$VAULT/tm.argv" 2>/dev/null || fail "provider-key (tm got [$(tr '\n' ' ' < "$VAULT/tm.argv" 2>/dev/null)])"
+grep -q "$FAKE_KEY" "$VAULT/tm.argv" "$D11/stub.argv" "$WORK/run11.out" 2>/dev/null && fail "provider-key (the value reached an argv or the output)"
+grep -rq "$FAKE_KEY" "$D11" --exclude=stub.env 2>/dev/null && fail "provider-key (the value was written to a file under the sandbox)"
+grep -q 'OPENROUTER_API_KEY=<from vault key or-key at launch; value not printed>' "$WORK/run11.out" || fail_out "provider-key (no key line)" "$WORK/run11.out"
+"$LAUNCHER" --stop "$D11" >/dev/null 2>&1 || fail "provider-key (--stop failed)"
+wait "$SS_PID" 2>/dev/null || true
+[ ! -f "$D11/sandbox.pid" ] || fail "provider-key (sandbox.pid kept)"
+
+# provider-key-stop-noterm: tm's child ignores TERM. `--stop` must still leave
+# neither the daemon nor tm alive; both are checked by pid.
+D15="$WORK/d15"; mkdir -p "$D15"
+PATH="$VAULT:$PATH" start_stubbed "$WORK/run15.out" "$D15" --provider-key or-key --bin "$STUB_NOTERM"
+grep -q "serving socket" "$WORK/run15.out" || fail_out "provider-key-stop-noterm (no socket)" "$WORK/run15.out"
+tm15="$(cat "$D15/sandbox.pid" 2>/dev/null || true)"
+ORPHAN="$(cat "$D15/stub.pid" 2>/dev/null || true)"
+if [ -z "$tm15" ] || [ -z "$ORPHAN" ] || [ "$tm15" = "$ORPHAN" ]; then
+  fail "provider-key-stop-noterm (tm pid [$tm15], daemon pid [$ORPHAN]: the stub tm did not fork)"
+fi
+grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$D15/stub.env" 2>/dev/null || fail "provider-key-stop-noterm (the daemon did not hold the fake key)"
+"$LAUNCHER" --stop "$D15" > "$WORK/stop15.out" 2>&1 || fail_out "provider-key-stop-noterm (--stop failed)" "$WORK/stop15.out"
+wait "$SS_PID" 2>/dev/null || true
+for p in $tm15 $ORPHAN; do
+  # A dead pid answers kill -0 with ESRCH; a zombie (unreaped) holds no env.
+  st="$(ps -p "$p" -o stat= 2>/dev/null || true)"
+  case "$st" in ''|Z*) ;; *) fail "provider-key-stop-noterm (pid $p, which held the fake key, is alive: $st)" ;; esac
+done
+[ ! -f "$D15/sandbox.pid" ] || fail "provider-key-stop-noterm (sandbox.pid kept)"
+
+# provider-key-refused: an unknown key or a locked vault exits 1 with tm's
+# message, starts no daemon and prints no value; a malformed or connector
+# name, or no tm for the vault, refuses before anything runs.
+for k in missing-key locked-key; do
+  D12="$WORK/d12-$k"; mkdir -p "$D12"
+  PATH="$VAULT:$PATH" run_bounded "$WORK/run12-$k.out" --bin "$STUB" --dir "$D12" --provider-key "$k"
+  [ "$RB_RC" -eq 1 ] || fail_out "provider-key-refused $k (exit $RB_RC, want 1)" "$WORK/run12-$k.out"
+  [ ! -e "$D12/stub.env" ] || fail "provider-key-refused $k (the daemon started)"
+  grep -q "tm secrets exec: " "$WORK/run12-$k.out" || fail_out "provider-key-refused $k (tm's message not shown)" "$WORK/run12-$k.out"
+  grep -q "refused: the vault did not supply OPENROUTER_API_KEY for key $k" "$WORK/run12-$k.out" || fail_out "provider-key-refused $k (no refusal line)" "$WORK/run12-$k.out"
+  grep -q "$FAKE_KEY" "$WORK/run12-$k.out" && fail "provider-key-refused $k (a value was printed)"
+done
+for k in 'bad key' 'slack-bot'; do
+  rc=0; out12="$(PATH="$VAULT:$PATH" "$LAUNCHER" --bin "$STUB" --dir "$D10" --provider-key "$k" --dry-run 2>&1)" || rc=$?
+  [ "$rc" -eq 1 ] || fail "provider-key-refused '$k' (exit $rc, want 1)"
+  case "$out12" in *"refused: --provider-key"*) ;; *) fail "provider-key-refused '$k' (no refusal): $out12" ;; esac
+done
+rc=0; out12="$(SANDBOX_TM_BIN="$WORK/no-such-tm" "$LAUNCHER" --bin "$STUB" --dir "$D10" --provider-key or-key --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || fail "provider-key-no-tm (exit $rc, want 1)"
+case "$out12" in *"refused: --provider-key needs the tm binary"*) ;; *) fail "provider-key-no-tm (no refusal): $out12" ;; esac
+
+# tm-bin: TM_BIN puts tm (through <dir>/bin/tm) on the daemon PATH.
+TMB="$WORK/tmbin/tm"; mkdir -p "$WORK/tmbin"
+printf '#!/bin/sh\necho stub-tm\n' > "$TMB"; chmod +x "$TMB"
+D13="$WORK/d13"; mkdir -p "$D13"
+rc=0; out13="$(TM_BIN="$TMB" "$LAUNCHER" --bin "$STUB" --dir "$D13" --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "tm-bin-dry-run (exit $rc): $out13"
+case "$out13" in *"PATH=$D13/bin:/usr/bin:/bin"$'\n'*) ;; *) fail "tm-bin-dry-run (PATH): $out13" ;; esac
+case "$out13" in *"tm: $D13/bin/tm -> $TMB"*) ;; *) fail "tm-bin-dry-run (no tm line): $out13" ;; esac
+TM_BIN="$TMB" start_stubbed "$WORK/run13.out" "$D13"
+grep -q "serving socket" "$WORK/run13.out" || fail_out "tm-bin (no socket)" "$WORK/run13.out"
+grep -qx "PATH=$D13/bin:/usr/bin:/bin" "$D13/stub.env" 2>/dev/null || fail "tm-bin (daemon PATH: $(grep '^PATH=' "$D13/stub.env" 2>/dev/null))"
+[ "$(cat "$D13/stub.tm" 2>/dev/null)" = "$D13/bin/tm" ] || fail "tm-bin (tm resolved to '$(cat "$D13/stub.tm" 2>/dev/null)')"
+[ "$("$D13/bin/tm" 2>/dev/null)" = stub-tm ] || fail "tm-bin ($D13/bin/tm does not run TM_BIN)"
+"$LAUNCHER" --stop "$D13" >/dev/null 2>&1 || fail "tm-bin (--stop failed)"
+wait "$SS_PID" 2>/dev/null || true
+
+# tm-bin-refused: a TM_BIN that is missing, or not executable, exits 1.
+printf '#!/bin/sh\n' > "$WORK/tmbin/noexec"
+for t in "$WORK/tmbin/missing" "$WORK/tmbin/noexec" "$WORK/tmbin"; do
+  rc=0; out14="$(TM_BIN="$t" "$LAUNCHER" --bin "$STUB" --dir "$D13" --dry-run 2>&1)" || rc=$?
+  [ "$rc" -eq 1 ] || fail "tm-bin-refused $t (exit $rc, want 1)"
+  case "$out14" in *"refused: TM_BIN is not an executable file: $t"*) ;; *) fail "tm-bin-refused $t (no refusal): $out14" ;; esac
+done
 
 if [ -n "$FAILED" ]; then
   echo "sandbox_code_daemon_selftest: FAILED:$FAILED" >&2
