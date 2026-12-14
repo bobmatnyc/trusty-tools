@@ -148,8 +148,12 @@ pub struct TaskRunParams {
     pub permission_mode: crate::permissions::PermissionMode,
     /// (#12707) The tm-managed session id `task.run` carried, when it did.
     /// `Some` makes every tool call of the run pass tm's pm-guard
-    /// (`permissions::pm_guard`); `None` keeps the unmanaged behaviour.
+    /// (`permissions::pm_guard`). `None` still guards a session the registry
+    /// records as managed (`SessionRegistry::is_managed`).
     pub managed_session_id: Option<String>,
+    /// (#12707) Tests only: the `PATH` the pm-guard looks `tm` up on (a stub).
+    /// `None`, as every production call site passes, inherits the daemon's.
+    pub pm_guard_path: Option<std::ffi::OsString>,
     /// (#8031) Run `agent_name` ALONE: `true` swaps [`DelegateToAgentTool`]
     /// on this run's registry for `agent_name`'s own tcode tools.
     ///
@@ -391,10 +395,7 @@ async fn run_and_record(
         // delegating to its own card. A solo run keeps its tools.
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
         // #12707: a tm-managed run checks every tool call with tm's pm-guard.
-        pm_guard: crate::permissions::PmGuard::for_managed_session(
-            params.managed_session_id.as_deref(),
-            &format!("pm-{session_id}"),
-        ),
+        pm_guard: run_pm_guard(&registry, &params, &session_id),
     };
 
     // #12707: instruction-file warnings go to the session event log.
@@ -1082,6 +1083,32 @@ async fn finish_with_failure(registry: &SessionRegistry, session_id: &str, messa
         .await; // #12518
     let _ = registry.finish(session_id, SessionStatus::Failed);
     registry.finish_execution(session_id);
+}
+
+/// The pm-guard of one run: one for a tm-managed session, none otherwise.
+///
+/// Why (#12707): a managed session reused by its strict `session_id` arrives
+/// with no `managed_session_id`, and must be guarded all the same.
+/// What: the managed id `task.run` carried, else the session's own id when
+/// the registry records it as managed. The top-level agent's gate id is
+/// `pm-<session_id>`.
+/// Test: `a_managed_session_reused_by_session_id_is_guarded`,
+/// `an_unmanaged_session_runs_without_a_guard`.
+fn run_pm_guard(
+    registry: &SessionRegistry,
+    params: &TaskRunParams,
+    session_id: &str,
+) -> Option<Arc<crate::permissions::PmGuard>> {
+    let managed = params.managed_session_id.clone().or_else(|| {
+        registry
+            .is_managed(session_id)
+            .then(|| session_id.to_string())
+    })?;
+    let guard = crate::permissions::PmGuard::new(managed, format!("pm-{session_id}"));
+    Some(Arc::new(match &params.pm_guard_path {
+        Some(path) => guard.with_search_path(path.clone()),
+        None => guard,
+    }))
 }
 
 #[cfg(test)]

@@ -25,9 +25,11 @@ const TOP_LEVEL: &str = "pm-0b8f6a52";
 const TM_REASON: &str =
     "tm pm-guard: pushing to main is refused [policy GP-999 test-push; source: #12707]";
 
-/// A `bash` tool that counts its executions instead of running anything.
+/// A `bash` tool that counts its executions and records each command
+/// instead of running anything.
 struct CountingBash {
     calls: Arc<AtomicUsize>,
+    commands: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 #[async_trait]
@@ -51,8 +53,13 @@ impl ToolExecutor for CountingBash {
         })
     }
 
-    async fn execute(&self, _args: Value) -> ToolResult {
+    async fn execute(&self, args: Value) -> ToolResult {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let command = args["command"].as_str().unwrap_or_default().to_string();
+        self.commands
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(command);
         ToolResult::ok("bash: ran")
     }
 }
@@ -86,10 +93,21 @@ fn guard_in(dir: &Path) -> PmGuard {
 /// A loop over [bash PUSH, stop] with a counting `bash`, gated by a headless
 /// gate for the top-level agent, carrying `guard` when given.
 fn guarded_loop(guard: Option<PmGuard>) -> (AgentLoop, Arc<ScriptedLlm>, Arc<AtomicUsize>) {
+    let (agent, llm, calls, _) = recorded_loop(guard);
+    (agent, llm, calls)
+}
+
+/// The commands the counting `bash` ran.
+type Ran = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// [`guarded_loop`], also returning the commands `bash` ran (#12707).
+fn recorded_loop(guard: Option<PmGuard>) -> (AgentLoop, Arc<ScriptedLlm>, Arc<AtomicUsize>, Ran) {
     let calls = Arc::new(AtomicUsize::new(0));
+    let commands: Ran = Arc::default();
     let mut registry = ToolRegistry::new();
     registry.register(Arc::new(CountingBash {
         calls: Arc::clone(&calls),
+        commands: Arc::clone(&commands),
     }));
     let llm = Arc::new(ScriptedLlm::from_json(&[
         bash_call_response("call-1", PUSH),
@@ -107,7 +125,7 @@ fn guarded_loop(guard: Option<PmGuard>) -> (AgentLoop, Arc<ScriptedLlm>, Arc<Ato
     );
     let agent = make_loop(llm.clone(), Arc::new(registry), AgentLoopConfig::default())
         .with_permission_gate(Arc::new(gate));
-    (agent, llm, calls)
+    (agent, llm, calls, commands)
 }
 
 /// Run `agent` and return the tool-result text fed back to the model.
@@ -249,4 +267,83 @@ async fn unmanaged_loop_dispatches_without_a_guard() {
     let (agent, llm, calls) = guarded_loop(None);
     let result = run_and_read_result(agent, &llm).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1, "{result:?}");
+}
+
+/// tm's lease rule (#8261) in `rewrite_response`'s shape: no decision, the
+/// command wrapped in `tm build-lease`.
+const LEASED: &str = "tm build-lease -- git push origin HEAD:main";
+
+/// Run a managed loop whose stub `tm` prints `stdout`; return what ran and
+/// the tool result the model got.
+async fn run_with_tm_output(stdout: &str) -> (Vec<String>, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    recording_stub(dir.path(), stdout);
+    let (agent, llm, _, commands) = recorded_loop(Some(guard_in(dir.path())));
+    agent
+        .run("system", "task")
+        .await
+        .expect("a refused call must not abort the loop");
+    let result = llm
+        .requests()
+        .into_iter()
+        .flatten()
+        .filter(|m| m.role == "tool")
+        .filter_map(|m| m.content.clone())
+        .next()
+        .unwrap_or_default();
+    let ran = commands.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    (ran, result)
+}
+
+/// (#12707, H3) A lease rewrite runs the rewritten command, as Claude Code
+/// does, never the original.
+/// Test: this test.
+#[tokio::test]
+async fn a_lease_rewrite_runs_the_rewritten_command() {
+    let rewrite = format!(
+        r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","updatedInput":{{"command":"{LEASED}"}}}}}}"#
+    );
+    let (ran, result) = run_with_tm_output(&rewrite).await;
+    assert_eq!(ran, vec![LEASED.to_string()], "{result:?}");
+}
+
+/// (#12707, H3) A deny alongside a rewrite still denies.
+/// Test: this test.
+#[tokio::test]
+async fn a_tm_rewrite_with_deny_still_denies() {
+    let deny = format!(
+        r#"{{"hookSpecificOutput":{{"permissionDecision":"deny","permissionDecisionReason":"{TM_REASON}","updatedInput":{{"command":"{LEASED}"}}}}}}"#
+    );
+    let (ran, result) = run_with_tm_output(&deny).await;
+    assert!(ran.is_empty(), "{ran:?}");
+    assert!(result.contains(TM_REASON), "{result:?}");
+}
+
+/// (#12707, H3) A rewrite tcode cannot apply faithfully refuses the call
+/// with a reason that names the guard.
+/// Test: this test.
+#[tokio::test]
+async fn an_unappliable_rewrite_is_refused() {
+    let rewrite = format!(
+        r#"{{"hookSpecificOutput":{{"updatedInput":{{"command":"{LEASED}","run_in_background":true}}}}}}"#
+    );
+    let (ran, result) = run_with_tm_output(&rewrite).await;
+    assert!(ran.is_empty(), "{ran:?}");
+    assert!(result.contains(FAIL_CLOSED_PREFIX), "{result:?}");
+    assert!(result.contains("tm hook --pm-guard"), "{result:?}");
+}
+
+/// (#12707, M1) A tm `ask` in a run no client can answer is refused, never
+/// treated as an allow.
+/// Test: this test.
+#[tokio::test]
+async fn a_headless_ask_is_refused() {
+    let ask = r#"{"hookSpecificOutput":{"permissionDecision":"ask","permissionDecisionReason":"confirm the push"}}"#;
+    let (ran, result) = run_with_tm_output(ask).await;
+    assert!(ran.is_empty(), "{ran:?}");
+    assert!(
+        result.contains(crate::permissions::gate::PM_GUARD_HEADLESS_ASK),
+        "{result:?}"
+    );
+    assert!(result.contains("confirm the push"), "{result:?}");
 }

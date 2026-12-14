@@ -453,6 +453,10 @@ async fn task_run_with_permissions(
                 },
             )?;
             effective_no_delegate = existing.no_delegate;
+            // #12707: adopted under a managed id, so later runs are guarded.
+            if managed.is_some() {
+                registry.mark_managed(&existing.id);
+            }
             existing.id
         }
         None => {
@@ -526,6 +530,7 @@ async fn task_run_with_permissions(
         permission_mode: crate::permissions::PermissionMode::resolve(None),
         // #12707: a tm-managed run is checked by tm's pm-guard.
         managed_session_id: managed.clone(),
+        pm_guard_path: None,
         // #8031: a single-agent run. #8184: on the reuse path this is the
         // SESSION's persisted shape (the guard above rejects a call that
         // would differ), on the mint path this call's own param, which the

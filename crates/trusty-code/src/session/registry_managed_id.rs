@@ -48,6 +48,8 @@ impl SessionRegistry {
         binding: ProjectBinding,
         no_delegate: bool,
     ) -> Result<Session, RpcError> {
+        // #12707: a caller-chosen id is a tm-managed id (`create_with_id`).
+        let managed = id.is_some();
         let session = {
             let mut sessions = self.lock();
             let id = match id {
@@ -77,7 +79,9 @@ impl SessionRegistry {
                 result: None,
                 no_delegate,
             };
-            sessions.insert(id, SessionEntry::fresh(session.clone()));
+            let mut entry = SessionEntry::fresh(session.clone());
+            entry.managed = managed;
+            sessions.insert(id, entry);
             session
         };
         let id = session.id.clone();
@@ -94,6 +98,24 @@ impl SessionRegistry {
         self.transition(&id, SessionStatus::Running);
         Ok(self.status(&id).unwrap_or(session))
     }
+
+    /// Record that `id` was adopted under a tm-managed id (#12707).
+    ///
+    /// Why: a later `task.run` may name the session by its strict
+    /// `session_id`; the run must still be checked by tm's pm-guard.
+    /// What: sets the entry's flag; an unknown id is a no-op.
+    /// Test: `task::executor::tests::a_managed_session_reused_by_session_id_is_guarded`.
+    pub(crate) fn mark_managed(&self, id: &str) {
+        if let Some(entry) = self.lock().get_mut(id) {
+            entry.managed = true;
+        }
+    }
+
+    /// Whether `id` was minted, adopted or restored under a tm-managed id.
+    /// Test: `task::executor::tests::a_managed_session_reused_by_session_id_is_guarded`.
+    pub fn is_managed(&self, id: &str) -> bool {
+        self.lock().get(id).is_some_and(|entry| entry.managed)
+    }
 }
 
 impl SessionEntry {
@@ -102,6 +124,7 @@ impl SessionEntry {
     pub(super) fn fresh(session: Session) -> Self {
         Self {
             session,
+            managed: false,
             seq: 0,
             ring: VecDeque::new(),
             attachments: HashMap::new(),

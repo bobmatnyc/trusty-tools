@@ -462,6 +462,8 @@ async fn create(
             p.workstream_id.as_deref(),
             shape,
         )?;
+        // #12707: adopted under a managed id, so every run on it is guarded.
+        registry.mark_managed(&existing.id);
         return Ok(json!(existing));
     }
     let managed_id = managed.clone();

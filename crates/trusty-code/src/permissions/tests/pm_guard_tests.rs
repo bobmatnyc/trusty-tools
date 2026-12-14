@@ -9,7 +9,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::permissions::pm_guard::{PmGuard, PmGuardError, Verdict, claude_calls, interpret};
+use crate::permissions::pm_guard::{
+    PmGuard, PmGuardError, Verdict, claude_calls, interpret, rewritten_args,
+};
 
 const DENY: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"tm pm-guard: no [policy GP-005 destructive-delete; source: #4031]"}}"#;
 
@@ -28,18 +30,43 @@ fn interpret_reads_the_claude_code_hook_contract() {
         (Some(0), "  \n", "", Some(Verdict::Allow)),
         // tm's deny envelope.
         (Some(0), DENY, "", deny(tm_reason)),
-        // Context or a rewrite decides nothing; `ask`/`allow` are not refusals.
+        // Context decides nothing.
         (
             Some(0),
             r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"note"}}"#,
             "",
             Some(Verdict::Allow),
         ),
+        // #12707: an `ask` is an ask, a rewrite is a rewrite, a deny wins.
+        (
+            Some(0),
+            r#"{"hookSpecificOutput":{"permissionDecision":"ask","permissionDecisionReason":"confirm"}}"#,
+            "",
+            Some(Verdict::Ask("confirm".to_string())),
+        ),
         (
             Some(0),
             r#"{"hookSpecificOutput":{"permissionDecision":"ask","updatedInput":{"command":"x"}}}"#,
             "",
-            Some(Verdict::Allow),
+            Some(Verdict::Rewrite {
+                input: json!({"command": "x"}),
+                ask: Some("tm pm-guard asked for approval and gave no reason".to_string()),
+            }),
+        ),
+        (
+            Some(0),
+            r#"{"hookSpecificOutput":{"updatedInput":{"command":"x"}}}"#,
+            "",
+            Some(Verdict::Rewrite {
+                input: json!({"command": "x"}),
+                ask: None,
+            }),
+        ),
+        (
+            Some(0),
+            r#"{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"no","updatedInput":{"command":"x"}}}"#,
+            "",
+            deny("no"),
         ),
         // The legacy top-level form Claude Code still honours.
         (
@@ -167,16 +194,49 @@ fn claude_calls_maps_tcode_tools_to_claude_code_names() {
     }
 }
 
-/// A run gets a guard only when it is tm-managed; unmanaged runs keep their
-/// behaviour and never spawn `tm`.
+/// #12707: only a `bash` rewrite that changes `command` alone is applied;
+/// an unchanged input is no rewrite; anything else refuses the call.
 /// Test: this test.
 #[test]
-fn only_a_managed_session_gets_a_guard() {
-    assert!(PmGuard::for_managed_session(None, "pm-s").is_none());
-    assert!(
-        PmGuard::for_managed_session(Some("0b8f6a52-1c3d-4e5f-8a9b-0c1d2e3f4a5b"), "pm-s")
-            .is_some()
+fn rewritten_args_applies_only_a_bash_command_change() {
+    let args = json!({"command": "cargo test -p x", "timeout_secs": 600});
+    let sent = json!({"command": "cargo test -p x"});
+    let lease = json!({"command": "tm build-lease -- cargo test -p x"});
+    assert_eq!(
+        rewritten_args("bash", &args, &sent, &lease).ok(),
+        Some(Some(
+            json!({"command": "tm build-lease -- cargo test -p x", "timeout_secs": 600})
+        ))
     );
+    assert_eq!(rewritten_args("bash", &args, &sent, &sent).ok(), Some(None));
+    let refused: &[(&str, Value, Value)] = &[
+        // Another tool's rewrite.
+        (
+            "write_file",
+            json!({"file_path": "a"}),
+            json!({"file_path": "b"}),
+        ),
+        // A field tcode did not send, or one it sent changed.
+        (
+            "bash",
+            sent.clone(),
+            json!({"command": "y", "run_in_background": true}),
+        ),
+        (
+            "bash",
+            json!({"command": "x", "k": 1}),
+            json!({"command": "y", "k": 2}),
+        ),
+        // No string command; not an object.
+        ("bash", sent.clone(), json!({"command": 7})),
+        ("bash", sent.clone(), json!("tm build-lease")),
+    ];
+    for (tool, sent, updated) in refused {
+        match rewritten_args(tool, &args, sent, updated) {
+            Err(PmGuardError::UnappliableRewrite(_)) => {}
+            other => panic!("{tool} {updated} must be refused, got {other:?}"),
+        }
+    }
 }
 
 /// The top-level agent's call carries no agent identity; a delegated agent's

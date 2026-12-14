@@ -66,6 +66,9 @@ pub const DEFAULT_RING_CAPACITY: usize = 1000;
 /// background execution state + last completed run's outcome.
 struct SessionEntry {
     session: Session,
+    /// #12707: minted, adopted or restored under a tm-managed id, so every
+    /// run on it is checked by tm's pm-guard, whichever field named it.
+    managed: bool,
     /// Last-assigned per-session sequence number; the next event gets
     /// `seq + 1`. Starts at `0` so the first recorded event is `seq = 1`.
     seq: u64,
