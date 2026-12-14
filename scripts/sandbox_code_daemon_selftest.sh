@@ -50,6 +50,17 @@
 #                 no pid that held the fake key survives
 #     tm-bin*     (#12707) TM_BIN puts <dir>/bin/tm on the daemon PATH; a
 #                 missing or non-executable TM_BIN refuses
+#     with-memory* (#12707 G2) a stub trusty-memory (a test-owned process
+#                 serving palace_info on its socket): with no flag the daemon
+#                 keeps the unserved memory socket and no <dir>/memory is made;
+#                 --with-memory points TRUSTY_MEMORY_SOCKET at a live socket
+#                 under <dir>/memory that answers palace_info, gives the memory
+#                 no caller secret, and --stop ends both; after a KILLed
+#                 launcher --stop still ends both; a daemon that dies at start
+#                 takes the memory with it; a memory that dies at start refuses
+#                 before the daemon starts; a foreign recorded memory pid and a
+#                 symlinked <dir>/memory refuse, and a lookalike decoy outside
+#                 the sandbox is never signalled
 #
 # Usage: ./scripts/sandbox_code_daemon_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -517,6 +528,165 @@ for t in "$WORK/tmbin/missing" "$WORK/tmbin/noexec" "$WORK/tmbin"; do
   [ "$rc" -eq 1 ] || fail "tm-bin-refused $t (exit $rc, want 1)"
   case "$out14" in *"refused: TM_BIN is not an executable file: $t"*) ;; *) fail "tm-bin-refused $t (no refusal): $out14" ;; esac
 done
+
+# --- with-memory-* (#12707 G2): a sandbox trusty-memory beside the daemon ---
+# A stub trusty-memory: a bash process (argv `<x>/bin/trusty-memory serve
+# --foreground`, the token sandbox_memory_daemon.sh checks) that records its
+# env and pid and serves newline-framed JSON-RPC on the socket the real daemon
+# binds, answering every call with `palace not found` as trusty-memory does
+# for an unknown palace. A test-owned process only; no real daemon starts.
+MSTUB="$WORK/bin/trusty-memory"
+cat > "$MSTUB" <<MSTUB_EOF
+#!/bin/bash
+env > "\$HOME/../mem.env"
+echo "\$\$" > "\$HOME/../mem.pid"
+"$PY" -I -c 'import json, os, socket
+d = os.path.join(os.environ["TRUSTY_DATA_DIR_OVERRIDE"], "trusty-memory")
+os.makedirs(d, exist_ok=True)
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.join(d, "trusty-memory.sock"))
+s.listen(4)
+log = os.path.join(os.environ["HOME"], "..", "mem.requests")
+while True:
+    c, _ = s.accept()
+    buf = b""
+    while b"\n" not in buf:
+        part = c.recv(65536)
+        if not part:
+            break
+        buf += part
+    with open(log, "a") as f:
+        f.write(buf.decode(errors="replace").strip() + "\n")
+    try:
+        rid = json.loads(buf).get("id")
+    except ValueError:
+        rid = None
+    reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32004, "message": "palace not found"}}
+    c.sendall((json.dumps(reply) + "\n").encode())
+    c.close()' &
+kid=\$!
+trap 'kill "\$kid" 2>/dev/null; exit 0' TERM INT
+wait "\$kid"
+MSTUB_EOF
+chmod +x "$MSTUB"
+# mem_probe SOCKET: 0 when SOCKET answers tools/call palace_info with JSON-RPC.
+mem_probe() {
+  "$PY" -I -c 'import json, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.sendall(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"palace_info\",\"arguments\":{\"palace\":\"selftest\"}}}\n")
+s.shutdown(socket.SHUT_WR)
+buf = b""
+while b"\n" not in buf:
+    part = s.recv(65536)
+    if not part:
+        break
+    buf += part
+r = json.loads(buf)
+sys.exit(0 if r.get("jsonrpc") == "2.0" and ("result" in r or "error" in r) else 1)' "$1" 2>/dev/null
+}
+# gone PID: PID is dead or an unreaped zombie.
+gone() {
+  local st
+  st="$(ps -p "$1" -o stat= 2>/dev/null || true)"
+  case "$st" in ''|Z*) return 0 ;; *) return 1 ;; esac
+}
+# A decoy outside every sandbox whose argv looks like a memory daemon's. No
+# case may signal it; the trap at the top does not cover it, so it is ended here.
+mkdir -p "$WORK/decoy/bin"
+printf '#!/bin/sh\nwhile :; do sleep 1; done\n' > "$WORK/decoy/bin/trusty-memory"
+chmod +x "$WORK/decoy/bin/trusty-memory"
+"$WORK/decoy/bin/trusty-memory" serve --foreground &
+MDECOY=$!
+trap 'kill "$MDECOY" 2>/dev/null || :; cleanup' EXIT
+
+# with-memory-off: no flag keeps the unreachable memory socket and makes no
+# <dir>/memory (D2's run above).
+grep -qx "TRUSTY_MEMORY_SOCKET=$D2/no-memory-daemon.sock" "$D2/stub.env" || fail "with-memory-off (daemon TRUSTY_MEMORY_SOCKET: $(grep '^TRUSTY_MEMORY_SOCKET=' "$D2/stub.env" 2>/dev/null))"
+[ ! -e "$D2/memory" ] || fail "with-memory-off (<dir>/memory was created)"
+case "$OUT1" in *"memory"*"sandbox_memory_daemon"*) fail "with-memory-off (dry run names a sandbox memory)" ;; esac
+
+# with-memory-dry-run: names the sandbox socket and the memory launcher, and
+# creates and starts nothing.
+D16="$WORK/d16"; mkdir -p "$D16"
+rc=0; out16="$("$LAUNCHER" --bin "$STUB" --dir "$D16" --with-memory --memory-bin "$MSTUB" --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "with-memory-dry-run (exit $rc): $out16"
+case "$out16" in *"TRUSTY_MEMORY_SOCKET=$D16/memory/data/trusty-memory/trusty-memory.sock"$'\n'*) ;; *) fail "with-memory-dry-run (socket): $out16" ;; esac
+case "$out16" in *"sandbox_memory_daemon.sh --bin $MSTUB --dir $D16/memory"*) ;; *) fail "with-memory-dry-run (no memory launch line): $out16" ;; esac
+[ ! -e "$D16/memory" ] && [ ! -e "$D16/home" ] || fail "with-memory-dry-run (the dry run created a dir)"
+rc=0; "$LAUNCHER" --bin "$STUB" --dir "$D16" --memory-bin "$MSTUB" --dry-run >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "with-memory-bin-alone (--memory-bin without --with-memory: exit $rc, want 2)"
+
+# with-memory: the daemon's TRUSTY_MEMORY_SOCKET is a live socket under
+# <dir>/memory that answers palace_info; the memory got no caller secret; the
+# launcher probed it before starting the daemon; --stop ends both.
+D17="$WORK/d17"; mkdir -p "$D17"
+MS17="$D17/memory/data/trusty-memory/trusty-memory.sock"
+start_stubbed "$WORK/run17.out" "$D17" --with-memory --memory-bin "$MSTUB"
+grep -q "serving socket" "$WORK/run17.out" || fail_out "with-memory (no socket)" "$WORK/run17.out"
+grep -qx "TRUSTY_MEMORY_SOCKET=$MS17" "$D17/stub.env" 2>/dev/null || fail "with-memory (daemon TRUSTY_MEMORY_SOCKET: $(grep '^TRUSTY_MEMORY_SOCKET=' "$D17/stub.env" 2>/dev/null))"
+[ -S "$MS17" ] || fail "with-memory (no socket at $MS17)"
+mem_probe "$MS17" || fail "with-memory (the sandbox memory does not answer palace_info)"
+grep -q '"palace_info"' "$D17/memory/mem.requests" 2>/dev/null || fail "with-memory (the launcher did not probe palace_info)"
+grep -qx "TRUSTY_DATA_DIR_OVERRIDE=$D17/memory/data" "$D17/memory/mem.env" 2>/dev/null || fail "with-memory (memory data dir override)"
+grep -qx "HOME=$D17/memory/home" "$D17/memory/mem.env" 2>/dev/null || fail "with-memory (memory HOME)"
+grep -qE 'fake-gh|fake-or|fake-tg|GITHUB_TOKEN|OPENROUTER|TELEGRAM' "$D17/memory/mem.env" 2>/dev/null && fail "with-memory (a caller secret reached the memory)"
+c17="$(cat "$D17/stub.pid" 2>/dev/null || true)"
+m17="$(cat "$D17/memory/mem.pid" 2>/dev/null || true)"
+"$LAUNCHER" --stop "$D17" > "$WORK/stop17.out" 2>&1 || fail_out "with-memory-stop (--stop failed)" "$WORK/stop17.out"
+wait "$SS_PID" 2>/dev/null || true
+for p in $c17 $m17; do gone "$p" || fail "with-memory-stop (pid $p is alive after --stop)"; done
+[ -n "$c17" ] && [ -n "$m17" ] || fail "with-memory-stop (no pid recorded: daemon [$c17], memory [$m17])"
+[ ! -f "$D17/sandbox.pid" ] && [ ! -f "$D17/memory/sandbox.pid" ] || fail "with-memory-stop (a pidfile was kept)"
+gone "$MDECOY" && fail "with-memory-stop (the decoy outside the sandbox was signalled)"
+
+# with-memory-kill: the launcher dies by KILL (no teardown runs); --stop DIR
+# still ends the daemon and the memory, by their recorded pids.
+D18="$WORK/d18"; mkdir -p "$D18"
+start_stubbed "$WORK/run18.out" "$D18" --with-memory --memory-bin "$MSTUB"
+grep -q "serving socket" "$WORK/run18.out" || fail_out "with-memory-kill (no socket)" "$WORK/run18.out"
+kill -KILL "$SS_PID" 2>/dev/null || true
+wait "$SS_PID" 2>/dev/null || true
+c18="$(cat "$D18/stub.pid" 2>/dev/null || true)"
+m18="$(cat "$D18/memory/mem.pid" 2>/dev/null || true)"
+[ -n "$c18" ] && ! gone "$c18" && [ -n "$m18" ] && ! gone "$m18" || fail "with-memory-kill (daemon [$c18] or memory [$m18] not running after the KILL)"
+"$LAUNCHER" --stop "$D18" > "$WORK/stop18.out" 2>&1 || fail_out "with-memory-kill (--stop failed)" "$WORK/stop18.out"
+for p in $c18 $m18; do gone "$p" || fail "with-memory-kill (pid $p orphaned after --stop)"; done
+
+# with-memory-daemon-fails: a daemon that exits at start takes the memory
+# with it; nothing is left running.
+printf '#!/bin/sh\nexit 3\n' > "$WORK/bin/tcode-dies"; chmod +x "$WORK/bin/tcode-dies"
+D19="$WORK/d19"; mkdir -p "$D19"
+run_bounded "$WORK/run19.out" --bin "$WORK/bin/tcode-dies" --dir "$D19" --with-memory --memory-bin "$MSTUB"
+[ "$RB_RC" -eq 3 ] || fail_out "with-memory-daemon-fails (exit $RB_RC, want 3)" "$WORK/run19.out"
+m19="$(cat "$D19/memory/mem.pid" 2>/dev/null || true)"
+[ -n "$m19" ] || fail "with-memory-daemon-fails (the memory never started)"
+for p in $m19; do gone "$p" || fail "with-memory-daemon-fails (memory pid $p orphaned)"; done
+[ ! -f "$D19/memory/sandbox.pid" ] || fail "with-memory-daemon-fails (memory sandbox.pid kept)"
+
+# with-memory-memory-fails: a memory that exits at start refuses with exit 1
+# before the daemon starts.
+printf '#!/bin/sh\nexit 1\n' > "$WORK/bin/tmem-dies"; chmod +x "$WORK/bin/tmem-dies"
+D20="$WORK/d20"; mkdir -p "$D20"
+run_bounded "$WORK/run20.out" --bin "$STUB" --dir "$D20" --with-memory --memory-bin "$WORK/bin/tmem-dies"
+[ "$RB_RC" -eq 1 ] || fail_out "with-memory-memory-fails (exit $RB_RC, want 1)" "$WORK/run20.out"
+grep -q "refused: the sandbox trusty-memory" "$WORK/run20.out" || fail_out "with-memory-memory-fails (no refusal line)" "$WORK/run20.out"
+[ ! -e "$D20/stub.env" ] || fail "with-memory-memory-fails (the daemon started)"
+
+# with-memory-stop-foreign: a recorded memory pid that is not this sandbox's
+# memory, and a <dir>/memory symlinked to the decoy's dir, both refuse with
+# exit 1 and signal nothing.
+D21="$WORK/d21"; mkdir -p "$D21/memory"
+echo "$MDECOY" > "$D21/memory/sandbox.pid"
+rc=0; "$LAUNCHER" --stop "$D21" > "$WORK/stop21.out" 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || fail_out "with-memory-stop-foreign (exit $rc, want 1)" "$WORK/stop21.out"
+D22="$WORK/d22"; mkdir -p "$D22"
+ln -s "$WORK/decoy" "$D22/memory"
+echo "$MDECOY" > "$WORK/decoy/sandbox.pid"
+rc=0; "$LAUNCHER" --stop "$D22" > "$WORK/stop22.out" 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || fail_out "with-memory-stop-symlink (exit $rc, want 1)" "$WORK/stop22.out"
+gone "$MDECOY" && fail "with-memory-stop-foreign (the decoy outside the sandbox was signalled)"
 
 if [ -n "$FAILED" ]; then
   echo "sandbox_code_daemon_selftest: FAILED:$FAILED" >&2
