@@ -42,6 +42,37 @@ pub fn build_id() -> &'static str {
     env!("TRUSTY_MPM_BUILD_ID")
 }
 
+/// The short git commit this binary was built from, when the build knew it.
+///
+/// Why: #13522 — semver alone cannot match an installed build to a commit.
+/// What: reads the `TRUSTY_MPM_GIT_COMMIT` that `build.rs` emits only when it
+/// found a commit, so `None` means "no git checkout and no packaged VCS info".
+/// Test: `version_names_the_compiled_in_commit`.
+pub fn git_commit() -> Option<&'static str> {
+    option_env!("TRUSTY_MPM_GIT_COMMIT")
+}
+
+/// The `--version` text for a crate version and an optional build commit.
+///
+/// Why: #13522 — `tm --version` must name the build commit next to the version.
+/// What: `"<version> (<commit>)"`, or the bare version when the commit is
+/// absent or empty; never a placeholder such as `unknown`.
+/// Test: `version_label_appends_the_commit_in_parentheses`,
+/// `version_label_is_the_bare_version_without_a_commit`.
+pub fn version_label(version: &str, commit: Option<&str>) -> String {
+    match commit.filter(|c| !c.is_empty()) {
+        Some(commit) => format!("{version} ({commit})"),
+        None => version.to_owned(),
+    }
+}
+
+/// This binary's `--version` text: the crate version plus [`git_commit`].
+/// Test: `version_names_the_compiled_in_commit`.
+pub fn version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| version_label(env!("CARGO_PKG_VERSION"), git_commit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +121,35 @@ mod tests {
             id.chars().all(|c| c.is_ascii_digit()),
             "build id should be a decimal counter, got `{id}`"
         );
+    }
+
+    /// #13522: a build that knows its commit names it after the version, the
+    /// shape `tm --version` prints (`trusty-mpm 1.16.2 (67a884f16116)`).
+    #[test]
+    fn version_label_appends_the_commit_in_parentheses() {
+        assert_eq!(
+            version_label("1.16.2", Some("67a884f16116")),
+            "1.16.2 (67a884f16116)"
+        );
+    }
+
+    /// #13522: no commit (a source tree with no git and no packaged VCS info)
+    /// prints the bare version, with no placeholder such as `unknown`.
+    #[test]
+    fn version_label_is_the_bare_version_without_a_commit() {
+        assert_eq!(version_label("1.16.2", None), "1.16.2");
+        assert_eq!(version_label("1.16.2", Some("")), "1.16.2");
+    }
+
+    /// #13522: the label `tm --version` prints is the crate version plus
+    /// whatever commit `build.rs` compiled in, and that commit is hex.
+    #[test]
+    fn version_names_the_compiled_in_commit() {
+        let version = version();
+        assert!(version.starts_with(env!("CARGO_PKG_VERSION")), "{version}");
+        if let Some(commit) = git_commit() {
+            assert!(commit.chars().all(|c| c.is_ascii_hexdigit()), "{commit}");
+            assert!(version.ends_with(&format!(" ({commit})")), "{version}");
+        }
     }
 }
