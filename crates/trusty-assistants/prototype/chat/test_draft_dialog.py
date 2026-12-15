@@ -33,6 +33,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -68,8 +69,57 @@ class DraftsHandler(FakeHandler):
         self._reply(200, body)
 
 
+ASK_SECS = 5.0  # a console ask longer than this ends in BackendError, never a wait of ASK_TIMEOUT (180 s)
+TURN_SECS = 20.0  # a whole turn (post plus stream read) longer than this fails the test
+
+
+def bound_ask(case: unittest.TestCase) -> None:
+    """Cap the console ask at ``ASK_SECS`` for this test."""
+    patcher = mock.patch.object(console_backend, "ASK_TIMEOUT", ASK_SECS)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
+class BoundedLiveCase(LiveCase):
+    """``LiveCase`` whose every wait is bounded, so a stalled console fails fast instead of hanging.
+
+    Why: ``LiveCase.turn`` (test_live.py:120) reads the stream with a 10 s socket timeout, but the
+    server sends a ``keepalive`` every 5 s while the ask runs (turn_stream.py:62, :150), which resets
+    that timeout, and the ask itself waits up to ``ASK_TIMEOUT`` 180 s (console_backend.py:43). A
+    console that never answers held a turn open for minutes.
+    What: the ask is capped at ``ASK_SECS``; no keepalive is sent inside ``TURN_SECS``, so the
+    socket timeout holds; the read runs on a thread joined with a ``TURN_SECS`` deadline.
+    """
+
+    def setUp(self) -> None:
+        bound_ask(self)
+        super().setUp()
+        self.srv.keepalive_secs = TURN_SECS * 2  # type: ignore[attr-defined]
+
+    def turn(self, text: str = "what is on this week?") -> list[tuple[str, dict]]:
+        got: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                got["events"] = LiveCase.turn(self, text)
+            except BaseException as e:  # noqa: BLE001 - re-raised on the test's thread
+                got["error"] = e
+
+        worker = threading.Thread(target=run, name="draft-turn", daemon=True)
+        worker.start()
+        worker.join(TURN_SECS)
+        if worker.is_alive():
+            self.fail(f"the turn did not end within {TURN_SECS:.0f} s")
+        if "error" in got:
+            raise got["error"]
+        return got["events"]
+
+
 class AskDraftsTests(unittest.TestCase):
     """``ask()`` keeps the reply's ``drafts`` unchanged and never invents one."""
+
+    def setUp(self) -> None:
+        bound_ask(self)
 
     def ask(self, drafts: Any) -> Any:
         fake = FakeConsole()
@@ -92,7 +142,7 @@ class AskDraftsTests(unittest.TestCase):
                 self.assertEqual((str(got), got.drafts), (FAKE_ANSWER, []))
 
 
-class StreamDraftsTests(LiveCase):
+class StreamDraftsTests(BoundedLiveCase):
     """``emit_live`` sends one ``drafts`` event after the text, only for a non-empty list."""
 
     def setUp(self) -> None:
@@ -114,7 +164,7 @@ class StreamDraftsTests(LiveCase):
                 self.assertEqual(self.events_for(drafts), [("chunk", {"text": FAKE_ANSWER}), ("done", {})])
 
 
-class NoSendTests(LiveCase):
+class NoSendTests(BoundedLiveCase):
     """No server path sends, proposes, or stores a draft: each check goes red if one did."""
 
     def setUp(self) -> None:
