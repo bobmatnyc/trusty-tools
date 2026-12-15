@@ -194,8 +194,8 @@ fn session_token_is_stable_per_instance() {
     assert_eq!(post(&a.dash, "/api/remind", bad, Some("")), stale);
 }
 
-/// AC1: no token, every write route 403 and no file changes; the cancel is
-/// 403 even with a valid token (it moves to PR3c).
+/// AC1: no token, every write route 403 and no file changes. #12717 PR3c-1:
+/// with a valid token the cancel passes the guard to its body check (400).
 #[test]
 fn writes_without_a_token_change_nothing() {
     let r = rig();
@@ -214,10 +214,11 @@ fn writes_without_a_token_change_nothing() {
     let cancel = r#"{"repo": "org-a/alpha", "id": "1"}"#;
     assert_eq!(post(&r.dash, "/api/build/cancel", cancel, None).0, 403);
     let t = token(&r.dash);
+    let bad = r#"{"repo": "org-a/alpha", "id": "1a"}"#;
     assert_eq!(
-        post(&r.dash, "/api/build/cancel", cancel, Some(&t)).0,
-        403,
-        "cancel stays refused with a valid token"
+        post(&r.dash, "/api/build/cancel", bad, Some(&t)).0,
+        400,
+        "a valid token reaches the cancel's body check"
     );
     assert_eq!(snapshot(&r.il), il, "the IL changed");
     assert_eq!(snapshot(&r.store), store, "the store changed");
