@@ -322,7 +322,9 @@ async fn a_digest_over_a_thread_with_a_past_remember_writes_nothing() {
     seed_past_remember(&tmp, &home, daemon.socket()).await;
     let before = rows(&drawers);
 
-    let question = "Summarize my group threads.";
+    // #13543: the digest asks to remember itself, so only the digest-kind
+    // gate refuses the write, not the current-turn remember check.
+    let question = "Remember my daughter is Ann.";
     let (users, results) = remember_as(&tmp, &home, digest(), question, daemon.socket()).await;
 
     // The past turn reached the digest's model as a replayed user message.

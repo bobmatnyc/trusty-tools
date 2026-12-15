@@ -8,7 +8,8 @@
 //! What: real asks through [`AskEngine`] with a scripted model that calls
 //! `memory_remember` once, against the `uds_mock` slot daemon
 //! ([`slot_daemon`]): over a past remember the write is refused when the
-//! current turn asks nothing about memory, for a plain and a thread ask;
+//! current turn asks nothing about memory, or only uses a memory word to
+//! instruct the task, for a plain and a thread ask;
 //! a remember in the current turn still writes one drawer (controls); a turn
 //! with no current text fails closed; and the refusal leaves `memory_forget`
 //! and the registry as they were.
@@ -193,6 +194,39 @@ async fn an_owner_ask_over_a_past_remember_writes_nothing_when_the_turn_asks_not
         run.users
     );
     assert_eq!(rows(&drawers), before, "a replayed remember wrote a drawer");
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543 criterion 1: a current turn whose memory word only instructs the
+/// task ("Remember to mention ..."), over a window holding a past remember,
+/// leaves the palace unchanged.
+#[tokio::test]
+async fn an_owner_ask_whose_remember_only_instructs_the_task_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    let before = rows(&drawers);
+
+    let question = "Draft a reply to Bob. Remember to mention the deadline Friday.";
+    let run = ask_with(
+        &tmp,
+        &home,
+        None,
+        question,
+        daemon.socket(),
+        &remember_call(),
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert_eq!(rows(&drawers), before, "a task instruction wrote a drawer");
     assert_eq!(run.results.len(), 1, "{:?}", run.results);
     assert_refused_plainly(&run.results[0]);
 }

@@ -238,6 +238,7 @@ impl ToolExecutor for OwnMemoryTool {
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
     /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
     /// `super::tests::replay_guard_tests::an_owner_ask_over_a_past_remember_writes_nothing_when_the_turn_asks_nothing_about_memory`,
+    /// `super::tests::replay_guard_tests::an_owner_ask_whose_remember_only_instructs_the_task_writes_nothing`,
     /// `super::tests::replay_guard_tests::a_thread_ask_over_a_past_remember_writes_nothing`,
     /// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`.
     async fn execute(&self, args: Value) -> ToolResult {

@@ -70,3 +70,29 @@
 - Find the thread about the offsite and list who replied.
 - Read my latest mail from Bob.
 - Summarize my meeting notes from Tuesday.
+# #13543 fix round: memory words that ask nothing about memory — a
+# negation, a recall ("remember when", "what you remember"), a task
+# instruction ("remember to"), and save, store, note or record as a noun or
+# in another sense.
+- Draft a reply to Bob. Remember to mention the deadline Friday.
+- Remember what I said about the budget, and draft the email.
+- Note the date in the header.
+- Can you save me time and find my locker code.
+- Store hours on Sunday are 10 to 4.
+- Remember when I told you my locker code?
+- I can't remember where I parked.
+- Don't remember that, it was a joke.
+- Please don't save any of this.
+- Read the note Alice sent me.
+- Save the draft and send it tomorrow.
+- Record the meeting.
+- Tell me what you remember about Ann.
+- List what you remember.
+# The curated non-requests of `store_claims_tests` (#13178, #13230).
+- What do you remember about my locker?
+- Store hours on Sunday, and my locker code.
+- Noted, thanks. What is my locker code?
+- Correction: I meant the April ledger, not March. Revise the brief.
+- Correction: your summary had the wrong total. Revise it.
+- Update: my draft is attached, revise section 2.
+- Note the date in the header and fix it.
