@@ -81,6 +81,15 @@ static PROMISE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:will|shall|going\s+to|about\s+to|being|after|once|when|soon)\b|['’]ll\b")
         .expect("static regex")
 });
+/// A request or subjunctive marker: "I've requested", "I asked", "should be
+/// removed", "to be deleted". A sentence holding one asks for the forget and
+/// never confirms it; "has been removed" is no match (#13439).
+static REQUESTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\bI(?:['’]ve|\s+have)?\s+(?:requested|asked)\b|\bbe\s+(?:forgotten|deleted|removed|erased|cleared|done)\b",
+    )
+    .expect("static regex")
+});
 
 /// The forget schema the ask offers.
 /// Test: `super::tests::memory_forget_tests::the_owners_yes_forgets_every_listed_drawer`.
@@ -412,16 +421,21 @@ pub(crate) async fn settle(
 
 /// Whether the model's own words in `answer` say the forget is done.
 ///
+/// Why: a reply that says the forget is done must not get a second line,
+/// and one that only asked for it must still get [`FORGOTTEN`].
 /// What: a sentence of the answer, less a closing thread-name line, with no
-/// [`PROMISE`] marker anywhere in it, and a clause of it that holds a
-/// [`DONE_CLAIM`] word and no [`NEGATION`] word (#13439).
+/// [`PROMISE`] or [`REQUESTED`] marker anywhere in it, and a clause of it
+/// that holds a [`DONE_CLAIM`] word and no [`NEGATION`] word (#13439).
 /// Test: `super::tests::memory_forget_tests::a_confirmed_forget_is_stated_once_in_plain_words`,
-/// `tests::claims_done_reads_a_done_sentence_and_not_a_negated_one`.
+/// `super::tests::memory_forget_tests::a_confirmed_forget_the_reply_only_requested_gets_its_line`,
+/// `tests::claims_done_reads_a_done_sentence_and_not_a_negated_one`,
+/// `tests::claims_done_reads_a_requested_forget_as_not_done`.
 fn claims_done(answer: &str) -> bool {
     super::writing::split_name(answer)
         .0
         .split(['.', '!', '?', '\n'])
-        .filter(|sentence| !PROMISE.is_match(sentence))
+        // #13439: "I've requested it be removed" asks for the forget; it is no done claim.
+        .filter(|sentence| !PROMISE.is_match(sentence) && !REQUESTED.is_match(sentence))
         .flat_map(|sentence| sentence.split([',', ';']))
         .any(|clause| DONE_CLAIM.is_match(clause) && !NEGATION.is_match(clause))
 }
