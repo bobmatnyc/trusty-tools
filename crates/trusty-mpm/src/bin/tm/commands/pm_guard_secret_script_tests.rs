@@ -650,6 +650,62 @@ fn the_value_checks_skip_only_the_file_word_and_unread_arms_13183() {
     }
 }
 
+/// The awk line PR #13528 (3a0df0101677) put in `scripts/lib/run_or_cargo.sh`.
+const RUN_OR_CARGO_AWK_13531: &str = r#"    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$/) { print $i; exit } }')" || have="""#;
+
+/// Judge `line` as the one line of a bash script run as `bash v.sh`.
+fn eval_line_13531(line: &str) -> Option<String> {
+    let dir = tempfile::tempdir().expect("dir");
+    script(dir.path(), "v.sh", &format!("#!/bin/bash\n{line}\n"));
+    eval("bash v.sh", dir.path())
+}
+
+/// 🔴 REGRESSION (#13531): a bracket class in a single-quoted awk or sed
+/// program inside a double-quoted `$(…)` is regex text, not a glob.
+#[test]
+fn a_bracket_class_in_a_quoted_awk_program_in_a_substitution_allows_13531() {
+    for line in [
+        RUN_OR_CARGO_AWK_13531,
+        r#"have="$(x | awk '/[a-z.]*/')""#,
+        r#"have="$(x | sed 's/[a-z.]*//')""#,
+    ] {
+        assert_eq!(eval_line_13531(line), None, "`{line}` must allow");
+    }
+}
+
+/// #13531: a secret-file read in a substitution still refuses, glob or not,
+/// quoted or not, and beside a quoted awk program.
+#[test]
+fn a_secret_file_read_in_a_substitution_still_refuses_13531() {
+    for line in [
+        r#"have="$(cat ~/.ssh/id_*)""#,
+        r#"have="$(cat .env*)""#,
+        r#"have="$(cat ".env"*)""#,
+        r#"have="$(cat '.env')""#,
+        r#"have="$(cat .[e]nv)""#,
+        r#"have="$(cat ~/.ssh/id_[r]sa)""#,
+        r#"have="$(awk '{ print }' .env)""#,
+        r#"have="$(awk '{ print }' .[e]nv)""#,
+        r#"have="$(awk '{ print }' '.[e]nv')""#,
+        r#"have="$(awk '/[a-z]/' .e[n]v)""#,
+        r#"have="$(awk '.e[n]v' x; ls '.e[n]v')""#,
+        r#"have="$(awk '{ system("cat .e[n]v") }')""#,
+    ] {
+        assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+    }
+}
+
+/// #13531 error arm: a body whose quoting does not close stays refused.
+#[test]
+fn malformed_quoting_around_an_awk_bracket_class_still_refuses_13531() {
+    for line in [
+        r#"have="$(x | awk '/[a-z.]*/)""#,
+        r#"have="$(x | awk "/[a-z.]*/')""#,
+    ] {
+        assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+    }
+}
+
 // #11800: the reviewed `op` shapes, refused by the unchanged guard.
 #[cfg(test)]
 #[path = "pm_guard_secret_script_op_11800_tests.rs"]
