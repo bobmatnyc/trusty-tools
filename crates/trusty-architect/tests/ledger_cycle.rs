@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::process::{Command, Output};
 use std::time::Duration;
 
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
@@ -120,6 +121,87 @@ fn each_step_runs_once_rust_or_python() -> TestResult {
     );
     assert_eq!(argv[4], RUST_STEPS.join(","), "Python skips the Rust steps");
     assert!(argv.iter().any(|a| a == "--state") && argv.iter().any(|a| a == "--now"));
+    Ok(())
+}
+
+/// A stub `fleet-poll-ledger.py` in the live script's shape: `steps(now,
+/// state, shadow)` returns `(name, call)` pairs in `fleet-poll.cycle` order;
+/// `main` runs them and prints the names that ran and its argv.
+const STUB: &str = r#"import json, sys
+
+
+def steps(now, state, shadow):
+    dry = bool(shadow)
+    return [
+        ("il_cron", lambda: []),
+        ("share_request", lambda: []),
+        ("reminder", lambda: []),
+        ("ctx_watch", lambda: []),
+        ("run_dashboard_updates", lambda: []),
+        ("stale_tasks", lambda: []),
+        ("factory_overdue", lambda: []),
+        ("morning_brief", lambda: []),
+        ("dream", lambda: []),
+        ("exited_step", lambda: []),
+    ]
+
+
+def main(argv=None):
+    ran = []
+    for name, call in steps(0.0, {}, None):
+        call()
+        ran.append(name)
+    json.dump({"ran": ran, "argv": argv}, sys.stdout)
+    return 0
+"#;
+
+/// Runs the real [`PY_ONLY`] under python3 over [`STUB`], skipping `skip`.
+fn run_py_only(skip: &str) -> TestResult<Output> {
+    let dir = tempfile::tempdir()?;
+    let script = dir.path().join("fleet-poll-ledger.py");
+    fs::write(&script, STUB)?;
+    Command::new("python3")
+        .arg("-c")
+        .arg(PY_ONLY)
+        .arg(&script)
+        .arg(skip)
+        .args(["--now", "1"])
+        .output()
+        .map_err(|e| format!("python3 is required (CI and the build host carry it): {e}").into())
+}
+
+/// With the Rust names all in the list, the script's `main` sees only the
+/// Python steps, and the shim's own argv.
+#[test]
+fn py_only_runs_only_the_python_steps() -> TestResult {
+    let out = run_py_only(&RUST_STEPS.join(","))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    let v: Value = serde_json::from_slice(&out.stdout)?;
+    let ran: Vec<&str> = v["ran"]
+        .as_array()
+        .ok_or("ran")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(ran, python_steps());
+    assert_eq!(v["argv"], serde_json::json!(["--now", "1"]));
+    Ok(())
+}
+
+/// A Rust step name the script lacks (a rename) stops the run before any
+/// step: exit 1, the missing name on stderr, nothing on stdout.
+#[test]
+fn py_only_refuses_an_unknown_rust_step() -> TestResult {
+    let out = run_py_only("il_cron,share_request,reminder,ctx_watcher")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("ctx_watcher"), "stderr: {stderr}");
+    assert!(
+        !stderr.contains("il_cron"),
+        "only the missing name: {stderr}"
+    );
+    assert!(out.stdout.is_empty(), "no step ran");
     Ok(())
 }
 

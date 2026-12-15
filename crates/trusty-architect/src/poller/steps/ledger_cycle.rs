@@ -39,13 +39,17 @@ pub const RUST_STEPS: [&str; 4] = ["il_cron", "share_request", "reminder", "ctx_
 
 /// Loads `fleet-poll-ledger.py` (argv 1) by path, drops the steps named in
 /// argv 2 (comma-separated) from its `steps` list, and runs its `main` on
-/// the rest of argv.
+/// the rest of argv. A skip name the list lacks exits 1 naming it, before
+/// any step runs: a renamed step would otherwise run in both halves.
+/// Test: `py_only_runs_only_the_python_steps`, `py_only_refuses_an_unknown_rust_step`.
 pub const PY_ONLY: &str = "import importlib.util as u, sys\n\
 p, skip = sys.argv[1], set(sys.argv[2].split(','))\n\
 s = u.spec_from_file_location('fleet_poll_ledger', p)\n\
 m = u.module_from_spec(s)\n\
 s.loader.exec_module(m)\n\
 o = m.steps\n\
+gone = sorted(skip - {x[0] for x in o(0, {}, None)})\n\
+if gone: sys.exit('fleet-poll-ledger: Rust steps not in steps(): ' + ','.join(gone))\n\
 m.steps = lambda *a: [x for x in o(*a) if x[0] not in skip]\n\
 sys.exit(m.main(sys.argv[3:]))\n";
 
