@@ -1,0 +1,380 @@
+//! A remember request that exists only in replayed history writes nothing
+//! (#13543).
+//!
+//! Why: an owner ask replays its window to the model as plain user messages,
+//! so a past "remember X" reached the model as if asked again, and its
+//! `memory_remember` call wrote a drawer the owner did not ask for in this
+//! turn. A thread ask replays its file's done turns the same way.
+//! What: real asks through [`AskEngine`] with a scripted model that calls
+//! `memory_remember` once, against the `uds_mock` slot daemon
+//! ([`slot_daemon`]): over a past remember the write is refused when the
+//! current turn asks nothing about memory, for a plain and a thread ask;
+//! a remember in the current turn still writes one drawer (controls); a turn
+//! with no current text fails closed; and the refusal leaves `memory_forget`
+//! and the registry as they were.
+//! Test: this module IS the test surface.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use trusty_code::mcp::McpToolSet;
+
+use super::digest_kind_tests::{PAST_REMEMBER, saved, seed_past_remember};
+use super::memory_read_tests::assert_plain_error;
+use super::memory_write_tests::{home as memory_home, rows};
+use super::{Scripted, empty_servers, text, tool_call, unbound};
+use crate::ask::about_me::AboutTurn;
+use crate::ask::memory_write::{
+    MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, MEMORY_WRITE_TOOLS, TEST_SOCKET,
+};
+use crate::ask::owner_turns::in_turn;
+use crate::ask::owner_turns::test_support::engine_turn;
+use crate::ask::threads::thread_id;
+use crate::ask::tool_fence::fenced_body;
+use crate::ask::tools::build_registry_bound;
+use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore};
+use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+
+/// A current turn that asks nothing about memory.
+const NO_MEMORY_ASK: &str = "Summarize my group threads.";
+/// A current turn that asks to save a fact.
+const CURRENT_REMEMBER: &str = "Remember my son is Ben.";
+/// The owner thread the thread-ask tests run in.
+const THREAD_KEY: &str = "replay-guard";
+
+/// What one scripted ask saw and did.
+struct Run {
+    /// The user messages of the model's first request.
+    users: Vec<String>,
+    /// The tools that request offered, sorted.
+    offered: Vec<String>,
+    /// The tool results, in call order.
+    results: Vec<String>,
+}
+
+/// One owner (`cli`) ask of `home` asking `question`, in `thread` when set,
+/// whose model makes each of `calls` against the daemon at `socket`.
+async fn ask_with(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    thread: Option<ThreadRef>,
+    question: &str,
+    socket: &Path,
+    calls: &[(&str, Value)],
+) -> Run {
+    let mut script: Vec<_> = calls
+        .iter()
+        .map(|(name, args)| tool_call(name, args.clone()))
+        .collect();
+    script.push(text("done"));
+    let llm = Arc::new(Scripted::new(script));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(tmp))
+        .with_thread(thread)
+        .with_origin(Some(AskOrigin::Cli));
+    TEST_SOCKET
+        .scope(socket.to_path_buf(), engine.ask(question))
+        .await
+        .expect("the ask answers");
+    let requests = llm.requests();
+    let users = requests[0]
+        .messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .filter_map(|m| m.content.clone())
+        .collect();
+    let mut offered: Vec<String> = requests[0]
+        .tools
+        .iter()
+        .flatten()
+        .map(|t| t.function.name.clone())
+        .collect();
+    offered.sort();
+    let results = requests
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    Run {
+        users,
+        offered,
+        results,
+    }
+}
+
+/// One `memory_remember` call saving the son's name.
+fn remember_call() -> [(&'static str, Value); 1] {
+    [(
+        MEMORY_REMEMBER_TOOL_NAME,
+        json!({"text": "Son is Ben", "fact_key": "person:son/name"}),
+    )]
+}
+
+/// The owner thread [`THREAD_KEY`] of `home`, written by hand: a done turn
+/// holding [`PAST_REMEMBER`], then a failed turn asking `question`, which the
+/// next ask of the same text re-runs with the done turn replayed.
+fn seed_thread(home: &AssistantHome, question: &str) -> ThreadRef {
+    let id = thread_id(Origin::Owner, THREAD_KEY);
+    let path = ThreadStore::for_home(home).path_of(&id);
+    std::fs::create_dir_all(path.parent().expect("thread dir")).expect("thread dir");
+    let file = json!({
+        "id": id,
+        "assistant": home.id().as_str(),
+        "origin": "owner",
+        "key": THREAD_KEY,
+        "created": "2026-12-01T00:00:00+00:00",
+        "turns": [
+            {
+                "turn_id": "turn_1",
+                "text": PAST_REMEMBER,
+                "at": "2026-12-01T00:00:00+00:00",
+                "reply": "Noted.",
+                "state": "done"
+            },
+            {
+                "turn_id": "turn_2",
+                "text": question,
+                "at": "2026-12-01T00:01:00+00:00",
+                "reply": null,
+                "state": "failed",
+                "error": "provider error"
+            }
+        ]
+    });
+    std::fs::write(&path, serde_json::to_vec_pretty(&file).expect("json")).expect("write thread");
+    ThreadRef {
+        origin: Origin::Owner,
+        key: THREAD_KEY.into(),
+    }
+}
+
+/// Asserts `result` is a refused save in plain words that tells the owner to
+/// ask in this message.
+fn assert_refused_plainly(result: &str) {
+    assert!(!saved(result), "{result}");
+    let lower = assert_plain_error(result, true, &[], "refused:");
+    assert!(lower.contains("in this message"), "{result}");
+    assert!(lower.contains("remember"), "{result}");
+}
+
+/// #13543 criterion 1: an owner ask over a window holding a past remember,
+/// whose current turn asks nothing about memory, leaves the palace unchanged.
+#[tokio::test]
+async fn an_owner_ask_over_a_past_remember_writes_nothing_when_the_turn_asks_nothing_about_memory()
+{
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    let before = rows(&drawers);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        None,
+        NO_MEMORY_ASK,
+        daemon.socket(),
+        &remember_call(),
+    )
+    .await;
+
+    // The past turn reached the model as a replayed user message.
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert_eq!(rows(&drawers), before, "a replayed remember wrote a drawer");
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543 criterion 1, thread ask: the thread's done turn holding a past
+/// remember is replayed; a current turn asking nothing about memory writes
+/// nothing.
+#[tokio::test]
+async fn a_thread_ask_over_a_past_remember_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let thread = seed_thread(&home, NO_MEMORY_ASK);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        Some(thread),
+        NO_MEMORY_ASK,
+        daemon.socket(),
+        &remember_call(),
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543 criterion 2 (control): a remember in the current plain-ask turn,
+/// over the same replayed past remember, writes exactly one drawer.
+#[tokio::test]
+async fn a_remember_in_the_current_owner_turn_still_writes() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        None,
+        CURRENT_REMEMBER,
+        daemon.socket(),
+        &remember_call(),
+    )
+    .await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{:?}", rows(&drawers));
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert!(saved(&run.results[0]), "{:?}", run.results);
+}
+
+/// #13543 criterion 2 (control), thread ask: the open turn's own text is the
+/// current turn, though the turn carries no `owner_text`, so its remember
+/// writes exactly one drawer.
+#[tokio::test]
+async fn a_remember_in_the_current_thread_turn_still_writes() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let thread = seed_thread(&home, CURRENT_REMEMBER);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        Some(thread),
+        CURRENT_REMEMBER,
+        daemon.socket(),
+        &remember_call(),
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert_eq!(rows(&drawers).len(), 1, "{:?}", rows(&drawers));
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert!(saved(&run.results[0]), "{:?}", run.results);
+}
+
+/// #13543 fail closed: an engine turn whose current text was never set
+/// refuses `memory_remember`, even when its `owner_text` asks to remember.
+/// `memory_forget` in the same turn is not held to that guard.
+#[tokio::test]
+async fn a_turn_with_no_current_text_cannot_remember() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let registry = build_registry_bound(
+        &home,
+        &McpToolSet::default(),
+        unbound(),
+        AboutTurn {
+            origin: Some(AskOrigin::Cli),
+            ..AboutTurn::default()
+        },
+        "ta-ask:test",
+    )
+    .registry;
+
+    let turn = engine_turn("ta-ask:test", Some(CURRENT_REMEMBER));
+    let call = TEST_SOCKET
+        .scope(
+            daemon.socket().to_path_buf(),
+            in_turn(
+                turn,
+                registry.dispatch(MEMORY_REMEMBER_TOOL_NAME, json!({"text": "Son is Ben"})),
+            ),
+        )
+        .await;
+
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    assert_refused_plainly(call.content());
+
+    let turn = engine_turn("ta-ask:test", Some(CURRENT_REMEMBER));
+    let forget = TEST_SOCKET
+        .scope(
+            daemon.socket().to_path_buf(),
+            in_turn(
+                turn,
+                registry.dispatch(MEMORY_FORGET_TOOL_NAME, json!({"drawer_id": "d-1"})),
+            ),
+        )
+        .await;
+    let body = fenced_body(forget.content()).to_lowercase();
+    assert!(!body.contains("in this message"), "{}", forget.content());
+}
+
+/// #13543 criterion 4: a refused remember deletes no drawer and changes no
+/// binding: the next turn offers every memory write tool, and a seeded
+/// drawer is still held.
+#[tokio::test]
+async fn a_refused_remember_leaves_forget_and_the_binding_untouched() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let seeded = ask_with(
+        &tmp,
+        &home,
+        None,
+        CURRENT_REMEMBER,
+        daemon.socket(),
+        &remember_call(),
+    )
+    .await;
+    assert!(saved(&seeded.results[0]), "{:?}", seeded.results);
+    let before = rows(&drawers);
+    assert_eq!(before.len(), 1, "{before:?}");
+
+    let refused = ask_with(
+        &tmp,
+        &home,
+        None,
+        NO_MEMORY_ASK,
+        daemon.socket(),
+        &[(
+            MEMORY_REMEMBER_TOOL_NAME,
+            json!({"text": "Son is Sam", "fact_key": "person:son/name"}),
+        )],
+    )
+    .await;
+    assert_eq!(rows(&drawers), before, "the refusal changed the palace");
+
+    let after = ask_with(&tmp, &home, None, NO_MEMORY_ASK, daemon.socket(), &[]).await;
+    for run in [&seeded, &refused, &after] {
+        for tool in MEMORY_WRITE_TOOLS {
+            assert!(run.offered.iter().any(|n| n == tool), "{:?}", run.offered);
+        }
+    }
+    assert_eq!(rows(&drawers), before, "{:?}", rows(&drawers));
+}

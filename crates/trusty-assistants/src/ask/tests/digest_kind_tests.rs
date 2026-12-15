@@ -219,11 +219,15 @@ async fn an_owner_digest_ask_offers_and_names_no_cut_tool() {
 }
 
 /// A past owner turn asking to save a fact, as a thread's history holds it.
-const PAST_REMEMBER: &str = "Remember my daughter is Ann.";
+pub(super) const PAST_REMEMBER: &str = "Remember my daughter is Ann.";
 
 /// Log one owner `ask` turn of `home` that asks to save a fact; its model
 /// only answers, so no drawer is written.
-async fn seed_past_remember(tmp: &tempfile::TempDir, home: &AssistantHome, socket: &Path) {
+pub(super) async fn seed_past_remember(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+) {
     let llm = Arc::new(Scripted::new(vec![text("Noted.")]));
     let engine = AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
@@ -282,7 +286,7 @@ async fn remember_as(
 }
 
 /// Whether `result` is a `memory_remember` result that reports a save.
-fn saved(result: &str) -> bool {
+pub(super) fn saved(result: &str) -> bool {
     serde_json::from_str::<Value>(fenced_body(result))
         .ok()
         .and_then(|v| v["outcome"].as_str().map(|o| o.starts_with("Saved")))

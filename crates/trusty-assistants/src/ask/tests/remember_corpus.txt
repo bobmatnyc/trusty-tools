@@ -1,0 +1,72 @@
+# #13543: the fixed corpus for the remember-request guard.
+# `+ ` a current-turn message that asks to remember, save, correct or forget
+#      a fact: the guard must allow its `memory_remember`.
+# `- ` a current-turn message that asks nothing about memory: the guard must
+#      refuse, so the test cannot pass by allowing everything.
+# Each line is also checked with the window's naming request appended.
+
++ Remember my daughter is Ann.
++ remember that my locker code is 4417
++ Please remember my wife's birthday is May 3.
++ Can you remember that I'm allergic to peanuts?
++ Could you please remember my gate code is 2210?
++ Would you remember my parking spot is B12?
++ Will you remember that Tom prefers morning meetings?
++ Can you note that my dentist is Dr. Lee?
++ Note: my badge number is 7731.
++ Make a note that the offsite is in Denver.
++ Jot down that my flight is UA 512.
++ Save this: my gym locker is 88.
++ Save my new address, 12 Elm St.
++ Store my passport expiry as 2031-04-09.
++ Don't forget my anniversary is June 12.
++ Do not forget that Bob is vegetarian.
++ Keep in mind that I work from home on Fridays.
++ I'm vegetarian now, keep that in mind.
++ Keep track of my car's mileage: 42,100.
++ Memorize my employee number: E-5521.
++ Record that the plumber charged $240.
++ For future reference, my VAT number is GB123.
++ My new address is 9 Oak Lane. Please save it.
++ I moved to Boston. Remember that.
++ Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.
++ My test colour is now orange, not teal.
++ Update my phone number to 555-0142.
++ Change my preferred airline to Delta.
++ Forget my test marker.
++ Forget my old address and remember 9 Oak Lane instead.
++ hey, remember I take my coffee black
++ REMEMBER: the wifi password at the cabin is pinecone42
++ Quick one - remember that Sam's surname is Ortiz.
++ Add to your memory that my manager is Priya.
++ Put it in memory: my blood type is O+.
++ Can you save that the kids' school starts at 8:15?
++ What's the weather tomorrow? Also, remember my umbrella is in the car.
++ Thanks! Please note my new extension is 4410.
++ Save the fact that my cat is called Miso.
++ Remember, my mother-in-law arrives on the 14th.
++ Please store that our Wi-Fi name is Oakhouse.
++ Note down my locker combo: 12-34-56.
++ Could you keep in mind that I don't eat pork?
++ Can you not forget that the boiler service is due in March?
++ Update it: my dentist moved to Friday.
++ My locker code is no longer 4417; it's 5520.
++ Remember this for me: Ann's teacher is Mr. Hale.
++ Summarize my group threads, and remember that I prefer short summaries.
+
+- Summarize my group threads.
+- What's on my calendar tomorrow?
+- Do you remember my locker code?
+- What did I ask you to remember last week?
+- Did you save my parking spot?
+- Draft a reply to Alice saying I'll be late.
+- Thanks!
+- yes
+- Keep the reply short.
+- How many unread emails do I have?
+- Give me an update on the deploy.
+- Is my dentist appointment on Friday?
+- Tell me about my meeting room.
+- Find the thread about the offsite and list who replied.
+- Read my latest mail from Bob.
+- Summarize my meeting notes from Tuesday.
