@@ -100,6 +100,13 @@ pub fn request_protocol(kind: Option<AskKind>) -> u32 {
 /// Test: `tests::the_mirrored_constants_match_the_source`.
 pub const FILES_PROTOCOL_VERSION: u32 = 4;
 
+/// The version the verified owner's ask is sent at, with `owner_channel`
+/// (`ask/daemon/mod.rs` `OWNER_PROTOCOL_VERSION`, #12975). A daemon without
+/// the flag refuses it instead of answering the owner as plain `chat`.
+/// Test: `tests::the_mirrored_constants_match_the_source`,
+/// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
+pub const OWNER_PROTOCOL_VERSION: u32 = 5;
+
 /// The version the console sends a request at: [`FILES_PROTOCOL_VERSION`]
 /// with a files session, else [`request_protocol`] of no kind.
 /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
@@ -179,15 +186,17 @@ pub enum AskKind {
 /// Why: #12453 — the console names the owner channel only for the configured
 /// owner on the tailnet; #13140 — every other ask names the console's own
 /// non-owner channel, so the daemon's turn log and `about_me` can tell it
-/// apart from an older client. It mirrors the two values it may send.
-/// What: `cli`, which trusty-assistants' `AskOrigin::is_owner_channel`
-/// accepts, and `chat`, which it does not. Only `owner_origin::ask_origin`
-/// picks one; no client text does.
+/// apart from an older client. It mirrors two of the daemon's values.
+/// What: `chat`, which the console sends for every ask; #12975: with
+/// [`AskRequest::owner_channel`] at [`OWNER_PROTOCOL_VERSION`] the daemon
+/// runs it as its `chat_owner` channel. `cli`, the daemon's typed `ta ask`
+/// owner channel, is no longer sent. Only `owner_origin::ask_origin` picks
+/// the value; no client text does.
 /// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskOrigin {
-    /// The owner channel.
+    /// The daemon's typed `ta ask` owner channel; #12975: not sent.
     Cli,
     // #13140: the console's non-owner channel; grants nothing.
     /// Any console ask the console cannot tie to the owner.
@@ -303,12 +312,19 @@ pub struct AskRequest {
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<String>,
-    /// #12453: the origin, set only by `owner_origin::ask_origin`: `cli` for
-    /// the owner, `chat` for every loopback and non-owner ask (#13140). `None`
-    /// (a caller of `ask_socket`) is omitted from the wire.
+    /// #12453: the origin, set only by `owner_origin::ask_origin`: `chat` for
+    /// every ask (#13140), the owner's included (#12975). `None` (a caller
+    /// of `ask_socket`) is omitted from the wire.
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
+    /// #12975: `Some(true)` only for the verified owner, set by
+    /// `owner_origin::ask_origin` and sent at [`OWNER_PROTOCOL_VERSION`];
+    /// `None` is omitted from the wire, so every other ask keeps its bytes.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_channel: Option<bool>,
 }
 
 /// The daemon's one reply on a connection.
