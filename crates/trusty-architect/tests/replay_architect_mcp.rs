@@ -132,15 +132,18 @@ fn the_malformed_recording_covers_each_malformed_shape() {
     assert_eq!(asked - answered, 1, "only the notification goes unanswered");
 }
 
-/// #13503: the shipped `trusty-architect-mcp` wiring replays the same 53
-/// recordings: checkout from `ARCHITECT_PROJECT_DIR`, status commands from
-/// `DATG_CMD` / `DASHBOARD_DB_CMD` (answered by the recorded fakes), the
-/// `/dev/urandom` nonce and the default verifier.
+/// #13503: the shipped `trusty-architect-mcp` wiring (`cli::run_process`)
+/// replays the same 53 recordings: checkout from `ARCHITECT_PROJECT_DIR`,
+/// status commands from `DATG_CMD` / `DASHBOARD_DB_CMD` (answered by the
+/// recorded fakes) and the default verifier. The replay entry
+/// `examples/replay_mcp_process.rs` freezes the clock at the recorded instant
+/// and uses the recorder's counter nonce, so every byte is compared and
+/// nothing is masked.
 #[test]
 fn architect_mcp_recordings_replay_clean_against_the_shipped_wiring() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR);
     let target = Target {
-        program: env!("CARGO_BIN_EXE_trusty-architect-mcp").into(),
+        program: replay_support::build_example("replay_mcp_process"),
         prefix: Vec::new(),
     };
     let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
