@@ -55,7 +55,7 @@ pub(crate) fn evaluate_nested_secret_rules(command: &str) -> Option<String> {
 /// credential-READ subset a script body is judged by (#8879, ruling 268).
 /// That rule reads every pair of rewritten words as a possible `gh api` call,
 /// so over a whole shell program (`[ "$A" -eq 0 ]`) it refuses ordinary code.
-/// #13531: a body's file refusal from a quoted awk or sed bracket class is
+/// #13531: a body's file refusal from a quoted awk bracket class is
 /// released ([`quoted_program_brackets_only`]).
 /// Test: `pm_guard_secret_script::tests::the_repo_gate_scripts_allow_8879`,
 /// `pm_guard_secret_script::tests::a_bracket_class_in_a_quoted_awk_program_in_a_substitution_allows_13531`.
@@ -86,7 +86,7 @@ fn argv_rules(command: &str, with_file_rule: bool, with_delete: bool) -> Option<
         .then(|| evaluate_secret_file_read_command(command))
         .flatten()
         // #13531: the script-body subset (no DELETE rule) releases a refusal
-        // caused only by a bracket class in a quoted awk or sed program.
+        // caused only by a bracket class in a quoted awk program.
         .filter(|_| with_delete || !quoted_program_brackets_only(command));
     let live = without_inert_heredoc_bodies(command);
     // #10688: `Popen(('ps','eww'))` loses its opener once ungrouped.
@@ -103,21 +103,23 @@ fn argv_rules(command: &str, with_file_rule: bool, with_delete: bool) -> Option<
         })
 }
 
-/// The awk and sed families: their quoted program is regex text, never a glob
-/// (#13531). Mirrors `AWK_PROGRAMS` and `SED_PROGRAMS` in
-/// `pm_guard_bash::bash_tokens`, whose `mod.rs` sits at the line cap.
-const REGEX_PROGRAMS: &[&str] = &["awk", "gawk", "nawk", "mawk", "sed", "gsed", "ssed"];
+/// The awk family: its quoted program is regex text, never a glob (#13531).
+/// Mirrors `AWK_PROGRAMS` in `pm_guard_bash::bash_tokens`, whose `mod.rs`
+/// sits at the line cap. sed is left out: GNU sed's `e` command and `s///e`
+/// flag hand program text to a shell, which globs it.
+const AWK_PROGRAMS: &[&str] = &["awk", "gawk", "nawk", "mawk"];
 
-/// Program text that can hand a string to a shell, which globs it (#13531).
-const SHELL_REACH: &[&str] = &["system", "getline", "|"];
+/// awk program text that runs a shell (`system`, a `|` or `|&` pipe) or reads
+/// a file (`getline`, gawk's `@include` and `@load`) (#13531).
+const SHELL_REACH: &[&str] = &["system", "getline", "|", "@include", "@load"];
 
 /// Whether `body`'s secret-file refusal comes only from bracket classes in a
-/// single-quoted awk or sed program.
+/// single-quoted awk program.
 ///
 /// Why: #13531 — the file rule read `[-+][0-9A-Za-z.+-]*` in
 /// `"$(… | awk '…')"` as a glob that can reach a secret name, and refused
 /// `scripts/lib/run_or_cargo.sh`. A single-quoted program is never globbed.
-/// What: each awk or sed program token holding `[` or `]` has both turned
+/// What: each awk program token holding `[` or `]` has both turned
 /// into `_` in its `'…'` spelling, and the file rule re-reads the rewritten
 /// body; true only when something changed and the re-read allows. A body
 /// that does not lex, a program that can reach a shell ([`SHELL_REACH`]), and
@@ -125,7 +127,9 @@ const SHELL_REACH: &[&str] = &["system", "getline", "|"];
 /// the refusal stands.
 /// Test: `pm_guard_secret_script::tests::a_bracket_class_in_a_quoted_awk_program_in_a_substitution_allows_13531`,
 /// `pm_guard_secret_script::tests::a_secret_file_read_in_a_substitution_still_refuses_13531`,
-/// `pm_guard_secret_script::tests::malformed_quoting_around_an_awk_bracket_class_still_refuses_13531`.
+/// `pm_guard_secret_script::tests::malformed_quoting_around_an_awk_bracket_class_still_refuses_13531`,
+/// `pm_guard_secret_script::tests::a_shell_reaching_program_keeps_its_bracket_refusal_13531`,
+/// `pm_guard_secret_script::tests::an_unknown_program_with_a_bracket_class_still_refuses_13531`.
 fn quoted_program_brackets_only(body: &str) -> bool {
     let (mut programs, mut others) = (Vec::new(), Vec::new());
     for segment in split_shell_segments(body) {
@@ -134,7 +138,7 @@ fn quoted_program_brackets_only(body: &str) -> bool {
         };
         let regex = strip_wrapper_prefix(&argv)
             .and_then(|start| argv.get(start))
-            .is_some_and(|program| REGEX_PROGRAMS.contains(&command_basename(program).as_str()));
+            .is_some_and(|program| AWK_PROGRAMS.contains(&command_basename(program).as_str()));
         let indices = if regex {
             inline_program_indices(&argv)
         } else {

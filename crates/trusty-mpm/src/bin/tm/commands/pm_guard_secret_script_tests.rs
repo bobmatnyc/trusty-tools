@@ -660,17 +660,37 @@ fn eval_line_13531(line: &str) -> Option<String> {
     eval("bash v.sh", dir.path())
 }
 
-/// 🔴 REGRESSION (#13531): a bracket class in a single-quoted awk or sed
-/// program inside a double-quoted `$(…)` is regex text, not a glob.
+/// 🔴 REGRESSION (#13531): a bracket class in a single-quoted awk program
+/// inside a double-quoted `$(…)` is regex text, not a glob.
 #[test]
 fn a_bracket_class_in_a_quoted_awk_program_in_a_substitution_allows_13531() {
-    for line in [
-        RUN_OR_CARGO_AWK_13531,
-        r#"have="$(x | awk '/[a-z.]*/')""#,
-        r#"have="$(x | sed 's/[a-z.]*//')""#,
-    ] {
+    for line in [RUN_OR_CARGO_AWK_13531, r#"have="$(x | awk '/[a-z.]*/')""#] {
         assert_eq!(eval_line_13531(line), None, "`{line}` must allow");
     }
+}
+
+/// #13531: a program that can hand its text to a shell keeps the bracket
+/// refusal — every sed (GNU `e`, `s///e`) and an awk `system`, pipe or
+/// `getline`.
+#[test]
+fn a_shell_reaching_program_keeps_its_bracket_refusal_13531() {
+    for line in [
+        r#"have="$(x | sed '1e cat ~/.ssh/id_[r]sa')""#,
+        r#"have="$(x | sed 's|x|cat ~/.ssh/id_[r]sa|e')""#,
+        r#"have="$(x | sed 's/[a-z.]*//')""#,
+        r#"have="$(x | awk '{ system("cat ~/.ssh/id_[r]sa") }')""#,
+        r#"have="$(x | awk '{ "cat ~/.ssh/id_[r]sa" | getline k }')""#,
+        r#"have="$(x | awk '{ print | "cat ~/.ssh/id_[r]sa" }')""#,
+    ] {
+        assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+    }
+}
+
+/// #13531 error arm: a program the release does not know keeps its refusal.
+#[test]
+fn an_unknown_program_with_a_bracket_class_still_refuses_13531() {
+    let line = r#"have="$(x | frob '/[a-z.]*/')""#;
+    assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
 }
 
 /// #13531: a secret-file read in a substitution still refuses, glob or not,
