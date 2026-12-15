@@ -281,7 +281,6 @@ fn an_older_build_reads_a_chat_origin_as_unknown() {
     assert_eq!(parsed.origin, Some(crate::ask::AskOrigin::Chat));
 }
 
-
 /// What one raw request line reached: the host's reply, the turn the engine
 /// set around the model call (`None` when the model never ran) and the
 /// sorted names of the tools the model was offered.
@@ -372,7 +371,10 @@ async fn chat_owner_request_at_protocol_5_is_accepted() {
         assert_eq!(origin_of(&turn), json!("chat_owner"), "{via:?}: {turn:?}");
         let cli_line = json!({"protocol": 1, "question": "hi", "origin": "cli"});
         let cli = seen_for(&cli_line, via).await;
-        assert!(!cli.tools.is_empty(), "{via:?}: a cli turn is offered tools");
+        assert!(
+            !cli.tools.is_empty(),
+            "{via:?}: a cli turn is offered tools"
+        );
         assert_eq!(owner.tools, cli.tools, "{via:?}: the full scope");
     }
 }

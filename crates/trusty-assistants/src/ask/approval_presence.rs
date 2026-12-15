@@ -148,11 +148,7 @@ fn sender(ctx: &ApprovalCtx) -> Result<String, String> {
 /// missing key, a nonce or seal failure) is [`Refused::Presence`].
 /// Test: `crate::ask::tests::chat_owner_presence_tests::a_declined_presence_sends_nothing_and_consumes_nothing`,
 /// `crate::ask::tests::chat_owner_presence_tests::every_failed_presence_outcome_refuses_and_consumes_nothing`.
-pub(super) fn seal(
-    ctx: &ApprovalCtx,
-    id: &str,
-    entry: &Entry,
-) -> Result<ApprovalProof, Refused> {
+pub(super) fn seal(ctx: &ApprovalCtx, id: &str, entry: &Entry) -> Result<ApprovalProof, Refused> {
     let refused = |reason: String| Refused::Presence {
         id: id.to_string(),
         reason,

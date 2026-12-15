@@ -129,8 +129,9 @@ impl ActionPresence for FakeTouchId {
         request: &str,
         binding: Binding<'_>,
     ) -> Result<ApprovalProof, GateError> {
-        let env = |name: &str| {
-            let ssh = self.ssh && name == "SSH_CONNECTION";
+        let ssh = self.ssh;
+        let env = move |name: &str| {
+            let ssh = ssh && name == "SSH_CONNECTION";
             ssh.then(|| OsString::from("10.0.0.2 51000 10.0.0.1 22"))
         };
         let owner = || -> Result<String, String> { Ok("owner".to_string()) };
@@ -214,8 +215,7 @@ fn drafted(home: &AssistantHome) -> String {
 fn consumed(home: &AssistantHome) -> Vec<Value> {
     let path = store_path(home.path());
     let raw = std::fs::read_to_string(path).unwrap_or_default();
-    raw
-        .lines()
+    raw.lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("store line"))
         .filter(|line| line["rec"] == "consumed")
         .collect()
@@ -325,7 +325,9 @@ async fn a_chat_owner_yes_with_touch_id_approves_once() {
 async fn a_declined_presence_sends_nothing_and_consumes_nothing() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
-    let fake = Arc::new(FakeTouchId::new(PresenceOutcome::Declined("cancelled".into())));
+    let fake = Arc::new(FakeTouchId::new(PresenceOutcome::Declined(
+        "cancelled".into(),
+    )));
     let _installed = install(home.path(), &fake);
     let (tool, sender) = mail_tool(&home);
     let id = propose_mail(&tool, &home).await;
