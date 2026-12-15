@@ -308,6 +308,8 @@ pub mod memory_verbs;
 pub mod memory_tool_verbs;
 // #9340: `tm memory forget` — the forget-specific half of `memory_verbs`.
 pub mod memory_forget;
+// #13438: `tm memory get` — the read-by-id half of `memory_verbs`.
+pub mod memory_get;
 // #9544: `tm memory rename` — trusty-memory's `palace_rename` over the socket.
 pub mod memory_rename;
 // #9538: the protocol-checked door to the memory socket.
