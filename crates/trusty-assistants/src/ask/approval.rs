@@ -53,14 +53,19 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub use super::owner_turns::AskTurn;
-use super::owner_turns::{is_yes, owner_turns};
+use super::owner_turns::{AskOrigin, is_yes, owner_turns};
 use crate::assistants::home::STORES_DIR;
 use crate::handoff::ledger::{JsonlRecord, LockedJsonl, now};
+use crate::handoff::proof::ApprovalProof;
 
 // #12453: the display rule lives beside this file (SLOC cap).
 #[path = "approval_display.rs"]
 mod display;
 use display::render;
+
+// #12975: the presence step of an owner chat grant lives beside this file.
+#[path = "approval_presence.rs"]
+pub(crate) mod presence;
 
 /// File name of the write-approval store inside the home's `stores/` dir.
 pub const WRITE_APPROVALS_FILE: &str = "write_approvals.jsonl";
@@ -154,6 +159,9 @@ pub enum Refused {
     /// #12453: a yes from outside the owner's channel never grants.
     #[error("this ask did not come from the owner's channel; write action `{id}` was not run")]
     NotOwnerChannel { id: String },
+    /// #12975: an owner chat turn's grant got no valid presence proof.
+    #[error("write action `{id}` was not approved at this Mac: {reason}; propose it again")]
+    Presence { id: String, reason: String },
 }
 
 /// One store line.
@@ -179,6 +187,10 @@ enum WriteRecord {
         v: u32,
         id: String,
         at: String,
+        /// #12975: the presence proof of an owner chat grant; absent for a
+        /// typed grant, and ignored by an older reader.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<ApprovalProof>,
     },
 }
 
@@ -552,8 +564,12 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// where the proposal's turn stood → [`Refused::ThreadChanged`]; no owner turn
 /// since → [`Refused::NotApproved`]; a first one that is not a yes for `id`
 /// ([`is_yes`]), or any owner turn after the yes → [`Refused::Interrupted`].
-/// Only then appends `consumed` and
-/// returns [`Approved`]; a failed append is a refusal. Blocks on the lock.
+/// #12975: an [`AskOrigin::ChatOwner`] turn then drops the lock, asks for
+/// presence ([`presence::seal`]), takes the lock again, runs every check
+/// again and checks the proof ([`presence::confirm`]); any failure is
+/// [`Refused::Presence`] and consumes nothing. Only then appends `consumed`
+/// (with the proof, if any) and returns [`Approved`]; a failed append is a
+/// refusal. Blocks on the lock.
 /// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
 /// `tests::yes_with_the_id_is_permitted_and_yes_with_another_id_is_not`,
 /// `tests::another_owner_turn_before_the_yes_is_refused`,
@@ -569,7 +585,9 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// `tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`,
 /// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
 /// `tests::a_typed_yes_from_the_window_grants`,
-/// `tests::a_yes_carrying_another_window_key_grants_nothing`.
+/// `tests::a_yes_carrying_another_window_key_grants_nothing`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`.
 pub fn permission(
     ctx: &ApprovalCtx,
     kind: &str,
@@ -586,6 +604,47 @@ pub fn permission(
     }
     let store = |reason| Refused::Store { reason };
     let mut log = open_store(&ctx.home).map_err(store)?;
+    let entry = grantable(ctx, &log, kind, &id, payload)?;
+    // #12975: an owner chat grant also needs the owner at this Mac.
+    let proof = if ctx.turn.origin() == Some(AskOrigin::ChatOwner) {
+        // Never hold the store lock across a prompt that can last 120 s.
+        drop(log);
+        let sealed = presence::seal(ctx, &id, &entry)?;
+        log = open_store(&ctx.home).map_err(store)?;
+        let again = grantable(ctx, &log, kind, &id, payload)?;
+        presence::confirm(ctx, &id, &again, &sealed)?;
+        Some(sealed)
+    } else {
+        None
+    };
+    let via = if proof.is_some() { "touch_id" } else { "typed" };
+    let approved = Approved {
+        id: id.clone(),
+        kind: entry.kind.clone(),
+        account: entry.account.clone(),
+    };
+    log.append(WriteRecord::Consumed {
+        v: WRITE_APPROVAL_RECORD_VERSION,
+        id,
+        at: now(),
+        proof,
+    })
+    .map_err(|e| store(e.to_string()))?;
+    // #12453 control 5: audited once the grant is consumed.
+    super::owner_audit::granted(ctx, &approved.kind, &approved.id, via);
+    Ok(approved)
+}
+
+/// The proposal `id` from `log` when `ctx`'s turn may grant it now: every
+/// check of [`permission`] but the presence step.
+fn grantable(
+    ctx: &ApprovalCtx,
+    log: &LockedJsonl<WriteRecord>,
+    kind: &str,
+    id: &str,
+    payload: &Value,
+) -> Result<Entry, Refused> {
+    let id = id.to_string();
     let entries = fold(log.records());
     let Some(entry) = entries.get(&id) else {
         return Err(Refused::Missing { id });
@@ -627,20 +686,7 @@ pub fn permission(
         }
         Some(_) => {}
     }
-    let approved = Approved {
-        id: id.clone(),
-        kind: entry.kind.clone(),
-        account: entry.account.clone(),
-    };
-    log.append(WriteRecord::Consumed {
-        v: WRITE_APPROVAL_RECORD_VERSION,
-        id,
-        at: now(),
-    })
-    .map_err(|e| store(e.to_string()))?;
-    // #12453 control 5: audited once the grant is consumed.
-    super::owner_audit::granted(ctx, &approved.kind, &approved.id);
-    Ok(approved)
+    Ok(entry.clone())
 }
 
 #[cfg(test)]
