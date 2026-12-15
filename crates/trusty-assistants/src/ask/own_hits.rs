@@ -59,6 +59,10 @@ pub(crate) struct Dropped {
 /// `truncated` is `true`, `returned` is the kept count, and a page with no
 /// `truncation_notice` gets one. Own hits are never dropped. `own` is
 /// compared byte for byte with the `palace_id` the daemon stamps.
+/// Limit: the daemon stamps the canonical id after alias resolution, so an
+/// own palace configured as an alias drops every own hit (fail-closed; the
+/// warn line counts them). The daemon-side fix is a resolved-palace field on
+/// the recall envelope (#13523 follow-up).
 /// Test: `super::tests::memory_read_tests::a_folded_ruling_from_another_palace_never_reaches_the_assistant`,
 /// `super::tests::memory_read_tests::a_hit_without_a_string_palace_id_is_dropped_and_counted_without_its_content`,
 /// `super::tests::memory_read_tests::a_recall_whose_every_hit_is_foreign_is_an_empty_page_not_an_error`,
