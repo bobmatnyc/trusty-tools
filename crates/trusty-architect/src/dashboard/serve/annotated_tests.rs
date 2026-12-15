@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{AnnotatingViews, StoreSteps, open_ledger, transcript_base, unreadable};
+use super::{
+    AnnotatingViews, Refresher, StoreSteps, open_ledger, refresh_pass, transcript_base, unreadable,
+};
 use crate::FakeClock;
 use crate::dashboard::serve::annotate::{Annotator, MessageReader, MsgsDb, ReadError, StepReader};
 use crate::dashboard::serve::{
@@ -567,5 +569,83 @@ fn transcript_base_follows_the_env_then_home() {
     assert_eq!(
         transcript_base(&|_: &str| -> Option<String> { None }),
         Ok(None)
+    );
+}
+
+/// #13508: one transcript line of session `sess1` as JSON text.
+fn line(v: &Value) -> String {
+    format!("{v}\n")
+}
+
+/// The turns the ledger holds for `zz-T01`.
+fn turns(led: &super::SharedLedger) -> i64 {
+    let led = led.lock().expect("ledger");
+    led.task_rows("zz-T01")
+        .iter()
+        .map(|(_, _, c)| c.get(5).copied().unwrap_or(0))
+        .sum()
+}
+
+/// Polls `cond` every 10 ms for up to 2 s.
+fn eventually(what: &str, cond: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !cond() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn refresher_survives_a_bad_pass_and_recovers() {
+    // #13508 rung 5: the transcript tree turns unreadable while the thread
+    // runs (a file where the directory was). The pass reports the warn line
+    // naming the path, keeps the rows, and the thread keeps running; once
+    // the tree is back, the next pass reads the new turn.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let base = tmp.path().join("transcripts");
+    let proj = base.join("proj");
+    std::fs::create_dir_all(&proj).expect("project dir");
+    let file = proj.join("sess1.jsonl");
+    let turn = |id: &str, ts: &str| {
+        json!({"type": "assistant", "timestamp": ts,
+               "message": {"id": id, "usage": {"input_tokens": 1, "output_tokens": 1}}})
+    };
+    let prompt = json!({"type": "user", "timestamp": "2026-11-20T11:50:00Z",
+                        "message": {"content": "Task: zz-T01"}});
+    let first = line(&prompt) + &line(&turn("m1", "2026-11-20T11:55:00Z"));
+    std::fs::write(&file, first).expect("transcript");
+    let led = open_ledger(&base, Box::new(|| NOW))
+        .expect("lists")
+        .expect("present");
+    let led: super::SharedLedger = Arc::new(Mutex::new(led));
+    let pause = Duration::from_millis(20);
+    let r = Refresher::spawn_every(&led, base.clone(), pause).expect("thread starts");
+    eventually("the first pass reads one turn", || turns(&led) == 1);
+
+    let moved = tmp.path().join("moved");
+    std::fs::rename(&base, &moved).expect("move the tree away");
+    std::fs::write(&base, "not a directory").expect("a file in its place");
+    let warn = refresh_pass(&led, &base).expect_err("an unreadable tree is a bad pass");
+    assert!(warn.contains(&base.display().to_string()), "{warn}");
+    std::thread::sleep(pause * 10);
+    assert!(r.is_running(), "a bad pass does not end the thread");
+    assert_eq!(turns(&led), 1, "a bad pass keeps the rows");
+
+    std::fs::remove_file(&base).expect("drop the file");
+    std::fs::rename(&moved, &base).expect("restore the tree");
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .expect("open transcript");
+    std::io::Write::write_all(&mut f, line(&turn("m2", "2026-11-20T11:56:00Z")).as_bytes())
+        .expect("append a turn");
+    drop(f);
+    eventually("the next good pass reads the new turn", || turns(&led) == 2);
+    assert!(r.is_running());
+    drop(r);
+    assert_eq!(
+        Arc::strong_count(&led),
+        1,
+        "the stopped thread let go of the ledger"
     );
 }

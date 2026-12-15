@@ -18,12 +18,14 @@
 //! `dashboard_serve_fd_count_stays_flat` (tests/dashboard_serve_fd_flat.rs).
 //! #13508: [`load_ledger`] opens the transcript token ledger the Python
 //! server builds (`task_tokens.TokenLedger(TRANSCRIPT_BASE)`) and
-//! [`spawn_refresher`] is its `_token_loop`; `movement.tokens` reads it.
+//! [`Refresher`] is its `_token_loop`, stopped and joined on drop;
+//! `movement.tokens` reads it.
 // #12717: step 4, the production `Views` implementation and store-backed readers.
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -94,25 +96,26 @@ pub fn open_ledger(
     }
 }
 
-/// The warn line for a transcript tree [`open_ledger`] could not list.
+/// The warn line for a transcript tree that cannot be listed.
 fn unreadable(base: &Path, e: &io::Error) -> String {
     format!(
-        "dashboard-serve: token ledger {} unreadable, movement.tokens stays null: {e}",
+        "dashboard-serve: token ledger {} unreadable: {e}",
         base.display()
     )
 }
 
 /// Why: the production server needs the ledger the Python server builds,
 /// and a ledger problem must never fail the dashboard (#13508).
-/// What: [`transcript_base`] over `env`, then [`open_ledger`] with `clock`.
-/// No base or a missing tree is `None` silently; an unresolvable base or an
-/// unreadable tree is `None` with one warn line naming it.
+/// What: [`transcript_base`] over `env`, then [`open_ledger`] with `clock`;
+/// the ledger and the base its [`Refresher`] checks. No base or a missing
+/// tree is `None` silently; an unresolvable base or an unreadable tree is
+/// `None` with one warn line naming it.
 /// Test: `production_views_annotate_with_the_token_ledger` (live_views/tests.rs),
 /// `open_ledger_tells_missing_from_unreadable`.
 pub fn load_ledger(
     env: &dyn Fn(&str) -> Option<String>,
     clock: Arc<dyn Clock + Send + Sync>,
-) -> Option<SharedLedger> {
+) -> Option<(SharedLedger, PathBuf)> {
     let base = match transcript_base(env) {
         Ok(b) => b?,
         Err(e) => {
@@ -121,7 +124,7 @@ pub fn load_ledger(
         }
     };
     match open_ledger(&base, Box::new(move || clock.now_unix())) {
-        Ok(led) => led.map(|l| Arc::new(Mutex::new(l))),
+        Ok(led) => led.map(|l| (Arc::new(Mutex::new(l)), base)),
         Err(e) => {
             tracing::warn!("{}", unreadable(&base, &e));
             None
@@ -129,37 +132,106 @@ pub fn load_ledger(
     }
 }
 
-/// Why: rows reach the ledger only through `refresh`; the Python server runs
-/// it on a `token-ledger` thread every 30 s (`_token_loop`).
-/// What: a `token-ledger` thread refreshing `ledger` in [`REFRESH_SLICE`]
-/// budgets, so a request never waits on a whole first scan; a slice that
-/// used its budget is followed by another, a full pass by [`REFRESH_PAUSE`].
-/// It holds a weak reference and ends once the views drop the ledger.
-/// Test: `production_views_annotate_with_the_token_ledger` (live_views/tests.rs).
-///
-/// # Errors
-/// The thread cannot start.
-pub fn spawn_refresher(ledger: &SharedLedger) -> io::Result<()> {
-    let weak = Arc::downgrade(ledger);
-    std::thread::Builder::new()
-        .name("token-ledger".into())
-        .spawn(move || refresh_loop(&weak))
-        .map(|_| ())
+/// The refresher's stop flag and the condvar its pause waits on.
+type StopSignal = (Mutex<bool>, Condvar);
+
+/// Why: rows reach the ledger only through `refresh`, which the Python
+/// server runs on a `token-ledger` thread every 30 s (`_token_loop`); the
+/// thread must stop with the server, never outlive it (#13508, rung 5).
+/// What: a running `token-ledger` thread. Dropping the [`Refresher`] sets the
+/// stop flag, wakes the pause and joins the thread, so the wait is at most
+/// one [`REFRESH_SLICE`].
+/// Test: `token_ledger_thread_stops_with_the_server`
+/// (tests/dashboard_token_ledger_lifecycle.rs),
+/// `refresher_survives_a_bad_pass_and_recovers`.
+pub struct Refresher {
+    stop: Arc<StopSignal>,
+    thread: Option<JoinHandle<()>>,
 }
 
-fn refresh_loop(weak: &Weak<Mutex<TokenLedger>>) {
-    while let Some(led) = weak.upgrade() {
-        let t0 = Instant::now();
-        led.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .refresh(Some(REFRESH_SLICE));
-        let catching_up = t0.elapsed() > REFRESH_SLICE;
-        drop(led);
-        std::thread::sleep(if catching_up {
-            CATCH_UP_PAUSE
-        } else {
-            REFRESH_PAUSE
-        });
+impl Refresher {
+    /// The production refresher: [`REFRESH_PAUSE`] between full passes.
+    ///
+    /// # Errors
+    /// The thread cannot start.
+    pub fn spawn(ledger: &SharedLedger, base: PathBuf) -> io::Result<Self> {
+        Self::spawn_every(ledger, base, REFRESH_PAUSE)
+    }
+
+    /// Why: a test cannot wait 30 s for a second pass.
+    /// What: refreshes `ledger` in [`REFRESH_SLICE`] budgets, so a request
+    /// never waits on a whole first scan. A slice that used its budget is
+    /// followed by another after [`CATCH_UP_PAUSE`], a full pass by `pause`.
+    /// A pass over an unreadable `base` logs one warn line, skips the
+    /// refresh (the rows stay) and waits `pause`; the thread keeps running.
+    /// Test: `refresher_survives_a_bad_pass_and_recovers`.
+    ///
+    /// # Errors
+    /// The thread cannot start.
+    pub fn spawn_every(ledger: &SharedLedger, base: PathBuf, pause: Duration) -> io::Result<Self> {
+        let stop: Arc<StopSignal> = Arc::default();
+        let (led, flag) = (Arc::clone(ledger), Arc::clone(&stop));
+        let thread = std::thread::Builder::new()
+            .name("token-ledger".into())
+            .spawn(move || refresh_loop(&led, &base, &flag, pause))?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// True while the thread has not returned.
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+}
+
+impl Drop for Refresher {
+    fn drop(&mut self) {
+        // #13508: stop, wake the pause, join: no thread outlives the views.
+        let (flag, wake) = &*self.stop;
+        *flag.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        wake.notify_all();
+        if let Some(t) = self.thread.take()
+            && t.join().is_err()
+        {
+            tracing::warn!("dashboard-serve: token ledger refresher panicked");
+        }
+    }
+}
+
+/// One refresh slice: `Ok(true)` when it used its whole budget, `Err` with
+/// the warn line when `base` exists but cannot be listed.
+fn refresh_pass(ledger: &SharedLedger, base: &Path) -> Result<bool, String> {
+    if let Err(e) = std::fs::read_dir(base)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(unreadable(base, &e));
+    }
+    let t0 = Instant::now();
+    ledger
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .refresh(Some(REFRESH_SLICE));
+    Ok(t0.elapsed() > REFRESH_SLICE)
+}
+
+fn refresh_loop(ledger: &SharedLedger, base: &Path, stop: &StopSignal, pause: Duration) {
+    let (flag, wake) = stop;
+    while !*flag.lock().unwrap_or_else(PoisonError::into_inner) {
+        let wait = match refresh_pass(ledger, base) {
+            Ok(true) => CATCH_UP_PAUSE,
+            Ok(false) => pause,
+            Err(line) => {
+                tracing::warn!("{line}");
+                pause
+            }
+        };
+        let held = flag.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            wake.wait_timeout_while(held, wait, |stopped| !*stopped)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 }
 
@@ -212,6 +284,8 @@ pub struct AnnotatingViews<S, M> {
     mpm_root: PathBuf,
     clock: Arc<dyn Clock + Send + Sync>,
     tokens: Option<SharedLedger>,
+    /// #13508: the ledger's thread; dropped (stopped, joined) with the views.
+    refresher: Option<Refresher>,
 }
 
 impl AnnotatingViews<StoreSteps, MsgsDb> {
@@ -254,6 +328,7 @@ impl<S: StepReader, M: MessageReader> AnnotatingViews<S, M> {
             mpm_root,
             clock,
             tokens: None,
+            refresher: None,
         }
     }
 
@@ -265,6 +340,13 @@ impl<S: StepReader, M: MessageReader> AnnotatingViews<S, M> {
     #[must_use]
     pub fn with_tokens(mut self, ledger: Option<SharedLedger>) -> Self {
         self.tokens = ledger;
+        self
+    }
+
+    /// The views owning `refresher`: dropping them stops and joins its thread.
+    #[must_use]
+    pub fn with_refresher(mut self, refresher: Option<Refresher>) -> Self {
+        self.refresher = refresher;
         self
     }
 }

@@ -58,7 +58,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use super::annotated::{AnnotatingViews, load_ledger, spawn_refresher};
+use super::annotated::{AnnotatingViews, Refresher, load_ledger};
 use super::seam::{Attachment, Exchange, OwnRoute, PaneOutcome, ViewError, Views};
 use super::{Dashboard, DiskSwr, ProjectsFn, ServeError, ServeOptions};
 use crate::architect_config::ConfigError;
@@ -431,8 +431,8 @@ impl Views for LiveViews {
 /// What: [`AnnotatingViews::open`] over `live`, with the ledgers from
 /// `dashboard_il.discover` (`task_movement.ledger_dirs`), `tasks.db` and tm's
 /// root from `src`, and the token ledger [`load_ledger`] opens over
-/// `src.env`, refreshed by [`spawn_refresher`]. `shares`, `names` and
-/// `on_adjust` stay empty.
+/// `src.env`, refreshed by a [`Refresher`] the views own (stopped and
+/// joined when they drop). `shares`, `names` and `on_adjust` stay empty.
 /// Test: `dashboard_serve_fd_count_stays_flat`,
 /// `production_views_annotate_with_the_token_ledger`.
 ///
@@ -477,13 +477,19 @@ pub fn production_views(
     // builds; a missing or unreadable one leaves `tokens: null`.
     let tokens = load_ledger(&*src.env, Arc::clone(&src.clock));
     let live: Arc<dyn Views> = Arc::new(LiveViews::new(opts, src)?);
-    let views = AnnotatingViews::open(live, opts, tasks_db, movement, mpm_root)?
-        .with_tokens(tokens.clone());
-    if let Some(led) = &tokens
-        && let Err(e) = spawn_refresher(led)
-    {
-        tracing::warn!("dashboard-serve: token ledger refresher did not start: {e}");
-    }
+    let views = AnnotatingViews::open(live, opts, tasks_db, movement, mpm_root)?;
+    let views = match tokens {
+        None => views,
+        Some((led, base)) => {
+            // #13508: the views own the thread, so dropping them stops it.
+            let refresher = Refresher::spawn(&led, base)
+                .inspect_err(|e| {
+                    tracing::warn!("dashboard-serve: token ledger refresher did not start: {e}");
+                })
+                .ok();
+            views.with_tokens(Some(led)).with_refresher(refresher)
+        }
+    };
     Ok(Arc::new(views))
 }
 
