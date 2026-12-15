@@ -107,7 +107,7 @@ run_or_cargo() {
     # #12219: exec the PATH binary only when its --version matches the crate's
     # Cargo.toml version; a stale or unreadable one falls back to cargo run.
     local have want
-    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$/) { print $i; exit } }')" || have=""
+    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]*)?$/) { print $i; exit } }')" || have=""
     want="$(_run_or_cargo_source_version "$crate")"
     if [ -n "$want" ] && [ "$have" = "$want" ]; then
       echo "run_or_cargo: using installed '${installed}' ${have} (PATH) — no cargo build lock taken" >&2
