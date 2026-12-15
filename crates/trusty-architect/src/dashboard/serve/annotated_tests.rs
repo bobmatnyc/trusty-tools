@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{AnnotatingViews, StoreSteps};
+use super::{AnnotatingViews, StoreSteps, open_ledger, transcript_base, unreadable};
 use crate::FakeClock;
 use crate::dashboard::serve::annotate::{Annotator, MessageReader, MsgsDb, ReadError, StepReader};
 use crate::dashboard::serve::{
@@ -459,5 +459,113 @@ fn decisions_poll_adds_no_tasks_db_read() {
         run(true),
         back_to_back,
         "a decisions poll between adds no read"
+    );
+}
+
+/// #13508: a ledger over `<dir>/transcripts` (created, so it lists),
+/// refreshed once at `NOW`.
+fn ledger(dir: &Path) -> super::SharedLedger {
+    let base = dir.join("transcripts");
+    std::fs::create_dir_all(&base).expect("transcripts");
+    let mut led = open_ledger(&base, Box::new(|| NOW))
+        .expect("lists")
+        .expect("present");
+    led.refresh(None);
+    Arc::new(Mutex::new(led))
+}
+
+/// `movement.tokens` of the open task t1 (aliased to `zz-T01`).
+fn tokens_of(v: &Counted) -> Value {
+    let list = json!([doc(
+        "t1",
+        json!({"kind": "task", "status": "open", "title": "synthetic one", "il": "zz-T01"})
+    )]);
+    let out = parse(&v.annotate_items(list.to_string()).expect("annotate"));
+    let movement = out[0]["data"]["movement"].clone();
+    assert!(movement.is_object(), "t1 carries a movement: {out:?}");
+    movement
+        .get("tokens")
+        .cloned()
+        .expect("movement.tokens key")
+}
+
+#[test]
+fn no_ledger_keeps_tokens_null() {
+    // #13508: the Python server with no ledger (`token_base` None) emits null.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (v, _, _) = views(tmp.path());
+    assert_eq!(tokens_of(&v), Value::Null);
+}
+
+#[test]
+fn a_ledger_without_task_rows_gives_the_zeroed_block() {
+    // #13508: a ledger with no rows for the task: the oracle's zeroed block.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (v, _, _) = views(tmp.path());
+    let v = v.with_tokens(Some(ledger(tmp.path())));
+    let want = json!({
+        "spent": 0, "budget": 10_000_000, "pct": 0, "in": 0, "out": 0, "cc": 0,
+        "read": 0, "turns": 0, "seed": "default", "checkpoint": null,
+        "scope": "task", "adjustments": 0, "unattr_pct": null, "closed": false,
+    });
+    assert_eq!(tokens_of(&v), want);
+}
+
+#[test]
+fn ledger_rows_populate_the_tokens_block() {
+    // #13508: one main transcript: a `Task: zz-T01` prompt, then one
+    // assistant turn with usage, both inside the ledger's horizon.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let proj = tmp.path().join("transcripts").join("proj");
+    std::fs::create_dir_all(&proj).expect("project dir");
+    let prompt = json!({"type": "user", "timestamp": "2026-11-20T11:50:00Z",
+                        "message": {"content": "Task: zz-T01"}});
+    let turn = json!({"type": "assistant", "timestamp": "2026-11-20T11:55:00Z",
+                      "message": {"id": "m1", "usage": {"input_tokens": 10, "output_tokens": 5}}});
+    std::fs::write(proj.join("sess1.jsonl"), format!("{prompt}\n{turn}\n")).expect("transcript");
+    let (v, _, _) = views(tmp.path());
+    let v = v.with_tokens(Some(ledger(tmp.path())));
+    let t = tokens_of(&v);
+    assert_eq!(
+        (&t["in"], &t["out"], &t["turns"], &t["scope"]),
+        (&json!(10), &json!(5), &json!(1), &json!("task")),
+        "{t}"
+    );
+}
+
+#[test]
+fn open_ledger_tells_missing_from_unreadable() {
+    // #13508: Fail-Open Check. Missing is no ledger; a tree that cannot be
+    // listed is an error whose warn line names the path.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let missing = tmp.path().join("absent");
+    assert!(
+        open_ledger(&missing, Box::new(|| NOW))
+            .expect("missing")
+            .is_none()
+    );
+    let file = tmp.path().join("not-a-dir");
+    std::fs::write(&file, "x").expect("file");
+    let e = open_ledger(&file, Box::new(|| NOW)).expect_err("a file does not list");
+    let line = unreadable(&file, &e);
+    assert!(line.contains(&file.display().to_string()), "{line}");
+}
+
+#[test]
+fn transcript_base_follows_the_env_then_home() {
+    // #13508: `task_tokens.TRANSCRIPT_BASE`: the env value, else the
+    // claude-config projects dir under the config dir (HOME by default).
+    let env = |k: &str| (k == "TRANSCRIPT_BASE").then(|| "/tmp/tb".to_owned());
+    assert_eq!(transcript_base(&env), Ok(Some(PathBuf::from("/tmp/tb"))));
+    let tmp = tempfile::tempdir().expect("tmp");
+    let home = tmp.path().to_string_lossy().into_owned();
+    let env = move |k: &str| (k == "HOME").then(|| home.clone());
+    let want = tmp
+        .path()
+        .join(".trusty-tools/trusty-mpm/claude-config/projects");
+    assert_eq!(transcript_base(&env), Ok(Some(want)));
+    assert_eq!(
+        transcript_base(&|_: &str| -> Option<String> { None }),
+        Ok(None)
     );
 }
