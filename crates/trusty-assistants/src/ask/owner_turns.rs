@@ -165,8 +165,10 @@ impl Drop for EndOnDrop {
 /// [`AskOrigin::ChatOwner`] grant also needs a presence proof. `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
-/// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
-/// private so no caller sets them by hand.
+/// ([`AskTurn::for_approved_run`]); such a turn never proposes. `current_text`
+/// (#13543) is the current turn's own text for a plain and a thread ask alike,
+/// set by [`AskTurn::with_current_text`]; the save guard reads it, and approval
+/// counting never does. The fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
@@ -178,6 +180,8 @@ pub struct AskTurn {
     origin: Option<AskOrigin>,
     life: TurnLife,
     approved_run: bool,
+    // #13543: never read by approval counting, which keeps `owner_text`.
+    current_text: Option<String>,
 }
 
 impl AskTurn {
@@ -192,6 +196,7 @@ impl AskTurn {
             origin: None,
             life: TurnLife::running(),
             approved_run: false,
+            current_text: None,
         }
     }
 
@@ -202,6 +207,18 @@ impl AskTurn {
     pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = origin;
         self
+    }
+
+    /// This turn, carrying `text` as its current turn's own text (#13543).
+    /// Test: `crate::ask::tests::replay_guard_tests::a_remember_in_the_current_thread_turn_still_writes`.
+    pub(in crate::ask) fn with_current_text(mut self, text: &str) -> Self {
+        self.current_text = Some(text.to_string());
+        self
+    }
+
+    /// The current turn's own text; `None` when the engine set none (#13543).
+    pub fn current_text(&self) -> Option<&str> {
+        self.current_text.as_deref()
     }
 
     /// The origin the ask named, when [`AskTurn::with_origin`] recorded one.
@@ -230,6 +247,7 @@ impl AskTurn {
             origin: None,
             life: TurnLife::running(),
             approved_run: false,
+            current_text: None,
         })
     }
 

@@ -238,13 +238,14 @@ pub(super) async fn seed_past_remember(
         .expect("the seed ask answers");
 }
 
-/// One owner `kind` ask of `home` whose model calls `memory_remember` once,
-/// against the daemon at `socket`. Returns the user messages the model was
-/// sent and the tool results, in call order.
+/// One owner `kind` ask of `home` asking `question`, whose model calls
+/// `memory_remember` once, against the daemon at `socket`. Returns the user
+/// messages the model was sent and the tool results, in call order.
 async fn remember_as(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
     kind: AskKind,
+    question: &str,
     socket: &Path,
 ) -> (Vec<String>, Vec<String>) {
     let llm = Arc::new(Scripted::new(vec![
@@ -259,10 +260,7 @@ async fn remember_as(
         .with_origin(Some(AskOrigin::Cli))
         .with_kind(kind);
     TEST_SOCKET
-        .scope(
-            socket.to_path_buf(),
-            engine.ask("Summarize my group threads."),
-        )
+        .scope(socket.to_path_buf(), engine.ask(question))
         .await
         .expect("the ask answers");
     let requests = llm.requests();
@@ -324,7 +322,8 @@ async fn a_digest_over_a_thread_with_a_past_remember_writes_nothing() {
     seed_past_remember(&tmp, &home, daemon.socket()).await;
     let before = rows(&drawers);
 
-    let (users, results) = remember_as(&tmp, &home, digest(), daemon.socket()).await;
+    let question = "Summarize my group threads.";
+    let (users, results) = remember_as(&tmp, &home, digest(), question, daemon.socket()).await;
 
     // The past turn reached the digest's model as a replayed user message.
     assert!(users.iter().any(|u| u == PAST_REMEMBER), "{users:?}");
@@ -333,8 +332,8 @@ async fn a_digest_over_a_thread_with_a_past_remember_writes_nothing() {
     assert!(!saved(&results[0]), "{results:?}");
 }
 
-/// #13539 criterion 3 (control): the same call on an owner `ask` turn writes
-/// exactly one drawer.
+/// #13539 criterion 3 (control): the same call on an owner `ask` turn that
+/// asks for the save writes exactly one drawer.
 #[tokio::test]
 async fn an_owner_ask_with_the_same_remember_writes_one_drawer() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -344,7 +343,9 @@ async fn an_owner_ask_with_the_same_remember_writes_one_drawer() {
     seed_past_remember(&tmp, &home, daemon.socket()).await;
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 
-    let (_, results) = remember_as(&tmp, &home, AskKind::Ask, daemon.socket()).await;
+    // #13543: the owner turn asks for the save itself; replayed history no longer does.
+    let question = "Remember my daughter is Ann.";
+    let (_, results) = remember_as(&tmp, &home, AskKind::Ask, question, daemon.socket()).await;
 
     assert_eq!(rows(&drawers).len(), 1, "{:?}", rows(&drawers));
     assert_eq!(results.len(), 1, "{results:?}");

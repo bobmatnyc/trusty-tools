@@ -497,7 +497,10 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
     // #12453 control 5: the turn records its origin for the audit line.
     assert_eq!(
         plain,
-        engine_turn(&ask_thread(), Some("yes")).with_origin(OWNER)
+        engine_turn(&ask_thread(), Some("yes"))
+            .with_origin(OWNER)
+            // #13543: a plain and a thread ask both carry the current text.
+            .with_current_text("yes")
     );
     let seen = in_turn(plain.clone(), async {
         AskTurn::current_or("unused".into())
@@ -507,7 +510,9 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
     let keyed = crate::ask::turn_for(&ada, None, Some("win-1"), "yes", OWNER);
     assert_eq!(
         keyed,
-        engine_turn("ta-ask:ada:win-1", Some("yes")).with_origin(OWNER)
+        engine_turn("ta-ask:ada:win-1", Some("yes"))
+            .with_origin(OWNER)
+            .with_current_text("yes")
     );
     let thread = ThreadRef {
         origin: Origin::Owner,
@@ -516,7 +521,9 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
     let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes", OWNER);
     assert_eq!(
         threaded,
-        engine_turn(&thread_id(Origin::Owner, "k1"), None).with_origin(OWNER)
+        engine_turn(&thread_id(Origin::Owner, "k1"), None)
+            .with_origin(OWNER)
+            .with_current_text("yes")
     );
 }
 

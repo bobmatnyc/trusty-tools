@@ -179,7 +179,10 @@ async fn a_save_claim_after_a_successful_memory_write_is_unchanged() {
     let daemon = slot_daemon(drawers.clone()).await;
     let reply = "Stored! I've saved that your meeting room is Room J2-A.";
     let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(
+    // #13543: a save runs only when the current turn asks for one.
+    let question = "Remember that my meeting room is Room J2-A.";
+    let (answer, _) = ask_to(
+        question,
         Some(AskOrigin::Cli),
         false,
         Some(daemon.socket()),

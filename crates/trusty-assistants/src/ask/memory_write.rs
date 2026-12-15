@@ -12,6 +12,8 @@
 //! [`super::memory_read::own_palace_of`] resolved, the one the reads use. The
 //! model never names the palace; a call naming another is refused.
 //! #13439: every error reaches the model as a [`plain_error`].
+//! #13543: a `memory_remember` runs only when the current turn's own text asks
+//! for a save ([`super::remember_intent`]), so a replayed request writes nothing.
 //! Test: `super::tests::memory_write_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -39,6 +41,10 @@ pub const MEMORY_FORGET_TOOL_NAME: &str = "memory_forget";
 /// The lead of a memory write refused off the owner's channel (#13439).
 const NOT_OWNER: &str =
     "I can change my memory only when the owner asks me directly, so nothing was changed.";
+/// The lead of a save the current turn did not ask for (#13543): plain words
+/// telling the owner how to ask, with no internal term (#13439).
+pub(crate) const REMEMBER_NOT_ASKED: &str = "I save to my memory only when you ask in this \
+     message, so nothing was saved. To have me keep it, say \"remember ...\" in your message.";
 /// The lead of a save refused before any write ran (#13439 review).
 const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.";
 /// The lead of a save whose outcome is not known (#13439).
@@ -227,14 +233,26 @@ impl ToolExecutor for OwnMemoryTool {
     /// else run the operation held to the own palace. #13439: every error,
     /// a forget's included, is a [`plain_error`] whose lead follows how far
     /// the call got ([`Reached`]).
+    /// #13543: a `memory_remember` whose current turn asks for no save is
+    /// refused with [`REMEMBER_NOT_ASKED`].
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
-    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`.
+    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
+    /// `super::tests::replay_guard_tests::an_owner_ask_over_a_past_remember_writes_nothing_when_the_turn_asks_nothing_about_memory`,
+    /// `super::tests::replay_guard_tests::a_thread_ask_over_a_past_remember_writes_nothing`,
+    /// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`.
     async fn execute(&self, args: Value) -> ToolResult {
         let turn = AskTurn::current_or(String::new());
         // #12453 M47: checked per call too, as `approval::propose` does.
         if !turn.from_engine() || !turn.owner_channel() {
             let detail = "refused: memory writes run only in an ask from the owner's channel";
             return plain_error(&self.name, NOT_OWNER, detail);
+        }
+        // #13543: replayed history is no request; only this turn's own text is.
+        if self.name == MEMORY_REMEMBER_TOOL_NAME
+            && !super::remember_intent::current_turn_asks_to_remember(&turn)
+        {
+            let detail = "refused: the current turn asks for no save";
+            return plain_error(&self.name, REMEMBER_NOT_ASKED, detail);
         }
         let own = match self.own.as_ref() {
             Ok(own) => own,

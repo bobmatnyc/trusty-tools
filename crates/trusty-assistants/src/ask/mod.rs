@@ -131,6 +131,8 @@ mod own_hits;
 pub mod memory_write;
 // #13152: forget queued per turn; several drawers ask first.
 mod memory_forget;
+// #13543: a save runs only when the current turn asks for one.
+mod remember_intent;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
 // #13525: an answer's reply drafts and their review flags, display data only.
@@ -819,7 +821,10 @@ impl AskEngine {
 /// of an engine turn, the one kind the gate accepts. An `origin` that is not
 /// an owner channel ([`AskOrigin::is_owner_channel`]) marks the turn
 /// [`owner_turns::AskTurn::off_owner_channel`], which the gate refuses.
+/// #13543: both carry `question` as the turn's current text, which the save
+/// guard reads; `owner_text` stays as it was for approval counting.
 /// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`,
+/// `tests::replay_guard_tests::a_remember_in_the_current_thread_turn_still_writes`,
 /// `approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
 pub(crate) fn turn_for(
     instance: &crate::assistants::AssistantInstanceId,
@@ -835,8 +840,8 @@ pub(crate) fn turn_for(
             Some(question.to_string()),
         ),
     };
-    // #12453 control 5: kept for the audit line only.
-    let turn = turn.with_origin(origin);
+    // #12453 control 5: kept for the audit line only. #13543: the turn's own text.
+    let turn = turn.with_origin(origin).with_current_text(question);
     // #12453: an ask from the MCP surface, a non-owner console ask or an older client is not the owner's.
     if AskOrigin::is_owner_channel(origin) {
         turn
