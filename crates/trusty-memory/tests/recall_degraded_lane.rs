@@ -396,7 +396,8 @@ async fn recall_returns_the_live_slot_past_twenty_expired_ones_while_warming() {
 /// escaped the `min_score` floor, the opposite of the ready path.
 /// What: a cold, `Warming` state with the in-process BM25 lane and one drawer
 /// that is both in L1 and a BM25 hit. On both single-palace recall tools the
-/// drawer appears once, at the lexical lane's layer (4), not layer 1.
+/// drawer appears once, at the lexical lane's layer (4), not layer 1, and
+/// (#13536) names its palace in `palace_id`.
 #[tokio::test]
 async fn a_warming_lane_hit_replaces_its_l1_copy() {
     use trusty_memory::bm25_lane::Bm25Lane;
@@ -445,6 +446,12 @@ async fn a_warming_lane_hit_replaces_its_l1_copy() {
             rows[0]["layer"],
             json!(4),
             "{tool}: the lane hit must replace its L1 copy: {result:#}"
+        );
+        // #13536: the warming path labels its hits too.
+        assert_eq!(
+            rows[0]["palace_id"],
+            json!(palace),
+            "{tool}: a warming hit names its palace: {result:#}"
         );
     }
 }
