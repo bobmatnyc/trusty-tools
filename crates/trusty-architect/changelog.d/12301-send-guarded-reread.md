@@ -1,0 +1,2 @@
+Fixed
+- `send_guarded` re-reads the input box and the turn state just before the first key, as the prototype's `rc_send_cmd` does. A draft or a running turn that appeared after the caller's reading is `SendError::Changed` (with a `Recheck` reason) and no key is sent. The usage probe then logs `SKIP send: <reason>` and exits 1, matching the Python at 3422ecff; `send_line_guarded` (`tm architect restart`) returns the same error (#12301).
