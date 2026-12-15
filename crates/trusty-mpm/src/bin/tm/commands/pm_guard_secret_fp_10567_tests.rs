@@ -209,3 +209,53 @@ fn near_misses_of_a_comment_semicolon_still_refuse_12418() {
     }
     assert!(allowed.is_empty(), "must refuse: {allowed:#?}");
 }
+
+/// #10567 P4: a comment line that ends in `\`, then another comment line, as
+/// the usage block of `scripts/package_content.sh` is written.
+const P4_COMMENT: &str = "#   run --version 0.1.0 --out-dir dist \\\n#     [--source-root DIR]\n";
+
+/// 🔴 REGRESSION (#10567 P4): a `\` at the end of a comment continues
+/// nothing, so the comment line after it is a comment. The fixture script and
+/// the repo's own `package_content.sh` allow.
+#[test]
+fn a_backslash_ending_a_comment_allows_p4_10567() {
+    let dir = dir_10687();
+    let body = format!("{P4_COMMENT}echo fake-ok\n");
+    file(dir.path(), "p4.sh", &body);
+    for command in [body.as_str(), "bash ./p4.sh"] {
+        assert_eq!(verdict(command, dir.path()), None, "`{command}` must allow");
+    }
+    let root = trusty_common::test_harness::test_repo_root().expect("resolve the checkout");
+    let command = format!(
+        "bash scripts/{}.sh --version 0.1.0 --out-dir dist",
+        "package_content"
+    );
+    assert_eq!(verdict(&command, &root), None, "`{command}` must allow");
+}
+
+/// #10567 P4 near misses: a credential read after the comment block, and a
+/// `\` outside any comment (after a comment line, after a quoted `#`), which
+/// bash joins to `#;bash ./steal.sh`, so `./steal.sh` runs.
+const ROWS_P4_REFUSE: &[&str] = &[
+    "#   run --out-dir dist \\\n#     [--source-root DIR]\ncat ~/.aws/credentials\n",
+    "echo hi # c \\\ntrue\\\n#;bash ./steal.sh\n",
+    "echo '# x'\\\n#;bash ./steal.sh\n",
+];
+
+/// 🔴 No new allow (#10567 P4): each near miss refuses, inline and as the
+/// body of a script run as `bash ./p4n<N>.sh`.
+#[test]
+fn a_backslash_comment_near_miss_still_refuses_p4_10567() {
+    let dir = dir_10687();
+    let mut allowed = Vec::new();
+    for (at, row) in ROWS_P4_REFUSE.iter().enumerate() {
+        let name = format!("p4n{at}.sh");
+        file(dir.path(), &name, row);
+        for command in [row.to_string(), format!("bash ./{name}")] {
+            if full_verdict(&command, dir.path()).is_none() {
+                allowed.push(format!("{row:?} as {command:?}"));
+            }
+        }
+    }
+    assert!(allowed.is_empty(), "must refuse: {allowed:#?}");
+}

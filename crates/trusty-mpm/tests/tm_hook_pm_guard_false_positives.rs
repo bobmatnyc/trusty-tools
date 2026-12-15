@@ -395,7 +395,8 @@ fn pm_guard_still_denies_the_9001_bounds() {
     assert_denied("gh issue create --title x --body-file .env");
     assert_denied("for k in .env.*; do gh issue list --search \"$k\"; cat \"$k\"; done");
     assert_denied("gh api -X DELETE repos/o/r/actions/secrets/NAME");
-    assert_denied(r"grep -c $'\x1b' /tmp/x.log");
+    // #10567 P9: `$'\x1b'` now decodes and allows; `\u` stays undecodable.
+    assert_denied(r"grep -c $'\u001b' x.log");
 }
 
 /// 🔴 REGRESSION (#7190, #9006, #8110, #8093): each reported shape allows
@@ -773,5 +774,51 @@ fn pm_guard_refuses_an_assigned_variable_bypass_12361() {
         format!("S=/tmp/x/.en\n{}", h("\"${S}v\"")),
     ] {
         assert_denied(&command);
+    }
+}
+
+/// The deny reason of `command`, after [`assert_denied`] holds for it.
+fn deny_reason(command: &str) -> String {
+    assert_denied(command);
+    let home = guard_home();
+    let stdout = run_pm_guard(&bash_payload(command), home.path());
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).expect("deny JSON");
+    parsed["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// 🔴 REGRESSION (#10567 P9): a decodable `$'…'` quote is judged as the
+/// literal bash reads, so an ordinary command that uses one allows. Both
+/// rows were refused by GP-004 on tm 1.16.2.
+#[test]
+fn pm_guard_allows_ansi_c_quoting_p9_10567() {
+    assert_allowed(r"echo $'a\tb'");
+    assert_allowed(r"cut -d $'\t' -f 2 Cargo.toml");
+}
+
+/// 🔴 No new allow (#10567 P9): what a decodable quote spells is judged by
+/// the secret-file rule (GP-007): a read, and a write piped or redirected to
+/// a secret file. A quote the decoder will not read — unterminated, a
+/// newline escape — and a quote in a command that opens a here-document
+/// stay refused as unclassifiable (GP-004).
+#[test]
+fn pm_guard_still_refuses_what_ansi_c_quoting_spells_10567() {
+    for command in [
+        r"cat $'\x2eenv'",
+        r"echo $'a\tb' | tee .env.local",
+        r"echo $'a\tb' > .env",
+    ] {
+        let reason = deny_reason(command);
+        assert!(reason.contains("GP-007"), "{command}: {reason}");
+    }
+    for command in [
+        "echo $'unterminated",
+        r"echo $'a\nb'",
+        "cat <<'E'\n$'a\\tb'\nE",
+    ] {
+        let reason = deny_reason(command);
+        assert!(reason.contains("GP-004"), "{command}: {reason}");
     }
 }
