@@ -48,7 +48,7 @@ pub const RC_SCRIPT: &str = "rc-restore.sh";
 /// Architect's own pane is unaffected.
 pub const PM_RC_RESTORE: bool = false;
 /// A wrong name with no Remote Control connected also reconnects
-/// (ar-Tg8@1209; default off). A connected Remote Control is never touched.
+/// (#12294; default off). A connected Remote Control is never touched.
 pub const RC_RECONNECT_UNDER_NAME: bool = false;
 /// Consecutive failed name runs before the retry gap grows to [`RC_NAME_BACKOFF`].
 pub const RC_NAME_FAILS_BACKOFF: i64 = 2;
@@ -391,7 +391,7 @@ fn not_idle(p: &PaneInfo) -> bool {
 /// moves only after a restore succeeds, so a failed one retries). Acts
 /// through [`rc_step`] on a strictly `empty` box; the guard re-reads the
 /// owner (with `check_owner`) and the pane right before the runner, so a turn
-/// started since the cycle's capture is never typed over. ar-T75: an account
+/// started since the cycle's capture is never typed over. An account
 /// change while the status line shows a connected `/rc` only moves the
 /// record and types nothing. A corrupt rc book is [`rc_step`]'s
 /// [`RcStateError`], returned with `state` unchanged.
@@ -433,7 +433,7 @@ pub fn architect_rc_step<T: Tmux + ?Sized>(
         if io.check_owner {
             match pane_owner(io.tmux, pane) {
                 Ok(o) if o == SUPERVISOR => {}
-                // ar-Tdj@1205: the exact session, never a sibling.
+                // The exact session, never a sibling.
                 Ok(_) => {
                     let detail = format!("pane {pid} is not session {SUPERVISOR}");
                     return RcRun::new(RcStatus::Skipped, detail);
@@ -485,7 +485,7 @@ pub fn architect_rc_step<T: Tmux + ?Sized>(
 ///
 /// Why: Bob 2026-12-09 19:14Z: after an account change, a relaunch or
 /// self-clear, and a fleet restart the session must be named tm-architect
-/// with nobody typing (ar-Tg8@1209).
+/// with nobody typing (#12294).
 /// What: the name is the box's top-rule label (`info.session_name`). Equal
 /// to [`SUPERVISOR`]: nothing. Otherwise, at the first strictly idle point
 /// and after a re-read of the owner and the pane, runs the runner with
