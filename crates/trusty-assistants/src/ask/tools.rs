@@ -450,7 +450,10 @@ fn build_registry_with(
     let palace = own.clone().ok();
     // #12453 M47: the memory writes use the palace the reads are held to.
     let own_for_writes = own.clone();
-    let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
+    // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
+    let slack = SlackReadScope::for_home(home);
+    let (mut registry, excluded) =
+        read_only_view_with_slack(&scratch, &loaded, &binding, assistant, own, slack);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #13437: read-only native task lists; the viewer is fixed here, never by the
     // model, and a turn off the owner channel has none, so every call is refused.
@@ -668,6 +671,7 @@ pub(crate) fn reads_only(registry: &ToolRegistry) -> ToolRegistry {
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
 /// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`,
 /// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
+#[cfg(test)]
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],

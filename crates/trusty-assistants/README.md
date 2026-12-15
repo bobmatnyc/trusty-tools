@@ -149,6 +149,29 @@ own_tasks.delete = "free"
 - A row for a write no tool runs yet (`gmail_send`, `drive_share`,
   `drive_upload`) does nothing.
 
+### Slack read channels
+
+An instance whose `[mcp]` table lists `slack-mcp` can read every public or
+private channel the Slack bot can list, but never a direct message. A
+`[slack_read]` table in its `config.toml` limits it to the channels named
+there (#13538):
+
+```toml
+[slack_read]
+channels = ["CEXAMPLEAAA"]
+```
+
+- Only `slack_read_channel` and `slack_read_thread` are offered. The search,
+  list and user tools are not registered.
+- A read of any other channel is refused with an error before Slack is
+  called. A thread is readable only in a listed channel.
+- `channels = []` reads no channel.
+- A channel id must start with `C` or `G`, followed by upper-case letters and
+  digits. A bad id, a missing or non-list `channels`, or any other key in the
+  table refuses every Slack read until it is fixed. The error is in the log
+  and in each refusal.
+- With no `[slack_read]` table, the seven read tools work as before.
+
 ## `ta runner`
 
 `ta runner run` serves every assistant instance in one process (#12951). It
