@@ -14,7 +14,7 @@
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::RecallResult;
 use crate::tools::recall_projection::{
-    MAX_CANDIDATE_WINDOW, RecallProjection, apply_score_floor, candidate_window,
+    AttributedHit, MAX_CANDIDATE_WINDOW, RecallProjection, apply_score_floor, candidate_window,
     include_creator_tags_arg, min_score_arg, serialize_recall,
 };
 use serde_json::json;
@@ -69,6 +69,18 @@ fn no_floor(include_creator_tags: bool) -> RecallProjection {
     }
 }
 
+/// The hits as own hits of palace `alpha`, as `serialize_recall` takes them
+/// (#13536).
+fn own(results: Vec<RecallResult>) -> Vec<AttributedHit> {
+    results
+        .into_iter()
+        .map(|result| AttributedHit {
+            palace_id: "alpha".to_string(),
+            result,
+        })
+        .collect()
+}
+
 /// Why: the default projection is the whole point of the ruling — a caller that
 /// changes nothing must stop paying for provenance.
 /// What: serializes one hit with four creator tags and two topical ones under
@@ -79,7 +91,7 @@ fn creator_tags_are_hidden_by_default() {
     let response = serialize_recall(
         "alpha",
         "q",
-        vec![hit(2, 0.9, &["rust", "retrieval"])],
+        own(vec![hit(2, 0.9, &["rust", "retrieval"])]),
         &no_floor(false),
     );
     assert_eq!(tag_arrays(&response), vec![vec!["rust", "retrieval"]]);
@@ -95,7 +107,7 @@ fn creator_tags_come_back_when_the_flag_is_set() {
     let response = serialize_recall(
         "alpha",
         "q",
-        vec![hit(2, 0.9, &["rust", "retrieval"])],
+        own(vec![hit(2, 0.9, &["rust", "retrieval"])]),
         &no_floor(true),
     );
     let mut expected = vec!["rust".to_string(), "retrieval".to_string()];
@@ -114,7 +126,8 @@ fn the_retirement_marker_is_never_shown_as_a_tag() {
     let mut marked = hit(2, 0.9, &["rust"]);
     marked.drawer.mark_retired_by(Uuid::new_v4());
     for include in [false, true] {
-        let response = serialize_recall("alpha", "q", vec![marked.clone()], &no_floor(include));
+        let response =
+            serialize_recall("alpha", "q", own(vec![marked.clone()]), &no_floor(include));
         let tags = &tag_arrays(&response)[0];
         assert!(tags.contains(&"rust".to_string()), "{tags:?}");
         assert!(
@@ -191,7 +204,7 @@ fn recall_response_reports_the_dropped_count() {
     let filtered = serialize_recall(
         "alpha",
         "q",
-        results,
+        own(results),
         &RecallProjection {
             include_creator_tags: false,
             dropped_below_floor,
@@ -200,7 +213,8 @@ fn recall_response_reports_the_dropped_count() {
     );
     assert_eq!(filtered["dropped_below_floor"], json!(1));
 
-    let unfiltered = serialize_recall("alpha", "q", vec![hit(2, 0.9, &["x"])], &no_floor(false));
+    let unfiltered =
+        serialize_recall("alpha", "q", own(vec![hit(2, 0.9, &["x"])]), &no_floor(false));
     assert_eq!(unfiltered["dropped_below_floor"], json!(0));
 }
 
@@ -343,8 +357,10 @@ fn eight_hit_recall_response_shrinks_without_creator_tags() {
     let results: Vec<RecallResult> = (0..8)
         .map(|i| hit(2, 0.9 - (i as f32) * 0.05, &["rust", "retrieval"]))
         .collect();
-    let with_creator = serialize_recall("alpha", "q", results.clone(), &no_floor(true)).to_string();
-    let without_creator = serialize_recall("alpha", "q", results, &no_floor(false)).to_string();
+    let with_creator =
+        serialize_recall("alpha", "q", own(results.clone()), &no_floor(true)).to_string();
+    let without_creator =
+        serialize_recall("alpha", "q", own(results), &no_floor(false)).to_string();
     println!(
         "8-hit recall response: {} bytes with creator tags, {} bytes without ({} saved)",
         with_creator.len(),
