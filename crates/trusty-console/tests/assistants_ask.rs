@@ -253,6 +253,51 @@ async fn ask_with_a_thread_id_forwards_it_and_returns_the_files() {
     );
 }
 
+/// #13525: the engine's reply `drafts` come back in the body unchanged,
+/// beside the answer; the page renders their flags and parses nothing.
+#[tokio::test]
+async fn ask_passes_the_engines_drafts_through_unchanged() {
+    let fx = Fixture::new(&["izzie"]);
+    let drafts = json!([
+        {
+            "text": "Hi Lena \u{2014}\n\nI'll include it.",
+            "source": { "thread_id": "T02", "message_ids": ["f02c", "f02a"] },
+            "flags": [{ "start": 11, "end": 15, "rule": "commitment", "match": "I'll" }]
+        },
+        {
+            "text": "Thanks.",
+            "source": { "thread_id": null, "message_ids": [] },
+            "flags": []
+        }
+    ]);
+    let reply = reply_line(&json!({
+        "protocol": 1, "daemon_pid": 4242, "outcome": "answer", "answer": "digest",
+        "drafts": drafts
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let (status, got) = post_ask(fx.state(), "izzie", &question("digest"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got,
+        json!({
+            "instance": "izzie", "answer": "digest", "files": [], "owner": false,
+            "drafts": drafts
+        })
+    );
+    daemon.await.expect("daemon task");
+}
+
+/// #13525: a reply the engine sent without `drafts` has no `drafts` key.
+#[tokio::test]
+async fn ask_without_drafts_from_the_engine_has_no_drafts_key() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("plain"));
+    let (status, got) = post_ask(fx.state(), "izzie", &question("plain"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(got.get("drafts").is_none(), "{got}");
+    daemon.await.expect("daemon task");
+}
+
 /// #12832 Dc4: a `thread_id` that is not a thread id is `400` and never dialled.
 #[tokio::test]
 async fn ask_with_a_bad_thread_id_is_400_before_the_daemon() {

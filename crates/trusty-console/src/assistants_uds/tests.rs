@@ -58,6 +58,9 @@ const HEALTH: &str = "trusty-agents-common/src/health.rs";
 const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
 const SAVE_MARKDOWN: &str = "trusty-assistants/src/ask/save_markdown.rs";
 const OWNER_TURNS: &str = "trusty-assistants/src/ask/owner_turns.rs";
+// #13525: the reply-draft structs `AskReply::drafts` carries.
+const REPLY_DRAFTS: &str = "trusty-assistants/src/ask/reply_drafts.rs";
+const REPLY_DRAFT_RULES: &str = "trusty-assistants/src/ask/reply_drafts/filter.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
@@ -231,8 +234,54 @@ fn the_wire_structs_match_the_source() {
             "protocol: u32",
             "daemon_pid: u32",
             "outcome: ReplyOutcome",
-            "files: Vec<String>"
+            "files: Vec<String>",
+            // #13525: the answer's reply drafts, mirrored as `ReplyDraft`.
+            "drafts: Vec<ReplyDraft>"
         ]
+    );
+    // #13525: omitted when empty, and the draft shape the console mirrors.
+    assert!(
+        text.contains(
+            "#[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub drafts: Vec<ReplyDraft>,"
+        ),
+        "`drafts` is not omitted when empty in {}",
+        path.display()
+    );
+    let (drafts_path, drafts) = source(REPLY_DRAFTS);
+    for (name, fields) in [
+        (
+            "ReplyDraft",
+            &[
+                "text: String",
+                "source: DraftSource",
+                "flags: Vec<DraftFlag>",
+            ][..],
+        ),
+        (
+            "DraftSource",
+            &["thread_id: Option<String>", "message_ids: Vec<String>"][..],
+        ),
+        (
+            "DraftFlag",
+            &[
+                "start: usize",
+                "end: usize",
+                "rule: FlagRule",
+                "matched: String",
+            ][..],
+        ),
+    ] {
+        assert_eq!(struct_fields(&drafts_path, &drafts, name), fields, "{name}");
+    }
+    assert!(
+        drafts.contains("#[serde(rename = \"match\")]\n    pub matched: String,"),
+        "`match` is not the wire name of `matched` in {}",
+        drafts_path.display()
+    );
+    // The console mirrors `rule` as a string: a rule name the engine adds still passes.
+    declares(
+        REPLY_DRAFT_RULES,
+        "#[serde(rename_all = \"snake_case\")]\npub enum FlagRule {",
     );
     // #12832 Dc4: both new fields are omitted when empty, both ways.
     for field in [
