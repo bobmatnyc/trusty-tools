@@ -76,26 +76,6 @@ fn leaves_a_quoted_dollar_quote_alone() {
     assert_eq!(text(r"echo $$ $'\x41'"), "echo $$ 'A'");
 }
 
-/// 🔴 REGRESSION (#10567 critic): a `$'` in a `#` comment is comment text to
-/// bash, so it opens no quote that could swallow the next line. A `#` inside
-/// a word starts no comment.
-#[test]
-fn a_quote_opened_in_a_comment_is_not_decoded_10567() {
-    assert_eq!(decode_ansi_c("true # $'\ncat .\\env # '"), Decoded::Plain);
-    assert_eq!(text("echo $'\\t' # $'\nx # '"), "echo '\t' # $'\nx # '");
-    assert_eq!(text(r"echo a#b $'\x41'"), "echo a#b 'A'");
-}
-
-/// #10567 critic: a body holding a literal newline is not decoded, so the
-/// #6660 refusal stands for it.
-#[test]
-fn a_body_holding_a_literal_newline_is_refused_10567() {
-    assert_eq!(
-        decode_ansi_c("echo $'a\nb'"),
-        Decoded::Undecodable("$'a\nb'".into())
-    );
-}
-
 /// The #6660 refusal names the token; other unclassifiable reasons are
 /// unchanged; a classifiable command has none.
 #[test]

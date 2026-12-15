@@ -16,8 +16,6 @@
 //! quote all return [`Decoded::Undecodable`], which every caller refuses.
 //! Test: `ansi_c_decode_tests.rs`.
 
-use serde_json::Value;
-
 use super::{ANSI_C_QUOTING_REASON, unclassifiable_command};
 
 /// Longest token text a refusal quotes.
@@ -40,14 +38,10 @@ pub(crate) enum Decoded {
 /// spells instead of refusing the whole command blind.
 /// What: walks `command` tracking `'…'`, `"…"` and backslash escapes, as bash
 /// reads them; a `$'` outside both quotes opens an ANSI-C quote. `$$` is the
-/// PID, not a quote opener. A `#` at an unquoted word start opens a comment
-/// that runs to the newline and is copied as written (#10567). A body holding
-/// a literal newline is undecodable. The decoded text is re-quoted with
-/// `'…'`, a `'` in it spelled `'\''`.
+/// PID, not a quote opener. The decoded text is re-quoted with `'…'`, a `'` in
+/// it spelled `'\''`.
 /// Test: `decodes_each_supported_escape`, `refuses_what_it_cannot_decode`,
-/// `leaves_a_quoted_dollar_quote_alone`,
-/// `a_quote_opened_in_a_comment_is_not_decoded_10567`,
-/// `a_body_holding_a_literal_newline_is_refused_10567`.
+/// `leaves_a_quoted_dollar_quote_alone`.
 pub(crate) fn decode_ansi_c(command: &str) -> Decoded {
     match rewrite(command, false) {
         Err(tok) => Decoded::Undecodable(tok),
@@ -83,12 +77,9 @@ fn rewrite(command: &str, lenient: bool) -> Result<Option<String>, String> {
     let chars: Vec<char> = command.chars().collect();
     let (mut out, mut found, mut i) = (String::new(), false, 0);
     let (mut single, mut double) = (false, false);
-    // #10567: bash opens a comment only at an unquoted word start.
-    let mut word_start = true;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
-        let starts_word = std::mem::replace(&mut word_start, false);
         if single {
             single = c != '\'';
         } else if c == '\\' {
@@ -98,15 +89,6 @@ fn rewrite(command: &str, lenient: bool) -> Result<Option<String>, String> {
             continue;
         } else if double {
             double = c != '"';
-        } else if c == '#' && starts_word {
-            // #10567: a comment runs to the newline; a `$'` in it is text.
-            let end = chars[i..]
-                .iter()
-                .position(|&ch| ch == '\n')
-                .map_or(chars.len(), |n| i + n);
-            out.extend(&chars[i..end]);
-            i = end;
-            continue;
         } else if c == '$' && next == Some('$') {
             out.push_str("$$");
             i += 2;
@@ -132,10 +114,6 @@ fn rewrite(command: &str, lenient: bool) -> Result<Option<String>, String> {
         } else {
             single = c == '\'';
             double = c == '"';
-            word_start = matches!(
-                c,
-                ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>'
-            );
         }
         out.push(c);
         i += 1;
@@ -167,36 +145,6 @@ pub(crate) fn unclassifiable_reason(command: &str) -> Option<String> {
         "{reason} The token it cannot decode is `{named}`. For a control byte, pass it \
          through printf instead: `grep -c \"$(printf '\\033')\" <file>`."
     ))
-}
-
-/// The hook payload with the live `$'…'` quotes of its command decoded.
-///
-/// Why: #10567 P9 — every rule reads the command through `shlex`, which
-/// mangles `$'…'`, so the #6660 floor refused each such command, even
-/// `echo $'a\tb'`. Judging the decoded text lets every rule see the program,
-/// paths and targets bash sees, instead of refusing them all blind.
-/// What: when `tool_input.command` decodes ([`Decoded::Text`]) to a text
-/// [`unclassifiable_command`] accepts, the decoded text replaces it. Any
-/// other payload is returned unchanged, so an undecodable or unterminated
-/// quote still meets the #6660 refusal. A command that opens a
-/// here-document is not decoded: bash leaves `$'…'` in a body as written.
-/// Test: `pm_guard_allows_ansi_c_quoting_p9_10567`,
-/// `pm_guard_still_refuses_what_ansi_c_quoting_spells_10567`.
-pub(crate) fn with_ansi_c_decoded(mut payload: Value) -> Value {
-    let decoded = payload
-        .pointer("/tool_input/command")
-        .and_then(Value::as_str)
-        .filter(|command| !command.contains("<<"))
-        .and_then(|command| match decode_ansi_c(command) {
-            Decoded::Text(text) if unclassifiable_command(&text).is_none() => Some(text),
-            _ => None,
-        });
-    if let Some(text) = decoded
-        && let Some(slot) = payload.pointer_mut("/tool_input/command")
-    {
-        *slot = Value::String(text);
-    }
-    payload
 }
 
 /// The first live `$'…'` token of `command`, as written.
@@ -258,8 +206,6 @@ fn ansi_c_body(body: &[char], lenient: bool) -> Option<(String, usize)> {
         };
         match c {
             '\'' => return Some((out, i + 1)),
-            // #10567: a literal line break in a body fails closed, as `\n` does.
-            '\n' | '\r' if !lenient => return None,
             '\\' => {
                 let rest = &body[i + 1..];
                 let decoded = if lenient {

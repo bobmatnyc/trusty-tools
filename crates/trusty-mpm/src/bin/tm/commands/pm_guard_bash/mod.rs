@@ -163,8 +163,7 @@ pub(crate) use credential_print::keyword_words;
 pub(crate) use heredoc::split_heredoc_bodies;
 // #9001: the `$'…'` decoder, and the #6660 refusal that names its token.
 mod ansi_c_decode;
-// #10567 P9: the pm-guard judges a decodable `$'…'` command as it decodes.
-pub(crate) use ansi_c_decode::{unclassifiable_reason, with_ansi_c_decoded};
+pub(crate) use ansi_c_decode::unclassifiable_reason;
 // #8454 S3: the egress Bash arm judges what a `$'…'` quote decodes to.
 pub(crate) use ansi_c_decode::{Decoded, decode_ansi_c, decode_ansi_c_lenient};
 // #7839, #7738, #7744: the shared classifier the secret-read guard asks which
