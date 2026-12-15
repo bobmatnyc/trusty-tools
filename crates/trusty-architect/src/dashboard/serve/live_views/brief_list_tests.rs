@@ -1,7 +1,7 @@
 //! `brief_list` unit tests (#12717 PR3a-2); the parity cases are in
 //! tests/dashboard_live_views_pr3a2.rs.
 
-use super::relpath;
+use super::{ids_readable, relpath};
 
 #[test]
 fn relpath_matches_python() {
@@ -43,5 +43,24 @@ fn usable_row_rejects_what_the_listing_cannot_read() {
         r#"{"id": "MB0a01", "replaces": 7}"#,
     ] {
         assert!(!usable_row(&row(bad)), "{bad}");
+    }
+}
+
+#[test]
+fn ids_readable_rejects_a_row_the_marking_cannot_number() {
+    // #12717 ruling 15:39Z: such a file row is skipped, not a 500.
+    let row = |t: &str| crate::pyjson_load::loads(t).expect("json");
+    for ok in [
+        r#"{"path": "a.md", "brief_id": "MB0a01", "replaces": ["MB0a02", "B0003"]}"#,
+        r#"{"path": "a.md", "brief_id": null, "replaces": []}"#,
+    ] {
+        assert!(ids_readable(&row(ok)), "{ok}");
+    }
+    for bad in [
+        r#"{"path": "a.md", "brief_id": "brief-001", "replaces": []}"#,
+        r#"{"path": "a.md", "brief_id": "MB0a01", "replaces": ["hello"]}"#,
+        r#"{"path": "a.md", "brief_id": 5, "replaces": []}"#,
+    ] {
+        assert!(!ids_readable(&row(bad)), "{bad}");
     }
 }

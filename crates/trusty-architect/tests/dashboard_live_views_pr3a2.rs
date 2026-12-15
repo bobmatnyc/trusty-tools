@@ -257,6 +257,39 @@ fn brief_rows_skip_malformed_registry_lines() {
 }
 
 #[test]
+fn brief_rows_list_a_brief_whose_id_marker_is_malformed() {
+    // #12717 ruling 15:39Z: a brief with a malformed id must not 500 the view.
+    // A frontmatter `brief_id` and a marker outside the id grammar never become
+    // the row's `brief_id` (as in the script), so the file lists without an id
+    // next to a good brief.
+    let g = golden();
+    let (_d, _root, views) = setup(&g, &|r| {
+        let dir = r.join("arch/local/briefs");
+        std::fs::write(
+            dir.join("odd-id.md"),
+            "---\nbrief_id: brief-001\n---\n<!-- brief-id: brief-001 -->\n# Odd brief\n",
+        )
+        .expect("odd");
+        std::fs::write(dir.join("good-id.md"), "# MB0a0b: Good brief\n").expect("good");
+    });
+    let rows = Json::parse(&views.brief_rows().expect("the view answers")).expect("json");
+    let find = |path: &str| {
+        rows.as_arr()
+            .expect("a list")
+            .iter()
+            .find(|r| r.s("path") == path)
+            .unwrap_or_else(|| panic!("{path} is listed"))
+            .clone()
+    };
+    assert_eq!(find("local/briefs/good-id.md").s("brief_id"), "MB0a0b");
+    assert!(
+        find("local/briefs/odd-id.md")
+            .get("brief_id")
+            .is_some_and(|b| !b.truthy())
+    );
+}
+
+#[test]
 fn brief_rows_unreadable_registry_is_a_500() {
     // An I/O failure on the registry stays a 500 (#12717 ruling).
     use std::os::unix::fs::PermissionsExt;

@@ -349,7 +349,8 @@ impl Lister<'_> {
 /// `architect` project also `local/briefs`), each through `resolve_doc` and
 /// at most `MAX_DOC` bytes, then the archived and registry briefs, the
 /// owner and replacement flags, newest first by `(mtime, date, path)`.
-/// Malformed registry lines are skipped (#12717 ruling).
+/// Malformed registry lines, and file rows whose ids cannot be numbered, are
+/// skipped (#12717 rulings).
 /// Test: `brief_rows_match_the_python_golden`,
 /// `brief_rows_unlistable_folder_is_a_500`, `brief_rows_unreadable_brief_is_a_500`,
 /// `brief_rows_skip_malformed_registry_lines`, `brief_rows_unreadable_registry_is_a_500`.
@@ -381,6 +382,8 @@ pub(crate) fn list_briefs(
         }
     }
     lister.archived(&keys(&out), &mut out);
+    // #12717 ruling 15:39Z: one file row the marking cannot number is skipped, not a 500.
+    out.retain(ids_readable);
     // #12717: malformed registry lines are skipped, not a 500 (ruling 15:28Z).
     let reg =
         crate::writers::brief_ids::read_registry_usable(registry).map_err(|l| bv::last_line(&l))?;
@@ -389,6 +392,25 @@ pub(crate) fn list_briefs(
     bv::mark_for_owner_and_replaced(&mut out, &reg)?;
     out.sort_by_key(|r| std::cmp::Reverse(sort_key(r)));
     Ok(out)
+}
+
+/// Why: one brief whose ids the marking cannot read must not make `/briefs`
+/// answer 500 (#12717 ruling 15:39Z); the static views keep the script's raise.
+/// What: true when the row's `brief_id` (if set) and every header `replaces`
+/// entry read through the view's `number`. The parser only yields grammar
+/// ids, so this guards a row it may yield later, not one it yields today.
+/// Test: `ids_readable_rejects_a_row_the_marking_cannot_number`,
+/// `brief_rows_list_a_brief_whose_id_marker_is_malformed`.
+pub(super) fn ids_readable(r: &PyValue) -> bool {
+    let num_ok = |v: &PyValue| bv::number(v).is_ok();
+    let id_ok = crate::pyval::get(r, "brief_id")
+        .filter(|b| truthy(b))
+        .is_none_or(num_ok);
+    let replaces_ok = match crate::pyval::get(r, "replaces") {
+        Some(PyValue::List(l)) => l.iter().all(num_ok),
+        _ => true,
+    };
+    id_ok && replaces_ok
 }
 
 /// The brief and media views: the parse cache, the registry and, in
