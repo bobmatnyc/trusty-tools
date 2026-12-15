@@ -204,8 +204,8 @@ fn the_wire_structs_match_the_source() {
         // #12633: #12624 added `usage_log`; #12453 added `kind`.
         // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         // #12832 Dc4: `files_session`, sent at protocol 4; mirrored.
-        // #12453: `origin`; the console sends `cli` only for the configured
-        // tailnet owner (`owner_origin::ask_origin`), else `chat` (#13140).
+        // #12453: `origin`; #12975: the console sends `chat` for every ask
+        // (#13140) and never `cli`, the daemon's typed `ta ask` channel.
         [
             "protocol: u32",
             "question: String",
@@ -358,6 +358,37 @@ fn the_turn_record_fields_match_the_source() {
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub origin: Option<AskOrigin>,"
     ));
+}
+
+/// #12975: `cli` is the daemon's typed `ta ask` owner channel, which grants
+/// on a typed yes alone; the console mirror cannot name it, so no console
+/// code can send it, and a `cli` value never reads back as a console origin.
+#[test]
+fn the_console_origin_cannot_name_cli() {
+    assert!(serde_json::from_str::<AskOrigin>("\"cli\"").is_err());
+    assert_eq!(
+        serde_json::from_str::<AskOrigin>("\"chat\"").expect("chat parses"),
+        AskOrigin::Chat
+    );
+}
+
+/// #12975: the console's `AskOrigin` declares `Chat` and nothing else; a
+/// variant added back here fails, whatever its serde name.
+#[test]
+fn the_console_origin_mirror_has_no_cli_variant() {
+    let (path, text) = source("trusty-console/src/assistants_uds/mod.rs");
+    let start = text
+        .find("pub enum AskOrigin {")
+        .unwrap_or_else(|| panic!("no `pub enum AskOrigin` in {}", path.display()));
+    let body = &text[start..];
+    let end = body.find("\n}").expect("enum closes");
+    let variants: Vec<&str> = body[..end]
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#'))
+        .collect();
+    assert_eq!(variants, ["Chat,"], "{}", path.display());
 }
 
 /// AC4: the JSON shape is pinned as literals; a change on either side fails.

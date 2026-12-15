@@ -10,23 +10,17 @@ use std::path::Path;
 
 use axum::http::{HeaderMap, HeaderValue};
 
-use super::AskOrigin;
 use super::owner_config::{AssistantsSection, OWNER_TOKEN_HEADER, OwnerConfig};
-use super::owner_origin::{AskIdentity, OwnerToken, ask_origin};
+use super::owner_origin::{AskIdentity, OwnerToken, ask_origin, is_owner};
 use super::owner_origin_tests::{TOKEN, TokenFile};
+use super::{AskOrigin, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION};
 use crate::tailnet_peer::{AdmittedBy, PeerIdentity};
 
 const OWNER: &str = "owner@example.com";
 /// #13140: what every non-owner arm forwards; #12975: with no owner flag.
-const CHAT: AskIdentity = AskIdentity {
-    origin: Some(AskOrigin::Chat),
-    owner_channel: false,
-};
+const CHAT: AskIdentity = AskIdentity::CHAT;
 /// #12975: what the one owner arm forwards: `chat` plus the owner flag.
-const OWNER_CHAT: AskIdentity = AskIdentity {
-    origin: Some(AskOrigin::Chat),
-    owner_channel: true,
-};
+const OWNER_CHAT: AskIdentity = AskIdentity::OWNER_FOR_TESTS;
 
 fn tailnet(login: &str, tagged: bool) -> AdmittedBy {
     let peer: SocketAddr = "198.51.100.2:5555".parse().expect("addr");
@@ -368,11 +362,11 @@ fn every_console_ask_resolves_to_chat_never_none() {
             for hdrs in &header_sets {
                 let (identity, fact) = ask_origin(mark.as_ref(), config.as_ref(), hdrs);
                 assert_eq!(
-                    identity.origin,
+                    identity.origin(),
                     Some(AskOrigin::Chat),
                     "{mark:?} {config:?} -> {identity:?}"
                 );
-                if identity.owner_channel {
+                if identity.is_owner() {
                     assert_eq!(fact, OwnerToken::Accepted);
                     owner_rows += 1;
                 }
@@ -381,4 +375,44 @@ fn every_console_ask_resolves_to_chat_never_none() {
     }
     // Only the owner's untagged node, the usable token file and the token.
     assert_eq!(owner_rows, 1);
+}
+
+/// #12975: the three identities the console can name, and what each sends:
+/// its `origin`, its `owner_channel`, the lowest protocol it may go at, and
+/// whether the log and the reply call it the owner's. `cli` is not among
+/// them, and neither is the owner flag without `chat`.
+#[test]
+fn the_ask_identity_is_closed() {
+    let rows = [
+        (
+            AskIdentity::UNNAMED,
+            None,
+            None,
+            MIN_PROTOCOL_VERSION,
+            false,
+        ),
+        (
+            AskIdentity::CHAT,
+            Some(AskOrigin::Chat),
+            None,
+            MIN_PROTOCOL_VERSION,
+            false,
+        ),
+        (
+            AskIdentity::OWNER_FOR_TESTS,
+            Some(AskOrigin::Chat),
+            Some(true),
+            OWNER_PROTOCOL_VERSION,
+            true,
+        ),
+    ];
+    for (identity, origin, flag, floor, owner) in rows {
+        assert_eq!(identity.origin(), origin, "{identity:?}");
+        assert_eq!(identity.wire_owner_channel(), flag, "{identity:?}");
+        assert_eq!(identity.protocol_floor(), floor, "{identity:?}");
+        assert_eq!(identity.is_owner(), owner, "{identity:?}");
+        // The log line and the reply read the free function; it agrees.
+        assert_eq!(is_owner(identity), owner, "{identity:?}");
+    }
+    assert_eq!((MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION), (1, 5));
 }
