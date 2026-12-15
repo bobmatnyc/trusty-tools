@@ -18,7 +18,7 @@ use crate::ask::save_markdown::{NO_FILE_SAVED, settle_files};
 use crate::ask::source_lookup::{
     Lookup, classify, named_source, not_found_note, not_found_reply, read, settle,
 };
-use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, build_registry};
+use crate::ask::{AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, build_registry};
 use crate::assistants::AssistantHome;
 
 /// The UAT's original, unassisted canvas prompt (no tool named, no retry).
@@ -157,7 +157,7 @@ async fn the_birch_prompt_is_looked_up_before_a_model_that_never_searches() {
 async fn the_lookup_is_recorded_in_the_tool_call_log() {
     let tmp = tempfile::tempdir().unwrap();
     let home = birch_home(&tmp);
-    let tools = build_registry(&home, &McpToolSet::default(), "ta-ask:test");
+    let tools = build_registry(&home, &McpToolSet::default(), AskOrigin::Cli, "ta-ask:test");
     let (registry, calls) = live_state::logged(tools.registry);
     let mut transcript = Transcript::seed("system", BIRCH_PROMPT);
     let bound = Duration::from_secs(10);

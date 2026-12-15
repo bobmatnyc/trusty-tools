@@ -27,7 +27,7 @@ use crate::ask::service_directory::{
     EVENTS_SOCKET_LABEL, SERVICE_DIRECTORY_TOOL_NAME, ServiceDirectory, UNREADABLE_VERSION,
 };
 use crate::ask::tools::build_registry;
-use crate::ask::{AskEngine, TurnLog};
+use crate::ask::{AskEngine, AskOrigin, TurnLog};
 use crate::channels::credentials::test_env::EnvVarGuard;
 use crate::uds_mock::{self, MockMemoryDaemon, RpcError};
 use trusty_common::control_bus::{TRUSTY_EVENTS_SOCKET_ENV, events_dial_socket_path};
@@ -462,7 +462,7 @@ async fn the_tool_is_registered_through_the_gate() {
     let tmp = TempDir::new().expect("tempdir");
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let registry = build_registry(&home, &set, "ta-ask:test").registry;
+    let registry = build_registry(&home, &set, AskOrigin::Cli, "ta-ask:test").registry;
     let names = tool_names(&registry);
     assert!(
         names.contains(&SERVICE_DIRECTORY_TOOL_NAME.to_string()),

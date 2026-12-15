@@ -12,9 +12,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::{McpToolSet, composed_name};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{bound_to, empty_servers, grant_send_email, instance, tool_names, unbound};
-use crate::ask::SEND_EMAIL_TOOL_NAME;
-use crate::ask::about_me::AboutTurn;
+use super::{bound_to, empty_servers, grant_send_email, instance, owner_turn, tool_names, unbound};
 use crate::ask::bound_account::{AccountBinding, AccountError, AccountSet};
 use crate::ask::calendar::CALENDAR_TOOLS;
 use crate::ask::conflicts::CONFLICTS_TOOLS;
@@ -30,6 +28,7 @@ use crate::ask::tools::{
     READ_ONLY_MCP_TOOLS, build_registry, build_registry_bound, read_only_view,
 };
 use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOLS;
+use crate::ask::{AskOrigin, SEND_EMAIL_TOOL_NAME};
 use crate::channels::accounts::ConfigAccountBinding;
 use crate::handoff::architect::ask_thread_id;
 
@@ -322,7 +321,8 @@ async fn workspace_edit_is_not_in_the_ask_registry() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let registry = build_registry(&home, &set, "ta-ask:test").registry;
+    // #12975: an owner turn; with no origin every write is absent anyway.
+    let registry = build_registry(&home, &set, AskOrigin::Cli, "ta-ask:test").registry;
     for name in WORKSPACE_EDIT_TOOLS
         .iter()
         .chain(CALENDAR_TOOLS)
@@ -352,8 +352,8 @@ async fn send_email_uses_the_same_bound_account() {
     });
     let thread = ask_thread_id(home.id());
 
-    let unbound_tools =
-        build_registry_bound(&home, &set, unbound(), AboutTurn::default(), "ta-ask:test");
+    // #12975: `send_email` is an owner-turn tool; a turn with no origin reads only.
+    let unbound_tools = build_registry_bound(&home, &set, unbound(), owner_turn(), "ta-ask:test");
     let call = unbound_tools
         .registry
         .dispatch(SEND_EMAIL_TOOL_NAME, args.clone());
@@ -367,13 +367,8 @@ async fn send_email_uses_the_same_bound_account() {
         ToolResult::Success { text, .. } => panic!("drafted without a binding: {text}"),
     }
 
-    let bound_tools = build_registry_bound(
-        &home,
-        &set,
-        bound_to(BOUND),
-        AboutTurn::default(),
-        "ta-ask:test",
-    );
+    let bound_tools =
+        build_registry_bound(&home, &set, bound_to(BOUND), owner_turn(), "ta-ask:test");
     let call = bound_tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args);
     let text = match in_turn(engine_turn(&thread, Some(ASK)), call).await {
         ToolResult::Success { text, .. } => text,

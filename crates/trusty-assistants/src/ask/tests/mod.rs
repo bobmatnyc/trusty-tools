@@ -326,6 +326,16 @@ pub(super) fn unbound() -> SharedBinding {
     Arc::new(FixedBinding(None))
 }
 
+/// The owner's (`cli`) turn with the crate defaults, for a test that builds
+/// the registry a write-scoped turn gets.
+// #12975: a turn with no origin is read-only, so the test names the owner.
+pub(super) fn owner_turn() -> crate::ask::about_me::AboutTurn {
+    crate::ask::about_me::AboutTurn {
+        origin: Some(crate::ask::AskOrigin::Cli),
+        ..crate::ask::about_me::AboutTurn::default()
+    }
+}
+
 /// The name of every tool in a registry, sorted.
 pub(super) fn tool_names(registry: &trusty_code::tools::ToolRegistry) -> Vec<String> {
     let mut names: Vec<String> = registry

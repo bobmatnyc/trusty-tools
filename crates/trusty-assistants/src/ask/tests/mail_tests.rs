@@ -785,7 +785,8 @@ async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
 
     let servers = empty_servers(&tmp);
     let set = trusty_code::mcp::McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home, &set, "ta-ask:test");
+    // #12975: `send_email` is an owner-turn tool; no origin reads only.
+    let tools = build_registry(&home, &set, crate::ask::AskOrigin::Cli, "ta-ask:test");
     let mut args = with_id(draft_args(), &id);
     args["account"] = json!(BOUND);
     let yes = engine_turn(&thread, Some("yes"));

@@ -1,0 +1,2 @@
+Security
+- An ask turn that names no origin (an older client, the wire default) now runs with the read-only tool set ([#12975](https://github.com/bobmatnyc/trusty-tools/issues/12975)). It holds no write, send or proposal tool, whatever the instance's `[grants]` say: no `save_markdown`, `read_saved_markdown`, `propose_handoff`, `send_email`, `own_calendar`, `own_tasks` or `web_search`, and its prompt names none of them. The request's `origin` field still defaults to absent; it is not read as `unknown`.

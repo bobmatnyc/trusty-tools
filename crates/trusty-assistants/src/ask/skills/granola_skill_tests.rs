@@ -93,9 +93,11 @@ fn tool_list() -> String {
     format!("\"{GRANOLA_SYNC_TOOL}\"")
 }
 
-/// The production ask registry's sorted tool names for `home`.
+/// The production ask registry's sorted tool names for an owner turn in `home`.
 fn names(home: &AssistantHome) -> (ToolRegistry, Vec<String>) {
-    let registry = build_registry(home, &McpToolSet::default(), "ta-ask:test").registry;
+    // #12975: the caller names its origin; the sync tool is a read in every scope.
+    let origin = crate::ask::AskOrigin::Cli;
+    let registry = build_registry(home, &McpToolSet::default(), origin, "ta-ask:test").registry;
     let mut names: Vec<String> = registry
         .schemas()
         .iter()

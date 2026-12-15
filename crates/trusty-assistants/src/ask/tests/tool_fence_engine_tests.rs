@@ -155,9 +155,14 @@ async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, global: &Path) -> AskE
             .with_shared_mcp(shared.clone())
             .with_account_binding(bound_to("personal-test"))
             .with_origin(Some(AskOrigin::Cli));
+        // #12975: probe with the engine's own origin; a missing one is
+        // read-only and never holds `send_email`, so stop here, not after retries.
+        let origin = engine
+            .origin
+            .expect("the fixture engine names its origin (#12975)");
         let root = engine.project_root().expect("project root");
         let set = engine.mcp_tools(&root).await.expect("MCP scope");
-        let names = tool_names(&build_registry(home, &set, "ta-ask:test").registry);
+        let names = tool_names(&build_registry(home, &set, origin, "ta-ask:test").registry);
         if needs.iter().all(|n| names.iter().any(|have| have == n)) {
             return engine;
         }

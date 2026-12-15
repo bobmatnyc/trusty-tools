@@ -8,8 +8,7 @@
 
 use trusty_code::mcp::McpToolSet;
 
-use super::{instance, tool_names, unbound};
-use crate::ask::about_me::AboutTurn;
+use super::{instance, owner_turn, tool_names, unbound};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::mail::SEND_EMAIL_TOOL_NAME;
@@ -26,14 +25,16 @@ fn grant(home: &AssistantHome, tail: &str) {
     std::fs::write(&path, format!("{seeded}\n{tail}\n")).expect("write config.toml");
 }
 
-/// The names the production registry builder registers for `home`.
+/// The names the production registry builder registers for an owner turn
+/// in `home`.
 fn registered(home: &AssistantHome) -> Vec<String> {
     tool_names(
         &build_registry_bound(
             home,
             &McpToolSet::default(),
             unbound(),
-            AboutTurn::default(),
+            // #12975: a grant is the owner's; a turn with no origin reads only.
+            owner_turn(),
             "ta-ask:test",
         )
         .registry,

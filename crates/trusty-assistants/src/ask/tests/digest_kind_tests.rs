@@ -123,9 +123,10 @@ async fn an_owner_digest_turn_has_no_send_tool_even_with_send_email_granted() {
 }
 
 /// Every non-owner origin, and none, gets the same cut on a digest turn.
-/// Red proof: deleting the cut fails `None`, `Mcp` and `Plan`, which keep
-/// the full registry; `Chat`, `Event` and `Unknown` fail only if
-/// `send_email` is registered after the read-only cut for a digest turn.
+/// Red proof: deleting the cut fails `Mcp` and `Plan`, which keep the full
+/// registry; `None` (read-only since #12975), `Chat`, `Event` and `Unknown`
+/// fail only if `send_email` is registered after the read-only cut for a
+/// digest turn.
 #[tokio::test]
 async fn a_non_owner_digest_turn_has_no_send_tool_either() {
     let tmp = tempfile::tempdir().expect("tempdir");
