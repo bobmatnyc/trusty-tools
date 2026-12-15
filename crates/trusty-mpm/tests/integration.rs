@@ -42,6 +42,8 @@ mod manager_cli_client;
 mod manager_inference;
 mod manager_routes;
 mod manager_routing;
+// #13438: `tm memory get` — read one drawer by id.
+mod memory_get_socket;
 // #11625: the MCP-only memory tools as `tm memory` verbs.
 mod memory_tool_verbs_socket;
 mod memory_verbs_socket;
