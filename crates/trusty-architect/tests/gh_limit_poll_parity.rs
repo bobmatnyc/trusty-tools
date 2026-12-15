@@ -119,3 +119,27 @@ fn gh_limit_poll_matches_the_freeze_goldens() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Why: a daemon log can grow past what one poll should load (#12294; the Python read is unbounded).
+/// What: a log with 8 MiB of filler and then one refusal: the first read stops at 8 MiB and sees no
+/// refusal; the next read takes the rest and alerts once.
+/// Test: `gh_limit_reads_at_most_eight_mib_of_an_over_cap_log`.
+#[test]
+fn gh_limit_reads_at_most_eight_mib_of_an_over_cap_log() {
+    use trusty_architect::gh_limit::tail::refusal_alerts;
+    const CAP: i64 = 8 * 1024 * 1024;
+    let now = 1_797_318_000.0; // 2026-12-15T07:00:00Z
+    let dir = tempfile::tempdir().unwrap();
+    let name = "trusty-mpm.log.2026-12-15";
+    let filler = format!("{}\n", "x".repeat(63)).repeat(usize::try_from(CAP / 64).unwrap());
+    let refusal = "2026-12-15T06:59:00.000000Z  WARN trusty_mpm::gh: API rate limit already exceeded for user\n";
+    std::fs::write(dir.path().join(name), format!("{filler}{refusal}")).unwrap();
+    let size = i64::try_from(filler.len() + refusal.len()).unwrap();
+    let mut state = Json::parse(&format!(r#"{{"log": "{name}", "offset": 0}}"#)).unwrap();
+    let first = refusal_alerts(&mut state, now, dir.path()).unwrap();
+    assert!(first.is_empty(), "the refusal lies past the cap: {first:?}");
+    assert_eq!(state.get("offset"), Some(&Json::Int(CAP)), "stops at 8 MiB");
+    let second = refusal_alerts(&mut state, now, dir.path()).unwrap();
+    assert_eq!(second.len(), 1, "the rest is read next: {second:?}");
+    assert_eq!(state.get("offset"), Some(&Json::Int(size)));
+}
