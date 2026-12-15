@@ -15,7 +15,7 @@ use super::ask::{
     ASK_TIMEOUT, Answered, AskFailure, AskLimits, CONNECT_TIMEOUT, MAX_REPLY_BYTES, parse_reply,
 };
 use super::owner_origin::AskIdentity;
-use super::{AskOrigin, FILES_PROTOCOL_VERSION, ReplyErrorKind};
+use super::{FILES_PROTOCOL_VERSION, ReplyErrorKind};
 
 fn line(value: &serde_json::Value) -> Vec<u8> {
     let mut bytes = serde_json::to_vec(value).expect("json");
@@ -153,25 +153,19 @@ async fn sent_as(identity: AskIdentity) -> Value {
 
 /// #12975: the owner identity alone lifts the request to protocol 5 and
 /// adds `owner_channel: true`; a non-owner `chat` ask keeps protocol 1 and
-/// sends no `owner_channel` key.
+/// sends no `owner_channel` key; the unnamed ask keeps its old bytes.
 #[tokio::test]
 async fn an_owner_request_is_sent_at_protocol_5() {
-    let owner = sent_as(AskIdentity {
-        origin: Some(AskOrigin::Chat),
-        owner_channel: true,
-    })
-    .await;
+    let owner = sent_as(AskIdentity::OWNER_FOR_TESTS).await;
     assert_eq!(
         owner,
         json!({"protocol": 5, "question": "q", "origin": "chat", "owner_channel": true})
     );
-    let chat = sent_as(AskIdentity {
-        origin: Some(AskOrigin::Chat),
-        owner_channel: false,
-    })
-    .await;
+    let chat = sent_as(AskIdentity::CHAT).await;
     assert_eq!(
         chat,
         json!({"protocol": 1, "question": "q", "origin": "chat"})
     );
+    let unnamed = sent_as(AskIdentity::UNNAMED).await;
+    assert_eq!(unnamed, json!({"protocol": 1, "question": "q"}));
 }

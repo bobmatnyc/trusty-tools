@@ -281,7 +281,7 @@ async fn exchange(
         // #12945: display only; absent keeps the old bytes.
         client_surface: client_surface.map(str::to_owned),
         // #12453: the route's decision, never a client value; absent keeps the old bytes.
-        origin: identity.origin,
+        origin: identity.origin(),
         // #12975: only the verified owner's; absent keeps the old bytes.
         owner_channel: identity.wire_owner_channel(),
     };

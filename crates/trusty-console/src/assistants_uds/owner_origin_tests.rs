@@ -120,14 +120,16 @@ const OWNER_DAEMON_NEWEST: u64 = 5;
 const OLDER_DAEMON_NEWEST: u64 = 4;
 
 /// The fake daemon's reply to `request`: an answer echoing its protocol when
-/// it is in `1..=newest`, else the real daemon's protocol refusal, which
-/// names version 2 (`ask/daemon/server.rs`).
+/// it is in `1..=newest`, else a protocol refusal naming `newest`. #12975:
+/// the daemon from before #12975 speaks 1 to 4 and its refusal names 4
+/// (`FILES_PROTOCOL_VERSION`, `ask/daemon/server.rs`), so an older-daemon
+/// fake reports what that daemon reports.
 fn daemon_reply(request: &Value, newest: u64) -> String {
     let theirs = request["protocol"].as_u64().unwrap_or(0);
     let reply = if (1..=newest).contains(&theirs) {
         json!({"protocol": theirs, "daemon_pid": 7, "outcome": "answer", "answer": "ok"})
     } else {
-        json!({"protocol": 2, "daemon_pid": 7, "outcome": "error",
+        json!({"protocol": newest, "daemon_pid": 7, "outcome": "error",
                "kind": "protocol_mismatch", "message": "the client speaks another protocol"})
     };
     format!("{reply}\n")
@@ -479,4 +481,69 @@ async fn an_owner_ask_to_an_older_daemon_is_refused_not_answered_as_chat() {
     assert!(reply.get("owner").is_none(), "{reply}");
     assert!(reply.get("answer").is_none(), "{reply}");
     assert_owner_wire(&seeded.daemon.await.expect("daemon task"));
+    // #12975: the fake refuses as the older daemon does, naming its newest.
+    let refusal: Value = serde_json::from_str(&daemon_reply(
+        &json!({ "protocol": OWNER_DAEMON_NEWEST }),
+        OLDER_DAEMON_NEWEST,
+    ))
+    .expect("refusal is JSON");
+    assert_eq!(refusal["protocol"], 4, "{refusal}");
+    assert_eq!(refusal["kind"], "protocol_mismatch", "{refusal}");
+}
+
+/// Every `.rs` file under `dir`, depth first.
+fn rust_sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            rust_sources(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// #12975: the owner identity is named in `owner_origin.rs` and in tests
+/// only. Every other console source reaches it through `ask_origin`, so no
+/// route, handler or helper can forward an ask as the owner's by itself.
+#[test]
+fn no_other_console_source_names_the_owner_identity() {
+    let src = trusty_common::test_harness::test_repo_root()
+        .expect("the running checkout's workspace root")
+        .join("crates/trusty-console/src");
+    let mut files = Vec::new();
+    rust_sources(&src, &mut files);
+    assert!(
+        files.len() > 10,
+        "found {} sources under {}",
+        files.len(),
+        src.display()
+    );
+    let needles = [
+        "AskIdentity::OWNER",
+        "OWNER_FOR_TESTS",
+        "Kind::Owner",
+        "AskOrigin::Cli",
+    ];
+    let mut named = Vec::new();
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if name == "owner_origin.rs" || name == "tests.rs" || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read source");
+        for needle in needles {
+            if text.contains(needle) {
+                named.push(format!("{}: {needle}", file.display()));
+            }
+        }
+    }
+    assert!(
+        named.is_empty(),
+        "the owner identity is named outside owner_origin.rs: {named:#?}"
+    );
 }
