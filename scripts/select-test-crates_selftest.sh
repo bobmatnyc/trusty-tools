@@ -385,6 +385,20 @@ echo 'codesign --force --sign - "$APP"' >"${SR}/scripts/sign.sh"
 echo 'codesign --force --sign - "$APP"' >"${SR}/scripts/sub/sign.sh"
 echo 'codesign --force --sign - "$APP"' >"${SR}/scripts/sign.txt"
 echo 'echo "no signing here"' >"${SR}/scripts/nosign.sh"
+# #12648: launchd label scan scope — a Makefile, *.sh, *.plist or *.yml outside
+# a skipped directory, naming a com.trusty. / com.bobmatnyc. token.
+mkdir -p "${SR}/crates/bystander/macos" "${SR}/docs"
+# The label prefixes are joined at runtime: the trusty-common launchd scan reads this
+# script too, and a literal stray label here would trip it.
+LBL_T="com"".trusty."
+LBL_B="com"".bobmatnyc."
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/scripts/label.sh"
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/scripts/label.txt"
+echo "label: ${LBL_B}stray-fixture" >"${SR}/.github/workflows/label.yml"
+printf "install:\n\tlaunchctl bootstrap gui/501 %sstray-fixture\n" "${LBL_T}" >"${SR}/crates/bystander/Makefile"
+echo "<key>Label</key><string>${LBL_T}stray-fixture</string>" >"${SR}/crates/bystander/macos/agent.plist"
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/crates/bystander/tests/label.sh"
+echo "label: ${LBL_T}stray-fixture" >"${SR}/docs/label.yml"
 (cd "${SR}" && git init -q . && git config user.email selftest@example.invalid &&
   git config user.name selftest && git add -A && git commit -qm base) >/dev/null 2>&1
 
@@ -443,6 +457,34 @@ trusty-code-gui
 trusty-console
 trusty-mpm
 trusty-search" "$(cd "${SR_NOCOMMON}" && bash "${SCRIPT}" --files scripts/sign.sh 2>/dev/null)"
+
+# #12648: a build file inside trusty-common's launchd label scan that names a
+# label selects trusty-common, whatever crate (if any) owns the file.
+assert_eq "launchd: scripts/label.sh naming a label -> trusty-common" \
+  "trusty-common" "$(sr_run scripts/label.sh)"
+assert_eq "launchd: .github/workflows/label.yml naming a label -> trusty-common" \
+  "trusty-common" "$(sr_run .github/workflows/label.yml)"
+assert_eq "launchd: crates/bystander/Makefile -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(sr_run crates/bystander/Makefile)"
+assert_eq "launchd: crates/bystander/macos/agent.plist -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(sr_run crates/bystander/macos/agent.plist)"
+assert_eq "launchd: scripts/label.txt (not a scanned kind) -> nothing" \
+  "" "$(sr_run scripts/label.txt)"
+assert_eq "launchd: crates/bystander/tests/label.sh (tests/ skipped) -> bystander" \
+  "bystander" "$(sr_run crates/bystander/tests/label.sh)"
+assert_eq "launchd: docs/label.yml (docs/ skipped) -> nothing" \
+  "" "$(sr_run docs/label.yml)"
+assert_eq "launchd: a deleted scripts/gone.sh -> nothing" \
+  "" "$(sr_run scripts/gone.sh)"
+assert_eq "launchd: trusty-common not a workspace member -> all crates" \
+  "bystander
+search-consumer
+trusty-code-gui
+trusty-console
+trusty-mpm
+trusty-search" "$(cd "${SR_NOCOMMON}" && bash "${SCRIPT}" --files scripts/label.sh 2>/dev/null)"
 
 # A canary missing from the workspace fails open rather than testing less.
 SR_NOCANARY="${WORK}/scriptref-nocanary"
@@ -686,6 +728,36 @@ sed 's#^trusty-mcp crates/trusty-memory/src/transport/uds.rs$#no-such-crate crat
 assert_eq "live: SOURCE_READERS non-member crate -> all crates" \
   "$(live_run Cargo.lock)" \
   "$(cd "${REPO_ROOT}" && bash "${WORK}/select-test-crates-nonmember.sh" --files crates/trusty-memory/src/transport/uds.rs 2>/dev/null)"
+
+# #12648: build files the launchd label scan reads select trusty-common.
+echo "live: this repo's own launchd label scan scope (#12648)"
+live_has "live: scripts/lib/perf_timer_gate.sh -> trusty-common" \
+  trusty-common scripts/lib/perf_timer_gate.sh
+live_has "live: trusty-mpm supervisor plist -> trusty-common" \
+  trusty-common crates/trusty-mpm/deploy/supervisor/com.trusty.mpm.supervisor.plist
+# Drift guard: the selector's copy of the scan scope equals what
+# crates/trusty-common/src/launchd_labels/tests.rs walks and extracts.
+LAUNCHD_TESTS="${REPO_ROOT}/crates/trusty-common/src/launchd_labels/tests.rs"
+selector_list() {
+  sed -n "s/^$1=\"\\(.*\\)\"\$/\\1/p" "${SCRIPT}" | tr ' ' '\n' | grep . | sort
+}
+scan_skips="$(awk '/^fn collect_scannable_files/ { f = 1 } f && /matches!\(/ { m = 1 } m { print } m && /\) \{/ { exit }' \
+  "${LAUNCHD_TESTS}" | grep -oE '"[^"]+"' | tr -d '"' | sort)"
+scan_names="$(awk '/let is_build_or_deploy/ { on = 1 } on { print } on && /;/ { exit }' "${LAUNCHD_TESTS}" |
+  sed -nE 's/.*== "([^"]+)".*/\1/p; s/.*ends_with\("([^"]+)"\).*/*\1/p' | sort)"
+scan_prefixes="$(grep -E 'const PREFIXES: &\[&str\]' "${LAUNCHD_TESTS}" | grep -oE '"[^"]+"' | tr -d '"' | sort)"
+if [ "$(printf '%s\n' "${scan_skips}" | grep -c .)" -ge 5 ] &&
+  [ "$(printf '%s\n' "${scan_names}" | grep -c .)" -ge 4 ] &&
+  [ "$(printf '%s\n' "${scan_prefixes}" | grep -c .)" -ge 2 ]; then
+  assert_eq "drift guard: LAUNCHD_SCAN_SKIP_DIRS == collect_scannable_files skips" \
+    "${scan_skips}" "$(selector_list LAUNCHD_SCAN_SKIP_DIRS)"
+  assert_eq "drift guard: LAUNCHD_SCAN_NAMES == collect_scannable_files kinds" \
+    "${scan_names}" "$(selector_list LAUNCHD_SCAN_NAMES)"
+  assert_eq "drift guard: LAUNCHD_SCAN_PREFIXES == extract_labels PREFIXES" \
+    "${scan_prefixes}" "$(selector_list LAUNCHD_SCAN_PREFIXES)"
+else
+  fail "drift guard: could not read the launchd scan scope from ${LAUNCHD_TESTS}"
+fi
 
 echo
 echo "${CASES} cases, ${FAILURES} failures"

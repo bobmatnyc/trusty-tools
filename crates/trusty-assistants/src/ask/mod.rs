@@ -213,7 +213,7 @@ pub use tools::{
     serves_read_only_tools,
 };
 pub use turn_log::{LoadedLog, Recovery, TURN_LOG_FILE, TurnLog, TurnRecord, replay_window};
-use turn_settle::assistant_rounds;
+use turn_settle::{assistant_rounds, final_message};
 // #13178: `ask_log_line` moved beside `timeout_log_line` for the SLOC cap.
 pub use turn_settle::{ask_log_line, timeout_log_line};
 pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
@@ -678,6 +678,8 @@ impl AskEngine {
         };
         // #12832 crit 7: the record `save_markdown` already holds.
         let calls = tools.calls;
+        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
+        let slack_offered = store_claims::slack_offered(&tools.registry);
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #12830: the engine reads a named connector itself, before the model.
@@ -694,6 +696,7 @@ impl AskEngine {
                         // #13309: named, so the turn log tells it from a model call.
                         engine_read: Some(tool.clone()),
                         calls: calls.snapshot(),
+                        slack_offered,
                     };
                     return Ok((live_state::failed_reply(&tool), turn));
                 }
@@ -730,6 +733,8 @@ impl AskEngine {
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
         // #12832 (Dc4 UAT at 553b75d7e3): a timed-out ask logs one line.
         let rounds_before = assistant_rounds(&transcript);
+        // #13526: the answer is the run's last assistant text, not all of it.
+        let text_mark = transcript.assistant_text_mark();
         let started = tokio::time::Instant::now();
         let run = agent.run_with_transcript(&mut transcript, question);
         let output = match step_timing::timed("model_loop", run).await {
@@ -752,10 +757,16 @@ impl AskEngine {
         // #12830: a run shows whether any tool was used, zero included.
         tracing::info!("ask: tool calls={}", calls.len());
         // #13419: the post-model checks, moved out for the SLOC cap; each is timed.
+        let summary = output.summary.is_some();
+        let content = final_message(&transcript, text_mark, &output.content, summary);
         let answer = self
-            .checked_answer(output.content.trim(), question, window, &lookup, &calls)
+            .checked_answer(content.trim(), question, window, &lookup, &calls)
             .await?;
-        let turn = live_state::Turn { engine_read, calls };
+        let turn = live_state::Turn {
+            engine_read,
+            calls,
+            slack_offered,
+        };
         Ok((answer, turn))
     }
 
