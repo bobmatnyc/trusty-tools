@@ -298,6 +298,38 @@ async fn ask_without_drafts_from_the_engine_has_no_drafts_key() {
     daemon.await.expect("daemon task");
 }
 
+/// #13525: the page may ask for a `digest` turn, which the engine runs with
+/// no send, draft-creating or handoff tool. `digest` is forwarded as the
+/// request's `kind` at protocol 2, so a daemon that cannot honour it refuses
+/// the ask; any other kind is `400` and never dialled.
+#[tokio::test]
+async fn ask_forwards_kind_digest_and_refuses_any_other_kind() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 2, "daemon_pid": 4242, "outcome": "answer", "answer": "digest"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    for kind in [
+        json!("brief"),
+        json!("ask"),
+        json!("DIGEST"),
+        json!(""),
+        json!(3),
+    ] {
+        let body = json!({ "question": "digest", "kind": kind }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}: {got}");
+        assert!(got.to_string().contains("kind"), "{got}");
+    }
+    let body = json!({ "question": "digest", "kind": "digest" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 2, "question": "digest", "kind": "digest", "origin": "chat" })
+    );
+}
+
 /// #12832 Dc4: a `thread_id` that is not a thread id is `400` and never dialled.
 #[tokio::test]
 async fn ask_with_a_bad_thread_id_is_400_before_the_daemon() {
