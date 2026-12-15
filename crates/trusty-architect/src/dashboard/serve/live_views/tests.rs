@@ -181,6 +181,31 @@ fn from_checkout_reads_the_build_rig() {
     );
 }
 
+/// #12717: PR3b, the dashboard's lifecycle context is the standalone
+/// binary's: state and ledger in `local/`, archives under the home.
+#[test]
+fn from_checkout_builds_the_lifecycle_context() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (co, store) = checkout(dir.path());
+    let env = env_for(dir.path());
+    let opts = ServeOptions::from_checkout(&co, &store, 7891, &*env).expect("options");
+    let src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    let ctx = (src.lifecycle_ctx)();
+    let local = co.join("local");
+    assert_eq!(
+        ctx.state,
+        local.join("project-lifecycle.json").to_string_lossy()
+    );
+    assert_eq!(
+        ctx.ledger,
+        local.join("project-lifecycle.jsonl").to_string_lossy()
+    );
+    let home = dir.path().to_string_lossy();
+    let archives = format!("{home}/trusty-mpm-projects/archives"); // path-literal: allow (#12287)
+    assert_eq!(ctx.archive_root, archives);
+    assert_eq!(ctx.memory_root, format!("{home}/.trusty-memory/archives"));
+}
+
 #[test]
 fn live_views_refuse_every_guarded_write() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -217,18 +242,23 @@ fn live_views_alerts_answer_and_deferred_routes_404() {
     let mut ex = Ex::new("POST");
     views.handle(OwnRoute::Alerts, &[], &mut ex).expect("405");
     assert_eq!(ex.sent.map(|s| s.0), Some(405));
-    for route in [
-        OwnRoute::Secrets,
-        OwnRoute::Lifecycle,
-        OwnRoute::Add,
-        OwnRoute::Remind,
-        OwnRoute::Share,
-    ] {
+    // #12717: PR3b, a lifecycle path with no verb is the guard's 404.
+    for route in [OwnRoute::Secrets, OwnRoute::Lifecycle, OwnRoute::Share] {
         let mut ex = Ex::new("POST");
         views.handle(route, &[], &mut ex).expect("404");
         assert_eq!(
             ex.sent,
             Some((404, "not_found: no such path".to_owned())),
+            "{route:?}"
+        );
+    }
+    // #12717: PR3b, add and remind are served behind the guard: no Origin is 403.
+    for route in [OwnRoute::Add, OwnRoute::Remind] {
+        let mut ex = Ex::new("POST");
+        views.handle(route, &[], &mut ex).expect("403");
+        assert_eq!(
+            ex.sent,
+            Some((403, "permission_denied: Origin required".to_owned())),
             "{route:?}"
         );
     }

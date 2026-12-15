@@ -316,7 +316,28 @@ pub fn sources(root: &Path) -> LiveSources {
             ttl: 60,
         },
         build: build_sources(),
+        lifecycle_ctx: lifecycle_ctx(root),
     }
+}
+
+/// #12717: PR3b, a lifecycle context under `root` whose ports start
+/// children with only `HOME` set; a test that runs the lifecycle replaces it
+/// with fake ports.
+pub fn lifecycle_ctx(root: &Path) -> trusty_architect::lifecycle::dashboard::CtxFactory {
+    let r = root.to_string_lossy().into_owned();
+    Arc::new(move || {
+        let ports = trusty_architect::lifecycle::SystemPorts::new(
+            vec![("HOME".into(), r.clone())],
+            Default::default(),
+        );
+        trusty_architect::lifecycle::Ctx::new(
+            Box::new(ports),
+            &format!("{r}/archives"),
+            &format!("{r}/mem"),
+            &format!("{r}/lifecycle.json"),
+            &format!("{r}/lifecycle.jsonl"),
+        )
+    })
 }
 
 /// gh that is never reached: a case with no live repos makes no call.

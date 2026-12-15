@@ -348,7 +348,8 @@ fn write_temp(d: &Path, tok: &str) -> Result<PathBuf, ChatError> {
     Ok(tmp)
 }
 
-fn b64_urlsafe(raw: &[u8]) -> String {
+/// `base64.urlsafe_b64encode(raw).rstrip(b"=")`; #12717: shared with the dashboard CSRF token.
+pub(crate) fn b64_urlsafe(raw: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for chunk in raw.chunks(3) {

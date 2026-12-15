@@ -2,18 +2,33 @@
 //! carries.
 //!
 //! Why: a browser can be pointed at the dashboard from another site; a write
-//! that carries an Origin must name an allowed one. The Python `host_allowed`
-//! DNS-rebinding check is not ported: no socket is bound here, and the
-//! console's listener guard checks `Host` (#12302).
+//! that carries an Origin must name an allowed one. The route table does not
+//! run the Python `host_allowed` DNS-rebinding check on every request: no
+//! socket is bound here, and the console's listener guard checks `Host`
+//! (#12302). The write guard (`live_views::csrf`) does run it (#12717 PR3b).
 //! What: writes accept `http://<local>:<port>` or
-//! `https://<name>[:<port>|:443]`, `port` being [`super::ServeOptions::port`].
-//! Test: `guard-origin-*` cases in `tests/dashboard_serve_parity.rs`.
+//! `https://<name>[:<port>|:443]`, `port` being [`super::ServeOptions::port`];
+//! [`host_allowed`] accepts `<local>:<port>` or `<name>[:<port>|:443]`.
+//! Test: `guard-origin-*` cases in `tests/dashboard_serve_parity.rs`,
+//! `refusal_matches_the_python_order` (`live_views/csrf_tests.rs`).
 
 /// The loopback names an allowed write `Origin` may carry.
 pub const LOCAL_NAMES: [&str; 2] = ["127.0.0.1", "localhost"];
 
 /// The live dashboard's port; `/config.json`'s tailnet link always names it.
 pub const DEFAULT_PORT: u16 = 7890;
+
+/// `host_allowed(host, port, names)`: local names need `:port`; tailnet
+/// names also pass bare or with `:443`.
+// #12717: PR3b, the write guard's Host check.
+pub fn host_allowed(host: &str, port: u16, names: &[String]) -> bool {
+    if LOCAL_NAMES.iter().any(|h| host == format!("{h}:{port}")) {
+        return true;
+    }
+    names
+        .iter()
+        .any(|n| host == n.as_str() || host == format!("{n}:{port}") || host == format!("{n}:443"))
+}
 
 /// `origin_allowed(origin, port, names)`.
 pub fn origin_allowed(origin: &str, port: u16, names: &[String]) -> bool {

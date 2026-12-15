@@ -247,7 +247,7 @@ async fn mounted_console_serves_features_and_the_first_deferred_views() {
     let cfg: Value = serde_json::from_str(&body).expect("config JSON");
     assert_eq!(
         cfg["features"],
-        serde_json::json!({"secrets": false, "cli_profiles": true, "project_lifecycle": false}),
+        serde_json::json!({"secrets": false, "cli_profiles": true, "project_lifecycle": true}),
         "{body}"
     );
 
