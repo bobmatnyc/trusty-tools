@@ -29,6 +29,9 @@ on:
       - "Cargo.toml"
       - "scripts/check_architect_subproject.sh"
       - "scripts/check_architect_subproject_selftest.sh"
+      - "crates/trusty-console/src/**"
+      - "scripts/check_crate_embeds_in_crate.sh"
+      - "scripts/check_crate_embeds_in_crate_selftest.sh"
       - "scripts/architect_leak_patterns.txt"
       - "scripts/check_content.py"
       - "scripts/architect_export.py"
@@ -59,6 +62,9 @@ on:
       - "Cargo.toml"
       - "scripts/check_architect_subproject.sh"
       - "scripts/check_architect_subproject_selftest.sh"
+      - "crates/trusty-console/src/**"
+      - "scripts/check_crate_embeds_in_crate.sh"
+      - "scripts/check_crate_embeds_in_crate_selftest.sh"
       - "scripts/architect_leak_patterns.txt"
       - "scripts/check_content.py"
       - "scripts/architect_export.py"
@@ -103,6 +109,15 @@ jobs:
 
       - name: Independence/drift check
         run: bash scripts/check_architect_subproject.sh
+
+      # #13390: no embed in trusty-console may reach outside the crate, or the
+      # packaged .crate cannot build; the page copy under src/assets is paired
+      # with its source by the drift check above.
+      - name: Crate embed check selftest (planted outside embed)
+        run: bash scripts/check_crate_embeds_in_crate_selftest.sh
+
+      - name: Crate embed check (trusty-console)
+        run: bash scripts/check_crate_embeds_in_crate.sh
 
       # #9997 AC1: the path checker's planted cases; the run against a built
       # `tm` is in capabilities-drift.yml, which builds one.
