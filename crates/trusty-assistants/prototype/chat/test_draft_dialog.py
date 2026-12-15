@@ -45,7 +45,7 @@ from test_threads_client import PAGE  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ABSENT = object()  # the reply carries no `drafts` key, as from an older engine
-FIRST = "\U0001F600 Thanks, I will send it by Friday."  # an astral character before the flags
+FIRST = chr(0x1F600) + " Thanks, I will send it by Friday."  # an astral character before the flags
 SECOND = "Could you share the agenda?"
 EDITED = "Thanks, I can look at it next week."
 DRAFTS: list[dict[str, Any]] = [
