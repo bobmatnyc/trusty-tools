@@ -1102,3 +1102,50 @@ async fn hard_limit_requeue_that_fails_surfaces_the_cause() {
     assert!(wait_until(10, || handle.has_given_up()).await);
     handle.shutdown().await;
 }
+
+/// #13576 guard: a recycle retires the old sidecar (which exits 0 on stdin
+/// EOF) without a crash cycle — `max_restarts: 0` would give up on one, and
+/// `terminated` stays false. Passes before and after the fix.
+#[tokio::test]
+async fn recycle_retires_the_old_sidecar_without_a_crash_cycle_13576() {
+    let (_dir, binary) = write_mock();
+    let recycle = RecycleConfig {
+        max_age_secs: 3600,
+        ..quiet_recycle()
+    };
+    let (supervisor, client_slot, pid_slot) =
+        EmbedderSupervisor::spawn_stdio(binary, config(recycle))
+            .await
+            .expect("spawn_stdio");
+    let first_pid = pid_slot.load(Ordering::Acquire);
+    let (now_ms, clock) = manual_clock();
+    let supervisor = supervisor.with_recycle_hooks(RecycleHooks {
+        sampler: Arc::new(|_| Some(1)),
+        clock,
+        stats: Arc::new(RecycleStats::new()),
+    });
+    let terminated = supervisor.terminated_signal();
+    let handle = supervisor.start_supervisor_task();
+
+    now_ms.store(3_601_000, Ordering::Release);
+    assert!(
+        wait_until(5, || pid_slot.load(Ordering::Acquire) != first_pid).await,
+        "max-age never recycled the sidecar"
+    );
+    assert!(
+        wait_until(5, || !process_alive(first_pid)).await,
+        "the recycled sidecar {first_pid} was never stopped"
+    );
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        !handle.has_given_up(),
+        "the retired sidecar counted as a crash"
+    );
+    assert!(
+        !terminated.load(Ordering::Acquire),
+        "a recycle set terminated"
+    );
+    let client = client_slot.read().await.clone();
+    assert!(client.embed_batch(vec!["after".into()]).await.is_ok());
+    handle.shutdown().await;
+}
