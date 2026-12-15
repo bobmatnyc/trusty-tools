@@ -5,7 +5,8 @@
 //! turn recalls, so only the owner may drive it: the same rule #12927 set for
 //! write actions ([`AskOrigin::is_owner_channel`]), and never an event turn.
 //! What: [`register`] adds [`MEMORY_WRITE_TOOLS`] as [`OwnMemoryTool`]s when
-//! [`owner_may_write`] holds for the turn. Each call is refused again unless
+//! [`owner_may_write`] holds for the turn; a digest turn gets `memory_list`
+//! alone ([`tools_for`], #13539). Each call is refused again unless
 //! the running [`AskTurn`] is the engine's owner-channel turn, then runs
 //! through [`try_in_palace`] on the trusty-memory daemon with the palace
 //! [`super::memory_read::own_palace_of`] resolved, the one the reads use. The
@@ -21,6 +22,7 @@ use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::about_me::AboutTurn;
+use super::config::AskKind;
 use super::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, plain_error};
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::tools::{ToolScope, scope_for_turn};
@@ -103,16 +105,49 @@ pub(super) fn socket() -> PathBuf {
     }
 }
 
-/// Whether a turn may hold the memory write tools.
+/// Whether a turn may hold `memory_list`, the own-palace read among
+/// [`MEMORY_WRITE_TOOLS`].
 ///
 /// What: the origin is an owner channel and the turn's tool scope is full, so
-/// an `event` thread is excluded whatever its request origin says.
+/// an `event` thread is excluded whatever its request origin says. The kind
+/// does not matter: a digest turn keeps the list.
 /// Test: `super::tests::memory_write_tests::an_event_turn_holds_no_memory_write_tool`,
 /// `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`.
-pub(crate) fn owner_may_write(turn: &AboutTurn) -> bool {
+pub(crate) fn owner_may_list(turn: &AboutTurn) -> bool {
     // #12453 M47: the #12927 owner-channel rule, and never an event turn.
     AskOrigin::is_owner_channel(turn.origin)
         && scope_for_turn(turn.origin, turn.thread_origin) == ToolScope::Full
+}
+
+/// Whether a turn may hold `memory_remember` and `memory_forget`.
+///
+/// Why: #13539 — a digest turn replays thread history, so a past "remember"
+/// line would reach the model as an instruction and write a drawer the owner
+/// never asked for in this turn.
+/// What: [`owner_may_list`], and the turn is not an [`AskKind::Digest`], for
+/// any origin. An owner `ask` or `brief` turn still writes.
+/// Test: `super::tests::digest_kind_tests::a_digest_turn_holds_no_memory_write_tool`,
+/// `super::tests::digest_kind_tests::a_digest_over_a_thread_with_a_past_remember_writes_nothing`,
+/// `super::tests::digest_kind_tests::an_owner_ask_with_the_same_remember_writes_one_drawer`,
+/// `super::tests::memory_write_tests::an_event_turn_holds_no_memory_write_tool`.
+pub(crate) fn owner_may_write(turn: &AboutTurn) -> bool {
+    // #13539: a digest turn never writes memory, whatever its origin.
+    owner_may_list(turn) && turn.kind != AskKind::Digest
+}
+
+/// The memory tools `turn` registers: all of [`MEMORY_WRITE_TOOLS`] when
+/// [`owner_may_write`] holds, only `memory_list` when just [`owner_may_list`]
+/// does (a digest turn), else none.
+/// Test: `super::tests::digest_kind_tests::a_digest_turn_holds_no_memory_write_tool`.
+pub(crate) fn tools_for(turn: &AboutTurn) -> &'static [&'static str] {
+    if owner_may_write(turn) {
+        MEMORY_WRITE_TOOLS
+    } else if owner_may_list(turn) {
+        // #13539: the list is a read, so a digest turn keeps it.
+        &[MEMORY_LIST_TOOL_NAME]
+    } else {
+        &[]
+    }
 }
 
 /// The palace the write tools use: `own`, unless another instance claims it.
@@ -146,15 +181,17 @@ pub(crate) fn write_palace_in(
         .map_err(|e| e.to_string())
 }
 
-/// Register [`MEMORY_WRITE_TOOLS`] for `assistant`, held to `own`.
+/// Register `tools`, a subset of [`MEMORY_WRITE_TOOLS`] chosen by
+/// [`tools_for`], for `assistant`, held to `own`.
 /// Test: `super::tests::memory_write_tests::an_owner_channel_turn_remembers_corrects_and_lists_the_new_value`.
 pub(crate) fn register(
     registry: &mut ToolRegistry,
     home: &AssistantHome,
     own: Result<String, String>,
+    tools: &[&str],
 ) {
     let own = Arc::new(own);
-    for name in MEMORY_WRITE_TOOLS {
+    for name in tools {
         registry.register(Arc::new(OwnMemoryTool {
             name: (*name).to_string(),
             home: home.clone(),
