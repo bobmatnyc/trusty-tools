@@ -190,16 +190,17 @@ pub enum AskKind {
 /// What: `chat`, which the console sends for every ask; #12975: with
 /// [`AskRequest::owner_channel`] at [`OWNER_PROTOCOL_VERSION`] the daemon
 /// runs it as its `chat_owner` channel. `cli`, the daemon's typed `ta ask`
-/// owner channel, is no longer sent. Only `owner_origin::ask_origin` picks
-/// the value; no client text does.
-/// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
+/// owner channel, is not a console value. Only `owner_origin::ask_origin`
+/// picks the value; no client text does.
+/// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`,
+/// `tests::the_console_origin_cannot_name_cli`,
+/// `tests::the_console_origin_mirror_has_no_cli_variant`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskOrigin {
-    /// The daemon's typed `ta ask` owner channel; #12975: not sent.
-    Cli,
-    // #13140: the console's non-owner channel; grants nothing.
-    /// Any console ask the console cannot tie to the owner.
+    // #12975: `Cli` removed; the console cannot name the typed-yes channel.
+    // #13140: the console's channel; alone it grants nothing.
+    /// Every console ask; the owner flag marks the verified owner's.
     Chat,
 }
 

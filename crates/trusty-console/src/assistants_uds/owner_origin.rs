@@ -17,7 +17,7 @@
 //! Every other case is not owner: the ask still proceeds, as `chat` (#13140).
 //! #12975: the owner's ask goes as `chat` plus the owner flag at protocol 5
 //! ([`AskIdentity`]), which the daemon runs behind a per-action presence
-//! check; `cli`, its typed-yes channel, is no longer sent.
+//! check; `cli`, its typed-yes channel, is not a console value.
 //! Test: `owner_origin_tests.rs` and `owner_token_tests.rs` beside this file.
 
 use std::sync::Arc;
@@ -58,50 +58,66 @@ impl OwnerToken {
     }
 }
 
+/// The three identities an ask can carry; private, so only this module
+/// picks one (#12975).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// No origin and no flag.
+    Unnamed,
+    /// `chat`, no flag: every console ask not tied to the owner.
+    Chat,
+    /// `chat` plus the owner flag: the verified owner.
+    Owner,
+}
+
 /// How an ask names itself to the daemon: its origin and the owner flag.
 ///
 /// Why: #12975 — the daemon runs the verified owner's ask as `chat_owner`,
 /// which needs a per-action presence proof to grant, only for `chat` plus
-/// `owner_channel: true` at protocol 5; plain `cli` would grant on a typed
-/// yes alone.
-/// What: the owner is `Some(Chat)` with `owner_channel`; every other ask is
-/// [`AskIdentity::CHAT`]; [`AskIdentity::UNNAMED`] is `ask_socket`'s, with no
-/// origin. There is no `Default`; only [`ask_origin`]'s accept arm sets the
-/// flag.
-/// Test: `owner_token_tests::the_decision_table`,
-/// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
+/// `owner_channel: true` at protocol 5; `cli` would grant on a typed yes
+/// alone. A struct with open fields let crate code build `cli` plus the flag,
+/// or the flag with no origin.
+/// What: a closed type over three states. [`AskIdentity::UNNAMED`] is
+/// `ask_socket`'s, with no origin; [`AskIdentity::CHAT`] is every non-owner
+/// console ask; the owner state is private, so only [`ask_origin`]'s accept
+/// arm names it (tests use a `cfg(test)` constant). There is no `Default`
+/// and no constructor; the getters give the wire pair.
+/// Test: `owner_token_tests::the_ask_identity_is_closed`,
+/// `owner_token_tests::the_decision_table`,
+/// `ask_tests::an_owner_request_is_sent_at_protocol_5`,
+/// `owner_origin_tests::no_other_console_source_names_the_owner_identity`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AskIdentity {
-    /// The request's `origin`.
-    pub(crate) origin: Option<AskOrigin>,
-    /// Whether the request carries `owner_channel: true`.
-    pub(crate) owner_channel: bool,
-}
+pub(crate) struct AskIdentity(Kind);
 
 impl AskIdentity {
     /// No origin and no flag: the bytes `ask::ask_socket` has always sent.
-    pub(crate) const UNNAMED: Self = Self {
-        origin: None,
-        owner_channel: false,
-    };
+    pub(crate) const UNNAMED: Self = Self(Kind::Unnamed);
 
     /// The console's non-owner channel (#13140).
-    pub(crate) const CHAT: Self = Self {
-        origin: Some(AskOrigin::Chat),
-        owner_channel: false,
-    };
+    pub(crate) const CHAT: Self = Self(Kind::Chat);
 
     /// The verified owner (#12975); private, so only [`ask_origin`] names it.
-    const OWNER: Self = Self {
-        origin: Some(AskOrigin::Chat),
-        owner_channel: true,
-    };
+    const OWNER: Self = Self(Kind::Owner);
+
+    /// The owner identity, for tests only (#12975).
+    #[cfg(test)]
+    pub(crate) const OWNER_FOR_TESTS: Self = Self::OWNER;
+
+    /// The request's `origin`: `chat` for the console's asks, none for
+    /// [`AskIdentity::UNNAMED`]. Never `cli` (#12975).
+    /// Test: `owner_token_tests::the_ask_identity_is_closed`.
+    pub(crate) fn origin(self) -> Option<AskOrigin> {
+        match self.0 {
+            Kind::Unnamed => None,
+            Kind::Chat | Kind::Owner => Some(AskOrigin::Chat),
+        }
+    }
 
     /// The request's `owner_channel`: `Some(true)` for the owner, else
     /// absent from the wire.
     /// Test: `ask_tests::an_owner_request_is_sent_at_protocol_5`.
     pub(crate) fn wire_owner_channel(self) -> Option<bool> {
-        self.owner_channel.then_some(true)
+        self.is_owner().then_some(true)
     }
 
     /// The lowest version this identity may be sent at:
@@ -110,11 +126,18 @@ impl AskIdentity {
     /// Test: `ask_tests::an_owner_request_is_sent_at_protocol_5`,
     /// `owner_origin_tests::an_owner_ask_to_an_older_daemon_is_refused_not_answered_as_chat`.
     pub(crate) fn protocol_floor(self) -> u32 {
-        if self.owner_channel {
+        if self.is_owner() {
             OWNER_PROTOCOL_VERSION
         } else {
             MIN_PROTOCOL_VERSION
         }
+    }
+
+    /// Whether this is the verified owner: `chat` plus the owner flag, the
+    /// pair the daemon reads as `chat_owner`.
+    /// Test: `owner_token_tests::the_ask_identity_is_closed`.
+    pub(crate) fn is_owner(self) -> bool {
+        self.0 == Kind::Owner
     }
 }
 
@@ -213,9 +236,11 @@ pub(crate) fn ask_origin(
 /// as `chat_owner`; the ask log line and the reply's `owner` field (#13193)
 /// both read it.
 /// Test: `owner_origin_tests::the_ask_log_line_marks_only_the_owner_ask_as_owner`,
-/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`.
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `owner_token_tests::the_ask_identity_is_closed`.
 pub(crate) fn is_owner(identity: AskIdentity) -> bool {
-    identity.owner_channel && identity.origin == Some(AskOrigin::Chat)
+    // #12975: the closed type holds the one owner state.
+    identity.is_owner()
 }
 
 impl AppState {

@@ -447,11 +447,8 @@ fn the_wire_shapes_are_pinned() {
         serde_json::to_value(&chat).expect("ser"),
         json!({"protocol": 1, "question": "q", "origin": "chat"})
     );
-    // `cli` keeps its wire name; the console no longer sends it.
-    assert_eq!(
-        serde_json::to_value(AskOrigin::Cli).expect("ser"),
-        json!("cli")
-    );
+    // #12975: `cli` stays the daemon's value for `ta ask`; the console has
+    // no `Cli` (`the_console_origin_cannot_name_cli`).
     declares(
         OWNER_TURNS,
         "#[serde(rename_all = \"snake_case\")]\npub enum AskOrigin {\n    /// `ta ask` at the owner's terminal: the owner channel.\n    Cli,",
