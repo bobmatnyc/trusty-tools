@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import console_backend  # noqa: E402
 from test_live import FAKE_ANSWER, FakeConsole, FakeHandler, LiveCase  # noqa: E402
+from test_server import parse_sse  # noqa: E402
 from test_live_parity_client import REMOVABLE  # noqa: E402
 from test_threads_client import HARNESS as BASE_HARNESS  # noqa: E402
 from test_threads_client import PAGE  # noqa: E402
@@ -96,12 +97,13 @@ class BoundedLiveCase(LiveCase):
         super().setUp()
         self.srv.keepalive_secs = TURN_SECS * 2  # type: ignore[attr-defined]
 
-    def turn(self, text: str = "what is on this week?") -> list[tuple[str, dict]]:
+    def bounded(self, work: Any) -> Any:
+        """``work()`` on a thread joined with a ``TURN_SECS`` deadline; its result, or its exception."""
         got: dict[str, Any] = {}
 
         def run() -> None:
             try:
-                got["events"] = LiveCase.turn(self, text)
+                got["value"] = work()
             except BaseException as e:  # noqa: BLE001 - re-raised on the test's thread
                 got["error"] = e
 
@@ -112,7 +114,20 @@ class BoundedLiveCase(LiveCase):
             self.fail(f"the turn did not end within {TURN_SECS:.0f} s")
         if "error" in got:
             raise got["error"]
-        return got["events"]
+        return got["value"]
+
+    def turn(self, text: str = "what is on this week?") -> list[tuple[str, dict]]:
+        return self.bounded(lambda: LiveCase.turn(self, text))
+
+    def turn_body(self, body: dict[str, Any]) -> list[tuple[str, dict]]:
+        """A turn posted with ``body`` as is, its stream read under the same deadline."""
+        def work() -> list[tuple[str, dict]]:
+            status, got = self.post("/api/chat/turn", json.dumps(body).encode())
+            self.assertEqual(status, 200, got)
+            self.turn_id = got["turn_id"]
+            with urllib.request.urlopen(self.base + "/api/chat/stream/" + got["turn_id"], timeout=10) as r:
+                return parse_sse(r.read().decode("utf-8"))
+        return self.bounded(work)
 
 
 class AskDraftsTests(unittest.TestCase):
