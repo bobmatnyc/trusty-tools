@@ -32,6 +32,21 @@ fn drawer_found_reads_only_a_boolean_found() {
     }
 }
 
+/// Why (#13438): `found: true` with no drawer object would print an empty
+/// drawer and exit 0; it must be an error, never success.
+/// Test: itself. Fails against 201ad8ae79, which returns `Ok(true)` here.
+#[test]
+fn drawer_found_refuses_a_found_answer_without_a_drawer_object() {
+    for body in [
+        json!({"found": true}),
+        json!({"found": true, "drawer": null}),
+        json!({"found": true, "drawer": "d1"}),
+    ] {
+        let err = drawer_found(&body).expect_err("a found reply needs a drawer object");
+        assert!(err.contains("drawer"), "{body}: {err}");
+    }
+}
+
 /// Why (#13438): a get can meet the daemon's cold palace open (#10648) like
 /// any read, so it must be on the retry-once allowlist; leaving it off makes
 /// the first get after an idle evict a timeout error.

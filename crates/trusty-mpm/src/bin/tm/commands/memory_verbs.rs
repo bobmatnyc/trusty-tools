@@ -96,8 +96,9 @@ pub(crate) async fn run(
 /// Report a `tm memory get` the daemon answered (#13438).
 ///
 /// Why: only `found: false` may exit [`EXIT_DRAWER_NOT_FOUND`]; an answer with
-/// no boolean `found` is an error, so a caller never reads "gone" off a reply
-/// it could not understand.
+/// no boolean `found`, or `found: true` with no `drawer` object, is an error,
+/// so a caller never reads "gone" or an empty drawer off a reply it could not
+/// understand.
 /// What: under `--json` prints the envelope for a found drawer and a miss
 /// alike. A miss then prints `drawer <id> not found in palace <p>` to stderr
 /// and exits 4; a found drawer without `--json` prints [`print_drawer`].
