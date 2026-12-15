@@ -309,11 +309,45 @@ async fn seen_for(line: &Value, via: Via) -> Seen {
 }
 
 // #12975: 2b criterion 1, the console's verified-owner request shape.
-/// `origin: chat` plus `owner_channel: true`, sent at protocol 5, runs as
-/// the internal `chat_owner` origin: an engine turn on the owner channel,
-/// offered exactly the tools a `cli` turn is offered (the full scope).
+/// `origin: chat` plus `owner_channel: true`, sent at protocol 4, runs as
+/// the internal `chat_owner` origin: offered exactly the tools a `cli` turn
+/// is offered (the full scope, a write tool among them), in an engine turn
+/// on the owner channel.
 #[tokio::test]
 async fn chat_plus_the_flag_maps_to_chat_owner_with_the_full_scope() {
+    use crate::ask::SAVE_MARKDOWN_TOOL_NAME;
+
+    for via in VIAS {
+        let owner = seen_for(
+            &json!({"protocol": 4, "question": "hi", "origin": "chat", "owner_channel": true}),
+            via,
+        )
+        .await;
+        assert_eq!(owner.reply["answer"], "hi", "{via:?}: {}", owner.reply);
+        assert!(
+            owner.tools.iter().any(|t| t == SAVE_MARKDOWN_TOOL_NAME),
+            "{via:?}: the owner chat turn is offered a write tool: {:?}",
+            owner.tools
+        );
+        let cli = seen_for(&json!({"protocol": 1, "question": "hi", "origin": "cli"}), via).await;
+        assert_eq!(owner.tools, cli.tools, "{via:?}: the full scope");
+        let turn = owner.turn.expect("the model ran inside the engine's turn");
+        assert!(
+            turn.from_engine() && turn.owner_channel(),
+            "{via:?}: the turn is on the owner channel: {turn:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(turn.origin()).expect("origin"), json!("chat_owner"),
+            "{via:?}: {turn:?}"
+        );
+    }
+}
+
+// #12975: 2b, the owner request at the owner protocol version (plan section 3).
+/// The same owner request sent at protocol 5 is accepted and answered, and
+/// runs as the internal `chat_owner` origin on the owner channel.
+#[tokio::test]
+async fn chat_owner_request_at_protocol_5_is_accepted() {
     for via in VIAS {
         let owner = seen_for(
             &json!({"protocol": 5, "question": "hi", "origin": "chat", "owner_channel": true}),
@@ -334,9 +368,6 @@ async fn chat_plus_the_flag_maps_to_chat_owner_with_the_full_scope() {
             serde_json::to_value(turn.origin()).expect("origin"), json!("chat_owner"),
             "{via:?}: {turn:?}"
         );
-        let cli = seen_for(&json!({"protocol": 1, "question": "hi", "origin": "cli"}), via).await;
-        assert!(!cli.tools.is_empty(), "{via:?}: a cli turn is offered tools");
-        assert_eq!(owner.tools, cli.tools, "{via:?}: the full scope");
     }
 }
 
