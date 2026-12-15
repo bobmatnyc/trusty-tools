@@ -13,7 +13,9 @@
 //! so. It never calls [`crate::handoff::handoff`] and never touches the
 //! handoff ledger. #12832: its description and result tell the model to say
 //! the request is proposed and awaiting approval, never "handed off".
+//! #12975: an approved-action run is refused and records nothing.
 //! Test: `super::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`,
+//! `super::tests::tools_tests::propose_handoff_refuses_an_approved_run`,
 //! `super::tests::tools_tests::propose_handoff_refuses_an_unset_project_dir`,
 //! `super::tests::tools_tests::propose_handoff_to_the_architect_needs_no_project_dir`.
 
@@ -21,6 +23,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
+use super::approval::{ApprovalError, AskTurn};
 use crate::assistants::AssistantHome;
 use crate::handoff::Target;
 use crate::handoff::approvals::propose;
@@ -79,7 +82,19 @@ impl ToolExecutor for ProposeHandoffTool {
         })
     }
 
+    /// Why: #12975 — an approved-action run must propose nothing, in the
+    /// handoff store as in the approval store.
+    /// What: a turn marked [`AskTurn::for_approved_run`] is refused with
+    /// [`ApprovalError::ApprovedRun`]'s reason before the store is opened;
+    /// any other turn, or a call outside a turn, proposes as before.
+    /// Test: `super::tests::tools_tests::propose_handoff_refuses_an_approved_run`,
+    /// `super::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`.
     async fn execute(&self, args: Value) -> ToolResult {
+        // #12975: an approved-action run never records a new proposal.
+        if AskTurn::current_or(String::new()).approved_run() {
+            let reason = ApprovalError::ApprovedRun;
+            return ToolResult::err(format!("{PROPOSE_HANDOFF_TOOL_NAME}: {reason}"));
+        }
         let task = args.get("task").and_then(Value::as_str).unwrap_or_default();
         let target = match args.get("target").and_then(Value::as_str) {
             None => Target::Tc,

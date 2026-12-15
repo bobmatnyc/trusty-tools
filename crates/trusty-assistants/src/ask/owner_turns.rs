@@ -265,9 +265,12 @@ impl AskTurn {
     /// Why: `ta approve` runs a stored call inside an owner `cli` turn; a
     /// call there with no approval id would otherwise record a proposal
     /// nobody saw.
-    /// What: sets `approved_run`; [`super::approval::propose`] then refuses
-    /// before it opens the store. Granting is unchanged.
-    /// Test: `crate::ask::tests::chat_owner_presence_tests::run_approved_cannot_record_a_new_proposal`.
+    /// What: sets `approved_run`; both stores then refuse before they are
+    /// opened: [`super::approval::propose`] for a write action and
+    /// [`super::propose_handoff::ProposeHandoffTool`] for a handoff. Granting
+    /// is unchanged.
+    /// Test: `crate::ask::tests::chat_owner_presence_tests::run_approved_cannot_record_a_new_proposal`,
+    /// `crate::ask::tests::tools_tests::propose_handoff_refuses_an_approved_run`.
     pub(in crate::ask) fn for_approved_run(mut self) -> Self {
         self.approved_run = true;
         self

@@ -4,3 +4,4 @@ Security
 - An owner chat yes in a thread file is refused until thread files record each turn's origin.
 - The grant audit line names how it was granted: `via="touch_id"` or `via="typed"`.
 - A write tool that `ta approve` runs for an approved action can no longer record a new pending action: a gated call there with no approval id is refused and nothing is stored.
+- `propose_handoff` in a run of an approved action is refused and records no pending handoff proposal.

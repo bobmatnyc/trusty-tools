@@ -14,14 +14,16 @@ use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbo
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::okg_search::OkgSearchTool;
+use crate::ask::owner_turns::in_turn;
+use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
     REASON_PATH_ARG, REASON_SENDS, REASON_UNLISTED, REASON_WRITES, build_registry, classify,
     is_read_only, read_only_view,
 };
 use crate::ask::{
-    ABOUT_ME_TOOL_NAME, AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
-    SAVE_MARKDOWN_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
+    ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, Exclusion, OKG_SEARCH_TOOL_NAME,
+    PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::Ledger;
@@ -313,6 +315,30 @@ async fn propose_handoff_refuses_an_unset_project_dir() {
     {
         ToolResult::Error { message, .. } => {
             assert!(message.contains("no project_dir"), "{message}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!Approvals::path_for(&home).exists());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+/// Why: #12975 — an approved-action run proposes nothing in either store.
+/// A `propose_handoff` call inside a turn marked by `for_approved_run` is
+/// refused with the approval store's reason, and the handoff store stays
+/// absent: no file, no pending proposal.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_refuses_an_approved_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = ProposeHandoffTool::new(home.clone());
+    let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
+    let turn = engine_turn(&format!("ta-ask:{}", home.id()), None)
+        .with_origin(Some(AskOrigin::Cli))
+        .for_approved_run();
+    match in_turn(turn, tool.execute(args)).await {
+        ToolResult::Error { message, .. } => {
+            assert!(message.contains("already approved"), "{message}")
         }
         other => panic!("{other:?}"),
     }
