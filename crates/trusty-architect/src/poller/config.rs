@@ -94,6 +94,9 @@ pub struct Config {
     /// `TRIAGE_RULES`, else `<root>/local/triage-rules.json`: the holds
     /// [`super::RuleTriage`] reads.
     pub triage_rules: PathBuf,
+    /// `TRIAGE_LOG`, else `<inbox>/triage.jsonl`: where the PM intake logs
+    /// each held message (#12301 wire-2).
+    pub triage_log: PathBuf,
     /// `SELF_REFRESH_PCT` (default 50): own context percent at which the
     /// poller starts `self-clear.sh`. `None` when bad: the step reports an
     /// error, as the prototype does.
@@ -256,6 +259,8 @@ impl Config {
             selftest_state: read_inbox.join("selftest-state.json"),
             read_inbox,
             triage_rules: path("TRIAGE_RULES", root.join("local/triage-rules.json")),
+            // #12301: fleet-poll.py's `os.environ.get("TRIAGE_LOG") or TRIAGE`.
+            triage_log: path("TRIAGE_LOG", inbox.join("triage.jsonl")),
             python: get("ARCHITECT_PYTHON")
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "python3".to_owned()),

@@ -24,13 +24,16 @@
 //! #12301 wire-1 adds the ported host steps in the script's order (see
 //! `cycle_host`): the Architect's rc and name before the pane loop,
 //! account_change after usage, gh_limit, svc_probe and id_headroom after the
-//! ctx-cycle queue, and tailscale after the host alerts.
+//! ctx-cycle queue, and tailscale after the host alerts. Wire-2 logs the
+//! intake's held messages to `triage.jsonl`; a failed write is one
+//! `pm_intake` alert in the failing set (`pm_intake_step`).
 //! Steps owned elsewhere are left out: dashboard, the owner_* steps not
 //! ported yet, auto_sleep and triage rules (#9801); the watchdog and Remote
 //! Control (#9779).
 //! Test: `tests/cycle_ported.rs` (the prototype's cycle tests, by name),
 //! `cycle_falls_back_to_transcript_when_status_ctx_is_none`,
-//! `failed_cycle_commits_nothing`, `tests/cycle_host_steps.rs`.
+//! `failed_cycle_commits_nothing`, `tests/cycle_host_steps.rs`,
+//! `tests/pm_intake_wire2.rs`, `tests/cycle_pm_intake.rs`.
 
 use std::collections::BTreeMap;
 
@@ -52,7 +55,7 @@ use super::listing::{Pane, capture, list_panes};
 use super::live_idle;
 use super::owner_answers::{ANSWER_KEY, WONT_DO_KEY, owner_answer_step};
 use super::owner_kinds::{KEYS as OWNER_KIND_KEYS, owner_kinds_step};
-use super::pm_intake::pm_intake_alerts;
+use super::pm_intake::pm_intake_step;
 use super::push::{PushRoute, push_step};
 use super::routines::routine_alerts;
 use super::self_ctx_alerts::self_ctx_alerts;
@@ -350,14 +353,18 @@ pub fn collect<T: Tmux + ?Sized>(
         dir: s.config.read_inbox.clone(),
     };
     let intake_start = wall_ms();
-    candidates.extend(pm_intake_alerts(
+    // #12301 wire-2: held messages go to triage.jsonl; a failed write is failing.
+    let intake = pm_intake_step(
         &mut state.other,
         pm,
         &read_inbox,
+        &s.config.triage_log,
+        &s.config.supervisor,
         now,
         s.dry_run,
         &mut log,
-    ));
+    );
+    candidates.extend(intake.alerts);
     // #13397: the shadow record keeps when the intake read the queue and the
     // acks, so parity can prove or rule out a pm_message ack race.
     if s.dry_run && s.config.shadow {
@@ -404,6 +411,7 @@ pub fn collect<T: Tmux + ?Sized>(
     failing.extend(rc_failing);
     failing.extend(host_failing);
     failing.extend(host_off_alert(&s, now, &mut log));
+    failing.extend(intake.failing);
     // #11541: self-refresh faults (last run's record, this cycle's reads).
     let sup = &s.config.supervisor;
     for a in self_refresh_fault_alerts(&state.other, sup, now)

@@ -139,7 +139,7 @@ pub use classify::input_state_for_send;
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use error::{
     ConfigError, CycleError, LedgerError, MessageSinkError, NotifyError, RcStateError, RunError,
-    SelfCtxError, SendError, StateError, TmuxError, UsageError, WakeError,
+    SelfCtxError, SendError, StateError, TmuxError, TriageWriteError, UsageError, WakeError,
 };
 pub use fake::FakeTmux;
 pub use input::{

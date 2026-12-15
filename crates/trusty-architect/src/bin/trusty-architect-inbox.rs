@@ -3,7 +3,8 @@
 //! Why: one binary replaces `notify-supervisor.sh` (the hook), `pm-notify.sh`,
 //! `install-notify-hook.sh` and the cursor verbs of `pm_intake.py`.
 //! What: `notify-supervisor [--inbox DIR]` reads the hook payload from stdin
-//! (3 s bound) and always exits 0 with nothing printed; every other command
+//! (3 s bound) and always exits 0 with nothing printed; `pm-digest [ARGS]`
+//! is `pm-digest.py ARGS` (#12301, `inbox::digest::run`); every other command
 //! goes to `trusty_architect::inbox::cli::run` with the process environment,
 //! the system clock, this binary as the hook command, and the escalation
 //! sync over the sibling `trusty-architect-dashboard-db`. The Architect
@@ -85,6 +86,14 @@ fn main() -> ExitCode {
         .ok()
         .as_deref()
         .and_then(find_checkout);
+    // #12301 wire-2: `pm-digest [ARGS]` answers `pm-digest.py ARGS`.
+    if args.first().map(String::as_str) == Some("pm-digest") {
+        let now = SystemClock.now_unix();
+        let out = trusty_architect::inbox::digest::run(&args[1..], &env, checkout.as_deref(), now);
+        let _ = std::io::stdout().write_all(out.stdout.as_bytes());
+        let _ = std::io::stderr().write_all(out.stderr.as_bytes());
+        return ExitCode::from(u8::try_from(out.code).unwrap_or(2));
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("trusty-architect-inbox"));
     let db = exe.with_file_name("trusty-architect-dashboard-db");
     let root = env("DASHBOARD_ROOT")

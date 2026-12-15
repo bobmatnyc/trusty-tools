@@ -220,6 +220,31 @@ pub enum RcStateError {
     },
 }
 
+/// Why the PM intake could not append its held messages to `triage.jsonl`
+/// (#12301 wire-2).
+///
+/// The cycle keeps the intake's offset and dedup book as they were, so the
+/// next cycle reads the same messages again, and raises one `pm_intake`
+/// alert in the failing set.
+///
+/// Test: `unwritable_triage_log_fails_open_and_keeps_the_offset`.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum TriageWriteError {
+    /// The file could not be opened, read or written.
+    #[error("triage log {}: {source}", path.display())]
+    Io {
+        /// `triage.jsonl`.
+        path: std::path::PathBuf,
+        /// The underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A record could not be encoded.
+    #[error("triage record: {0}")]
+    Encode(#[from] serde_json::Error),
+}
+
 /// Why one poll cycle stopped before its alerts were written (#9171 A3b-2).
 ///
 /// The prototype raises from `read_events` and `host_alerts` and its main
