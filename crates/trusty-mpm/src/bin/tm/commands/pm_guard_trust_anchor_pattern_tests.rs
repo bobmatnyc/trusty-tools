@@ -1,7 +1,7 @@
 //! #12419: a write target spelled with a variable or glob is judged by its
 //! literal directory, not refused for the expansion alone.
 
-use super::tests::{Fixture, fixture, payload, pm_env};
+use super::tests::{Fixture, fixture, payload, pm_env, scratch};
 use super::*;
 use serde_json::json;
 
@@ -18,26 +18,28 @@ fn pm_bash(fx: &Fixture, command: &str) -> Option<String> {
 #[test]
 fn a_variable_or_glob_target_outside_every_anchor_is_allowed_12419() {
     let fx = fixture();
+    // #10429: rooted in the fixture's tempdir, so a host `/tmp/x` file cannot decide them.
+    let t = scratch(&fx);
     for command in [
         // A literal assigned to a variable earlier in the same command.
-        "T=.trusty-mpm/refresh/2026-12-01.tsv && (printf '%s\\n' a; cat in.txt | sort) > $T && awk -F'\\t' '{print $1}' $T",
-        "T=out.tsv && echo a > $T",
+        "T=.trusty-mpm/refresh/2026-12-01.tsv && (printf '%s\\n' a; cat in.txt | sort) > $T && awk -F'\\t' '{print $1}' $T".to_owned(),
+        "T=out.tsv && echo a > $T".to_owned(),
         // A loop writing one file per item under a scratch directory.
-        "for n in 101 102 103; do gh issue view $n --json body > /tmp/x/$n.json; done",
-        "echo hi > /tmp/e.$$",
-        "date > /tmp/stamps/$(date +%s).log",
-        "cp a.txt /tmp/scan/$f",
-        "cp a.txt /tmp/scan/${f}",
-        "cp $f /tmp/x/",
-        "S=/tmp/s; cp a.txt $S/m/lib/",
-        "S=/tmp/s; cat a.txt > \"$S/m/lib/out.sh\"",
-        "S=/tmp/s; cp a.txt $S/m/lib/*.sh",
-        "echo x > out/$n.log",
-        "echo x | tee /tmp/q4/$n.log",
-        "sed -i '' 's/a/b/' /tmp/scan/*.txt",
-        "mv /tmp/scan/*.txt /tmp/done/",
+        format!("for n in 101 102 103; do gh issue view $n --json body > {t}/x/$n.json; done"),
+        format!("echo hi > {t}/e.$$"),
+        format!("date > {t}/stamps/$(date +%s).log"),
+        format!("cp a.txt {t}/scan/$f"),
+        format!("cp a.txt {t}/scan/${{f}}"),
+        format!("cp $f {t}/x/"),
+        format!("S={t}/s; cp a.txt $S/m/lib/"),
+        format!("S={t}/s; cat a.txt > \"$S/m/lib/out.sh\""),
+        format!("S={t}/s; cp a.txt $S/m/lib/*.sh"),
+        "echo x > out/$n.log".to_owned(),
+        format!("echo x | tee {t}/q4/$n.log"),
+        format!("sed -i '' 's/a/b/' {t}/scan/*.txt"),
+        format!("mv {t}/scan/*.txt {t}/done/"),
     ] {
-        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
     }
     // #12322 (ruling A): a variable the command never assigns, leading the
     // destination, is refused.

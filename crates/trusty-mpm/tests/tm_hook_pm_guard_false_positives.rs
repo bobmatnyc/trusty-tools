@@ -96,6 +96,14 @@ fn guard_home() -> tempfile::TempDir {
     home
 }
 
+// #10429: a destination the guard resolves on disk; a host `/tmp/x` file must not decide it.
+/// A temp directory and the path `<dir>/x` inside it, which does not exist.
+fn scratch() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let x = dir.path().join("x").display().to_string();
+    (dir, x)
+}
+
 /// Assert the guard ALLOWED `command` — an allow prints nothing at all.
 fn assert_allowed(command: &str) {
     let home = guard_home();
@@ -602,7 +610,8 @@ fn pm_guard_judges_a_script_behind_a_glued_redirect_11262() {
 fn pm_guard_allows_a_variable_dest_quoted_heredoc_whole_verdict_12361() {
     // #12361: the body's `[{k:r[k] ...}]` shape read as a secret source path.
     let body = "json.dump([{k:r[k] for k in r} for r in rows], f)";
-    assert_allowed(&format!("S=/tmp/x; cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
+    let (_dir, t) = scratch();
+    assert_allowed(&format!("S={t}; cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
     assert_denied(&format!("cat > \"$S/.env\" <<'EOF'\n{body}\nEOF"));
     assert_denied("cat .env");
     // #12322 (ruling A): `$S` never assigned is a destination the guard cannot resolve.
@@ -621,15 +630,16 @@ fn pm_guard_allows_a_variable_dest_quoted_heredoc_whole_verdict_12361() {
 fn pm_guard_allows_an_assigned_variable_dest_quoted_heredoc_12361() {
     let body =
         "json.dump([{k:r[k] for k in ('a','b')} for r in hit], open(S+'users_hits.json','w'))";
+    let (_dir, t) = scratch();
     for prefix in [
-        "S=/tmp/x/\n",
-        "S=/tmp/x; ",
-        "S=/tmp/x && ",
-        "export S=/tmp/x\n",
+        format!("S={t}/\n"),
+        format!("S={t}; "),
+        format!("S={t} && "),
+        format!("export S={t}\n"),
     ] {
         assert_allowed(&format!("{prefix}cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
     }
-    assert_denied("S=/tmp/x\ncat > \"$S/.env\" <<'EOF'\nX=1\nEOF");
+    assert_denied(&format!("S={t}\ncat > \"$S/.env\" <<'EOF'\nX=1\nEOF"));
 }
 
 /// #12361 C1 critic round 3: a quoted literal value (`S="/tmp/x"`,
@@ -646,7 +656,12 @@ fn pm_guard_allows_an_assigned_variable_dest_quoted_heredoc_12361() {
 #[test]
 fn pm_guard_allows_a_quoted_literal_dest_quoted_heredoc_12361() {
     let json = "import json\njson.dump([{k:r[k] for k in r} for r in rows], open(out, \"w\"))";
-    for prefix in ["S=\"/tmp/x\"; ", "S='/tmp/x'; ", "export S=\"/tmp/x\"\n"] {
+    let (_dir, t) = scratch();
+    for prefix in [
+        format!("S=\"{t}\"; "),
+        format!("S='{t}'; "),
+        format!("export S=\"{t}\"\n"),
+    ] {
         for body in [json, "print('hello')"] {
             assert_allowed(&format!(
                 "{prefix}cat > \"$S/scan.py\" <<'EOF'\n{body}\nEOF"
@@ -654,11 +669,11 @@ fn pm_guard_allows_a_quoted_literal_dest_quoted_heredoc_12361() {
         }
     }
     for command in [
-        "S=\"/tmp/x\"; cat > \"$S/.env\" <<'EOF'\nprint('hello')\nEOF",
-        "S='/tmp/x'; cat > \"$S/id_rsa\" <<'EOF'\nprint('hello')\nEOF",
-        "S=\"/tmp/x\"; cat > \"$S/scan.py\" <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF",
+        format!("S=\"{t}\"; cat > \"$S/.env\" <<'EOF'\nprint('hello')\nEOF"),
+        format!("S='{t}'; cat > \"$S/id_rsa\" <<'EOF'\nprint('hello')\nEOF"),
+        format!("S=\"{t}\"; cat > \"$S/scan.py\" <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF"),
     ] {
-        assert_denied(command);
+        assert_denied(&command);
     }
 }
 

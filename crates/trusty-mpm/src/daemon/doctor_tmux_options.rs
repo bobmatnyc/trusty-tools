@@ -399,6 +399,9 @@ mod tests {
         wait_until("the first probe to be killed", || {
             !crate::core::tmux_server::probe_in_flight(&key)
         });
+        // #10429: a loaded host can kill the first client before its `echo`
+        // runs, so count the calls from here, not from zero.
+        let before = on_server_calls(&log);
         // A probe with a longer budget blocks; a run during it spawns nothing.
         let blocking = {
             let (bin, dir) = (bin.clone(), dir.path().to_path_buf());
@@ -406,7 +409,7 @@ mod tests {
             std::thread::spawn(move || tmux_options_row(&bin, &dir, &spec(), long))
         };
         wait_until("the blocking probe to reach the server", || {
-            on_server_calls(&log) == 2 && crate::core::tmux_server::probe_in_flight(&key)
+            on_server_calls(&log) == before + 1 && crate::core::tmux_server::probe_in_flight(&key)
         });
         let again = tmux_options_row(&bin, dir.path(), &spec(), budget);
         assert_eq!(again.status, CheckStatus::Unknown, "{}", again.message);
@@ -415,7 +418,7 @@ mod tests {
         let calls = std::fs::read_to_string(&log).expect("log");
         assert_eq!(
             on_server_calls(&log),
-            2,
+            before + 1,
             "the hung server was probed while a probe blocked: {calls}"
         );
     }
