@@ -113,7 +113,8 @@ pub fn materialize(root: &str, files: &Json) {
             s if s.get("hex").is_some() => (0..s.s("hex").len() / 2)
                 .map(|i| u8::from_str_radix(&s.s("hex")[2 * i..2 * i + 2], 16).expect("hex"))
                 .collect(),
-            s => s.s("repeat").repeat(count(s)).into_bytes(),
+            // #12717: `gen.py` expands `$ROOT` in a `repeat` body too (job paths, gitdir lines).
+            s => expand(s.s("repeat"), root).repeat(count(s)).into_bytes(),
         };
         std::fs::write(&p, data).expect("write");
         if let Some(m) = spec.i("mtime") {
