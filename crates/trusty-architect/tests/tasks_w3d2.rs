@@ -5,6 +5,8 @@
 //! the README there). Rig values the scripts hard-code are replaced with
 //! synthetic ones in both the generator and these tests.
 
+mod golden_source;
+
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -182,7 +184,71 @@ fn work_driver_matches_python() {
         }
         ran += 1;
     }
-    assert_eq!(ran, 25, "every non-error case ran");
+    // #12294 C4b: three cap cases at freeze 052219389e.
+    assert_eq!(ran, 28, "every non-error case ran");
+}
+
+/// Why: `driver.json` is parity evidence only against the frozen script it came from (#12294 C4b).
+/// What: its `source` names the freeze and `work_driver.py`.
+/// Test: `work_driver_golden_records_its_source`.
+#[test]
+fn work_driver_golden_records_its_source() {
+    let f = fixture("driver.json");
+    assert_eq!(golden_source::source_problems(&f), Vec::<String>::new());
+    assert!(f["source"]["scripts"].get("work_driver.py").is_some());
+}
+
+/// Why: a state file written before Architect `068c6d5478` carries `maxed_alerted`; it must still load (#12294).
+/// What: a capped pane whose record holds a number or a non-number there logs the info `cap` row
+/// once, raises no alert, and keeps the field as it was.
+/// Test: `work_driver_old_maxed_alerted_is_ignored`.
+#[test]
+fn work_driver_old_maxed_alerted_is_ignored() {
+    let now = 1_795_176_000.0;
+    let case = json!({"il": {"tm-a": [1, "1 unblocked"]}, "idle": {}, "send": {}, "stamps": {}});
+    let g = Gates {
+        band: Some("open".into()),
+        projection: Some(10.0),
+        ..Gates::default()
+    };
+    for old in ["\"x\"", "1795175990.0", "[1]"] {
+        let text = format!(
+            r#"{{"tm-a": {{"sent": [{}, {}, {}], "maxed_alerted": {old}}}}}"#,
+            now - 10.0,
+            now - 20.0,
+            now - 30.0
+        );
+        let tmp = tempfile::tempdir().expect("tmp");
+        let shadow = ShadowRoot::new(tmp.path());
+        std::fs::create_dir_all(shadow.dir()).expect("mkdir");
+        std::fs::write(shadow.work_driver_state(), &text).expect("state");
+        let mut ports = Ports {
+            case: &case,
+            sends: Vec::new(),
+        };
+        let panes = [("tm-a".to_owned(), Some(now - 1000.0))];
+        for round in 0..2 {
+            let out = step(&shadow, now, &panes, &g, &mut ports, false, &rig())
+                .unwrap_or_else(|e| panic!("{old}: an old maxed_alerted is tolerated: {e}"));
+            assert!(out.alerts.is_empty(), "{old}: no alert");
+            let want = usize::from(round == 0);
+            assert_eq!(out.log.len(), want, "{old} round {round}: {:?}", out.log);
+        }
+        assert!(ports.sends.is_empty(), "{old}: nothing sent at the cap");
+        let log = std::fs::read_to_string(shadow.work_driver_log()).expect("log");
+        let row: Value = serde_json::from_str(log.trim_end()).expect("one row");
+        assert_eq!(row["level"], "info", "{log}");
+        assert_eq!(row["reason"], "cap 3/24h", "{log}");
+        let state: Value = serde_json::from_str(
+            &std::fs::read_to_string(shadow.work_driver_state()).expect("state"),
+        )
+        .expect("state json");
+        let kept: Value = serde_json::from_str(old).expect("old");
+        assert_eq!(
+            state["tm-a"]["maxed_alerted"], kept,
+            "{old}: carried unread"
+        );
+    }
 }
 
 #[test]
@@ -275,17 +341,11 @@ fn work_driver_write_failure_is_an_error() {
 fn work_driver_corrupt_later_pane_fails_before_any_send() {
     // #12293: a corrupt record for a later pane must not surface after an
     // earlier pane was cued, or that cue is never saved and the cap is lost.
+    // #12294 C4b: a malformed `maxed_alerted` is no longer a failure (`work_driver_old_maxed_alerted_is_ignored`).
     let now = 1_795_176_000.0;
-    let capped = format!(
-        r#"{{"tm-b": {{"sent": [{}, {}, {}], "maxed_alerted": "x"}}}}"#,
-        now - 10.0,
-        now - 20.0,
-        now - 30.0
-    );
     let states = [
         r#"{"tm-b": {"sent": "x"}}"#.to_owned(),
         r#"{"tm-b": {"sent": ["x"]}}"#.to_owned(),
-        capped,
     ];
     let case = json!({
         "il": {"tm-a": [1, "1 unblocked"], "tm-b": [1, "1 unblocked"]},

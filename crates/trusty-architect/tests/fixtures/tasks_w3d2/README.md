@@ -6,7 +6,7 @@ with synthetic ones in the generator and in the Rust test.
 
 | Golden | Generator | Script source | Test |
 |---|---|---|---|
-| `driver.json` | `gen_driver.py` | Architect `scripts/` | `tests/tasks_w3d2.rs` |
+| `driver.json` | `gen_driver.py` | Architect `scripts/` at freeze `052219389e` | `tests/tasks_w3d2.rs` |
 | `goals.json` | `gen_goals.py` | Architect `scripts/` | `tests/tasks_w3d2.rs` |
 | `steer.json` | `gen_steer.py` | Architect `scripts/` | `tests/tasks_w3d2.rs` |
 | `reconcile.json` | `gen_reconcile.py` | Architect `scripts/` | `tests/tasks_w3d2.rs` |
@@ -16,3 +16,5 @@ with synthetic ones in the generator and in the Rust test.
 | `build.json` | `gen_build.py` | Architect `scripts/` | `tests/tasks_w3d2_build.rs` |
 
 Regenerate one: `python3 -I -B gen_<name>.py <scripts dir> > <name>.json`.
+`driver.json` (#12294 C4b) exports the freeze itself and records it under `source`:
+`python3 -I -B gen_driver.py <architect checkout> 052219389e > driver.json`.
