@@ -658,3 +658,47 @@ async fn a_greeting_before_a_polite_remember_writes_one_drawer() {
     )
     .await;
 }
+
+/// Why: a known false refusal under replay, accepted because it fails safe
+/// (nothing is written); the same turn with no replay saves.
+/// What: a window replaying a turn about a gate code holds "code", which the
+/// bike-lock turn does not state, so the window-word rule refuses the save
+/// "Bike lock code: 1234" and the palace stays empty.
+/// Test: this test; the no-replay save is also
+/// `a_greeting_before_a_polite_remember_writes_one_drawer`.
+// See #13543
+#[tokio::test]
+async fn a_bike_lock_save_over_a_window_holding_code_is_refused() {
+    const GATE_CODE_ASK: &str = "What is the gate code?";
+    const BIKE_LOCK_ASK: &str = "Hi, can you remember my bike lock is 1234?";
+    const BIKE_LOCK_SAVE: &str = "Bike lock code: 1234";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let seed = AskEngine::new(
+        home.clone(),
+        Arc::new(Scripted::new(vec![text("The gate code is 4417.")])),
+    )
+    .with_mcp_config(empty_servers(&tmp))
+    .with_origin(Some(AskOrigin::Cli));
+    TEST_SOCKET
+        .scope(daemon.socket().to_path_buf(), seed.ask(GATE_CODE_ASK))
+        .await
+        .expect("the seed ask answers");
+
+    let call = (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": BIKE_LOCK_SAVE }));
+    let run = ask_with(&tmp, &home, None, BIKE_LOCK_ASK, daemon.socket(), &[call]).await;
+
+    assert!(
+        run.users.iter().any(|u| u == GATE_CODE_ASK),
+        "{:?}",
+        run.users
+    );
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+
+    // Without replay the same turn saves.
+    assert_one_drawer(BIKE_LOCK_ASK, BIKE_LOCK_SAVE).await;
+}
