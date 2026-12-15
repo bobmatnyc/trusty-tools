@@ -114,6 +114,25 @@ async fn post_tailnet_body(
     (status, resp.json().await.expect("reply is JSON"))
 }
 
+/// The newest protocol a daemon with slice A of #12975 accepts.
+const OWNER_DAEMON_NEWEST: u64 = 5;
+/// The newest protocol a daemon from before #12975 accepts.
+const OLDER_DAEMON_NEWEST: u64 = 4;
+
+/// The fake daemon's reply to `request`: an answer echoing its protocol when
+/// it is in `1..=newest`, else the real daemon's protocol refusal, which
+/// names version 2 (`ask/daemon/server.rs`).
+fn daemon_reply(request: &Value, newest: u64) -> String {
+    let theirs = request["protocol"].as_u64().unwrap_or(0);
+    let reply = if (1..=newest).contains(&theirs) {
+        json!({"protocol": theirs, "daemon_pid": 7, "outcome": "answer", "answer": "ok"})
+    } else {
+        json!({"protocol": 2, "daemon_pid": 7, "outcome": "error",
+               "kind": "protocol_mismatch", "message": "the client speaks another protocol"})
+    };
+    format!("{reply}\n")
+}
+
 /// A root holding instance `id`, a `0700` data dir, and a one-shot fake
 /// daemon on `id`'s socket that answers and returns the request it read.
 struct Seeded {
@@ -125,7 +144,13 @@ struct Seeded {
 }
 
 impl Seeded {
+    /// A daemon with slice A of #12975: it speaks protocols 1 to 5.
     fn new(id: &str) -> Self {
+        Self::speaking(id, OWNER_DAEMON_NEWEST)
+    }
+
+    /// A daemon that answers protocols 1 to `newest` and refuses any other.
+    fn speaking(id: &str, newest: u64) -> Self {
         let root = tempfile::tempdir().expect("tempdir");
         let data = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(root.path().join(id)).expect("mkdir");
@@ -143,10 +168,10 @@ impl Seeded {
                 .read_line(&mut line)
                 .await
                 .expect("read");
-            let reply =
-                "{\"protocol\":1,\"daemon_pid\":7,\"outcome\":\"answer\",\"answer\":\"ok\"}\n";
+            let request: Value = serde_json::from_str(&line).expect("request is JSON");
+            let reply = daemon_reply(&request, newest);
             write.write_all(reply.as_bytes()).await.expect("write");
-            serde_json::from_str(&line).expect("request is JSON")
+            request
         });
         Self {
             root: root.path().to_path_buf(),
@@ -197,6 +222,22 @@ async fn post_loopback(
     )
 }
 
+/// #12975: the request line a non-owner ask reaches the daemon with: `chat`,
+/// no `owner_channel` key, at protocol 1 when it carries no files session.
+fn assert_not_owner_wire(seen: &Value) {
+    assert_eq!(seen["origin"], "chat", "{seen}");
+    assert!(seen.get("owner_channel").is_none(), "{seen}");
+    assert_eq!(seen["protocol"], 1, "{seen}");
+}
+
+/// #12975: the request line the verified owner's ask reaches the daemon
+/// with: `chat` plus `owner_channel: true`, at protocol 5.
+fn assert_owner_wire(seen: &Value) {
+    assert_eq!(seen["origin"], "chat", "{seen}");
+    assert_eq!(seen["owner_channel"], true, "{seen}");
+    assert_eq!(seen["protocol"], 5, "{seen}");
+}
+
 /// The headers a `tailscale serve` front end, or a client forging one, adds,
 /// plus the valid owner token (#13070: loopback is never owner, token or not).
 const FORGED_OWNER_HEADERS: &[(&str, &str)] = &[
@@ -220,7 +261,7 @@ async fn a_loopback_ask_with_forged_owner_headers_is_not_owner() {
     let (status, reply) = post_loopback(state, "loopcase", &body, FORGED_OWNER_HEADERS).await;
     assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "chat", "loopback forwarded {seen}");
+    assert_not_owner_wire(&seen);
     // #13193: the reply says the ask ran without the owner's write tools.
     assert_eq!(reply["owner"], false, "{reply}");
 }
@@ -244,16 +285,16 @@ async fn a_client_supplied_origin_field_is_refused_and_never_dials() {
 
 /// Control 1 (test a) plus #13070: the configured owner login, admitted by
 /// the tailnet gate and carrying the owner token, reaches the daemon as
-/// `origin: "cli"`.
+/// `origin: "chat"` plus `owner_channel: true` at protocol 5 (#12975).
 #[tokio::test]
 async fn the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner() {
     let seeded = Seeded::new("ownercase");
     let file = TokenFile::new(0o600);
     let state = seeded.state().with_assistants_owner(Some(file.owner()));
     let (status, reply) = post_tailnet(state, "ownercase", OWNER, Some(TOKEN)).await;
-    assert_eq!(status, 200);
+    assert_eq!(status, 200, "{reply}");
     let seen = seeded.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "cli", "{seen}");
+    assert_owner_wire(&seen);
     // #13193: the reply says the ask ran as the owner's.
     assert_eq!(reply["owner"], true, "{reply}");
 }
@@ -269,7 +310,7 @@ async fn the_owner_login_without_the_token_is_not_owner() {
     let (status, reply) = post_tailnet(state, "notokencase", OWNER, None).await;
     assert_eq!(status, 200);
     let seen = seeded.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "chat", "no token forwarded {seen}");
+    assert_not_owner_wire(&seen);
     // #13193: the tailnet without the token is non-owner in the reply too.
     assert_eq!(reply["owner"], false, "{reply}");
 }
@@ -287,7 +328,7 @@ async fn another_tailnet_login_is_not_owner() {
         200
     );
     let seen = seeded.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "chat", "another login forwarded {seen}");
+    assert_not_owner_wire(&seen);
 }
 
 /// Control 1 (test d): with no owner config, even the host's own login on the
@@ -301,7 +342,7 @@ async fn no_owner_config_marks_nothing() {
         200
     );
     let seen = seeded.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "chat", "unset forwarded {seen}");
+    assert_not_owner_wire(&seen);
 }
 
 /// #13140 AC1: a plain loopback ask with no owner configured reaches the
@@ -313,24 +354,31 @@ async fn a_non_owner_ask_is_forwarded_with_origin_chat() {
     let (status, reply) = post_loopback(seeded.state(), "chatcase", &body, &[]).await;
     assert_eq!(status, 200, "{reply}");
     let seen = seeded.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "chat", "{seen}");
+    assert_not_owner_wire(&seen);
     assert_eq!(reply["owner"], false, "{reply}");
 }
 
 /// #13140: a client can name neither origin. An `origin` body field, `chat`
 /// or `cli`, is refused before any dial, `client_surface` beside it or not;
 /// and `client_surface` alone never moves the origin the console sets, for
-/// a non-owner (`chat`) or for the owner (`cli`).
+/// a non-owner (`chat`) or for the owner (`chat` plus the flag). #12975: an
+/// `owner_channel` body field is refused the same way; only the token path
+/// sets the flag.
 #[tokio::test]
 async fn a_client_origin_or_surface_never_sets_the_forwarded_origin() {
     let refused = Seeded::new("forgecase");
     let file = TokenFile::new(0o600);
-    for origin in ["chat", "cli"] {
+    for forged in [
+        json!({ "origin": "chat", "client_surface": "chat" }),
+        json!({ "origin": "cli", "client_surface": "chat" }),
+        json!({ "owner_channel": true }),
+        json!({ "origin": "chat", "owner_channel": true }),
+    ] {
         let state = refused.state().with_assistants_owner(Some(file.owner()));
-        let body = json!({ "question": "send it", "origin": origin, "client_surface": "chat" })
-            .to_string();
-        let (status, _) = post_loopback(state, "forgecase", &body, &[]).await;
-        assert_eq!(status, 400, "origin {origin}");
+        let mut body = forged.clone();
+        body["question"] = json!("send it");
+        let (status, _) = post_loopback(state, "forgecase", &body.to_string(), &[]).await;
+        assert_eq!(status, 400, "{forged}");
     }
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(!refused.daemon.is_finished(), "the daemon was dialled");
@@ -341,11 +389,8 @@ async fn a_client_origin_or_surface_never_sets_the_forwarded_origin() {
     let (status, reply) = post_loopback(stranger.state(), "surfacecase", &body, &[]).await;
     assert_eq!(status, 200, "{reply}");
     let seen = stranger.daemon.await.expect("daemon task");
-    assert_eq!(
-        (seen["origin"].clone(), seen["client_surface"].clone()),
-        (json!("chat"), json!("cli")),
-        "{seen}"
-    );
+    assert_eq!(seen["client_surface"], "cli", "{seen}");
+    assert_not_owner_wire(&seen);
     assert_eq!(reply["owner"], false, "{reply}");
 
     let owner = Seeded::new("ownersurface");
@@ -354,12 +399,13 @@ async fn a_client_origin_or_surface_never_sets_the_forwarded_origin() {
     let (status, reply) = post_tailnet_body(state, "ownersurface", OWNER, Some(TOKEN), body).await;
     assert_eq!(status, 200, "{reply}");
     let seen = owner.daemon.await.expect("daemon task");
-    assert_eq!(seen["origin"], "cli", "{seen}");
+    assert_eq!(seen["client_surface"], "chat", "{seen}");
+    assert_owner_wire(&seen);
     assert_eq!(reply["owner"], true, "{reply}");
 }
 
 /// #13140: the per-ask log line's `owner` flag is `false` for a `chat` ask
-/// and `true` only for the owner's `cli` ask.
+/// and `true` only for the owner's ask, `chat` plus the flag (#12975).
 #[tokio::test]
 async fn the_ask_log_line_marks_only_the_owner_ask_as_owner() {
     capture_logs();
@@ -371,7 +417,7 @@ async fn the_ask_log_line_marks_only_the_owner_ask_as_owner() {
             .0,
         200
     );
-    assert_eq!(chat.daemon.await.expect("daemon task")["origin"], "chat");
+    assert_not_owner_wire(&chat.daemon.await.expect("daemon task"));
 
     let owner = Seeded::new("ownerlogcase");
     let file = TokenFile::new(0o600);
@@ -382,7 +428,7 @@ async fn the_ask_log_line_marks_only_the_owner_ask_as_owner() {
             .0,
         200
     );
-    assert_eq!(owner.daemon.await.expect("daemon task")["origin"], "cli");
+    assert_owner_wire(&owner.daemon.await.expect("daemon task"));
 
     let logs = logged();
     for (instance, flag) in [
@@ -397,4 +443,40 @@ async fn the_ask_log_line_marks_only_the_owner_ask_as_owner() {
             .unwrap_or_else(|| panic!("no ask line for {instance} in:\n{logs}"));
         assert!(line.contains(flag), "`{flag}` missing from: {line}");
     }
+}
+
+/// #12975: the owner's ask from the chat app carries both a files session
+/// (`thread_id`) and a window key (`thread_key`); it still goes at
+/// protocol 5 as `chat` plus the flag, with both fields forwarded.
+#[tokio::test]
+async fn an_owner_ask_with_thread_id_and_thread_key_goes_at_protocol_5() {
+    const THREAD: &str = "thr_0123456789abcdef";
+    let seeded = Seeded::new("ownerthread");
+    let file = TokenFile::new(0o600);
+    let state = seeded.state().with_assistants_owner(Some(file.owner()));
+    let body = json!({ "question": "send it", "thread_id": THREAD, "thread_key": THREAD });
+    let (status, reply) = post_tailnet_body(state, "ownerthread", OWNER, Some(TOKEN), body).await;
+    assert_eq!(status, 200, "{reply}");
+    let seen = seeded.daemon.await.expect("daemon task");
+    assert_owner_wire(&seen);
+    assert_eq!(seen["files_session"], THREAD, "{seen}");
+    assert_eq!(seen["thread_key"], THREAD, "{seen}");
+    assert_eq!(reply["owner"], true, "{reply}");
+}
+
+/// #12975 fail closed: a daemon without the owner flag (it speaks protocols
+/// 1 to 4) refuses the owner's protocol-5 ask. The console answers 502
+/// `protocol_mismatch` with no `owner` field, never a `chat` answer and
+/// never a retry as `cli`.
+#[tokio::test]
+async fn an_owner_ask_to_an_older_daemon_is_refused_not_answered_as_chat() {
+    let seeded = Seeded::speaking("olddaemon", OLDER_DAEMON_NEWEST);
+    let file = TokenFile::new(0o600);
+    let state = seeded.state().with_assistants_owner(Some(file.owner()));
+    let (status, reply) = post_tailnet(state, "olddaemon", OWNER, Some(TOKEN)).await;
+    assert_eq!(status, 502, "{reply}");
+    assert_eq!(reply["kind"], "protocol_mismatch", "{reply}");
+    assert!(reply.get("owner").is_none(), "{reply}");
+    assert!(reply.get("answer").is_none(), "{reply}");
+    assert_owner_wire(&seeded.daemon.await.expect("daemon task"));
 }

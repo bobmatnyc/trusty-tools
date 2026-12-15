@@ -1,8 +1,9 @@
 //! The owner decision arm by arm, and the owner config resolution (#13070).
 //!
 //! What: every refusal case starts from the one passing case and changes one
-//! input, so a check that failed open would turn that case into `Cli` and
-//! fail its assertion. #13140: every refusal case is `Chat`, never no origin.
+//! input, so a check that failed open would turn that case into the owner
+//! and fail its assertion. #13140: every refusal case is `Chat`, never no
+//! origin. #12975: the owner is `Chat` plus the owner flag, never `Cli`.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -11,13 +12,21 @@ use axum::http::{HeaderMap, HeaderValue};
 
 use super::AskOrigin;
 use super::owner_config::{AssistantsSection, OWNER_TOKEN_HEADER, OwnerConfig};
-use super::owner_origin::{OwnerToken, ask_origin};
+use super::owner_origin::{AskIdentity, OwnerToken, ask_origin};
 use super::owner_origin_tests::{TOKEN, TokenFile};
 use crate::tailnet_peer::{AdmittedBy, PeerIdentity};
 
 const OWNER: &str = "owner@example.com";
-/// #13140: what every non-owner arm forwards.
-const CHAT: Option<AskOrigin> = Some(AskOrigin::Chat);
+/// #13140: what every non-owner arm forwards; #12975: with no owner flag.
+const CHAT: AskIdentity = AskIdentity {
+    origin: Some(AskOrigin::Chat),
+    owner_channel: false,
+};
+/// #12975: what the one owner arm forwards: `chat` plus the owner flag.
+const OWNER_CHAT: AskIdentity = AskIdentity {
+    origin: Some(AskOrigin::Chat),
+    owner_channel: true,
+};
 
 fn tailnet(login: &str, tagged: bool) -> AdmittedBy {
     let peer: SocketAddr = "198.51.100.2:5555".parse().expect("addr");
@@ -57,7 +66,7 @@ fn the_decision_table() {
     let me = tailnet(OWNER, false);
     assert_eq!(
         ask_origin(Some(&me), Some(&owner), &good),
-        (Some(AskOrigin::Cli), OwnerToken::Accepted)
+        (OWNER_CHAT, OwnerToken::Accepted)
     );
 
     let wrong_same_len = "f".repeat(TOKEN.len());
@@ -320,10 +329,10 @@ fn config_debug_redacts_the_login() {
 
 /// #13461 guard: the console never forwards an ask with no origin. Over every
 /// listener mark, owner config and token header the decision can see, the
-/// origin is `cli` or `chat`, and `cli` only for the owner's node with the
-/// token.
+/// origin is `chat`, never `cli` (#12975), and the owner flag is set only for
+/// the owner's node with the token.
 #[test]
-fn every_console_ask_resolves_to_cli_or_chat_never_none() {
+fn every_console_ask_resolves_to_chat_never_none() {
     let file = TokenFile::new(0o600);
     let open = TokenFile::new(0o644);
     let configs = [
@@ -357,12 +366,13 @@ fn every_console_ask_resolves_to_cli_or_chat_never_none() {
     for config in &configs {
         for mark in &marks {
             for hdrs in &header_sets {
-                let (origin, fact) = ask_origin(mark.as_ref(), config.as_ref(), hdrs);
-                assert!(
-                    matches!(origin, Some(AskOrigin::Cli | AskOrigin::Chat)),
-                    "{mark:?} {config:?} -> {origin:?}"
+                let (identity, fact) = ask_origin(mark.as_ref(), config.as_ref(), hdrs);
+                assert_eq!(
+                    identity.origin,
+                    Some(AskOrigin::Chat),
+                    "{mark:?} {config:?} -> {identity:?}"
                 );
-                if origin == Some(AskOrigin::Cli) {
+                if identity.owner_channel {
                     assert_eq!(fact, OwnerToken::Accepted);
                     owner_rows += 1;
                 }

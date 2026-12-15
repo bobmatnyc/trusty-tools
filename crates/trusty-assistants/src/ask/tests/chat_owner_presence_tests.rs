@@ -806,3 +806,28 @@ fn a_cli_owner_turn_can_still_propose() {
     let stored = std::fs::read_to_string(path).expect("store");
     assert!(stored.contains(&pending.id), "{stored}");
 }
+
+// #12975: the chat app's window key is `thr_<hex>`, but its turns are plain asks.
+/// The chat app sends its thread id as the window key, so an owner chat
+/// turn's thread is `ta-ask:<instance>:thr_<hex>`. That is a plain-ask
+/// thread, not a `thr_` thread file: its `chat_owner` records count as owner
+/// turns and a yes there grants after one presence answer.
+#[test]
+fn a_chat_owner_yes_under_a_thr_prefixed_window_key_is_a_plain_ask_thread() {
+    const WINDOW: &str = "thr_0123456789abcdef";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let fake = FakeTouchId::granted();
+    let _installed = install(home.path(), &fake);
+    let id = drafted_in(&home, Some(WINDOW));
+    let yes_turn = turn_in(&home, Some(WINDOW), AskOrigin::ChatOwner, "yes");
+    assert_eq!(
+        yes_turn.thread_id(),
+        format!("{}:{WINDOW}", ask_thread_id(home.id()))
+    );
+    let texts = crate::ask::owner_turns::owner_turns(home.path(), home.id().as_str(), &yes_turn);
+    assert_eq!(texts, Ok(vec![DRAFT_ASK.to_string(), "yes".to_string()]));
+    let granted = permission(&ctx(&home, yes_turn), MAIL, &id, &mail());
+    assert_eq!(granted.map(|ok| ok.id), Ok(id));
+    assert_eq!(fake.asked().len(), 1);
+}

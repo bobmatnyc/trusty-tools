@@ -82,6 +82,15 @@ fn the_mirrored_constants_match_the_source() {
         DAEMON,
         &format!("pub const FILES_PROTOCOL_VERSION: u32 = {FILES_PROTOCOL_VERSION};"),
     );
+    // #12975: the verified owner's `chat` ask goes at version 5, with the flag.
+    declares(
+        DAEMON,
+        &format!("pub const OWNER_PROTOCOL_VERSION: u32 = {OWNER_PROTOCOL_VERSION};"),
+    );
+    declares(
+        DAEMON,
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub owner_channel: Option<bool>,",
+    );
     declares(
         SAVE_MARKDOWN,
         "let hex = raw.strip_prefix(\"thr_\").unwrap_or_default();\n        if hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {",
@@ -207,7 +216,7 @@ fn the_wire_structs_match_the_source() {
             "thread_key: Option<String>",
             "origin: Option<AskOrigin>",
             // #12975: the verified owner's flag, read at protocol 5; the
-            // console sends none until slice B.
+            // console sends it, with `chat`, only for the verified owner.
             "owner_channel: Option<bool>",
             // #12945: display only; the console checks it before forwarding.
             "client_surface: Option<ClientSurface>"
@@ -366,6 +375,7 @@ fn the_wire_shapes_are_pinned() {
         thread_key: None,
         client_surface: None,
         origin: None,
+        owner_channel: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -380,26 +390,36 @@ fn the_wire_shapes_are_pinned() {
         serde_json::to_value(&surfaced).expect("ser"),
         json!({"protocol": 1, "question": "q", "client_surface": "tui"})
     );
-    // #12453: the owner origin goes as `"origin": "cli"`, the one value
-    // trusty-assistants' owner-channel rule accepts; `None` is omitted above.
+    // #12975: the verified owner goes as `"origin": "chat"` plus
+    // `"owner_channel": true` at protocol 5, which the daemon runs as its
+    // `chat_owner` channel; `cli` stays the daemon's typed `ta ask` only.
+    assert_eq!(OWNER_PROTOCOL_VERSION, 5);
     let owner = AskRequest {
-        origin: Some(AskOrigin::Cli),
+        protocol: OWNER_PROTOCOL_VERSION,
+        origin: Some(AskOrigin::Chat),
+        owner_channel: Some(true),
         client_surface: None,
         ..surfaced
     };
     assert_eq!(
-        serde_json::to_value(&owner).expect("ser"),
-        json!({"protocol": 1, "question": "q", "origin": "cli"})
+        serde_json::to_string(&owner).expect("ser"),
+        r#"{"protocol":5,"question":"q","origin":"chat","owner_channel":true}"#
     );
     // #13140: a non-owner ask goes as `"origin": "chat"`, which the daemon
-    // declares and which is not its owner channel.
+    // declares and which is not its owner channel; #12975: no flag key.
     let chat = AskRequest {
-        origin: Some(AskOrigin::Chat),
+        protocol: request_protocol(None),
+        owner_channel: None,
         ..owner
     };
     assert_eq!(
         serde_json::to_value(&chat).expect("ser"),
         json!({"protocol": 1, "question": "q", "origin": "chat"})
+    );
+    // `cli` keeps its wire name; the console no longer sends it.
+    assert_eq!(
+        serde_json::to_value(AskOrigin::Cli).expect("ser"),
+        json!("cli")
     );
     declares(
         OWNER_TURNS,
@@ -458,6 +478,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         thread_key: None,
         client_surface: None,
         origin: None,
+        owner_channel: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -490,6 +511,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         thread_key: None,
         client_surface: None,
         origin: None,
+        owner_channel: None,
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);
