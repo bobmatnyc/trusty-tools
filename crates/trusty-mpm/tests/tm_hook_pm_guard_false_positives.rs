@@ -796,6 +796,7 @@ fn deny_reason(command: &str) -> String {
 fn pm_guard_allows_ansi_c_quoting_p9_10567() {
     assert_allowed(r"echo $'a\tb'");
     assert_allowed(r"cut -d $'\t' -f 2 Cargo.toml");
+    assert_allowed(r"grep -c $'\x1b' x.log");
 }
 
 /// 🔴 No new allow (#10567 P9): what a decodable quote spells is judged by
@@ -807,7 +808,7 @@ fn pm_guard_allows_ansi_c_quoting_p9_10567() {
 fn pm_guard_still_refuses_what_ansi_c_quoting_spells_10567() {
     for command in [
         r"cat $'\x2eenv'",
-        r"echo $'a\tb' | tee .env.local",
+        r"echo $'a\tb' | tee .env.production",
         r"echo $'a\tb' > .env",
     ] {
         let reason = deny_reason(command);
