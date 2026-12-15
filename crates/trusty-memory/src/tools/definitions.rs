@@ -147,7 +147,7 @@ pub fn tool_definitions_with(has_default: bool) -> Value {
             },
             {
                 "name": "memory_recall",
-                "description": "Recall memories using L0+L1+L2 progressive retrieval. Pass `room` to scope the search to one room, or `wing` to scope it to one owner's rooms (ADR-0027). #6318: with no `palace` and no server default this succeeds with a palace index — ids, drawer/room/wing counts, rooms, and a `hint` — instead of erroring, so call it to find out which palace to name. #9881: each drawer row carries `access_count`, `accumulated_boost` (the rank boost the count earns) and `last_accessed_at` (RFC 3339, or null); a recall row shows the count as of before its own access.",
+                "description": "Recall memories using L0+L1+L2 progressive retrieval. Pass `room` to scope the search to one room, or `wing` to scope it to one owner's rooms (ADR-0027). #6318: with no `palace` and no server default this succeeds with a palace index — ids, drawer/room/wing counts, rooms, and a `hint` — instead of erroring, so call it to find out which palace to name. #9881: each drawer row carries `access_count`, `accumulated_boost` (the rank boost the count earns) and `last_accessed_at` (RFC 3339, or null); a recall row shows the count as of before its own access. #13536: each row carries `palace_id`, the palace that holds the drawer: the searched palace for its own hits, the rulings palace for a ruling folded in from TRUSTY_MEMORY_RULINGS_PALACES.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -165,7 +165,7 @@ pub fn tool_definitions_with(has_default: bool) -> Value {
             },
             {
                 "name": "memory_recall_deep",
-                "description": "Deep recall using L3 full HNSW search. Pass `room` to scope the search to one room (ADR-0027). #6318: with no `palace` and no server default this returns a palace index (ids, counts, rooms, `hint`) as a successful result instead of an error.",
+                "description": "Deep recall using L3 full HNSW search. Pass `room` to scope the search to one room (ADR-0027). #6318: with no `palace` and no server default this returns a palace index (ids, counts, rooms, `hint`) as a successful result instead of an error. #13536: each row carries `palace_id`, as on memory_recall.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

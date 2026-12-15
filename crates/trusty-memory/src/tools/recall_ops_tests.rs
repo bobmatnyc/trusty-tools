@@ -68,15 +68,22 @@ fn superseded_ruling_recall(include_superseded: bool) -> (Value, Uuid, Uuid) {
         1,
     );
     let (new_id, old_id) = (new.drawer.id, old.drawer.id);
+    // #13536: the four project hits are own hits, the two rulings are folded.
+    let own = results.iter().map(|r| r.drawer.id).collect();
     results.extend([new, old]);
     let fold = RulingsFold {
         degraded: Vec::new(),
         floored: vec![old_id],
         superseded: Supersessions::from([(old_id, new_id)]),
         superseded_unverified: false,
-        owners: Default::default(),
+        owners: [new_id, old_id]
+            .into_iter()
+            .map(|id| (id, "rulings-a".to_string()))
+            .collect(),
+        own,
     };
     let (out, _) = RecallCut::new(6, None, false, include_superseded).rank_and_serialize(
+        "project-a",
         "project-a",
         "maximum concurrent rust builders",
         results,
@@ -84,4 +91,53 @@ fn superseded_ruling_recall(include_superseded: bool) -> (Value, Uuid, Uuid) {
         SupersessionLookup::default(),
     );
     (out, new_id, old_id)
+}
+
+/// Why (#13536 AC2): the fail-closed rule — a hit that is neither an own hit
+/// nor a folded ruling with a known palace must never be labelled the target,
+/// or a foreign drawer would pass a caller's own-palace check.
+/// What: one own hit, one folded hit with an owner, one folded hit whose owner
+/// entry is empty and one hit in neither set. Only the first two are served,
+/// labelled `project-a` and `rulings-a`.
+/// Test: this function.
+#[test]
+fn a_hit_with_no_provenance_is_dropped_not_labelled_the_target() {
+    let own_hit = hit("project fact", &[], 0.9, 2);
+    let ruling = hit("a ruling", &["ruling"], 0.8, 1);
+    let blank_owner = hit("a ruling with a blank owner", &["ruling"], 0.7, 1);
+    let stray = hit("a hit from nowhere", &[], 0.6, 2);
+    let ids = [own_hit.drawer.id, ruling.drawer.id, blank_owner.drawer.id];
+    let fold = RulingsFold {
+        owners: [(ids[1], "rulings-a".to_string()), (ids[2], String::new())]
+            .into_iter()
+            .collect(),
+        own: [ids[0]].into_iter().collect(),
+        ..RulingsFold::default()
+    };
+    let (out, _) = RecallCut::new(10, None, false, false).rank_and_serialize(
+        "project-a",
+        "project-a",
+        "fact",
+        vec![own_hit, ruling, blank_owner, stray],
+        fold,
+        SupersessionLookup::default(),
+    );
+    let labels: Vec<(&str, &str)> = out["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|r| {
+            let palace = r["palace_id"].as_str().expect("palace_id on every row");
+            (r["drawer_id"].as_str().expect("drawer_id"), palace)
+        })
+        .collect();
+    let (own_id, ruling_id) = (ids[0].to_string(), ids[1].to_string());
+    assert_eq!(
+        labels,
+        [
+            (own_id.as_str(), "project-a"),
+            (ruling_id.as_str(), "rulings-a")
+        ],
+        "{out:#}"
+    );
 }

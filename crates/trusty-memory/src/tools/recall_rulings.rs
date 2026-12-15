@@ -584,6 +584,25 @@ pub(crate) struct RulingsFold {
     pub superseded_unverified: bool,
     /// #9881 (Q3): each folded ruling's owning palace, keyed by drawer id.
     pub owners: HashMap<Uuid, String>,
+    /// #13536: drawer ids the project palace's own lanes returned, captured
+    /// before the fold. Only these hits are labelled with the target palace;
+    /// the empty default labels nothing, so a hit never falls back to it.
+    pub own: HashSet<Uuid>,
+}
+
+impl RulingsFold {
+    /// The fold of a recall that ran no rulings leg: every hit is an own hit.
+    ///
+    /// Why (#13536): the warming path has no leg, but its hits still need the
+    /// positive "own" evidence `super::recall_projection::attribute_hits`
+    /// labels from; `Default` would mark every one unattributable.
+    /// Test: `a_warming_lane_hit_replaces_its_l1_copy`.
+    pub(crate) fn unfolded(results: &[RecallResult]) -> Self {
+        Self {
+            own: results.iter().map(|r| r.drawer.id).collect(),
+            ..Self::default()
+        }
+    }
 }
 
 /// Merge the rulings leg's outcomes into `results` and report the failures.
@@ -599,6 +618,8 @@ pub(crate) struct RulingsFold {
 /// `ceil(top_k / 3)` by score, appended as layer 1. Of those, the ones that
 /// answer `query` ([`ruling_answers_query`]) are listed in `floored`. Every
 /// palace's `superseded_by` edges are merged into `superseded` (#9421).
+/// #13536: `own` holds the ids `results` carried before the fold and `owners`
+/// the source palace of each ruling appended, so every hit has a palace.
 /// `results` is never shortened; the caller re-sorts.
 /// Test: `a_search_error_degrades_and_keeps_every_primary_hit`,
 /// `the_same_ruling_from_two_palaces_appears_once`,
@@ -614,6 +635,8 @@ pub(crate) fn fold_rulings(
 ) -> RulingsFold {
     let mut degraded = Vec::new();
     let mut ids: HashSet<_> = results.iter().map(|r| r.drawer.id).collect();
+    // #13536: the own hits, before any ruling joins `ids`.
+    let own = ids.clone();
     let mut hashes: HashSet<_> = results.iter().map(|r| r.drawer.content_hash()).collect();
     let mut rulings = Vec::new();
     let mut superseded = Supersessions::new();
@@ -663,6 +686,7 @@ pub(crate) fn fold_rulings(
         superseded,
         superseded_unverified,
         owners,
+        own,
     }
 }
 

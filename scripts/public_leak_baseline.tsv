@@ -459,7 +459,6 @@ crates/trusty-memory/src/tools/mod.rs	RULING_DATED	1
 crates/trusty-memory/src/tools/recall_ops.rs	RULING_DATED	6
 crates/trusty-memory/src/tools/recall_projection.rs	RULING_DATED	3
 crates/trusty-memory/src/tools/tests.rs	RULING_DATED	1
-crates/trusty-memory/src/tools/tests/recall_projection_tests.rs	OPERATOR_PATH	1
 crates/trusty-memory/src/tools/tests/recall_projection_tests.rs	RULING_DATED	1
 crates/trusty-memory/tests/palace_force.rs	EMAIL	1
 crates/trusty-memory/tests/recall_temporal_rank.rs	RULING_DATED	2

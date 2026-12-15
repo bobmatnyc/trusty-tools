@@ -14,7 +14,7 @@
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::RecallResult;
 use crate::tools::recall_projection::{
-    MAX_CANDIDATE_WINDOW, RecallProjection, apply_score_floor, candidate_window,
+    AttributedHit, MAX_CANDIDATE_WINDOW, RecallProjection, apply_score_floor, candidate_window,
     include_creator_tags_arg, min_score_arg, serialize_recall,
 };
 use serde_json::json;
@@ -25,7 +25,7 @@ const CREATOR_TAGS: [&str; 4] = [
     "creator:client=claude-code",
     "creator:version=0.26.1",
     "creator:source=mcp",
-    "creator:cwd=/Users/masa/projects/trusty-tools",
+    "creator:cwd=/home/user/projects/demo-app-core",
 ];
 
 /// Build one hit at `layer`/`score` carrying both topical and creator tags.
@@ -69,6 +69,18 @@ fn no_floor(include_creator_tags: bool) -> RecallProjection {
     }
 }
 
+/// The hits as own hits of palace `alpha`, as `serialize_recall` takes them
+/// (#13536).
+fn own(results: Vec<RecallResult>) -> Vec<AttributedHit> {
+    results
+        .into_iter()
+        .map(|result| AttributedHit {
+            palace_id: "alpha".to_string(),
+            result,
+        })
+        .collect()
+}
+
 /// Why: the default projection is the whole point of the ruling — a caller that
 /// changes nothing must stop paying for provenance.
 /// What: serializes one hit with four creator tags and two topical ones under
@@ -79,7 +91,7 @@ fn creator_tags_are_hidden_by_default() {
     let response = serialize_recall(
         "alpha",
         "q",
-        vec![hit(2, 0.9, &["rust", "retrieval"])],
+        own(vec![hit(2, 0.9, &["rust", "retrieval"])]),
         &no_floor(false),
     );
     assert_eq!(tag_arrays(&response), vec![vec!["rust", "retrieval"]]);
@@ -95,7 +107,7 @@ fn creator_tags_come_back_when_the_flag_is_set() {
     let response = serialize_recall(
         "alpha",
         "q",
-        vec![hit(2, 0.9, &["rust", "retrieval"])],
+        own(vec![hit(2, 0.9, &["rust", "retrieval"])]),
         &no_floor(true),
     );
     let mut expected = vec!["rust".to_string(), "retrieval".to_string()];
@@ -114,7 +126,8 @@ fn the_retirement_marker_is_never_shown_as_a_tag() {
     let mut marked = hit(2, 0.9, &["rust"]);
     marked.drawer.mark_retired_by(Uuid::new_v4());
     for include in [false, true] {
-        let response = serialize_recall("alpha", "q", vec![marked.clone()], &no_floor(include));
+        let response =
+            serialize_recall("alpha", "q", own(vec![marked.clone()]), &no_floor(include));
         let tags = &tag_arrays(&response)[0];
         assert!(tags.contains(&"rust".to_string()), "{tags:?}");
         assert!(
@@ -191,7 +204,7 @@ fn recall_response_reports_the_dropped_count() {
     let filtered = serialize_recall(
         "alpha",
         "q",
-        results,
+        own(results),
         &RecallProjection {
             include_creator_tags: false,
             dropped_below_floor,
@@ -200,7 +213,12 @@ fn recall_response_reports_the_dropped_count() {
     );
     assert_eq!(filtered["dropped_below_floor"], json!(1));
 
-    let unfiltered = serialize_recall("alpha", "q", vec![hit(2, 0.9, &["x"])], &no_floor(false));
+    let unfiltered = serialize_recall(
+        "alpha",
+        "q",
+        own(vec![hit(2, 0.9, &["x"])]),
+        &no_floor(false),
+    );
     assert_eq!(unfiltered["dropped_below_floor"], json!(0));
 }
 
@@ -329,33 +347,54 @@ fn a_widened_window_fills_top_k_after_the_floor() {
     assert_eq!(kept, vec!["a", "c", "e"]);
 }
 
+/// `response` with every hit's `tags` removed, so two projections of the same
+/// hits compare on everything the tag projection does not control.
+fn without_tags(mut response: serde_json::Value) -> serde_json::Value {
+    for row in response["results"].as_array_mut().expect("results array") {
+        row.as_object_mut().expect("result object").remove("tags");
+    }
+    response
+}
+
 /// Why: the ruling's stated motive is token savings, so the saving is measured
-/// rather than asserted in prose.
-/// What: serializes the same eight-hit response both ways and compares byte
-/// lengths. Observed on this fixture: 2651 bytes with the creator tags, 1667
-/// without — a 37% cut. The assertion is a 30% floor rather than those exact
-/// numbers, so it pins the direction and rough magnitude without becoming a
-/// golden file that a field rename would break. Run with `-- --nocapture` for
-/// the numbers.
+/// rather than asserted in prose. A share-of-response floor moved with every
+/// unrelated per-hit field (37%, then 29.5% once #13536 added `palace_id`)
+/// while the saving itself stayed at 984 bytes, so the saving is accounted for
+/// byte for byte instead.
+/// What: serializes the same eight-hit response both ways. With `tags` removed
+/// the two must be identical, so the projection changes nothing else; and the
+/// size difference must equal every hit's creator tags as they sit in its
+/// `tags` array (123 bytes a hit on this fixture). Run with `-- --nocapture`
+/// for the numbers.
 /// Test: this test.
 #[test]
 fn eight_hit_recall_response_shrinks_without_creator_tags() {
-    let results: Vec<RecallResult> = (0..8)
+    const HITS: usize = 8;
+    let results: Vec<RecallResult> = (0..HITS)
         .map(|i| hit(2, 0.9 - (i as f32) * 0.05, &["rust", "retrieval"]))
         .collect();
-    let with_creator = serialize_recall("alpha", "q", results.clone(), &no_floor(true)).to_string();
-    let without_creator = serialize_recall("alpha", "q", results, &no_floor(false)).to_string();
+    let with_creator = serialize_recall("alpha", "q", own(results.clone()), &no_floor(true));
+    let without_creator = serialize_recall("alpha", "q", own(results), &no_floor(false));
+    let with_len = with_creator.to_string().len();
+    let without_len = without_creator.to_string().len();
+    // One hit's creator tags inside its `tags` array: the array form of
+    // CREATOR_TAGS with its `[` and `]` traded for the comma that joins it to
+    // the last topical tag.
+    let creator_array = serde_json::to_string(&CREATOR_TAGS).expect("serialize");
+    let per_hit = creator_array.len() - 1;
     println!(
-        "8-hit recall response: {} bytes with creator tags, {} bytes without ({} saved)",
-        with_creator.len(),
-        without_creator.len(),
-        with_creator.len() - without_creator.len()
+        "8-hit recall response: {with_len} bytes with creator tags, {without_len} without \
+         ({per_hit} creator-tag bytes a hit)"
     );
-    assert!(
-        without_creator.len() * 10 <= with_creator.len() * 7,
-        "expected the default projection to cut at least 30% of the response: \
-         {} bytes vs {} bytes",
-        without_creator.len(),
-        with_creator.len()
+    assert_eq!(
+        with_len.checked_sub(without_len),
+        Some(HITS * per_hit),
+        "the default projection must save every creator-tag byte on every hit: \
+         {without_len} bytes vs {with_len} bytes"
+    );
+    assert_eq!(
+        without_tags(with_creator),
+        without_tags(without_creator),
+        "the creator-tag projection must change nothing but `tags`"
     );
 }
