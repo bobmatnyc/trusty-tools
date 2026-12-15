@@ -780,7 +780,8 @@ async fn supervision_loop(
                 footprint_mb: watch.trigger_footprint_mb(),
             };
             // #9828: premature recycles and failed spawns back off; an old
-            // sidecar that exited mid-spawn is left for the crash path.
+            // sidecar that crashed mid-spawn is left for the crash path, and
+            // one that exited cleanly stops supervision (kept per #13576).
             let mut over_hard_limit = None;
             tracked = match perform_recycle(ctx, reason, tracked).await {
                 RecycleOutcome::Swapped(fresh) => {
