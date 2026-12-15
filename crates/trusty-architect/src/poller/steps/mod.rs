@@ -10,7 +10,11 @@
 //! adds [`ledger_shim`].
 //! Test: see each module.
 
-// #12301: the port of fleet-poll-ledger.py; the steps stay Python behind a seam. Unwired.
+// #12301 wire-3: the cycle's ledger step: the Rust steps, then the Python remainder.
+pub mod ledger_cycle;
+// #12301 wire-3: the Rust FleetPoll for the ledger steps already ported.
+pub mod ledger_fleet;
+// #12301: the port of fleet-poll-ledger.py; wire-3 runs it from `ledger_cycle`.
 pub mod ledger_run;
 // #11540: the ledger-bound steps, a Python shim run every 60 s.
 pub mod ledger_shim;

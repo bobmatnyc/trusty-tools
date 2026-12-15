@@ -3,10 +3,12 @@
 //!
 //! Why: the script runs ten `fleet-poll.py` steps once per poller cycle and
 //! turns each failure into one stderr line and exit 1. Decision F2 (Architect,
-//! 2026-12-07 19:17Z): the step bodies stay Python, so this port keeps only
-//! the script's own logic and reaches every step through [`FleetPoll`]. It
-//! reimplements no step and calls no ported Rust step. It is not wired:
-//! [`super::ledger_shim`] still runs the Python script.
+//! 2026-12-07 19:17Z) kept the step bodies in Python; the Architect retired F2
+//! on 2026-12-15 under owner decision Dt7 ("full removal in 2.0"). This port
+//! keeps the script's own logic and reaches every step through [`FleetPoll`].
+//! #12301 wire-3: the cycle runs it through [`super::ledger_cycle`], with
+//! [`super::ledger_fleet::RustFleetPoll`] as the implementor for the steps
+//! already in Rust ([`run_steps`]); the rest still run in the Python script.
 //! What: [`main`] is the script's `main`: argparse, `--shadow` (make the dir,
 //! log to `<dir>/ledger-shim.log`), [`load_state`], [`run`], then the stdout
 //! object (alerts, changed [`SHIM_STATE_KEYS`]), one stderr line per failed
@@ -24,7 +26,7 @@
 //! CHANGING); `runtime_selftest.py` `70c2828fc1` reads `factory-check.json`.
 //! Test: `fleet_poll_ledger_golden_replays_against_the_port`,
 //! `fleet_poll_ledger_golden_records_its_source`,
-//! `fleet_poll_ledger_is_unreachable_from_live_entry_points`.
+//! `fleet_poll_ledger_is_reached_only_through_the_ledger_cycle`.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -67,8 +69,8 @@ pub struct Factory {
 /// A step's alerts, or the exception it raised.
 pub type Alerts = Result<Vec<Json>, Raised>;
 
-/// Why: Decision F2 keeps the ten step bodies in Python (#12301); this is the
-/// one seam the port reaches them through.
+/// Why: the one seam the port reaches the ten steps through; Decision F2 kept
+/// them in Python until Dt7 retired it (#12301 wire-3).
 /// What: one method per `fleet-poll.py` name the script touches, with the
 /// Python call's arguments. A step's own log lines are not written: the
 /// implementor keeps them and hands them over in [`FleetPoll::take_logged`],
@@ -236,8 +238,26 @@ pub fn run(
     state: &mut Json,
     shadow: Option<&str>,
 ) -> Result<Ran, LedgerRunError> {
+    run_steps(fp, now, state, shadow, &STEPS)
+}
+
+/// Why: the cycle runs the steps already in Rust, and only those (#12301 wire-3).
+/// What: [`run`] over `names` (each one of [`STEPS`]), in the order given.
+/// Test: `ledger_steps_replay_the_frozen_wrappers`,
+/// `rust_part_calls_only_the_rust_steps`.
+///
+/// # Errors
+/// [`LedgerRunError::Log`] when `log` raises.
+pub fn run_steps(
+    fp: &mut dyn FleetPoll,
+    now: f64,
+    state: &mut Json,
+    shadow: Option<&str>,
+    names: &[&str],
+) -> Result<Ran, LedgerRunError> {
     let mut ran = Ran::default();
-    for name in STEPS {
+    // #12301: a subset of the steps; `run` passes all ten.
+    for &name in names {
         let got = call(fp, name, now, state, shadow);
         let mut lines = fp.take_logged();
         for line in &lines {
