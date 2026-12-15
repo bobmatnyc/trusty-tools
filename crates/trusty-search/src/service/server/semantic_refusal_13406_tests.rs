@@ -100,16 +100,18 @@ async fn semantic(state: &Arc<SearchAppState>, id: &str) -> SearchReply {
     super::search_report(state, id, query).await
 }
 
-/// Assert the reply is the `503 vector_unavailable` refusal with `reason`.
-fn assert_refused(reply: SearchReply, reason: &str) {
+/// Assert the reply is the `503 vector_unavailable` refusal with `reason`
+/// and the `retryable` verdict that reason earns (#13424).
+fn assert_refused(reply: SearchReply, reason: &str, retryable: bool) {
     let (status, body) = reply.expect_err("a semantic lane that cannot run must refuse");
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["error"], "vector_unavailable", "{body}");
     assert_eq!(body["reason"], reason, "{body}");
-    assert_eq!(body["retryable"], true, "{body}");
+    assert_eq!(body["retryable"], retryable, "{body}");
 }
 
-/// No vector store wired: refused with `reason: no_vector_store`.
+/// No vector store wired: refused with `reason: no_vector_store`, not
+/// retryable, since no retry wires a store (#13424).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -117,10 +119,11 @@ async fn a_semantic_query_with_no_vector_store_is_503_not_an_empty_page() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let id = "semantic-no-store-13406";
     let state = state_with(id, CodeIndexer::new(id, tmp.path()), tmp.path(), true).await;
-    assert_refused(semantic(&state, id).await, "no_vector_store");
+    assert_refused(semantic(&state, id).await, "no_vector_store", false);
 }
 
-/// A store but no embedder, so no query vector: `reason: no_query_vector`.
+/// A store but no embedder, so no query vector: `reason: no_query_vector`,
+/// not retryable, since no retry wires an embedder (#13424).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -130,11 +133,12 @@ async fn a_semantic_query_with_no_query_vector_is_503_not_an_empty_page() {
     let mut indexer = CodeIndexer::new(id, tmp.path());
     indexer.set_store(Arc::new(UsearchStore::new(DIM).expect("usearch")));
     let state = state_with(id, indexer, tmp.path(), true).await;
-    assert_refused(semantic(&state, id).await, "no_query_vector");
+    assert_refused(semantic(&state, id).await, "no_query_vector", false);
 }
 
 /// The corpus holds a chunk but the store holds no vector for it:
-/// `reason: no_vectors`. This is the shape the #10194 fixture had (#13406).
+/// `reason: no_vectors`, retryable because an embed pass can fill them.
+/// This is the shape the #10194 fixture had (#13406).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -145,7 +149,7 @@ async fn a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page()
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
     let indexer = CodeIndexer::new(id, tmp.path()).with_components(embedder, store);
     let state = state_with(id, indexer, tmp.path(), true).await;
-    assert_refused(semantic(&state, id).await, "no_vectors");
+    assert_refused(semantic(&state, id).await, "no_vectors", true);
 }
 
 /// The chunk map is idle-evicted while the durable corpus holds the chunk and
@@ -175,7 +179,7 @@ async fn a_semantic_query_over_evicted_chunks_with_no_vectors_is_503_not_an_empt
     let reply = tokio::time::timeout(std::time::Duration::from_secs(60), semantic(&state, id))
         .await
         .expect("the query must not wait on the held rehydrate");
-    assert_refused(reply, "no_vectors");
+    assert_refused(reply, "no_vectors", true);
 }
 
 /// Control: the lane runs over an empty corpus, so an empty `200` is the
@@ -195,4 +199,31 @@ async fn a_semantic_query_over_an_empty_index_is_an_empty_200() {
         .unwrap_or_else(|(s, b)| panic!("an empty index answers 200, got {s}: {b}"));
     let rows = body["results"].as_array().expect("results array");
     assert!(rows.is_empty(), "{body}");
+}
+
+/// The blocked gate during a queued rebuild is retryable: the rebuild
+/// re-enables the lane (#13424).
+/// Test: this test.
+#[test]
+fn a_vector_lane_blocked_during_a_queued_rebuild_is_retryable() {
+    use crate::core::embedder_identity::EmbedderIdentity;
+    use crate::core::indexer::vector_gate::VectorGate;
+    let gate = VectorGate::default();
+    gate.block(
+        EmbedderIdentity::new("old-model", DIM, false),
+        EmbedderIdentity::new("new-model", DIM, false),
+    );
+    let err = anyhow::Error::new(crate::core::indexer::VectorLaneBlocked {
+        index_id: "semantic-blocked-13424".into(),
+    });
+    let (status, body) =
+        super::degraded::vector_lane_refusal_from(&err, &gate).expect("a blocked refusal");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", body.0);
+    assert_eq!(body.0["error"], "vector_lane_blocked", "{}", body.0);
+    assert_eq!(
+        body.0["vector_lane_block"]["rebuild"], "queued",
+        "{}",
+        body.0
+    );
+    assert_eq!(body.0["retryable"], true, "{}", body.0);
 }
