@@ -7,8 +7,10 @@ Added
   has no draft. A deterministic check flags commitments ("I'll"), status
   claims ("on track", "done"), deadlines ("by Friday", "tomorrow") and dates
   the turn's sources do not state, in draft text only, so quoted notification
-  titles are never flagged. Flags are shown, never applied: the text is
-  unchanged, and nothing records a draft, a flag or an edit.
+  titles are never flagged. A turn with no source text (no successful read)
+  flags every date and lists no message id or thread as the draft's source.
+  Flags are shown, never applied: the text is unchanged, and nothing records
+  a draft, a flag or an edit.
 - A request may name the new ask kind `digest`
   ([#13525](https://github.com/bobmatnyc/trusty-tools/issues/13525)). A digest
   turn runs on the everyday model, and its tool registry and system prompt

@@ -47,7 +47,8 @@ pub struct DraftSource {
     /// The source thread, when a tool result in the turn names it; else null.
     pub thread_id: Option<String>,
     /// The message ids the answer cites for the draft's thread, in order.
-    /// With source text in the turn, only ids that text carries are kept.
+    /// Only ids the turn's source text carries are kept; with no source
+    /// text, none (#13525).
     pub message_ids: Vec<String>,
 }
 
@@ -70,25 +71,28 @@ pub struct DraftFlag {
 /// Why: the reply that leaves the engine carries the drafts as data, so the
 /// page renders the flags and never parses commitments itself.
 /// What: every draft [`extract::drafts_in`] finds, in answer order. The
-/// source text is the text of this turn's successful tool calls; with none,
-/// the date rule does not run and the cited ids are kept as written. An
-/// answer with no draft gives an empty list.
+/// source text is the text of this turn's successful tool calls. #13525:
+/// with none, it is empty, so every date is flagged and no cited id is
+/// verified, so `message_ids` is empty and `thread_id` null. An answer with
+/// no draft gives an empty list.
 /// Test: `super::tests::reply_drafts_tests::every_must_flag_draft_in_the_corpus_is_flagged`,
 /// `super::tests::reply_drafts_tests::no_clean_draft_or_quoted_notification_in_the_corpus_is_flagged`,
-/// `super::tests::reply_drafts_tests::each_draft_names_its_cited_messages_and_thread`.
+/// `super::tests::reply_drafts_tests::each_draft_names_its_cited_messages_and_thread`,
+/// `super::tests::reply_drafts_tests::with_no_source_no_cited_id_is_shown_and_every_date_is_flagged`.
 pub fn for_answer(answer: &str, calls: &[ToolCallRecord]) -> Vec<ReplyDraft> {
     let source = source_text(calls);
     let source = source.as_deref();
     extract::drafts_in(answer)
         .into_iter()
         .map(|found| {
+            // #13525: only an id the fetched source carries is shown.
             let message_ids: Vec<String> = match source {
                 Some(text) => found
                     .ids
                     .into_iter()
                     .filter(|id| text.contains(id.as_str()))
                     .collect(),
-                None => found.ids,
+                None => Vec::new(),
             };
             let thread_id = source.and_then(|text| {
                 message_ids

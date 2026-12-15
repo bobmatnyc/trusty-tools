@@ -5,8 +5,9 @@
 //! deadlines and dates the source does not state. Flag-and-show (See
 //! #13525): the text is never changed or withheld.
 //! What: [`flags`] runs four patterns, one per [`FlagRule`], over the text.
-//! The date rule runs only with source text, and drops a token the source
-//! carries as a whole token. Overlapping matches are resolved so the spans
+//! The date rule drops a token the source carries as a whole token; no
+//! source text counts as empty, so every token is flagged (#13525, fail
+//! closed). Overlapping matches are resolved so the spans
 //! never overlap: the earlier start wins, then the longer span, then the
 //! rule listed first in [`FlagRule`]. Spans are char indices, end exclusive.
 //! The rules are heuristics: a paraphrase such as "you can expect it
@@ -104,7 +105,8 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The review flags over `text`; `source` is the turn's source text, if any.
 ///
-/// What: see the module doc. Postcondition: every flag has `end > start`,
+/// What: see the module doc. `None` is read as empty source text.
+/// Test: `super::super::tests::reply_drafts_tests::a_date_token_in_the_source_is_not_flagged_and_one_absent_is`. Postcondition: every flag has `end > start`,
 /// `matched` equals the chars `start..end` of `text`, and the flags are
 /// sorted by `start` and never overlap.
 pub fn flags(text: &str, source: Option<&str>) -> Vec<DraftFlag> {
@@ -114,18 +116,14 @@ pub fn flags(text: &str, source: Option<&str>) -> Vec<DraftFlag> {
         (FlagRule::Deadline, &*DEADLINE),
         (FlagRule::UnsourcedDate, &*DATE),
     ];
-    let source = source.map(str::to_lowercase);
+    // #13525: no source is empty source; the date rule never skips.
+    let source = source.unwrap_or_default().to_lowercase();
     // (byte start, byte end, rule) of every match the rules keep.
     let mut found: Vec<(usize, usize, FlagRule)> = Vec::new();
     for (rule, pattern) in rules {
-        if rule == FlagRule::UnsourcedDate && source.is_none() {
-            continue;
-        }
         for m in pattern.find_iter(text) {
-            let carried = rule == FlagRule::UnsourcedDate
-                && source
-                    .as_deref()
-                    .is_some_and(|s| carries(s, &m.as_str().to_lowercase()));
+            let carried =
+                rule == FlagRule::UnsourcedDate && carries(&source, &m.as_str().to_lowercase());
             if !carried && m.end() > m.start() {
                 found.push((m.start(), m.end(), rule));
             }
