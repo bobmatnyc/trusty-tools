@@ -1,11 +1,10 @@
 //! `serve::live_views` unit tests (#12717 PR1): the checkout readers, the
-//! fail-closed write guard, the alerts route and the deferred answers.
+//! write guard, the alerts route and the deferred answers.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::own::WRITE_REFUSED;
 use super::{EnvFn, LiveError, LiveSources, LiveViews, load_projects};
 use crate::dashboard::serve::ServeOptions;
 use crate::dashboard::serve::seam::{Exchange, OwnRoute, ViewError, Views};
@@ -206,23 +205,41 @@ fn from_checkout_builds_the_lifecycle_context() {
     assert_eq!(ctx.memory_root, format!("{home}/.trusty-memory/archives"));
 }
 
+/// #12717: PR3c-1, the cancel's guard is the CSRF guard: a stale token,
+/// a foreign Origin and a non-POST are refused; this instance's token is
+/// admitted.
 #[test]
 fn live_views_refuse_every_guarded_write() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (_, views) = live(dir.path());
-    let header = |_: &str| Some("token".to_owned());
-    for (m, verb) in [("POST", "list"), ("POST", "session"), ("DELETE", "")] {
-        let got = views.write_refusal(m, verb, &header);
-        assert_eq!(
-            got,
-            Some((
-                403,
-                "permission_denied".to_owned(),
-                WRITE_REFUSED.to_owned()
-            )),
-            "{m} {verb}"
-        );
-    }
+    let token = views.csrf.token().expect("a token").to_owned();
+    let headers = |origin: &'static str, sent: String| {
+        move |n: &str| match n {
+            "Host" => Some("127.0.0.1:7890".to_owned()),
+            "Origin" => Some(origin.to_owned()),
+            "Content-Type" => Some("application/json".to_owned()),
+            "X-Dash-Secrets-CSRF" => Some(sent.clone()),
+            _ => None,
+        }
+    };
+    let stale = headers("http://127.0.0.1:7890", "token".to_owned());
+    let foreign = headers("https://evil.example", token.clone());
+    let own = headers("http://127.0.0.1:7890", token);
+    let refused = |s: u16, c: &str, m: &str| Some((s, c.to_owned(), m.to_owned()));
+    let stale_msg = "CSRF token missing or stale; reload the page";
+    assert_eq!(
+        views.write_refusal("POST", "list", &stale),
+        refused(403, "permission_denied", stale_msg)
+    );
+    assert_eq!(
+        views.write_refusal("POST", "list", &foreign),
+        refused(403, "permission_denied", "origin not allowed")
+    );
+    assert_eq!(
+        views.write_refusal("DELETE", "list", &own),
+        refused(405, "method_not_allowed", "POST only")
+    );
+    assert_eq!(views.write_refusal("POST", "list", &own), None);
 }
 
 #[test]
@@ -243,7 +260,7 @@ fn live_views_alerts_answer_and_deferred_routes_404() {
     views.handle(OwnRoute::Alerts, &[], &mut ex).expect("405");
     assert_eq!(ex.sent.map(|s| s.0), Some(405));
     // #12717: PR3b, a lifecycle path with no verb is the guard's 404.
-    for route in [OwnRoute::Secrets, OwnRoute::Lifecycle, OwnRoute::Share] {
+    for route in [OwnRoute::Secrets, OwnRoute::Lifecycle] {
         let mut ex = Ex::new("POST");
         views.handle(route, &[], &mut ex).expect("404");
         assert_eq!(
@@ -261,6 +278,21 @@ fn live_views_alerts_answer_and_deferred_routes_404() {
             Some((403, "permission_denied: Origin required".to_owned())),
             "{route:?}"
         );
+    }
+    // #12717: PR3c-1, the share write is behind the same guard; the port
+    // sends its own JSON body.
+    let mut ex = Ex::new("POST");
+    views.handle(OwnRoute::Share, &[], &mut ex).expect("403");
+    let origin_required = r#"{"error": "Origin required", "code": "permission_denied"}"#;
+    assert_eq!(ex.sent, Some((403, origin_required.to_owned())));
+    // #12717: PR3c-1, the share status read is unguarded: no query is 400.
+    let mut ex = Ex::new("GET");
+    views.handle(OwnRoute::Share, &[], &mut ex).expect("400");
+    assert_eq!(ex.sent.map(|s| s.0), Some(400));
+    // #12717: PR3c-1, an unknown media id is the store's 404.
+    match views.archive_media("B0001") {
+        Err(ViewError::Store { status: 404, .. }) => {}
+        other => panic!("expected the store's 404, got {other:?}"),
     }
     let not_found = ViewError::Store {
         status: 404,

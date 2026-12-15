@@ -442,6 +442,12 @@ impl BriefView {
         })
     }
 
+    /// The media ids' store; `None` outside architect mode.
+    // #12717: PR3c-1, the media archive writes through the same store.
+    pub(super) fn media(&self) -> Option<&MediaStore> {
+        self.media.as_ref()
+    }
+
     /// `list_briefs(server.projects())` as JSON.
     fn listed(&self, v: &LiveViews) -> Result<String, ViewsError> {
         let rows = list_briefs(

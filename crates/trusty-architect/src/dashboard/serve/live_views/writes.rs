@@ -38,7 +38,8 @@ use crate::lifecycle::dashboard as lifecycle;
 use crate::pyjson_load::PyValue;
 
 /// The guard over `ex`'s method and headers for a verb of kind `kind`.
-fn refusal(v: &LiveViews, ex: &dyn Exchange, kind: &str) -> Option<Refusal> {
+// #12717: PR3c-1, shared with the share route.
+pub(super) fn refusal(v: &LiveViews, ex: &dyn Exchange, kind: &str) -> Option<Refusal> {
     let header = |n: &str| ex.header(n).map(str::to_owned);
     v.csrf
         .refusal(ex.method(), kind, &header, ex.port(), ex.tailnet_names())

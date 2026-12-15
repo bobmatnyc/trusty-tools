@@ -8,8 +8,8 @@
 //! with `build_named` and an env naming only temp paths, driven by
 //! `oneshot`. A POST without the session token to add, remind,
 //! projects/run and build/cancel is 403 and leaves the IL state, the store
-//! and the lifecycle state and ledger byte-identical; build/cancel stays 403
-//! with a valid token.
+//! and the lifecycle state and ledger byte-identical; with a valid token
+//! build/cancel passes the guard to its body check (#12717 PR3c-1).
 
 #![cfg(feature = "architect-dashboard")]
 
@@ -136,8 +136,9 @@ async fn post(
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// AC1: no token, every write 403 and no file changes; build/cancel is 403
-/// with this console's own valid token too (it moves to PR3c).
+/// AC1: no token, every write 403 and no file changes. #12717 PR3c-1: with
+/// this console's own token build/cancel reaches its body check (400; a
+/// malformed run id needs no lookup and no gh).
 #[tokio::test]
 async fn writes_without_a_token_are_403_and_change_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -186,9 +187,14 @@ async fn writes_without_a_token_are_403_and_change_nothing() {
     assert_eq!(status, StatusCode::OK, "session: {text}");
     let v: Value = serde_json::from_str(&text).expect("session JSON");
     let token = v["csrf"].as_str().expect("csrf").to_owned();
-    let (cancel, body) = writes[3];
-    let (status, text) = post(app, &host, cancel, body, Some(&token)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "cancel with a token: {text}");
+    let (cancel, _) = writes[3];
+    let bad = r#"{"repo": "org-a/alpha", "id": "1a"}"#;
+    let (status, text) = post(app, &host, cancel, bad, Some(&token)).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "cancel with a token: {text}"
+    );
 
     let after: Vec<_> = watched.iter().map(|d| snapshot(d.as_path())).collect();
     assert_eq!(after, before, "the IL or the store changed");

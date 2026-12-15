@@ -17,12 +17,12 @@
 //! `Lifecycle` own routes behind it ([`writes`]); the lifecycle's context
 //! comes from [`LiveSources::lifecycle_ctx`], and `features` turns
 //! `project_lifecycle` on.
+//! PR3c-1 serves the build cancel behind the guard ([`own::write_refusal`]),
+//! `/api/share` ([`share`]) and `archive_media` ([`media_write`]).
 //! Deferred to PR3 (cutover), each marked `// #12717: deferred to PR3
-//! (cutover)`: `archive_media`, `check_updates` (the route
+//! (cutover)`: `check_updates` (the route
 //! table's 404 `no such path`), `doc_sync`'s refresh (`{"share": false}`, the server's
-//! answer without the share sidecar), `write_refusal` (the build cancel,
-//! refused even with a valid token until PR3c), and the `Secrets` and
-//! `Share` own routes (404).
+//! answer without the share sidecar), and the `Secrets` own route (404).
 //! Test: `live_views_match_the_view_goldens`,
 //! `live_views_match_the_view_goldens_through_the_on_disk_store`,
 //! `live_views_reader_failure_is_a_500_with_no_partial_body`,
@@ -42,8 +42,10 @@ mod checkout;
 mod cliprof;
 mod csrf; // #12717: PR3b, the write guard and the per-launch token
 mod keynames;
+mod media_write; // #12717: PR3c-1, `POST /api/media-archive/<id>`
 mod own;
 mod reads;
+mod share; // #12717: PR3c-1, `/api/share`
 pub mod tailnet; // #12717: PR3a-1, the tailnet guard names
 #[cfg(test)]
 mod tests;
@@ -181,6 +183,8 @@ pub struct LiveViews {
     briefs: brief_list::BriefView,
     csrf: csrf::Csrf,
     lifecycle: Lifecycle,
+    site: own::GuardSite,       // #12717: PR3c-1, the cancel's guard
+    share: share::ShareSources, // #12717: PR3c-1
 }
 
 impl LiveViews {
@@ -202,6 +206,7 @@ impl LiveViews {
         let build_view =
             build_inputs::BuildView::new(src.build.clone(), opts, Arc::clone(&src.clock))?;
         let briefs = brief_list::BriefView::new(opts)?;
+        let share = share::ShareSources::new(opts, &src)?;
         Ok(Self {
             projects: Arc::clone(&opts.projects),
             inbox: opts.inbox.clone(),
@@ -216,6 +221,8 @@ impl LiveViews {
             briefs,
             csrf: csrf::Csrf::generate(),
             lifecycle,
+            site: own::GuardSite::new(opts),
+            share,
             src,
         })
     }
@@ -345,7 +352,7 @@ impl Views for LiveViews {
         verb: &str,
         header: &dyn Fn(&str) -> Option<String>,
     ) -> Option<(u16, String, String)> {
-        own::write_refusal(method, verb, header)
+        own::write_refusal(self, method, verb, header)
     }
     fn tasks_stream(&self, since: Option<f64>) -> Result<String, ViewError> {
         reads::tasks_stream(self, since)
@@ -384,10 +391,9 @@ impl Views for LiveViews {
         .map(PathBuf::from)
         .collect()
     }
-    fn archive_media(&self, _id: &str) -> Result<String, ViewError> {
-        // #12717: deferred to PR3 (cutover): a media write, served with the
-        // media listing it changes.
-        Err(deferred())
+    fn archive_media(&self, id: &str) -> Result<String, ViewError> {
+        // #12717: PR3c-1, `dashboard_media.archive_media`.
+        media_write::archive(self, id)
     }
     fn doc_sync(&self, _real: &Path, _refresh: bool) -> Result<Option<String>, ViewError> {
         // #12717: PR3a-1 (owner ruling Q4): doc sync stays read-only. The

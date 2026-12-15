@@ -8,38 +8,55 @@
 //! What: [`handle`] serves `Alerts` (`dashboard_alerts.handle`: architect
 //! mode, no extra segment, `GET`/`HEAD`, then `build(architect_il, inbox,
 //! since)`); `Add`, `Remind` and `Lifecycle` go to [`super::writes`] behind
-//! the ported guard (#12717 PR3b); `Secrets` and `Share` answer the route
-//! table's 404. [`write_refusal`] is the build cancel's guard: it still
-//! refuses every request, a valid token too, because the cancel moves to
-//! PR3c with share and secrets.
+//! the ported guard (#12717 PR3b); `Share` goes to [`super::share`] (#12717
+//! PR3c-1); `Secrets` answers the route table's 404. [`write_refusal`] is the
+//! build cancel's guard: [`super::csrf::Csrf::refusal`] with verb `list`, at
+//! the port and tailnet names [`GuardSite`] holds (#12717 PR3c-1).
 //! Departure: the reminders read `<il>/.trusty-mpm/datg/state.json`, the
 //! `datg.paths` answer for a server outside tmux with no `DATG_STATE_DIR`
 //! or `DATG_SESSION`.
 //! Test: `live_views_alerts_answer_and_deferred_routes_404`,
 //! `live_views_refuse_every_guarded_write` (src/dashboard/serve/live_views/tests.rs),
-//! `writes_without_a_token_change_nothing` (tests/dashboard_writes_pr3b.rs).
+//! `writes_without_a_token_change_nothing` (tests/dashboard_writes_pr3b.rs),
+//! `build_cancel_through_the_live_server` (tests/dashboard_cancel_pr3c.rs).
 // #12717: PR1.
 
 use std::io;
 use std::path::Path;
 
 use super::LiveViews;
+use super::csrf::Refusal;
+use crate::dashboard::serve::ServeOptions;
 use crate::dashboard::serve::seam::{Exchange, OwnRoute};
 use crate::dashboard::views::alerts;
 
-/// The refusal the build cancel gets until PR3c.
-pub(super) const WRITE_REFUSED: &str =
-    "dashboard writes are not served before the console cutover (#12717)";
+/// The page's own origin port and tailnet names, as the guard reads them.
+// #12717: PR3c-1, the cancel's guard has no `Exchange`; the views keep both.
+pub(super) struct GuardSite {
+    port: u16,
+    names: Vec<String>,
+}
 
-/// `dashboard_secrets.refusal(method, verb, headers, ...)`.
+impl GuardSite {
+    /// The port and names `opts` serves under.
+    pub(super) fn new(opts: &ServeOptions) -> Self {
+        Self {
+            port: opts.port,
+            names: opts.tailnet_names.clone(),
+        }
+    }
+}
+
+/// `dashboard_secrets.refusal(method, verb, headers, port, names)`.
 pub(super) fn write_refusal(
-    _method: &str,
-    _verb: &str,
-    _header: &dyn Fn(&str) -> Option<String>,
-) -> Option<(u16, String, String)> {
-    // #12717: PR3b ports the guard, but the cancel stays refused until
-    // PR3c (with share and secrets); fail closed.
-    Some((403, "permission_denied".into(), WRITE_REFUSED.into()))
+    v: &LiveViews,
+    method: &str,
+    verb: &str,
+    header: &dyn Fn(&str) -> Option<String>,
+) -> Option<Refusal> {
+    // #12717: PR3c-1, the real guard replaces the blanket 403.
+    v.csrf
+        .refusal(method, verb, header, v.site.port, &v.site.names)
 }
 
 /// One own route.
@@ -58,9 +75,11 @@ pub(super) fn handle(
         OwnRoute::Add => super::writes::add(v, parts, ex),
         OwnRoute::Remind => super::writes::remind(v, parts, ex),
         OwnRoute::Lifecycle => super::writes::projects(v, parts, ex),
-        // #12717: deferred to PR3c: `dashboard_secrets` and `dashboard_share`;
-        // the route table's 404, as with the module not shipped.
-        OwnRoute::Secrets | OwnRoute::Share => ex.err(404, "not_found", "no such path"),
+        // #12717: PR3c-1, `dashboard_share.handle`.
+        OwnRoute::Share => super::share::handle(v, parts, ex),
+        // #12717: deferred to PR3c-2: `dashboard_secrets`; the route table's
+        // 404, as with the module not shipped.
+        OwnRoute::Secrets => ex.err(404, "not_found", "no such path"),
     }
 }
 
