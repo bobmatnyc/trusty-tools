@@ -119,3 +119,6 @@ Post in the issue comment that closes #12975: the release versions, the exact
 commands run, the console and gateway lines, the L2 `ask turn timing` line
 and the `ta::owner_audit` lines.
 Leave out the token and the question text.
+The issue is public: before posting, replace the `peer_login` and `peer_node`
+values in each console line, and the login and node name in any
+`tailscale whois` output, with `<redacted>`.
