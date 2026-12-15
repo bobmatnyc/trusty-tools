@@ -1,0 +1,20 @@
+{
+ "case": "capture_garbled_no_figures",
+ "input": {
+  "captured": "2026-10-07T16:20:00Z",
+  "text": "Current session\n  ?? used\n  Resets soonish\n"
+ },
+ "kind": "capture",
+ "python": {
+  "ok": null
+ },
+ "python_source": "usage.py:151-152 (None)",
+ "source": {
+  "commit": "3422ecff70b657b4796d5970f8b4a751b064106e",
+  "repo": "architect",
+  "scripts": {
+   "usage.py": "ba952a9084753492e2b22e0b04b68ed16995aef6"
+  },
+  "scripts_tree": "f476a23cad24bbadbfdbb9d68c2c86f78e776af6"
+ }
+}
