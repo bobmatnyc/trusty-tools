@@ -123,6 +123,9 @@ pub enum ApprovalError {
     /// #12453: the ask did not come through an owner channel.
     #[error("this ask did not come from the owner's channel; nothing was proposed")]
     NotOwnerChannel,
+    /// #12975: the turn runs an action the owner already approved.
+    #[error("this turn runs an action the owner already approved; nothing was proposed")]
+    ApprovedRun,
 }
 
 /// Why [`permission`] refused. Every variant means: do not execute.
@@ -337,7 +340,8 @@ fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
 /// Why: a write tool's first call; the owner must see the exact action.
 /// What: refuses a turn the engine did not make ([`ApprovalError::NotInTurn`]),
 /// a turn not from an owner channel ([`ApprovalError::NotOwnerChannel`]),
-/// a blank kind, instance, thread or account, and a thread
+/// #12975: an approved-action run ([`ApprovalError::ApprovedRun`]), all
+/// before the store is opened; a blank kind, instance, thread or account, and a thread
 /// whose owner turns cannot be read ([`ApprovalError::Thread`]). Under the
 /// store lock, an open proposal with the same instance, thread, kind, account,
 /// payload hash and owner-turn position is returned as is (a retried call in
@@ -349,7 +353,9 @@ fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
 /// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
 /// `tests::the_same_proposal_in_the_same_turn_keeps_its_id`,
 /// `tests::a_newer_proposal_voids_the_older_one`,
-/// `tests::a_newer_proposal_of_another_kind_voids_the_older_one`.
+/// `tests::a_newer_proposal_of_another_kind_voids_the_older_one`,
+/// `crate::ask::tests::chat_owner_presence_tests::run_approved_cannot_record_a_new_proposal`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_cli_owner_turn_can_still_propose`.
 pub fn propose(
     ctx: &ApprovalCtx,
     kind: &str,
@@ -379,6 +385,10 @@ pub(crate) fn propose_shown(
     // #12453: only an owner channel's turn may propose.
     if !ctx.turn.owner_channel() {
         return Err(ApprovalError::NotOwnerChannel);
+    }
+    // #12975: an approved-action run never records a new proposal.
+    if ctx.turn.approved_run() {
+        return Err(ApprovalError::ApprovedRun);
     }
     for (field, value) in [
         ("kind", kind),

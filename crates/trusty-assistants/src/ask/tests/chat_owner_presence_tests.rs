@@ -646,7 +646,8 @@ fn result_text(result: &ToolResult) -> String {
 // #12975: 2b criterion 15, `ta approve`'s run cannot grant a `wa-` id.
 /// `run_approved` dispatches a stored call inside its own `cli` turn. A
 /// gated write it dispatches with a `wa-` id nobody proposed is refused as
-/// missing: no prompt, nothing consumed, nothing written.
+/// missing: no prompt, nothing consumed, nothing written. The propose half:
+/// `run_approved_cannot_record_a_new_proposal`.
 #[tokio::test]
 async fn run_approved_cannot_grant_or_propose_through_permission() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -739,4 +740,67 @@ fn the_granted_line_names_how_it_was_granted() {
     for (line, via) in grants.iter().zip(["typed", "touch_id"]) {
         assert!(line.contains(&format!("via=\"{via}\"")), "{line}");
     }
+}
+
+/// Point `home`'s project dir at a fresh `<tmp>/project`; that dir.
+fn project_dir(tmp: &tempfile::TempDir, home: &AssistantHome) -> std::path::PathBuf {
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).expect("project dir");
+    let root = tmp.path().join("trusty-agents");
+    crate::assistants::project::set_project_dir(&root, home, &project).expect("project dir");
+    project
+}
+
+/// A stored `save_markdown` call with `args` in `home`'s plain thread.
+fn stored_save(home: &AssistantHome, args: Value) -> StoredAction {
+    StoredAction {
+        id: "pa-0000000001".into(),
+        tool: SAVE_MARKDOWN_TOOL_NAME.into(),
+        args_sha256: payload_hash(&args),
+        args,
+        instance: home.id().as_str().to_string(),
+        thread_id: ask_thread_id(home.id()),
+        session: "thr_00000000000012e5".into(),
+        account: None,
+        state: ActionState::Pending,
+    }
+}
+
+// #12975: 2b criterion 15, an approved-action run cannot propose.
+/// A gated `save_markdown` call with no approval id, dispatched by
+/// `run_approved`, is refused because its turn runs an approved action: the
+/// approval store keeps its bytes, no prompt is shown and nothing is written.
+#[tokio::test]
+async fn run_approved_cannot_record_a_new_proposal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let fake = FakeTouchId::granted();
+    let _installed = install(home.path(), &fake);
+    let project = project_dir(&tmp, &home);
+    drafted(&home);
+    let path = store_path(home.path());
+    let before = std::fs::read(&path).expect("store");
+    let args = json!({"category": "briefs", "title": "Q4 brief", "content": "# Q4\n\nUp.\n"});
+    let result = LiveRunner.run(&home, &stored_save(&home, args)).await;
+    let text = result_text(&result);
+    assert!(text.contains("already approved"), "{text}");
+    assert_eq!(std::fs::read(&path).expect("store"), before, "{text}");
+    assert!(!project.join("media").exists(), "{text}");
+    assert!(fake.asked().is_empty());
+}
+
+// #12975: guard, only `run_approved` marks its turn.
+/// An owner `cli` turn is not an approved-action run and still records a
+/// proposal.
+#[test]
+fn a_cli_owner_turn_can_still_propose() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let turn = turn_in(&home, None, AskOrigin::Cli, DRAFT_ASK);
+    assert!(!turn.approved_run());
+    let pending = propose(&ctx(&home, turn), MAIL, &mail()).expect("proposed");
+    assert!(pending.id.starts_with("wa-"), "{}", pending.id);
+    let path = store_path(home.path());
+    let stored = std::fs::read_to_string(path).expect("store");
+    assert!(stored.contains(&pending.id), "{stored}");
 }

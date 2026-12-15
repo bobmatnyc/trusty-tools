@@ -163,7 +163,9 @@ impl Drop for EndOnDrop {
 /// owner channel; such a turn can neither propose nor grant either. `origin`
 /// is the request's origin, kept for the owner-action audit line; #12975: a
 /// [`AskOrigin::ChatOwner`] grant also needs a presence proof. `life` says
-/// whether the turn still runs ([`AskTurn::is_live`]). The fields are
+/// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
+/// (#12975) marks the run of an action the owner already approved
+/// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
 /// private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
@@ -175,6 +177,7 @@ pub struct AskTurn {
     // step of a grant.
     origin: Option<AskOrigin>,
     life: TurnLife,
+    approved_run: bool,
 }
 
 impl AskTurn {
@@ -188,6 +191,7 @@ impl AskTurn {
             owner_channel: true,
             origin: None,
             life: TurnLife::running(),
+            approved_run: false,
         }
     }
 
@@ -225,6 +229,7 @@ impl AskTurn {
             owner_channel: false,
             origin: None,
             life: TurnLife::running(),
+            approved_run: false,
         })
     }
 
@@ -252,6 +257,25 @@ impl AskTurn {
     /// Whether this turn's ask came through an owner channel (#12453).
     pub fn owner_channel(&self) -> bool {
         self.owner_channel
+    }
+
+    /// This turn, marked as the run of an action the owner already approved
+    /// (#12975).
+    ///
+    /// Why: `ta approve` runs a stored call inside an owner `cli` turn; a
+    /// call there with no approval id would otherwise record a proposal
+    /// nobody saw.
+    /// What: sets `approved_run`; [`super::approval::propose`] then refuses
+    /// before it opens the store. Granting is unchanged.
+    /// Test: `crate::ask::tests::chat_owner_presence_tests::run_approved_cannot_record_a_new_proposal`.
+    pub(in crate::ask) fn for_approved_run(mut self) -> Self {
+        self.approved_run = true;
+        self
+    }
+
+    /// Whether this turn runs an action the owner already approved (#12975).
+    pub fn approved_run(&self) -> bool {
+        self.approved_run
     }
 
     /// Whether the turn still runs: false once [`in_turn`]'s future for it

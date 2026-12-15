@@ -79,8 +79,10 @@ impl AskEngine {
         let binding = Arc::new(ConfigAccountBinding::for_home(&self.home));
         let tools = build_registry_direct(&self.home, &mcp, binding, turn, &action.session);
         // #13321: the owner approved at this Mac, so the run is a `cli` turn.
-        let ask_turn =
-            AskTurn::engine(action.thread_id.clone(), None).with_origin(Some(AskOrigin::Cli));
+        // #12975: marked, so nothing it dispatches can record a proposal.
+        let ask_turn = AskTurn::engine(action.thread_id.clone(), None)
+            .with_origin(Some(AskOrigin::Cli))
+            .for_approved_run();
         in_turn(
             ask_turn,
             tools.registry.dispatch(&action.tool, action.args.clone()),
