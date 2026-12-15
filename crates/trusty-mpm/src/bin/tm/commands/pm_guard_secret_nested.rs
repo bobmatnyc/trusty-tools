@@ -111,10 +111,19 @@ const AWK_PROGRAMS: &[&str] = &["awk", "gawk", "nawk", "mawk"];
 
 /// awk program text that runs a shell (`system`, a `|` or `|&` pipe) or reads
 /// a file (`getline`, gawk's `@include` and `@load`, a rewritten `ARGV` or
-/// `ARGC` operand list) (#13531).
+/// `ARGC` operand list, or gawk's `SYMTAB` that rewrites them unnamed)
+/// (#13531). gawk's indirect call `@f(…)` is [`gawk_at_name`].
 const SHELL_REACH: &[&str] = &[
-    "system", "getline", "|", "@include", "@load", "ARGV", "ARGC",
+    "system", "getline", "|", "@include", "@load", "ARGV", "ARGC", "SYMTAB",
 ];
+
+/// Whether `token` holds a gawk `@name`: a directive or an indirect call
+/// such as `@f("…")`, which reaches `system` without naming it (#13531).
+fn gawk_at_name(token: &str) -> bool {
+    token
+        .match_indices('@')
+        .any(|(i, _)| token[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+}
 
 /// Whether `body`'s secret-file refusal comes only from bracket classes in a
 /// single-quoted awk program.
@@ -132,6 +141,8 @@ const SHELL_REACH: &[&str] = &[
 /// `pm_guard_secret_script::tests::a_secret_file_read_in_a_substitution_still_refuses_13531`,
 /// `pm_guard_secret_script::tests::malformed_quoting_around_an_awk_bracket_class_still_refuses_13531`,
 /// `pm_guard_secret_script::tests::a_shell_reaching_program_keeps_its_bracket_refusal_13531`,
+/// `pm_guard_secret_script::tests::a_gawk_indirect_call_keeps_its_bracket_refusal_13531`,
+/// `pm_guard_secret_script::tests::a_gawk_symtab_rewrite_keeps_its_bracket_refusal_13531`,
 /// `pm_guard_secret_script::tests::an_unknown_program_with_a_bracket_class_still_refuses_13531`.
 fn quoted_program_brackets_only(body: &str) -> bool {
     let (mut programs, mut others) = (Vec::new(), Vec::new());
@@ -161,6 +172,8 @@ fn quoted_program_brackets_only(body: &str) -> bool {
         let count = programs.iter().filter(|t| *t == token).count();
         if token.contains('\'')
             || SHELL_REACH.iter().any(|s| token.contains(*s))
+            // #13531: gawk's indirect call reaches a shell unnamed.
+            || gawk_at_name(token)
             || others.contains(token)
             || body.matches(quoted.as_str()).count() != count
         {
