@@ -47,8 +47,8 @@ const DIRS: [&str; 7] = [
 ];
 /// The attribute names whose literal values are rewritten.
 const ATTRS: [&str; 3] = ["href", "src", "action"];
-/// The script literal pairs `(old, new-suffix)` that name a page route
-/// outside an attribute: the new text is `<old up to the quote><ui><route>"`.
+/// The script literals `(lead, route, tail)` that name a page route outside
+/// an attribute: `<lead><route><tail>` is rewritten to `<lead><ui><route><tail>`.
 const SCRIPT_LITERALS: [(&str, &str, &str); 2] = [
     ("location.pathname === \"", "/live/kiosk", "\""),
     ("location.href = \"", "/live", "\""),

@@ -1,14 +1,19 @@
 //! Unit tests of the key-names view (#12717 PR3a-1): the parser, the owner
 //! grouping and the cache, over a fake `tm secrets list`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{KeyNames, KeyRunner, Name, parse_list};
+use super::{
+    KeyNames, KeyRunner, Name, ProjectEntry, SLOT_LOST, parse_list, project_row, slot_entry,
+};
 use crate::clock::{Clock, FakeClock};
+use crate::dashboard::views::text;
+use crate::pyjson_load::{PyValue, loads};
+use crate::pyval::get;
 
 const LISTING: &str = "\
 ignored line before any header
@@ -150,4 +155,28 @@ fn key_names_cache_serves_within_the_ttl_and_refresh_rebuilds() {
         3 * n,
         "a stale answer rebuilds"
     );
+}
+
+#[test]
+fn poisoned_or_empty_slot_yields_the_project_error_row() {
+    let p = loads(r#"{"id": "p9", "label": "acme/app"}"#).expect("project");
+    let listed = project_row(&p, text("proj"), PyValue::List(Vec::new()), PyValue::Null);
+    let poisoned: Mutex<Option<ProjectEntry>> = Mutex::new(Some((listed, Vec::new())));
+    std::thread::scope(|s| {
+        let held = s.spawn(|| {
+            let _guard = poisoned.lock();
+            panic!("poison the slot");
+        });
+        assert!(held.join().is_err(), "the holder panicked");
+    });
+    assert!(poisoned.is_poisoned());
+    let empty: Mutex<Option<ProjectEntry>> = Mutex::new(None);
+    for (case, slot) in [("poisoned", poisoned), ("empty", empty)] {
+        let (row, owner_vaults) = slot_entry(&p, slot);
+        assert_eq!(get(&row, "id"), Some(&text("p9")), "{case}");
+        assert_eq!(get(&row, "label"), Some(&text("acme/app")), "{case}");
+        assert_eq!(get(&row, "vault"), Some(&PyValue::Null), "{case}");
+        assert_eq!(get(&row, "error"), Some(&text(SLOT_LOST)), "{case}");
+        assert!(owner_vaults.is_empty(), "{case}");
+    }
 }

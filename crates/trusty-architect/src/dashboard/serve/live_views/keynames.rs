@@ -41,6 +41,10 @@ const PUSH_ONLY: &str = "(push-only for agents)";
 /// `UNPARSEABLE`.
 const UNPARSEABLE: &str = "Not listed: `tm secrets list` printed no project vault, so its output could not be read. Run it in the project folder to see why.";
 
+/// The error of a project whose worker slot was poisoned or left empty.
+const SLOT_LOST: &str =
+    "Not listed: the listing of this project failed inside the console. Refresh to try again.";
+
 /// `tm secrets list` run in a project root: `(exit status, stdout)`;
 /// `(None, "")` when tm cannot be started or times out.
 pub type KeyRunner = Arc<dyn Fn(&str) -> (Option<i32>, String) + Send + Sync>;
@@ -170,28 +174,49 @@ fn names_value(names: &[Name]) -> PyValue {
 /// One project's row and the owner vaults it reported.
 type ProjectEntry = (PyValue, Vec<Vault>);
 
-/// Builds one project's [`ProjectEntry`].
-fn project_entry(p: &PyValue, runner: &KeyRunner) -> ProjectEntry {
+/// One project's answer row: its id, its label (else the id), and the
+/// listing fields.
+fn project_row(p: &PyValue, vault: PyValue, names: PyValue, error: PyValue) -> PyValue {
     let id = get(p, "id").cloned().unwrap_or(PyValue::Null);
     let label = get(p, "label")
         .filter(|l| truthy(l))
         .cloned()
         .unwrap_or_else(|| id.clone());
-    let row = |vault: PyValue, names: PyValue, error: PyValue| {
-        dict(vec![
-            ("id", id.clone()),
-            ("label", label.clone()),
-            ("vault", vault),
-            ("names", names),
-            ("error", error),
-        ])
-    };
-    let fail = |msg: String| {
-        (
-            row(PyValue::Null, PyValue::List(Vec::new()), text(msg)),
-            Vec::new(),
-        )
-    };
+    dict(vec![
+        ("id", id),
+        ("label", label),
+        ("vault", vault),
+        ("names", names),
+        ("error", error),
+    ])
+}
+
+/// One project's error [`ProjectEntry`]: no vault, no names, `msg`.
+fn fail_entry(p: &PyValue, msg: String) -> ProjectEntry {
+    (
+        project_row(p, PyValue::Null, PyValue::List(Vec::new()), text(msg)),
+        Vec::new(),
+    )
+}
+
+/// The worker slot's [`ProjectEntry`], else [`SLOT_LOST`] as the project's
+/// error row.
+///
+/// Why: a poisoned or empty slot must not drop the project from the answer.
+/// What: every project in `build` maps to exactly one row through here.
+/// Test: `poisoned_or_empty_slot_yields_the_project_error_row`.
+fn slot_entry(p: &PyValue, slot: Mutex<Option<ProjectEntry>>) -> ProjectEntry {
+    match slot.into_inner() {
+        Ok(Some(entry)) => entry,
+        // #12717: a poisoned or unfilled slot is reported, never skipped.
+        Ok(None) | Err(_) => fail_entry(p, SLOT_LOST.into()),
+    }
+}
+
+/// Builds one project's [`ProjectEntry`].
+fn project_entry(p: &PyValue, runner: &KeyRunner) -> ProjectEntry {
+    let row = |vault: PyValue, names: PyValue, error: PyValue| project_row(p, vault, names, error);
+    let fail = |msg: String| fail_entry(p, msg);
     if !get(p, "scanned").is_some_and(truthy) {
         return fail("Not listed: this project's folder was not found on this machine.".into());
     }
@@ -296,9 +321,7 @@ fn build(projects: &[&PyValue], runner: &KeyRunner) -> PyValue {
     });
     let mut groups: Vec<Group> = Vec::new();
     for (p, slot) in projects.iter().zip(slots) {
-        let Some((row, owner_vaults)) = slot.into_inner().ok().flatten() else {
-            continue;
-        };
+        let (row, owner_vaults) = slot_entry(p, slot);
         let key = row_owner(p).unwrap_or_else(|| NONE_KEY.to_owned());
         let at = match groups.iter().position(|g| g.key == key) {
             Some(i) => i,
