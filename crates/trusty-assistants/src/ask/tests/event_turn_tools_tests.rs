@@ -223,6 +223,25 @@ async fn a_turn_with_no_origin_keeps_todays_registry() {
     assert_unchanged(None);
 }
 
+/// #12975: a turn with no origin (the wire default) holds no write, send or
+/// propose tool, even with every write grant on. The registry is the
+/// read-only set, and the model is offered and told of nothing more.
+#[tokio::test]
+async fn a_turn_with_no_origin_holds_no_write_or_send_tool() {
+    let names = names_for(None, true);
+    for tool in NEVER_ON_EVENT {
+        assert!(!names.iter().any(|n| n == tool), "holds {tool}: {names:?}");
+    }
+    assert_eq!(names, sorted(READS));
+
+    let (_tmp, _home, prompt, offered) = received(None, false, true).await;
+    assert_eq!(offered, sorted(READS));
+    for tool in NEVER_ON_EVENT.iter().chain(&[WEB_SEARCH_TOOL_NAME]) {
+        assert!(!prompt.contains(&format!("`{tool}`")), "names {tool}");
+    }
+    assert_eq!(scope_for(None), ToolScope::ReadOnly);
+}
+
 /// #13461: a non-owner console turn (`chat`) gets the read-only set an event
 /// turn gets, grants or not, and no saved-file read; a turn with no origin
 /// keeps the full set (#12975 PR 2).
