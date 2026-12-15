@@ -12,7 +12,7 @@
 //! the status of each outcome). Ledger calls go through [`ledger::Ledger`]
 //! (`datg` on `PATH`), dashboard creates through [`ledger::DashDb`]
 //! (`dashboard-db`'s code in process, the store's `flock` and writer class).
-//! The item is [`item::new_item`]. Library only: the server is not ported.
+//! The item is [`item::new_item`]. The console dashboard serves it (#12717 PR3b).
 //! Intended divergences, each pinned: `datg` runs from `PATH` where the
 //! script runs `python3 -I datg.py` and imports `load_state` (so a timeout
 //! names `datg`, and the state read is `datg show`); `dashboard-db` runs in

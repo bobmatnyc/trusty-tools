@@ -2,8 +2,10 @@
 //! Python's order.
 //!
 //! Why: the first matching branch wins, so the order of the checks decides
-//! which status a path gets (`/api/build/cancel` is a store read on GET and
-//! the cancel on POST; `/api/projects/key-names` beats the lifecycle verbs).
+//! which status a path gets (only a POST reaches the cancel: a GET of
+//! `/api/build/cancel` falls through to the store API and answers 404
+//! `build/cancel not found`, as the Python does, pinned by the golden
+//! `api-build-sub-get`; `/api/projects/key-names` beats the lifecycle verbs).
 //! What: the Origin guard on writes, the chat mount, then one branch per
 //! path family; architect-only paths answer 404 in session mode and a write
 //! to a read-only path 405. A write invalidates the media cache before and

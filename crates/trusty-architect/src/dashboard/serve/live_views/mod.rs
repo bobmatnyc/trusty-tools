@@ -13,12 +13,16 @@
 //! `features` (the page's tab flags), and keeps `doc_sync` read-only.
 //! PR3a-2 serves `build` and `build_items` ([`build_inputs`]) and
 //! `media_rows` and `brief_rows` ([`brief_list`]).
+//! PR3b ports the write guard ([`csrf`]) and serves the `Add`, `Remind` and
+//! `Lifecycle` own routes behind it ([`writes`]); the lifecycle's context
+//! comes from [`LiveSources::lifecycle_ctx`], and `features` turns
+//! `project_lifecycle` on.
 //! Deferred to PR3 (cutover), each marked `// #12717: deferred to PR3
 //! (cutover)`: `archive_media`, `check_updates` (the route
 //! table's 404 `no such path`), `doc_sync`'s refresh (`{"share": false}`, the server's
-//! answer without the share sidecar), `write_refusal` (refuses every guarded
-//! write: the CSRF guard is not ported), and the `Secrets`, `Lifecycle`,
-//! `Add`, `Remind` and `Share` own routes (404).
+//! answer without the share sidecar), `write_refusal` (the build cancel,
+//! refused even with a valid token until PR3c), and the `Secrets` and
+//! `Share` own routes (404).
 //! Test: `live_views_match_the_view_goldens`,
 //! `live_views_match_the_view_goldens_through_the_on_disk_store`,
 //! `live_views_reader_failure_is_a_500_with_no_partial_body`,
@@ -28,19 +32,22 @@
 //! (tests/dashboard_live_views_no_sqlite.rs),
 //! `dashboard_serve_fd_count_stays_flat` (tests/dashboard_serve_fd_flat.rs),
 //! `build_view_matches_the_python_golden`, `brief_rows_match_the_python_golden`
-//! (tests/dashboard_live_views_pr3a2.rs), and the unit tests in `tests.rs`.
+//! (tests/dashboard_live_views_pr3a2.rs), `session_token_is_stable_per_instance`
+//! (tests/dashboard_writes_pr3b.rs), and the unit tests in `tests.rs`.
 // #12717: PR1, production `Views` and a `Dashboard` builder.
 
 mod brief_list; // #12717: PR3a-2, `list_briefs` and the brief and media rows
 mod build_inputs; // #12717: PR3a-2, the Build view's reads
 mod checkout;
 mod cliprof;
+mod csrf; // #12717: PR3b, the write guard and the per-launch token
 mod keynames;
 mod own;
 mod reads;
 pub mod tailnet; // #12717: PR3a-1, the tailnet guard names
 #[cfg(test)]
 mod tests;
+mod writes; // #12717: PR3b, add, remind and the project lifecycle
 
 use std::collections::BTreeMap;
 use std::io;
@@ -63,6 +70,7 @@ use crate::dashboard::views::tasks::TitleCache;
 use crate::dashboard::views::viz::DocStore;
 use crate::dashboard::views::{ViewsError, viz};
 use crate::lifecycle::Row;
+use crate::lifecycle::dashboard::{CtxFactory, Lifecycle};
 use crate::tasks::track::annotate::{Movement, MovementInputs};
 use crate::tasks::track::event_store::{EventStore, Ledgers};
 
@@ -146,6 +154,8 @@ pub struct LiveSources {
     pub cli: CliSources,
     /// The Build view's rig and runners.
     pub build: BuildSources,
+    /// A fresh project lifecycle context per plan or run (#12717 PR3b).
+    pub lifecycle_ctx: CtxFactory,
 }
 
 /// Why: the production [`Views`] the console mount serves (#12717 PR1).
@@ -164,11 +174,13 @@ pub struct LiveViews {
     items: Arc<PyStore>,
     pane_cache: PaneCache,
     titles: Mutex<TitleCache>,
-    projects_view: ProjectsView,
+    projects_view: Arc<ProjectsView>,
     key_names: KeyNames,
     cli_profiles: CliProfiles,
     build_view: build_inputs::BuildView,
     briefs: brief_list::BriefView,
+    csrf: csrf::Csrf,
+    lifecycle: Lifecycle,
 }
 
 impl LiveViews {
@@ -178,7 +190,13 @@ impl LiveViews {
     /// The store `opts` names cannot open.
     pub fn new(opts: &ServeOptions, src: LiveSources) -> Result<Self, LiveError> {
         let items = Arc::new(super::api::open_store(opts)?);
-        let projects_view = ProjectsView::new(projects_sources(&src, &opts.projects));
+        let projects_view = Arc::new(ProjectsView::new(projects_sources(&src, &opts.projects)));
+        // #12717: PR3b, a finished run refreshes the Projects view (`on_done`).
+        let pv = Arc::clone(&projects_view);
+        let lifecycle = Lifecycle::new(
+            Arc::clone(&src.lifecycle_ctx),
+            Arc::new(move || pv.invalidate()),
+        );
         let key_names = KeyNames::new(Arc::clone(&src.key_runner), Arc::clone(&src.clock));
         let cli_profiles = CliProfiles::new(src.cli.clone(), Arc::clone(&src.clock));
         let build_view =
@@ -196,6 +214,8 @@ impl LiveViews {
             cli_profiles,
             build_view,
             briefs,
+            csrf: csrf::Csrf::generate(),
+            lifecycle,
             src,
         })
     }
@@ -295,13 +315,13 @@ impl Views for LiveViews {
     }
     fn features(&self) -> Vec<(&'static str, bool)> {
         // #12717: PR3a-1, `dashboard_http.features()` for what this build
-        // serves: the Secrets and project-lifecycle routes still answer 404,
-        // so the page drops their tab and buttons (owner ruling Q1: Secrets
-        // stays off); the CLI Profiles view is served.
+        // serves: the Secrets routes still answer 404, so the page drops
+        // their tab (owner ruling Q1: Secrets stays off); the CLI Profiles
+        // view is served. PR3b serves the project lifecycle routes.
         vec![
             ("secrets", false),
             ("cli_profiles", true),
-            ("project_lifecycle", false),
+            ("project_lifecycle", true),
         ]
     }
     fn build(&self, days: i64) -> Result<String, ViewError> {

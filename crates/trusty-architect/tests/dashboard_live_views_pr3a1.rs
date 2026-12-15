@@ -231,8 +231,8 @@ fn get(dash: &Dashboard, target: &str) -> (u16, String) {
     )
 }
 
-/// `/config.json` carries exactly what `LiveViews` serves: Secrets and the
-/// project lifecycle are off (their routes 404), CLI Profiles is on.
+/// `/config.json` carries exactly what `LiveViews` serves: Secrets is off
+/// (its routes 404), CLI Profiles and (#12717 PR3b) the project lifecycle are on.
 #[test]
 fn live_config_json_reports_the_served_features() {
     let (_dir, dash) = dashboard(None);
@@ -241,7 +241,7 @@ fn live_config_json_reports_the_served_features() {
     let j: Value = serde_json::from_str(&body).expect("JSON");
     assert_eq!(
         j["features"],
-        json!({"secrets": false, "cli_profiles": true, "project_lifecycle": false}),
+        json!({"secrets": false, "cli_profiles": true, "project_lifecycle": true}),
         "{body}"
     );
 }

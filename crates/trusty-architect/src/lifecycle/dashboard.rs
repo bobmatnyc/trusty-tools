@@ -11,6 +11,10 @@
 //! (`dashboard_secrets.refusal`: Origin, Host, Content-Type, CSRF) belongs to
 //! the dashboard server (W5b) and is passed in. A run that panics is a
 //! failed job (the script's `except Exception`), never a job left running.
+//! The console dashboard serves these routes behind the ported guard
+//! (#12717 PR3b). "One run at a time" holds per [`Lifecycle`]: the Python
+//! server and the console each keep their own jobs, so two-server lifecycle
+//! runs are UNSUPPORTED until PR3d (no lockfile is taken).
 //! Test: `lifecycle_dashboard_matches_the_goldens`, `a_panicking_run_is_a_failed_job`,
 //! `a_panicking_factory_leaves_no_running_job`, `a_non_text_confirm_is_no_typed_name`.
 

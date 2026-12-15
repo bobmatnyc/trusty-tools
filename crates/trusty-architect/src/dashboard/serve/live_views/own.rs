@@ -1,4 +1,4 @@
-//! The handlers that write their own response, and the write guard.
+//! The handlers that write their own response, and the cancel's write guard.
 //!
 //! Why: `dashboard-serve.py` hands `/api/alerts`, `/api/share`,
 //! `/api/remind`, `/api/add`, `/api/projects/<verb>` and `/api/secrets/...`
@@ -7,14 +7,17 @@
 //! CSRF token) first.
 //! What: [`handle`] serves `Alerts` (`dashboard_alerts.handle`: architect
 //! mode, no extra segment, `GET`/`HEAD`, then `build(architect_il, inbox,
-//! since)`); every other route answers the route table's 404.
-//! [`write_refusal`] refuses every guarded write: the CSRF token is not
-//! ported, so admitting a write would drop the guard.
+//! since)`); `Add`, `Remind` and `Lifecycle` go to [`super::writes`] behind
+//! the ported guard (#12717 PR3b); `Secrets` and `Share` answer the route
+//! table's 404. [`write_refusal`] is the build cancel's guard: it still
+//! refuses every request, a valid token too, because the cancel moves to
+//! PR3c with share and secrets.
 //! Departure: the reminders read `<il>/.trusty-mpm/datg/state.json`, the
 //! `datg.paths` answer for a server outside tmux with no `DATG_STATE_DIR`
 //! or `DATG_SESSION`.
 //! Test: `live_views_alerts_answer_and_deferred_routes_404`,
-//! `live_views_refuse_every_guarded_write` (src/dashboard/serve/live_views/tests.rs).
+//! `live_views_refuse_every_guarded_write` (src/dashboard/serve/live_views/tests.rs),
+//! `writes_without_a_token_change_nothing` (tests/dashboard_writes_pr3b.rs).
 // #12717: PR1.
 
 use std::io;
@@ -24,7 +27,7 @@ use super::LiveViews;
 use crate::dashboard::serve::seam::{Exchange, OwnRoute};
 use crate::dashboard::views::alerts;
 
-/// The refusal every guarded write gets until the cutover.
+/// The refusal the build cancel gets until PR3c.
 pub(super) const WRITE_REFUSED: &str =
     "dashboard writes are not served before the console cutover (#12717)";
 
@@ -34,8 +37,8 @@ pub(super) fn write_refusal(
     _verb: &str,
     _header: &dyn Fn(&str) -> Option<String>,
 ) -> Option<(u16, String, String)> {
-    // #12717: deferred to PR3 (cutover): the per-launch CSRF token and
-    // `dashboard_secrets.refusal` are not ported; fail closed.
+    // #12717: PR3b ports the guard, but the cancel stays refused until
+    // PR3c (with share and secrets); fail closed.
     Some((403, "permission_denied".into(), WRITE_REFUSED.into()))
 }
 
@@ -51,15 +54,13 @@ pub(super) fn handle(
 ) -> io::Result<()> {
     match route {
         OwnRoute::Alerts => alerts_route(v, parts, ex),
-        // #12717: deferred to PR3 (cutover): `dashboard_secrets`,
-        // `dashboard_lifecycle`, `dashboard_add`, `dashboard_remind` and
-        // `dashboard_share` need the write guard or a request shape not
-        // ported; the route table's 404, as with the module not shipped.
-        OwnRoute::Secrets
-        | OwnRoute::Lifecycle
-        | OwnRoute::Add
-        | OwnRoute::Remind
-        | OwnRoute::Share => ex.err(404, "not_found", "no such path"),
+        // #12717: PR3b, the guarded ledger writes.
+        OwnRoute::Add => super::writes::add(v, parts, ex),
+        OwnRoute::Remind => super::writes::remind(v, parts, ex),
+        OwnRoute::Lifecycle => super::writes::projects(v, parts, ex),
+        // #12717: deferred to PR3c: `dashboard_secrets` and `dashboard_share`;
+        // the route table's 404, as with the module not shipped.
+        OwnRoute::Secrets | OwnRoute::Share => ex.err(404, "not_found", "no such path"),
     }
 }
 

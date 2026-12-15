@@ -244,7 +244,8 @@ impl LiveSources {
     /// under `checkout/local`; the projects root and briefs archive from
     /// `local/architect.json`; the gh config dirs from `local/rig.json`;
     /// tm's root (`TRUSTY_MPM_ROOT`, else `~/.trusty-mpm`); the store
-    /// `opts` names; the system tmux runners and clock; `env`.
+    /// `opts` names; the system tmux runners and clock; `env`; the project
+    /// lifecycle context ([`lifecycle_ctx`]).
     /// Test: `from_checkout_fills_the_architect_paths`.
     ///
     /// # Errors
@@ -266,6 +267,7 @@ impl LiveSources {
             .join("project-lifecycle.json")
             .to_string_lossy()
             .into_owned();
+        let lifecycle_ctx = lifecycle_ctx(checkout, e("HOME"), rig.gh_config_dirs.clone());
         let gh_dirs = GhDirs {
             default: rig.gh_config_dir_default.clone(),
             by_owner: rig.gh_config_dirs.clone().into_iter().collect(),
@@ -303,6 +305,7 @@ impl LiveSources {
             build: build_sources(&cfg.owner_name, &rig, gh_dirs.clone(), e),
             gh_dirs,
             key_runner: super::keynames::system_runner(Arc::clone(&env)),
+            lifecycle_ctx,
             cli: super::cliprof::CliSources::from_checkout(checkout, &cfg.projects_root, &env),
             env,
         })
@@ -340,4 +343,43 @@ fn build_sources(
         gh: Arc::new(SystemGh),
         run: Arc::new(system_run),
     }
+}
+
+/// Why: the dashboard's lifecycle runs must use the context the standalone
+/// `trusty-architect-project-lifecycle` binary builds, so the CLI and the
+/// page change the same files (#12717 PR3b, Architect ruling).
+/// What: per call, [`SystemPorts`](crate::lifecycle::SystemPorts) over the
+/// process environment and the rig's `gh_config_dirs`; archives under
+/// `~/trusty-mpm-projects/archives`, memory copies under
+/// `~/.trusty-memory/archives`, the state and ledger in `checkout/local`.
+/// Test: `from_checkout_builds_the_lifecycle_context`.
+fn lifecycle_ctx(
+    checkout: &Path,
+    home: Option<String>,
+    gh: std::collections::BTreeMap<String, String>,
+) -> crate::lifecycle::dashboard::CtxFactory {
+    let home = home.unwrap_or_default();
+    let local = checkout.join("local");
+    let archives = format!("{home}/trusty-mpm-projects/archives"); // path-literal: allow (#11821; #12287 Python parity)
+    let memory = format!("{home}/.trusty-memory/archives");
+    let state = local
+        .join("project-lifecycle.json")
+        .to_string_lossy()
+        .into_owned();
+    let ledger = local
+        .join("project-lifecycle.jsonl")
+        .to_string_lossy()
+        .into_owned();
+    Arc::new(move || {
+        let environ: Vec<(String, String)> = std::env::vars_os()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let ports = crate::lifecycle::SystemPorts::new(environ, gh.clone());
+        crate::lifecycle::Ctx::new(Box::new(ports), &archives, &memory, &state, &ledger)
+    })
 }
