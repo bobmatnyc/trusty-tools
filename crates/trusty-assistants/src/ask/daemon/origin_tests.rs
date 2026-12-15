@@ -85,9 +85,23 @@ async fn gate_for(lines: &[Value], via: Via) -> (Vec<Value>, Vec<Result<(), Stri
             .map_err(|e| e.to_string());
         hook_decided.lock().expect("lock").push(result);
     }));
+    let replies = ask_over_socket(&tmp, &home, &llm, lines, via).await;
+    let decided = decided.lock().expect("lock").clone();
+    (replies, decided)
+}
+
+/// Serve `home` with `llm` on `via`, send each of `lines` on its own
+/// connection, stop the host and return each reply.
+async fn ask_over_socket(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    llm: &Arc<Scripted>,
+    lines: &[Value],
+    via: Via,
+) -> Vec<Value> {
     let dir = short_dir();
     let socket = instance_socket_in(&dir.path().join("d"), home.id());
-    let factory = factory(&home, &llm, empty_servers(&tmp));
+    let factory = factory(home, llm, empty_servers(tmp));
     let (mut daemon, mut runner) = (None, None);
     match via {
         Via::Daemon => daemon = Some(serve(&socket, factory, own_uid(), None).await),
@@ -106,8 +120,7 @@ async fn gate_for(lines: &[Value], via: Via) -> (Vec<Value>, Vec<Result<(), Stri
     if let Some(hosted) = runner {
         hosted.finish().await;
     }
-    let decided = decided.lock().expect("lock").clone();
-    (replies, decided)
+    replies
 }
 
 /// Every reply is an answer and every gate call refused the action.
@@ -251,4 +264,124 @@ fn an_older_build_reads_a_chat_origin_as_unknown() {
         serde_json::from_str(r#"{"protocol":1,"question":"q","origin":"chat"}"#)
             .expect("chat origin");
     assert_eq!(parsed.origin, Some(crate::ask::AskOrigin::Chat));
+}
+
+/// What one raw request line reached: the host's reply, the turn the engine
+/// set around the model call (`None` when the model never ran) and the
+/// sorted names of the tools the model was offered.
+struct Seen {
+    reply: Value,
+    turn: Option<AskTurn>,
+    tools: Vec<String>,
+}
+
+/// Send `line` to a fresh host on `via` over a fresh instance home, and
+/// record what the engine's turn and the model saw.
+async fn seen_for(line: &Value, via: Via) -> Seen {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let seen_turn = Arc::new(Mutex::new(None::<AskTurn>));
+    let (hook_home, hook_turn) = (home.clone(), Arc::clone(&seen_turn));
+    let llm = Arc::new(Scripted::new(vec![text("hi")]).on_call(move || {
+        let turn = AskTurn::current_or(ask_thread_id(hook_home.id()));
+        *hook_turn.lock().expect("lock") = Some(turn);
+    }));
+    let mut replies = ask_over_socket(&tmp, &home, &llm, std::slice::from_ref(line), via).await;
+    let mut tools: Vec<String> = llm
+        .requests()
+        .first()
+        .map(|request| {
+            request
+                .tools
+                .iter()
+                .flatten()
+                .map(|tool| tool.function.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    tools.sort();
+    let turn = seen_turn.lock().expect("lock").clone();
+    Seen {
+        reply: replies.remove(0),
+        turn,
+        tools,
+    }
+}
+
+// #12975: 2b criterion 1, the console's verified-owner request shape.
+/// `origin: chat` plus `owner_channel: true`, sent at protocol 5, runs as
+/// the internal `chat_owner` origin: an engine turn on the owner channel,
+/// offered exactly the tools a `cli` turn is offered (the full scope).
+#[tokio::test]
+async fn chat_plus_the_flag_maps_to_chat_owner_with_the_full_scope() {
+    for via in VIAS {
+        let owner = seen_for(
+            &json!({"protocol": 5, "question": "hi", "origin": "chat", "owner_channel": true}),
+            via,
+        )
+        .await;
+        assert_eq!(
+            owner.reply["answer"], "hi",
+            "{via:?}: a protocol 5 owner request is answered: {}",
+            owner.reply
+        );
+        let turn = owner.turn.expect("the model ran inside the engine's turn");
+        assert!(
+            turn.from_engine() && turn.owner_channel(),
+            "{via:?}: the turn is on the owner channel: {turn:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(turn.origin()).expect("origin"), json!("chat_owner"),
+            "{via:?}: {turn:?}"
+        );
+        let cli = seen_for(&json!({"protocol": 1, "question": "hi", "origin": "cli"}), via).await;
+        assert!(!cli.tools.is_empty(), "{via:?}: a cli turn is offered tools");
+        assert_eq!(owner.tools, cli.tools, "{via:?}: the full scope");
+    }
+}
+
+// #12975: 2b criterion 4, `chat_owner` is internal: never from the wire.
+/// `chat_owner` in a request reads as `unknown`, with the flag or without,
+/// and grants nothing; the same string in a turn-log line reads back as the
+/// owner-chat origin and is written back unchanged.
+#[tokio::test]
+async fn chat_owner_never_parses_from_the_wire_but_round_trips_in_the_log() {
+    use crate::ask::daemon::AskRequest;
+    use crate::ask::{AskOrigin, TurnLog, TurnRecord};
+
+    for line in [
+        r#"{"protocol":1,"question":"q","origin":"chat_owner"}"#,
+        r#"{"protocol":5,"question":"q","origin":"chat_owner","owner_channel":true}"#,
+    ] {
+        let parsed: AskRequest = serde_json::from_str(line).expect(line);
+        assert_eq!(parsed.origin, Some(AskOrigin::Unknown), "{line}");
+    }
+    let bare = json!({"protocol": 1, "question": "yes", "origin": "chat_owner"});
+    let mut flagged = bare.clone();
+    flagged["owner_channel"] = json!(true);
+    for via in VIAS {
+        let (replies, decided) = gate_for(&[bare.clone(), flagged.clone()], via).await;
+        assert_all_refused(&replies, &decided, &format!("chat_owner on the wire {via:?}"));
+    }
+
+    // The enum itself keeps its serde name, so the turn log can carry it.
+    let read: AskOrigin = serde_json::from_str("\"chat_owner\"").expect("chat_owner");
+    assert_eq!(
+        serde_json::to_value(read).expect("origin"), json!("chat_owner"),
+        "the enum reads `chat_owner` as the owner-chat origin, not `{read:?}`"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let log = TurnLog::in_stores(tmp.path());
+    let mut line = serde_json::to_value(TurnRecord::now("q", "a")).expect("record");
+    line["origin"] = json!("chat_owner");
+    std::fs::write(log.path(), format!("{line}\n")).expect("write the log line");
+    let records = log.read().expect("a chat_owner line reads");
+    assert_eq!(
+        serde_json::to_value(records[0].origin).expect("origin"), json!("chat_owner"),
+        "{:?}",
+        records[0]
+    );
+    log.append(&records[0]).expect("append the read record");
+    let written = std::fs::read_to_string(log.path()).expect("read the log");
+    assert_eq!(written.matches("\"origin\":\"chat_owner\"").count(), 2, "{written}");
 }

@@ -71,6 +71,8 @@ mod read_saved_tests;
 mod save_markdown_tests;
 // #13461: a non-owner console (`chat`) turn reads only.
 mod chat_read_only_tests;
+// #12975: an owner chat turn and the write-approval gate (2b slice A).
+mod chat_owner_presence_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.

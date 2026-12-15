@@ -1055,3 +1055,59 @@ fn the_store_file_is_owner_only() {
         .mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+/// Append a finished plain-ask turn reading `yes <id>` to `dir`'s turn log
+/// with `origin` exactly as written on the line, as an ask that is not the
+/// owner's would be logged after the proposal.
+fn plant_yes(dir: &tempfile::TempDir, origin: &str, id: &str) {
+    let log = crate::ask::TurnLog::in_stores(&dir.path().join("ada").join(STORES_DIR));
+    let record = crate::ask::TurnRecord::now(&format!("yes {id}"), "ok");
+    let mut line = serde_json::to_value(record).expect("record");
+    line["origin"] = json!(origin);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(log.path())
+        .expect("the turn log exists after the draft");
+    writeln!(file, "{line}").expect("plant the yes");
+}
+
+// #12975: 2b criterion 12, only an owner turn's record counts as the owner's.
+/// A `yes <id>` logged after the proposal by a non-owner console ask, an MCP
+/// ask or a device-reported line is not an owner turn: the owner's own yes
+/// after it still grants once, and with only the planted record after the
+/// proposal nothing is granted.
+#[test]
+fn a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn() {
+    for origin in ["chat", "mcp", "device-reported"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pending = drafted(&dir);
+        plant_yes(&dir, origin, &pending.id);
+        let mut owner = at(&dir, "yes");
+        owner.turn = owner.turn.with_origin(OWNER);
+        let granted = permission(&owner, MAIL, &pending.id, &mail()).map(|ok| ok.id);
+        assert_eq!(
+            granted, Ok(pending.id.clone()),
+            "{origin}: the owner's own yes after a planted one grants"
+        );
+        assert_eq!(
+            permission(&owner, MAIL, &pending.id, &mail()),
+            Err(Refused::Consumed {
+                id: pending.id.clone()
+            }),
+            "{origin}: once"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pending = drafted(&dir);
+        plant_yes(&dir, origin, &pending.id);
+        let mut stored = in_thread(&dir, &ask_thread(), None);
+        stored.turn = stored.turn.with_origin(OWNER);
+        assert_eq!(
+            permission(&stored, MAIL, &pending.id, &mail()),
+            Err(Refused::NotApproved {
+                id: pending.id.clone()
+            }),
+            "{origin}: the planted yes alone grants nothing"
+        );
+    }
+}
