@@ -33,6 +33,7 @@
 // #12294 C3: fleet-poll.py account_change_alerts, unwired until the cutover (#12301).
 pub mod account_change;
 mod architect;
+pub mod architect_rc; // #12294 C4b: rc_step and the Architect's name, unwired until S2.
 pub mod auto_sleep; // #12301: the sleep-timer port, unwired until the poller flip.
 mod band;
 pub(crate) mod box_text;
