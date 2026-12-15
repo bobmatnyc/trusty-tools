@@ -102,7 +102,8 @@ fn ledger_steps_golden_records_its_source() -> R {
         .filter_map(|c| c["name"].as_str())
         .collect();
     assert_eq!(names, CASES);
-    for step in RUST_STEPS {
+    // #12301 wire-3b: the wire-3 steps; `ledger_dash_parity.rs` covers the rest of RUST_STEPS.
+    for &step in &RUST_STEPS[..4] {
         assert!(
             g["cases"]
                 .as_array()

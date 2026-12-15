@@ -101,6 +101,12 @@ fn each_step_runs_once_rust_or_python() -> TestResult {
     let py = python_steps();
     assert_eq!(py, STEPS[RUST_STEPS.len()..]);
     assert!(py.iter().all(|s| !RUST_STEPS.contains(s)));
+    // #12301 wire-3b: every step is named exactly once across the two halves.
+    for step in STEPS {
+        let n = RUST_STEPS.iter().filter(|s| **s == step).count()
+            + py.iter().filter(|s| **s == step).count();
+        assert_eq!(n, 1, "{step} runs once per cycle");
+    }
     assert!(
         PY_ONLY.contains("x[0] not in skip"),
         "the filter is by step name"
@@ -292,7 +298,8 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
     let run = run_rust_steps(&mut rec, &env.config, 1_796_126_400.0);
     assert_eq!(rec.called, RUST_STEPS);
     let kinds: Vec<&str> = run.alerts.iter().map(|a| a.kind.as_str()).collect();
-    assert_eq!(kinds, ["il_cron", "reminder", "ctx_watch"]);
+    // #12301 wire-3b: stale_tasks is a Rust step now; the ingest raises no alert.
+    assert_eq!(kinds, ["il_cron", "reminder", "ctx_watch", "stale_tasks"]);
     let failing: Vec<(&str, &str)> = run
         .failing
         .iter()

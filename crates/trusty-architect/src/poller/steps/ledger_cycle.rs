@@ -14,13 +14,20 @@
 //! `step-<step>`; the other steps and the Python remainder still run. The
 //! remainder owns every state key ([`super::ledger_shim::SHIM_STATE_KEYS`]),
 //! so the Rust part returns none. A shadow run is a dry run for both parts.
+//! #12301 wire-3b: `run_dashboard_updates` and `stale_tasks` join the Rust
+//! steps; their store variables come from the host steps' environment seam
+//! ([`ScriptSteps::host`]), none when the host steps are off.
 //! Test: `tests/ledger_cycle.rs` (`each_step_runs_once_rust_or_python`,
 //! `rust_part_calls_only_the_rust_steps`,
 //! `failed_rust_step_alerts_and_the_cycle_goes_on`,
-//! `shadow_cycle_writes_no_ledger_and_starts_no_job`).
+//! `shadow_cycle_writes_no_ledger_and_starts_no_job`),
+//! `tests/ledger_dash_cycle.rs` (`failed_dashboard_step_alerts_and_the_cycle_goes_on`,
+//! `shadow_cycle_writes_no_dashboard`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use super::ledger_dash::DashDeps;
 use super::ledger_fleet::{LedgerDeps, RustFleetPoll};
 use super::ledger_run::{FleetPoll, STEPS, run_steps};
 use super::ledger_shim::{
@@ -35,7 +42,15 @@ use crate::poller::Config;
 use crate::poller::host_steps::{passwd_home, resolve_home};
 
 /// The steps that run in Rust, a prefix of [`STEPS`] (`fleet-poll.cycle` order).
-pub const RUST_STEPS: [&str; 4] = ["il_cron", "share_request", "reminder", "ctx_watch"];
+// #12301 wire-3b: the two dashboard steps follow the four wire-3 steps.
+pub const RUST_STEPS: [&str; 6] = [
+    "il_cron",
+    "share_request",
+    "reminder",
+    "ctx_watch",
+    "run_dashboard_updates",
+    "stale_tasks",
+];
 
 /// Loads `fleet-poll-ledger.py` (argv 1) by path, drops the steps named in
 /// argv 2 (comma-separated) from its `steps` list, and runs its `main` on
@@ -87,7 +102,7 @@ pub fn ledger_step(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
             ..ShimRun::default()
         };
     }
-    let mut run = process_rust_steps(cfg, now);
+    let mut run = process_rust_steps(steps, cfg, now);
     let py = run_ledger_shim_argv(steps, cfg, now, remainder_argv(steps, cfg, now));
     run.alerts.extend(py.alerts);
     run.failing.extend(py.failing);
@@ -97,8 +112,9 @@ pub fn ledger_step(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
     run
 }
 
-/// [`run_rust_steps`] with this process's environment, clock and home.
-fn process_rust_steps(cfg: &Config, now: f64) -> ShimRun {
+/// [`run_rust_steps`] with this process's environment, clock and home; the
+/// dashboard steps read the host steps' environment instead (#12301 wire-3b).
+fn process_rust_steps(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
     let env = |k: &str| std::env::var(k).ok();
     // A variable that is not UTF-8 is left out, never a panic.
     let environ: Vec<(String, String)> = std::env::vars_os()
@@ -127,7 +143,18 @@ fn process_rust_steps(cfg: &Config, now: f64) -> ShimRun {
         datg,
         archive,
     };
-    let mut fp = RustFleetPoll::new(deps);
+    // #12301 wire-3b: no host seam, no variable: the store is `<root>/local/owner-queue`.
+    let none = |_: &str| -> Option<String> { None };
+    let dash_env: &dyn Fn(&str) -> Option<String> = match steps.host() {
+        Some(h) => h.env,
+        None => &none,
+    };
+    let dash = DashDeps {
+        env: dash_env,
+        cwd: std::env::current_dir().unwrap_or_else(|_| cfg.root.clone()),
+        clock: Arc::new(SystemClock),
+    };
+    let mut fp = RustFleetPoll::new(deps).with_dashboard(dash);
     let mut run = run_rust_steps(&mut fp, cfg, now);
     run.log = fp.take_written();
     run

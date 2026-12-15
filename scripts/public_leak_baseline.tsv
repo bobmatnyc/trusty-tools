@@ -1,5 +1,8 @@
 # Public-content leak baseline: path<TAB>pattern-id<TAB>hit-count. Shrink-only.
 # Regenerate: python3 scripts/check_content.py public-leaks --update-baseline
+# ARCH_ID rows for tests/fixtures/ledger_steps_dash/{gen.py,golden.json} and tests/ledger_dash_cycle.rs
+# (trusty-architect, #12301): the ar-T24 and ar-T99 ids are synthetic test task ids. The pinned
+# task regex needs the ar- prefix, and that prefixed path is the behaviour under test.
 .claude/skills/cargo-publish/SKILL.md	OPERATOR_PATH	1
 .claude/skills/cargo-publish/SKILL.md	RULING_DATED	3
 .github/workflows/capabilities-drift.yml	RULING_DATED	1
@@ -119,6 +122,8 @@ crates/trusty-architect/tests/fixtures/dashboard/corpus.json	HOSTNAME	3
 crates/trusty-architect/tests/fixtures/dashboard/pending/cases.json	BRIEF_PATH	2
 crates/trusty-architect/tests/fixtures/dashboard/pending/isotime.json	SLACK_ID	22
 crates/trusty-architect/tests/fixtures/dashboard/regen_dashboard.py	HOSTNAME	1
+crates/trusty-architect/tests/fixtures/ledger_steps_dash/gen.py	ARCH_ID	5
+crates/trusty-architect/tests/fixtures/ledger_steps_dash/golden.json	ARCH_ID	32
 crates/trusty-architect/tests/fixtures/lifecycle/gen.py	EMAIL	2
 crates/trusty-architect/tests/fixtures/lifecycle/golden.json	EMAIL	2
 crates/trusty-architect/tests/fixtures/parity/corpus.json	EMAIL	3
@@ -137,6 +142,7 @@ crates/trusty-architect/tests/fixtures/serve/tree/archive/architect/local/briefs
 crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/2026-01-01-b.md	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/secret-review.md	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/serve/views.json	BRIEF_PATH	1
+crates/trusty-architect/tests/ledger_dash_cycle.rs	ARCH_ID	3
 crates/trusty-architect/tests/self_ctx_ported.rs	OPERATOR_PATH	1
 crates/trusty-assistants/.trusty-agents/skills/frameworks/pytest.md	EMAIL	2
 crates/trusty-assistants/changelog.d/10120-slack-token-store.md	HOSTNAME	1
