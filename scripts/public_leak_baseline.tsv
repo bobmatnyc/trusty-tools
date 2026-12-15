@@ -347,6 +347,13 @@ crates/trusty-common/tests/sandbox_env_local_9178.rs	HOSTNAME	3
 crates/trusty-console/CHANGELOG.md	EMAIL	2
 crates/trusty-console/CHANGELOG.md	RULING_DATED	1
 crates/trusty-console/macos/saver/README.md	EMAIL	1
+crates/trusty-console/src/assets/architect-dashboard/index.html	ARCH_ID	11
+crates/trusty-console/src/assets/architect-dashboard/index.html	BRIEF_PATH	6
+crates/trusty-console/src/assets/architect-dashboard/index.html	RULING_DATED	114
+crates/trusty-console/src/assets/architect-dashboard/live.html	ARCH_ID	9
+crates/trusty-console/src/assets/architect-dashboard/live.html	BRIEF_PATH	3
+crates/trusty-console/src/assets/architect-dashboard/live.html	RULING_DATED	22
+crates/trusty-console/src/assets/architect-dashboard/tokens.css	RULING_DATED	1
 crates/trusty-console/src/bind.rs	TAILNET_IP	1
 crates/trusty-console/src/proxy/routes.rs	EMAIL	4
 crates/trusty-console/src/routes/architect_tests.rs	EMAIL	1
