@@ -153,6 +153,9 @@ struct AskBody {
     /// [`valid_client_surface`] and refused, never forwarded, when it fails.
     #[serde(default)]
     client_surface: Option<String>,
+    /// #13525: `"digest"` or absent; any other value is refused, never forwarded.
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// Longest `client_surface` accepted; the longest known value is 6 bytes.
@@ -196,7 +199,8 @@ struct AskLog {
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
 /// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
-/// "client_surface"?:"…"}` in; `200 {"instance","answer","files"}` out,
+/// "client_surface"?:"…", "kind"?:"digest"}` in (#13525: `digest` alone is
+/// accepted and forwarded); `200 {"instance","answer","files"}` out,
 /// `files` naming what the ask saved into that thread's store (#12832 Dc4).
 /// `thread_key` (#12453) names the window
 /// thread; it is forwarded to the daemon. `client_surface` (#12945) is
@@ -374,6 +378,8 @@ async fn ask(
         files_session.as_ref(),
         parsed.thread_key.as_deref(),
         parsed.client_surface.as_deref(),
+        // #13525: checked by `parse_question`; only `digest` gets this far.
+        parsed.kind.as_ref().map(|_| super::AskKind::Digest),
         origin,
         limits,
     );
@@ -437,7 +443,8 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
 /// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
 /// `ask_with_a_bad_thread_id_is_400_before_the_daemon`,
 /// `ask_with_a_bad_thread_key_is_400`,
-/// `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+/// `ask_with_a_bad_client_surface_is_400_and_never_dials`,
+/// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
 fn parse_question(
     body: Result<Bytes, Refusal>,
 ) -> Result<(AskBody, Option<FilesSession>), Refusal> {
@@ -446,7 +453,10 @@ fn parse_question(
         (
             StatusCode::BAD_REQUEST,
             "bad_body",
-            format!("the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\"}}: {e}"),
+            format!(
+                "the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\", \
+                 \"kind\"?: \"digest\"}}: {e}"
+            ),
         )
     })?;
     if parsed.question.trim().is_empty() {
@@ -496,6 +506,14 @@ fn parse_question(
                 "client_surface must be 1 to {MAX_CLIENT_SURFACE_LEN} lower-case ASCII letters, \
                  digits, `_` or `-`"
             ),
+        ));
+    }
+    // #13525: the page may ask for a digest turn and nothing else.
+    if parsed.kind.as_deref().is_some_and(|k| k != "digest") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_kind",
+            "kind must be \"digest\" or absent".into(),
         ));
     }
     Ok((parsed, files_session))

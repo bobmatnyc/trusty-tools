@@ -31,7 +31,7 @@ use super::{
     ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals,
     live_state, memory_forget, owner_turns, relayed_status, replay_window, reply_drafts,
     save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, turn_for,
-    turn_prompt_in, writing, writing_flow,
+    writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -85,6 +85,14 @@ pub(crate) fn settled_saves(
     // #13178: last, so a claim the checks above kept still needs a write.
     let (answer, slack) = store_claims::qualified(&answer, question, calls, slack_offered);
     (answer.into_owned(), slack)
+}
+
+/// A settled plain answer with its saved files and its reply drafts over the
+/// turn's own calls (#13525); moved here for the `ask/mod.rs` SLOC cap.
+/// Test: `super::daemon::tests::a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire`.
+pub(super) fn answered(answer: String, calls: &[ToolCallRecord]) -> AskOutcome {
+    let drafts = step_timing::sync("reply_drafts", || reply_drafts::for_answer(&answer, calls));
+    (answer, save_markdown::saved_names(calls), drafts)
 }
 
 /// Whether a plain-ask turn stays out of the turn log (#13309).
@@ -205,11 +213,13 @@ impl AskEngine {
         // prompt then names no MCP tool.
         let loaded = step_timing::timed("mcp_load", self.loaded_mcp(project_root)).await;
         let loaded = loaded.unwrap_or_default();
-        let mut system = turn_prompt_in(
+        // #13525: the turn's kind cuts the prompt as it cuts the registry.
+        let mut system = super::prompt::turn_prompt_for(
             &self.home,
             instructions,
             self.origin,
             Some(thread.origin),
+            self.kind,
             &loaded,
         );
         system.push_str(&threads::instruction_block(thread.origin));

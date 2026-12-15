@@ -81,8 +81,9 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 
 /// The version a request carrying `kind` is sent at
-/// (`ask/daemon/mod.rs` `request_protocol`). The console sends no kind, so its
-/// requests go at [`MIN_PROTOCOL_VERSION`] and any daemon build answers them.
+/// (`ask/daemon/mod.rs` `request_protocol`). An ask without a kind goes at
+/// [`MIN_PROTOCOL_VERSION`] and any daemon build answers it; #13525: one
+/// with `digest` goes at [`PROTOCOL_VERSION`] or above.
 /// Test: `tests::the_mirrored_constants_match_the_source`,
 /// `tests::the_wire_shapes_are_pinned`.
 pub fn request_protocol(kind: Option<AskKind>) -> u32 {
@@ -158,7 +159,7 @@ impl From<FilesSession> for String {
 }
 
 /// Which model an ask runs on (`ask/config.rs` `AskKind`, #12453). The
-/// console never sets one; mirrored so a request with a kind still parses.
+/// console sets only `digest` (#13525), when the page asks for one.
 /// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -168,6 +169,9 @@ pub enum AskKind {
     Ask,
     /// A brief.
     Brief,
+    /// #13525: a thread digest; the engine offers it no send, draft-creating
+    /// or handoff tool.
+    Digest,
 }
 
 /// The entry point an ask names (`ask/owner_turns.rs` `AskOrigin`, #12453).

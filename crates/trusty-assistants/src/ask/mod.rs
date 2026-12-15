@@ -556,7 +556,15 @@ impl AskEngine {
         let state = state_block::for_home(&self.home)?;
 
         // #12453 M24: the prompt offers only what this origin's registry holds.
-        let mut system = turn_prompt(&self.home, &instructions, self.origin, &loaded);
+        // #13525: and this kind's; a digest names no send or handoff tool.
+        let mut system = prompt::turn_prompt_for(
+            &self.home,
+            &instructions,
+            self.origin,
+            None,
+            self.kind,
+            &loaded,
+        );
         if let Some(state) = state {
             system.push_str("\n---\n");
             system.push_str(&state);
@@ -612,10 +620,7 @@ impl AskEngine {
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
         step_timing::timed("log_plain_turn", logged).await?;
         // #13525: after every settle step, so the drafts are the reply's own text.
-        let drafts = step_timing::sync("reply_drafts", || {
-            reply_drafts::for_answer(&answer, &turn.calls)
-        });
-        Ok((answer, save_markdown::saved_names(&turn.calls), drafts))
+        Ok(turn_settle::answered(answer, &turn.calls))
     }
 
     /// Run the loop over `window` and `question` under `system`; the trimmed,

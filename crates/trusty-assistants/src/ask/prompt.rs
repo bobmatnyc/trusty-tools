@@ -12,10 +12,11 @@
 use trusty_code::mcp::composed_name;
 
 use super::about_me::is_read_class;
+use super::config::AskKind;
 use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
-use super::tools::{ToolScope, scope_for_turn};
+use super::tools::{ToolScope, kind_allows, scope_for_turn};
 use super::{
     ABOUT_ME_TOOL_NAME, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin, PROPOSE_HANDOFF_TOOL_NAME,
     SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME, save_markdown, skills,
@@ -140,7 +141,7 @@ pub fn profile_time_line() -> String {
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     prompt_offering(home, instructions, |name| {
-        offered(ToolScope::Full, name, &[])
+        offered(ToolScope::Full, AskKind::Ask, name, &[])
     })
 }
 
@@ -178,9 +179,26 @@ pub fn turn_prompt_in(
     thread: Option<Origin>,
     loaded: &[String],
 ) -> String {
+    turn_prompt_for(home, instructions, origin, thread, AskKind::Ask, loaded)
+}
+
+/// [`turn_prompt_in`] for a `kind` turn (#13525): a digest turn's prompt
+/// names no [`super::tools::DIGEST_CUT`] tool, as its registry holds none.
+/// `AskKind::Ask` and `AskKind::Brief` give [`turn_prompt_in`] exactly.
+/// Test: `super::tests::digest_kind_tests::an_owner_digest_ask_offers_and_names_no_cut_tool`.
+pub fn turn_prompt_for(
+    home: &AssistantHome,
+    instructions: &str,
+    origin: Option<AskOrigin>,
+    thread: Option<Origin>,
+    kind: AskKind,
+    loaded: &[String],
+) -> String {
     // #12453 F3: the same scope `build_registry_bound` cuts the registry by.
     let scope = scope_for_turn(origin, thread);
-    prompt_offering(home, instructions, |name| offered(scope, name, loaded))
+    prompt_offering(home, instructions, |name| {
+        offered(scope, kind, name, loaded)
+    })
 }
 
 /// Whether a turn under `scope`, whose MCP set loaded `loaded`, holds `name`.
@@ -191,7 +209,11 @@ pub fn turn_prompt_in(
 /// (`mcp__<server>__<tool>`) is held only when the set loaded it.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
 /// `super::tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`.
-fn offered(scope: ToolScope, name: &str, loaded: &[String]) -> bool {
+fn offered(scope: ToolScope, kind: AskKind, name: &str, loaded: &[String]) -> bool {
+    // #13525: the cut `build_registry_bound` makes for a digest turn.
+    if !kind_allows(kind, name) {
+        return false;
+    }
     // #12453: M24 — never name an MCP tool no server loaded for this turn.
     if name.starts_with("mcp__") && !loaded.iter().any(|l| l == name) {
         return false;
