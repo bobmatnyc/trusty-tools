@@ -1,0 +1,403 @@
+{
+ "source": {
+  "repo": "architect",
+  "sha": "3422ecff70b657b4796d5970f8b4a751b064106e",
+  "scripts": {
+   "pm_intake.py": "77b148a5c6a4b79ba80986a90ab37d33eb6202ab",
+   "pm-digest.py": "40ee4eae9fa926b8b5266d974db92565264e1568",
+   "pm_cursor.py": "fa87788c5d47389a5599b68632e870dc7c03c34d",
+   "task_tag.py": "da42b0ba607c8ffc464f3b7d0db93119f16bf6f4",
+   "architect_panel.py": "52282fd6441a9cc976cf416193692d10809d626f"
+  }
+ },
+ "triage": [
+  {
+   "name": "held-reasons-and-answered",
+   "ack_rows": [
+    "{\"ts\": \"x\", \"id\": \"9da703a8c035\", \"outcome\": \"o\"}"
+   ],
+   "reply_rows": [],
+   "runs": [
+    {
+     "dry_run": false,
+     "steps": [
+      {
+       "now": 1800000000.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+        "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+        "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+        "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+        "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+        "{\"ts\": \"2027-01-15T08:00:05Z\", \"source\": \"mcp\", \"session\": \"mcp:x\", \"sender\": \"bot\", \"kind\": \"decision\", \"text\": \"acked already\"}",
+        "{\"ts\": \"2027-01-15T08:00:06Z\", \"source\": \"mcp\", \"session\": \"mcp:y\", \"sender\": \"bot\", \"kind\": \"decision\", \"text\": \"open\"}",
+        "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+        "not json",
+        "[1, 2]"
+       ],
+       "alerts": [
+        "1e1da46516ef",
+        "9eb680025bb9",
+        "99dc7c0b2c1d",
+        "74cec720ed4a"
+       ],
+       "triage_added": "{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"c1e706310384\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"ack\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"dcd3bbdc4b5a\", \"kind\": \"pm_message\", \"session\": \"tm-büro\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"progress\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"2797a7b0fe0f\", \"kind\": \"pm_message\", \"session\": \"\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"fyi\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"9da703a8c035\", \"kind\": \"pm_message\", \"session\": \"mcp:x\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"mcp message already acked or replied\"}\n",
+       "printed": [],
+       "pm_offset": 833
+      },
+      {
+       "now": 1800000060.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+        "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+        "{\"ts\": \"2027-01-15T08:01:00Z\", \"session\": \"tm-alpha\", \"kind\": \"progress\", \"text\": \"later\"}"
+       ],
+       "alerts": [],
+       "triage_added": "{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"c1e706310384\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"duplicate within 30 min\"}\n{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"1e1da46516ef\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"duplicate within 30 min\"}\n{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"d0eff8e089e3\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"progress\"}\n",
+       "printed": [],
+       "pm_offset": 1112
+      },
+      {
+       "now": 1800001900.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}"
+       ],
+       "alerts": [],
+       "triage_added": "{\"ts\": \"2027-01-15T08:31:40Z\", \"id\": \"c1e706310384\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"ack\"}\n",
+       "printed": [],
+       "pm_offset": 1199
+      }
+     ]
+    },
+    {
+     "dry_run": true,
+     "steps": [
+      {
+       "now": 1800000000.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+        "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+        "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+        "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+        "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+        "{\"ts\": \"2027-01-15T08:00:05Z\", \"source\": \"mcp\", \"session\": \"mcp:x\", \"sender\": \"bot\", \"kind\": \"decision\", \"text\": \"acked already\"}",
+        "{\"ts\": \"2027-01-15T08:00:06Z\", \"source\": \"mcp\", \"session\": \"mcp:y\", \"sender\": \"bot\", \"kind\": \"decision\", \"text\": \"open\"}",
+        "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+        "not json",
+        "[1, 2]"
+       ],
+       "alerts": [
+        "1e1da46516ef",
+        "9eb680025bb9",
+        "99dc7c0b2c1d",
+        "74cec720ed4a"
+       ],
+       "triage_added": null,
+       "printed": [
+        "  pm-message held (tm-alpha): ack",
+        "  pm-message held (tm-büro): progress",
+        "  pm-message held (): fyi",
+        "  pm-message held (mcp:x): mcp message already acked or replied"
+       ],
+       "pm_offset": 833
+      },
+      {
+       "now": 1800000060.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+        "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+        "{\"ts\": \"2027-01-15T08:01:00Z\", \"session\": \"tm-alpha\", \"kind\": \"progress\", \"text\": \"later\"}"
+       ],
+       "alerts": [],
+       "triage_added": null,
+       "printed": [
+        "  pm-message held (tm-alpha): duplicate within 30 min",
+        "  pm-message held (tm-alpha): duplicate within 30 min",
+        "  pm-message held (tm-alpha): progress"
+       ],
+       "pm_offset": 1112
+      },
+      {
+       "now": 1800001900.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}"
+       ],
+       "alerts": [],
+       "triage_added": null,
+       "printed": [
+        "  pm-message held (tm-alpha): ack"
+       ],
+       "pm_offset": 1199
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "digest": [
+  {
+   "name": "since-iso-no-advance",
+   "argv": [
+    "--since",
+    "2027-01-15T08:00:00Z",
+    "--no-advance"
+   ],
+   "lines": [
+    "{\"ts\": \"2027-01-15T07:59:59Z\", \"session\": \"tm-old\", \"kind\": \"ack\", \"text\": \"before the cutoff\"}",
+    "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+    "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+    "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+    "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+    "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+    "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+    "{\"ts\": \"2027-01-15T08:02:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"second ack\"}",
+    "{\"ts\": \"2027-01-15T08:03:00Z\", \"session\": \"tm-a-very-long-session-name\", \"kind\": \"head\", \"head\": \"0123456789abcdef\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "{\"ts\": \"2027-01-15T08:04:00Z\", \"session\": \"tm-delta\", \"kind\": \"blocker\", \"pr\": \"34\", \"text\": \"\"}",
+    "{\"ts\": \"2027-01-15T08:05:00Z\", \"session\": \"tm-delta\", \"kind\": null, \"text\": \"no kind\"}",
+    "{\"session\": \"tm-nots\", \"kind\": \"ack\", \"text\": \"no ts\"}",
+    "{\"ts\": \"15 Jan 2027\", \"session\": \"tm-badts\", \"kind\": \"ack\", \"text\": \"bad ts\"}",
+    "not json",
+    ""
+   ],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "DIGEST since 08:00Z (3 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "since-equals-form",
+   "argv": [
+    "--since=2027-01-15T08:01:30Z",
+    "--no-advance"
+   ],
+   "lines": [
+    "{\"ts\": \"2027-01-15T07:59:59Z\", \"session\": \"tm-old\", \"kind\": \"ack\", \"text\": \"before the cutoff\"}",
+    "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+    "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+    "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+    "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+    "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+    "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+    "{\"ts\": \"2027-01-15T08:02:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"second ack\"}",
+    "{\"ts\": \"2027-01-15T08:03:00Z\", \"session\": \"tm-a-very-long-session-name\", \"kind\": \"head\", \"head\": \"0123456789abcdef\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "{\"ts\": \"2027-01-15T08:04:00Z\", \"session\": \"tm-delta\", \"kind\": \"blocker\", \"pr\": \"34\", \"text\": \"\"}",
+    "{\"ts\": \"2027-01-15T08:05:00Z\", \"session\": \"tm-delta\", \"kind\": null, \"text\": \"no kind\"}",
+    "{\"session\": \"tm-nots\", \"kind\": \"ack\", \"text\": \"no ts\"}",
+    "{\"ts\": \"15 Jan 2027\", \"session\": \"tm-badts\", \"kind\": \"ack\", \"text\": \"bad ts\"}",
+    "not json",
+    ""
+   ],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "DIGEST since 08:01Z (1 held, 3 woke)\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "last-from-state-advances",
+   "argv": [],
+   "lines": [
+    "{\"ts\": \"2027-01-15T07:59:59Z\", \"session\": \"tm-old\", \"kind\": \"ack\", \"text\": \"before the cutoff\"}",
+    "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+    "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+    "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+    "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+    "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+    "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+    "{\"ts\": \"2027-01-15T08:02:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"second ack\"}",
+    "{\"ts\": \"2027-01-15T08:03:00Z\", \"session\": \"tm-a-very-long-session-name\", \"kind\": \"head\", \"head\": \"0123456789abcdef\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "{\"ts\": \"2027-01-15T08:04:00Z\", \"session\": \"tm-delta\", \"kind\": \"blocker\", \"pr\": \"34\", \"text\": \"\"}",
+    "{\"ts\": \"2027-01-15T08:05:00Z\", \"session\": \"tm-delta\", \"kind\": null, \"text\": \"no kind\"}",
+    "{\"session\": \"tm-nots\", \"kind\": \"ack\", \"text\": \"no ts\"}",
+    "{\"ts\": \"15 Jan 2027\", \"session\": \"tm-badts\", \"kind\": \"ack\", \"text\": \"bad ts\"}",
+    "not json",
+    ""
+   ],
+   "state": "{\"last_wake\": \"2027-01-15T08:00:02Z\"}",
+   "now": 1800000000.0,
+   "stdout": "DIGEST since 08:00Z (1 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": "{\"last_wake\": \"2027-01-15T08:00:00Z\"}"
+  },
+  {
+   "name": "no-state-reads-from-start",
+   "argv": [
+    "--no-advance"
+   ],
+   "lines": [
+    "{\"ts\": \"2027-01-15T07:59:59Z\", \"session\": \"tm-old\", \"kind\": \"ack\", \"text\": \"before the cutoff\"}",
+    "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+    "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+    "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+    "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+    "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+    "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+    "{\"ts\": \"2027-01-15T08:02:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"second ack\"}",
+    "{\"ts\": \"2027-01-15T08:03:00Z\", \"session\": \"tm-a-very-long-session-name\", \"kind\": \"head\", \"head\": \"0123456789abcdef\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "{\"ts\": \"2027-01-15T08:04:00Z\", \"session\": \"tm-delta\", \"kind\": \"blocker\", \"pr\": \"34\", \"text\": \"\"}",
+    "{\"ts\": \"2027-01-15T08:05:00Z\", \"session\": \"tm-delta\", \"kind\": null, \"text\": \"no kind\"}",
+    "{\"session\": \"tm-nots\", \"kind\": \"ack\", \"text\": \"no ts\"}",
+    "{\"ts\": \"15 Jan 2027\", \"session\": \"tm-badts\", \"kind\": \"ack\", \"text\": \"bad ts\"}",
+    "not json",
+    ""
+   ],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "bad-state-reads-from-start",
+   "argv": [
+    "--no-advance"
+   ],
+   "lines": [
+    "{\"ts\": \"2027-01-15T07:59:59Z\", \"session\": \"tm-old\", \"kind\": \"ack\", \"text\": \"before the cutoff\"}",
+    "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}",
+    "{\"ts\": \"2027-01-15T08:00:01Z\", \"session\": \"tm-büro\", \"kind\": \"progress\", \"pr\": 12, \"text\": \"halfway — ünïcode\"}",
+    "{\"ts\": \"2027-01-15T08:00:02Z\", \"kind\": \"fyi\", \"text\": \"no session\"}",
+    "{\"ts\": \"2027-01-15T08:00:03Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 7, \"text\": \"merge?\"}",
+    "{\"ts\": \"2027-01-15T08:00:04Z\", \"session\": \"tm-beta\", \"kind\": \"ack\", \"text\": \"which one?\"}",
+    "{\"ts\": \"2027-01-15T08:00:07Z\", \"session\": \"tm-gamma\", \"kind\": \"fyi\", \"urgent\": \"prod\", \"text\": \"disk\"}",
+    "{\"ts\": \"2027-01-15T08:02:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"second ack\"}",
+    "{\"ts\": \"2027-01-15T08:03:00Z\", \"session\": \"tm-a-very-long-session-name\", \"kind\": \"head\", \"head\": \"0123456789abcdef\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "{\"ts\": \"2027-01-15T08:04:00Z\", \"session\": \"tm-delta\", \"kind\": \"blocker\", \"pr\": \"34\", \"text\": \"\"}",
+    "{\"ts\": \"2027-01-15T08:05:00Z\", \"session\": \"tm-delta\", \"kind\": null, \"text\": \"no kind\"}",
+    "{\"session\": \"tm-nots\", \"kind\": \"ack\", \"text\": \"no ts\"}",
+    "{\"ts\": \"15 Jan 2027\", \"session\": \"tm-badts\", \"kind\": \"ack\", \"text\": \"bad ts\"}",
+    "not json",
+    ""
+   ],
+   "state": "{not json",
+   "now": 1800000000.0,
+   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": "{not json"
+  },
+  {
+   "name": "cap-overflow",
+   "argv": [
+    "--no-advance"
+   ],
+   "lines": [
+    "{\"ts\": \"2027-01-15T08:10:00Z\", \"session\": \"tm-s00\", \"kind\": \"progress\", \"text\": \"step 0\"}",
+    "{\"ts\": \"2027-01-15T08:10:01Z\", \"session\": \"tm-s01\", \"kind\": \"progress\", \"text\": \"step 1\"}",
+    "{\"ts\": \"2027-01-15T08:10:02Z\", \"session\": \"tm-s02\", \"kind\": \"progress\", \"text\": \"step 2\"}",
+    "{\"ts\": \"2027-01-15T08:10:03Z\", \"session\": \"tm-s03\", \"kind\": \"progress\", \"text\": \"step 3\"}",
+    "{\"ts\": \"2027-01-15T08:10:04Z\", \"session\": \"tm-s04\", \"kind\": \"progress\", \"text\": \"step 4\"}",
+    "{\"ts\": \"2027-01-15T08:10:05Z\", \"session\": \"tm-s05\", \"kind\": \"progress\", \"text\": \"step 5\"}",
+    "{\"ts\": \"2027-01-15T08:10:06Z\", \"session\": \"tm-s06\", \"kind\": \"progress\", \"text\": \"step 6\"}",
+    "{\"ts\": \"2027-01-15T08:10:07Z\", \"session\": \"tm-s07\", \"kind\": \"progress\", \"text\": \"step 7\"}",
+    "{\"ts\": \"2027-01-15T08:10:08Z\", \"session\": \"tm-s08\", \"kind\": \"progress\", \"text\": \"step 8\"}",
+    "{\"ts\": \"2027-01-15T08:10:09Z\", \"session\": \"tm-s09\", \"kind\": \"progress\", \"text\": \"step 9\"}",
+    "{\"ts\": \"2027-01-15T08:10:10Z\", \"session\": \"tm-s10\", \"kind\": \"progress\", \"text\": \"step 10\"}",
+    "{\"ts\": \"2027-01-15T08:10:11Z\", \"session\": \"tm-s11\", \"kind\": \"progress\", \"text\": \"step 11\"}",
+    "{\"ts\": \"2027-01-15T08:10:12Z\", \"session\": \"tm-s12\", \"kind\": \"progress\", \"text\": \"step 12\"}",
+    "{\"ts\": \"2027-01-15T08:10:13Z\", \"session\": \"tm-s13\", \"kind\": \"progress\", \"text\": \"step 13\"}",
+    "{\"ts\": \"2027-01-15T08:10:14Z\", \"session\": \"tm-s14\", \"kind\": \"progress\", \"text\": \"step 14\"}",
+    "{\"ts\": \"2027-01-15T08:10:15Z\", \"session\": \"tm-s15\", \"kind\": \"progress\", \"text\": \"step 15\"}",
+    "{\"ts\": \"2027-01-15T08:10:16Z\", \"session\": \"tm-s16\", \"kind\": \"progress\", \"text\": \"step 16\"}",
+    "{\"ts\": \"2027-01-15T08:10:17Z\", \"session\": \"tm-s17\", \"kind\": \"progress\", \"text\": \"step 17\"}",
+    "{\"ts\": \"2027-01-15T08:10:18Z\", \"session\": \"tm-s18\", \"kind\": \"progress\", \"text\": \"step 18\"}",
+    "{\"ts\": \"2027-01-15T08:10:19Z\", \"session\": \"tm-s19\", \"kind\": \"progress\", \"text\": \"step 19\"}",
+    "{\"ts\": \"2027-01-15T08:10:20Z\", \"session\": \"tm-s20\", \"kind\": \"progress\", \"text\": \"step 20\"}",
+    "{\"ts\": \"2027-01-15T08:10:21Z\", \"session\": \"tm-s21\", \"kind\": \"progress\", \"text\": \"step 21\"}",
+    "{\"ts\": \"2027-01-15T08:10:22Z\", \"session\": \"tm-s22\", \"kind\": \"progress\", \"text\": \"step 22\"}",
+    "{\"ts\": \"2027-01-15T08:10:23Z\", \"session\": \"tm-s23\", \"kind\": \"progress\", \"text\": \"step 23\"}",
+    "{\"ts\": \"2027-01-15T08:10:24Z\", \"session\": \"tm-s24\", \"kind\": \"progress\", \"text\": \"step 24\"}"
+   ],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "DIGEST since start (25 held, 0 woke)\ntm-s00        held 1 progress (last: \"step 0\")\ntm-s01        held 1 progress (last: \"step 1\")\ntm-s02        held 1 progress (last: \"step 2\")\ntm-s03        held 1 progress (last: \"step 3\")\ntm-s04        held 1 progress (last: \"step 4\")\ntm-s05        held 1 progress (last: \"step 5\")\ntm-s06        held 1 progress (last: \"step 6\")\ntm-s07        held 1 progress (last: \"step 7\")\ntm-s08        held 1 progress (last: \"step 8\")\ntm-s09        held 1 progress (last: \"step 9\")\ntm-s10        held 1 progress (last: \"step 10\")\ntm-s11        held 1 progress (last: \"step 11\")\ntm-s12        held 1 progress (last: \"step 12\")\ntm-s13        held 1 progress (last: \"step 13\")\ntm-s14        held 1 progress (last: \"step 14\")\ntm-s15        held 1 progress (last: \"step 15\")\ntm-s16        held 1 progress (last: \"step 16\")\ntm-s17        held 1 progress (last: \"step 17\")\n+7 more, run with --all\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "cap-overflow-all",
+   "argv": [
+    "--no-advance",
+    "--all"
+   ],
+   "lines": [
+    "{\"ts\": \"2027-01-15T08:10:00Z\", \"session\": \"tm-s00\", \"kind\": \"progress\", \"text\": \"step 0\"}",
+    "{\"ts\": \"2027-01-15T08:10:01Z\", \"session\": \"tm-s01\", \"kind\": \"progress\", \"text\": \"step 1\"}",
+    "{\"ts\": \"2027-01-15T08:10:02Z\", \"session\": \"tm-s02\", \"kind\": \"progress\", \"text\": \"step 2\"}",
+    "{\"ts\": \"2027-01-15T08:10:03Z\", \"session\": \"tm-s03\", \"kind\": \"progress\", \"text\": \"step 3\"}",
+    "{\"ts\": \"2027-01-15T08:10:04Z\", \"session\": \"tm-s04\", \"kind\": \"progress\", \"text\": \"step 4\"}",
+    "{\"ts\": \"2027-01-15T08:10:05Z\", \"session\": \"tm-s05\", \"kind\": \"progress\", \"text\": \"step 5\"}",
+    "{\"ts\": \"2027-01-15T08:10:06Z\", \"session\": \"tm-s06\", \"kind\": \"progress\", \"text\": \"step 6\"}",
+    "{\"ts\": \"2027-01-15T08:10:07Z\", \"session\": \"tm-s07\", \"kind\": \"progress\", \"text\": \"step 7\"}",
+    "{\"ts\": \"2027-01-15T08:10:08Z\", \"session\": \"tm-s08\", \"kind\": \"progress\", \"text\": \"step 8\"}",
+    "{\"ts\": \"2027-01-15T08:10:09Z\", \"session\": \"tm-s09\", \"kind\": \"progress\", \"text\": \"step 9\"}",
+    "{\"ts\": \"2027-01-15T08:10:10Z\", \"session\": \"tm-s10\", \"kind\": \"progress\", \"text\": \"step 10\"}",
+    "{\"ts\": \"2027-01-15T08:10:11Z\", \"session\": \"tm-s11\", \"kind\": \"progress\", \"text\": \"step 11\"}",
+    "{\"ts\": \"2027-01-15T08:10:12Z\", \"session\": \"tm-s12\", \"kind\": \"progress\", \"text\": \"step 12\"}",
+    "{\"ts\": \"2027-01-15T08:10:13Z\", \"session\": \"tm-s13\", \"kind\": \"progress\", \"text\": \"step 13\"}",
+    "{\"ts\": \"2027-01-15T08:10:14Z\", \"session\": \"tm-s14\", \"kind\": \"progress\", \"text\": \"step 14\"}",
+    "{\"ts\": \"2027-01-15T08:10:15Z\", \"session\": \"tm-s15\", \"kind\": \"progress\", \"text\": \"step 15\"}",
+    "{\"ts\": \"2027-01-15T08:10:16Z\", \"session\": \"tm-s16\", \"kind\": \"progress\", \"text\": \"step 16\"}",
+    "{\"ts\": \"2027-01-15T08:10:17Z\", \"session\": \"tm-s17\", \"kind\": \"progress\", \"text\": \"step 17\"}",
+    "{\"ts\": \"2027-01-15T08:10:18Z\", \"session\": \"tm-s18\", \"kind\": \"progress\", \"text\": \"step 18\"}",
+    "{\"ts\": \"2027-01-15T08:10:19Z\", \"session\": \"tm-s19\", \"kind\": \"progress\", \"text\": \"step 19\"}",
+    "{\"ts\": \"2027-01-15T08:10:20Z\", \"session\": \"tm-s20\", \"kind\": \"progress\", \"text\": \"step 20\"}",
+    "{\"ts\": \"2027-01-15T08:10:21Z\", \"session\": \"tm-s21\", \"kind\": \"progress\", \"text\": \"step 21\"}",
+    "{\"ts\": \"2027-01-15T08:10:22Z\", \"session\": \"tm-s22\", \"kind\": \"progress\", \"text\": \"step 22\"}",
+    "{\"ts\": \"2027-01-15T08:10:23Z\", \"session\": \"tm-s23\", \"kind\": \"progress\", \"text\": \"step 23\"}",
+    "{\"ts\": \"2027-01-15T08:10:24Z\", \"session\": \"tm-s24\", \"kind\": \"progress\", \"text\": \"step 24\"}"
+   ],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "DIGEST since start (25 held, 0 woke)\ntm-s00        held 1 progress (last: \"step 0\")\ntm-s01        held 1 progress (last: \"step 1\")\ntm-s02        held 1 progress (last: \"step 2\")\ntm-s03        held 1 progress (last: \"step 3\")\ntm-s04        held 1 progress (last: \"step 4\")\ntm-s05        held 1 progress (last: \"step 5\")\ntm-s06        held 1 progress (last: \"step 6\")\ntm-s07        held 1 progress (last: \"step 7\")\ntm-s08        held 1 progress (last: \"step 8\")\ntm-s09        held 1 progress (last: \"step 9\")\ntm-s10        held 1 progress (last: \"step 10\")\ntm-s11        held 1 progress (last: \"step 11\")\ntm-s12        held 1 progress (last: \"step 12\")\ntm-s13        held 1 progress (last: \"step 13\")\ntm-s14        held 1 progress (last: \"step 14\")\ntm-s15        held 1 progress (last: \"step 15\")\ntm-s16        held 1 progress (last: \"step 16\")\ntm-s17        held 1 progress (last: \"step 17\")\ntm-s18        held 1 progress (last: \"step 18\")\ntm-s19        held 1 progress (last: \"step 19\")\ntm-s20        held 1 progress (last: \"step 20\")\ntm-s21        held 1 progress (last: \"step 21\")\ntm-s22        held 1 progress (last: \"step 22\")\ntm-s23        held 1 progress (last: \"step 23\")\ntm-s24        held 1 progress (last: \"step 24\")\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "no-messages-file",
+   "argv": [
+    "--no-advance"
+   ],
+   "lines": [],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "DIGEST since start (0 held, 0 woke)\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "help",
+   "argv": [
+    "-h"
+   ],
+   "lines": [],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "usage: pm-digest.py [-h] [--since SINCE] [--no-advance] [--all]\n\nDigest of PM messages since the last wake.\n\noptions:\n  -h, --help     show this help message and exit\n  --since SINCE  last (default) or an ISO UTC time\n  --no-advance   read only; keep last_wake\n  --all          no 20-line cap\n",
+   "stderr": "",
+   "code": 0,
+   "state_after": null
+  },
+  {
+   "name": "bad-arg",
+   "argv": [
+    "--bogus"
+   ],
+   "lines": [],
+   "state": null,
+   "now": 1800000000.0,
+   "stdout": "",
+   "stderr": "usage: pm-digest.py [-h] [--since SINCE] [--no-advance] [--all]\npm-digest.py: error: unrecognized arguments: --bogus\n",
+   "code": 2,
+   "state_after": null
+  }
+ ]
+}
