@@ -771,7 +771,8 @@ async fn a_planted_yes_cannot_approve_a_wa_action_through_run_approved() {
         };
         let result = LiveRunner.run(&home, &action).await;
         assert_eq!(
-            files_under(&project.join("media")), 0,
+            files_under(&project.join("media")),
+            0,
             "{origin}: the planted yes approved the save: {result:?}"
         );
         let refused = match &result {

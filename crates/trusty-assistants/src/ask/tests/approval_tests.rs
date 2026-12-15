@@ -1057,13 +1057,15 @@ fn the_store_file_is_owner_only() {
 }
 
 /// Append a finished plain-ask turn reading `yes <id>` to `dir`'s turn log
-/// with `origin` exactly as written on the line, as an ask that is not the
-/// owner's would be logged after the proposal.
-fn plant_yes(dir: &tempfile::TempDir, origin: &str, id: &str) {
+/// with `origin` exactly as written on the line (`None`: no `origin` key),
+/// as an ask that is not the owner's would be logged after the proposal.
+fn plant_yes(dir: &tempfile::TempDir, origin: Option<&str>, id: &str) {
     let log = crate::ask::TurnLog::in_stores(&dir.path().join("ada").join(STORES_DIR));
     let record = crate::ask::TurnRecord::now(&format!("yes {id}"), "ok");
     let mut line = serde_json::to_value(record).expect("record");
-    line["origin"] = json!(origin);
+    if let Some(origin) = origin {
+        line["origin"] = json!(origin);
+    }
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(log.path())
@@ -1073,12 +1075,21 @@ fn plant_yes(dir: &tempfile::TempDir, origin: &str, id: &str) {
 
 // #12975: 2b criterion 12, only an owner turn's record counts as the owner's.
 /// A `yes <id>` logged after the proposal by a non-owner console ask, an MCP
-/// ask or a device-reported line is not an owner turn: the owner's own yes
-/// after it still grants once, and with only the planted record after the
-/// proposal nothing is granted.
+/// ask, a plan tick, a device-reported line or a line with no origin is not
+/// an owner turn: the owner's own yes after it still grants once, and with
+/// only the planted record after the proposal nothing is granted.
 #[test]
 fn a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn() {
-    for origin in ["chat", "mcp", "device-reported"] {
+    // #12975: a line with no origin and a `plan` line are not the owner's either.
+    let origins = [
+        Some("chat"),
+        Some("mcp"),
+        Some("device-reported"),
+        Some("plan"),
+        None,
+    ];
+    for origin in origins {
+        let label = origin.unwrap_or("no origin");
         let dir = tempfile::tempdir().expect("tempdir");
         let pending = drafted(&dir);
         plant_yes(&dir, origin, &pending.id);
@@ -1086,15 +1097,16 @@ fn a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn() {
         owner.turn = owner.turn.with_origin(OWNER);
         let granted = permission(&owner, MAIL, &pending.id, &mail()).map(|ok| ok.id);
         assert_eq!(
-            granted, Ok(pending.id.clone()),
-            "{origin}: the owner's own yes after a planted one grants"
+            granted,
+            Ok(pending.id.clone()),
+            "{label}: the owner's own yes after a planted one grants"
         );
         assert_eq!(
             permission(&owner, MAIL, &pending.id, &mail()),
             Err(Refused::Consumed {
                 id: pending.id.clone()
             }),
-            "{origin}: once"
+            "{label}: once"
         );
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1107,7 +1119,91 @@ fn a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn() {
             Err(Refused::NotApproved {
                 id: pending.id.clone()
             }),
-            "{origin}: the planted yes alone grants nothing"
+            "{label}: the planted yes alone grants nothing"
         );
     }
+}
+
+/// Append a plain-ask record of `question` to `home`'s turn log with
+/// `origin` as recorded; `None` writes a line with no origin.
+fn log_with_origin(home: &Path, origin: Option<AskOrigin>, question: &str) {
+    let mut record = crate::ask::TurnRecord::now(question, "ok");
+    record.origin = origin;
+    crate::ask::TurnLog::in_stores(&home.join(STORES_DIR))
+        .append(&record)
+        .expect("log a turn");
+}
+
+/// Store a proposal of [`mail`] in `ctx`'s thread at the position the
+/// unfiltered rule gave: every one of `turns` counted, the last one's hash as
+/// the anchor, as a build before the filter stored it; its id.
+fn store_unfiltered_proposal(ctx: &ApprovalCtx, turns: &[&str]) -> String {
+    let turns: Vec<String> = turns.iter().map(|t| (*t).to_string()).collect();
+    let (owner_turns, anchor_sha256) = position(&turns);
+    let id = "wa-0012975000".to_string();
+    let mut store = open_store(&ctx.home).expect("open the store");
+    store
+        .append(WriteRecord::Proposed {
+            v: WRITE_APPROVAL_RECORD_VERSION,
+            id: id.clone(),
+            at: "2026-12-01T00:00:00Z".into(),
+            kind: MAIL.into(),
+            payload_sha256: payload_hash(&mail()),
+            thread_id: ctx.turn.thread_id().to_string(),
+            instance: ctx.instance.clone(),
+            account: ctx.account.clone(),
+            display: "to: bob@example.com".into(),
+            owner_turns,
+            anchor_sha256,
+        })
+        .expect("store the proposal");
+    id
+}
+
+// #12975: a proposal whose position counted a turn from another channel is
+// refused once the filter drops that turn; a `cli`-only thread still grants.
+/// A pre-filter proposal counted a `chat` line and a line with no origin
+/// before the owner's proposing turn: the owner's next yes now finds fewer
+/// owner turns than the proposal holds, so it is refused as
+/// [`Refused::ThreadChanged`] and the store is left byte for byte as it was.
+/// The same proposal in a thread of only `cli` lines keeps its position, and
+/// the owner's yes grants it once.
+#[test]
+fn a_proposal_that_counted_a_non_owner_turn_is_refused_after_the_filter() {
+    const CONSOLE: &str = "Hi from the console";
+    const OLDER: &str = "A line from an older client";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let draft = at(&dir, DRAFT_ASK);
+    log_with_origin(&draft.home, Some(AskOrigin::Chat), CONSOLE);
+    log_with_origin(&draft.home, None, OLDER);
+    let id = store_unfiltered_proposal(&draft, &[CONSOLE, OLDER, DRAFT_ASK]);
+    log_turn(&draft, DRAFT_ASK, "Reply yes to send it.");
+    let before = std::fs::read(store_path(&draft.home)).expect("store");
+    let mut yes = at(&dir, "yes");
+    yes.turn = yes.turn.with_origin(OWNER);
+    assert_eq!(
+        permission(&yes, MAIL, &id, &mail()),
+        Err(Refused::ThreadChanged { id: id.clone() })
+    );
+    assert_eq!(
+        std::fs::read(store_path(&draft.home)).expect("store"),
+        before,
+        "a refused yes consumes nothing"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let draft = at(&dir, DRAFT_ASK);
+    log_with_origin(&draft.home, OWNER, CONSOLE);
+    let id = store_unfiltered_proposal(&draft, &[CONSOLE, DRAFT_ASK]);
+    log_turn(&draft, DRAFT_ASK, "Reply yes to send it.");
+    let mut yes = at(&dir, "yes");
+    yes.turn = yes.turn.with_origin(OWNER);
+    assert_eq!(
+        permission(&yes, MAIL, &id, &mail()).map(|ok| ok.id),
+        Ok(id.clone())
+    );
+    assert_eq!(
+        permission(&yes, MAIL, &id, &mail()),
+        Err(Refused::Consumed { id })
+    );
 }

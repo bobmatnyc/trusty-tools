@@ -249,7 +249,8 @@ pub fn is_yes(text: &str, id: &str) -> bool {
 /// key (none for the instance thread) whose recorded origin is an owner
 /// channel ([`AskOrigin::is_owner_channel`]: `cli` only), never its
 /// `answer`. A record with no origin or any other origin is dropped, so a
-/// proposal counted before this rule no longer matches and is refused. A
+/// proposal whose position counted such a record no longer matches and is
+/// refused. A
 /// `thr_<16 hex>` thread reads its file and keeps each turn's `text`, never
 /// its `reply`, and only when the owner started it (`owner` or `branch`);
 /// an Architect, task or event thread has no owner turns. Any other thread
@@ -260,6 +261,7 @@ pub fn is_yes(text: &str, id: &str) -> bool {
 /// `super::approval::tests::a_yes_in_an_architect_thread_never_grants`,
 /// `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`,
 /// `super::approval::tests::a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn`,
+/// `super::approval::tests::a_proposal_that_counted_a_non_owner_turn_is_refused_after_the_filter`,
 /// `crate::ask::tests::approved_write_tests::a_planted_yes_cannot_approve_a_wa_action_through_run_approved`.
 pub(crate) fn owner_turns(
     home: &Path,
