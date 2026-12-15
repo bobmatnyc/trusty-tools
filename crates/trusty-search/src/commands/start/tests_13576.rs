@@ -13,7 +13,6 @@
 //! `tests` so it reuses that module's fakes.
 //! Test: the tests below.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -172,10 +171,27 @@ fn is(sw: &SwitchableEmbedder, kind: SwitchableBackendKind, s: SwitchableBootstr
     active.kind == kind && active.bootstrap == s
 }
 
-/// `/health` as JSON for `state`.
+/// `/health` as JSON for `state`, read through the daemon socket. This file
+/// is in the binary crate, where the lib's `pub(crate)` `health_report` is out
+/// of reach; the socket serves the same body (#6285).
 async fn health(state: &SearchAppState) -> Value {
-    let resp = crate::service::server::health_report(OrchestratorArc::new(state.clone())).await;
-    serde_json::to_value(&resp).expect("serialize health")
+    let socket_dir = tempfile::tempdir().expect("create the socket dir");
+    let socket = socket_dir.path().join("ts.sock");
+    let bound = crate::service::socket::bind(&socket)
+        .await
+        .expect("bind the test socket");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(crate::service::socket::serve_until_shutdown(
+        bound,
+        OrchestratorArc::new(state.clone()),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    let client = crate::service::daemon_client::DaemonClient::at(&socket);
+    let body = client.health().await.expect("search.health failed");
+    drop(stop);
+    body
 }
 
 /// Python serves, its sidecar exits 0 once, and the supervisor restarts it:
