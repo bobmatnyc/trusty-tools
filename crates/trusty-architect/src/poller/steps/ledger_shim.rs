@@ -43,7 +43,8 @@ pub const SHIM_ALERT: &str = "ledger_shim";
 /// The shim's cadence, in seconds: the prototype's per-cycle run at 60 s.
 pub const SHIM_EVERY: f64 = 60.0;
 /// The shim's name on the [`ScriptSteps::due`] clock.
-const SHIM_STEP: &str = "ledger shim";
+// #12301 wire-3: `ledger_cycle` keeps the same cadence clock.
+pub(crate) const SHIM_STEP: &str = "ledger shim";
 /// The `poll-state.json` keys the shim's steps own.
 pub const SHIM_STATE_KEYS: [&str; 3] = ["morning_brief", "dream", "exited"];
 
@@ -84,7 +85,8 @@ pub fn shim_argv(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> Vec<String>
     v
 }
 
-/// The cycle's shim step at `now`: a run when due, else the last failures.
+/// The whole shim at `now`: a run when due, else the last failures.
+// #12301 wire-3: the cycle calls `ledger_cycle::ledger_step`, which runs only the Python steps here.
 pub fn ledger_shim_step(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
     if !steps.due(SHIM_STEP, SHIM_EVERY, now) {
         return ShimRun {
@@ -99,6 +101,17 @@ pub fn ledger_shim_step(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> Shim
 
 /// Runs the shim once; see the module docs.
 pub fn run_ledger_shim(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
+    run_ledger_shim_argv(steps, cfg, now, shim_argv(steps, cfg, now))
+}
+
+/// [`run_ledger_shim`] with the child's `argv` given.
+// #12301 wire-3: `ledger_cycle` starts the script for the Python steps only.
+pub(crate) fn run_ledger_shim_argv(
+    steps: &ScriptSteps<'_>,
+    cfg: &Config,
+    now: f64,
+    argv: Vec<String>,
+) -> ShimRun {
     let mut run = ShimRun::default();
     let sup = cfg.supervisor.clone();
     let fail = |run: &mut ShimRun, kind: &str, detail: String| {
@@ -116,7 +129,6 @@ pub fn run_ledger_shim(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimR
         );
         return run;
     }
-    let argv = shim_argv(steps, cfg, now);
     let out = match steps.runner.output(&argv, SHIM_TIMEOUT) {
         Ok(out) => out,
         Err(e) if e.kind() == io::ErrorKind::TimedOut => {

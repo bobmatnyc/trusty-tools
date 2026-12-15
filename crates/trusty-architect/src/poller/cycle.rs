@@ -59,7 +59,8 @@ use super::self_ctx_alerts::self_ctx_alerts;
 use super::self_refresh::self_refresh_fault_alerts;
 use super::slack::PushSender;
 use super::state::PollState;
-use super::steps::ledger_shim::ledger_shim_step;
+// #12301 wire-3: the Rust ledger steps, then the Python remainder.
+use super::steps::ledger_cycle::ledger_step;
 use super::steps::live_reminders::shadow_reminder_step;
 use super::steps::scripts::ScriptSteps;
 use super::steps::usage::{ProbeLauncher, probe_idle, usage_step};
@@ -316,12 +317,13 @@ pub fn collect<T: Tmux + ?Sized>(
     if let Some(steps) = s.steps.filter(|_| !s.dry_run) {
         log.extend(steps.run(now));
     }
-    // #11540: the ledger-bound steps run in Python, live or shadow (never in
-    // a dry run), every 60 s (#9779 review); a shim failure joins `failing`.
+    // #11540: the ledger-bound steps run live or shadow (never in a dry
+    // run), every 60 s (#9779 review); a step failure joins `failing`.
     laps.lap("scripts");
     let mut shim_failing = Vec::new();
     if let Some(steps) = s.steps.filter(|_| !s.dry_run || s.config.shadow) {
-        let shim = ledger_shim_step(steps, s.config, now);
+        // #12301 wire-3: the ported steps in Rust, the rest in fleet-poll-ledger.py.
+        let shim = ledger_step(steps, s.config, now);
         candidates.extend(shim.alerts);
         state.other.extend(shim.state);
         log.extend(shim.log);

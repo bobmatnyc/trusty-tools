@@ -2,7 +2,7 @@
 //!
 //! Why: the script's contract is its stdout object, one stderr line per failed
 //! step, its exit code and the files a shadow run writes; the port must keep
-//! every one while the ten step bodies stay Python (Decision F2).
+//! every one; #12301 wire-3 runs it in the cycle (Dt7 retired Decision F2).
 //! What: `tests/fixtures/fleet_poll_ledger/gen.py` ran the frozen
 //! `fleet-poll-ledger.py` from the Architect scripts at freeze
 //! `a0c198320b5f20b01194ef8771a703a51ccd77e0` (2026-12-07; the script's last
@@ -19,7 +19,7 @@
 //! dir is `{tmp}`. No `python3` is needed.
 //! Test: `fleet_poll_ledger_golden_replays_against_the_port`,
 //! `fleet_poll_ledger_golden_records_its_source`,
-//! `fleet_poll_ledger_is_unreachable_from_live_entry_points`.
+//! `fleet_poll_ledger_is_reached_only_through_the_ledger_cycle`.
 #![cfg(unix)]
 
 mod golden_source;
@@ -495,11 +495,30 @@ fn names_port(code: &str) -> bool {
     })
 }
 
+/// #12301 wire-3: the files that may name the port; the cycle reaches it only through them.
+const WIRED: [&str; 2] = [
+    "poller/steps/ledger_cycle.rs",
+    "poller/steps/ledger_fleet.rs",
+];
+
+// #12301 wire-3: renamed from the unreachable-from-live-entry-points pin;
+// the cycle now runs the port, so the pin names its only callers instead.
 #[test]
-fn fleet_poll_ledger_is_unreachable_from_live_entry_points() {
+fn fleet_poll_ledger_is_reached_only_through_the_ledger_cycle() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let port = src.join("poller/steps/ledger_run.rs");
     let decl = src.join("poller/steps/mod.rs");
+    let wired: Vec<PathBuf> = WIRED.iter().map(|w| src.join(w)).collect();
+    let cycle = std::fs::read_to_string(src.join("poller/cycle.rs"))
+        .unwrap_or_else(|e| panic!("read cycle.rs: {e}"));
+    assert!(
+        cycle.contains("steps::ledger_cycle::ledger_step"),
+        "the cycle runs the ledger steps through ledger_cycle"
+    );
+    assert!(
+        !cycle.contains("ledger_shim_step"),
+        "the cycle no longer runs the whole Python shim"
+    );
     assert!(
         port.is_file(),
         "the port lives at src/poller/steps/ledger_run.rs"
@@ -520,7 +539,7 @@ fn fleet_poll_ledger_is_unreachable_from_live_entry_points() {
     );
     let offenders: Vec<String> = files
         .iter()
-        .filter(|p| **p != port)
+        .filter(|p| **p != port && !wired.contains(*p))
         .filter(|p| {
             // #12301: an unreadable source fails the guard, never passes it.
             let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
@@ -544,6 +563,11 @@ fn fleet_poll_ledger_is_unreachable_from_live_entry_points() {
         .collect();
     assert!(
         offenders.is_empty(),
-        "live callers of the ledger_run port (#12301): {offenders:?}"
+        "callers of the ledger_run port outside {WIRED:?} (#12301): {offenders:?}"
     );
+    for w in &wired {
+        let code =
+            std::fs::read_to_string(w).unwrap_or_else(|e| panic!("read {}: {e}", w.display()));
+        assert!(names_port(&code), "{} runs the port", w.display());
+    }
 }
