@@ -38,31 +38,34 @@ pub const STORE_SUBDIR: &str = "local/owner-queue";
 /// The page directory under the console data directory.
 pub const PAGE_SUBDIR: &str = "architect-dashboard-page";
 
-/// The page the console serves: the repo copy under
-/// `python/trusty-architect/templates/dashboard/`, embedded as it is. Each
+/// The page the console serves: the crate-local copy under
+/// `src/assets/architect-dashboard/`, embedded as it is. #13390: the copy sits
+/// inside the crate so the packaged `.crate` compiles with the feature; the
+/// drift gate `scripts/check_architect_subproject.sh` keeps it byte-identical
+/// to `python/trusty-architect/templates/dashboard/`. Each
 /// entry is its path under the page directory and its bytes. `mermaid.min.js`
 /// is not in the repo copy; the dashboard falls back to the Architect's own
 /// `local/artifacts/owner-queue/vendor`.
 pub const PAGE_FILES: [(&str, &[u8]); 5] = [
     (
         "index.html",
-        include_bytes!("../../../python/trusty-architect/templates/dashboard/index.html"),
+        include_bytes!("assets/architect-dashboard/index.html"),
     ),
     (
         "live.html",
-        include_bytes!("../../../python/trusty-architect/templates/dashboard/live.html"),
+        include_bytes!("assets/architect-dashboard/live.html"),
     ),
     (
         "tokens.css",
-        include_bytes!("../../../python/trusty-architect/templates/dashboard/tokens.css"),
+        include_bytes!("assets/architect-dashboard/tokens.css"),
     ),
     (
         "vendor/marked.umd.js",
-        include_bytes!("../../../python/trusty-architect/templates/dashboard/vendor/marked.umd.js"),
+        include_bytes!("assets/architect-dashboard/vendor/marked.umd.js"),
     ),
     (
         "vendor/purify.min.js",
-        include_bytes!("../../../python/trusty-architect/templates/dashboard/vendor/purify.min.js"),
+        include_bytes!("assets/architect-dashboard/vendor/purify.min.js"),
     ),
 ];
 

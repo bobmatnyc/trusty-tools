@@ -128,6 +128,8 @@ plant() { # $1 = case name; mutates $WORK/<case_dir>, a copy of the clean tree
     unpaired) printf 'no source\n' >"$t/crates/trusty-mpm/src/assets/architect/scripts/extra.py" ;;
     # #9997: a content skill with no sub-project source is unguarded too.
     unpaired-skill) printf 'no source\n' >"$t/content/instructions/architect/skills/extra.md" ;;
+    # #13390: a file in the console's page copy with no pair is unguarded too.
+    unpaired-console) printf 'no source\n' >"$t/crates/trusty-console/src/assets/architect-dashboard/extra.js" ;;
     empty) rm -rf "$sub" && mkdir -p "$sub" ;;
     # #11370: a monolith over the 500-SLOC cap beside the split modules it was
     # split into (the 2026-11-15 layout); the clean tree already holds
@@ -159,6 +161,7 @@ drift${TAB}DRIFT
 shipped-missing${TAB}DRIFT
 unpaired${TAB}UNPAIRED
 unpaired-skill${TAB}UNPAIRED
+unpaired-console${TAB}UNPAIRED
 empty${TAB}EMPTY
 hybrid${TAB}HYBRID
 hybrid-assets${TAB}HYBRID"
