@@ -1149,3 +1149,75 @@ async fn recycle_retires_the_old_sidecar_without_a_crash_cycle_13576() {
     assert!(client.embed_batch(vec!["after".into()]).await.is_ok());
     handle.shutdown().await;
 }
+
+/// A mock that answers its startup probe, then waits for a `quit` file and
+/// exits 0, leaving a background `sleep` holding its stdout so only
+/// `child.wait()` sees the exit. With a `hang` file it never answers, like
+/// `write_mock`; the hanging run's pid goes to `hang.pids`.
+fn write_mock_quits_clean() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let path = dir.path().join("mock-embedderd-quits-clean.sh");
+    // See #10248
+    crate::exec_stub::write_executable(
+        &path,
+        r#"#!/bin/sh
+here=$(dirname "$0")
+[ -e "$here/hang" ] && { echo $$ >> "$here/hang.pids"; exec sleep 600; }
+IFS= read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+[ -n "$id" ] || id=1
+printf '{"jsonrpc":"2.0","result":{"embeddings":[[0.1]]},"id":%s}\n' "$id"
+while [ ! -e "$here/quit" ]; do sleep 0.05; done
+sleep 5 </dev/null 2>/dev/null &
+exit 0
+"#,
+    )
+    .expect("write mock script");
+    (dir, path)
+}
+
+/// #13576 guard: an old sidecar that exits 0 while its recycle replacement is
+/// still starting ends supervision exactly as before #13576 — no respawn, no
+/// crash cycle, `terminated` and `has_given_up` both false. `max_restarts: 0`
+/// makes a counted crash visible: it would give up and set `terminated`.
+/// Passes on the pre-fix code; fails on a fix that counts this exit.
+#[tokio::test]
+async fn recycle_old_sidecar_clean_exit_mid_replacement_stops_as_before_13576() {
+    let (dir, binary) = write_mock_quits_clean();
+    let mut recycle = quiet_recycle();
+    recycle.footprint_ceiling_mb = 100;
+    let (supervisor, _client_slot, pid_slot) =
+        EmbedderSupervisor::spawn_stdio(binary, config(recycle))
+            .await
+            .expect("spawn_stdio");
+    assert!(pid_slot.load(Ordering::Acquire) > 0);
+    std::fs::write(dir.path().join("hang"), b"").expect("write hang marker");
+    let stats = Arc::new(RecycleStats::new());
+    let supervisor = supervisor.with_recycle_hooks(hooks_reading(200, &stats));
+    let terminated = supervisor.terminated_signal();
+    let handle = supervisor.start_supervisor_task();
+
+    // The first judged check starts a replacement that hangs on its probe.
+    let pids = dir.path().join("hang.pids");
+    assert!(
+        wait_until(5, || pids.exists()).await,
+        "no recycle replacement was started"
+    );
+    // A respawn after the old sidecar's exit would now succeed.
+    std::fs::remove_file(dir.path().join("hang")).expect("remove hang marker");
+    std::fs::write(dir.path().join("quit"), b"").expect("write quit marker");
+
+    assert!(
+        wait_until(5, || pid_slot.load(Ordering::Acquire) == 0).await,
+        "the old sidecar's clean exit was never observed"
+    );
+    // Past the 2 s crash back-off a counted exit would have respawned after.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert_eq!(pid_slot.load(Ordering::Acquire), 0, "no respawn");
+    assert!(
+        !terminated.load(Ordering::Acquire),
+        "no crash-cycle give-up"
+    );
+    assert!(!handle.has_given_up(), "no crash-cycle give-up");
+    handle.shutdown().await;
+}
