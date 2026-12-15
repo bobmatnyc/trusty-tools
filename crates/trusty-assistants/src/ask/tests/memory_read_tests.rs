@@ -20,7 +20,7 @@ use trusty_code::mcp::composed_name;
 
 use super::connector_scope_tests::{fixture, global, home};
 use super::{Scripted, text, tool_call};
-use crate::ask::memory_read::READ_FAILED;
+use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
@@ -630,5 +630,288 @@ fn the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule() {
         assert!(prompt.contains(MEMORY_WORDS), "{origin:?}: {prompt}");
         let rest = prompt.replacen(MEMORY_WORDS, "", 1).to_lowercase();
         assert!(!rest.contains("palace"), "{origin:?}: {prompt}");
+    }
+}
+
+/// An own-palace fact a recall may return (#13523).
+const OWN_FACT: &str = "Parking spot is B12";
+/// A second own-palace fact (#13523).
+const OWN_FACT_2: &str = "Locker code is 4417";
+/// A ruling the daemon folds in from the `supervisor` palace when
+/// `TRUSTY_MEMORY_RULINGS_PALACES=supervisor` (#13523).
+const FOREIGN_RULING: &str = "SUPERVISOR-RULING never merge a red check";
+
+/// A `trusty-memory` fixture under `dir` serving the palace reads, whose every
+/// `tools/call` answers `payload` as its one text frame, the way the daemon
+/// frames a tool result (#13523).
+fn answering_server(dir: &Path, payload: &str) -> super::connector_scope_tests::Fixture {
+    assert!(!payload.contains(['%', '\'']), "printf-unsafe payload");
+    let memory = memory_server(dir);
+    // The JSON string literal of `payload`, each backslash doubled for printf.
+    let literal = serde_json::to_string(payload).expect("a string serializes");
+    let escaped = literal[1..literal.len() - 1].replace('\\', "\\\\");
+    let script = std::fs::read_to_string(&memory.script).expect("read the fixture");
+    let script = script.replace("fixture ok", &escaped);
+    trusty_common::exec_stub::write_executable(&memory.script, script).expect("rewrite");
+    std::process::Command::new(&memory.script)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("warm the fixture");
+    memory
+}
+
+/// One recall row in the shape `serialize_recall` writes (#13536); `palace_id`
+/// is left out when `None`.
+fn hit(palace_id: Option<Value>, content: &str) -> Value {
+    let mut row = json!({
+        "drawer_id": format!("drawer-{}", content.len()),
+        "content": content,
+        "score": 0.9,
+        "layer": 2,
+        "tags": [],
+        "importance": 0.5,
+        "drawer_type": "fact",
+        "access_count": 0,
+        "accumulated_boost": 0.0,
+        "last_accessed_at": null,
+    });
+    if let (Some(palace_id), Some(map)) = (palace_id, row.as_object_mut()) {
+        map.insert("palace_id".into(), palace_id);
+    }
+    row
+}
+
+/// The JSON page inside a fenced tool reply.
+fn page_of(reply: &str) -> Value {
+    serde_json::from_str(fenced_body(reply))
+        .unwrap_or_else(|e| panic!("not a JSON page ({e}): {reply}"))
+}
+
+/// The `content` of each hit on `page`, in order.
+fn contents(page: &Value) -> Vec<&str> {
+    page["results"]
+        .as_array()
+        .expect("a results array")
+        .iter()
+        .map(|h| h["content"].as_str().unwrap_or_default())
+        .collect()
+}
+
+/// One `memory_recall` of `payload` by home `home-a` (own palace `a-notes`):
+/// the reply, whether it was an error, and the captured log.
+async fn recall_of(payload: &str) -> (String, bool, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = answering_server(tmp.path(), payload);
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let calls = vec![(
+        composed_name(MEMORY, "memory_recall"),
+        json!({ "query": "plans" }),
+    )];
+    let (mut replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(flags.len(), 1, "{log}");
+    (replies.remove(0), flags[0], log)
+}
+
+/// Why: #13523 criteria 1, 2, 7 and 9 — with
+/// `TRUSTY_MEMORY_RULINGS_PALACES=supervisor` the daemon folds a `supervisor`
+/// ruling into an own-palace recall and names its source palace (#13536). The
+/// ask returned the result unchanged, so the foreign ruling reached the model.
+/// Only own hits reach it now, in order; every other envelope field is kept,
+/// and the shortened page is not reported as complete.
+#[tokio::test]
+async fn a_folded_ruling_from_another_palace_never_reaches_the_assistant() {
+    let payload = json!({
+        "palace": "a-notes",
+        "query": "plans",
+        "results": [
+            hit(Some(json!("a-notes")), OWN_FACT),
+            hit(Some(json!("supervisor")), FOREIGN_RULING),
+            hit(Some(json!("a-notes")), OWN_FACT_2),
+        ],
+        "dropped_below_floor": 1,
+        "truncated": true,
+        "returned": 3,
+        "withheld": 2,
+        "truncation_notice": "2 of 5 hits were withheld; full: true retrieves the rest.",
+    });
+
+    let (reply, is_error, _) = recall_of(&payload.to_string()).await;
+
+    assert!(!reply.contains(FOREIGN_RULING), "a foreign ruling: {reply}");
+    assert!(!reply.contains("supervisor"), "a foreign palace: {reply}");
+    assert!(!is_error, "{reply}");
+    let page = page_of(&reply);
+    assert_eq!(contents(&page), [OWN_FACT, OWN_FACT_2], "{reply}");
+    for key in ["palace", "query", "dropped_below_floor", "withheld"] {
+        assert_eq!(page[key], payload[key], "{key}: {reply}");
+    }
+    assert_eq!(page["truncation_notice"], payload["truncation_notice"]);
+    assert_eq!(page["truncated"], json!(true), "{reply}");
+    assert_eq!(page["returned"], json!(2), "{reply}");
+}
+
+/// Why: #13523 criterion 3 — fail closed: a hit whose `palace_id` is
+/// missing, `null` or not a string is dropped. The dropped count is logged at
+/// warn, and no log line carries any hit's content.
+#[tokio::test]
+async fn a_hit_without_a_string_palace_id_is_dropped_and_counted_without_its_content() {
+    let malformed = ["NO-PALACE-ROW", "NULL-PALACE-ROW", "NUMBER-PALACE-ROW"];
+    let malformed_2 = "OBJECT-PALACE-ROW-WITH-A-LONGER-NAME";
+    let payload = json!({
+        "palace": "a-notes",
+        "query": "plans",
+        "results": [
+            hit(None, malformed[0]),
+            hit(Some(Value::Null), malformed[1]),
+            hit(Some(json!(7)), malformed[2]),
+            hit(Some(json!({ "id": "a-notes" })), malformed_2),
+            hit(Some(json!("a-notes")), OWN_FACT),
+        ],
+        "dropped_below_floor": 0,
+        "truncated": false,
+    });
+
+    let (reply, is_error, log) = recall_of(&payload.to_string()).await;
+
+    assert!(!is_error, "{reply}");
+    assert_eq!(contents(&page_of(&reply)), [OWN_FACT], "{reply}");
+    let warned = log
+        .lines()
+        .any(|l| l.contains("WARN") && l.contains("#13523") && l.contains("unattributed=4"));
+    assert!(warned, "no dropped-hit count at warn:\n{log}");
+    for content in malformed.into_iter().chain([malformed_2, OWN_FACT]) {
+        assert!(!log.contains(content), "`{content}` was logged:\n{log}");
+    }
+}
+
+/// Why: #13523 criterion 6 — a recall whose every hit is foreign is a valid
+/// empty page, not an error, and it is not reported as complete.
+#[tokio::test]
+async fn a_recall_whose_every_hit_is_foreign_is_an_empty_page_not_an_error() {
+    let payload = json!({
+        "palace": "a-notes",
+        "query": "plans",
+        "results": [hit(Some(json!("supervisor")), FOREIGN_RULING)],
+        "dropped_below_floor": 0,
+        "truncated": false,
+    });
+
+    let (reply, is_error, _) = recall_of(&payload.to_string()).await;
+
+    assert!(!is_error, "{reply}");
+    let page = page_of(&reply);
+    assert_eq!(page["results"], json!([]), "{reply}");
+    assert_eq!(page["palace"], json!("a-notes"), "{reply}");
+    assert_eq!(page["truncated"], json!(true), "{reply}");
+}
+
+/// Why: #13523 criterion 5 — a recall result that is not JSON, or carries no
+/// hits array, cannot be checked, so it fails as the plain read-failed lead;
+/// its raw text never reaches the model.
+#[tokio::test]
+async fn a_recall_result_with_no_hits_array_fails_and_never_passes_through() {
+    let cases = [
+        ("fixture ok".to_string(), "fixture ok"),
+        (
+            json!({ "palace": "a-notes", "notes": [FOREIGN_RULING] }).to_string(),
+            FOREIGN_RULING,
+        ),
+        (
+            json!({ "palace": "a-notes", "results": FOREIGN_RULING }).to_string(),
+            FOREIGN_RULING,
+        ),
+        (
+            json!([hit(Some(json!("a-notes")), FOREIGN_RULING)]).to_string(),
+            FOREIGN_RULING,
+        ),
+    ];
+    for (payload, raw) in &cases {
+        let (reply, is_error, _) = recall_of(payload).await;
+
+        let lead = assert_plain_error(&reply, is_error, &["a-notes"], raw);
+        assert_eq!(lead, READ_FAILED.to_lowercase(), "{payload}");
+    }
+}
+
+/// Why: #13523 — the filter is for reads that return recall hits; the reads
+/// that do not (`memory_list`, `kg_query`, `kg_list_subjects`) keep returning
+/// the server's result as it stands.
+#[tokio::test]
+async fn reads_that_return_no_recall_hits_pass_through_unfiltered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let payload = json!({
+        "palace": "a-notes",
+        "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
+        "truncated": false,
+    })
+    .to_string();
+    let memory = answering_server(tmp.path(), &payload);
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let plain = ["memory_list", "kg_query", "kg_list_subjects"];
+    let calls: Vec<(String, Value)> = plain
+        .iter()
+        .map(|tool| (composed_name(MEMORY, tool), json!({})))
+        .collect();
+
+    let (replies, flags) = with_error_flags(tool_replies(a, &servers, &calls)).await;
+
+    assert_eq!(replies.len(), plain.len(), "{replies:?}");
+    for (reply, is_error) in replies.iter().zip(&flags) {
+        assert!(!is_error, "{reply}");
+        assert_eq!(fenced_body(reply), payload);
+    }
+}
+
+/// Why: #13523 criterion 4 — with no resolvable own palace there is nothing
+/// to filter against, so every read is refused as memory-unavailable before
+/// the call, even against a server that would answer an own hit.
+#[tokio::test]
+async fn an_unresolvable_own_palace_refuses_before_any_result_is_filtered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let payload = json!({
+        "palace": "a-notes",
+        "query": "plans",
+        "results": [hit(Some(json!("a-notes")), OWN_FACT)],
+    });
+    let memory = answering_server(tmp.path(), &payload.to_string());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    std::fs::write(a.config_path(), "[memory]\npalace = \"../home-b\"\n").unwrap();
+    let calls: Vec<(String, Value)> = PALACE_READS
+        .iter()
+        .map(|tool| (composed_name(MEMORY, tool), json!({ "query": "plans" })))
+        .collect();
+
+    let (replies, flags) = with_error_flags(tool_replies(a, &servers, &calls)).await;
+
+    assert_eq!(replies.len(), PALACE_READS.len(), "{replies:?}");
+    for (reply, is_error) in replies.iter().zip(&flags) {
+        let lead = assert_plain_error(reply, *is_error, &["home-a", "home-b"], OWN_FACT);
+        assert_eq!(lead, MEMORY_UNAVAILABLE.to_lowercase(), "{reply}");
+    }
+    assert_eq!(
+        memory.calls(),
+        "",
+        "a memory read ran without an own palace"
+    );
+}
+
+/// Why: #13523 — the filter skips only the reads named as returning no recall
+/// hits; any other read, including one added to `MEMORY_READ_TOOLS` later
+/// such as `memory_recall_deep`, is filtered by default.
+#[test]
+fn only_reads_named_as_not_hit_lists_skip_the_filter() {
+    use crate::ask::memory_read::MEMORY_READ_TOOLS;
+    use crate::ask::own_hits::{NOT_HIT_LISTS, is_hit_list};
+
+    for tool in NOT_HIT_LISTS {
+        assert!(MEMORY_READ_TOOLS.contains(tool), "{tool} is not a read");
+        assert!(!is_hit_list(&composed_name(MEMORY, tool)), "{tool}");
+    }
+    for tool in ["memory_recall", "memory_recall_deep", "a_future_read"] {
+        assert!(is_hit_list(&composed_name(MEMORY, tool)), "{tool}");
     }
 }

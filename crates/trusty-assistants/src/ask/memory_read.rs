@@ -16,6 +16,8 @@
 //! #13470: an own palace that does not exist yet (the assistant never saved)
 //! reads as empty ([`NO_MEMORIES_YET`]); the read creates nothing.
 //! #13439: every other error reaches the model through [`plain_error`].
+//! #13523: a successful recall keeps only the hits whose `palace_id` is the
+//! own palace ([`super::own_hits`]).
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -172,6 +174,38 @@ pub struct MemoryReadTool {
     inner: Arc<ToolRegistry>,
 }
 
+impl MemoryReadTool {
+    /// `result` of a successful read, held to `own` when it is a hit list.
+    ///
+    /// Why: #13523 — a recall folds in rulings from other palaces.
+    /// What: a read named in [`super::own_hits::NOT_HIT_LISTS`] passes
+    /// unchanged; any other keeps only own hits, logging the dropped counts
+    /// (never hit content) at warn. A result it cannot read is
+    /// [`READ_FAILED`], its text not logged.
+    /// Test: `super::tests::memory_read_tests::a_folded_ruling_from_another_palace_never_reaches_the_assistant`,
+    /// `super::tests::memory_read_tests::reads_that_return_no_recall_hits_pass_through_unfiltered`.
+    fn own_hits_only(&self, own: &str, result: ToolResult) -> ToolResult {
+        if !super::own_hits::is_hit_list(&self.name) {
+            return result;
+        }
+        match super::own_hits::keep_own(own, result.content()) {
+            Ok((page, dropped)) => {
+                if dropped.foreign + dropped.unattributed > 0 {
+                    tracing::warn!(
+                        tool = %self.name,
+                        foreign = dropped.foreign,
+                        unattributed = dropped.unattributed,
+                        "#13523: ask: memory read dropped hits not from the own palace"
+                    );
+                }
+                ToolResult::ok(page)
+            }
+            // #13523: fail closed; the raw result is neither shown nor logged.
+            Err(reason) => plain_error(&self.name, READ_FAILED, reason),
+        }
+    }
+}
+
 #[async_trait]
 impl ToolExecutor for MemoryReadTool {
     fn name(&self) -> &str {
@@ -184,7 +218,8 @@ impl ToolExecutor for MemoryReadTool {
 
     /// Refuse without an own palace or with another palace; else forward.
     /// A missing own palace reads as [`NO_MEMORIES_YET`] (#13470); every
-    /// other error is a [`plain_error`] (#13439).
+    /// other error is a [`plain_error`] (#13439). #13523: a recall-hit
+    /// result keeps only own-palace hits ([`super::own_hits::keep_own`]).
     /// Test: `super::tests::memory_read_tests` — the whole module.
     async fn execute(&self, args: Value) -> ToolResult {
         let own = match self.own.as_ref() {
@@ -201,7 +236,8 @@ impl ToolExecutor for MemoryReadTool {
             Ok(args) => {
                 let result = self.inner.dispatch(&self.name, args).await;
                 if !result.is_error() {
-                    return result;
+                    // #13523: another palace's hits never reach the assistant.
+                    return self.own_hits_only(own, result);
                 }
                 // #13470: no palace until the first save; a read finds nothing.
                 if is_own_palace_missing(result.content(), own) {
