@@ -153,7 +153,8 @@ pub(crate) fn last_line(line: &str) -> ViewsError {
 /// `SPACE` + base 34. A non-string is the `TypeError` the slice raises.
 /// Test: `briefs_matches_python_goldens` (`mark-base34`, `mark-id-not-hex`, `mark-id-loose-hex`).
 // #12294: was `int(v[-4:], 16)` only, which misread base-34 ids.
-fn number(v: &PyValue) -> Result<i64, ViewsError> {
+// #12717: crate-visible so the served routes skip a row it cannot read.
+pub(crate) fn number(v: &PyValue) -> Result<i64, ViewsError> {
     let b34 = |d: &str| {
         grammar::b34(d)
             .map(i64::from)

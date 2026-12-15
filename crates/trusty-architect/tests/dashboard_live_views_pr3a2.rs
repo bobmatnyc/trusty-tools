@@ -211,8 +211,10 @@ fn brief_rows_skip_malformed_registry_lines() {
     // #12717 ruling: a malformed registry line is skipped, where the script
     // raised. Each line below raised before: not JSON, a non-string `path`,
     // a non-string `created` (on a brief only the registry lists), a
-    // `replaces` that is not iterable, and a non-string `id` in the media id
-    // sync's registry. The rows must equal the golden, which has none of them.
+    // `replaces` that is not iterable, an `id` the marking cannot number
+    // ("brief-001", "hello") on a real file, and a non-string `id` in the
+    // media id sync's registry. The rows must equal the golden, which has
+    // none of them.
     let g = golden();
     let (_d, root, views) = setup(&g, &|r| {
         std::fs::write(r.join("alpha/deliver/extra.md"), "# Extra\n").expect("extra");
@@ -225,6 +227,8 @@ fn brief_rows_skip_malformed_registry_lines() {
             "\"created\": [\"x\"]}\n",
             "{\"id\": \"MB0a09\", \"project\": \"alpha\", \"path\": \"deliver/extra.md\", ",
             "\"replaces\": 7}\n",
+            "{\"id\": \"brief-001\", \"project\": \"alpha\", \"path\": \"deliver/extra.md\"}\n",
+            "{\"id\": \"hello\", \"project\": \"alpha\", \"path\": \"deliver/extra.md\"}\n",
         ));
         std::fs::write(&reg, text).expect("registry");
         std::fs::create_dir_all(r.join("tree/briefs")).expect("sync registry dir");

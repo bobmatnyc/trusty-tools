@@ -156,8 +156,9 @@ pub(crate) fn read_registry_usable(registry: &Path) -> Result<Vec<PyValue>, Stri
 
 /// A registry row the brief listing, the owner and replacement marking and
 /// the media id sync can read without raising: an object whose `id` is a
-/// string (a well-formed number when id-like), and whose `path`, `created`
-/// and `replaces`, when set, have the types those steps read.
+/// string the view's `number` reads (a listed registry row's `id` becomes its
+/// `brief_id`, which the marking numbers), and whose `path`, `created` and
+/// `replaces`, when set, have the types those steps read.
 /// Test: `usable_row_rejects_what_the_listing_cannot_read`.
 pub(crate) fn usable_row(r: &PyValue) -> bool {
     if !matches!(r, PyValue::Dict(_)) {
@@ -165,7 +166,10 @@ pub(crate) fn usable_row(r: &PyValue) -> bool {
     }
     let set = |k: &str| crate::pyval::get(r, k).filter(|v| crate::pyval::truthy(v));
     let id_ok = match crate::pyval::get(r, "id") {
-        Some(PyValue::Str(id)) => !id_like(id, false) || try_number(id).is_ok(),
+        // #12717: the view's own `number`, so "brief-001" or "hello" cannot 500 the marking.
+        Some(v @ PyValue::Str(id)) => {
+            id.is_empty() || crate::dashboard::views::briefs::number(v).is_ok()
+        }
         _ => false,
     };
     id_ok
