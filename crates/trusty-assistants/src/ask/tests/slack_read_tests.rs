@@ -11,10 +11,11 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{tool_names, unbound};
+use crate::ask::slack_channels::SlackReadScope;
 use crate::ask::slack_read::{
-    MAX_LIST_PAGES, SLACK_READ_TOOLS, SLACK_SERVER, checked_output, is_dm_entry,
+    ALLOWLIST_TOOLS, MAX_LIST_PAGES, SLACK_READ_TOOLS, SLACK_SERVER, checked_output, is_dm_entry,
 };
-use crate::ask::tools::read_only_view;
+use crate::ask::tools::{read_only_view, read_only_view_with_slack};
 
 const LINK: &str = "https://example.slack.com/archives/C1/p1700000000000100";
 
@@ -42,6 +43,14 @@ impl ToolExecutor for Fake {
 /// The ask view of a scratch registry holding `tools` (`(tool, reply)`), and
 /// each tool's call log.
 fn view(tools: &[(&str, Value)]) -> (ToolRegistry, Vec<Arc<Mutex<Vec<Value>>>>) {
+    view_in(SlackReadScope::Unrestricted, tools)
+}
+
+/// [`view`] with the Slack reads held to `scope` (#13538).
+fn view_in(
+    scope: SlackReadScope,
+    tools: &[(&str, Value)],
+) -> (ToolRegistry, Vec<Arc<Mutex<Vec<Value>>>>) {
     let mut scratch = ToolRegistry::new();
     let mut loaded = Vec::new();
     let mut logs = Vec::new();
@@ -56,10 +65,15 @@ fn view(tools: &[(&str, Value)]) -> (ToolRegistry, Vec<Arc<Mutex<Vec<Value>>>>) 
         loaded.push(name);
         logs.push(calls);
     }
-    (
-        read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into())).0,
-        logs,
-    )
+    let view = read_only_view_with_slack(
+        &scratch,
+        &loaded,
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+        scope,
+    );
+    (view.0, logs)
 }
 
 async fn call(registry: &ToolRegistry, tool: &str, args: Value) -> Result<Value, String> {
@@ -191,20 +205,37 @@ fn a_read_without_permalinks_is_refused() {
     assert!(checked_output("slack_list_channels", "{}").is_err());
 }
 
+/// #13538: also with a `[slack_read]` table, which narrows the set to the
+/// two channel reads, and with a refused table, which offers the same two.
 #[test]
 fn slack_tools_are_wrapped_and_a_send_tool_is_not_registered() {
     let all = trusty_channels::slack::tools::TOOL_NAMES;
     let tools: Vec<(&str, Value)> = all.iter().map(|t| (*t, json!({}))).collect();
-    let (registry, _) = view(&tools);
-    let mut expected: Vec<String> = SLACK_READ_TOOLS
-        .iter()
-        .map(|t| composed_name(SLACK_SERVER, t))
-        .collect();
-    expected.sort();
-    assert_eq!(tool_names(&registry), expected);
-    assert!(!registry.contains(&composed_name(SLACK_SERVER, "slack_send_message")));
-    // #12453: a canvas shared only in a DM cannot be told apart yet.
-    assert!(!registry.contains(&composed_name(SLACK_SERVER, "slack_read_canvas")));
+    let listed = SlackReadScope::Channels(["CALLOWED".to_string()].into());
+    let refused = SlackReadScope::Refused("`slack_read` is not a table".into());
+    for (scope, offered) in [
+        (SlackReadScope::Unrestricted, SLACK_READ_TOOLS),
+        (listed, ALLOWLIST_TOOLS),
+        (refused, ALLOWLIST_TOOLS),
+    ] {
+        let case = format!("{scope:?}");
+        let (registry, _) = view_in(scope, &tools);
+        let mut expected: Vec<String> = offered
+            .iter()
+            .map(|t| composed_name(SLACK_SERVER, t))
+            .collect();
+        expected.sort();
+        assert_eq!(tool_names(&registry), expected, "{case}");
+        assert!(
+            !registry.contains(&composed_name(SLACK_SERVER, "slack_send_message")),
+            "{case}"
+        );
+        // #12453: a canvas shared only in a DM cannot be told apart yet.
+        assert!(
+            !registry.contains(&composed_name(SLACK_SERVER, "slack_read_canvas")),
+            "{case}"
+        );
+    }
 }
 
 // See #12453: the scripted channel walk and the real slack-mcp projections.

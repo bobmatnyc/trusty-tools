@@ -83,6 +83,8 @@ mod approved_write_decline_tests;
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
+// #13538: the per-instance `[slack_read]` channel allowlist.
+mod slack_allowlist_tests;
 // #12841: a request built on a named document searches the OKG first.
 mod source_lookup_tests;
 // #12860: a source label must name a known source.
