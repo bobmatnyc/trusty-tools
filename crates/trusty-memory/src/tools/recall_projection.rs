@@ -313,21 +313,26 @@ pub(crate) fn serialize_recall(
 ) -> Value {
     let payload: Vec<Value> = hits
         .iter()
-        .map(|AttributedHit { palace_id, result: r }| {
-            with_access(
-                json!({
-                    "palace_id": palace_id,
-                    "drawer_id": r.drawer.id.to_string(),
-                    "content":   r.drawer.content(),
-                    "score":     r.score,
-                    "layer":     r.layer,
-                    "tags":      project_tags(&r.drawer.tags, projection.include_creator_tags),
-                    "importance": r.drawer.importance,
-                    "drawer_type": r.drawer.drawer_type.as_str(),
-                }),
-                &r.drawer,
-            )
-        })
+        .map(
+            |AttributedHit {
+                 palace_id,
+                 result: r,
+             }| {
+                with_access(
+                    json!({
+                        "palace_id": palace_id,
+                        "drawer_id": r.drawer.id.to_string(),
+                        "content":   r.drawer.content(),
+                        "score":     r.score,
+                        "layer":     r.layer,
+                        "tags":      project_tags(&r.drawer.tags, projection.include_creator_tags),
+                        "importance": r.drawer.importance,
+                        "drawer_type": r.drawer.drawer_type.as_str(),
+                    }),
+                    &r.drawer,
+                )
+            },
+        )
         .collect();
     let mut envelope = json!({
         "palace": palace,

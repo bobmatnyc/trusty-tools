@@ -134,7 +134,10 @@ fn a_hit_with_no_provenance_is_dropped_not_labelled_the_target() {
     let (own_id, ruling_id) = (ids[0].to_string(), ids[1].to_string());
     assert_eq!(
         labels,
-        [(own_id.as_str(), "project-a"), (ruling_id.as_str(), "rulings-a")],
+        [
+            (own_id.as_str(), "project-a"),
+            (ruling_id.as_str(), "rulings-a")
+        ],
         "{out:#}"
     );
 }

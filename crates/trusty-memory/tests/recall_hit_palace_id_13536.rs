@@ -55,7 +55,10 @@ fn rows<'a>(tool: &str, out: &'a Value) -> &'a [Value] {
     let rows = out["results"]
         .as_array()
         .unwrap_or_else(|| panic!("{tool}: no results array: {out:#}"));
-    assert!(!rows.is_empty(), "{tool}: the recall returned no hits: {out:#}");
+    assert!(
+        !rows.is_empty(),
+        "{tool}: the recall returned no hits: {out:#}"
+    );
     rows
 }
 
@@ -179,8 +182,12 @@ async fn a_truncated_recall_keeps_palace_id_on_every_kept_hit() {
     let total = rows("memory_recall", &whole).len();
     let ceiling = serde_json::to_vec(&whole).expect("serialize").len() / 2;
 
-    let folded =
-        recall_with(&state, "memory_recall", json!({ "top_k": 6, "max_bytes": ceiling })).await;
+    let folded = recall_with(
+        &state,
+        "memory_recall",
+        json!({ "top_k": 6, "max_bytes": ceiling }),
+    )
+    .await;
     assert_eq!(folded["truncated"], json!(true), "{folded:#}");
     assert!(rows("memory_recall", &folded).len() <= total, "{folded:#}");
     // L0/L1 rows are never dropped, so a small palace can fold only to an
@@ -195,8 +202,12 @@ async fn a_truncated_recall_keeps_palace_id_on_every_kept_hit() {
     }
     assert_every_row_names("memory_recall", &folded, "project-a", None);
 
-    let oversized =
-        recall_with(&state, "memory_recall", json!({ "top_k": 6, "max_bytes": 1 })).await;
+    let oversized = recall_with(
+        &state,
+        "memory_recall",
+        json!({ "top_k": 6, "max_bytes": 1 }),
+    )
+    .await;
     assert_eq!(oversized["truncated"], json!(true), "{oversized:#}");
     assert_every_row_names("memory_recall", &oversized, "project-a", None);
 }
