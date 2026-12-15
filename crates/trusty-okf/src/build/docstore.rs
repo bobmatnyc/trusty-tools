@@ -23,7 +23,11 @@
 //! #12719: a dot-directory or dotfile below the root is pruned the same way,
 //! before the walk enters it; the root itself is never pruned.
 //!
+//! #12832: a Markdown file's own front matter becomes the item's front
+//! matter, and its `title` the item title (see [`file_doc`]).
+//!
 //! Test: `scan_is_deterministic_and_hashes_content`, `binary_files_are_skipped`,
+//! `a_front_matter_title_becomes_the_item_title`,
 //! `edit_changes_the_fingerprint`, `large_file_chunks_deterministically`,
 //! `excluded_dirs_are_pruned_and_globs_skip_files`,
 //! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`,
@@ -35,6 +39,7 @@ use std::path::Path;
 
 use globset::GlobSet;
 use serde::Serialize;
+use serde_yaml::{Mapping, Value};
 use sha2::{Digest, Sha256};
 use walkdir::{DirEntry, WalkDir};
 
@@ -42,7 +47,10 @@ use crate::OkfError;
 use crate::build::ingest::SourceItem;
 use crate::build::policy::DocStorePolicy;
 use crate::bundle::paths::io_err;
+use crate::extract::MARKDOWN_EXTENSIONS;
 use crate::format::concept::slugify;
+use crate::format::frontmatter;
+use crate::format::raw::split_raw;
 
 /// Extensions treated as text when a source names none.
 pub const DEFAULT_EXTENSIONS: &[&str] = &[
@@ -229,10 +237,12 @@ pub fn scan_excluding(
     let rels: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
     let bases = name_bases(&rels);
     for ((rel, text, fingerprint, timestamp), base) in texts.iter().zip(&bases) {
+        // #12832: a Markdown file's own front matter is the item's, not body text.
+        let doc = file_doc(rel, base, text);
         outcome.items.extend(chunk_items(
             rel,
             base,
-            text,
+            &doc,
             fingerprint,
             timestamp.as_deref(),
             chunk_chars,
@@ -319,17 +329,18 @@ fn read_text(path: &Path) -> Result<Option<(String, String)>, ReadFailure> {
 /// that shrinks leaves its surplus parts detectable as vanished.
 /// What: splits on blank lines at the chunk boundary, falling back to a hard cut
 /// when a single paragraph exceeds the budget. `stem` is the name the items
-/// derive from (see [`name_bases`]).
+/// derive from (see [`name_bases`]); `doc` gives the text, title and front
+/// matter (see [`file_doc`]).
 /// Test: `large_file_chunks_deterministically`.
 fn chunk_items(
     rel: &str,
     stem: &str,
-    text: &str,
+    doc: &FileDoc<'_>,
     fingerprint: &str,
     timestamp: Option<&str>,
     chunk_chars: usize,
 ) -> Vec<SourceItem> {
-    let chunks = split_chunks(text, chunk_chars);
+    let chunks = split_chunks(doc.body, chunk_chars);
     let total = chunks.len();
 
     chunks
@@ -337,12 +348,12 @@ fn chunk_items(
         .enumerate()
         .map(|(i, body)| {
             let (item_id, name, title) = if total == 1 {
-                (rel.to_string(), stem.to_string(), stem.to_string())
+                (rel.to_string(), stem.to_string(), doc.title.clone())
             } else {
                 (
                     format!("{rel}#{i}"),
                     format!("{stem} part {}", i + 1),
-                    format!("{stem} (part {} of {total})", i + 1),
+                    format!("{} (part {} of {total})", doc.title, i + 1),
                 )
             };
             let mut fields = BTreeMap::new();
@@ -358,14 +369,74 @@ fn chunk_items(
                 timestamp: timestamp.map(str::to_string),
                 body,
                 fields,
-                // #10746: the scan keeps a file's text whole; slice S8's
-                // import splits a source file's own frontmatter out (§2.14).
-                frontmatter: serde_yaml::Mapping::new(),
+                // #12832: the file's own front matter, as import splits it (§2.14).
+                frontmatter: doc.fields.clone(),
                 // A content hash is a real change signal, so never volatile.
                 volatile: false,
             }
         })
         .collect()
+}
+
+/// One file's text with its own front matter split out (#12832).
+struct FileDoc<'a> {
+    /// What the items carry: the text after the file's own front matter,
+    /// byte for byte, or the whole text.
+    body: &'a str,
+    /// The item title: the front matter `title`, else the name base.
+    title: String,
+    /// The file's own front matter, `title` removed when it became the title.
+    fields: Mapping,
+}
+
+/// Split a Markdown file's own front matter from its text (#12832).
+///
+/// Why: the scan kept a file's front matter in the body, so the stored
+/// concept nested a second front-matter block and took the file stem as its
+/// title; a by-title lookup for the front matter `title` found nothing.
+/// What: for an `md`, `markdown` or `mdx` file whose leading `---` block
+/// parses as a YAML mapping ([`split_raw`], [`frontmatter::parse`]), the body
+/// is every byte after the closing fence; a non-empty string `title`, trimmed,
+/// is the title; every other key stays as the item's front matter, which the
+/// engine checks (§2.13.1). Any other file, or a block that does not parse,
+/// keeps its whole text and `base` as title, as before. The title order is
+/// import's (§2.14): front matter `title`, then the file name. A `#` heading
+/// stays in the body, where the title lookup already reads it.
+/// Test: `a_front_matter_title_becomes_the_item_title`,
+/// `a_file_without_front_matter_keeps_its_stem_title`,
+/// `front_matter_handling_leaves_the_body_unchanged`.
+fn file_doc<'a>(rel: &str, base: &str, text: &'a str) -> FileDoc<'a> {
+    let plain = || FileDoc {
+        body: text,
+        title: base.to_string(),
+        fields: Mapping::new(),
+    };
+    let ext = rel
+        .rsplit_once('.')
+        .map_or(String::new(), |(_, e)| e.to_lowercase());
+    if !MARKDOWN_EXTENSIONS.contains(&ext.as_str()) {
+        return plain();
+    }
+    let Some((end, inner)) = split_raw(text) else {
+        return plain();
+    };
+    let Ok(Value::Mapping(mut fields)) = frontmatter::parse(&text[inner]) else {
+        return plain();
+    };
+    let title = match fields.remove(Value::String("title".into())) {
+        Some(Value::String(t)) if !t.trim().is_empty() => t.trim().to_string(),
+        Some(other) => {
+            // Not a usable title: kept, and quarantined by the engine.
+            fields.insert(Value::String("title".into()), other);
+            base.to_string()
+        }
+        None => base.to_string(),
+    };
+    FileDoc {
+        body: &text[end..],
+        title,
+        fields,
+    }
 }
 
 /// A relative path minus its extension.
