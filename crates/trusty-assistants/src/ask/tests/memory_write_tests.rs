@@ -47,6 +47,17 @@ pub(super) fn home(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
     home
 }
 
+/// The owner question asking to remember the `text` of every call in
+/// `calls`: "Remember this: <text>; <text>".
+// #13543: a save writes only words the current turn states.
+pub(super) fn remember_question(calls: &[(&str, Value)]) -> String {
+    let texts: Vec<&str> = calls
+        .iter()
+        .filter_map(|(_, a)| a["text"].as_str())
+        .collect();
+    format!("Remember this: {}", texts.join("; "))
+}
+
 /// One ask of `home` from `origin` (in an event thread when `event`) whose
 /// model makes each of `calls`, against the daemon at `socket`. Returns the
 /// tool names offered and the tool results, in call order.
@@ -73,7 +84,7 @@ async fn ask(
         .with_thread(thread)
         .with_origin(origin);
     TEST_SOCKET
-        .scope(socket.to_path_buf(), engine.ask("remember this"))
+        .scope(socket.to_path_buf(), engine.ask(&remember_question(calls)))
         .await
         .expect("the ask answers");
     let requests = llm.requests();
@@ -412,7 +423,7 @@ async fn another_assistants_palace_is_refused() {
         cli,
         false,
         daemon.socket(),
-        &[("memory_remember", json!({"text": "A's fact"}))],
+        &[("memory_remember", json!({"text": "A's colour is teal"}))],
     )
     .await;
     assert!(saved[0].contains("stored"), "{saved:?}");
@@ -443,8 +454,11 @@ async fn another_assistants_palace_is_refused() {
     // #13152: the forget is pending; its refusal at the turn's end is
     // `memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`.
     assert!(results[1].contains("pending"), "{results:?}");
-    assert!(!results[2].contains("A's fact"), "{results:?}");
-    assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
+    assert!(!results[2].contains("A's colour is teal"), "{results:?}");
+    assert_eq!(
+        rows(&drawers),
+        vec![(palace_a, "A's colour is teal".into())]
+    );
 }
 
 /// Why: #13138 — an assistant forgets its own fact: after `memory_forget` by

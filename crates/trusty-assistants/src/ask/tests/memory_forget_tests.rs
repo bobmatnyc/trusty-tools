@@ -100,7 +100,9 @@ async fn store(
         .iter()
         .map(|t| ("memory_remember", json!({ "text": t })))
         .collect();
-    ask(tmp, home, "remember these", socket, &calls).await;
+    // #13543: the question states the saved words, as a real save does.
+    let question = super::memory_write_tests::remember_question(&calls);
+    ask(tmp, home, &question, socket, &calls).await;
     let rows = drawers.lock().expect("lock");
     texts
         .iter()
@@ -387,7 +389,7 @@ async fn a_not_found_forget_logs_no_removal() {
     let b = home(&tmp, "home-b");
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's colour is teal"]).await;
 
     let answer = assert_no_removal_logged(&tmp, &b, daemon.socket(), &ids[0], REPLY).await;
 
@@ -580,7 +582,7 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
     let palace_a = own_palace_of(&a).expect("palace a");
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's colour is teal"]).await;
 
     let (_, answer) = ask_saying(
         &tmp,
@@ -592,7 +594,10 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
     )
     .await;
 
-    assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
+    assert_eq!(
+        rows(&drawers),
+        vec![(palace_a, "A's colour is teal".into())]
+    );
     // #13439: the own palace does not hold it, so it was not found; the
     // model's done claim does not hide that.
     assert!(answer.ends_with(NOT_FOUND), "{answer}");

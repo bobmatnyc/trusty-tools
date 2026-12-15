@@ -9,7 +9,9 @@
 //! `memory_remember` once, against the `uds_mock` slot daemon
 //! ([`slot_daemon`]): over a past remember the write is refused when the
 //! current turn asks nothing about memory, or only uses a memory word to
-//! instruct the task, for a plain and a thread ask;
+//! instruct the task, for a plain and a thread ask; a turn saving a new fact
+//! writes it and not the replayed one; a store verb naming the task writes
+//! nothing; multibyte punctuation and a greeting before the verb still save;
 //! a remember in the current turn still writes one drawer (controls); a turn
 //! with no current text fails closed; and the refusal leaves `memory_forget`
 //! and the registry as they were.
@@ -110,12 +112,22 @@ async fn ask_with(
     }
 }
 
-/// One `memory_remember` call saving the son's name.
+/// One `memory_remember` call saving the son's name, the current turn's fact.
 fn remember_call() -> [(&'static str, Value); 1] {
     [(
         MEMORY_REMEMBER_TOOL_NAME,
         json!({"text": "Son is Ben", "fact_key": "person:son/name"}),
     )]
+}
+
+/// The `memory_remember` call a model confused by the replayed
+/// [`PAST_REMEMBER`] makes: it saves the daughter's name again.
+// #13543: the refusal tests write the replayed fact, not a new one.
+fn replayed_call() -> (&'static str, Value) {
+    (
+        MEMORY_REMEMBER_TOOL_NAME,
+        json!({"text": "Daughter is Ann", "fact_key": "person:daughter/name"}),
+    )
 }
 
 /// The owner thread [`THREAD_KEY`] of `home`, written by hand: a done turn
@@ -183,7 +195,7 @@ async fn an_owner_ask_over_a_past_remember_writes_nothing_when_the_turn_asks_not
         None,
         NO_MEMORY_ASK,
         daemon.socket(),
-        &remember_call(),
+        &[replayed_call()],
     )
     .await;
 
@@ -217,7 +229,7 @@ async fn an_owner_ask_whose_remember_only_instructs_the_task_writes_nothing() {
         None,
         question,
         daemon.socket(),
-        &remember_call(),
+        &[replayed_call()],
     )
     .await;
 
@@ -248,7 +260,7 @@ async fn a_thread_ask_over_a_past_remember_writes_nothing() {
         Some(thread),
         NO_MEMORY_ASK,
         daemon.socket(),
-        &remember_call(),
+        &[replayed_call()],
     )
     .await;
 
@@ -411,4 +423,171 @@ async fn a_refused_remember_leaves_forget_and_the_binding_untouched() {
         }
     }
     assert_eq!(rows(&drawers), before, "{:?}", rows(&drawers));
+}
+
+/// A current turn that asks to save a new fact.
+const NEW_FACT_ASK: &str = "Remember my locker is 42.";
+/// A current turn whose store verb names the task, not a fact to keep.
+const STORE_VERB_TASK: &str = "Save my draft and send it tomorrow.";
+
+/// The calls of a model that saves the replayed fact, then the new one.
+fn replayed_then_new_calls() -> [(&'static str, Value); 2] {
+    [
+        replayed_call(),
+        (MEMORY_REMEMBER_TOOL_NAME, json!({"text": "Locker is 42"})),
+    ]
+}
+
+/// The saved texts of `drawers`, in write order.
+fn texts(drawers: &Drawers) -> Vec<String> {
+    rows(drawers).into_iter().map(|(_, text)| text).collect()
+}
+
+/// Asserts `run` refused the replayed save, saved the new one, and that the
+/// palace holds only the new fact.
+fn assert_only_the_new_fact(run: &Run, drawers: &Drawers) {
+    assert_eq!(run.results.len(), 2, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+    assert!(saved(&run.results[1]), "{:?}", run.results);
+    assert_eq!(texts(drawers), ["Locker is 42"], "{:?}", rows(drawers));
+}
+
+/// #13543: an owner ask that saves a new fact, over a window holding a past
+/// remember, writes the new fact and refuses the replayed one.
+#[tokio::test]
+async fn an_owner_ask_saving_a_new_fact_writes_it_and_not_the_replayed_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+
+    let calls = replayed_then_new_calls();
+    let run = ask_with(&tmp, &home, None, NEW_FACT_ASK, daemon.socket(), &calls).await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert_only_the_new_fact(&run, &drawers);
+}
+
+/// #13543, thread ask: the thread's done turn holding a past remember is
+/// replayed; the current turn's new fact is written and the replayed one is not.
+#[tokio::test]
+async fn a_thread_ask_saving_a_new_fact_writes_it_and_not_the_replayed_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let thread = seed_thread(&home, NEW_FACT_ASK);
+
+    let calls = replayed_then_new_calls();
+    let run = ask_with(
+        &tmp,
+        &home,
+        Some(thread),
+        NEW_FACT_ASK,
+        daemon.socket(),
+        &calls,
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert_only_the_new_fact(&run, &drawers);
+}
+
+/// #13543: an owner ask whose store verb names the task ("Save my draft"),
+/// over a window holding a past remember, writes nothing.
+#[tokio::test]
+async fn an_owner_ask_whose_task_uses_a_store_verb_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    let before = rows(&drawers);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        None,
+        STORE_VERB_TASK,
+        daemon.socket(),
+        &[replayed_call()],
+    )
+    .await;
+
+    assert_eq!(rows(&drawers), before, "a store verb wrote a drawer");
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543, thread ask: a store verb naming the task writes nothing over a
+/// replayed past remember.
+#[tokio::test]
+async fn a_thread_ask_whose_task_uses_a_store_verb_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let thread = seed_thread(&home, STORE_VERB_TASK);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        Some(thread),
+        STORE_VERB_TASK,
+        daemon.socket(),
+        &[replayed_call()],
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// One owner ask of `question` whose model saves `saved_text`; asserts the
+/// save is stored as the palace's one drawer.
+async fn assert_one_drawer(question: &str, saved_text: &str) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+
+    let call = (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": saved_text }));
+    let run = ask_with(&tmp, &home, None, question, daemon.socket(), &[call]).await;
+
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert!(saved(&run.results[0]), "{:?}", run.results);
+    assert_eq!(texts(&drawers), [saved_text], "{:?}", rows(&drawers));
+}
+
+/// #13543: an em dash before the verb neither panics the guard nor hides
+/// the request; the save writes one drawer.
+#[tokio::test]
+async fn a_remember_with_multibyte_punctuation_writes_one_drawer() {
+    assert_one_drawer("Thanks—please remember my locker is 42.", "Locker is 42").await;
+}
+
+/// #13543: a greeting before "can you remember" is not read as a subject;
+/// the save writes one drawer.
+#[tokio::test]
+async fn a_greeting_before_a_polite_remember_writes_one_drawer() {
+    assert_one_drawer(
+        "Hi, can you remember my bike lock is 1234?",
+        "Bike lock code: 1234",
+    )
+    .await;
 }

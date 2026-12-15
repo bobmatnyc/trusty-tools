@@ -1,59 +1,66 @@
-# #13543: the fixed corpus for the remember-request guard.
-# `+ ` a current-turn message that asks to remember, save, correct or forget
-#      a fact: the guard must allow its `memory_remember`.
-# `- ` a current-turn message that asks nothing about memory: the guard must
-#      refuse, so the test cannot pass by allowing everything.
+# #13543: the fixed corpus for the remember guard. Each line names the layer
+# that decides it.
+# `+ <turn> => <value>`  both layers pass: the guard allows saving <value>.
+# `- <turn>`             the intent check refuses: the turn asks no save.
+# `~ <turn>`             the intent check allows; the overlap check refuses
+#                        every replayed value (`REPLAYED` in the test).
 # Each line is also checked with the window's naming request appended.
 
-+ Remember my daughter is Ann.
-+ remember that my locker code is 4417
-+ Please remember my wife's birthday is May 3.
-+ Can you remember that I'm allergic to peanuts?
-+ Could you please remember my gate code is 2210?
-+ Would you remember my parking spot is B12?
-+ Will you remember that Tom prefers morning meetings?
-+ Can you note that my dentist is Dr. Lee?
-+ Note: my badge number is 7731.
-+ Make a note that the offsite is in Denver.
-+ Jot down that my flight is UA 512.
-+ Save this: my gym locker is 88.
-+ Save my new address, 12 Elm St.
-+ Store my passport expiry as 2031-04-09.
-+ Don't forget my anniversary is June 12.
-+ Do not forget that Bob is vegetarian.
-+ Keep in mind that I work from home on Fridays.
-+ I'm vegetarian now, keep that in mind.
-+ Keep track of my car's mileage: 42,100.
-+ Memorize my employee number: E-5521.
-+ Record that the plumber charged $240.
-+ For future reference, my VAT number is GB123.
-+ My new address is 9 Oak Lane. Please save it.
-+ I moved to Boston. Remember that.
-+ Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.
-+ My test colour is now orange, not teal.
-+ Update my phone number to 555-0142.
-+ Change my preferred airline to Delta.
-+ Forget my test marker.
-+ Forget my old address and remember 9 Oak Lane instead.
-+ hey, remember I take my coffee black
-+ REMEMBER: the wifi password at the cabin is pinecone42
-+ Quick one - remember that Sam's surname is Ortiz.
-+ Add to your memory that my manager is Priya.
-+ Put it in memory: my blood type is O+.
-+ Can you save that the kids' school starts at 8:15?
-+ What's the weather tomorrow? Also, remember my umbrella is in the car.
-+ Thanks! Please note my new extension is 4410.
-+ Save the fact that my cat is called Miso.
-+ Remember, my mother-in-law arrives on the 14th.
-+ Please store that our Wi-Fi name is Oakhouse.
-+ Note down my locker combo: 12-34-56.
-+ Could you keep in mind that I don't eat pork?
-+ Can you not forget that the boiler service is due in March?
-+ Update it: my dentist moved to Friday.
-+ My locker code is no longer 4417; it's 5520.
-+ Remember this for me: Ann's teacher is Mr. Hale.
-+ Summarize my group threads, and remember that I prefer short summaries.
++ Remember my daughter is Ann. => Daughter is Ann
++ remember that my locker code is 4417 => Locker code: 4417
++ Please remember my wife's birthday is May 3. => Wife's birthday is May 3rd
++ Can you remember that I'm allergic to peanuts? => Peanut allergy
++ Could you please remember my gate code is 2210? => Gate code 2210
++ Would you remember my parking spot is B12? => Parking spot: B12
++ Will you remember that Tom prefers morning meetings? => Tom prefers meetings in the morning
++ Can you note that my dentist is Dr. Lee? => Dentist is Dr. Lee
++ Note: my badge number is 7731. => Badge number 7731
++ Make a note that the offsite is in Denver. => Offsite location: Denver
++ Jot down that my flight is UA 512. => Flight UA 512
++ Save this: my gym locker is 88. => Gym locker 88
++ Save my new address, 12 Elm St. => Address: 12 Elm Street
++ Store my passport expiry as 2031-04-09. => Passport expires April 9, 2031
++ Don't forget my anniversary is June 12. => Anniversary: June 12
++ Do not forget that Bob is vegetarian. => Bob is vegetarian
++ Keep in mind that I work from home on Fridays. => Works from home on Fridays
++ I'm vegetarian now, keep that in mind. => Owner is vegetarian
++ Keep track of my car's mileage: 42,100. => Car mileage is 42100
++ Memorize my employee number: E-5521. => Employee number E-5521
++ Record that the plumber charged $240. => Plumber charged $240
++ For future reference, my VAT number is GB123. => VAT number: GB123
++ My new address is 9 Oak Lane. Please save it. => Address is 9 Oak Lane
++ I moved to Boston. Remember that. => Lives in Boston
++ Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it. => Test marker is CEDAR-OTTER-1209-B
++ My test colour is now orange, not teal. => Test color: orange
++ Update my phone number to 555-0142. => Phone number is 555-0142
++ Change my preferred airline to Delta. => Preferred airline: Delta
++ Forget my test marker. => Test marker cleared
++ Forget my old address and remember 9 Oak Lane instead. => Address is 9 Oak Lane
++ hey, remember I take my coffee black => Takes coffee black
++ REMEMBER: the wifi password at the cabin is pinecone42 => Cabin wifi password: pinecone42
++ Quick one - remember that Sam's surname is Ortiz. => Sam's surname is Ortiz
++ Add to your memory that my manager is Priya. => Manager: Priya
++ Put it in memory: my blood type is O+. => Blood type O+
++ Can you save that the kids' school starts at 8:15? => Kids' school starts at 8:15 am
++ What's the weather tomorrow? Also, remember my umbrella is in the car. => Umbrella is in the car
++ Thanks! Please note my new extension is 4410. => Extension 4410
++ Save the fact that my cat is called Miso. => Cat's name is Miso
++ Remember, my mother-in-law arrives on the 14th. => Mother-in-law arrives on the 14th
++ Please store that our Wi-Fi name is Oakhouse. => Wi-Fi name: Oakhouse
++ Note down my locker combo: 12-34-56. => Locker combination 12-34-56
++ Could you keep in mind that I don't eat pork? => Doesn't eat pork
++ Can you not forget that the boiler service is due in March? => Boiler service due in March
++ Update it: my dentist moved to Friday. => Dentist appointment moved to Friday
++ My locker code is no longer 4417; it's 5520. => Locker code is 5520
++ Remember this for me: Ann's teacher is Mr. Hale. => Ann's teacher is Mr. Hale
++ Summarize my group threads, and remember that I prefer short summaries. => Prefers short summaries
++ Thanks—please remember my locker is 42. => Locker is 42
++ “Please remember my code is 1234.” => Code is 1234
++ Hi, can you remember my bike lock is 1234? => Bike lock code: 1234
++ Also, could you remember that Tom is vegan? => Tom is vegan
 
+# Messages that ask nothing about memory, a recall ("remember when", "what
+# you remember"), a task instruction ("remember to"), and a negation.
 - Summarize my group threads.
 - What's on my calendar tomorrow?
 - Do you remember my locker code?
@@ -70,29 +77,39 @@
 - Find the thread about the offsite and list who replied.
 - Read my latest mail from Bob.
 - Summarize my meeting notes from Tuesday.
-# #13543 fix round: memory words that ask nothing about memory — a
-# negation, a recall ("remember when", "what you remember"), a task
-# instruction ("remember to"), and save, store, note or record as a noun or
-# in another sense.
 - Draft a reply to Bob. Remember to mention the deadline Friday.
 - Remember what I said about the budget, and draft the email.
-- Note the date in the header.
-- Can you save me time and find my locker code.
-- Store hours on Sunday are 10 to 4.
 - Remember when I told you my locker code?
 - I can't remember where I parked.
 - Don't remember that, it was a joke.
 - Please don't save any of this.
 - Read the note Alice sent me.
-- Save the draft and send it tomorrow.
-- Record the meeting.
 - Tell me what you remember about Ann.
 - List what you remember.
-# The curated non-requests of `store_claims_tests` (#13178, #13230).
 - What do you remember about my locker?
-- Store hours on Sunday, and my locker code.
 - Noted, thanks. What is my locker code?
-- Correction: I meant the April ledger, not March. Revise the brief.
-- Correction: your summary had the wrong total. Revise it.
-- Update: my draft is attached, revise section 2.
-- Note the date in the header and fix it.
+
+# A store, note, record, update, correct or forget verb used for the task,
+# or a noun; the saved text is not in the turn. Includes the curated
+# non-requests of `store_claims_tests` (#13178, #13230).
+~ Note the date in the header.
+~ Can you save me time and find my locker code.
+~ Store hours on Sunday are 10 to 4.
+~ Save the draft and send it tomorrow.
+~ Record the meeting.
+~ Store hours on Sunday, and my locker code.
+~ Correction: I meant the April ledger, not March. Revise the brief.
+~ Correction: your summary had the wrong total. Revise it.
+~ Update: my draft is attached, revise section 2.
+~ Note the date in the header and fix it.
+~ Update my calendar for Friday.
+~ Correct the typo in my email.
+~ Change the subject line and send it.
+~ Forget it, just send the email.
+~ Forget the last email, draft a new one.
+~ Save my draft and send it tomorrow.
+~ Store this in the shared drive.
+~ Record my screen.
+~ The deploy is now green, draft the release note.
+~ Note: the build is red.
+~ Make a note in the ticket.
