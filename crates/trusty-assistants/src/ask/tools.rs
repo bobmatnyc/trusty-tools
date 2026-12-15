@@ -72,6 +72,7 @@ use super::propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 use super::read_saved::ReadSavedMarkdownTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
+use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
@@ -197,7 +198,7 @@ pub const THINGS_READ_TOOLS: &[&str] = &[
     "routines_list",
 ];
 
-/// The ask path's one write tool, admitted by [`read_only_view`] by this exact
+/// The ask path's one write tool, admitted by [`read_only_view_with_slack`] by this exact
 /// name (#12832). An MCP tool is composed `mcp__<server>__<tool>`, so no
 /// server's tool can take it.
 /// Test: `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
@@ -364,7 +365,7 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], then #12832's
 /// [`SaveMarkdownTool`] for `<home>/attachments/<session>`; keeps the
-/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view`], then
+/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view_with_slack`], then
 /// registers [`OkgSearchTool`] rooted at the home's OKG, [`ProposeHandoffTool`]
 /// bound to the home and [`WebSearchTool`] (#12453).
 /// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
@@ -449,7 +450,10 @@ fn build_registry_with(
     let palace = own.clone().ok();
     // #12453 M47: the memory writes use the palace the reads are held to.
     let own_for_writes = own.clone();
-    let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
+    // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
+    let slack = SlackReadScope::for_home(home);
+    let (mut registry, excluded) =
+        read_only_view_with_slack(&scratch, &loaded, &binding, assistant, own, slack);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #13437: read-only native task lists; the viewer is fixed here, never by the
     // model, and a turn off the owner channel has none, so every call is refused.
@@ -667,6 +671,7 @@ pub(crate) fn reads_only(registry: &ToolRegistry) -> ToolRegistry {
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
 /// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`,
 /// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
+#[cfg(test)]
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],
@@ -674,8 +679,31 @@ pub(crate) fn read_only_view(
     assistant: &str,
     own: Result<String, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
+    read_only_view_with_slack(
+        scratch,
+        loaded,
+        binding,
+        assistant,
+        own,
+        SlackReadScope::Unrestricted,
+    )
+}
+
+/// The allowlisted subset of `scratch`, with the Slack reads held to `slack`,
+/// the instance's `[slack_read]` channel allowlist (#13538). The test-only
+/// `read_only_view` calls it with every channel admitted.
+/// Test: `super::tests::slack_allowlist_tests::a_channel_off_the_list_is_refused_before_any_slack_call`,
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+pub(crate) fn read_only_view_with_slack(
+    scratch: &ToolRegistry,
+    loaded: &[String],
+    binding: &SharedBinding,
+    assistant: &str,
+    own: Result<String, String>,
+    slack: SlackReadScope,
+) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    let (kept, slack) = slack_read::wrap(scratch, kept);
+    let (kept, slack) = slack_read::wrap(scratch, kept, slack);
     // See #12453: every gworkspace read runs as the bound account.
     let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
     let (plain, memory) = memory_read::wrap(scratch, kept, own);

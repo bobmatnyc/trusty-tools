@@ -227,7 +227,8 @@ fn dashboard_feed(
     let inp = FeedInputs {
         now,
         bases,
-        names: crate::poller::token::session_names(&sessions)
+        // #12294 C4a: no tmux seam here yet; the feed keeps registry names (no live restore).
+        names: crate::poller::token::session_names(&sessions, &[])
             .into_iter()
             .collect(),
         state_path: inbox

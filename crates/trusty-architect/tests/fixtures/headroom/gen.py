@@ -9,7 +9,11 @@ A case is `fill` (runs of items: [prefix, first, last, kind], kind `open` (never
 `{"dir": true}` / `{"mode": 0}` for a directory made unreadable), and `root` (`store`, the default; `missing`,
 a root that does not exist; `file`, a root that is a regular file). `expect` is [ok, detail] with the temp root
 written `$ROOT`. Every value is synthetic; no real store is read.
+#12294 C4a: `poll` per case is fleet-poll.py's `id_headroom.poll(now, alert)` on the same store (the frozen
+fleet-poll.py loaded by path, its `alert` as make_alert, `check`'s clock pinned to NOW): the alerts, or the
+exception the poll raised as "Class: message" (fleet-poll's `id_headroom_alerts` logs it).
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -28,7 +32,22 @@ os.environ.pop("DASHBOARD_SCHEMA", None)
 import id_headroom as ih  # noqa: E402
 import ids36  # noqa: E402
 
+os.environ.pop("PYTEST_CURRENT_TEST", None)
+_spec = importlib.util.spec_from_file_location("fleet_poll", os.path.join(SRC, "fleet-poll.py"))
+fp = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fp)
+
 NOW = 1_791_600_000.0   # 2026-10-10T00:00:00Z
+_check = fp.id_headroom.check
+fp.id_headroom.check = lambda root=None, now=None: _check(root, now or datetime.fromtimestamp(NOW, timezone.utc))
+
+
+def poll(root):
+    try:
+        return {"alerts": [{k: v.replace(root, "$ROOT") for k, v in a.items()} for a in fp.id_headroom.poll(NOW, fp.alert, root=root)],
+                "raised": None}
+    except Exception as e:  # fleet-poll's id_headroom_alerts logs it and raises nothing
+        return {"alerts": [], "raised": f"{type(e).__name__}: {e}".replace(root, "$ROOT")}
 OLD = "2026-09-10T00:00:00Z"
 NEW = "2026-10-01T00:00:00Z"
 
@@ -89,14 +108,15 @@ for case in CASES:
     base, root = build(case)
     try:
         ok, detail = ih.verdict(root, datetime.fromtimestamp(NOW, timezone.utc))
+        polled = poll(root)
     finally:
         for dirpath, dirs, _ in os.walk(base):
             for d in dirs:
                 os.chmod(os.path.join(dirpath, d), 0o755)
         shutil.rmtree(base)
-    out.append(dict(case, expect=[ok, detail.replace(root, "$ROOT")]))
+    out.append(dict(case, expect=[ok, detail.replace(root, "$ROOT")], poll=polled))
 
-golden = {"source": freeze_source.source(CHECKOUT, FREEZE, ["id_headroom.py"], SRC), "now": NOW, "cases": out}
+golden = {"source": freeze_source.source(CHECKOUT, FREEZE, ["id_headroom.py", "fleet-poll.py"], SRC), "now": NOW, "cases": out}
 with open(OUT, "w", encoding="utf-8") as f:
     json.dump(golden, f, indent=1, ensure_ascii=False)
     f.write("\n")

@@ -30,6 +30,8 @@
 //!   the model, and its answer is settled against the result (#12841).
 //! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
 //!   out (#12453).
+//! - `slack_channels` — the `[slack_read]` channel allowlist those reads are
+//!   held to (#13538).
 //! - `memory_read` — the trusty-memory reads, held to the instance's own
 //!   palace (#12453 M42).
 //! - `gw_scope` — the gworkspace read tools, run only as the bound account
@@ -147,6 +149,8 @@ mod store_claims;
 mod service_directory;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
+// #13538: the per-instance `[slack_read]` channel allowlist.
+pub mod slack_channels;
 // #12921: split out of this file to keep it under the SLOC cap.
 mod shared_mcp;
 // #12981: assistant-owned skills, `<home>/skills/<name>/`.

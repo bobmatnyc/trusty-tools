@@ -1,0 +1,1002 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "token_watch.py": "50252c4ed59a4186bcf31fdcaa17d5037dee8a08"
+  }
+ },
+ "now": 1791600000.0,
+ "cases": [
+  {
+   "name": "missing-process-confirms-then-clears",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "fb1"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 2,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "steps": [
+    {
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "ta ask-daemon",
+      "grep -f ta-ask-daemon a2",
+      "/bin/tab ask-daemon a2"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     },
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600060.0,
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "ta ask-daemon",
+      "grep -f ta-ask-daemon a2",
+      "/bin/tab ask-daemon a2"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     }
+    },
+    {
+     "now": 1791600120.0,
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "ta ask-daemon",
+      "grep -f ta-ask-daemon a2",
+      "/bin/tab ask-daemon a2"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     }
+    },
+    {
+     "now": 1791600180.0,
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "/opt/ta/bin/ta ask-daemon a2 --port 9"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     }
+    },
+    {
+     "now": 1791600240.0,
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "ta ask-daemon",
+      "grep -f ta-ask-daemon a2",
+      "/bin/tab ask-daemon a2"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     }
+    },
+    {
+     "now": 1791600300.0,
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "ta ask-daemon",
+      "grep -f ta-ask-daemon a2",
+      "/bin/tab ask-daemon a2"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     }
+    },
+    {
+     "now": 1791600360.0,
+     "ps": [
+      "grep ta ask-daemon a2",
+      "ta ask-daemon a1"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     }
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {},\n \"open\": {},\n \"pending\": {\n  \"ta:process:a2\": 1\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:41:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:process:a2",
+       "detail": "ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle",
+       "display": "svc_error: ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600060.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:a2\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle\",\n   \"first\": 1791600060.0,\n   \"last\": 1791600060.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600120.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:a2\": {\n   \"count\": 2,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle\",\n   \"first\": 1791600060.0,\n   \"last\": 1791600120.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600180.0,\n \"logs\": {},\n \"open\": {},\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600240.0,\n \"logs\": {},\n \"open\": {},\n \"pending\": {\n  \"ta:process:a2\": 1\n }\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:45:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:process:a2",
+       "detail": "ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle",
+       "display": "svc_error: ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600300.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:a2\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon a2`; the chat page can still list `a2` as idle\",\n   \"first\": 1791600300.0,\n   \"last\": 1791600300.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600360.0,\n \"logs\": {},\n \"open\": {},\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "fallback-assistants",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "fb1"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 1,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "steps": [
+    {
+     "ps": [],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       500,
+       ""
+      ]
+     },
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600060.0,
+     "ps": [],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "not json"
+      ]
+     }
+    },
+    {
+     "now": 1791600120.0,
+     "ps": [],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": []}"
+      ]
+     }
+    },
+    {
+     "now": 1791600180.0,
+     "ps": [],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "[1]"
+      ]
+     }
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:process:fb1",
+       "detail": "ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle",
+       "display": "svc_error: ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:fb1\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600060.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:fb1\": {\n   \"count\": 2,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600060.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600120.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:fb1\": {\n   \"count\": 3,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600120.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600180.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:fb1\": {\n   \"count\": 4,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600180.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "routes",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [
+       {
+        "id": "page",
+        "url": "http://127.0.0.1:9/"
+       },
+       {
+        "id": "api",
+        "url": "http://127.0.0.1:9/api/assistants",
+        "expect": "204"
+       },
+       {
+        "id": "gone",
+        "url": "http://127.0.0.1:9/x",
+        "expect": 404
+       }
+      ],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 1,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "steps": [
+    {
+     "ps": [],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       204,
+       ""
+      ],
+      "http://127.0.0.1:9/x": [
+       404,
+       ""
+      ]
+     },
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600060.0,
+     "ps": [],
+     "http": {
+      "http://127.0.0.1:9/": [
+       200,
+       "ok"
+      ],
+      "http://127.0.0.1:9/api/assistants": [
+       500,
+       ""
+      ],
+      "http://127.0.0.1:9/x": [
+       404,
+       ""
+      ]
+     }
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:route:page",
+       "detail": "ta (owner tm-ta): route page http://127.0.0.1:9/ gave no answer, expected 200",
+       "display": "svc_error: ta (owner tm-ta): route page http://127.0.0.1:9/ gave no answer, expected 200"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {},\n \"open\": {\n  \"ta:route:page\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): route page http://127.0.0.1:9/ gave no answer, expected 200\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:41:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:route:api",
+       "detail": "ta (owner tm-ta): route api http://127.0.0.1:9/api/assistants gave 500, expected 204",
+       "display": "svc_error: ta (owner tm-ta): route api http://127.0.0.1:9/api/assistants gave 500, expected 204"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600060.0,\n \"logs\": {},\n \"open\": {\n  \"ta:route:api\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): route api http://127.0.0.1:9/api/assistants gave 500, expected 204\",\n   \"first\": 1791600060.0,\n   \"last\": 1791600060.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "log-classes",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [
+       "~/logs/svc.log",
+       "$TMP/abs.log",
+       "~/logs/d-{id}.log"
+      ],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 2,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "files": {
+    "logs/svc.log": "",
+    "abs.log": ""
+   },
+   "steps": [
+    {
+     "ps": [],
+     "append": {
+      "logs/svc.log": "2026-10-10T02:39:00.123Z ERROR worker 4521: job 0f3a9c2be1d4 failed after 3 tries\n2026-10-10T02:39:30Z ERROR worker 77: job deadbeef0099 failed after 12 tries\n2026-10-10 02:39:00 WARNING slow reply 1500ms\nERROR binary not installed on this machine\n2026-10-10T02:39:00Z INFO all good 1\nerror: not a level word, ERRORS neither, but xERROR no\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ERROR past the 80th character\n",
+      "abs.log": "\u001b[31m12/Oct/2026 10:00:00 FATAL\u001b[0m panic in handler 9\n\u001b[31m12/Oct/2026 10:00:00 FATAL\u001b[0m panic in handler 9\n"
+     },
+     "now": 1791600000.0
+    },
+    {
+     "now": 1791600060.0,
+     "ps": [],
+     "append": {
+      "logs/svc.log": "2026-10-10T02:39:00.123Z ERROR worker 4521: job 0f3a9c2be1d4 failed after 3 tries\n"
+     }
+    },
+    {
+     "now": 1791600120.0,
+     "ps": []
+    },
+    {
+     "now": 1791600700.0,
+     "ps": []
+    },
+    {
+     "now": 1791600760.0,
+     "ps": [],
+     "append": {
+      "logs/svc.log": "2026-10-10T02:39:00.123Z ERROR worker 4521: job 0f3a9c2be1d4 failed after 3 tries\npartial ERROR line"
+     }
+    },
+    {
+     "now": 1791600820.0,
+     "ps": [],
+     "append": {
+      "logs/svc.log": "\n"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:svc.log:287414533",
+       "detail": "ta (owner tm-ta): new error in svc.log x2: ERROR worker N: job ID failed after N tries",
+       "display": "svc_error: ta (owner tm-ta): new error in svc.log x2: ERROR worker N: job ID failed after N tries"
+      },
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:abs.log:1253375611",
+       "detail": "ta (owner tm-ta): new error in abs.log x2: FATAL panic in handler N",
+       "display": "svc_error: ta (owner tm-ta): new error in abs.log x2: FATAL panic in handler N"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {\n  \"$TMP/abs.log\": {\n   \"offset\": 110\n  },\n  \"$TMP/logs/svc.log\": {\n   \"offset\": 461\n  }\n },\n \"open\": {\n  \"ta:log:abs.log:1253375611\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in abs.log x2: FATAL panic in handler N\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  },\n  \"ta:log:svc.log:287414533\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in svc.log x2: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600060.0,\n \"logs\": {\n  \"$TMP/abs.log\": {\n   \"offset\": 110\n  },\n  \"$TMP/logs/svc.log\": {\n   \"offset\": 543\n  }\n },\n \"open\": {\n  \"ta:log:abs.log:1253375611\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in abs.log x2: FATAL panic in handler N\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  },\n  \"ta:log:svc.log:287414533\": {\n   \"count\": 2,\n   \"detail\": \"ta (owner tm-ta): new error in svc.log x2: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600060.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600120.0,\n \"logs\": {\n  \"$TMP/abs.log\": {\n   \"offset\": 110\n  },\n  \"$TMP/logs/svc.log\": {\n   \"offset\": 543\n  }\n },\n \"open\": {\n  \"ta:log:abs.log:1253375611\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in abs.log x2: FATAL panic in handler N\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  },\n  \"ta:log:svc.log:287414533\": {\n   \"count\": 2,\n   \"detail\": \"ta (owner tm-ta): new error in svc.log x2: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600060.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600700.0,\n \"logs\": {\n  \"$TMP/abs.log\": {\n   \"offset\": 110\n  },\n  \"$TMP/logs/svc.log\": {\n   \"offset\": 543\n  }\n },\n \"open\": {},\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:52:40Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:svc.log:287414533",
+       "detail": "ta (owner tm-ta): new error in svc.log x1: ERROR worker N: job ID failed after N tries",
+       "display": "svc_error: ta (owner tm-ta): new error in svc.log x1: ERROR worker N: job ID failed after N tries"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600760.0,\n \"logs\": {\n  \"$TMP/abs.log\": {\n   \"offset\": 110\n  },\n  \"$TMP/logs/svc.log\": {\n   \"offset\": 625\n  }\n },\n \"open\": {\n  \"ta:log:svc.log:287414533\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in svc.log x1: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600760.0,\n   \"last\": 1791600760.0\n  }\n },\n \"pending\": {}\n}"
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:53:40Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:svc.log:3797230180",
+       "detail": "ta (owner tm-ta): new error in svc.log x1: partial ERROR line",
+       "display": "svc_error: ta (owner tm-ta): new error in svc.log x1: partial ERROR line"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600820.0,\n \"logs\": {\n  \"$TMP/abs.log\": {\n   \"offset\": 110\n  },\n  \"$TMP/logs/svc.log\": {\n   \"offset\": 644\n  }\n },\n \"open\": {\n  \"ta:log:svc.log:287414533\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in svc.log x1: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600760.0,\n   \"last\": 1791600760.0\n  },\n  \"ta:log:svc.log:3797230180\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in svc.log x1: partial ERROR line\",\n   \"first\": 1791600820.0,\n   \"last\": 1791600820.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "id-log-and-truncation",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "fb1"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [
+       "~/logs/d-{id}.log"
+      ],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [],
+      "confirm_cycles": 2,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "state": "{\"logs\": {\"$TMP/logs/d-a1.log\": {\"offset\": 99999}}}",
+   "files": {
+    "logs/d-a1.log": "2026-10-10T02:39:00.123Z ERROR worker 4521: job 0f3a9c2be1d4 failed after 3 tries\n"
+   },
+   "steps": [
+    {
+     "ps": [
+      "/usr/local/bin/ta ask-daemon a1",
+      "/opt/ta/bin/ta ask-daemon a2 --port 9"
+     ],
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:d-a1.log:287414533",
+       "detail": "ta (owner tm-ta): new error in d-a1.log x1: ERROR worker N: job ID failed after N tries",
+       "display": "svc_error: ta (owner tm-ta): new error in d-a1.log x1: ERROR worker N: job ID failed after N tries"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {\n  \"$TMP/logs/d-a1.log\": {\n   \"offset\": 82\n  },\n  \"$TMP/logs/d-a2.log\": {}\n },\n \"open\": {\n  \"ta:log:d-a1.log:287414533\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in d-a1.log x1: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "first-read-takes-the-last-256k",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [
+       "~/big.log"
+      ],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 2,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "files": {
+    "big.log": {
+     "repeat": "2026-10-10T00:00:00Z ERROR old line {i}\n",
+     "count": 8000,
+     "tail": "2026-10-10T02:39:00.123Z ERROR worker 4521: job 0f3a9c2be1d4 failed after 3 tries\n"
+    }
+   },
+   "steps": [
+    {
+     "ps": [],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:big.log:4179320932",
+       "detail": "ta (owner tm-ta): new error in big.log x6391: ERROR old line N",
+       "display": "svc_error: ta (owner tm-ta): new error in big.log x6391: ERROR old line N"
+      },
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:log:big.log:287414533",
+       "detail": "ta (owner tm-ta): new error in big.log x1: ERROR worker N: job ID failed after N tries",
+       "display": "svc_error: ta (owner tm-ta): new error in big.log x1: ERROR worker N: job ID failed after N tries"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {\n  \"$TMP/big.log\": {\n   \"offset\": 326972\n  }\n },\n \"open\": {\n  \"ta:log:big.log:287414533\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in big.log x1: ERROR worker N: job ID failed after N tries\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  },\n  \"ta:log:big.log:4179320932\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): new error in big.log x6391: ERROR old line N\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "dry-run-writes-nothing",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "fb1"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 1,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "steps": [
+    {
+     "dry_run": true,
+     "ps": [],
+     "http": {},
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:process:fb1",
+       "detail": "ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle",
+       "display": "svc_error: ta (owner tm-ta): no process `ta ask-daemon fb1`; the chat page can still list `fb1` as idle"
+      }
+     ],
+     "raised": null,
+     "state": null
+    }
+   ]
+  },
+  {
+   "name": "scope-of-a-removed-service-and-two-services",
+   "checks": {
+    "services": [
+     {
+      "id": "one",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "z"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 1,
+      "quiet_s": 600
+     },
+     {
+      "id": "two",
+      "owner": null,
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "z"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 1,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "state": "{\"open\": {\"gone:process:z\": {\"first\": 1, \"last\": 1, \"count\": 3, \"detail\": \"d\"}, \"one:log:x.log:1\": {\"first\": 1, \"last\": 1791599990.0, \"detail\": \"d\"}, \"two:log:x.log:2\": {\"first\": 1, \"last\": 1791590001.0, \"detail\": \"d\"}}, \"pending\": {\"one:route:r\": 1}, \"last_run\": 5}",
+   "steps": [
+    {
+     "ps": [],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "one:process:z",
+       "detail": "one (owner tm-ta): no process `ta ask-daemon z`; the chat page can still list `z` as idle",
+       "display": "svc_error: one (owner tm-ta): no process `ta ask-daemon z`; the chat page can still list `z` as idle"
+      },
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "two:process:z",
+       "detail": "two (owner None): no process `ta ask-daemon z`; the chat page can still list `z` as idle",
+       "display": "svc_error: two (owner None): no process `ta ask-daemon z`; the chat page can still list `z` as idle"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {},\n \"open\": {\n  \"gone:process:z\": {\n   \"count\": 3,\n   \"detail\": \"d\",\n   \"first\": 1,\n   \"last\": 1\n  },\n  \"one:log:x.log:1\": {\n   \"detail\": \"d\",\n   \"first\": 1,\n   \"last\": 1791599990.0\n  },\n  \"one:process:z\": {\n   \"count\": 1,\n   \"detail\": \"one (owner tm-ta): no process `ta ask-daemon z`; the chat page can still list `z` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  },\n  \"two:process:z\": {\n   \"count\": 1,\n   \"detail\": \"two (owner None): no process `ta ask-daemon z`; the chat page can still list `z` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "state-not-json",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "é"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 1,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "state": "{oops",
+   "steps": [
+    {
+     "ps": [],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-10-10T02:40:00Z",
+       "session": "",
+       "pane": "",
+       "kind": "svc_error",
+       "fingerprint": "ta:process:é",
+       "detail": "ta (owner tm-ta): no process `ta ask-daemon é`; the chat page can still list `é` as idle",
+       "display": "svc_error: ta (owner tm-ta): no process `ta ask-daemon é`; the chat page can still list `é` as idle"
+      }
+     ],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"logs\": {},\n \"open\": {\n  \"ta:process:\\u00e9\": {\n   \"count\": 1,\n   \"detail\": \"ta (owner tm-ta): no process `ta ask-daemon \\u00e9`; the chat page can still list `\\u00e9` as idle\",\n   \"first\": 1791600000.0,\n   \"last\": 1791600000.0\n  }\n },\n \"pending\": {}\n}"
+    }
+   ]
+  },
+  {
+   "name": "ps-raises",
+   "checks": {
+    "services": [
+     {
+      "id": "ta",
+      "owner": "tm-ta",
+      "assistants_url": "http://127.0.0.1:9/api/assistants",
+      "fallback_assistants": [
+       "fb1"
+      ],
+      "process": {
+       "binary": "ta",
+       "subcommand": "ask-daemon"
+      },
+      "routes": [],
+      "logs": [],
+      "alert_levels": [
+       "ERROR",
+       "FATAL",
+       "PANIC"
+      ],
+      "benign": [
+       "not installed"
+      ],
+      "confirm_cycles": 2,
+      "quiet_s": 600
+     }
+    ]
+   },
+   "steps": [
+    {
+     "ps": null,
+     "http": {
+      "http://127.0.0.1:9/api/assistants": [
+       200,
+       "{\"assistants\": [{\"id\": \"a1\"}, {\"id\": \"a2\"}, \"x\", {\"id\": \"\"}]}"
+      ]
+     },
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "RuntimeError: ps failed",
+     "state": null
+    }
+   ]
+  },
+  {
+   "name": "service-without-id-raises",
+   "checks": {
+    "services": [
+     {
+      "assistants_url": "http://127.0.0.1:9/api/assistants"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "ps": [],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": "KeyError: 'id'",
+     "state": null
+    }
+   ]
+  },
+  {
+   "name": "no-services",
+   "checks": {},
+   "steps": [
+    {
+     "ps": [],
+     "now": 1791600000.0
+    }
+   ],
+   "expect": [
+    {
+     "alerts": [],
+     "raised": null,
+     "state": "{\n \"last_run\": 1791600000.0,\n \"open\": {},\n \"pending\": {}\n}"
+    }
+   ]
+  }
+ ]
+}

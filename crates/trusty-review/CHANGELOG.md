@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.42.4] — 2026-12-15
+
+### Added
+
+- `run --skills-repo <OWNER/REPO> --skills-base-sha <SHA>` loads repo review skills for a `--local-diff` file or stdin diff, read at that commit through the GitHub Contents API. A failure is a named skip in `repo_skills` and never fails the review; loading stops after 30 seconds; a repository with no skills config records `"none_configured": true`. Without the flags, output is unchanged (#13456).
+
+### Fixed
+
+- A degraded trusty-search is reported as "Full Disk Access was denied" only
+  for the indexes trusty-search reports skipped on an external volume
+  (`indexes_skipped_external`); other probe skips are reported as skipped
+  because their volume did not answer (refs
+  [#12587](https://github.com/bobmatnyc/trusty-tools/issues/12587)). Against an
+  older trusty-search that sends no external count, no skip names Full Disk
+  Access. `WarmBootSummary` gained the public field `indexes_skipped_external`;
+  struct literals that end in `..Default::default()` keep compiling.
+- A reviewer reply cut at the output-token ceiling now returns a named partial result instead of an empty `no_reviewer_output`: status `degraded`, verdict `UNKNOWN`, `verdict_status` `parse_failed`, and the error `partial: truncated at token ceiling (n/m), 0 findings parsed`. The CLI still exits non-zero (#13226).
+- The reviewer call now honors `[models.reviewer].max_tokens` when it is set; unset, the per-model default (4096, or 8192 for Gemini) stays (#13226).
+- The citation gate no longer withholds a finding whose quoted snippet holds its cited line because its consequence backtick-quotes code absent from the file, or because the body quotes the code in a fenced block whose language tag was read as part of the code (#13306).
+
+### Changed
+
+- Sample names in voice and config comments, tests and changelogs are now neutral.
+
 ## [0.42.3] — 2026-12-07
 
 ### Fixed

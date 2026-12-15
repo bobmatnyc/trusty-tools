@@ -25,7 +25,12 @@
 //!
 //! `slack_read_canvas` is not registered: a canvas shared only in a DM cannot
 //! be told apart yet.
-//! Test: `super::tests::slack_read_tests` — the whole module.
+//!
+//! #13538: an instance with a `[slack_read]` table ([`SlackReadScope`]) is
+//! offered [`ALLOWLIST_TOOLS`] only, and each refuses a channel off the list
+//! before any `slack-mcp` call; the DM checks above still run.
+//! Test: `super::tests::slack_read_tests` — the whole module;
+//! `super::tests::slack_allowlist_tests` — the channel allowlist.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -34,6 +39,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+
+use super::slack_channels::SlackReadScope;
 
 /// The `servers.toml` / `[mcp]` name of the Slack MCP server.
 pub const SLACK_SERVER: &str = "slack-mcp";
@@ -48,6 +55,9 @@ pub const SLACK_READ_TOOLS: &[&str] = &[
     "slack_search_users",
     "slack_get_user",
 ];
+
+/// The two reads an instance with a `[slack_read]` table is offered (#13538).
+pub const ALLOWLIST_TOOLS: &[&str] = &[READ_CHANNEL, READ_THREAD];
 
 /// The message search; only its success backs a Slack search count (#13309).
 pub(crate) const SEARCH_MESSAGES: &str = "slack_search_messages";
@@ -155,6 +165,8 @@ struct Shared {
     inner: ToolRegistry,
     /// Channels a listing has shown to be public or private, not DMs.
     readable: Mutex<HashSet<String>>,
+    /// The instance's `[slack_read]` channel allowlist (#13538).
+    scope: SlackReadScope,
 }
 
 /// One `slack-mcp` read tool with the DM checks around it.
@@ -250,9 +262,19 @@ impl ToolExecutor for SlackReadTool {
         }
         if matches!(self.tool, READ_CHANNEL | READ_THREAD) {
             let channel = args.get("channel").and_then(Value::as_str).unwrap_or("");
+            // #13538: the instance's channel list, before any Slack call.
+            if let Err(reason) = self.shared.scope.admits(channel) {
+                return ToolResult::err(reason);
+            }
             if let Err(reason) = self.ensure_readable(channel).await {
                 return ToolResult::err(reason);
             }
+        } else if self.shared.scope.restricts() {
+            // #13538: `wrap` never registers it; refuse rather than trust that.
+            return ToolResult::err(format!(
+                "refused: {} is not offered to an assistant with a [slack_read] channel list",
+                self.tool
+            ));
         }
         match self.shared.inner.dispatch(&self.name, args).await {
             ToolResult::Success { text, .. } => match checked_output(self.tool, &text) {
@@ -268,26 +290,35 @@ impl ToolExecutor for SlackReadTool {
 ///
 /// What: every `slack-mcp` read tool in `kept` becomes a [`SlackReadTool`]
 /// over a registry of the real Slack tools from `scratch`; a Slack tool with
-/// no schema in `scratch` is dropped.
-/// Test: `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+/// no schema in `scratch` is dropped. #13538: when `scope` restricts, only
+/// [`ALLOWLIST_TOOLS`] are wrapped and the other reads are dropped, never
+/// registered bare.
+/// Test: `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
+/// `super::tests::slack_allowlist_tests::no_slack_server_means_no_slack_tool_with_or_without_a_table`.
 pub(crate) fn wrap(
     scratch: &ToolRegistry,
     kept: Vec<String>,
+    scope: SlackReadScope,
 ) -> (Vec<String>, Vec<Arc<dyn ToolExecutor>>) {
-    let slack: Vec<(String, &'static str)> = SLACK_READ_TOOLS
+    let all: Vec<(String, &'static str)> = SLACK_READ_TOOLS
         .iter()
         .map(|tool| (composed_name(SLACK_SERVER, tool), *tool))
         .filter(|(name, _)| kept.contains(name))
         .collect();
     let plain = kept
         .into_iter()
-        .filter(|name| !slack.iter().any(|(slack_name, _)| slack_name == name))
+        .filter(|name| !all.iter().any(|(slack_name, _)| slack_name == name))
+        .collect();
+    let slack: Vec<(String, &'static str)> = all
+        .into_iter()
+        .filter(|(_, tool)| !scope.restricts() || ALLOWLIST_TOOLS.contains(tool))
         .collect();
     let mut inner_names: Vec<String> = slack.iter().map(|(name, _)| name.clone()).collect();
     inner_names.push(composed_name(SLACK_SERVER, LIST_CHANNELS));
     let shared = Arc::new(Shared {
         inner: scratch.gated(&inner_names),
         readable: Mutex::new(HashSet::new()),
+        scope,
     });
     let wrapped = slack
         .into_iter()

@@ -54,6 +54,16 @@ fn capture<'a>(caps: &'a [(String, String)], name: &str) -> &'a str {
     caps.iter().find(|(n, _)| n == name).map_or("", |(_, c)| c)
 }
 
+mod golden_source;
+
+/// #12294 C4a: the corpus names the freeze its goldens were recorded from.
+#[test]
+fn parity_golden_records_its_source() -> TestResult {
+    let s: Value = serde_json::from_str(&fs::read_to_string(fixture_dir().join("source.json"))?)?;
+    assert_eq!(golden_source::source_problems(&s), Vec::<String>::new());
+    Ok(())
+}
+
 #[test]
 fn input_state_matches_python_goldens() -> TestResult {
     let c = corpus()?;
