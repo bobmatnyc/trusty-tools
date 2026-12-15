@@ -67,6 +67,31 @@ pub(crate) fn with_access(mut row: Value, drawer: &Drawer) -> Value {
     row
 }
 
+/// One drawer's fields as `memory_list` and `memory.drawer_get` show them.
+///
+/// Why (#13438): the listing and the read-by-id must describe a drawer the
+/// same way, so the projection lives once.
+/// What: id, content, importance, tags (creator tags kept, the retirement
+/// marker hidden, #10609), created_at, drawer_type, expires_at, fact_key
+/// (#9340), plus [`access_fields`]. `memory_list` adds its `verify` field.
+/// Test: `a_stored_drawer_is_found_with_its_fields`,
+/// `memory_list_reports_a_slotted_drawers_fact_key`.
+pub(crate) fn drawer_row(d: &Drawer) -> Value {
+    with_access(
+        json!({
+            "drawer_id": d.id.to_string(),
+            "content": d.content(),
+            "importance": d.importance,
+            "tags": project_tags(&d.tags, true),
+            "created_at": d.created_at.to_rfc3339(),
+            "drawer_type": d.drawer_type.as_str(),
+            "expires_at": d.expires_at.map(|t| t.to_rfc3339()),
+            "fact_key": d.fact_key,
+        }),
+        d,
+    )
+}
+
 /// The projection facts a recall response carries beyond its hits.
 ///
 /// Why: `serialize_recall` needs to know whether to show attribution tags, how

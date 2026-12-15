@@ -23,7 +23,8 @@
 //! non-default feature, to answer a question a running daemon already answers).
 //!
 //! #9340: `memory_forget` rides the same path; its own checks live in
-//! `core::memory_forget`.
+//! `core::memory_forget`. #13438: so does `memory.drawer_get`, the read-by-id;
+//! its own checks live in `core::memory_get`.
 //!
 //! Test: `memory_verbs_tests.rs`, plus `tests/memory_verbs_socket.rs` for the
 //! end-to-end binary path.
@@ -108,7 +109,8 @@ pub enum MemoryVerbError {
         /// Why no single drawer could be chosen.
         detail: String,
     },
-    /// #9340: the drawer id to forget is not a UUID; nothing was sent.
+    /// #9340: the drawer id to forget or get (#13438) is not a UUID; nothing
+    /// was sent.
     #[error("drawer id must be a UUID, got {value:?}: {detail}")]
     DrawerId {
         /// The value the caller passed.
@@ -221,7 +223,7 @@ impl FactSlot {
 /// place to audit against `crates/trusty-memory/src/tools/definitions.rs`.
 /// What: [`Self::Recall`] mirrors `memory_recall`, [`Self::Remember`]
 /// `memory_remember`, [`Self::Note`] `memory_note`, [`Self::Forget`]
-/// `memory_forget` (#9340).
+/// `memory_forget` (#9340), [`Self::Get`] `memory.drawer_get` (#13438).
 /// Test: `arguments_carry_only_the_schema_keys_supplied`.
 #[derive(Debug, Clone)]
 pub enum MemoryVerb {
@@ -265,6 +267,11 @@ pub enum MemoryVerb {
         /// UUID of the drawer to delete.
         drawer_id: String,
     },
+    /// #13438: read one drawer by id; see `core::memory_get`.
+    Get {
+        /// UUID of the drawer to read.
+        drawer_id: String,
+    },
 }
 
 impl MemoryVerb {
@@ -275,6 +282,7 @@ impl MemoryVerb {
             Self::Remember { .. } => REMEMBER_METHOD,
             Self::Note { .. } => NOTE_METHOD,
             Self::Forget { .. } => super::memory_forget::FORGET_METHOD,
+            Self::Get { .. } => super::memory_get::GET_METHOD,
         }
     }
 
@@ -284,13 +292,32 @@ impl MemoryVerb {
     /// palace is answered by the daemon with a palace index (#6318) that tells
     /// the caller which palace to name next.
     pub fn is_write(&self) -> bool {
+        !matches!(self, Self::Recall { .. } | Self::Get { .. })
+    }
+
+    /// Must a palace be resolved before this verb is sent?
+    ///
+    /// #13438: every verb but recall. A get reads, but one drawer in one
+    /// palace; the daemon's palace index (#6318) answers only a recall.
+    pub fn needs_palace(&self) -> bool {
         !matches!(self, Self::Recall { .. })
+    }
+
+    /// The argument key that carries the palace.
+    ///
+    /// #13438: `memory.drawer_get` is a folded socket method, whose params
+    /// name the palace `palace_id`; the tool methods take `palace`.
+    fn palace_key(&self) -> &'static str {
+        match self {
+            Self::Get { .. } => "palace_id",
+            _ => "palace",
+        }
     }
 
     /// The Tier C slot a write carries; `None` for a recall.
     fn slot(&self) -> Option<&FactSlot> {
         match self {
-            Self::Recall { .. } | Self::Forget { .. } => None,
+            Self::Recall { .. } | Self::Forget { .. } | Self::Get { .. } => None,
             Self::Remember { slot, .. } | Self::Note { slot, .. } => Some(slot),
         }
     }
@@ -339,8 +366,9 @@ impl MemoryVerb {
                 insert_tags(&mut args, tags);
                 slot.insert_into(&mut args); // #9142
             }
-            Self::Forget { drawer_id } => {
-                args.insert("drawer_id".into(), json!(drawer_id.trim())); // #9340
+            // #9340, #13438: both send the trimmed id.
+            Self::Forget { drawer_id } | Self::Get { drawer_id } => {
+                args.insert("drawer_id".into(), json!(drawer_id.trim()));
             }
         }
         args
@@ -384,13 +412,13 @@ pub struct MemoryVerbOptions {
 /// Test: `json_envelope_keys_are_always_present`.
 #[derive(Debug, Clone, Serialize)]
 pub struct MemoryVerbOutcome {
-    /// `recall` / `remember` / `note` / `forget` (#9340).
+    /// `recall` / `remember` / `note` / `forget` (#9340) / `get` (#13438).
     pub verb: String,
     /// The palace the call named, when one was resolved.
     pub palace: Option<String>,
     /// The socket that answered.
     pub socket: String,
-    /// Number of recall hits; `null` for a write.
+    /// Number of recall hits; `null` for every other verb.
     pub count: Option<usize>,
     /// The daemon's own tool result, unmodified.
     pub result: Value,
@@ -404,16 +432,17 @@ pub struct MemoryVerbOutcome {
 /// session's environment injects (`core::mcp_session_env`). `--palace` sits
 /// above all four levels because it is the caller's explicit instruction.
 /// What: `Ok(Some(id))` when a palace was named or derived; `Ok(None)` when
-/// nothing could be derived and the verb is a READ, which the daemon answers
+/// nothing could be derived and the verb is a recall, which the daemon answers
 /// with a palace index rather than an error (#6318); `Err` when nothing could be
-/// derived and the verb WRITES, because a write has nowhere to land.
+/// derived and the verb needs a palace — a write, which has nowhere to land, or
+/// a get (#13438), which reads one palace.
 /// Test: `explicit_palace_outranks_the_derived_levels`,
 /// `a_write_without_a_resolvable_palace_is_refused`.
 pub fn resolve_verb_palace(
     verb: &MemoryVerb,
     opts: &MemoryVerbOptions,
 ) -> Result<Option<String>, MemoryVerbError> {
-    resolve_palace_for(verb.is_write(), opts)
+    resolve_palace_for(verb.needs_palace(), opts)
 }
 
 /// [`resolve_verb_palace`] keyed on read/write alone.
@@ -475,8 +504,8 @@ pub async fn run_verb(
     if let Some(slot) = verb.slot() {
         slot.validate()?;
     }
-    // #9340: a malformed drawer id fails here too, before any RPC.
-    if let MemoryVerb::Forget { drawer_id } = verb {
+    // #9340, #13438: a malformed drawer id fails here too, before any RPC.
+    if let MemoryVerb::Forget { drawer_id } | MemoryVerb::Get { drawer_id } = verb {
         super::memory_forget::validate_drawer_id(drawer_id)?;
     }
     let palace = resolve_verb_palace(verb, opts)?;
@@ -484,7 +513,7 @@ pub async fn run_verb(
 
     let mut args = verb.arguments();
     if let Some(palace) = palace.clone() {
-        args.insert("palace".to_string(), Value::String(palace));
+        args.insert(verb.palace_key().to_string(), Value::String(palace));
     }
 
     // #10648: a read retries a cold-open stall once; a write warms its palace first.
@@ -503,17 +532,14 @@ pub async fn run_verb(
         detail: format!("{e:#}"),
     })?;
 
-    let count = if verb.is_write() {
-        None
-    } else {
-        Some(
-            result
-                .get("results")
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0),
-        )
-    };
+    // #13438: only a recall has hits to count; a get is a read with none.
+    let count = matches!(verb, MemoryVerb::Recall { .. }).then(|| {
+        result
+            .get("results")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+    });
 
     Ok(MemoryVerbOutcome {
         verb: verb_label(verb).to_string(),
@@ -556,6 +582,7 @@ fn verb_label(verb: &MemoryVerb) -> &'static str {
         MemoryVerb::Remember { .. } => "remember",
         MemoryVerb::Note { .. } => "note",
         MemoryVerb::Forget { .. } => "forget",
+        MemoryVerb::Get { .. } => "get",
     }
 }
 

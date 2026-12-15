@@ -459,6 +459,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         // or nesting past the descent budget silently satisfied every one of
         // them. Placing the refusal here rather than inside each rule is what
         // keeps a rule added later from inheriting the same hole.
+        // #10567: `$'…'` stays refused here; a decode must track bash quoting (df-D8r).
         if let Some(reason) = unclassifiable_reason(command) {
             refuse(&refused, &guard_policy::UNCLASSIFIABLE_COMMAND, &reason).await; // #9001
             return Ok(());
