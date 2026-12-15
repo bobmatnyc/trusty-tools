@@ -83,8 +83,8 @@ if hasattr(mod, "IL_SCHEDULE"):  # 2b2096bf06: the PM sweep's session file, unde
 mod.MIRROR_LOG = os.environ.get("IL_SYNC_LOG") or os.path.join(w, "local", "cache", "il-sync-overwrites.jsonl")
 mod.PARKED_PROJECTS = {"acme/parked"}
 STUB = {mod.DATG: ["/bin/sh", w + "/datg.sh"], mod.DB: ["/bin/sh", w + "/db.sh"]}
-def run(cmd, env=None):
-    return subprocess.run(STUB[cmd[0]] + cmd[1:], capture_output=True, text=True, env=env)
+def run(cmd, env=None, timeout=None):  # 052219389e: `run` takes a timeout (close_task's bound)
+    return subprocess.run(STUB[cmd[0]] + cmd[1:], capture_output=True, text=True, env=env, timeout=timeout)
 mod.run = run
 def steer_db(args, env=None, stdin=None):  # 2b2096bf06: task_steer sends the patch on stdin
     return subprocess.run(["/bin/sh", w + "/db.sh", "--actor", "task-steer", *args], capture_output=True, text=True,
