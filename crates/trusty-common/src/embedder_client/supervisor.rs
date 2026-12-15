@@ -242,12 +242,14 @@ impl EmbedderSupervisor {
     /// backend. This method gives callers the actual, unambiguous signal
     /// instead: `true` if and only if the supervision loop itself decided to
     /// give up (exhausted `max_restarts` or a wedge-restart storm) — never
-    /// true for a clean exit, an intentional `shutdown()`, or an ordinary
-    /// respawn.
+    /// true for an intentional `shutdown()` or an ordinary respawn. An
+    /// unrequested clean (status 0) exit counts as a crash cycle (#13576), so
+    /// repeated clean exits set it exactly as repeated crashes do.
     /// What: clones and returns the `Arc<AtomicBool>` `supervision_loop` sets
     /// to `true` at the exact instant it decides `should_give_up` and returns
     /// without respawning.
     /// Test: `supervisor_terminated_signal_fires_after_exhausting_max_restarts`,
+    /// `supervisor_clean_exits_exhaust_max_restarts_and_set_terminated_13576`,
     /// `supervisor_terminated_signal_stays_false_on_intentional_shutdown`.
     pub fn terminated_signal(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.terminated)
@@ -264,15 +266,17 @@ impl EmbedderSupervisor {
     ///
     /// What: consumes `self` and spawns a Tokio task that races `child.wait()`
     /// against the live client's `unhealthy_signal` (#1448/#1450) and a
-    /// shutdown flag (#2979) in a loop. On non-zero exit, or on an unhealthy
-    /// signal (which force-kills the still-running child first): exponential
-    /// back-off, respawn, swap in new client. On `max_restarts` consecutive
-    /// failures: log ERROR and stop. On the returned handle's `shutdown()`:
+    /// shutdown flag (#2979) in a loop. On any unrequested exit — status 0
+    /// included (#13576) — or on an unhealthy signal (which force-kills the
+    /// still-running child first): exponential back-off, respawn, swap in new
+    /// client. On `max_restarts` consecutive failures: log ERROR, set the
+    /// give-up and terminated signals, and stop. On the returned handle's `shutdown()`:
     /// kill and reap the child, then stop — never respawn. `child_pid_slot` is
     /// updated to the new PID on each respawn and cleared to 0 when the
     /// sidecar exits for the last time.
     ///
     /// Test: `supervisor_restarts_on_crash`,
+    /// `supervisor_respawns_after_one_clean_exit_13576`,
     /// `supervisor_shutdown_handle_is_reachable_and_stops_child`,
     /// `supervisor_intentional_shutdown_does_not_respawn`.
     pub fn start_supervisor_task(self) -> SupervisorHandle {
@@ -367,7 +371,7 @@ impl SupervisorHandle {
     ///
     /// What: flips the shared shutdown flag to `true` (a send on a channel
     /// with no live receiver — which only happens if the loop already exited
-    /// on its own, e.g. a clean-exit or a crash-storm give-up — is harmless
+    /// on its own, e.g. a crash-storm give-up — is harmless
     /// and ignored), then awaits the loop's `JoinHandle`. The loop observes
     /// the flag (see `supervision_loop`'s shutdown branches), kills the
     /// child, waits for it to exit, clears the PID slot, and returns without
@@ -517,16 +521,17 @@ async fn spawn_child_with_call_timeout(
 /// Why: runs as a detached Tokio task so the parent daemon never blocks on it.
 /// What: races `child.wait()` against `unhealthy_signal.changed()`
 /// (#1448/#1450) and `shutdown_rx.changed()` (#2979) each iteration. A
-/// process exit is handled as before (success → stop supervising; failure →
-/// back-off + respawn). An unhealthy signal force-kills the still-running
+/// process exit, status 0 included (#13576), is a crash cycle: back-off +
+/// respawn. Only a clean exit seen after a shutdown request stops
+/// supervising. An unhealthy signal force-kills the still-running
 /// child first, then falls into the same back-off + respawn path as a crash.
 /// A shutdown signal kills and reaps the child itself and returns
 /// immediately — it never enters the crash-restart path, so it can never be
 /// misclassified as a failure and respawned. The respawn back-off sleep also
 /// races the shutdown signal so a shutdown requested mid-backoff stops
 /// promptly instead of waiting out the delay and respawning first. Exits when
-/// the process exits cleanly (code 0), shutdown is requested, or when either
-/// restart ceiling (`should_give_up`) is exceeded.
+/// shutdown is requested, or when either restart ceiling (`should_give_up`)
+/// is exceeded.
 /// `child_pid_slot` is updated to the new PID after each successful respawn
 /// and cleared to 0 when supervision terminates so RSS samplers stop sampling
 /// a dead PID.
@@ -556,6 +561,8 @@ async fn spawn_child_with_call_timeout(
 /// replacement spawn, is a crash: killed, counted toward `max_restarts`, and
 /// respawned with no back-off delay.
 /// Test: `supervisor_restarts_on_crash`,
+/// `supervisor_respawns_after_one_clean_exit_13576`,
+/// `supervisor_shutdown_after_clean_exit_neither_respawns_nor_terminates_13576`,
 /// `hard_limit_kills_a_sidecar_whose_replacement_cannot_start`,
 /// `repeated_hard_limit_breaches_give_up`,
 /// `supervisor_intentional_shutdown_does_not_respawn`,
@@ -841,9 +848,11 @@ async fn supervision_loop(
         match trigger {
             RestartTrigger::ProcessExit(exit_status) => {
                 child_pid_slot.store(0, AtomicOrdering::Release);
-                if exit_status.success() {
+                // #13576: an unrequested status-0 exit is a crash cycle; only a
+                // clean exit racing a requested shutdown stops here, as before.
+                if exit_status.success() && *shutdown_rx.borrow() {
                     tracing::info!(
-                        "EmbedderSupervisor: sidecar exited cleanly — stopping supervision"
+                        "EmbedderSupervisor: sidecar exited cleanly on shutdown — stopping supervision"
                     );
                     return;
                 }
@@ -931,8 +940,8 @@ async fn supervision_loop(
             // #12349: a batch waiting on a killed sidecar fails now, with why.
             tracked.abandon("the supervisor gave up respawning the sidecar");
             // The definitive "gave up permanently" signal (epic #3524 slice 6
-            // PR-4 follow-up) — set ONLY on this exact path, never on a clean
-            // exit or an intentional shutdown. See `terminated_signal`'s doc
+            // PR-4 follow-up) — set ONLY on this exact path, never on an
+            // intentional shutdown (#13576: unrequested clean exits count). See `terminated_signal`'s doc
             // for why callers need this instead of inferring death from
             // `child_pid_slot == 0` alone.
             terminated.store(true, AtomicOrdering::Release);
