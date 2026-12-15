@@ -28,10 +28,18 @@ fn fixture() -> (AppState, tempfile::TempDir) {
 }
 
 /// Create `palace` and remember one drawer holding `text`; returns its id.
+///
+/// `force: true` creates the palace with enforcement on, as
+/// `tests/palace_force.rs` does, so no test here reads the process-global
+/// `TRUSTY_SKIP_PALACE_ENFORCEMENT` bypass (#13438).
 async fn remember_one(state: &AppState, palace: &str, text: &str) -> String {
-    dispatch_tool(state, "palace_create", json!({ "name": palace }))
-        .await
-        .expect("palace_create");
+    dispatch_tool(
+        state,
+        "palace_create",
+        json!({ "name": palace, "force": true }),
+    )
+    .await
+    .expect("palace_create");
     let remembered = dispatch_tool(
         state,
         "memory_remember",
