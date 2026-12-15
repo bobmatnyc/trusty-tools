@@ -528,7 +528,7 @@ fn build_registry_with(
 
 /// The tools a [`AskKind::Digest`] turn is never offered, whatever its
 /// origin or grants: the send, the Gmail draft create and the handoff
-/// proposal (#13525, Architect ruling Q2).
+/// proposal (See #13525).
 /// Test: `super::tests::digest_kind_tests::an_owner_digest_turn_has_no_send_tool_even_with_send_email_granted`.
 pub const DIGEST_CUT: &[&str] = &[
     SEND_EMAIL_TOOL_NAME,

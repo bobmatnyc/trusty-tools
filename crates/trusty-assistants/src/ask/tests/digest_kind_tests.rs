@@ -1,6 +1,6 @@
 //! The `digest` ask kind: no send, draft-creating or handoff tool (#13525).
 //!
-//! Why: Architect ruling Q2 (option 2). A turn that writes reply drafts must
+//! Why: See #13525. A turn that writes reply drafts must
 //! not hold a path that sends one, for any origin, the owner's included. The
 //! turn is known as a digest by its request kind, before the tools are built.
 //! What: a digest turn's registry and prompt carry none of `send_email`,

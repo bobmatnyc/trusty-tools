@@ -2,8 +2,8 @@
 //!
 //! Why: the model cannot be held to "no commitment" by instruction, so a
 //! deterministic check in code marks first-person promises, status claims,
-//! deadlines and dates the source does not state. Flag-and-show (Architect
-//! ruling): the text is never changed or withheld.
+//! deadlines and dates the source does not state. Flag-and-show (See
+//! #13525): the text is never changed or withheld.
 //! What: [`flags`] runs four patterns, one per [`FlagRule`], over the text.
 //! The date rule runs only with source text, and drops a token the source
 //! carries as a whole token. Overlapping matches are resolved so the spans
