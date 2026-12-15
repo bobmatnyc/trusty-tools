@@ -131,3 +131,38 @@ fn the_malformed_recording_covers_each_malformed_shape() {
     let asked = rec.stdin.lines().filter(|l| !l.trim().is_empty()).count();
     assert_eq!(asked - answered, 1, "only the notification goes unanswered");
 }
+
+/// #13503: the shipped `trusty-architect-mcp` wiring replays the same 53
+/// recordings: checkout from `ARCHITECT_PROJECT_DIR`, status commands from
+/// `DATG_CMD` / `DASHBOARD_DB_CMD` (answered by the recorded fakes), the
+/// `/dev/urandom` nonce and the default verifier.
+#[test]
+fn architect_mcp_recordings_replay_clean_against_the_shipped_wiring() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR);
+    let target = Target {
+        program: env!("CARGO_BIN_EXE_trusty-architect-mcp").into(),
+        prefix: Vec::new(),
+    };
+    let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
+    let mut failed = Vec::new();
+    for name in RECORDINGS {
+        let mut rec = load(&dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (k, v) in [
+            ("ARCHITECT_PROJECT_DIR", "{ROOT}"),
+            ("DATG_CMD", "datg"),
+            ("DASHBOARD_DB_CMD", "dashboard-db"),
+        ] {
+            rec.env.insert(k.to_owned(), v.to_owned());
+        }
+        let found = replay(&rec, &target, &parent, Duration::from_secs(60)).unwrap();
+        if !found.is_empty() {
+            failed.push(format!("{name}: {found:?}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of 53 differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
