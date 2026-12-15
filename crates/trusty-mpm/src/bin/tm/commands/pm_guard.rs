@@ -223,7 +223,7 @@ use crate::commands::pm_guard_bash::{
     evaluate_main_checkout_destructive_command, evaluate_main_checkout_head_switch,
     evaluate_read_only_dispatch_command, evaluate_secret_file_copy_command, evaluate_worktree_add,
     evaluate_worktree_remove_command, extract_shell_edit_target, print_deny_then_audit,
-    removal_recheck_deny, unclassifiable_reason,
+    removal_recheck_deny, unclassifiable_reason, with_ansi_c_decoded,
 };
 use crate::commands::pm_guard_budget::{self, BudgetDecision, DEFAULT_FILE_CHANGE_BUDGET};
 use crate::commands::pm_guard_build_lease;
@@ -359,7 +359,9 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #7975: fail CLOSED. The guard runs on `PreToolUse` only, where Claude Code
     // always sends a JSON object on stdin, so a payload that did not read or
     // parse is a delivery fault, never "nothing to guard".
-    let payload = read_stdin_payload_or_deny(url).await;
+    // #10567 P9: every rule, the floor included, judges a decodable `$'…'`
+    // command as bash reads it; an undecodable one still meets #6660.
+    let payload = with_ansi_c_decoded(read_stdin_payload_or_deny(url).await);
     // #10641: the failure arms judge this payload against the recovery allowlist.
     crate::commands::pm_guard_refusal::record_payload(&payload);
     // ADR-0048: hoisted so every rule below judges the same directory.
