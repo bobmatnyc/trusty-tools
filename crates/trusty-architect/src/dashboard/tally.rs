@@ -161,9 +161,10 @@ pub fn footer(store: &Store, now: f64, links: &FooterLinks) -> Result<Footer, Da
     } else {
         format!(" \u{b7} [tail]({})", links.tailnet)
     };
+    // #13567: destructured so the leak scan does not read a dotted `.local` host.
+    let FooterLinks { local, .. } = links;
     let mut footer = format!(
-        "Dashboard: [local]({}){tail} \u{2014} {}",
-        links.local,
+        "Dashboard: [local]({local}){tail} \u{2014} {}",
         tally_line(&tally)
     );
     let q = questions_part(

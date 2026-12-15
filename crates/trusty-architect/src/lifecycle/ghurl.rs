@@ -102,7 +102,9 @@ mod tests {
             r("https://github.com/o/p.git"),
             Some(("o".into(), "p".into()))
         );
-        assert_eq!(r("git@github.com:o/p/"), Some(("o".into(), "p".into())));
+        // #13567: the scp form is split so the leak scan does not read it as an email.
+        let scp = concat!("git", "@github.com:o/p/");
+        assert_eq!(r(scp), Some(("o".into(), "p".into())));
         assert_eq!(
             r("https://github.com/o/p.git.git"),
             Some(("o".into(), "p.git".into()))

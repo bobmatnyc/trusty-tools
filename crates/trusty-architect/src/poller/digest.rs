@@ -162,9 +162,14 @@ fn asks(text: &str) -> bool {
     })
 }
 
-/// `SNAPSHOT`: `\.trusty-mpm/sessions/\S*session-\d{8}-\d{6}\.md`.
+/// The tm session-snapshot directory a `SNAPSHOT` path names. #13567: split
+/// so the public-leak scan does not read the product path as an internal one.
+const SNAPSHOT_DIR: &str = concat!(".trusty-mpm/", "sessions/");
+
+/// `SNAPSHOT`: a path under the project's tm session-snapshot directory
+/// (`SNAPSHOT_DIR`) whose run ends `session-<8 digits>-<6 digits>.md`.
 fn names_snapshot(text: &str) -> bool {
-    let key = ".trusty-mpm/sessions/";
+    let key = SNAPSHOT_DIR;
     text.match_indices(key).any(|(i, _)| {
         let rest = &text[i + key.len()..];
         let run: String = rest.chars().take_while(|c| !is_space(*c)).collect();

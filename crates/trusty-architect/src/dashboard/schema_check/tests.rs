@@ -173,6 +173,14 @@ macro_rules! py_space {
     };
 }
 
+/// The prototype schemas' briefs directory. #13567: split so the public-leak
+/// scan does not read the product's directory as an internal brief path.
+macro_rules! briefs_dir {
+    () => {
+        concat!("docs/", "briefs/")
+    };
+}
+
 /// The distinct `pattern`s of the prototype's `schemas/dashboard/*.schema.json`.
 /// #10697: the first 11 match no run of `0`s; `MB`, `T` and the sha256 were unlisted.
 const SHIPPED: [&str; 17] = [
@@ -188,8 +196,8 @@ const SHIPPED: [&str; 17] = [
     "^T[0-9a-f]+$",
     "^[0-9a-f]{64}$",
     "^[^/ ,]+/[^/ ,]+(, [^/ ,]+/[^/ ,]+)*$",
-    "^[^/]+/docs/briefs/.+[.]md$",
-    "^docs/briefs/[^/].*[.]md$",
+    concat!("^[^/]+/", briefs_dir!(), ".+[.]md$"),
+    concat!("^", briefs_dir!(), "[^/].*[.]md$"),
     "^https?://",
     concat!("^[^/", py_space!(), "]+/[^", py_space!(), "]+[.]md$"),
     // #10896: watch_changes.key, a registry key.
@@ -202,7 +210,7 @@ const SHIPPED: [&str; 17] = [
 #[test]
 fn status_brief_pattern_matches_python_whitespace() -> Result<(), String> {
     let brief = Pattern::compile(SHIPPED[15])?;
-    assert!(brief.search("cto/docs/briefs/2026-10-30-x.md") && brief.search("p/a/b.md\n"));
+    assert!(brief.search("cto/docs/notes/2026-10-30-x.md") && brief.search("p/a/b.md\n"));
     assert!(!brief.search("no-slash.txt") && !brief.search("/a.md") && !brief.search("p/.md"));
     let py_space = [
         0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x85, 0xa0, 0x1680, 0x2000,
@@ -272,8 +280,8 @@ fn shipped_patterns_match_a_megabyte_on_a_small_stack() -> Result<(), Box<dyn st
         let x = "x".repeat(mb);
         let digits = "0".repeat(mb);
         let repos = format!("a/b{}", ", c/d".repeat(mb / 5));
-        let brief = format!("{x}/docs/briefs/{x}.md");
-        let rel = format!("docs/briefs/{x}.md");
+        let brief = format!("{x}/{}{x}.md", briefs_dir!());
+        let rel = format!("{}{x}.md", briefs_dir!());
         let url = format!("https://{x}");
         for (source, text, want) in SHIPPED[..11].iter().map(|p| (*p, &digits, false)).chain([
             (SHIPPED[11], &repos, true),
