@@ -7,7 +7,8 @@
 //! save runs only when that text asks for one and states what is saved.
 //! What: [`remember_allowed`] refuses, in order, a turn with no current text,
 //! a current text that [`asks_to_remember`] reads as no request, and a saved
-//! text not stated in the current turn ([`super::remember_overlap`]).
+//! text not stated in the current turn or holding a word only the replayed
+//! history holds ([`super::remember_overlap`]).
 //! [`asks_to_remember`] is a light word check: the overlap layer refuses what
 //! it lets through by mistake.
 //! Test: `super::tests::replay_guard_intent_tests` — the corpus —,
@@ -57,6 +58,9 @@ const STORE_VERBS: &[&str] = &[
     "correct",
     "correction",
 ];
+
+/// Characters that end a sentence: ASCII, the ellipsis, and full-width forms.
+const SENTENCE_ENDS: &[char] = &['.', '!', '?', ';', '\n', '…', '？', '！', '。', '；'];
 
 /// Detail of a refusal: the turn carries no current text.
 pub(super) const NO_CURRENT_TEXT: &str = "refused: the turn carries no current text";
@@ -154,14 +158,15 @@ fn cue(t: &[String], i: usize) -> bool {
 /// use of a memory word: the overlap layer refuses a save of words the turn
 /// does not state.
 /// What: true when a sentence of `text` without the window's naming request,
-/// split at `.`, `!`, `?`, `;` and newlines, into [`words`], with its leading
+/// split at [`SENTENCE_ENDS`], into [`words`], with its leading
 /// filler and polite opening dropped ([`drop_prefix`]), does not open as a
 /// question ([`is_question`]) and holds a [`cue`].
 /// Test: `super::tests::replay_guard_intent_tests::the_remember_corpus_has_zero_false_refusals`,
 /// `super::tests::replay_guard_overlap_tests::multibyte_punctuation_around_the_verb_and_in_the_content_never_panics`.
 pub(crate) fn asks_to_remember(text: &str) -> bool {
     owner_part(text)
-        .split(['.', '!', '?', ';', '\n'])
+        // #13543: also at the ellipsis and the full-width terminators.
+        .split(SENTENCE_ENDS)
         .any(|sentence| {
             let all = words(sentence);
             let t = drop_prefix(&all);
@@ -175,7 +180,8 @@ pub(crate) fn asks_to_remember(text: &str) -> bool {
 /// Why: #13543 — replayed history is no request; only this turn's own text
 /// is, and a save writes only what that text states.
 /// What: refused when the turn carries no current text (fail closed), when
-/// [`asks_to_remember`] reads none, or when [`stated_in`] does not hold.
+/// [`asks_to_remember`] reads none, or when [`stated_in`] does not hold over
+/// the turn's replayed history.
 /// Test: `super::tests::replay_guard_overlap_tests::a_turn_with_no_current_text_refuses_every_save`,
 /// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`,
 /// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`.
@@ -184,7 +190,7 @@ pub(crate) fn remember_allowed(turn: &AskTurn, args: &Value) -> Result<(), &'sta
     if !asks_to_remember(current) {
         return Err(NO_SAVE_ASKED);
     }
-    if !stated_in(current, args) {
+    if !stated_in(current, turn.replayed_text(), args) {
         return Err(NOT_IN_TURN);
     }
     Ok(())

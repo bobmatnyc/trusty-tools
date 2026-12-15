@@ -168,7 +168,9 @@ impl Drop for EndOnDrop {
 /// ([`AskTurn::for_approved_run`]); such a turn never proposes. `current_text`
 /// (#13543) is the current turn's own text for a plain and a thread ask alike,
 /// set by [`AskTurn::with_current_text`]; the save guard reads it, and approval
-/// counting never does. The fields are private so no caller sets them by hand.
+/// counting never does. `replayed_text` (#13543) is the history replayed to
+/// the model this turn, set by [`AskTurn::with_replayed_text`]; empty when
+/// none. The fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
@@ -182,6 +184,8 @@ pub struct AskTurn {
     approved_run: bool,
     // #13543: never read by approval counting, which keeps `owner_text`.
     current_text: Option<String>,
+    // #13543: the replayed window or thread turns; read by the save guard only.
+    replayed_text: String,
 }
 
 impl AskTurn {
@@ -197,6 +201,7 @@ impl AskTurn {
             life: TurnLife::running(),
             approved_run: false,
             current_text: None,
+            replayed_text: String::new(),
         }
     }
 
@@ -214,6 +219,18 @@ impl AskTurn {
     pub(in crate::ask) fn with_current_text(mut self, text: &str) -> Self {
         self.current_text = Some(text.to_string());
         self
+    }
+
+    /// This turn, carrying `text` as the history replayed to its model (#13543).
+    /// Test: `crate::ask::tests::replay_guard_tests::a_plain_ask_refuses_a_save_of_a_word_only_its_window_holds`.
+    pub(in crate::ask) fn with_replayed_text(mut self, text: String) -> Self {
+        self.replayed_text = text;
+        self
+    }
+
+    /// The history replayed to the model this turn; empty when none (#13543).
+    pub fn replayed_text(&self) -> &str {
+        &self.replayed_text
     }
 
     /// The current turn's own text; `None` when the engine set none (#13543).
@@ -248,6 +265,7 @@ impl AskTurn {
             life: TurnLife::running(),
             approved_run: false,
             current_text: None,
+            replayed_text: String::new(),
         })
     }
 

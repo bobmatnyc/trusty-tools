@@ -228,7 +228,9 @@ impl AskEngine {
         system.push_str(&profile_time_line());
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
-        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
+        // #13543: the save guard also reads the replayed done turns.
+        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin)
+            .with_replayed_text(super::turn_log::replayed_text(window));
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel, clock);
         let settled = match owner_turns::in_turn(ask_turn, run).await {

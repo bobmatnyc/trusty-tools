@@ -411,6 +411,20 @@ pub(crate) fn replay(
     transcript
 }
 
+/// The text [`replay`] gives the model for `turns`: each replayed question
+/// and answer, one per line (#13543: the save guard's replayed history).
+/// Test: `super::tests::replay_guard_tests::a_thread_ask_refuses_a_save_of_a_word_only_its_turns_hold`.
+pub(crate) fn replayed_text(turns: &[TurnRecord]) -> String {
+    let mut text = String::new();
+    for turn in turns {
+        text.push_str(replayed_question(turn));
+        text.push('\n');
+        text.push_str(&replayed_answer(turn));
+        text.push('\n');
+    }
+    text
+}
+
 /// #13225: `turn`'s question without the window's naming request.
 fn replayed_question(turn: &TurnRecord) -> &str {
     super::owner_turns::owner_part(&turn.question)

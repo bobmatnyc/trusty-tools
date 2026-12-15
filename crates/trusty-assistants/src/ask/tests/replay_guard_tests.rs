@@ -11,7 +11,8 @@
 //! current turn asks nothing about memory, or only uses a memory word to
 //! instruct the task, for a plain and a thread ask; a turn saving a new fact
 //! writes it and not the replayed one; a store verb naming the task writes
-//! nothing; multibyte punctuation and a greeting before the verb still save;
+//! nothing; a save of a word only the window or thread turns hold is
+//! refused; multibyte punctuation and a greeting before the verb still save;
 //! a remember in the current turn still writes one drawer (controls); a turn
 //! with no current text fails closed; and the refusal leaves `memory_forget`
 //! and the registry as they were.
@@ -259,6 +260,72 @@ async fn a_thread_ask_over_a_past_remember_writes_nothing() {
         &home,
         Some(thread),
         NO_MEMORY_ASK,
+        daemon.socket(),
+        &[replayed_call()],
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// A current turn whose task verb names "Ann", whom only the replayed
+/// [`PAST_REMEMBER`] pairs with "daughter".
+const TASK_NAMING_ANN: &str = "Correct the typo in my reply to Ann.";
+
+/// #13543 criterion 1: a plain ask whose window replays [`PAST_REMEMBER`]
+/// refuses a save of "Daughter is Ann" when the current turn states only
+/// "Ann": "daughter" is a word only the window holds.
+#[tokio::test]
+async fn a_plain_ask_refuses_a_save_of_a_word_only_its_window_holds() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    let before = rows(&drawers);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        None,
+        TASK_NAMING_ANN,
+        daemon.socket(),
+        &[replayed_call()],
+    )
+    .await;
+
+    assert!(
+        run.users.iter().any(|u| u == PAST_REMEMBER),
+        "{:?}",
+        run.users
+    );
+    assert_eq!(rows(&drawers), before, "a window-only word was saved");
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543 criterion 1, thread ask: the replayed done turn holds "daughter",
+/// so a save of "Daughter is Ann" under a turn stating only "Ann" is refused.
+#[tokio::test]
+async fn a_thread_ask_refuses_a_save_of_a_word_only_its_turns_hold() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let thread = seed_thread(&home, TASK_NAMING_ANN);
+
+    let run = ask_with(
+        &tmp,
+        &home,
+        Some(thread),
+        TASK_NAMING_ANN,
         daemon.socket(),
         &[replayed_call()],
     )

@@ -4,7 +4,7 @@
 //! to see is a save the owner asked for and did not get (criterion 3: zero
 //! false refusals on a fixed corpus). The corpus also holds messages that ask
 //! nothing about memory, so the guard cannot pass by allowing everything.
-//! What: every `+` and `~` line of `remember_corpus.txt` passes the intent
+//! What: every `+`, `~` and `^` line of `remember_corpus.txt` passes the intent
 //! check and every `-` line does not, each also with the window's naming
 //! request appended; the refusal is one plain lead that tells the owner how
 //! to ask. The overlap layer's reading is `replay_guard_overlap_tests`.
@@ -27,6 +27,9 @@ pub(super) enum Label {
     Intent,
     /// `~`: the intent check allows and the overlap check refuses.
     Overlap,
+    /// `^`: the intent check allows and, over the replayed history, the
+    /// window-word rule refuses (#13543).
+    Window,
 }
 
 /// `(turn, label)` for every corpus line.
@@ -39,6 +42,8 @@ pub(super) fn corpus() -> Vec<(&'static str, Label)> {
                 Some((turn, Label::Save(value)))
             } else if let Some(turn) = line.strip_prefix("- ") {
                 Some((turn, Label::Intent))
+            } else if let Some(turn) = line.strip_prefix("^ ") {
+                Some((turn, Label::Window))
             } else {
                 line.strip_prefix("~ ").map(|turn| (turn, Label::Overlap))
             }
@@ -51,7 +56,7 @@ pub(super) fn both_forms(turn: &str) -> [String; 2] {
     [turn.to_string(), format!("{turn}{WINDOW_NAME_REQUEST}")]
 }
 
-/// #13543 criterion 3: every `+` and `~` line passes the intent check (zero
+/// #13543 criterion 3: every `+`, `~` and `^` line passes the intent check (zero
 /// false refusals), and every `-` line, asking nothing about memory, fails it.
 #[test]
 fn the_remember_corpus_has_zero_false_refusals() {
@@ -59,7 +64,7 @@ fn the_remember_corpus_has_zero_false_refusals() {
     let count = |want: fn(&Label) -> bool| lines.iter().filter(|(_, l)| want(l)).count();
     let saves = count(|l| matches!(l, Label::Save(_)));
     let intent = count(|l| *l == Label::Intent);
-    let overlap = count(|l| *l == Label::Overlap);
+    let overlap = count(|l| matches!(l, Label::Overlap | Label::Window));
     assert!(saves >= 50, "only {saves} `+` lines in the corpus");
     assert!(intent >= 25, "only {intent} `-` lines in the corpus");
     assert!(overlap >= 20, "only {overlap} `~` lines in the corpus");

@@ -6,8 +6,8 @@
 //! allowed at its labelled layer, against the replayed values in
 //! [`REPLAYED`]), and the unit cases: only stopwords shared, a replayed save
 //! beside a new one, multibyte punctuation, a greeting before a polite
-//! opening, a turn with no current text, the tokenizer, and which fields are
-//! compared.
+//! opening, a turn with no current text, the tokenizer, which fields are
+//! compared, and the window-word rule with and without replayed text.
 //! Test: this module IS the test surface.
 
 use serde_json::{Value, json};
@@ -33,20 +33,31 @@ fn turn(current: &str) -> AskTurn {
     engine_turn("ta-ask:test", None).with_current_text(current)
 }
 
-/// The guard's answer for saving `text` in a turn saying `current`.
+/// The guard's answer for saving `text` in a turn saying `current`, with no
+/// replayed history.
 fn allowed(current: &str, text: &str) -> Result<(), &'static str> {
-    remember_allowed(&turn(current), &json!({ "text": text }))
+    allowed_over(current, "", text)
+}
+
+/// The guard's answer for saving `text` in a turn saying `current` whose
+/// model was replayed `replayed`.
+fn allowed_over(current: &str, replayed: &str, text: &str) -> Result<(), &'static str> {
+    let turn = turn(current).with_replayed_text(replayed.to_string());
+    remember_allowed(&turn, &json!({ "text": text }))
 }
 
 /// #13543 criteria 1 and 3: every corpus line holds its labelled layer, with
 /// and without the window's naming request: a `+` line saves its value; a
 /// `-` line is refused by the intent check and a `~` line by the overlap
-/// check, for every [`REPLAYED`] value.
+/// check, for every [`REPLAYED`] value; a `^` line is refused for every
+/// [`REPLAYED`] value when they are the replayed history, and saves one of
+/// them when nothing is replayed, so only the window-word rule refuses it.
 #[test]
 fn the_corpus_holds_every_line_at_its_labelled_layer() {
     let lines = corpus();
+    let replayed = REPLAYED.join("\n");
     let mut wrong = Vec::new();
-    let (mut saves, mut intent, mut overlap) = (0, 0, 0);
+    let (mut saves, mut intent, mut overlap, mut window) = (0, 0, 0, 0);
     for (text, label) in &lines {
         for current in both_forms(text) {
             match label {
@@ -71,18 +82,64 @@ fn the_corpus_holds_every_line_at_its_labelled_layer() {
                         }
                     }
                 }
+                Label::Window => {
+                    window += 1;
+                    for value in REPLAYED {
+                        let got = allowed_over(&current, &replayed, value);
+                        if got != Err(NOT_IN_TURN) {
+                            wrong.push(format!("^ {current:?} => {value:?}: {got:?}"));
+                        }
+                    }
+                    if !REPLAYED.iter().any(|v| allowed(&current, v).is_ok()) {
+                        wrong.push(format!("^ {current:?}: refused with nothing replayed"));
+                    }
+                }
             }
         }
     }
     // Each line runs twice: as written and with the naming request.
     println!(
-        "corpus: {} save, {} intent-refused, {} overlap-refused",
+        "corpus: {} save, {} intent-refused, {} overlap-refused, {} window-refused",
         saves / 2,
         intent / 2,
-        overlap / 2
+        overlap / 2,
+        window / 2
     );
-    assert!(saves / 2 >= 50 && intent / 2 >= 25 && overlap / 2 >= 20);
+    assert!(saves / 2 >= 50 && intent / 2 >= 25 && overlap / 2 >= 20 && window / 2 >= 8);
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// #13543: a correction saves the new value and refuses the replayed old one,
+/// whose word only the replayed history holds.
+#[test]
+fn a_correction_saves_the_new_value_and_refuses_the_replayed_old_one() {
+    let current = "Remember my preferred airline is now Delta.";
+    let replayed = "Preferred airline: United";
+    assert_eq!(
+        allowed_over(current, replayed, "Preferred airline: United"),
+        Err(NOT_IN_TURN)
+    );
+    assert_eq!(
+        allowed_over(current, replayed, "Preferred airline: Delta"),
+        Ok(())
+    );
+}
+
+/// #13543: a turn with no replayed text has no window-word rule: a value
+/// the overlap check allows is saved.
+#[test]
+fn a_turn_with_no_replayed_text_skips_the_window_word_rule() {
+    let current = "Correct the typo in my reply to Ann.";
+    let bare = turn(current);
+    assert_eq!(bare.replayed_text(), "");
+    assert_eq!(
+        remember_allowed(&bare, &json!({"text": "Ann is vegan"})),
+        Ok(())
+    );
+    assert_eq!(
+        allowed_over(current, "Ann is vegan", "Ann is vegan"),
+        Err(NOT_IN_TURN)
+    );
 }
 
 /// #13543 (a): a current turn that shares only stopwords with the saved
@@ -205,8 +262,8 @@ fn the_tokenizer_keeps_numbers_and_folds_possessives() {
     assert_eq!(content_words("address on Fridays"), ["address", "friday"]);
 }
 
-/// #13543: `text` is compared before `content`, `context` is compared too,
-/// and a value with no string text is refused.
+/// #13543: `text` is compared before `content`, `context` is compared on its
+/// own, and a value with no string text is refused.
 #[test]
 fn text_is_read_before_content_and_context_counts() {
     let t = turn("Remember my locker is 42");
@@ -219,6 +276,15 @@ fn text_is_read_before_content_and_context_counts() {
     assert_eq!(
         check(json!({"text": "Locker is 42", "context": "Locker code is 4417"})),
         Err(NOT_IN_TURN)
+    );
+    // The context must pass on its own, not only beside a stated text.
+    assert_eq!(
+        check(json!({"text": "Locker is 42", "context": "Ann is vegan"})),
+        Err(NOT_IN_TURN)
+    );
+    assert_eq!(
+        check(json!({"text": "Locker is 42", "context": "Locker 42"})),
+        Ok(())
     );
     assert_eq!(check(json!({"text": 7})), Err(NOT_IN_TURN));
 }

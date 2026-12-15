@@ -4,6 +4,9 @@
 # `- <turn>`             the intent check refuses: the turn asks no save.
 # `~ <turn>`             the intent check allows; the overlap check refuses
 #                        every replayed value (`REPLAYED` in the test).
+# `^ <turn>`             the intent check allows; with `REPLAYED` replayed,
+#                        the window-word rule refuses every replayed value,
+#                        and without it at least one would be saved.
 # Each line is also checked with the window's naming request appended.
 
 + Remember my daughter is Ann. => Daughter is Ann
@@ -58,6 +61,8 @@
 + “Please remember my code is 1234.” => Code is 1234
 + Hi, can you remember my bike lock is 1234? => Bike lock code: 1234
 + Also, could you remember that Tom is vegan? => Tom is vegan
++ What a week… please remember my locker is 42 => Locker is 42
++ How was the trip？ Also remember my umbrella is in the car => Umbrella is in the car
 
 # Messages that ask nothing about memory, a recall ("remember when", "what
 # you remember"), a task instruction ("remember to"), and a negation.
@@ -113,3 +118,14 @@
 ~ The deploy is now green, draft the release note.
 ~ Note: the build is red.
 ~ Make a note in the ticket.
+
+# A task verb beside a name or date that only the replayed history pairs
+# with a fact: the turn states "Ann" or "May 3", the window states the rest.
+^ Forget it, just send the email to Ann.
+^ Update my calendar: lunch with Ann on Friday.
+^ Correct the typo in my reply to Ann.
+^ Save the draft to Ann and send it tomorrow.
+^ Record the call with Ann.
+^ Store this in Ann's folder.
+^ Update my calendar: dinner with my wife on May 3.
+^ Correct the date in the invite to May 3.

@@ -7,8 +7,11 @@ Security
   memory again, also when the current message asks to save something else or
   uses a save word for its task ("Save my draft"). A `memory_remember` call is
   refused when the turn carries no current text, when its text asks for no
-  save, correction or forget, or when the saved text's words, and every number
-  in it, are not in the message. The reply tells the owner to say
-  "remember ..." in the message. Text with multibyte punctuation no longer
-  stops the check. `memory_forget`, `memory_list` and the tool set a turn is
+  save, correction or forget, when the saved text's words, and every number
+  in it, are not in the message, or when it holds a word that the replayed
+  history holds and the message does not ("send the email to Ann" no longer
+  saves a replayed "Ann is vegan"). The saved text and its context are each
+  checked on their own. The reply tells the owner to say "remember ..." in
+  the message. Text with multibyte punctuation no longer stops the check, and
+  a sentence also ends at "…" and at full-width "？", "！", "。" and "；". `memory_forget`, `memory_list` and the tool set a turn is
   offered are unchanged.

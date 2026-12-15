@@ -621,7 +621,9 @@ impl AskEngine {
         }
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
-        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin);
+        // #13543: the save guard also reads what the window replays.
+        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin)
+            .with_replayed_text(turn_log::replayed_text(window));
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(
             &system,

@@ -5,10 +5,11 @@
 //! model save a replayed one too, and a store verb used for the task ("Save
 //! my draft") let it save anything. Requiring the saved words to come from
 //! the current turn refuses a replayed fact whatever the turn's wording.
-//! What: [`stated_in`] compares the content words of the stored value
-//! ([`stored_value`]) with those of the current turn: at least one content
-//! word, every number present, and at least half the words matched.
-//! [`words`] is the tokenizer the intent check shares.
+//! What: [`stated_in`] compares the content words of each stored part
+//! ([`stored_parts`]) with those of the current turn: at least one content
+//! word, every number present, at least half the words matched, and no word
+//! that only the replayed history holds. [`words`] is the tokenizer the
+//! intent check shares.
 //! Test: `super::tests::replay_guard_overlap_tests` — the corpus and the
 //! unit cases.
 
@@ -276,57 +277,85 @@ pub(super) fn digit_runs(s: &str) -> Vec<String> {
     runs
 }
 
-/// The text a `memory_remember` call stores: `text` when it is a string,
-/// else `content`, with a non-blank `context` before it. Labels (`fact_key`,
-/// `tags`, `room`), `expires_at` and `replaces` are not compared.
+/// The texts a `memory_remember` call stores, each compared on its own:
+/// `text` when it is a string, else `content` ("" when neither is), then a
+/// non-blank `context`. Labels (`fact_key`, `tags`, `room`), `expires_at` and
+/// `replaces` are not compared.
 /// Test: `super::tests::replay_guard_overlap_tests::text_is_read_before_content_and_context_counts`.
-pub(super) fn stored_value(args: &Value) -> String {
+pub(super) fn stored_parts(args: &Value) -> Vec<&str> {
     let body = args["text"]
         .as_str()
         .or_else(|| args["content"].as_str())
         .unwrap_or_default();
-    match args["context"].as_str().filter(|c| !c.trim().is_empty()) {
-        Some(context) => format!("{context} {body}"),
-        None => body.to_string(),
+    let context = args["context"].as_str().filter(|c| !c.trim().is_empty());
+    std::iter::once(body).chain(context).collect()
+}
+
+/// The content words and digit runs of one text.
+struct Said {
+    words: Vec<String>,
+    runs: Vec<String>,
+}
+
+impl Said {
+    /// The content words and digit runs of `text`.
+    fn of(text: &str) -> Self {
+        Self {
+            words: content_words(text),
+            runs: digit_runs(text),
+        }
+    }
+
+    /// Whether the stored word `w` is in this text: a number equal to a
+    /// number or digit run; a word equal to a word, or sharing its first 5
+    /// letters with one when both have at least 5.
+    fn has(&self, w: &str) -> bool {
+        if w.chars().any(|c| c.is_ascii_digit()) {
+            return self.words.iter().chain(&self.runs).any(|c| c == w);
+        }
+        let head = |s: &str| s.chars().take(5).collect::<String>();
+        self.words.iter().any(|c| {
+            c == w || (c.chars().count() >= 5 && w.chars().count() >= 5 && head(c) == head(w))
+        })
     }
 }
 
-/// Whether the stored word `w` is in the current turn: a number equal to a
-/// current number or digit run; a word equal to a current word, or sharing
-/// its first 5 letters with one when both have at least 5.
-fn matches(w: &str, current: &[String], runs: &[String]) -> bool {
-    if w.chars().any(|c| c.is_ascii_digit()) {
-        return current.iter().chain(runs).any(|c| c == w);
-    }
-    let head = |s: &str| s.chars().take(5).collect::<String>();
-    current
+/// Whether the stored text `part` is stated in `current` and takes no word
+/// from `replayed` alone: with S its set of content words, S is not empty,
+/// every number in S is current, at least half of S is current, and no word
+/// of S is absent from `current` yet present in `replayed`.
+fn part_stated(part: &str, current: &Said, replayed: &Said) -> bool {
+    let mut stored = content_words(part);
+    stored.sort();
+    stored.dedup();
+    let misses: Vec<&String> = stored.iter().filter(|w| !current.has(w)).collect();
+    let numbers_present = misses
         .iter()
-        .any(|c| c == w || (c.chars().count() >= 5 && w.chars().count() >= 5 && head(c) == head(w)))
+        .all(|w| !w.chars().any(|c| c.is_ascii_digit()));
+    // #13543: a word only the replayed history holds is that history's fact.
+    let window_clear = !misses.iter().any(|w| replayed.has(w));
+    !stored.is_empty() && numbers_present && window_clear && 2 * misses.len() <= stored.len()
 }
 
 /// Whether the text `args` would store is stated in `current_text`, the
-/// owner's current message.
+/// owner's current message, and takes no word only `replayed`, the history
+/// replayed to the model this turn, holds.
 ///
 /// Why: #13543 — a save writes only what this turn says, so a fact that only
-/// replayed history holds is refused even when the turn asks for a save.
-/// What: with S the set of content words of [`stored_value`] and the current
-/// turn's words taken from its owner part: S is not empty, every number in S
-/// [`matches`], and at least half of S matches.
+/// replayed history holds is refused even when the turn asks for a save, or
+/// names part of it ("send the email to Ann" over a replayed "Ann is vegan").
+/// What: every part of [`stored_parts`] passes [`part_stated`] against the
+/// current turn's owner part and `replayed`; an empty `replayed` makes the
+/// window-word rule a no-op.
 /// Test: `super::tests::replay_guard_overlap_tests::a_current_turn_sharing_only_stopwords_with_the_saved_text_is_refused`,
 /// `super::tests::replay_guard_overlap_tests::a_replayed_save_beside_a_new_save_writes_only_the_new_fact`,
+/// `super::tests::replay_guard_overlap_tests::a_correction_saves_the_new_value_and_refuses_the_replayed_old_one`,
+/// `super::tests::replay_guard_overlap_tests::a_turn_with_no_replayed_text_skips_the_window_word_rule`,
 /// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`.
-pub(super) fn stated_in(current_text: &str, args: &Value) -> bool {
-    let current_text = owner_part(current_text);
-    let current = content_words(current_text);
-    let runs = digit_runs(current_text);
-    let mut stored = content_words(&stored_value(args));
-    stored.sort();
-    stored.dedup();
-    let matched: Vec<bool> = stored.iter().map(|w| matches(w, &current, &runs)).collect();
-    let numbers_present = stored
+pub(super) fn stated_in(current_text: &str, replayed: &str, args: &Value) -> bool {
+    let current = Said::of(owner_part(current_text));
+    let replayed = Said::of(replayed);
+    stored_parts(args)
         .iter()
-        .zip(&matched)
-        .all(|(w, m)| *m || !w.chars().any(|c| c.is_ascii_digit()));
-    let hits = matched.iter().filter(|m| **m).count();
-    !stored.is_empty() && numbers_present && 2 * hits >= stored.len()
+        .all(|part| part_stated(part, &current, &replayed))
 }
