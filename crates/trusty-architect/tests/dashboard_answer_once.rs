@@ -12,6 +12,7 @@
 //! and `_answer_replay` in the Architect's `dashboard_store.py` (c9f26e5264).
 //! Test: this file.
 
+mod golden_source;
 mod live_views_support;
 
 use live_views_support::{live, options, serve_tree, sources};
@@ -44,7 +45,11 @@ fn rig() -> Rig {
 }
 
 fn call(dash: &Dashboard, method: &str, path: &str, body: &Value) -> (u16, Value) {
-    let text = body.to_string();
+    let text = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
     let headers = [
         ("Host", HOST),
         ("Origin", ORIGIN),
@@ -147,4 +152,44 @@ fn an_answer_key_that_is_not_a_non_empty_string_is_400() {
         assert_eq!(status, 400, "{bad}: {body}");
     }
     assert_eq!(stored(&r.dash)["version"], json!(1));
+}
+
+/// Parity with the Architect's Python server at c9f26e5264 (`fixtures/serve_answer`):
+/// each case's steps get the same status and JSON body. The golden is recorded by
+/// `record.py` from the pinned scripts, apart from `fixtures/serve`'s W5b freeze.
+#[test]
+fn the_answer_replay_cases_match_the_python_golden() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/serve_answer");
+    let read = |n: &str| -> Value {
+        let text = std::fs::read_to_string(dir.join(n)).expect("fixture");
+        serde_json::from_str(&text).expect("fixture JSON")
+    };
+    let (cases, golden) = (read("cases.json"), read("expected.json"));
+    let bad = golden_source::answer_source_problems(&golden);
+    assert!(bad.is_empty(), "{bad:?}");
+    let want = golden["cases"].as_array().expect("cases");
+    assert_eq!(cases.as_array().expect("cases").len(), want.len());
+    for (case, exp) in cases.as_array().expect("cases").iter().zip(want) {
+        assert_eq!(case["name"], exp["name"], "case order");
+        let r = rig();
+        let steps = case["steps"].as_array().expect("steps");
+        for (i, (step, e)) in steps
+            .iter()
+            .zip(exp["steps"].as_array().expect("steps"))
+            .enumerate()
+        {
+            let method = step["method"].as_str().expect("method");
+            let path = step["path"].as_str().expect("path");
+            let got = call(&r.dash, method, path, &step["body"]);
+            assert_eq!(
+                (got.0, got.1),
+                (
+                    e["status"].as_u64().expect("status") as u16,
+                    e["body"].clone()
+                ),
+                "{} step {i}: {method} {path}",
+                case["name"]
+            );
+        }
+    }
 }
