@@ -1,5 +1,6 @@
 //! #12832 criterion 7: the saved-edit read — `read_saved_markdown` and the
 //! engine's reread of an article the author edited between two turns.
+//! #12975: each ask here names the owner (`cli`) origin; no origin reads only.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use crate::ask::read_saved::{
 };
 use crate::ask::save_markdown::ASSISTANT_WRITTEN;
 use crate::ask::threads::thread_id;
-use crate::ask::{AskEngine, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef};
+use crate::ask::{AskEngine, AskOrigin, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef};
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, REVISIONS_DIR};
 use crate::handoff::architect::ask_thread_id;
@@ -46,6 +47,7 @@ async fn save_article(tmp: &tempfile::TempDir, home: &AssistantHome) -> PathBuf 
     ]));
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_files_session(files())
         .ask("write an article about the river")
         .await
@@ -60,6 +62,7 @@ async fn save_article(tmp: &tempfile::TempDir, home: &AssistantHome) -> PathBuf 
 async fn revise(tmp: &tempfile::TempDir, home: &AssistantHome, llm: Arc<Scripted>) -> String {
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_files_session(files())
         .ask("revise the article: make it shorter")
         .await
@@ -454,6 +457,7 @@ async fn an_unthreaded_ask_and_an_event_turn_get_no_pre_read() {
         let llm = Arc::new(Scripted::new(vec![text("Done.")]));
         AskEngine::new(home.clone(), llm.clone())
             .with_mcp_config(empty_servers(&tmp))
+            .with_origin(Some(AskOrigin::Cli))
             .with_thread(thread)
             .ask("revise the article")
             .await

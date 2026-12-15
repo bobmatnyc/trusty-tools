@@ -285,7 +285,8 @@ async fn the_tool_registers_without_a_key() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let tools = build_registry(&home, &set, "ta-ask:test");
+    // #12975: an owner turn; `web_search` is not offered on a read-only one.
+    let tools = build_registry(&home, &set, crate::ask::AskOrigin::Cli, "ta-ask:test");
     assert!(
         tool_names(&tools.registry).contains(&WEB_SEARCH_TOOL_NAME.to_string()),
         "{:?}",

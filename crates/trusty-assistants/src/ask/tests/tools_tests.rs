@@ -13,6 +13,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
+use crate::ask::memory_write::MEMORY_WRITE_TOOLS;
 use crate::ask::okg_search::OkgSearchTool;
 use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
@@ -20,8 +21,8 @@ use crate::ask::tools::{
     is_read_only, read_only_view,
 };
 use crate::ask::{
-    ABOUT_ME_TOOL_NAME, AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
-    SAVE_MARKDOWN_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
+    ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, Exclusion, OKG_SEARCH_TOOL_NAME,
+    PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::Ledger;
@@ -199,10 +200,23 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     WEB_SEARCH_TOOL_NAME,
 ];
 
+/// The tools an owner (`cli`) ask holds over an empty MCP set, sorted:
+/// [`ASK_NATIVE_TOOLS`] and the own-palace memory tools (#12453 M47).
+fn owner_native_tools() -> Vec<String> {
+    let mut names: Vec<String> = ASK_NATIVE_TOOLS
+        .iter()
+        .chain(MEMORY_WRITE_TOOLS)
+        .map(|name| name.to_string())
+        .collect();
+    names.sort();
+    names
+}
+
 /// Why: #12453 AC4 — the registry admits the native `propose_handoff`,
 /// `send_email` (approval-gated, see `mail_tests`) and the read-only
 /// `web_search`, and no coding tool and no MCP write or send tool;
-/// #12832 — the one write is `save_markdown`.
+/// #12832 — the one file write is `save_markdown`. #12975: an owner turn,
+/// so it names its origin; no origin is read-only.
 /// Test: itself.
 #[tokio::test]
 async fn the_registry_holds_no_coding_write_or_send_tool() {
@@ -211,13 +225,14 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
     let servers = empty_servers(&tmp);
 
     let set = McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home, &set, "ta-ask:izzie");
-    assert_eq!(tool_names(&tools.registry), ASK_NATIVE_TOOLS);
+    let tools = build_registry(&home, &set, AskOrigin::Cli, "ta-ask:izzie");
+    assert_eq!(tool_names(&tools.registry), owner_native_tools());
 
     // What the model is actually offered on an ask.
     let llm = Arc::new(Scripted::new(vec![text("ok")]));
     AskEngine::new(home, llm.clone())
         .with_mcp_config(servers)
+        .with_origin(Some(AskOrigin::Cli))
         .ask("hello")
         .await
         .unwrap();
@@ -228,7 +243,7 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
         .map(|t| t.function.name.clone())
         .collect();
     offered.sort();
-    assert_eq!(offered, ASK_NATIVE_TOOLS);
+    assert_eq!(offered, owner_native_tools());
     for name in &offered {
         assert!(!CODING_TOOLS.contains(&name.as_str()), "{name}");
         assert!(!EXCLUDED.iter().any(|(t, _)| t == name), "{name}");
@@ -267,6 +282,8 @@ async fn propose_handoff_writes_only_a_pending_proposal() {
     ]));
     AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
+        // #12975: `propose_handoff` is an owner-turn tool; no origin reads only.
+        .with_origin(Some(AskOrigin::Cli))
         .ask("please get the fetcher fixed")
         .await
         .unwrap();

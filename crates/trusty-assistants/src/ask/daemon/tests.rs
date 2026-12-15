@@ -1299,10 +1299,14 @@ async fn a_files_session_request_saves_into_that_store_and_returns_its_files() {
     )
     .await;
     let session = "thr_00000000000000ee";
-    let line = format!(
-        "{}\n",
-        json!({ "protocol": FILES_PROTOCOL_VERSION, "question": "write a teaser", "files_session": session })
-    );
+    let request = json!({
+        "protocol": FILES_PROTOCOL_VERSION,
+        "question": "write a teaser",
+        "files_session": session,
+        // #12975: `save_markdown` is an owner-turn tool; no origin reads only.
+        "origin": "cli",
+    });
+    let line = format!("{request}\n");
     let reply = raw_ask(&socket, &line).await;
     running.finish().await;
 

@@ -18,7 +18,7 @@ use super::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL, train_source};
 use super::*;
 use crate::ask::okg_search::OKG_SEARCH_TOOL_NAME;
 use crate::ask::tools::build_registry;
-use crate::ask::{ABOUT_ME_TOOL_NAME, system_prompt};
+use crate::ask::{ABOUT_ME_TOOL_NAME, AskOrigin, system_prompt};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::tools::izzie::metro_north::{DEFAULT_FEED_URL, GetTrainScheduleTool, feed_request};
 
@@ -62,9 +62,10 @@ fn write_skill(home: &AssistantHome, name: &str, manifest: &str) {
     .expect("instructions");
 }
 
-/// The production ask registry for `home`.
+/// The production ask registry for an owner turn in `home`.
 fn registry(home: &AssistantHome) -> ToolRegistry {
-    build_registry(home, &McpToolSet::default(), "ta-ask:test").registry
+    // #12975: the caller names its origin; the skill tools are reads in every scope.
+    build_registry(home, &McpToolSet::default(), AskOrigin::Cli, "ta-ask:test").registry
 }
 
 /// The sorted tool names of `registry`.

@@ -18,7 +18,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::ask_timing_tests::capture;
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::step_timing::{self, Clock, SLOW_ASK_MS, StepClock};
-use crate::ask::{AskEngine, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, live_state};
+use crate::ask::{AskEngine, AskOrigin, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, live_state};
 
 /// The step line's prefix; the debug step list uses another.
 const LINE: &str = "ask steps:";
@@ -117,6 +117,8 @@ async fn thread_ask_with_a_save(delay: Duration) -> String {
     let answer = AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(&tmp))
         .with_thread(Some(thread("teaser-1")))
+        // #12975: `save_markdown` is an owner-turn tool; no origin reads only.
+        .with_origin(Some(AskOrigin::Cli))
         .ask("write a lantern teaser")
         .await
         .unwrap();

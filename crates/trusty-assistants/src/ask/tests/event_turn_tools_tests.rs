@@ -3,8 +3,8 @@
 //! Why: an event turn carries untrusted input (arriving mail) and an unknown
 //! origin is not trusted either, so neither may reach a write, a send or a
 //! proposal, whatever the instance's `[grants]` say; #13461: nor may a
-//! non-owner console (`chat`) turn. `Cli`, `Mcp`, `Plan` and
-//! a turn with no origin keep the registry they had before this change. No
+//! non-owner console (`chat`) turn; #12975: nor may a turn with no origin.
+//! `Cli`, `Mcp` and `Plan` keep the registry they had before this change. No
 //! MCP server runs and no account is bound; the registry is built over an
 //! empty tool set. The system prompt follows the registry: an event turn's
 //! prompt names only the tools it can call, and every other origin's prompt
@@ -215,12 +215,15 @@ async fn a_plan_turn_registry_is_unchanged() {
     assert_unchanged(Some(AskOrigin::Plan));
 }
 
-/// A turn with no origin keeps today's full registry, grants included.
-/// Known limit, closed by #12975 PR 2; that PR changes this test on purpose.
+/// #12975: a turn with no origin gets the read-only set an unknown origin
+/// gets, granted or not. Before #12975 it kept the full registry.
 #[tokio::test]
-async fn a_turn_with_no_origin_keeps_todays_registry() {
-    assert_eq!(scope_for(None), ToolScope::Full);
-    assert_unchanged(None);
+async fn a_turn_with_no_origin_gets_the_read_only_set() {
+    assert_eq!(scope_for(None), ToolScope::ReadOnly);
+    assert_eq!(scope_for(None), scope_for(Some(AskOrigin::Unknown)));
+    for granted in [false, true] {
+        assert_eq!(names_for(None, granted), sorted(READS), "granted={granted}");
+    }
 }
 
 /// #12975: a turn with no origin (the wire default) holds no write, send or
@@ -243,13 +246,13 @@ async fn a_turn_with_no_origin_holds_no_write_or_send_tool() {
 }
 
 /// #13461: a non-owner console turn (`chat`) gets the read-only set an event
-/// turn gets, grants or not, and no saved-file read; a turn with no origin
-/// keeps the full set (#12975 PR 2).
+/// turn gets, grants or not, and no saved-file read; #12975: so does a turn
+/// with no origin.
 #[tokio::test]
 async fn a_chat_turn_gets_the_read_only_tool_scope() {
     let chat = Some(AskOrigin::Chat);
     assert_eq!(scope_for(chat), ToolScope::ReadOnly);
-    assert_ne!(scope_for(chat), scope_for(None));
+    assert_eq!(scope_for(chat), scope_for(None));
     assert_read_only(AskOrigin::Chat).await;
     for granted in [false, true] {
         let names = names_for(chat, granted);
@@ -555,7 +558,7 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
     }
 }
 
-/// #12453 M24: `Cli`, `Mcp`, `Plan` and no origin, granted or not, get the
+/// #12453 M24: `Cli`, `Mcp` and `Plan`, granted or not, get the
 /// prompt the code at 2fa2f34224 built, byte for byte, both from
 /// `turn_prompt` and as the model receives it with no MCP server; so does
 /// `system_prompt`. #12453: with `memory_recall` loaded, `turn_prompt` is
@@ -564,11 +567,11 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
 async fn a_full_turn_prompt_is_unchanged() {
     let loaded = [recall_name()];
     for granted in [false, true] {
+        // #12975: no origin is read-only, so its prompt is not this one.
         for origin in [
             Some(AskOrigin::Cli),
             Some(AskOrigin::Mcp),
             Some(AskOrigin::Plan),
-            None,
         ] {
             let (_tmp, home, prompt, _) = received(origin, false, granted).await;
             // #12453: every turn also carries the date line; pin the rest.

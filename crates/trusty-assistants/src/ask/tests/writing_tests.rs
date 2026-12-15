@@ -21,7 +21,9 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_okf::build::policy::DocStorePolicy;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, OkgSearchTool, PROPOSE_HANDOFF_TOOL_NAME};
+use crate::ask::{
+    AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, OkgSearchTool, PROPOSE_HANDOFF_TOOL_NAME,
+};
 use crate::assistants::AssistantHome;
 use crate::handoff::approvals::Approvals;
 
@@ -112,10 +114,12 @@ fn unlink(link: &str) -> PathBuf {
     PathBuf::from(String::from_utf8(bytes).unwrap())
 }
 
-/// Ask `question` of `home` with `llm`; the answer.
+/// Ask `question` of `home` with `llm` as the owner; the answer.
 async fn ask(home: &AssistantHome, tmp: &tempfile::TempDir, llm: Arc<Scripted>, q: &str) -> String {
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
+        // #12975: `propose_handoff` is an owner-turn tool; no origin reads only.
+        .with_origin(Some(AskOrigin::Cli))
         .ask(q)
         .await
         .unwrap()

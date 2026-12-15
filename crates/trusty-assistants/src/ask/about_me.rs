@@ -111,7 +111,7 @@ impl ClientSurface {
 /// request's [`AskOrigin`], its [`ClientSurface`] and the [`Origin`] of the
 /// thread it runs in (#12453 F3). [`Default`] is a plain
 /// ask with the crate defaults and no origin or surface, for callers outside
-/// an ask.
+/// an ask; #12975: with no origin its registry is read-only.
 /// Test: `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AboutTurn {

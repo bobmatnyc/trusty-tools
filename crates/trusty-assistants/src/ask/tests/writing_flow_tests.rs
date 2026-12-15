@@ -3,6 +3,7 @@
 //!
 //! Test: this module IS the test surface. Only APIs on `origin/main` are used,
 //! so each test compiles and runs against the pre-fix engine.
+//! #12975: each ask here names the owner (`cli`) origin; no origin reads only.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::save_markdown::SAVED_FILES_HEAD;
 use crate::ask::threads::thread_id;
 use crate::ask::{
-    AskEngine, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
+    AskEngine, AskOrigin, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
 };
 use crate::attachments::AttachmentStore;
 use crate::handoff::architect::ask_thread_id;
@@ -45,6 +46,7 @@ async fn a_handoff_without_the_article_and_teaser_does_not_complete_the_writing_
     )]));
     let answer = AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_thread(Some(thread.clone()))
         .ask(QUESTION)
         .await
@@ -75,6 +77,7 @@ async fn one_saved_artifact_of_two_is_reported_incomplete() {
     ]));
     let answer = AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .ask(QUESTION)
         .await
         .unwrap();
@@ -110,6 +113,7 @@ async fn both_artifacts_saved_in_the_thread_complete_the_writing_flow() {
     ]));
     let answer = AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_thread(Some(thread))
         .ask(QUESTION)
         .await
@@ -146,6 +150,7 @@ async fn a_follow_up_note_speaks_of_this_request_never_of_the_thread() {
     ]));
     let answer = AskEngine::new(home.clone(), first)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_files_session(session())
         .ask(QUESTION)
         .await
@@ -161,6 +166,7 @@ async fn a_follow_up_note_speaks_of_this_request_never_of_the_thread() {
     ]));
     let answer = AskEngine::new(home.clone(), second)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_files_session(session())
         .ask("Write a shorter teaser for the article.")
         .await
@@ -195,6 +201,7 @@ async fn another_plain_asks_file_never_completes_this_ask() {
     ]));
     let answer = AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .ask(QUESTION)
         .await
         .unwrap();

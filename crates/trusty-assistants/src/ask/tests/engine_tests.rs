@@ -484,7 +484,17 @@ async fn no_match_leaves_the_system_prompt_unchanged() {
     )
     .await;
 
-    let system = system_for(&home, &tmp, "What is the weather like on Mars?").await;
+    // #12975: an owner turn; a turn with no origin gets the read-only prompt.
+    let llm = Arc::new(Scripted::new(vec![text("ok")]));
+    engine(&home, &llm, &tmp)
+        .with_origin(Some(AskOrigin::Cli))
+        .ask("What is the weather like on Mars?")
+        .await
+        .unwrap();
+    let system = llm.requests()[0].messages[0]
+        .content
+        .clone()
+        .unwrap_or_default();
     let instructions = home.read_instructions().unwrap();
     // #12453: the model also gets the date line; the rest is the pinned prompt.
     assert_eq!(

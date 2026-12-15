@@ -341,20 +341,32 @@ pub struct AskTools {
 }
 
 /// Build the ask registry from a loaded MCP set for the instance at `home`,
-/// saving files into thread `session`'s store.
+/// for a turn from `origin`, saving files into thread `session`'s store.
 ///
+/// Why: #12975 — a turn with no origin is read-only ([`scope_for`]), so a
+/// caller that wants an owner's tools names its origin here.
 /// What: [`build_registry_bound`] over the home's own
 /// [`ConfigAccountBinding`], the `[gworkspace] account` of its `config.toml`,
-/// and `session`.
+/// a default [`AboutTurn`] from `origin`, and `session`.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::gw_scope_tests::workspace_edit_is_not_in_the_ask_registry`.
-pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> AskTools {
+pub fn build_registry(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    origin: AskOrigin,
+    session: &str,
+) -> AskTools {
+    // #12975: the caller states the origin; `None` would give the read-only set.
+    let turn = AboutTurn {
+        origin: Some(origin),
+        ..AboutTurn::default()
+    };
     // See #12453: one binding for every gworkspace path of this registry.
     build_registry_bound(
         home,
         set,
         Arc::new(ConfigAccountBinding::for_home(home)),
-        AboutTurn::default(),
+        turn,
         session,
     )
 }
@@ -605,19 +617,21 @@ pub(crate) enum ToolScope {
 ///
 /// Why: #12453 M24 — an event turn carries untrusted input (arriving mail),
 /// and an unknown origin is not trusted either, so neither may reach a write,
-/// a send or a proposal, whatever `[grants]` say.
+/// a send or a proposal, whatever `[grants]` say. #12975: nor may a turn that
+/// names no origin (an older client, the wire default).
 /// What: one named arm per [`AskOrigin`] variant and for `None`, no
 /// wildcard, so a new variant fails to compile until someone picks its scope.
-/// `None` keeps the full set: a known limit, closed by #12975 PR 2.
+/// `None` is read-only; an owner caller states its origin.
 /// #13461: `Chat` (a non-owner console ask) is read-only: it may read, but
 /// never save, read back saved files or propose a handoff.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
-/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`,
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_holds_no_write_or_send_tool`,
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_gets_the_read_only_set`,
 /// `super::tests::event_turn_tools_tests::a_chat_turn_gets_the_read_only_tool_scope`.
 pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
     match origin {
-        // #12975 PR 2 closes this: no origin keeps today's tools for now.
-        None => ToolScope::Full,
+        // #12975: no origin is not trusted; it reads only.
+        None => ToolScope::ReadOnly,
         Some(AskOrigin::Cli) => ToolScope::Full,
         Some(AskOrigin::Mcp) => ToolScope::Full,
         Some(AskOrigin::Plan) => ToolScope::Full,
@@ -636,7 +650,7 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
 /// thread, and no thread, defers to [`scope_for`]. One named arm per
 /// [`Origin`] variant, no wildcard, so a new variant fails to compile.
 /// Test: `super::tests::event_turn_tools_tests::an_event_thread_is_read_only_whatever_the_origin`,
-/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`.
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_gets_the_read_only_set`.
 pub(crate) fn scope_for_turn(origin: Option<AskOrigin>, thread: Option<Origin>) -> ToolScope {
     match thread {
         Some(Origin::Event) => ToolScope::ReadOnly,
