@@ -4,6 +4,11 @@
 use super::{CSRF_HEADER, Csrf, MAX_BODY, ct_eq};
 
 const PORT: u16 = 7788;
+/// Request headers as `(name, value)` pairs.
+type Headers = Vec<(String, String)>;
+/// One refusal row: its name, the headers, the status and `code: message`.
+type Row<'a> = (&'a str, Headers, u16, String);
+
 const TOKEN: &str = "tok-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 fn names() -> Vec<String> {
@@ -17,8 +22,8 @@ fn fixed(token: &str) -> Csrf {
 }
 
 /// A well-formed loopback write with the token; `edit` changes its headers.
-fn headers(edit: &dyn Fn(&mut Vec<(String, String)>)) -> Vec<(String, String)> {
-    let mut h: Vec<(String, String)> = [
+fn headers(edit: &dyn Fn(&mut Headers)) -> Headers {
+    let mut h: Headers = [
         ("Host", format!("127.0.0.1:{PORT}")),
         ("Origin", format!("http://127.0.0.1:{PORT}")),
         ("Content-Type", "application/json".to_owned()),
@@ -32,7 +37,7 @@ fn headers(edit: &dyn Fn(&mut Vec<(String, String)>)) -> Vec<(String, String)> {
     h
 }
 
-fn set(h: &mut Vec<(String, String)>, k: &str, v: Option<&str>) {
+fn set(h: &mut Headers, k: &str, v: Option<&str>) {
     h.retain(|(n, _)| !n.eq_ignore_ascii_case(k));
     if let Some(v) = v {
         h.push((k.to_owned(), v.to_owned()));
@@ -69,7 +74,7 @@ fn refusal_matches_the_python_order() {
         want(404, "not_found: no such path")
     );
     let deny = "permission_denied: ";
-    let rows: Vec<(&str, Vec<(String, String)>, u16, String)> = vec![
+    let rows: Vec<Row<'_>> = vec![
         (
             "no Origin",
             headers(&|h| set(h, "Origin", None)),

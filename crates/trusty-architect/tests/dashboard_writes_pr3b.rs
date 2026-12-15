@@ -29,6 +29,9 @@ use trusty_architect::FakeClock;
 use trusty_architect::dashboard::serve::live_views::LiveSources;
 use trusty_architect::dashboard::serve::{DashRequest, Dashboard, Views};
 
+/// The fake ports' shared state.
+type Shared = Arc<Mutex<FakeState>>;
+
 const NOW: f64 = 1_795_784_400.0;
 const HOST: &str = "127.0.0.1:7890";
 const ORIGIN: &str = "http://127.0.0.1:7890";
@@ -409,7 +412,7 @@ fn a_failed_snooze_batch_leaves_no_half_change() {
 }
 
 /// A rig whose lifecycle runs over fake ports on a fresh world.
-fn lifecycle_rig() -> (Rig, Arc<World>, Arc<Mutex<FakeState>>) {
+fn lifecycle_rig() -> (Rig, Arc<World>, Shared) {
     let w = Arc::new(world());
     let (_, st) = Fake::new(&w);
     let (w2, st2) = (Arc::clone(&w), Arc::clone(&st));
