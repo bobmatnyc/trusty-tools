@@ -25,7 +25,7 @@ const CREATOR_TAGS: [&str; 4] = [
     "creator:client=claude-code",
     "creator:version=0.26.1",
     "creator:source=mcp",
-    "creator:cwd=/Users/masa/projects/trusty-tools",
+    "creator:cwd=/home/user/projects/demo-app-core",
 ];
 
 /// Build one hit at `layer`/`score` carrying both topical and creator tags.
