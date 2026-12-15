@@ -623,7 +623,8 @@ pub(crate) enum ToolScope {
 /// wildcard, so a new variant fails to compile until someone picks its scope.
 /// `None` is read-only; an owner caller states its origin.
 /// #13461: `Chat` (a non-owner console ask) is read-only: it may read, but
-/// never save, read back saved files or propose a handoff.
+/// never save, read back saved files or propose a handoff. #12975:
+/// `ChatOwner` (the console's verified owner) gets the full set.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
 /// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_holds_no_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_gets_the_read_only_set`,
@@ -638,6 +639,8 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::Event) => ToolScope::ReadOnly,
         // #13461: a non-owner console ask reads only.
         Some(AskOrigin::Chat) => ToolScope::ReadOnly,
+        // #12975: the console's verified owner keeps the owner's tools.
+        Some(AskOrigin::ChatOwner) => ToolScope::Full,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }

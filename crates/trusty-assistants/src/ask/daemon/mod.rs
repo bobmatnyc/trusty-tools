@@ -71,14 +71,25 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Test: `tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`.
 pub const THREAD_PROTOCOL_VERSION: u32 = 3;
 
-/// The newest wire protocol version this build speaks: a request carrying
-/// [`AskRequest::files_session`] is sent at it (#12832 Dc4).
+/// The version a request carrying [`AskRequest::files_session`] is sent at
+/// (#12832 Dc4).
 ///
 /// Why: a daemon of an older build accepts at most version 3 and drops
 /// unknown fields, so it would save the turn's files into `ta-ask:<id>`, not
 /// the UI thread's store. At version 4 it refuses instead.
 /// Test: `tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
 pub const FILES_PROTOCOL_VERSION: u32 = 4;
+
+/// The newest wire protocol version this build speaks: a request carrying
+/// [`AskRequest::owner_channel`] is sent at it (#12975).
+///
+/// Why: a daemon of an older build accepts at most version 4 and drops
+/// unknown fields, so it would answer the console's verified owner as a
+/// plain `chat` ask while the console's reply says the owner asked. At
+/// version 5 it refuses instead; a flag sent below 5 is read as no flag.
+/// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
+/// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
+pub const OWNER_PROTOCOL_VERSION: u32 = 5;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -163,14 +174,50 @@ pub struct AskRequest {
     /// Test: `tests::origin_tests::a_yes_with_no_origin_or_an_unknown_origin_never_grants`,
     /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`,
     /// `tests::origin_tests::an_older_build_reads_a_chat_origin_as_unknown`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// #12975: read through `owner_turns::wire_origin`, so `chat_owner` on
+    /// the wire is `unknown`; only [`AskRequest::channel_origin`] makes it.
+    #[serde(
+        default,
+        deserialize_with = "crate::ask::owner_turns::wire_origin",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub origin: Option<AskOrigin>,
+    /// #12975: set by trusty-console, never by its client, on the verified
+    /// owner's `chat` ask. Read only by [`AskRequest::channel_origin`]: with
+    /// `origin: chat` at [`OWNER_PROTOCOL_VERSION`] or later the turn runs
+    /// as [`AskOrigin::ChatOwner`]; with any other origin, a lower version or
+    /// `false` it changes nothing. Absent is omitted from the wire.
+    /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
+    /// `tests::origin_tests::the_owner_flag_on_any_other_origin_is_ignored`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_channel: Option<bool>,
     /// #12945: the UI family the client reports; display only, printed by
     /// `about_me` and read by no gate. Absent is omitted from the wire; a
     /// value this build does not know parses as [`ClientSurface::Unknown`].
     /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<ClientSurface>,
+}
+
+impl AskRequest {
+    /// The origin this ask's turn runs as (#12975).
+    ///
+    /// Why: the console's verified owner asks as `chat` plus the owner flag;
+    /// only that pair, at the owner protocol, may become an owner channel.
+    /// What: [`AskOrigin::ChatOwner`] when `origin` is [`AskOrigin::Chat`],
+    /// `owner_channel` is `Some(true)` and `protocol` is at least
+    /// [`OWNER_PROTOCOL_VERSION`]; otherwise `origin` unchanged, so the flag
+    /// on any other origin, below protocol 5, or `false` does nothing.
+    /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
+    /// `tests::origin_tests::the_owner_flag_on_any_other_origin_is_ignored`,
+    /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
+    pub fn channel_origin(&self) -> Option<AskOrigin> {
+        let owner = self.owner_channel == Some(true) && self.protocol >= OWNER_PROTOCOL_VERSION;
+        match self.origin {
+            Some(AskOrigin::Chat) if owner => Some(AskOrigin::ChatOwner),
+            origin => origin,
+        }
+    }
 }
 
 /// The daemon's one reply on a connection.

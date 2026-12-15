@@ -20,8 +20,10 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::threads::{Origin, THREADS_DIR};
 use super::turn_log::TurnLog;
@@ -51,6 +53,8 @@ tokio::task_local! {
 /// What: the `origin` field of the ask request, snake case on the wire. A
 /// value this build does not know reads as [`AskOrigin::Unknown`], so the
 /// ask is still answered; [`AskOrigin::is_owner_channel`] is the one rule.
+/// #12975: a request's own `origin` is read through [`wire_origin`], so it
+/// never names [`AskOrigin::ChatOwner`]; the turn log reads it as written.
 /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
 /// `super::approval::tests::a_chat_origin_is_not_an_owner_channel_and_grants_nothing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +73,12 @@ pub enum AskOrigin {
     // cannot tie to the owner; the turn log and `about_me` name it.
     /// A trusty-console ask from anyone but the verified owner: not the owner.
     Chat,
+    // #12975: made only by `AskRequest::channel_origin`, from a protocol 5
+    // `chat` request carrying `owner_channel: true`; never parsed from a
+    // request's own `origin` ([`wire_origin`]).
+    /// The console's verified owner: an owner channel whose every grant
+    /// needs a fresh presence proof at this Mac (`super::approval`).
+    ChatOwner,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
@@ -77,14 +87,67 @@ pub enum AskOrigin {
 impl AskOrigin {
     /// Whether a turn sent from `origin` may count as the owner's.
     ///
-    /// What: only [`AskOrigin::Cli`]. `None` (an older client, which sends
-    /// no origin) and every other value, [`AskOrigin::Chat`] included, are
-    /// not. The console sends `cli` only for its configured tailnet owner
-    /// login (trusty-console `owner_origin`, #12453), else `chat` (#13140).
-    /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`.
+    /// What: [`AskOrigin::Cli`] and (#12975) [`AskOrigin::ChatOwner`].
+    /// `None` (an older client, which sends no origin) and every other
+    /// value, [`AskOrigin::Chat`] included, are not. The console sends
+    /// `cli` only for its configured tailnet owner login (trusty-console
+    /// `owner_origin`, #12453), else `chat` (#13140).
+    /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
+    /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_record_counts_as_an_owner_turn`.
     pub fn is_owner_channel(origin: Option<Self>) -> bool {
         // #12453: fail closed; no other value, and no absent one, is the owner.
-        matches!(origin, Some(Self::Cli))
+        matches!(origin, Some(Self::Cli | Self::ChatOwner))
+    }
+}
+
+/// An ask request's `origin`, as the daemon reads it off the wire.
+///
+/// Why: #12975 — [`AskOrigin::ChatOwner`] is an owner channel, so a client
+/// able to name it would skip the console's owner check.
+/// What: an optional [`AskOrigin`] read as the enum reads it, except that
+/// `chat_owner` reads as [`AskOrigin::Unknown`]. The enum keeps its serde
+/// name, so the turn log still writes and reads `chat_owner`.
+/// Test: `crate::ask::daemon::tests::origin_tests::chat_owner_never_parses_from_the_wire_but_round_trips_in_the_log`.
+pub(crate) fn wire_origin<'de, D>(deserializer: D) -> Result<Option<AskOrigin>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let origin = Option::<AskOrigin>::deserialize(deserializer)?;
+    Ok(origin.map(|origin| match origin {
+        AskOrigin::ChatOwner => AskOrigin::Unknown,
+        other => other,
+    }))
+}
+
+/// Whether one ask turn is still running (#12975).
+///
+/// Why: a presence prompt can be answered after its turn was cancelled, and
+/// a tool that writes inside its blocking hop would still write.
+/// What: shared by every clone of one turn; [`in_turn`] marks it ended when
+/// its future completes or is dropped. Never part of a turn's equality.
+#[derive(Debug, Clone)]
+struct TurnLife(Arc<AtomicBool>);
+
+impl TurnLife {
+    fn running() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+}
+
+impl PartialEq for TurnLife {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TurnLife {}
+
+/// Marks a turn ended when dropped.
+struct EndOnDrop(Arc<AtomicBool>);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -98,16 +161,23 @@ impl AskOrigin {
 /// nor grant. `owner_channel` (#12453) is cleared by
 /// [`AskTurn::off_owner_channel`] for an ask that did not come through an
 /// owner channel; such a turn can neither propose nor grant either. `origin`
-/// is the request's origin, kept for the owner-action audit line. The
-/// fields are private so no caller sets them by hand.
+/// is the request's origin, kept for the owner-action audit line; #12975: a
+/// [`AskOrigin::ChatOwner`] grant also needs a presence proof. `life` says
+/// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
+/// (#12975) marks the run of an action the owner already approved
+/// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
+/// private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
     owner_text: Option<String>,
     from_engine: bool,
     owner_channel: bool,
-    // #12453 control 5: read by `owner_audit` only; decides nothing.
+    // #12453 control 5: read by `owner_audit`; #12975: and by the presence
+    // step of a grant.
     origin: Option<AskOrigin>,
+    life: TurnLife,
+    approved_run: bool,
 }
 
 impl AskTurn {
@@ -120,11 +190,14 @@ impl AskTurn {
             from_engine: true,
             owner_channel: true,
             origin: None,
+            life: TurnLife::running(),
+            approved_run: false,
         }
     }
 
     /// This turn, recording that its ask came from `origin` (#12453 control
-    /// 5). Changes no gate decision: [`AskTurn::off_owner_channel`] does that.
+    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #12975:
+    /// a [`AskOrigin::ChatOwner`] grant also asks for presence.
     /// Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
     pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = origin;
@@ -155,6 +228,8 @@ impl AskTurn {
             from_engine: false,
             owner_channel: false,
             origin: None,
+            life: TurnLife::running(),
+            approved_run: false,
         })
     }
 
@@ -183,6 +258,35 @@ impl AskTurn {
     pub fn owner_channel(&self) -> bool {
         self.owner_channel
     }
+
+    /// This turn, marked as the run of an action the owner already approved
+    /// (#12975).
+    ///
+    /// Why: `ta approve` runs a stored call inside an owner `cli` turn; a
+    /// call there with no approval id would otherwise record a proposal
+    /// nobody saw.
+    /// What: sets `approved_run`; both stores then refuse before they are
+    /// opened: [`super::approval::propose`] for a write action and
+    /// [`super::propose_handoff::ProposeHandoffTool`] for a handoff. Granting
+    /// is unchanged.
+    /// Test: `crate::ask::tests::chat_owner_presence_tests::run_approved_cannot_record_a_new_proposal`,
+    /// `crate::ask::tests::tools_tests::propose_handoff_refuses_an_approved_run`.
+    pub(in crate::ask) fn for_approved_run(mut self) -> Self {
+        self.approved_run = true;
+        self
+    }
+
+    /// Whether this turn runs an action the owner already approved (#12975).
+    pub fn approved_run(&self) -> bool {
+        self.approved_run
+    }
+
+    /// Whether the turn still runs: false once [`in_turn`]'s future for it
+    /// completed or was dropped (#12975).
+    /// Test: `crate::ask::tests::chat_owner_presence_tests::a_presence_granted_after_cancel_runs_nothing`.
+    pub fn is_live(&self) -> bool {
+        self.life.0.load(Ordering::SeqCst)
+    }
 }
 
 /// Run `fut` with `turn` as the task's [`AskTurn`]. Tools run on the calling
@@ -190,6 +294,8 @@ impl AskTurn {
 /// task spawned from there does not.
 /// Test: `super::approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`.
 pub async fn in_turn<F: Future>(turn: AskTurn, fut: F) -> F::Output {
+    // #12975: the turn ends when this future completes or is dropped.
+    let _ended = EndOnDrop(Arc::clone(&turn.life.0));
     ASK_TURN.scope(turn, fut).await
 }
 
@@ -247,7 +353,7 @@ pub fn is_yes(text: &str, id: &str) -> bool {
 /// What: a plain-ask thread ([`plain_thread_id`]) reads `ask-turns.jsonl`
 /// strictly and keeps the `question` of each record with the same window
 /// key (none for the instance thread) whose recorded origin is an owner
-/// channel ([`AskOrigin::is_owner_channel`]: `cli` only), never its
+/// channel ([`AskOrigin::is_owner_channel`]: `cli` or `chat_owner`), never its
 /// `answer`. A record with no origin or any other origin is dropped, so a
 /// proposal whose position counted such a record no longer matches and is
 /// refused. A
@@ -262,6 +368,7 @@ pub fn is_yes(text: &str, id: &str) -> bool {
 /// `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`,
 /// `super::approval::tests::a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn`,
 /// `super::approval::tests::a_proposal_that_counted_a_non_owner_turn_is_refused_after_the_filter`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_in_a_thread_file_is_refused`,
 /// `crate::ask::tests::approved_write_tests::a_planted_yes_cannot_approve_a_wa_action_through_run_approved`.
 pub(crate) fn owner_turns(
     home: &Path,
@@ -290,6 +397,14 @@ pub(crate) fn owner_turns(
             .map(|t| t.question)
             .collect()
     } else if is_thread_file_id(&turn.thread_id) {
+        // #12975 criterion 13: a thread file records no turn's origin.
+        if turn.origin == Some(AskOrigin::ChatOwner) {
+            return Err(format!(
+                "`{}` is a thread file, which records no turn's origin, so an owner \
+                 chat turn cannot approve in it",
+                turn.thread_id
+            ));
+        }
         thread_file_turns(&stores, &turn.thread_id)?
     } else {
         return Err(format!(
@@ -323,6 +438,15 @@ struct ThreadFileTurn {
     text: String,
 }
 
+/// The owner texts of thread file `id`: each turn's `text` when the owner
+/// started the thread, else none.
+///
+/// #12975: a thread file holds no per-turn origin, so its safety for an
+/// approval rests on `ThreadStore::begin` writing one turn per file: a
+/// repeated key returns the stored reply and never appends a second turn,
+/// so a yes can only arrive as a new thread, whose id no proposal names.
+/// An [`AskOrigin::ChatOwner`] turn is refused before this read
+/// (criterion 13), until a per-turn marker exists.
 fn thread_file_turns(stores: &Path, id: &str) -> Result<Vec<String>, String> {
     let path = stores.join(THREADS_DIR).join(format!("{id}.json"));
     let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;

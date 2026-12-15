@@ -5,9 +5,10 @@
 //! What: [`proposed`] and [`granted`] each emit one `info` event on target
 //! [`AUDIT_TARGET`], into the daemon's existing log (stderr, the instance
 //! log file): time, instance, action kind, action id, thread and the ask's
-//! origin. The ask daemon never learns the console's peer login or node, so
+//! origin; #12975: a grant also says how it was granted (`via`). The ask daemon never learns the console's peer login or node, so
 //! the line cannot carry them; the console's own per-ask line does.
-//! Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
+//! Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`,
+//! `crate::ask::tests::chat_owner_presence_tests::the_granted_line_names_how_it_was_granted`.
 
 use super::about_me::origin_name;
 use super::approval::ApprovalCtx;
@@ -33,8 +34,9 @@ pub(super) fn proposed(ctx: &ApprovalCtx, kind: &str, id: &str, reused: bool) {
     );
 }
 
-/// Record that `ctx`'s turn granted action `id` of `kind`.
-pub(super) fn granted(ctx: &ApprovalCtx, kind: &str, id: &str) {
+/// Record that `ctx`'s turn granted action `id` of `kind`; `via` is
+/// `touch_id` for a presence-proved grant, `typed` for a typed yes (#12975).
+pub(super) fn granted(ctx: &ApprovalCtx, kind: &str, id: &str, via: &str) {
     tracing::info!(
         target: AUDIT_TARGET,
         at = %now(),
@@ -44,6 +46,7 @@ pub(super) fn granted(ctx: &ApprovalCtx, kind: &str, id: &str) {
         id,
         thread = ctx.turn.thread_id(),
         origin = origin_name(ctx.turn.origin()),
+        via,
         "owner action audit"
     );
 }

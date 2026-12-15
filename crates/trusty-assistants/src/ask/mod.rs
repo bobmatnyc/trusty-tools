@@ -420,10 +420,11 @@ impl AskEngine {
     }
 
     /// The entry point this engine's asks came through (#12453); `None`, the
-    /// default, and any origin but [`AskOrigin::Cli`] are not the owner's
-    /// channel ([`AskOrigin::is_owner_channel`]): such a turn's tools can
-    /// neither propose nor grant a write action. #12975: `None` also gets
-    /// only the read-only tool set.
+    /// default, and any origin but [`AskOrigin::Cli`] and (#12975)
+    /// [`AskOrigin::ChatOwner`] are not the owner's channel
+    /// ([`AskOrigin::is_owner_channel`]): such a turn's tools can neither
+    /// propose nor grant a write action. #12975: `None` also gets only the
+    /// read-only tool set.
     /// Test: `daemon::tests::origin_tests::an_mcp_origin_yes_never_grants_a_pending_action`,
     /// `daemon::tests::origin_tests::a_cli_origin_yes_grants_the_pending_action`.
     #[must_use]

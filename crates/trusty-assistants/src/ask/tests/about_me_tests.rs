@@ -219,6 +219,7 @@ async fn origin_never_fills_the_client_surface_slot() {
             Some(AskOrigin::Plan) => "plan",
             Some(AskOrigin::Event) => "event",
             Some(AskOrigin::Chat) => "chat",
+            Some(AskOrigin::ChatOwner) => "chat_owner",
             Some(AskOrigin::Unknown) => "unknown",
         };
         assert_eq!(turn["origin"], expected, "{out}");

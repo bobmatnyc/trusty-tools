@@ -115,6 +115,8 @@ fn origin_label(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Plan) => "plan",
         Some(AskOrigin::Event) => "event",
         Some(AskOrigin::Chat) => "chat",
+        // #12975: the console's verified owner.
+        Some(AskOrigin::ChatOwner) => "chat_owner",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }
@@ -147,7 +149,8 @@ impl TurnTiming {
             handler_start: OnceLock::new(),
             first_model: Arc::default(),
             instance: OnceLock::new(),
-            origin: request.origin,
+            // #12975: the origin the turn runs as, `chat_owner` included.
+            origin: request.channel_origin(),
             thread: request.thread.clone(),
             // #13441: an invalid key is refused by the ask; it is never logged.
             thread_key: request.thread_key.clone().filter(|k| valid_thread_key(k)),
