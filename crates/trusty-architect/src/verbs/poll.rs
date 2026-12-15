@@ -14,14 +14,21 @@
 //! [`MessageSink`] (`tm` passes its trusty-events producer). #9779: the
 //! watchdog runs every cycle (relaunch via `session-relaunch.sh`), and
 //! `--shadow` redirects every write to `<inbox>/shadow/` and acts on nothing.
+//! #12301 wire-1: the cycle's host steps (account_change, tailscale,
+//! gh_limit, svc_probe, id_headroom, the Architect's rc and name) run on the
+//! real machine, through [`HostSteps`]; with no `HOME` they use the passwd
+//! entry's home, and with none at all each cycle raises a `host_steps` alert.
 //! Test: `poll_config_reads_the_shipped_names`,
 //! `run_single_fails_closed_when_tmux_cannot_list_panes` (tests/verbs_poll.rs).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::VerbError;
 use crate::clock::SystemClock;
 use crate::error::RunError;
+use crate::gh_limit::poll::run_rate_limit;
+use crate::poller::host_steps::{HostPaths, HostSteps, passwd_home, resolve_home};
 use crate::poller::slack::{SEND_TIMEOUT, SLACK_POST_URL, SlackDm, SystemCurl, env_token};
 use crate::poller::steps::notify_macos::Osascript;
 use crate::poller::steps::scripts::{ScriptSteps, SystemSubprocess};
@@ -133,6 +140,27 @@ pub(crate) fn with_live_runner(
     };
     // df-T7i P1b: the run_* scripts, zone watch and self-refresh start.
     let steps = ScriptSteps::new(&SystemSubprocess, config);
+    // #12301 wire-1: the host steps run on the real machine. An unset or
+    // empty HOME falls back to the passwd entry; with no home at all the
+    // poller still runs every other step and each cycle alerts (failing set)
+    // rather than stop the pane watch and the wake too.
+    let env = |k: &str| std::env::var(k).ok();
+    let sleep = |secs: u32| std::thread::sleep(Duration::from_secs(u64::from(secs)));
+    let reader = run_rate_limit;
+    let steps = match resolve_home(std::env::var_os("HOME"), passwd_home) {
+        Some(home) => steps.with_host(HostSteps {
+            run: &SystemSubprocess,
+            gh_reader: &reader,
+            sleep: &sleep,
+            env: &env,
+            paths: HostPaths::resolve(&config.root, &home, &env),
+        }),
+        None => {
+            let why = "no home directory: HOME is unset or empty and the passwd entry names none";
+            tracing::error!("{why}: the poller's host steps are off");
+            steps.with_host_off(format!("{why}; the host steps are off"))
+        }
+    };
     // #9779 D5t: the owner push; sends only with ARCHITECT_PUSH_CHANNEL=slack.
     let slack = SlackDm {
         curl: &SystemCurl,

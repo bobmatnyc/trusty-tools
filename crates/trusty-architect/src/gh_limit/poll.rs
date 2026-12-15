@@ -5,7 +5,8 @@
 //! REST quota; the Architect's gh callers honour the stamp it writes.
 //! What: [`poll`] loads the stamp, runs [`refusal_alerts`] (log tail), then,
 //! with no cooldown in force, [`low_alerts`] (REST meter and quota file), and
-//! saves the stamp. A dry run writes neither file. During a cooldown the
+//! saves the stamp; [`poll_without_log`] skips the scan (#12301). A dry run
+//! writes neither file. During a cooldown the
 //! reader is never called. Unwired: the Python poller stays the live writer
 //! until the cutover (#12301). The account list is the caller's: the
 //! script's built-in list is rig configuration, not ported.
@@ -106,8 +107,58 @@ pub(crate) fn atomic_write(path: &Path, text: &str, mkdirs: bool) -> Result<(), 
 /// The script's uncaught exception as [`GhLimitError`]: a malformed stamp
 /// field, or a failed stamp write. `fleet-poll.py` logs it and raises nothing.
 pub fn poll(now: f64, dry_run: bool, io: &mut PollIo<'_>) -> Result<Vec<Alert>, GhLimitError> {
+    let meter = Meter {
+        accounts: io.accounts,
+        reader: &mut *io.reader,
+        stamp: io.stamp,
+        quota: io.quota,
+    };
+    run(now, dry_run, Some(io.logdir), meter)
+}
+
+/// [`PollIo`] without the log directory: what the REST meter and stamp need.
+pub struct Meter<'m, 'r> {
+    /// `(name, expanded config dir)` per account, in read order.
+    pub accounts: &'m [(String, PathBuf)],
+    /// The REST reader ([`run_rate_limit`] outside tests).
+    pub reader: &'m mut Reader<'r>,
+    /// The cooldown stamp ([`super::stamp_path`]).
+    pub stamp: &'m Path,
+    /// The shared quota file ([`quota_path`]).
+    pub quota: &'m Path,
+}
+
+/// [`poll`] when the daemon log directory does not resolve.
+///
+/// Why: #12301: a broken `install.toml` must not also turn off the REST
+/// meter and the cooldown stamp, which never read the log directory.
+/// What: no refusal scan (the stamp's `log` and `offset` stay as found, so
+/// the scan resumes where it stopped); then the REST meter and the stamp
+/// exactly as [`poll`]. A dry run writes neither file.
+/// Test: `unresolved_log_dir_alerts_once_and_still_meters`.
+///
+/// # Errors
+/// As [`poll`].
+pub fn poll_without_log(
+    now: f64,
+    dry_run: bool,
+    meter: Meter<'_, '_>,
+) -> Result<Vec<Alert>, GhLimitError> {
+    run(now, dry_run, None, meter)
+}
+
+/// The poll body; `logdir` `None` skips the refusal scan (#12301).
+fn run(
+    now: f64,
+    dry_run: bool,
+    logdir: Option<&Path>,
+    io: Meter<'_, '_>,
+) -> Result<Vec<Alert>, GhLimitError> {
     let mut state = load(io.stamp);
-    let mut out = refusal_alerts(&mut state, now, io.logdir)?;
+    let mut out = match logdir {
+        Some(dir) => refusal_alerts(&mut state, now, dir)?,
+        None => Vec::new(),
+    };
     if now >= float_or0(state.get("until"))? {
         out.extend(low_alerts(
             &mut state,
