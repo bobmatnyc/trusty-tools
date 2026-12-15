@@ -133,6 +133,8 @@ pub mod memory_write;
 mod memory_forget;
 // #13543: a save runs only when the current turn asks for one.
 mod remember_intent;
+// #13543: a save writes only words the current turn states.
+mod remember_overlap;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
 // #13525: an answer's reply drafts and their review flags, display data only.

@@ -1,75 +1,39 @@
-//! Whether the owner's current message asks to change memory (#13543).
+//! Whether a `memory_remember` call may run in the current turn (#13543).
 //!
 //! Why: an ask replays its window, or its thread's done turns, to the model as
 //! plain user messages, so a past "remember X" reached the model as if asked
 //! again and `memory_remember` wrote a drawer the owner did not ask for in
 //! this turn. The engine knows which text is the current turn's own, so a
-//! save runs only when that text asks for one.
-//! What: [`asks_to_remember`] reads the current turn's text, without the
-//! window's naming request, sentence by sentence. A sentence opening as a
-//! question asks nothing; any other sentence, with a leading "(can|could|
-//! would|will you) (please)" dropped, is a request when one rule of the
-//! table in [`clause_asks`] holds. [`current_turn_asks_to_remember`] fails
-//! closed on a turn with no current text.
-//! Test: `super::tests::replay_guard_intent_tests` — the corpus — and
+//! save runs only when that text asks for one and states what is saved.
+//! What: [`remember_allowed`] refuses, in order, a turn with no current text,
+//! a current text that [`asks_to_remember`] reads as no request, and a saved
+//! text not stated in the current turn ([`super::remember_overlap`]).
+//! [`asks_to_remember`] is a light word check: the overlap layer refuses what
+//! it lets through by mistake.
+//! Test: `super::tests::replay_guard_intent_tests` — the corpus —,
+//! `super::tests::replay_guard_overlap_tests` and
 //! `super::tests::replay_guard_tests` through the engine.
 
-use std::sync::LazyLock;
+// #13543: no byte-index slicing, so no multibyte text can panic the guard.
+#![deny(clippy::string_slice)]
 
-use regex::{Match, Regex};
+use serde_json::Value;
 
 use super::owner_turns::{AskTurn, owner_part};
+use super::remember_overlap::{stated_in, words};
 
-/// A sentence opening as a question: a wh-word, "is|are|was|were", or
-/// "do|does|did" before a subject ("do not forget" is no question).
-static QUESTION_OPENING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)^(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were)\b",
-        r"|^(?:do|does|did)\s+(?:you|i|we|they|he|she|it)\b",
-    ))
-    .expect("static regex")
-});
+/// Words dropped from a sentence's start: greetings, connectors and filler.
+const FILLERS: &[&str] = &[
+    "hi", "hey", "hello", "ok", "okay", "thanks", "thank", "also", "and", "so", "oh", "btw",
+    "quick", "one", "actually", "alright", "right", "well", "great", "cool", "sure", "yes", "yeah",
+    "please",
+];
 
-/// "Can|could|would|will you", then "please", opening a sentence: dropped,
-/// so "Can you note that ..." reads as the imperative "note that ...".
-// #13543: one prefix for the polite and the plain imperative.
-static POLITE_OPENING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?").expect("static regex")
-});
-
-/// "remember", "memorise|memorize" or "forget", read with the words around
-/// it by [`recall_verb_asks`].
-static RECALL_VERB: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(?:remember|memori[sz]e|forget)\b").expect("static regex"));
-
-/// "save|store|note|record|jot" opening the clause, then an object marker:
-/// "that", "this", "it", "down", "my", "the fact" or a colon.
-// #13543: these words are also nouns ("Store hours", "the note") and other
-// senses ("save me time", "Save the draft", "Record the meeting").
-static STORE_IMPERATIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)^(?:save|store|note|record|jot)(?:\s+(?:it\s+)?down)?",
-        r"(?:\s*:|\s+(?:that|this|it|down|my|the\s+fact)\b)",
-    ))
-    .expect("static regex")
-});
-
-/// A phrase that asks to keep or change a fact wherever it stands: "keep
-/// (that) in mind", "keep track", "make a note", "for (future) reference",
-/// "in|into|to (your) memory", "update|change|correct my|it|...", "is now",
-/// "no longer", or "Correction: my ...".
-static MEMORY_PHRASE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)\bkeep\s+(?:\w+\s+){0,2}in\s+mind\b|\bkeep\s+(?:track|a\s+note|a\s+record)\b",
-        r"|\bmake\s+a\s+note\b|\bfor\s+(?:future\s+)?reference\b",
-        r"|\b(?:in|into|to)\s+(?:your\s+)?memory\b",
-        r"|\b(?:update|change|correct)\s+(?:my|it|that|this|the|your)\b",
-        r"|\bis\s+now\b|\bno\s+longer\b",
-        // #13543: a correction of the owner's own fact, not of the task's input.
-        r"|^correction\s*:\s*my\b",
-    ))
-    .expect("static regex")
-});
+/// First words that open a question.
+const QUESTION_WORDS: &[&str] = &[
+    "what", "which", "who", "whom", "whose", "when", "where", "why", "how", "is", "are", "was",
+    "were", "what's", "who's", "where's", "when's", "how's", "why's",
+];
 
 /// Words that, right after a recall verb, make it an instruction or a
 /// recall: "remember to mention", "remember when", "remember what I said".
@@ -81,88 +45,147 @@ const CLAUSE_WORDS: &[&str] = &[
 /// recall: "I can't ... I remember", "what you remember".
 const SUBJECTS: &[&str] = &["i", "you", "we", "they", "he", "she"];
 
-/// Whether `word`, lower-cased, negates the verb after it: "not", "never",
-/// "cannot", or an "n't" form ("can't", "don't", "won't").
+/// Store verbs that ask for a save when they open the sentence.
+const STORE_VERBS: &[&str] = &[
+    "save",
+    "store",
+    "note",
+    "jot",
+    "record",
+    "update",
+    "change",
+    "correct",
+    "correction",
+];
+
+/// Detail of a refusal: the turn carries no current text.
+pub(super) const NO_CURRENT_TEXT: &str = "refused: the turn carries no current text";
+/// Detail of a refusal: the current turn asks for no save.
+pub(super) const NO_SAVE_ASKED: &str = "refused: the current turn asks for no save";
+/// Detail of a refusal: the saved text is not in the current turn.
+pub(super) const NOT_IN_TURN: &str = "refused: the saved text is not in the current turn";
+
+/// Whether `word` negates the verb after it: "not", "never", "cannot", or an
+/// "n't" form ("can't", "don't", "won't").
 fn is_negation(word: &str) -> bool {
     matches!(word, "not" | "never" | "cannot") || word.ends_with("n't")
 }
 
-/// The word before (`before`) or after `m` in `s`, lower-cased, with the
-/// curly apostrophe made straight; punctuation between is skipped.
-fn word_beside(s: &str, m: &Match<'_>, before: bool) -> String {
-    let is_word = |c: char| c.is_alphanumeric() || c == '\'' || c == '’';
-    let word: String = if before {
-        let head = s[..m.start()].trim_end_matches(|c: char| !is_word(c));
-        let start = head.rfind(|c: char| !is_word(c)).map_or(0, |i| i + 1);
-        head[start..].to_string()
-    } else {
-        let tail = s[m.end()..].trim_start_matches(|c: char| !is_word(c));
-        tail.split(|c: char| !is_word(c))
-            .next()
-            .unwrap_or("")
-            .to_string()
+/// The word at `i` of `t`, or "" past either end.
+fn at(t: &[String], i: usize) -> &str {
+    t.get(i).map_or("", String::as_str)
+}
+
+/// `t` without its leading greetings, connectors and polite openings:
+/// [`FILLERS`], "you" after "thank", and "can|could|would|will you".
+/// Test: `super::tests::replay_guard_overlap_tests::a_greeting_or_connector_before_a_polite_opening_is_not_a_subject`.
+fn drop_prefix(t: &[String]) -> &[String] {
+    let mut i = 0;
+    loop {
+        let (word, next) = (at(t, i), at(t, i + 1));
+        if word == "thank" && next == "you" {
+            i += 2;
+        } else if FILLERS.contains(&word) {
+            i += 1;
+        } else if matches!(word, "can" | "could" | "would" | "will") && next == "you" {
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    t.get(i..).unwrap_or_default()
+}
+
+/// Whether `t` opens as a question: a wh-word or "is|are|was|were" first, or
+/// "do|does|did" before a subject ("do not forget" is no question).
+fn is_question(t: &[String]) -> bool {
+    let (first, second) = (at(t, 0), at(t, 1));
+    QUESTION_WORDS.contains(&first)
+        || (matches!(first, "do" | "does" | "did")
+            && matches!(second, "you" | "i" | "we" | "they" | "he" | "she" | "it"))
+}
+
+/// Whether the word at `i` of `t` asks for a save.
+///
+/// What: the cue rules; `remember|memorize|memorise` and `forget` count
+/// unless a subject stands before or a clause word after; the first three
+/// also not after a negation within two words ("don't forget" asks). A store
+/// verb counts first in the sentence, "note" also after "a". "memory",
+/// "keep ... mind|track", "for|future reference", "is|are|'s now" and "no
+/// longer" count unless a negation stands earlier in the sentence.
+/// Test: `super::tests::replay_guard_intent_tests::the_remember_corpus_has_zero_false_refusals`.
+fn cue(t: &[String], i: usize) -> bool {
+    let (word, prev) = (at(t, i), if i == 0 { "" } else { at(t, i - 1) });
+    let recall = matches!(word, "remember" | "memorize" | "memorise");
+    if recall || word == "forget" {
+        let negated = t
+            .get(i.saturating_sub(2)..i)
+            .unwrap_or_default()
+            .iter()
+            .any(|w| is_negation(w));
+        return !SUBJECTS.contains(&prev)
+            && !CLAUSE_WORDS.contains(&at(t, i + 1))
+            && !(recall && negated);
+    }
+    if STORE_VERBS.contains(&word) && (i == 0 || (word == "note" && prev == "a")) {
+        return true;
+    }
+    let phrase = match word {
+        "memory" => true,
+        "keep" => (1..=4).any(|k| at(t, i + k) == "mind") || at(t, i + 1) == "track",
+        "reference" => matches!(prev, "for" | "future"),
+        "now" => matches!(prev, "is" | "are") || prev.ends_with("'s"),
+        "longer" => prev == "no",
+        _ => false,
     };
-    word.to_lowercase().replace('’', "'")
-}
-
-/// Whether one recall verb in `s` asks to keep or forget a fact.
-///
-/// Why: #13543 — "remember" also recalls ("Remember when ...", "what you
-/// remember"), instructs ("Remember to mention ..."), or is negated ("I
-/// can't remember", "Don't remember that").
-/// What: false when the word before is a subject ([`SUBJECTS`]) or the word
-/// after opens a clause ([`CLAUSE_WORDS`]); for remember and memorise, also
-/// false after a negation ([`is_negation`]). "Don't forget X" stays a request.
-/// Test: `super::tests::replay_guard_intent_tests::the_remember_corpus_has_zero_false_refusals`.
-fn recall_verb_asks(s: &str, m: &Match<'_>) -> bool {
-    let (prev, next) = (word_beside(s, m, true), word_beside(s, m, false));
-    let forget = m.as_str().eq_ignore_ascii_case("forget");
-    !SUBJECTS.contains(&prev.as_str())
-        && !CLAUSE_WORDS.contains(&next.as_str())
-        && (forget || !is_negation(&prev))
-}
-
-/// Whether `clause`, a sentence with its polite opening dropped, asks to
-/// save, correct or forget a fact.
-///
-/// What: the rule table; any one holding makes a request:
-/// - a recall verb ([`RECALL_VERB`]) that [`recall_verb_asks`] accepts;
-/// - a store verb opening the clause with an object ([`STORE_IMPERATIVE`]);
-/// - a keep, change or correction phrase ([`MEMORY_PHRASE`]).
-///
-/// Test: `super::tests::replay_guard_intent_tests::the_remember_corpus_has_zero_false_refusals`.
-fn clause_asks(clause: &str) -> bool {
-    RECALL_VERB
-        .find_iter(clause)
-        .any(|m| recall_verb_asks(clause, &m))
-        || STORE_IMPERATIVE.is_match(clause)
-        || MEMORY_PHRASE.is_match(clause)
+    phrase
+        && !t
+            .get(..i)
+            .unwrap_or_default()
+            .iter()
+            .any(|w| is_negation(w))
 }
 
 /// Whether `text`, the owner's current message, asks to save, correct or
 /// forget a fact.
 ///
 /// Why: #13543 — the guard on `memory_remember` must never refuse a request
-/// the owner made in this turn (criterion 3), and must refuse one that only
-/// replayed history holds, or that a memory word used in another sense
-/// suggests (criterion 1).
-/// What: true when any sentence of `text` without the window's naming
-/// request, split at `.`, `!`, `?` and newlines, does not open as a question
-/// ([`QUESTION_OPENING`]) and, with its polite opening ([`POLITE_OPENING`])
-/// dropped, passes [`clause_asks`]. An empty message is no request.
-/// Test: `super::tests::replay_guard_intent_tests::the_remember_corpus_has_zero_false_refusals`.
+/// the owner made in this turn (criterion 3). It need not refuse every other
+/// use of a memory word: the overlap layer refuses a save of words the turn
+/// does not state.
+/// What: true when a sentence of `text` without the window's naming request,
+/// split at `.`, `!`, `?`, `;` and newlines, into [`words`], with its leading
+/// filler and polite opening dropped ([`drop_prefix`]), does not open as a
+/// question ([`is_question`]) and holds a [`cue`].
+/// Test: `super::tests::replay_guard_intent_tests::the_remember_corpus_has_zero_false_refusals`,
+/// `super::tests::replay_guard_overlap_tests::multibyte_punctuation_around_the_verb_and_in_the_content_never_panics`.
 pub(crate) fn asks_to_remember(text: &str) -> bool {
     owner_part(text)
-        .split(['.', '!', '?', '\n'])
-        .map(str::trim)
-        .filter(|s| !QUESTION_OPENING.is_match(s))
-        .any(|s| clause_asks(&POLITE_OPENING.replace(s, "")))
+        .split(['.', '!', '?', ';', '\n'])
+        .any(|sentence| {
+            let all = words(sentence);
+            let t = drop_prefix(&all);
+            !t.is_empty() && !is_question(t) && (0..t.len()).any(|i| cue(t, i))
+        })
 }
 
-/// Whether `turn`'s own current text asks to remember; `false` when the turn
-/// carries none, so a turn kind that never sets it cannot write (#13543).
-/// Test: `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`.
-pub(crate) fn current_turn_asks_to_remember(turn: &AskTurn) -> bool {
-    // #13543: fail closed — no current text is no request.
-    turn.current_text().is_some_and(asks_to_remember)
+/// Whether `turn` may run a `memory_remember` call with `args`; the `Err` is
+/// the refusal detail to log.
+///
+/// Why: #13543 — replayed history is no request; only this turn's own text
+/// is, and a save writes only what that text states.
+/// What: refused when the turn carries no current text (fail closed), when
+/// [`asks_to_remember`] reads none, or when [`stated_in`] does not hold.
+/// Test: `super::tests::replay_guard_overlap_tests::a_turn_with_no_current_text_refuses_every_save`,
+/// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`,
+/// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`.
+pub(crate) fn remember_allowed(turn: &AskTurn, args: &Value) -> Result<(), &'static str> {
+    let current = turn.current_text().ok_or(NO_CURRENT_TEXT)?;
+    if !asks_to_remember(current) {
+        return Err(NO_SAVE_ASKED);
+    }
+    if !stated_in(current, args) {
+        return Err(NOT_IN_TURN);
+    }
+    Ok(())
 }

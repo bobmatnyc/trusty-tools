@@ -67,6 +67,8 @@ mod digest_kind_tests;
 mod replay_guard_tests;
 // #13543: the fixed corpus the remember-request guard reads.
 mod replay_guard_intent_tests;
+// #13543: a save writes only words the current turn states.
+mod replay_guard_overlap_tests;
 // #13525: reply drafts, filter A over the fixture corpus, and no send tool.
 mod reply_drafts_tests;
 // #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
