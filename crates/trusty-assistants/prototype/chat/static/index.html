@@ -402,7 +402,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <div id="compose-box">
     <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
     <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
-    <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline"></textarea>
+    <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline. Start with /digest to ask for a digest with reply drafts (never sent)."></textarea>
     <button type="submit" class="btn btn-primary" id="send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   </div>
 </form>
@@ -2261,7 +2261,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   };
 
   // aid is fixed when the owner presses send; switching assistant later does not change it.
-  async function send(aid, text, atts) {
+  // #13525: a message typed as "/digest <text>" asks for a digest turn: the prefix is stripped and the
+  // turn carries kind "digest". Any other message carries no kind.
+  const DIGEST_PREFIX = "/digest ";
+  async function send(aid, text, atts, kind) {
     const v = view(aid);
     v.openRequest = (v.openRequest || 0) + 1; // #12453: an open still loading does not replace this thread
     v.submitting = true; // #12453: Send reads "Sending message" until the server takes the turn
@@ -2273,6 +2276,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let turnId, turnThread = v.threadId;
     try {
       const body = { text, attachments: atts.map((a) => a.id) };
+      if (kind) body.kind = kind; // #13525
       if (v.threadId) body.thread_id = v.threadId; // #12617: the turn lands in the open thread; none makes one
       const d = await api(aid, "/api/chat/turn", body);
       turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
@@ -2283,7 +2287,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
       // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
       if (aid === current && v.threadId === turnThread && !$("text").value) {
-        $("text").value = text; fitText();
+        $("text").value = (kind === "digest" ? DIGEST_PREFIX : "") + text; fitText(); // #13525: as typed
         const pendingIDs = new Set(v.pending.map((a) => a.id));
         v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
         renderPending();
@@ -2570,7 +2574,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     v.pending = [];
     renderPending();
     $("text").value = ""; fitText();
-    send(current, text, atts);
+    const digest = text.startsWith(DIGEST_PREFIX) && text.slice(DIGEST_PREFIX.length).trim(); // #13525
+    if (digest) send(current, digest, atts, "digest");
+    else send(current, text, atts);
   };
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("compose").requestSubmit(); }

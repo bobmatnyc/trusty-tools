@@ -40,6 +40,7 @@ from typing import Any, Iterable, Optional
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 17954
 INSTANCE = "uat"
+ASK_KIND_DIGEST = "digest"  # #13525: the one ask kind the console accepts; any other is 400 bad_kind
 ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
 PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
@@ -259,7 +260,8 @@ class ConsoleBackend:
         return out
 
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
-            thread_key: Optional[str] = None, thread: Optional[str] = None) -> str:
+            thread_key: Optional[str] = None, thread: Optional[str] = None,
+            kind: Optional[str] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -269,6 +271,7 @@ class ConsoleBackend:
         (``THREAD_KEY_RE``) raises ``BackendError`` before any request, never an ask on the instance thread.
         #13193: the reply's bool ``owner`` rides on the ``Answer``; anything else is ``None``.
         #13525: the reply's ``drafts`` list rides on the ``Answer`` unchanged; a non-list is dropped.
+        ``kind`` goes in the body as ``kind``; only ``ASK_KIND_DIGEST``, else ``BackendError`` before any request.
         Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
@@ -277,6 +280,10 @@ class ConsoleBackend:
             payload["thread_key"] = check_thread_key(thread_key)
         if thread is not None:
             payload["thread_id"] = thread
+        if kind is not None:  # #13525: a digest turn; the console refuses any other kind
+            if kind != ASK_KIND_DIGEST:
+                raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
+            payload["kind"] = kind
         body = self._call("POST", path, payload, ASK_TIMEOUT, key)
         answer = body.get("answer")
         files = body.get("files", [])
