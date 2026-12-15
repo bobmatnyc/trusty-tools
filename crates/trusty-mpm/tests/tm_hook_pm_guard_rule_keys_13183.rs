@@ -23,15 +23,13 @@ const PATHS: [Option<(&str, &str)>; 2] = [None, Some(("TRUSTY_MPM_PM_UNRESTRICTE
 
 /// The cited false positives the key lifts, each a command that reads no
 /// credential (#13183): #12361 refusal 2 (computed script path), the #12361
-/// datg.py varargs `*a`, #10567 P4 (a body the parser cannot read) and the
+/// datg.py varargs `*a`, #10567 (a body the parser cannot read) and the
 /// #10567 computed `sh -c` word.
 const LIFTED: [(&str, &str); 4] = [
     ("python3 -I $D/scan.py", "GP-007"),
     ("python3 varargs.py", "GP-007"),
-    (
-        "bash scripts/package_content.sh --version 0.1.0 --out-dir dist",
-        "GP-007",
-    ),
+    // #10567: P4 released scripts/package_content.sh (line 42 comment ending in a backslash); fixture now synthetic
+    ("bash unparsed.sh", "GP-007"),
     (
         "S=/some/literal/path; nohup sh -c \"$S/gate-log --tag x\"",
         "GP-056",
@@ -69,12 +67,13 @@ fn fixture(extra: &str) -> Fixture {
     // #13183: the scripts LIFTED and KEPT run.
     let varargs = "class Store:\n    def __exit__(self, *a):\n        return False\n";
     std::fs::write(fx.project.join("varargs.py"), varargs).expect("varargs.py");
-    let package = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/package_content.sh"
-    );
-    std::fs::create_dir_all(fx.project.join("scripts")).expect("mkdir scripts");
-    std::fs::copy(package, fx.project.join("scripts/package_content.sh")).expect("copy");
+    // #10567: P4 released scripts/package_content.sh (line 42 comment ending in a backslash); fixture now synthetic
+    // A stray `)` leaves an ERROR node, so the script rule refuses it unread.
+    std::fs::write(
+        fx.project.join("unparsed.sh"),
+        "#!/bin/bash\necho fake-ok )\n",
+    )
+    .expect("unparsed.sh");
     for (name, line) in [
         ("cred.sh", KEPT[0]),
         ("plist.sh", KEPT[2]),
