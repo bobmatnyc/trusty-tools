@@ -227,8 +227,7 @@ pub enum RcStateError {
 /// next cycle reads the same messages again, and raises one `pm_intake`
 /// alert in the failing set.
 ///
-/// Test: `unwritable_triage_log_fails_open_and_keeps_the_offset`,
-/// `torn_triage_log_is_refused_and_keeps_the_offset`.
+/// Test: `unwritable_triage_log_fails_open_and_keeps_the_offset`.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TriageWriteError {
@@ -240,13 +239,6 @@ pub enum TriageWriteError {
         /// The underlying error.
         #[source]
         source: std::io::Error,
-    },
-    /// The file's last line has no newline: an append would join a record
-    /// onto it and neither line would parse.
-    #[error("triage log {}: the last line has no newline; nothing appended", path.display())]
-    TornTail {
-        /// `triage.jsonl`.
-        path: std::path::PathBuf,
     },
     /// A record could not be encoded.
     #[error("triage record: {0}")]

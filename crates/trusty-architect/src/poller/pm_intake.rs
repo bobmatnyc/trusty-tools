@@ -148,7 +148,7 @@ pub fn pm_intake_alerts(
 /// `supervisor` for the failing set.
 /// Test: `triage_records_match_python_goldens`,
 /// `unwritable_triage_log_fails_open_and_keeps_the_offset`,
-/// `torn_triage_log_is_refused_and_keeps_the_offset`,
+/// `torn_triage_log_tail_is_ended_and_the_cycle_advances`,
 /// `dry_and_shadow_cycles_write_no_triage_and_no_state`.
 #[allow(clippy::too_many_arguments)]
 pub fn pm_intake_step(
@@ -201,20 +201,18 @@ fn held_lines(held: &[HeldRecord]) -> impl Iterator<Item = String> + '_ {
 
 /// Appends `held` to `path`, one Python-shaped JSON line each, in one write.
 ///
+/// A file whose last byte is not a newline (a write cut short, e.g. by a
+/// full disk) first gets a `\n`, in the same write: the torn line stays one
+/// unparseable line and every new record parses on its own line.
+///
 /// # Errors
 /// [`TriageWriteError::Io`] when the file cannot be opened, read or written
-/// (a directory, no permission); [`TriageWriteError::TornTail`] when the
-/// file's last byte is not a newline (nothing is written).
+/// (a directory, no permission, a full disk).
 pub fn append_held(path: &Path, held: &[HeldRecord]) -> Result<(), TriageWriteError> {
     let io = |source| TriageWriteError::Io {
         path: path.to_owned(),
         source,
     };
-    let mut text = String::new();
-    for r in held {
-        text.push_str(&to_python_json(r, false)?);
-        text.push('\n');
-    }
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
@@ -222,15 +220,20 @@ pub fn append_held(path: &Path, held: &[HeldRecord]) -> Result<(), TriageWriteEr
         .open(path)
         .map_err(io)?;
     let len = f.metadata().map_err(io)?.len();
+    let mut text = String::new();
     if len > 0 {
         let mut last = [0u8; 1];
         f.seek(SeekFrom::Start(len - 1)).map_err(io)?;
         f.read_exact(&mut last).map_err(io)?;
+        // #12301: end a torn tail rather than refuse it, so one partial write
+        // does not stall every later cycle (`pm_intake.py` glued onto it).
         if last[0] != b'\n' {
-            return Err(TriageWriteError::TornTail {
-                path: path.to_owned(),
-            });
+            text.push('\n');
         }
+    }
+    for r in held {
+        text.push_str(&to_python_json(r, false)?);
+        text.push('\n');
     }
     // O_APPEND: the write lands at the end whatever the read position.
     f.write_all(text.as_bytes()).map_err(io)

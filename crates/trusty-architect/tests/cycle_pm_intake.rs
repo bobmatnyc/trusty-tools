@@ -107,6 +107,11 @@ fn unwritable_triage_log_fails_open_and_keeps_the_offset() -> TestResult {
     fs::remove_dir(&triage)?;
     let again = live_cycle(&env, NOW + 60.0)?;
     assert!(!kinds(&again).contains(&"pm_intake"), "{:?}", again.new);
+    assert!(
+        !kinds(&again).contains(&"pm_message"),
+        "no second wake: {:?}",
+        again.new
+    );
     let text = fs::read_to_string(&triage)?;
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains(r#""reason": "ack"}"#), "{text}");
@@ -118,10 +123,12 @@ fn unwritable_triage_log_fails_open_and_keeps_the_offset() -> TestResult {
     Ok(())
 }
 
-/// A `triage.jsonl` whose last line has no newline is left as it is: an
-/// append would join the record onto it. Same failing alert, same kept offset.
+/// A `triage.jsonl` whose last line has no newline (a partial record, as a
+/// full disk leaves it) is ended with `\n` before the new record: the cycle
+/// succeeds, raises no `pm_intake` alert and advances the offset, and every
+/// line but the old partial one parses as JSON.
 #[test]
-fn torn_triage_log_is_refused_and_keeps_the_offset() -> TestResult {
+fn torn_triage_log_tail_is_ended_and_the_cycle_advances() -> TestResult {
     let env = env_with_queue()?;
     let triage = env.config.inbox.join("triage.jsonl");
     let torn = r#"{"ts": "2027-01-15T07:00:00Z", "id": "#;
@@ -132,14 +139,24 @@ fn torn_triage_log_is_refused_and_keeps_the_offset() -> TestResult {
         got.contains(&"exited") && got.contains(&"pm_message"),
         "{got:?}"
     );
-    let failing: Vec<_> = summary
-        .new
-        .iter()
-        .filter(|a| a.kind == "pm_intake")
-        .collect();
-    assert_eq!(failing.len(), 1, "{:?}", summary.new);
-    assert_eq!(fs::read_to_string(&triage)?, torn, "nothing appended");
-    assert_eq!(saved(&env, "pm_offset"), None);
+    assert!(!got.contains(&"pm_intake"), "{:?}", summary.new);
+    let text = fs::read_to_string(&triage)?;
+    let rest = text
+        .strip_prefix(torn)
+        .and_then(|r| r.strip_prefix('\n'))
+        .ok_or("the torn line is kept and ended")?;
+    assert!(text.ends_with('\n'), "{text}");
+    let lines: Vec<&str> = rest.lines().collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    for line in &lines {
+        serde_json::from_str::<serde_json::Value>(line)?;
+    }
+    assert!(lines[0].contains(r#""reason": "ack"}"#), "{text}");
+    let size = (ACK.len() + DECISION.len() + 2) as u64;
+    assert_eq!(
+        saved(&env, "pm_offset"),
+        Some(serde_json::Value::from(size))
+    );
     Ok(())
 }
 
