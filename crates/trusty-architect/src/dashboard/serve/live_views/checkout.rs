@@ -266,6 +266,10 @@ impl LiveSources {
             .join("project-lifecycle.json")
             .to_string_lossy()
             .into_owned();
+        let gh_dirs = GhDirs {
+            default: rig.gh_config_dir_default.clone(),
+            by_owner: rig.gh_config_dirs.clone().into_iter().collect(),
+        };
         let archive_root = if archive.is_empty() {
             local.join("briefs-archive").to_string_lossy().into_owned()
         } else {
@@ -296,13 +300,44 @@ impl LiveSources {
             pane_tmux: Arc::new(pane::system_tmux),
             projects_tmux: Arc::new(projects::system_tmux),
             clock: Arc::new(SystemClock),
-            gh_dirs: GhDirs {
-                default: rig.gh_config_dir_default.clone(),
-                by_owner: rig.gh_config_dirs.into_iter().collect(),
-            },
+            build: build_sources(&cfg.owner_name, &rig, gh_dirs.clone(), e),
+            gh_dirs,
             key_runner: super::keynames::system_runner(Arc::clone(&env)),
             cli: super::cliprof::CliSources::from_checkout(checkout, &cfg.projects_root, &env),
             env,
         })
+    }
+}
+
+/// Why: the Build view's rig names come from the instance config, never a
+/// constant (#12277; #12717 PR3a-2).
+/// What: the owner label is `owner_name`; the gate host is `runner_name`
+/// (matched lower-cased); the priority repos, gh config dirs and the runner
+/// job log (`~` expanded; unset reads no job lines) from the rig; the
+/// system gh and the 5 s bounded tmux/git runner.
+/// Test: `from_checkout_reads_the_build_rig`.
+fn build_sources(
+    owner: &str,
+    rig: &crate::architect_config::Rig,
+    gh_dirs: GhDirs,
+    e: &dyn Fn(&str) -> Option<String>,
+) -> super::BuildSources {
+    use crate::build::refresh::{RefreshRig, SystemGh, system_run};
+    let home = e("HOME");
+    let log = &rig.runner_jobs_log;
+    super::BuildSources {
+        rig: crate::build::BuildRig {
+            owner_label: owner.to_owned(),
+            runner_host: rig.runner_name.clone(),
+            runner_match: rig.runner_name.to_lowercase(),
+        },
+        refresh: RefreshRig {
+            priority: rig.priority_repos.clone(),
+            gh_dirs,
+        },
+        jobs_log: (!log.is_empty())
+            .then(|| PathBuf::from(crate::architect_config::expand_home(log, home.as_deref()))),
+        gh: Arc::new(SystemGh),
+        run: Arc::new(system_run),
     }
 }

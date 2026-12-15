@@ -33,6 +33,8 @@ mod waits;
 mod tests;
 
 pub use dash::build_json;
+// #12717: PR3a-2, the Build view's inputs read a job line's `path=`.
+pub(crate) use dash_text::kv_fields;
 
 use crate::pyjson_load::PyValue;
 use crate::pystrptime::strptime;
