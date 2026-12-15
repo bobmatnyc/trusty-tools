@@ -291,8 +291,8 @@ fn flags_are_char_indices_into_the_text() {
 }
 
 /// The date rule: a date or time token the source carries is not flagged,
-/// one it lacks is; without source text the rule does not run. "Dec 20" is
-/// not carried by "Dec 2026".
+/// one it lacks is; without source text every token is flagged (#13525,
+/// fail closed). "Dec 20" is not carried by "Dec 2026".
 #[test]
 fn a_date_token_in_the_source_is_not_flagged_and_one_absent_is() {
     let tokens = [
@@ -321,7 +321,8 @@ fn a_date_token_in_the_source_is_not_flagged_and_one_absent_is() {
             "{token}: in the source"
         );
         assert_eq!(dates(Some("Sat, 12 Dec 2026")), [token], "{token}: absent");
-        assert!(dates(None).is_empty(), "{token}: no source text");
+        // #13525: no source text is empty source text; the date is flagged.
+        assert_eq!(dates(None), [token], "{token}: no source text");
     }
 }
 
@@ -339,8 +340,7 @@ fn the_draft_text_is_the_blockquote_unchanged() {
 }
 
 /// Each draft names the ids its digest section cites and the thread the
-/// source gives them; an id the source lacks is dropped, and with no source
-/// the ids stay as written and the thread is null.
+/// source gives them; an id the source lacks is dropped.
 #[test]
 fn each_draft_names_its_cited_messages_and_thread() {
     let drafts = drafts_of("r1-main-1.txt");
@@ -362,9 +362,32 @@ fn each_draft_names_its_cited_messages_and_thread() {
     let cited = for_answer(answer, &source_calls());
     assert_eq!(cited[0].source.message_ids, ["f01a"]);
     assert_eq!(cited[0].source.thread_id.as_deref(), Some("T01"));
-    let bare = for_answer(answer, &[]);
-    assert_eq!(bare[0].source.message_ids, ["f01a", "zz99"]);
-    assert_eq!(bare[0].source.thread_id, None);
+}
+
+/// #13525: with no source text, a cited id is unchecked, so none is shown
+/// and the thread is null; every date in the draft is flagged. Covers no
+/// call (a stored reply, or a draft written without a tool call) and only
+/// failed calls, even one whose error text names the ids.
+#[test]
+fn with_no_source_no_cited_id_is_shown_and_every_date_is_flagged() {
+    let answer =
+        "### Draft reply\n**For: Pricing [id: f01a] [id: zz99]**\n> See you Thursday at 3pm.";
+    let failed = vec![ToolCallRecord {
+        name: "search_gmail_messages".into(),
+        server: "gworkspace".into(),
+        ok: false,
+        text: "no access to f01a or zz99 (threadId T01)".into(),
+    }];
+    for calls in [Vec::new(), failed] {
+        let drafts = for_answer(answer, &calls);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].source, DraftSource::default(), "{calls:?}");
+        assert_eq!(
+            pairs(&drafts[0]),
+            [(UnsourcedDate, "Thursday"), (UnsourcedDate, "3pm")],
+            "{calls:?}"
+        );
+    }
 }
 
 /// The wire contract with the page: no `drafts` key on a reply without a
