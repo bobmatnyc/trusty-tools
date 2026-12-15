@@ -71,6 +71,8 @@ CASES = [
        "stderr": ""}, OK]),
     ("missing-id", T, 15, None, "none", False,
      [{"code": 0, "stdout": json.dumps([item(None, 1, kind="task", status="open", il=TID)]), "stderr": ""}]),
+    ("indented-warning-is-the-cause", T, 15, None, "none", False,
+     [LIST_OK, OK, {"code": 1, "stdout": "", "stderr": "warning: dropped\n  warning: x\n"}]),
 ]
 
 

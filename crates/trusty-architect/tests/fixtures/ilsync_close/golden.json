@@ -645,6 +645,83 @@
      "zq-T07 not closed on the dashboard (KeyError: 'id'); il_dashboard_sync retries it"
     ]
    ]
+  },
+  {
+   "name": "indented-warning-is-the-cause",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    },
+    {
+     "code": 1,
+     "stdout": "",
+     "stderr": "warning: dropped\n  warning: x\n"
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I2",
+      "--if-version",
+      "1",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     true,
+     "I1 done (zq-T07)"
+    ],
+    [
+     false,
+     "zq-T07 not closed on I2 (warning: x); il_dashboard_sync retries it"
+    ]
+   ]
   }
  ]
 }
