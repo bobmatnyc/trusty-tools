@@ -173,14 +173,6 @@ macro_rules! py_space {
     };
 }
 
-/// The prototype schemas' briefs directory. #13567: split so the public-leak
-/// scan does not read the product's directory as an internal brief path.
-macro_rules! briefs_dir {
-    () => {
-        concat!("docs/", "briefs/")
-    };
-}
-
 /// The distinct `pattern`s of the prototype's `schemas/dashboard/*.schema.json`.
 /// #10697: the first 11 match no run of `0`s; `MB`, `T` and the sha256 were unlisted.
 const SHIPPED: [&str; 17] = [
@@ -196,8 +188,8 @@ const SHIPPED: [&str; 17] = [
     "^T[0-9a-f]+$",
     "^[0-9a-f]{64}$",
     "^[^/ ,]+/[^/ ,]+(, [^/ ,]+/[^/ ,]+)*$",
-    concat!("^[^/]+/", briefs_dir!(), ".+[.]md$"),
-    concat!("^", briefs_dir!(), "[^/].*[.]md$"),
+    "^[^/]+/docs/briefs/.+[.]md$",
+    "^docs/briefs/[^/].*[.]md$",
     "^https?://",
     concat!("^[^/", py_space!(), "]+/[^", py_space!(), "]+[.]md$"),
     // #10896: watch_changes.key, a registry key.
@@ -280,8 +272,8 @@ fn shipped_patterns_match_a_megabyte_on_a_small_stack() -> Result<(), Box<dyn st
         let x = "x".repeat(mb);
         let digits = "0".repeat(mb);
         let repos = format!("a/b{}", ", c/d".repeat(mb / 5));
-        let brief = format!("{x}/{}{x}.md", briefs_dir!());
-        let rel = format!("{}{x}.md", briefs_dir!());
+        let brief = format!("{x}/docs/briefs/{x}.md");
+        let rel = format!("docs/briefs/{x}.md");
         let url = format!("https://{x}");
         for (source, text, want) in SHIPPED[..11].iter().map(|p| (*p, &digits, false)).chain([
             (SHIPPED[11], &repos, true),

@@ -94,6 +94,10 @@ crates/trusty-analyze/src/service/lsp_events_tests.rs	OPERATOR_PATH	7
 crates/trusty-analyze/tests/lsp_rpc.rs	EMAIL	1
 crates/trusty-analyze/tests/on_demand.rs	EMAIL	1
 crates/trusty-analyze/tests/scoped_p95_bench.rs	OPERATOR_PATH	2
+crates/trusty-architect/src/dashboard/schema_check/tests.rs	BRIEF_PATH	4
+crates/trusty-architect/src/dashboard/tally.rs	HOSTNAME	1
+crates/trusty-architect/src/lifecycle/ghurl.rs	EMAIL	1
+crates/trusty-architect/src/poller/digest.rs	BRIEF_PATH	2
 crates/trusty-architect/tests/dashboard_golden.rs	HOSTNAME	1
 crates/trusty-architect/tests/fixtures/a3/corpus_a3.json	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/a3/regen_a3.py	BRIEF_PATH	1
