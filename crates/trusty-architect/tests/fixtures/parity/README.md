@@ -17,14 +17,16 @@ file for writing).
 
 ## Regenerate
 
-From the repository root, with `<prototype-dir>` as the one argument:
+From the repository root, with the Architect checkout and a freeze commit
+(#12294 C4a: the scripts are exported at that commit with `git archive`, and
+`source.json` records the freeze, its `scripts/` tree and each script's blob):
 
 ```bash
-python3 -B -I crates/trusty-architect/tests/fixtures/parity/regen.py <prototype-dir>
+python3 -B -I crates/trusty-architect/tests/fixtures/parity/regen.py <architect checkout> <freeze sha>
 git diff --exit-code crates/trusty-architect/tests/fixtures/parity
 ```
 
-A clean `git diff` means the Rust goldens still match the prototype.
+A clean `git diff` means the Rust goldens still match the frozen Python.
 
 ## Files
 

@@ -435,6 +435,8 @@ fn test_error_alerts_only_for_lines_new_since_last_cycle() {
 }
 
 // #13398: `Error: Exit code N` is a session's own failed command, not a pane error.
+// #12294 C4a: the post-freeze drift test of the same name in the freeze's
+// tests/test_fleet_poll.py (not on the A3 name lists).
 #[test]
 fn test_exit_code_lines_raise_no_error_alert_but_tracebacks_do() {
     let mut ps = PaneState::default();

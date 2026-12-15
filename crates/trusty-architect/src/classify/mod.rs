@@ -30,7 +30,7 @@ use crate::pystr::{is_space, lstrip, splitlines, strip};
 use matchers::{
     account_field, find_pct, has_dialog_marker, has_waiting, is_active, is_agent_row,
     is_box_top_rule, is_completed, is_error, is_footer_noise, is_limit, is_option, is_rc_active,
-    is_rc_failed, is_rule, is_spinner, strip_ansi, strip_timers,
+    is_rc_failed, is_rule, is_spinner, rule_label, strip_ansi, strip_timers,
 };
 
 pub(crate) use alerts::clean;
@@ -103,6 +103,9 @@ pub struct PaneInfo {
     pub question: Option<String>,
     /// The status line's `✻<account>` field, when the line is not truncated.
     pub account: Option<String>,
+    /// The label on the input box's top rule (the session name), `""` when
+    /// none shows or there is no box (#12294 C4a).
+    pub session_name: String,
     /// `/rc failed` (Remote Control dropped) in the last 12 rows.
     pub rc_failed: bool,
     /// A connected `/rc` at the end of one of the last 12 rows (df-T7i P1b).
@@ -296,6 +299,7 @@ pub fn parse_pane(capture: &str) -> PaneInfo {
         planwk: find_pct(&ftext, "📅", false, true),
         question,
         account: account_field(&ftext),
+        session_name: top.map(|t| rule_label(&lines[t])).unwrap_or_default(),
         rc_failed: lines[lines.len().saturating_sub(12)..]
             .iter()
             .any(|l| is_rc_failed(l)),

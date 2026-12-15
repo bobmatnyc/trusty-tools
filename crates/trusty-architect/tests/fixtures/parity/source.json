@@ -1,0 +1,23 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "input-state.py": "f8ea9b0f671ed85a183c0d8f8dbc0f3a137d5d9d",
+   "quiet-sessions.py": "139a118b7742849b68d1e8e0aae6b23722d8e458",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "token_watch.py": "50252c4ed59a4186bcf31fdcaa17d5037dee8a08"
+  }
+ }
+}

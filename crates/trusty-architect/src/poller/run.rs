@@ -333,11 +333,13 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
         }
         laps.lap("wake");
         let line = format!(
-            "panes={} new={} woken={} logged={logged} suppressed={} wake={wake} {}",
+            // #12294 C4a: `wake_level=` before `wake=`, as the freeze's cycle line.
+            "panes={} new={} woken={} logged={logged} suppressed={} wake_level={} wake={wake} {}",
             found.watched,
             found.new.len(),
             woken.len(),
             found.suppressed,
+            super::wake::wake_level(&wake),
             watch_phrase
         );
         log.push(line.trim_end().to_owned());
