@@ -151,6 +151,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `unshare` — Retired by #7892; prints why and does nothing
 - `memory` — Native palace access and maintenance (#4837, #8352)
   - `forget` — Delete one drawer by id or by slot — the native `memory_forget` (#9340)
+  - `get` — Read one drawer by id — trusty-memory's `memory.drawer_get` (#13438)
   - `import` — Bulk-import a directory of memory `.md` files into a palace
   - `import-auto-memory` — Migrate Claude Code's own auto-memory store into the project's palace
   - `kg` — The knowledge graph — `kg_assert`, `kg_query`, `kg_gaps`
