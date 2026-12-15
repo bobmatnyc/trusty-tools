@@ -600,9 +600,10 @@ impl AskEngine {
         // message, which compaction never shrinks; none match, nothing changes.
         // #12453 M2.1: its header says every replayed turn is newer than every
         // recalled entry, so a newer value in the window wins.
-        if let Some(block) = recall_block(&turns[..turns.len() - window.len()], question) {
+        let recalled = recall_block(&turns[..turns.len() - window.len()], question);
+        if let Some(block) = &recalled {
             system.push('\n');
-            system.push_str(&block);
+            system.push_str(block);
             system.push('\n');
         }
         // #12453 M48: recall done, with its own duration.
@@ -621,9 +622,11 @@ impl AskEngine {
         }
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
-        // #13543: the save guard also reads what the window replays.
-        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin)
-            .with_replayed_text(turn_log::replayed_text(window));
+        // See #13543: the save guard also reads what the window replays and
+        // what the recall block quotes.
+        let history = recall::with_recalled(turn_log::replayed_text(window), recalled.as_deref());
+        let ask_turn =
+            turn_for(self.home.id(), None, key, question, self.origin).with_replayed_text(history);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(
             &system,

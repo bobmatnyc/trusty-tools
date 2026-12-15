@@ -152,6 +152,27 @@ pub fn recall_block(older: &[TurnRecord], question: &str) -> Option<String> {
     Some(block)
 }
 
+/// `replayed`, the text the window replays, followed by the quoted entries
+/// of `block`, the turn's recall block when it has one.
+///
+/// Why: #13543 — a recalled entry reaches the model in the system message, so
+/// the save guard must treat a word only recall holds as history, as it does a
+/// word only the window holds.
+/// What: appends `block` without [`RECALL_HEADER`] and [`RECALL_FOOTER`],
+/// whose framing words state no fact, then a newline; a block not framed by
+/// them is appended whole. `None` returns `replayed` unchanged: the model saw
+/// no recalled text.
+/// Test: `super::tests::replay_guard_tests::a_plain_ask_refuses_a_save_of_a_word_only_its_recall_block_holds`,
+/// `super::tests::replay_guard_tests::a_remember_restating_a_recalled_fact_writes_one_drawer`.
+pub(crate) fn with_recalled(mut replayed: String, block: Option<&str>) -> String {
+    if let Some(block) = block {
+        let body = block.strip_prefix(RECALL_HEADER).unwrap_or(block);
+        replayed.push_str(body.strip_suffix(RECALL_FOOTER).unwrap_or(body));
+        replayed.push('\n');
+    }
+    replayed
+}
+
 /// The tokens of `question` that can select a turn.
 ///
 /// What: [`tokens`], minus tokens under 3 characters that hold no digit and

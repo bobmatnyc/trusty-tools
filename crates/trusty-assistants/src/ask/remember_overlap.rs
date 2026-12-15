@@ -339,7 +339,7 @@ fn part_stated(part: &str, current: &Said, replayed: &Said) -> bool {
 
 /// Whether the text `args` would store is stated in `current_text`, the
 /// owner's current message, and takes no word only `replayed`, the history
-/// replayed to the model this turn, holds.
+/// the model is given this turn (replayed turns and recalled entries), holds.
 ///
 /// Why: #13543 — a save writes only what this turn says, so a fact that only
 /// replayed history holds is refused even when the turn asks for a save, or

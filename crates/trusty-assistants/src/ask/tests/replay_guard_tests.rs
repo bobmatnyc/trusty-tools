@@ -14,8 +14,9 @@
 //! nothing; a save of a word only the window or thread turns hold is
 //! refused; multibyte punctuation and a greeting before the verb still save;
 //! a remember in the current turn still writes one drawer (controls); a turn
-//! with no current text fails closed; and the refusal leaves `memory_forget`
-//! and the registry as they were.
+//! with no current text fails closed; the refusal leaves `memory_forget`
+//! and the registry as they were; and a save of a word only the recall block
+//! quotes is refused, while a turn restating the recalled fact saves it.
 //! Test: this module IS the test surface.
 
 use std::path::Path;
@@ -37,7 +38,7 @@ use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::threads::thread_id;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
-use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore};
+use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
@@ -50,6 +51,8 @@ const THREAD_KEY: &str = "replay-guard";
 
 /// What one scripted ask saw and did.
 struct Run {
+    /// The system message of the model's first request.
+    system: String,
     /// The user messages of the model's first request.
     users: Vec<String>,
     /// The tools that request offered, sorted.
@@ -83,6 +86,7 @@ async fn ask_with(
         .await
         .expect("the ask answers");
     let requests = llm.requests();
+    let system = requests[0].messages[0].content.clone().unwrap_or_default();
     let users = requests[0]
         .messages
         .iter()
@@ -107,6 +111,7 @@ async fn ask_with(
         })
         .unwrap_or_default();
     Run {
+        system,
         users,
         offered,
         results,
@@ -701,4 +706,74 @@ async fn a_bike_lock_save_over_a_window_holding_code_is_refused() {
 
     // Without replay the same turn saves.
     assert_one_drawer(BIKE_LOCK_ASK, BIKE_LOCK_SAVE).await;
+}
+
+/// The turn the recall tests log beyond the replay window.
+const RECALLED_REMEMBER: &str = "Remember Ann is vegan.";
+/// The recalled fact a confused model saves again.
+const RECALLED_FACT: &str = "Ann is vegan";
+
+/// Gives `home` a one-turn replay window and logs [`RECALLED_REMEMBER`], then
+/// a turn about the weather, so the window replays only the weather turn and
+/// the recall block quotes the vegan turn.
+fn seed_recalled_fact(home: &AssistantHome) {
+    let mut config = std::fs::read_to_string(home.config_path()).expect("read config");
+    config.push_str("[ask]\nmax_replay_turns = 1\n");
+    std::fs::write(home.config_path(), config).expect("write config");
+    let log = TurnLog::for_home(home);
+    for (question, answer) in [
+        (RECALLED_REMEMBER, "Noted."),
+        ("What is the weather on Mars?", "Cold."),
+    ] {
+        log.append(&TurnRecord::now(question, answer))
+            .expect("log a turn");
+    }
+}
+
+/// One owner ask of `question` over [`seed_recalled_fact`], whose model
+/// saves [`RECALLED_FACT`]; asserts the recall block of its system message
+/// quotes the fact and no replayed user message holds it.
+async fn ask_over_recall(question: &str) -> (Run, Drawers) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_recalled_fact(&home);
+
+    let call = (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": RECALLED_FACT }));
+    let run = ask_with(&tmp, &home, None, question, daemon.socket(), &[call]).await;
+
+    assert!(run.system.contains(RECALLED_REMEMBER), "{}", run.system);
+    // The last user message is the current turn; the rest are replayed.
+    let (_, replayed) = run.users.split_last().expect("a current turn");
+    assert!(
+        replayed.iter().all(|u| !u.contains("vegan")),
+        "{replayed:?}"
+    );
+    (run, drawers)
+}
+
+/// #13543: a recalled "Ann is vegan" reaches the model only in the recall
+/// block; a turn naming Ann for a task ("Forget it, just send the email to
+/// Ann.") does not state "vegan", so the save is refused and nothing is
+/// written.
+// See #13543
+#[tokio::test]
+async fn a_plain_ask_refuses_a_save_of_a_word_only_its_recall_block_holds() {
+    let (run, drawers) = ask_over_recall("Forget it, just send the email to Ann.").await;
+
+    assert!(rows(&drawers).is_empty(), "a recalled-only word was saved");
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543 (control): a turn that restates the recalled fact in full saves it
+/// as one drawer, though the recall block holds the same words.
+#[tokio::test]
+async fn a_remember_restating_a_recalled_fact_writes_one_drawer() {
+    let (run, drawers) = ask_over_recall(RECALLED_REMEMBER).await;
+
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert!(saved(&run.results[0]), "{:?}", run.results);
+    assert_eq!(texts(&drawers), [RECALLED_FACT], "{:?}", rows(&drawers));
 }

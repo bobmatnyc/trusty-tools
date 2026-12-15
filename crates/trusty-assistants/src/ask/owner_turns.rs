@@ -168,9 +168,10 @@ impl Drop for EndOnDrop {
 /// ([`AskTurn::for_approved_run`]); such a turn never proposes. `current_text`
 /// (#13543) is the current turn's own text for a plain and a thread ask alike,
 /// set by [`AskTurn::with_current_text`]; the save guard reads it, and approval
-/// counting never does. `replayed_text` (#13543) is the history replayed to
-/// the model this turn, set by [`AskTurn::with_replayed_text`]; empty when
-/// none. The fields are private so no caller sets them by hand.
+/// counting never does. `replayed_text` (#13543) is the history the model is
+/// given this turn, replayed turns and recalled entries, set by
+/// [`AskTurn::with_replayed_text`]; empty when none. The fields are private so
+/// no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
@@ -184,7 +185,8 @@ pub struct AskTurn {
     approved_run: bool,
     // #13543: never read by approval counting, which keeps `owner_text`.
     current_text: Option<String>,
-    // #13543: the replayed window or thread turns; read by the save guard only.
+    // #13543: the replayed window or thread turns and any recalled entries;
+    // read by the save guard only.
     replayed_text: String,
 }
 
@@ -228,7 +230,7 @@ impl AskTurn {
         self
     }
 
-    /// The history replayed to the model this turn; empty when none (#13543).
+    /// The history the model is given this turn; empty when none (#13543).
     pub fn replayed_text(&self) -> &str {
         &self.replayed_text
     }
