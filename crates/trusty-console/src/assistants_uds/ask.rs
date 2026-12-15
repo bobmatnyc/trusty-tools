@@ -23,7 +23,8 @@ use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
 use super::{
-    AskOrigin, AskReply, AskRequest, FilesSession, ReplyErrorKind, ReplyOutcome, sent_protocol,
+    AskOrigin, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind, ReplyOutcome,
+    sent_protocol,
 };
 
 /// Bound on dialling the socket.
@@ -134,6 +135,8 @@ pub struct Answered {
     pub answer: String,
     /// The files the ask saved, in call order (#12832 Dc4).
     pub files: Vec<String>,
+    /// #13525: the answer's reply drafts, as the daemon sent them.
+    pub drafts: Vec<ReplyDraft>,
 }
 
 /// Ask the daemon serving `socket` one question; never starts a daemon.
@@ -322,6 +325,7 @@ pub(crate) fn parse_reply(line: &[u8], sent: u32) -> Result<Answered, AskFailure
         ReplyOutcome::Answer { answer } => Ok(Answered {
             answer,
             files: reply.files,
+            drafts: reply.drafts,
         }),
         ReplyOutcome::Error { kind, message } => Err(AskFailure::Daemon { kind, message }),
     }

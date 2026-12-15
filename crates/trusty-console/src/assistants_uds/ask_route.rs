@@ -278,9 +278,12 @@ pub(crate) async fn ask_handler(
 /// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
 /// is `true` only when `origin` is `cli`, i.e. the daemon ran the ask as the
 /// owner's, with its write tools (#13193); a `chat` ask is `false` (#13140).
+/// #13525: plus `drafts`, the engine's reply drafts unchanged, only when it
+/// sent some.
 /// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
 /// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
-/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`.
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `ask_passes_the_engines_drafts_through_unchanged` (`tests/assistants_ask.rs`).
 async fn ask(
     state: &AppState,
     raw_id: &str,
@@ -378,9 +381,13 @@ async fn ask(
         Ok(answered) => {
             log.outcome = "answer";
             // #13193: additive `owner` says whether the ask ran with the owner's write tools.
-            let body = json!({
+            let mut body = json!({
                 "instance": id, "answer": answered.answer, "files": answered.files, "owner": owner
             });
+            // #13525: the reply drafts pass through unchanged; none, no key.
+            if !answered.drafts.is_empty() {
+                body["drafts"] = json!(answered.drafts);
+            }
             Json(body).into_response()
         }
         Err(failure) => {

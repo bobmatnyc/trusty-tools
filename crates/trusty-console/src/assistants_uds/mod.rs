@@ -323,6 +323,47 @@ pub struct AskReply {
     /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// #13525: the answer's suggested reply drafts with their review flags;
+    /// absent on the wire means none. Forwarded to the page as is.
+    /// Test: `tests::the_wire_structs_match_the_source`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<ReplyDraft>,
+}
+
+/// One suggested reply in an answer, mirrored from trusty-assistants'
+/// `ask::reply_drafts::ReplyDraft` (#13525): display data, never a commitment.
+/// Test: `tests::the_wire_structs_match_the_source`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyDraft {
+    /// The draft text as the answer shows it.
+    pub text: String,
+    /// The thread and messages the draft answers.
+    pub source: DraftSource,
+    /// The spans of `text` the engine's filter marks for review.
+    pub flags: Vec<DraftFlag>,
+}
+
+/// The thread and messages one draft answers (#13525).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftSource {
+    /// The source thread, or null when the engine could not name it.
+    pub thread_id: Option<String>,
+    /// The cited message ids, in order.
+    pub message_ids: Vec<String>,
+}
+
+/// One flagged span of a draft (#13525): char indices, end exclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFlag {
+    /// First char of the span.
+    pub start: usize,
+    /// One past the last char of the span.
+    pub end: usize,
+    /// The engine's rule name, kept as a string so a new rule still passes.
+    pub rule: String,
+    /// The matched text.
+    #[serde(rename = "match")]
+    pub matched: String,
 }
 
 /// What one ask produced.

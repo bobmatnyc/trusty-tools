@@ -408,6 +408,7 @@ fn the_wire_shapes_are_pinned() {
         daemon_pid: 7,
         outcome: ReplyOutcome::Answer { answer: "a".into() },
         files: vec![],
+        drafts: vec![],
     };
     assert_eq!(
         serde_json::to_value(&answer).expect("ser"),
