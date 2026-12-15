@@ -681,6 +681,7 @@ fn a_shell_reaching_program_keeps_its_bracket_refusal_13531() {
         r#"have="$(x | awk '{ system("cat ~/.ssh/id_[r]sa") }')""#,
         r#"have="$(x | awk '{ "cat ~/.ssh/id_[r]sa" | getline k }')""#,
         r#"have="$(x | awk '{ print | "cat ~/.ssh/id_[r]sa" }')""#,
+        r#"have="$(awk 'BEGIN{ARGV[1]=".e" "nv";ARGC=2} /[a-z.]*/')""#,
     ] {
         assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
     }

@@ -110,8 +110,11 @@ fn argv_rules(command: &str, with_file_rule: bool, with_delete: bool) -> Option<
 const AWK_PROGRAMS: &[&str] = &["awk", "gawk", "nawk", "mawk"];
 
 /// awk program text that runs a shell (`system`, a `|` or `|&` pipe) or reads
-/// a file (`getline`, gawk's `@include` and `@load`) (#13531).
-const SHELL_REACH: &[&str] = &["system", "getline", "|", "@include", "@load"];
+/// a file (`getline`, gawk's `@include` and `@load`, a rewritten `ARGV` or
+/// `ARGC` operand list) (#13531).
+const SHELL_REACH: &[&str] = &[
+    "system", "getline", "|", "@include", "@load", "ARGV", "ARGC",
+];
 
 /// Whether `body`'s secret-file refusal comes only from bracket classes in a
 /// single-quoted awk program.
