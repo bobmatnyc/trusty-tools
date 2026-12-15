@@ -2,14 +2,21 @@
 
 Runs the frozen Architect scripts on synthetic inputs and prints JSON. Rig values the scripts
 hard-code (skip globs, the owner names in `waiting_on`) are replaced with synthetic ones first, the
-same values the Rust tests inject. Usage: python3 -I -B gen_driver.py <architect>/scripts > driver.json
+same values the Rust tests inject. #12294 C4b: the scripts are exported at the freeze commit
+(freeze_source.extract) and the output records it under `source`.
+Usage: python3 -I -B gen_driver.py <architect checkout> <freeze sha> > driver.json
 """
 import json
 import os
 import sys
 import tempfile
 
-sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import freeze_source  # noqa: E402
+
+CHECKOUT, FREEZE = sys.argv[1], sys.argv[2]
+SRC = freeze_source.extract(CHECKOUT, FREEZE)
+sys.path.insert(0, SRC)
 import work_driver as wd  # noqa: E402
 
 wd.SKIP_GLOBS = ("tm-skip-*", "tm-arch?", "tm-[xy]z")
@@ -116,6 +123,14 @@ def step_cases():
     add("cap_reached", state_in=json.dumps({"tm-a": {"sent": [NOW - 100, NOW - 200, NOW - 300]}}), panes=[["tm-a", idle], ["tm-gone", None]])
     add("cap_alerted_recent", state_in=json.dumps({"tm-a": {"sent": [NOW - 100, NOW - 200, NOW - 300], "maxed_alerted": NOW - 10}}),
         panes=[["tm-a", idle]])
+    # #12294 C4b (068c6d5478): an old state's malformed maxed_alerted is never read; the cap logs once per episode.
+    add("cap_old_maxed_malformed", state_in=json.dumps({"tm-a": {"sent": [NOW - 100, NOW - 200, NOW - 300], "maxed_alerted": "x"}}),
+        panes=[["tm-a", idle]])
+    add("cap_logged_this_episode", state_in=json.dumps({"tm-a": {"sent": [NOW - 100, NOW - 200, NOW - 300], "episode": int(idle),
+                                                                 "sent_ep": False, "logged": "cap 3/24h"}}),
+        panes=[["tm-a", idle]])
+    add("cap_dry_run", dry_run=True, state_in=json.dumps({"tm-a": {"sent": [NOW - 100, NOW - 200, NOW - 300]}}),
+        panes=[["tm-a", idle]])
     add("prune_state", state_in=st, panes=[["tm-a", idle]])
     add("rearm", state_in=json.dumps({"tm-a": {"sent": [NOW - 100], "episode": 5, "sent_ep": True, "logged": "x"}}), panes=[["tm-a", None]])
     add("new_episode", state_in=json.dumps({"tm-a": {"sent": [NOW - 100], "episode": 5, "sent_ep": True, "logged": "skip_list"}}),
@@ -140,4 +155,5 @@ def step_cases():
     return out
 
 
-print(json.dumps({"unblocked": unblocked_cases(), "globs": glob_cases(), "step": step_cases()}, indent=1, sort_keys=True))
+print(json.dumps({"unblocked": unblocked_cases(), "globs": glob_cases(), "step": step_cases(),
+                  "source": freeze_source.source(CHECKOUT, FREEZE, ["work_driver.py"], SRC)}, indent=1, sort_keys=True))

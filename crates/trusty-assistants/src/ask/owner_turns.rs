@@ -9,7 +9,8 @@
 //! that may propose or grant ([`AskTurn::from_engine`]). The engine sets it
 //! around a turn with [`in_turn`] and a tool reads it with
 //! [`AskTurn::current_or`]. [`owner_turns`] lists the thread's stored
-//! user-role texts, oldest first, then that current message, each without the
+//! user-role texts from the owner's channel (#12975), oldest first, then
+//! that current message, each without the
 //! window's naming request ([`WINDOW_NAME_REQUEST`]). [`is_yes`] is the one
 //! accepted-yes rule. A plain ask may carry a window-thread key
 //! ([`valid_thread_key`]); [`plain_thread_id`] gives its thread id.
@@ -241,17 +242,27 @@ pub fn is_yes(text: &str, id: &str) -> bool {
 /// The owner's texts in `turn`'s thread, oldest first, then
 /// `turn.owner_text`, each without [`WINDOW_NAME_REQUEST`].
 ///
+/// Why: a write approval counts owner turns, so a record another channel
+/// logged in the same thread must never count as one (#12975).
 /// What: a plain-ask thread ([`plain_thread_id`]) reads `ask-turns.jsonl`
 /// strictly and keeps the `question` of each record with the same window
-/// key (none for the instance thread), never its `answer`. A `thr_<16 hex>`
-/// thread reads its file and keeps each turn's `text`, never its `reply`, and
-/// only when the owner started it (`owner` or `branch`); an Architect, task
-/// or event thread has no owner turns. Any other thread id, a bad instance id, or an
-/// unreadable or corrupt store is an error: the caller refuses.
+/// key (none for the instance thread) whose recorded origin is an owner
+/// channel ([`AskOrigin::is_owner_channel`]: `cli` only), never its
+/// `answer`. A record with no origin or any other origin is dropped, so a
+/// proposal whose position counted such a record no longer matches and is
+/// refused. A
+/// `thr_<16 hex>` thread reads its file and keeps each turn's `text`, never
+/// its `reply`, and only when the owner started it (`owner` or `branch`);
+/// an Architect, task or event thread has no owner turns. Any other thread
+/// id, a bad instance id, or an unreadable or corrupt store is an error:
+/// the caller refuses.
 /// Test: `super::approval::tests::an_unreadable_thread_store_is_refused`,
 /// `super::approval::tests::a_yes_in_model_text_or_a_tool_result_never_grants`,
 /// `super::approval::tests::a_yes_in_an_architect_thread_never_grants`,
-/// `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`.
+/// `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`,
+/// `super::approval::tests::a_planted_yes_from_a_non_owner_turn_is_never_an_owner_turn`,
+/// `super::approval::tests::a_proposal_that_counted_a_non_owner_turn_is_refused_after_the_filter`,
+/// `crate::ask::tests::approved_write_tests::a_planted_yes_cannot_approve_a_wa_action_through_run_approved`.
 pub(crate) fn owner_turns(
     home: &Path,
     instance: &str,
@@ -274,6 +285,8 @@ pub(crate) fn owner_turns(
             .map_err(|e| e.to_string())?
             .into_iter()
             .filter(|t| t.thread_key.as_deref() == key)
+            // #12975: only a record from the owner's channel is an owner turn.
+            .filter(|t| AskOrigin::is_owner_channel(t.origin))
             .map(|t| t.question)
             .collect()
     } else if is_thread_file_id(&turn.thread_id) {
@@ -339,7 +352,7 @@ fn thread_file_turns(stores: &Path, id: &str) -> Result<Vec<String>, String> {
 pub(crate) mod test_support {
     use std::path::Path;
 
-    use super::AskTurn;
+    use super::{AskOrigin, AskTurn};
     use crate::ask::turn_log::{TurnLog, TurnRecord};
     use crate::assistants::home::STORES_DIR;
 
@@ -350,17 +363,20 @@ pub(crate) mod test_support {
     }
 
     /// Log a finished plain-ask turn in instance home `home`, as the engine
-    /// does after the answer; `thread_key` is the window-thread key.
+    /// does after the answer from the owner's `cli` channel; `thread_key` is
+    /// the window-thread key.
     pub(crate) fn log_owner_turn(
         home: &Path,
         thread_key: Option<&str>,
         question: &str,
         answer: &str,
     ) {
+        // #12975: an owner turn records the owner's channel, or it is not one.
+        let record = TurnRecord::now(question, answer)
+            .with_thread_key(thread_key.map(str::to_string))
+            .with_origin(Some(AskOrigin::Cli));
         TurnLog::in_stores(&home.join(STORES_DIR))
-            .append(
-                &TurnRecord::now(question, answer).with_thread_key(thread_key.map(str::to_string)),
-            )
+            .append(&record)
             .expect("log an owner turn");
     }
 }

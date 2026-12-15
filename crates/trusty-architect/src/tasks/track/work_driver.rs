@@ -10,14 +10,18 @@
 //! appends `work-driver.jsonl` only under a [`ShadowRoot`] until the poller
 //! flip (#12293). No real sender is wired: a caller passes its own
 //! [`DriverPorts`]. Skip globs and owner names come from [`DriverRig`].
+//! The 24 h cap writes one info `cap` row per idle episode and raises no
+//! alert (#12294: Architect `068c6d5478`); an old state's `maxed_alerted`
+//! is carried and never read.
 //! Departures (fail closed, #12293): a state file that does not parse, is
-//! not an object, or holds a pane record whose `sent` or `maxed_alerted` is
+//! not an object, or holds a pane record whose `sent` is
 //! malformed fails the step before any pane is cued (the script read a bad
 //! file as empty, which forgets the 24 h cap, and raised on a bad record
 //! mid-cycle, after earlier panes were cued and before the save). The state
 //! is saved before the log line, so a failed append never drops a send.
 //! Test: `work_driver_matches_python`, `work_driver_corrupt_state_fails_closed`,
 //! `work_driver_corrupt_later_pane_fails_before_any_send`,
+//! `work_driver_old_maxed_alerted_is_ignored`,
 //! `work_driver_write_failure_is_an_error`, `unblocked_work_matches_python`.
 // #12293: W3d2 tasks part 2.
 
@@ -163,10 +167,10 @@ pub trait DriverPorts {
     fn send(&mut self, session: &str, text: &str) -> (bool, String);
 }
 
-/// One `make_alert(kind, fingerprint, detail, session)` call.
+/// One `make_alert(kind, fingerprint, detail, session)` call; the step raises none since #12294.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
-    /// `work_driver_maxed`.
+    /// The alert kind.
     pub kind: String,
     /// `<session>@<window number>`.
     pub fingerprint: String,
@@ -196,9 +200,9 @@ fn num_or_err(v: &Json, what: &str) -> Result<f64, String> {
 /// Why: a bad record met mid-cycle would raise after an earlier pane was
 /// cued, and that send would never be saved (#12293).
 /// What: checks every pane's prior record up front: `sent`, when truthy, is
-/// an array of numbers; `maxed_alerted`, when truthy, is a number. The
-/// script checked `maxed_alerted` only at the cap, so this is stricter.
-/// Test: `work_driver_corrupt_later_pane_fails_before_any_send`.
+/// an array of numbers.
+/// Test: `work_driver_corrupt_later_pane_fails_before_any_send`,
+/// `work_driver_old_maxed_alerted_is_ignored`.
 fn validate(state: &Json, panes: &[(String, Option<f64>)]) -> Result<(), String> {
     for (session, _) in panes {
         let Some(rec @ Json::Obj(_)) = state.get(session) else {
@@ -213,9 +217,7 @@ fn validate(state: &Json, panes: &[(String, Option<f64>)]) -> Result<(), String>
             }
             Some(v) => return Err(format!("TypeError: {session}.sent is {}", v.dump())),
         }
-        if let Some(v) = rec.get("maxed_alerted").filter(|v| v.truthy()) {
-            num_or_err(v, "maxed_alerted")?;
-        }
+        // #12294: `maxed_alerted` (an old state's) is never read, so it is not checked.
     }
     Ok(())
 }
@@ -227,13 +229,13 @@ fn same_num(v: Option<&Json>, x: f64) -> bool {
 /// Why: one poll cycle of the work driver, with every side effect injected.
 /// What: `work_driver.step` up to its file writes: the gates in the
 /// script's order, one skip line per episode and reason, the 24 h cap with
-/// one `work_driver_maxed` alert per window, the send through `ports`.
-/// `panes` is `[(session, idle_since or None)]`.
+/// one info `cap` line per episode and no alert, the send through `ports`.
+/// `panes` is `[(session, idle_since or None)]`. `alerts` is always empty.
 /// Test: `work_driver_matches_python`,
 /// `work_driver_corrupt_later_pane_fails_before_any_send`.
 ///
 /// # Errors
-/// A non-object state, or a pane record whose `sent` or `maxed_alerted` is
+/// A non-object state, or a pane record whose `sent` is
 /// malformed (the script raised `TypeError`); checked before any send.
 pub fn plan(
     now: f64,
@@ -256,7 +258,7 @@ pub fn plan(
     // #12293: every record is checked before the first send, so no error
     // can surface after a pane was cued.
     validate(&state, panes)?;
-    let (mut alerts, mut lines) = (Vec::new(), Vec::new());
+    let mut lines = Vec::new();
     let ts = gm_iso(now);
     for (session, since) in panes {
         let mut rec = match state.get(session) {
@@ -275,17 +277,7 @@ pub fn plan(
             }
         }
         rec.set("sent", Json::Arr(sent));
-        let r = cycle(
-            now,
-            session,
-            *since,
-            gates,
-            ports,
-            &mut rec,
-            dry_run,
-            rig,
-            &mut alerts,
-        )?;
+        let r = cycle(now, session, *since, gates, ports, &mut rec, dry_run, rig)?;
         if let Some((outcome, why, extra)) = r {
             let mut line = obj([
                 ("ts", ts.as_str().into()),
@@ -312,7 +304,8 @@ pub fn plan(
         Vec::new()
     };
     Ok(StepOut {
-        alerts,
+        // #12294: the cap raises no `work_driver_maxed` alert (Architect `068c6d5478`).
+        alerts: Vec::new(),
         log: lines,
         state,
         printed,
@@ -332,7 +325,6 @@ fn cycle(
     rec: &mut Json,
     dry_run: bool,
     rig: &DriverRig,
-    alerts: &mut Vec<Alert>,
 ) -> Result<Note, String> {
     let Some(since) = since else {
         rec.remove("episode"); // activity: re-armed
@@ -396,23 +388,23 @@ fn cycle(
         return Ok(skip(rec, "il_unchanged_since_last_cue".to_owned()));
     }
     if rec.arr("sent").len() >= MAX_CUES {
-        let note = skip(rec, format!("cap {MAX_CUES}/24h"));
-        let last = match rec.get("maxed_alerted").filter(|v| v.truthy()) {
-            None => None,
-            Some(v) => Some(num_or_err(v, "maxed_alerted")?),
-        };
-        if last.is_none_or(|t| now - t >= WINDOW_S) {
-            rec.set("maxed_alerted", Json::Float(now));
-            alerts.push(Alert {
-                kind: "work_driver_maxed".to_owned(),
-                fingerprint: format!("{session}@{}", (now / WINDOW_S).floor() as i64),
-                detail: format!(
-                    "{session}: work cue sent {MAX_CUES} times in 24 h; no more until the window clears"
-                ),
-                session: session.to_owned(),
-            });
+        // #12294: a designed throttle: one info row per episode, no alert (Architect `068c6d5478`).
+        let reason = format!("cap {MAX_CUES}/24h");
+        if rec.get("logged").and_then(Json::as_str) == Some(reason.as_str()) {
+            return Ok(None);
         }
-        return Ok(note);
+        rec.set("logged", reason.as_str());
+        return Ok(Some((
+            "skip",
+            reason,
+            vec![
+                ("level", "info".into()),
+                (
+                    "detail",
+                    "work_driver_maxed: no more cues until the 24 h window clears".into(),
+                ),
+            ],
+        )));
     }
     if dry_run {
         return Ok(skip(rec, format!("would_send ({why})")));

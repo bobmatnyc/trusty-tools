@@ -1,11 +1,11 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
-  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
   "scripts": {
-   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
-   "il_dashboard_sync.py": "c0a04481c249d36ed02af62cf3811dcc867c013a",
+   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
+   "il_dashboard_sync.py": "3e06850e1b629dfb417e9b809faddd1f8de33cd1",
    "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
    "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
    "pm_event.py": "b9eb808127804df1b8374a6f56696a010931a76a",
@@ -580,7 +580,7 @@
       "<W>/none.db"
      ],
      "stdout": "",
-     "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 47, in <module>\n    sys.exit(mod.main(sys.argv[1:]))\n             ~~~~~~~~^^^^^^^^^^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 739, in main\n    il, items = load_il(a.il_project), dash_items(env)\n                ~~~~~~~^^^^^^^^^^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 102, in load_il\n    raise RuntimeError(f\"datg show failed: {p.stderr.strip()[:200]}\")\nRuntimeError: datg show failed: warning: ledger is large\ndatg: show refused é\n",
+     "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 47, in <module>\n    sys.exit(mod.main(sys.argv[1:]))\n             ~~~~~~~~^^^^^^^^^^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 807, in main\n    il, items = load_il(a.il_project), dash_items(env)\n                ~~~~~~~^^^^^^^^^^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 104, in load_il\n    raise RuntimeError(f\"datg show failed: {p.stderr.strip()[:200]}\")\nRuntimeError: datg show failed: warning: ledger is large\ndatg: show refused é\n",
      "code": 1,
      "files": {
       "architect.json": "{\"owner_name\": \"Quinn\", \"projects_root\": \"<W>/trusty-mpm-projects\", \"claude_config_dir\": \"<W>/claude\"}",
@@ -632,7 +632,7 @@
       "<W>/none.db"
      ],
      "stdout": "",
-     "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 47, in <module>\n    sys.exit(mod.main(sys.argv[1:]))\n             ~~~~~~~~^^^^^^^^^^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 739, in main\n    il, items = load_il(a.il_project), dash_items(env)\n                                       ~~~~~~~~~~^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 208, in dash_items\n    raise RuntimeError(f\"dashboard-db list failed: {p.stderr.strip()[:200]}\")\nRuntimeError: dashboard-db list failed: warning: item has no task\ndashboard-db: invalid_argument: refused é\n",
+     "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 47, in <module>\n    sys.exit(mod.main(sys.argv[1:]))\n             ~~~~~~~~^^^^^^^^^^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 807, in main\n    il, items = load_il(a.il_project), dash_items(env)\n                                       ~~~~~~~~~~^^^^^\n  File \"<SRC>/il_dashboard_sync.py\", line 210, in dash_items\n    raise RuntimeError(f\"dashboard-db list failed: {p.stderr.strip()[:200]}\")\nRuntimeError: dashboard-db list failed: warning: item has no task\ndashboard-db: invalid_argument: refused é\n",
      "code": 1,
      "files": {
       "architect.json": "{\"owner_name\": \"Quinn\", \"projects_root\": \"<W>/trusty-mpm-projects\", \"claude_config_dir\": \"<W>/claude\"}",
