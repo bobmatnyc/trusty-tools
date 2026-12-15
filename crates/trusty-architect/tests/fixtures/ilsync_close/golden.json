@@ -1,0 +1,650 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "dashboard_tasks.py": "0889953e67efdf02e47aae0cdff75db5fb67e9cd",
+   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "factory_tasks.py": "43ce2423ab3a031d22f155a1f5a5d6d9c8711166",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_dashboard_sync.py": "3e06850e1b629dfb417e9b809faddd1f8de33cd1",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "pm_event.py": "b9eb808127804df1b8374a6f56696a010931a76a",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "now": "2026-12-15T07:00:00+00:00",
+ "now_unix": 1797318000.0,
+ "cases": [
+  {
+   "name": "no-open-link",
+   "t": {
+    "id": "zq-T09",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     true,
+     "no open dashboard task links zq-T09 (il/task); dashboard unchanged"
+    ]
+   ]
+  },
+  {
+   "name": "two-hits-one-fails",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    },
+    {
+     "code": 1,
+     "stdout": "",
+     "stderr": "warning: item has no goal\nTraceback (most recent call last):\n  File \"dashboard-db.py\", line 9, in <module>\nValueError: version mismatch on I2 é vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\n\n"
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I2",
+      "--if-version",
+      "1",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     true,
+     "I1 done (zq-T07)"
+    ],
+    [
+     false,
+     "zq-T07 not closed on I2 (ValueError: version mismatch on I2 é vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv); il_dashboard_sync retries it"
+    ]
+   ]
+  },
+  {
+   "name": "no-outcome-exit-code-only",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": null
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    },
+    {
+     "code": 3,
+     "stdout": "",
+     "stderr": "warning: only a warning\n   \n"
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"closed in the IL (no outcome recorded)\", \"outcome\": \"closed in the IL (no outcome recorded)\"}"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I2",
+      "--if-version",
+      "1",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"closed in the IL (no outcome recorded)\", \"outcome\": \"closed in the IL (no outcome recorded)\"}"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on I1 (exit 3); il_dashboard_sync retries it"
+    ],
+    [
+     true,
+     "I2 done (zq-T07)"
+    ]
+   ]
+  },
+  {
+   "name": "blank-outcome",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "   "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"closed in the IL (no outcome recorded)\", \"outcome\": \"closed in the IL (no outcome recorded)\"}"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I2",
+      "--if-version",
+      "1",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"closed in the IL (no outcome recorded)\", \"outcome\": \"closed in the IL (no outcome recorded)\"}"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     true,
+     "I1 done (zq-T07)"
+    ],
+    [
+     true,
+     "I2 done (zq-T07)"
+    ]
+   ]
+  },
+  {
+   "name": "list-fails",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 1,
+     "stdout": "",
+     "stderr": "  store busy é xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on the dashboard (RuntimeError: dashboard-db list failed: store busy é xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx); il_dashboard_sync retries it"
+    ]
+   ]
+  },
+  {
+   "name": "list-times-out",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 0,
+   "timeout": 5,
+   "deadline": "far",
+   "hold_lock": false,
+   "answers": [
+    {
+     "timeout": true,
+     "text": "Command '['dashboard-db', 'list', 'items']' timed out after 5 seconds"
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": 5
+    }
+   ],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on the dashboard (TimeoutExpired: Command '['dashboard-db', 'list', 'items']' timed out after 5 seconds); il_dashboard_sync retries it"
+    ]
+   ]
+  },
+  {
+   "name": "update-times-out",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 0,
+   "timeout": 5,
+   "deadline": "far",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    },
+    {
+     "timeout": true,
+     "text": "Command '['dashboard-db', '--actor', 'il-sync', 'update', 'items', 'I1', '--if-version', '3', '--json', '{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\\\u00e9 abc123\", \"outcome\": \"shipped caf\\\\u00e9 abc123\"}']' timed out after 5 seconds"
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": 5
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": 5
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I2",
+      "--if-version",
+      "1",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": 5
+    }
+   ],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on I1 (TimeoutExpired: Command '['dashboard-db', '--actor', 'il-sync', 'update', 'items', 'I1', '--if-version', '3', '--json', '{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"); il_dashboard_sync retries it"
+    ],
+    [
+     true,
+     "I2 done (zq-T07)"
+    ]
+   ]
+  },
+  {
+   "name": "bounded-success",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 0,
+   "timeout": 5,
+   "deadline": "far",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"running\", \"il\": \"\", \"task\": \"zq-T07\", \"title\": \"linked by task\"}, \"id\": \"I2\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"done\", \"il\": \"zq-T07\"}, \"id\": \"I3\", \"version\": 2}, {\"data\": {\"kind\": \"decision\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I4\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T08\"}, \"id\": \"I5\", \"version\": 1}, {\"data\": {\"kind\": \"task\", \"status\": \"parked\", \"il\": \"zq-T07\"}, \"id\": \"I6\", \"version\": 1}]",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": 5
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": 5
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I2",
+      "--if-version",
+      "1",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": 5
+    }
+   ],
+   "result": [
+    [
+     true,
+     "I1 done (zq-T07)"
+    ],
+    [
+     true,
+     "I2 done (zq-T07)"
+    ]
+   ]
+  },
+  {
+   "name": "deadline-passed",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 0,
+   "timeout": 5,
+   "deadline": "passed",
+   "hold_lock": false,
+   "answers": [],
+   "calls": [],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on the dashboard (TimeoutError: dashboard close deadline passed); il_dashboard_sync retries it"
+    ]
+   ]
+  },
+  {
+   "name": "lock-held",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 0,
+   "timeout": 5,
+   "deadline": "far",
+   "hold_lock": true,
+   "answers": [],
+   "calls": [],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on the dashboard (il_dashboard_sync held the lock 0s); il_dashboard_sync retries it"
+    ]
+   ]
+  },
+  {
+   "name": "missing-version",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\", \"title\": \"linked by il\"}, \"id\": \"I1\", \"version\": 3}, {\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"id\": \"I9\"}]",
+     "stderr": ""
+    },
+    {
+     "code": 0,
+     "stdout": "{\"ok\": true}\n",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    },
+    {
+     "args": [
+      "--actor",
+      "il-sync",
+      "update",
+      "items",
+      "I1",
+      "--if-version",
+      "3",
+      "--json",
+      "{\"status\": \"done\", \"done_at\": \"2026-12-15T07:00:00Z\", \"status_at\": \"2026-12-15T07:00:00Z\", \"updated\": \"2026-12-15T07:00:00Z\", \"status_note\": \"shipped caf\\u00e9 abc123\", \"outcome\": \"shipped caf\\u00e9 abc123\"}"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on the dashboard (KeyError: 'version'); il_dashboard_sync retries it"
+    ]
+   ]
+  },
+  {
+   "name": "missing-id",
+   "t": {
+    "id": "zq-T07",
+    "title": "Ship the widget",
+    "status": "done",
+    "outcome": "  shipped café abc123  "
+   },
+   "wait_s": 15,
+   "timeout": null,
+   "deadline": "none",
+   "hold_lock": false,
+   "answers": [
+    {
+     "code": 0,
+     "stdout": "[{\"data\": {\"kind\": \"task\", \"status\": \"open\", \"il\": \"zq-T07\"}, \"version\": 1}]",
+     "stderr": ""
+    }
+   ],
+   "calls": [
+    {
+     "args": [
+      "list",
+      "items"
+     ],
+     "timeout": null
+    }
+   ],
+   "result": [
+    [
+     false,
+     "zq-T07 not closed on the dashboard (KeyError: 'id'); il_dashboard_sync retries it"
+    ]
+   ]
+  }
+ ]
+}
