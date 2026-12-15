@@ -9,10 +9,12 @@
 //! and a store root ([`checkout`]); [`production`] wraps [`LiveViews`] in
 //! [`AnnotatingViews`] with no token ledger. A view failure is a
 //! [`ViewError::Failed`] (the route's 500), never a partial body.
+//! PR3a-1 serves `key_names` ([`keynames`]), `cli_profiles` ([`cliprof`]) and
+//! `features` (the page's tab flags), and keeps `doc_sync` read-only.
 //! Deferred to PR3 (cutover), each marked `// #12717: deferred to PR3
-//! (cutover)`: `key_names`, `cli_profiles`, `build`, `build_items`,
+//! (cutover)`: `build`, `build_items`,
 //! `media_rows`, `brief_rows`, `archive_media`, `check_updates` (the route
-//! table's 404 `no such path`), `doc_sync` (`{"share": false}`, the server's
+//! table's 404 `no such path`), `doc_sync`'s refresh (`{"share": false}`, the server's
 //! answer without the share sidecar), `write_refusal` (refuses every guarded
 //! write: the CSRF guard is not ported), and the `Secrets`, `Lifecycle`,
 //! `Add`, `Remind` and `Share` own routes (404).
@@ -28,8 +30,11 @@
 // #12717: PR1, production `Views` and a `Dashboard` builder.
 
 mod checkout;
+mod cliprof;
+mod keynames;
 mod own;
 mod reads;
+pub mod tailnet; // #12717: PR3a-1, the tailnet guard names
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +63,8 @@ use crate::tasks::track::annotate::{Movement, MovementInputs};
 use crate::tasks::track::event_store::{EventStore, Ledgers};
 
 pub use checkout::{StoreDocs, load_projects};
+pub use cliprof::{CHECK_TTL_S, CliProfiles, CliSources};
+pub use keynames::{KeyNames, KeyRunner, system_runner as key_runner};
 
 /// An environment lookup the views read (`os.environ.get`).
 pub type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -128,6 +135,10 @@ pub struct LiveSources {
     pub env: EnvFn,
     /// The gh config directory per repo owner (`gh run cancel`).
     pub gh_dirs: GhDirs,
+    /// `tm secrets list` per project (the key-names view).
+    pub key_runner: KeyRunner,
+    /// The CLI Profiles view's inputs.
+    pub cli: CliSources,
 }
 
 /// Why: the production [`Views`] the console mount serves (#12717 PR1).
@@ -147,6 +158,8 @@ pub struct LiveViews {
     pane_cache: PaneCache,
     titles: Mutex<TitleCache>,
     projects_view: ProjectsView,
+    key_names: KeyNames,
+    cli_profiles: CliProfiles,
 }
 
 impl LiveViews {
@@ -157,6 +170,8 @@ impl LiveViews {
     pub fn new(opts: &ServeOptions, src: LiveSources) -> Result<Self, LiveError> {
         let items = Arc::new(super::api::open_store(opts)?);
         let projects_view = ProjectsView::new(projects_sources(&src, &opts.projects));
+        let key_names = KeyNames::new(Arc::clone(&src.key_runner), Arc::clone(&src.clock));
+        let cli_profiles = CliProfiles::new(src.cli.clone(), Arc::clone(&src.clock));
         Ok(Self {
             projects: Arc::clone(&opts.projects),
             inbox: opts.inbox.clone(),
@@ -165,6 +180,8 @@ impl LiveViews {
             pane_cache: PaneCache::default(),
             titles: Mutex::new(TitleCache::default()),
             projects_view,
+            key_names,
+            cli_profiles,
             src,
         })
     }
@@ -252,13 +269,26 @@ impl Views for LiveViews {
     fn projects(&self, session_ids: &str) -> Result<String, ViewError> {
         self.projects_view.get(session_ids).map_err(|e| failed(&e))
     }
-    fn key_names(&self, _refresh: bool) -> Result<String, ViewError> {
-        // #12717: deferred to PR3 (cutover): `dashboard_keynames` is not ported.
-        Err(deferred())
+    fn key_names(&self, refresh: bool) -> Result<String, ViewError> {
+        // #12717: PR3a-1, `dashboard_keynames` over the Projects view's rows.
+        self.key_names
+            .get(&|| self.projects_view.get("{}"), refresh)
+            .map_err(|e| failed(&e))
     }
-    fn cli_profiles(&self, _refresh: bool) -> Result<Result<String, String>, ViewError> {
-        // #12717: deferred to PR3 (cutover): `cli_profiles.snapshot` is not ported.
-        Err(deferred())
+    fn cli_profiles(&self, refresh: bool) -> Result<Result<String, String>, ViewError> {
+        // #12717: PR3a-1, `cli_profiles.snapshot` over `SnapshotCache`.
+        self.cli_profiles.get(refresh)
+    }
+    fn features(&self) -> Vec<(&'static str, bool)> {
+        // #12717: PR3a-1, `dashboard_http.features()` for what this build
+        // serves: the Secrets and project-lifecycle routes still answer 404,
+        // so the page drops their tab and buttons (owner ruling Q1: Secrets
+        // stays off); the CLI Profiles view is served.
+        vec![
+            ("secrets", false),
+            ("cli_profiles", true),
+            ("project_lifecycle", false),
+        ]
     }
     fn build(&self, _days: i64) -> Result<String, ViewError> {
         // #12717: deferred to PR3 (cutover): `dashboard_build.build`'s log,
@@ -324,8 +354,9 @@ impl Views for LiveViews {
         Err(deferred())
     }
     fn doc_sync(&self, _real: &Path, _refresh: bool) -> Result<Option<String>, ViewError> {
-        // #12717: deferred to PR3 (cutover): `share_sync` is not ported; the
-        // server's answer without the sidecar is `{"share": false}`.
+        // #12717: PR3a-1 (owner ruling Q4): doc sync stays read-only. The
+        // server's answer without the share sidecar is `{"share": false}`,
+        // and `refresh=1` starts nothing: it gets the same answer.
         Ok(None)
     }
     fn attachment(&self, item: &str, name: &str) -> Result<Attachment, ViewError> {

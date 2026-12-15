@@ -22,7 +22,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 use trusty_architect::dashboard::serve::live_views::EnvFn;
-use trusty_console::architect_dashboard::mount::{Mount, MountConfig, build};
+use trusty_console::architect_dashboard::mount::{Mount, MountConfig, build, build_named};
 use trusty_console::server::{AppState, build_router, guard_loopback_listener};
 
 /// The architect crate's checkout-shaped server fixture tree.
@@ -57,8 +57,16 @@ fn env(dir: &Path) -> EnvFn {
 /// The console router with the mount `store` yields, behind the loopback
 /// guard; its `Host`. `store` is relative to the temp Architect directory.
 async fn console(dir: &Path, store: &str) -> (Router, String) {
+    console_named(dir, store, Vec::new()).await
+}
+
+/// [`console`] with the tailnet guard names `names` (fixture names only).
+async fn console_named(dir: &Path, store: &str, names: Vec<String>) -> (Router, String) {
     let checkout = dir.join("architect");
     copy_tree(&fixture_tree(), &checkout);
+    // #12717: PR3a-1, an empty CLI profile table: a valid file, no checks run.
+    std::fs::write(checkout.join("local/cli-profiles.json"), "{\"tools\": {}}")
+        .expect("profile table");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -69,7 +77,7 @@ async fn console(dir: &Path, store: &str) -> (Router, String) {
     };
     let page_dir = dir.join("page");
     let (port, env) = (addr.port(), env(dir));
-    let built = tokio::task::spawn_blocking(move || build(&cfg, &page_dir, port, env))
+    let built = tokio::task::spawn_blocking(move || build_named(&cfg, &page_dir, port, env, names))
         .await
         .expect("build task");
     let state = AppState::new(Vec::new()).with_architect_dashboard(Mount::from(built));
@@ -182,4 +190,116 @@ async fn failed_build_is_a_503_with_a_body() {
     }
     let (status, body) = call(app, get(&host, "/health")).await;
     assert_eq!(status, StatusCode::OK, "health: {body}");
+}
+
+/// #12717 PR3a-1: a page request under the prefix gets the prefix-adapted
+/// page: its links and script literals resolve below `/tools/architect/`, the
+/// shim maps `/api/...` to `/api/architect/...`, and the assets it names are
+/// served at those paths.
+#[tokio::test]
+async fn mounted_console_serves_the_prefix_adapted_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, host) = console(dir.path(), "store").await;
+
+    let (status, page) = call(app.clone(), get(&host, "/tools/architect/")).await;
+    assert_eq!(status, StatusCode::OK, "page: {page}");
+    assert!(
+        page.contains("href=\"/tools/architect/static/tokens.css"),
+        "tokens link is not prefixed"
+    );
+    assert!(page.contains("UI = \"/tools/architect\", API = \"/api/architect\""));
+    assert!(page.contains("href=\"/tools/architect/live\""), "nav link");
+    assert!(
+        page.contains("href=\"http://127.0.0.1:7788/\""),
+        "a cross-origin link is never rewritten"
+    );
+    assert!(
+        !page.contains("href=\"/static/") && !page.contains("src=\"/vendor/"),
+        "an unprefixed static reference remains"
+    );
+
+    let (status, live) = call(app.clone(), get(&host, "/tools/architect/live")).await;
+    assert_eq!(status, StatusCode::OK, "live: {live}");
+    assert!(
+        live.contains("href=\"/tools/architect/live/kiosk\""),
+        "kiosk link"
+    );
+    assert!(live.contains("location.pathname === \"/tools/architect/live/kiosk\""));
+
+    for asset in [
+        "/tools/architect/static/tokens.css",
+        "/tools/architect/vendor/marked.umd.js",
+    ] {
+        let (status, _) = call(app.clone(), get(&host, asset)).await;
+        assert_eq!(status, StatusCode::OK, "{asset}");
+    }
+}
+
+/// #12717 PR3a-1: `/config.json` reports what the mount serves, and each
+/// newly served view answers through the prefix (not the old 404).
+#[tokio::test]
+async fn mounted_console_serves_features_and_the_first_deferred_views() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, host) = console(dir.path(), "store").await;
+
+    let (status, body) = call(app.clone(), get(&host, "/tools/architect/config.json")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cfg: Value = serde_json::from_str(&body).expect("config JSON");
+    assert_eq!(
+        cfg["features"],
+        serde_json::json!({"secrets": false, "cli_profiles": true, "project_lifecycle": false}),
+        "{body}"
+    );
+
+    let (status, body) = call(app.clone(), get(&host, "/api/architect/projects/key-names")).await;
+    assert_eq!(status, StatusCode::OK, "key-names: {body}");
+    let names: Value = serde_json::from_str(&body).expect("key-names JSON");
+    assert!(names["owners"].is_array(), "{body}");
+
+    let (status, body) = call(app.clone(), get(&host, "/api/architect/cli-profiles")).await;
+    assert_eq!(status, StatusCode::OK, "cli-profiles: {body}");
+    let prof: Value = serde_json::from_str(&body).expect("profiles JSON");
+    assert_eq!(prof["tools"], serde_json::json!({}), "{body}");
+
+    let doc_sync = "/tools/architect/doc-sync/architect/notes/plan.md";
+    let (status, body) = call(app.clone(), get(&host, doc_sync)).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, "{\"share\": false}")
+    );
+    let (status, body) = call(app, get(&host, &format!("{doc_sync}?refresh=1"))).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, "{\"share\": false}"),
+        "refresh=1"
+    );
+}
+
+/// #12717 PR3a-1: fixture tailnet names reach `/config.json` as the tailnet
+/// and console origins, and no name means neither.
+#[tokio::test]
+async fn tailnet_names_reach_config_json() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let names = vec!["host-one.tail1234.example.net".to_owned()];
+    let (app, host) = console_named(dir.path(), "store", names).await;
+    let (status, body) = call(app, get(&host, "/tools/architect/config.json")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cfg: Value = serde_json::from_str(&body).expect("config JSON");
+    assert_eq!(
+        cfg["tailnet"], "https://host-one.tail1234.example.net:7890/",
+        "{body}"
+    );
+    assert_eq!(
+        cfg["console"], "https://host-one.tail1234.example.net/",
+        "{body}"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, host) = console(dir.path(), "store").await;
+    let (_, body) = call(app, get(&host, "/tools/architect/config.json")).await;
+    let cfg: Value = serde_json::from_str(&body).expect("config JSON");
+    assert_eq!(
+        (cfg["tailnet"].as_str(), cfg["console"].as_str()),
+        (Some(""), Some(""))
+    );
 }

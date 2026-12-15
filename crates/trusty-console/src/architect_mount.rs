@@ -20,10 +20,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tracing::{info, warn};
+use trusty_architect::dashboard::serve::live_views::tailnet;
 use trusty_architect::dashboard::serve::live_views::{
     EnvFn, LiveError, LiveSources, production_views,
 };
-use trusty_architect::dashboard::serve::{Dashboard, ServeOptions};
+use trusty_architect::dashboard::serve::{Dashboard, Prefix, PrefixError, ServeOptions};
 
 use crate::server::AppState;
 
@@ -78,6 +79,9 @@ pub enum MountError {
     /// The embedded page could not be written to the page directory.
     #[error("write the dashboard page under {}: {1}", .0.display())]
     Page(PathBuf, std::io::Error),
+    /// The console's mount paths are not a valid page prefix.
+    #[error(transparent)]
+    Prefix(#[from] PrefixError),
     /// PR1's production dashboard refused to build.
     #[error(transparent)]
     Live(#[from] LiveError),
@@ -155,15 +159,43 @@ pub fn build(
     port: u16,
     env: EnvFn,
 ) -> Result<Dashboard, MountError> {
+    build_named(cfg, page_dir, port, env, Vec::new())
+}
+
+/// [`build`] with the tailnet guard names `tailnet_names`, and the page
+/// served under the console prefix ([`super::UI_PREFIX`], [`super::API_PREFIX`]).
+///
+/// Why: #12717 PR3a-1: the page asks for absolute paths the console only
+/// routes below its prefixes, and the tailnet `Origin` must be admitted as
+/// the Python server decided it. [`tailnet::names`] looks the names up; a
+/// caller that must not run a CLI (the tests) passes fixture names.
+/// What: [`build`]'s composition, then `opts.tailnet_names` and
+/// [`Dashboard::with_prefix`].
+/// Test: `mounted_console_serves_the_prefix_adapted_page`,
+/// `tailnet_names_reach_config_json`.
+///
+/// # Errors
+/// As [`build`].
+pub fn build_named(
+    cfg: &MountConfig,
+    page_dir: &Path,
+    port: u16,
+    env: EnvFn,
+    tailnet_names: Vec<String>,
+) -> Result<Dashboard, MountError> {
     write_page(page_dir).map_err(|e| MountError::Page(page_dir.to_path_buf(), e))?;
     let mut opts = ServeOptions::from_checkout(&cfg.checkout, &cfg.store_root, port, &*env)?;
     opts.page = page_dir.join("index.html");
     opts.live_page = page_dir.join("live.html");
     opts.static_dir = page_dir.to_path_buf();
     opts.vendor_dir = page_dir.join("vendor");
+    // #12717: PR3a-1, the tailnet Origin is admitted as the Python decided.
+    opts.tailnet_names = tailnet_names;
+    let prefix = Prefix::new(super::UI_PREFIX, super::API_PREFIX)?;
     let src = LiveSources::from_checkout(&opts, &cfg.checkout, env)?;
     let views = production_views(&opts, src)?;
-    Dashboard::new(opts, views).map_err(|e| MountError::Live(LiveError::from(e)))
+    let dash = Dashboard::new(opts, views).map_err(|e| MountError::Live(LiveError::from(e)))?;
+    Ok(dash.with_prefix(prefix))
 }
 
 /// What the console serves at the dashboard paths once configured.
@@ -210,7 +242,10 @@ pub async fn from_process_env(port: u16) -> Option<Mount> {
         };
         let built = trusty_common::resolve_data_dir("trusty-console")
             .map_err(|e| MountError::DataDir(e.to_string()))
-            .and_then(|dir| build(&cfg, &dir.join(PAGE_SUBDIR), port, env));
+            .and_then(|dir| {
+                let names = tailnet::names(&[], &env);
+                build_named(&cfg, &dir.join(PAGE_SUBDIR), port, env, names)
+            });
         if built.is_ok() {
             info!(checkout = %cfg.checkout.display(), "architect dashboard: mounted at /tools/architect/");
         }

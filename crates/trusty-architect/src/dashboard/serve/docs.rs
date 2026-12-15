@@ -40,6 +40,14 @@ fn read_text(p: &std::path::Path) -> Result<String, RouteError> {
     std::fs::read_to_string(p).map_err(|e| file_error(p, &e))
 }
 
+/// #12717: the page under the mount prefix, when the server has one.
+fn adapted(cx: &Ctx, html: String) -> String {
+    match &cx.st.prefix {
+        Some(p) => p.adapt(&html),
+        None => html,
+    }
+}
+
 /// `GET /` and `/index.html`: the page with the shim.
 pub(crate) fn page(cx: &mut Ctx) -> Res {
     if !super::route::get_only(cx)? {
@@ -50,7 +58,7 @@ pub(crate) fn page(cx: &mut Ctx) -> Res {
     if let Some(chat) = cx.st.views.chat() {
         html = chat.inject(html);
     }
-    let body = inject(&html, &rev, true).into_bytes();
+    let body = adapted(cx, inject(&html, &rev, true)).into_bytes();
     cx.send(200, body, "text/html; charset=utf-8", "no-store", None)
 }
 
@@ -65,6 +73,7 @@ pub(crate) fn config(cx: &mut Ctx) -> Res {
         .iter()
         .map(|(k, v)| (k.clone(), PyValue::Str(v.clone())))
         .collect();
+    let features = cx.st.views.features();
     let nav = if o.architect() {
         load_nav(&o.nav_file)
     } else {
@@ -80,6 +89,14 @@ pub(crate) fn config(cx: &mut Ctx) -> Res {
             None => d.push((k.to_owned(), v)),
         }
     }
+    // #12717: `features` follows `console`, as `dashboard_http` orders it.
+    if !features.is_empty() {
+        let on = features
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), PyValue::Bool(v)))
+            .collect();
+        d.push(("features".to_owned(), PyValue::Dict(on)));
+    }
     cx.send_value(200, &PyValue::Dict(d))
 }
 
@@ -90,7 +107,7 @@ pub(crate) fn live(cx: &mut Ctx) -> Res {
     }
     let html = read_text(&cx.st.opts.live_page)?;
     let rev = rev_or_missing(cx)?;
-    let body = inject(&html, &rev, false).into_bytes();
+    let body = adapted(cx, inject(&html, &rev, false)).into_bytes();
     cx.send(200, body, "text/html; charset=utf-8", "no-store", None)
 }
 

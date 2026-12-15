@@ -300,6 +300,8 @@ impl LiveSources {
                 default: rig.gh_config_dir_default.clone(),
                 by_owner: rig.gh_config_dirs.into_iter().collect(),
             },
+            key_runner: super::keynames::system_runner(Arc::clone(&env)),
+            cli: super::cliprof::CliSources::from_checkout(checkout, &cfg.projects_root, &env),
             env,
         })
     }
