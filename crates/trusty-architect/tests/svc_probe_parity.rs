@@ -124,3 +124,57 @@ fn svc_probe_matches_the_freeze_goldens() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Why: `real_read` seeks to the stored offset and reads at most `MAX_READ_BYTES` (8 MiB); the port
+/// must not load a larger log whole (#12294).
+/// What: a log that grows by 8 MiB of filler and then one ERROR line: the next poll stops at 8 MiB
+/// and alerts on nothing; the poll after it reads the rest and alerts once.
+/// Test: `svc_probe_reads_at_most_eight_mib_of_an_over_cap_log`.
+#[test]
+fn svc_probe_reads_at_most_eight_mib_of_an_over_cap_log() {
+    const CAP: u64 = 8 * 1024 * 1024;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let log = home.join("big.log");
+    let key = log.to_string_lossy().into_owned();
+    std::fs::write(&log, "").unwrap();
+    let state = home.join("state/svc-probe-state.json");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    let checks: Map<String, Value> = serde_json::from_value(json!({"services": [{
+        "id": "ta", "owner": "tm-ta", "assistants_url": "http://127.0.0.1:9/api/assistants",
+        "fallback_assistants": [], "process": {"binary": "ta", "subcommand": "ask-daemon"},
+        "routes": [], "logs": [key], "alert_levels": ["ERROR"], "benign": [],
+        "confirm_cycles": 2, "quiet_s": 600
+    }]}))
+    .unwrap();
+    let mut ps = || -> Result<Vec<String>, String> { Ok(Vec::new()) };
+    let mut http = |_: &str| -> (i64, String) { (0, "ConnectionRefusedError".to_owned()) };
+    let mut io = ProbeIo {
+        ps: &mut ps,
+        http: &mut http,
+        home: &home,
+    };
+    let offset = |state: &Path| -> u64 {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(state).unwrap()).unwrap();
+        v["logs"][&key]["offset"].as_u64().unwrap()
+    };
+    let now = 1_791_600_000.0;
+    assert!(
+        poll(now, false, &checks, &state, &mut io)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(offset(&state), 0, "an empty log");
+    let filler = format!("{}\n", "x".repeat(63)).repeat(usize::try_from(CAP / 64).unwrap());
+    let error = "2026-10-10T02:39:00Z ERROR worker 7 failed\n";
+    std::fs::write(&log, format!("{filler}{error}")).unwrap();
+    let first = poll(now + 60.0, false, &checks, &state, &mut io).unwrap();
+    assert!(
+        first.is_empty(),
+        "the ERROR line lies past the cap: {first:?}"
+    );
+    assert_eq!(offset(&state), CAP, "one read takes 8 MiB");
+    let second = poll(now + 120.0, false, &checks, &state, &mut io).unwrap();
+    assert_eq!(second.len(), 1, "the rest is read next: {second:?}");
+    assert_eq!(offset(&state), CAP + error.len() as u64);
+}

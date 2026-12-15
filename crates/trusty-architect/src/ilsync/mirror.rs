@@ -1,4 +1,4 @@
-//! `run_mirror` and the `--only IL_ID` mode of `il_dashboard_sync.py` (#12294, freeze 2b2096bf06).
+//! `run_mirror` and the `--only IL_ID` mode of `il_dashboard_sync.py` (#12294, freeze 052219389e).
 //!
 //! Why: `ilio apply` mirrors the one IL task it changed onto its own items
 //! without a whole sync; the full sync runs the same mirror.

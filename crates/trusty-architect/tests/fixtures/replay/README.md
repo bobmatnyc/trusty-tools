@@ -1272,6 +1272,13 @@ and a refused update prints `task_steer: steering line not written for
 dashboard-db refuses (exit 2, one line); `add-write-refused` records it. The
 other eleven recordings did not change.
 
+#12294 C4b re-recorded `work_driver` against the freeze 052219389e export
+(Architect `068c6d5478`): the 24 h cue cap writes one info `cap` row per
+idle episode and raises no `work_driver_maxed` alert. `cap-alert` is
+re-recorded as `cap-info` (no `alert` line on stdout, no `maxed_alerted` in
+the state, the cap row carries `level` and `detail`). The other twelve
+recordings, `repeat-episode` among them, did not change.
+
 Not recorded:
 
 - The default `--by tm-architect` of `task_steer.py add` is a session-shaped

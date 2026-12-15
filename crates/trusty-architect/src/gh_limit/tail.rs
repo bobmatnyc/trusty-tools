@@ -16,6 +16,7 @@ use super::{GhLimitError, hhmmss, raised};
 use crate::classify::alerts::iso;
 use crate::classify::{Alert, alert};
 use crate::il::json::Json;
+use crate::poller::svc_probe::{MAX_READ_BYTES, read_window};
 use crate::pystr::{is_space, splitlines};
 
 /// The refusal text the daemon logs.
@@ -72,6 +73,7 @@ fn account(line: &str) -> Result<String, GhLimitError> {
 }
 
 /// `_read_tail`: refusals in the whole lines after `offset`, and the new offset.
+/// At most [`MAX_READ_BYTES`] are read per call (#12294); the rest waits for the next poll.
 fn read_tail(
     path: &Path,
     offset: i64,
@@ -83,13 +85,13 @@ fn read_tail(
     };
     let offset = if (size as i64) < offset { 0 } else { offset };
     // A negative seek is an OSError the script catches.
-    let Ok(start) = usize::try_from(offset) else {
+    let Ok(start) = u64::try_from(offset) else {
         return Ok((Vec::new(), offset));
     };
-    let Ok(bytes) = std::fs::read(path) else {
+    // #12294: cap the tail read at 8 MiB; the Python read is unbounded
+    let Ok(data) = read_window(path, start, MAX_READ_BYTES) else {
         return Ok((Vec::new(), offset));
     };
-    let data = bytes.get(start..).unwrap_or(&[]);
     let Some(cut) = data.iter().rposition(|b| *b == b'\n') else {
         return Ok((Vec::new(), offset));
     };

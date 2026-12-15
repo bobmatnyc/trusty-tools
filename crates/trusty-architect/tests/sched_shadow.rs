@@ -468,3 +468,55 @@ fn parse_decision_prefers_structured_keys() {
         "marker: no wake keys is no wakes"
     );
 }
+
+/// Why: the dry run must read its own copies of the svc_probe state and the gh_limit stamp (#12294).
+/// What: a fresh plan copies both live files into the scratch inbox and points
+/// `SVC_PROBE_STATE` and `GH_COOLDOWN_FILE` at the copies; the live files are untouched.
+/// Test: `shadow_plan_seeds_the_svc_probe_state_and_gh_stamp`.
+#[test]
+fn shadow_plan_seeds_the_svc_probe_state_and_gh_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let svc = dir.path().join("live/svc.json");
+    std::fs::create_dir_all(svc.parent().unwrap()).unwrap();
+    std::fs::write(&svc, r#"{"logs":{}}"#).unwrap();
+    std::fs::create_dir_all(dir.path().join("inbox")).unwrap();
+    std::fs::write(dir.path().join("inbox/gh-cooldown.json"), r#"{"until":1}"#).unwrap();
+    let env = vec![("SVC_PROBE_STATE".to_owned(), svc.display().to_string())];
+    let (spec, _) = shadow::plan_with_seed(&l, &PollJob::default(), env, T0, true).unwrap();
+    let scratch = l.shadow_dir();
+    let named = |k: &str| -> Vec<String> {
+        spec.env
+            .iter()
+            .filter(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+            .collect()
+    };
+    let own_svc = scratch.join(shadow::SVC_PROBE_STATE_FILE);
+    let own_gh = scratch.join("gh-cooldown.json");
+    assert_eq!(named("SVC_PROBE_STATE"), [own_svc.display().to_string()]);
+    assert_eq!(named("GH_COOLDOWN_FILE"), [own_gh.display().to_string()]);
+    assert_eq!(std::fs::read_to_string(&own_svc).unwrap(), r#"{"logs":{}}"#);
+    assert_eq!(std::fs::read_to_string(&own_gh).unwrap(), r#"{"until":1}"#);
+    assert_eq!(std::fs::read_to_string(&svc).unwrap(), r#"{"logs":{}}"#);
+}
+
+/// Why: a seed that cannot copy must fail the run, never leave the dry run on a stale copy (#12294).
+/// What: the live svc_probe state is a directory, so the copy fails: the plan is an error,
+/// the shadow's own copy keeps its text and no temp file is left.
+/// Test: `shadow_seed_copy_failure_is_an_error`.
+#[test]
+fn shadow_seed_copy_failure_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let svc = dir.path().join("live/svc.json");
+    std::fs::create_dir_all(&svc).unwrap(); // a directory: the copy fails
+    std::fs::create_dir_all(l.shadow_dir()).unwrap();
+    let own = l.shadow_dir().join(shadow::SVC_PROBE_STATE_FILE);
+    std::fs::write(&own, "stale").unwrap();
+    let env = vec![("SVC_PROBE_STATE".to_owned(), svc.display().to_string())];
+    let err = shadow::plan_with_seed(&l, &PollJob::default(), env, T0, true).unwrap_err();
+    assert!(err.to_string().contains("seed"), "{err}");
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "stale");
+    assert!(!l.shadow_dir().join("svc-probe-state.json.seed").exists());
+}

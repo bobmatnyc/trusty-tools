@@ -160,6 +160,20 @@ fn has_process(lines: &[String], binary: &str, sub: &str, ident: &str) -> bool {
     })
 }
 
+/// `real_read(path, offset, limit)`'s bytes: at most `limit` from `offset`, read through a seek.
+/// Test: `svc_probe_reads_at_most_eight_mib_of_an_over_cap_log`, `gh_limit_reads_at_most_eight_mib_of_an_over_cap_log`.
+///
+/// # Errors
+/// A file that does not open, seek or read (a directory reads as an error).
+pub(crate) fn read_window(path: &Path, offset: u64, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    f.seek(SeekFrom::Start(offset))?;
+    let mut data = Vec::new();
+    f.take(limit).read_to_end(&mut data)?;
+    Ok(data)
+}
+
 /// `tail_log(path, st, io_read)`: new whole lines since the stored offset,
 /// and whether the file exists; updates `st["offset"]`.
 fn tail_log(path: &Path, st: &mut Map<String, Value>) -> (Vec<String>, bool) {
@@ -174,14 +188,10 @@ fn tail_log(path: &Path, st: &mut Map<String, Value>) -> (Vec<String>, bool) {
         offset = 0;
     }
     // `real_read` answers a file it cannot open (a directory) as missing.
-    let Ok(bytes) = std::fs::read(path) else {
+    // #12294: seek to the offset and read at most MAX_READ_BYTES, as `real_read` does; never the whole file.
+    let Ok(data) = read_window(path, offset, MAX_READ_BYTES) else {
         return (Vec::new(), false);
     };
-    let start = (offset as usize).min(bytes.len());
-    let end = start
-        .saturating_add(MAX_READ_BYTES as usize)
-        .min(bytes.len());
-    let data = &bytes[start..end];
     let Some(cut) = data.iter().rposition(|b| *b == b'\n') else {
         st.insert("offset".into(), json!(offset));
         return (Vec::new(), true);

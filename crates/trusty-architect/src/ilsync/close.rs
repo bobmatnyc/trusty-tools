@@ -319,10 +319,12 @@ fn close_inner(
             out.push((true, format!("{iid} done ({tid})")));
         } else {
             // The last real stderr line: a traceback's exception.
+            // #12294: filter on the raw line, as Python does
             let real: Vec<&str> = splitlines(&p.stderr)
                 .into_iter()
+                .filter(|l| !l.starts_with("warning:"))
                 .map(strip)
-                .filter(|l| !l.is_empty() && !l.starts_with("warning:"))
+                .filter(|l| !l.is_empty())
                 .collect();
             let cause = real
                 .last()

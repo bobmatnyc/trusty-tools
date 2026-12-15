@@ -31,7 +31,7 @@
 //! `shadow_record_carries_the_contract_fields`, `failed_shadow_run_is_recorded_as_failed`,
 //! `timed_out_shadow_stdout_survives_the_next_run`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -43,7 +43,8 @@ use super::slot::day_key;
 use super::spawn::{RunResult, RunSpec};
 use super::{Layout, SchedError};
 use crate::classify::alerts::iso;
-use crate::poller::token;
+use crate::gh_limit;
+use crate::poller::{svc_probe, token};
 use crate::sha256::sha256_hex;
 
 /// What a finished shadow run needs to write its record.
@@ -374,6 +375,30 @@ fn seed_live_offsets(state: &std::path::Path, live: &std::path::Path) -> Result<
 
 /// The dry run's own state file, in the scratch inbox.
 pub const DRY_RUN_STATE: &str = "dry-run-state.json";
+/// The dry run's copy of the svc_probe state, in the scratch inbox (#12294).
+pub const SVC_PROBE_STATE_FILE: &str = "svc-probe-state.json";
+
+/// Copies `live` over `own` through a temp file and rename when `fresh` or
+/// `own` is absent; an absent `live` leaves `own` as it is.
+///
+/// # Errors
+/// [`SchedError::Io`] when the copy fails for any other reason (the temp file is removed).
+fn seed_file(live: &Path, own: &Path, fresh: bool) -> Result<(), SchedError> {
+    if !fresh && own.exists() {
+        return Ok(());
+    }
+    let mut tmp = own.as_os_str().to_owned();
+    tmp.push(".seed");
+    let tmp = PathBuf::from(tmp);
+    match std::fs::copy(live, &tmp).and_then(|_| std::fs::rename(&tmp, own)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !tmp.exists() => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(SchedError::io(format!("seed {}", own.display()), e))
+        }
+    }
+}
 
 /// Builds the shadow dry-run for `now`; see the module doc.
 ///
@@ -403,10 +428,15 @@ pub fn plan(
 /// fallback: the engine retries the reseed on the next run. `fresh` also
 /// reseeds the shadow's `token-watch-state.json` from the live one under the
 /// live watcher's lock (`token::reseed`, #11826: window 6 replayed 30 token
-/// alerts after a 13 h gap).
+/// alerts after a 13 h gap). The svc_probe state ([`svc_probe::state_path`])
+/// and the gh_limit stamp ([`gh_limit::stamp_path`]) are seeded the same way
+/// as the dry run's state, and `SVC_PROBE_STATE` and `GH_COOLDOWN_FILE` name
+/// the copies (#12294). `gh-quota.json` is not seeded: the poll only writes it.
 /// Test: `shadow_restart_reseeds_from_the_live_state`,
 /// `window6_shadow_restart_reseeds_the_token_state`,
-/// `shadow_restart_reseed_failure_is_an_error`.
+/// `shadow_restart_reseed_failure_is_an_error`,
+/// `shadow_plan_seeds_the_svc_probe_state_and_gh_stamp`,
+/// `shadow_seed_copy_failure_is_an_error`.
 ///
 /// # Errors
 /// As [`plan`], and when the reseed copy fails.
@@ -424,19 +454,26 @@ pub fn plan_with_seed(
     // cycle re-alerted everything the live state lacked: seed at a daemon
     // start (or when absent), then keep.
     let state = dir.join(DRY_RUN_STATE);
-    if fresh || !state.exists() {
-        let tmp = state.with_extension("json.seed");
-        let copied = std::fs::copy(layout.root.join("inbox/poll-state.json"), &tmp)
-            .and_then(|_| std::fs::rename(&tmp, &state));
-        match copied {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !tmp.exists() => {}
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(SchedError::io(format!("seed {}", state.display()), e));
-            }
-        }
-    }
+    seed_file(&layout.root.join("inbox/poll-state.json"), &state, fresh)?;
+    // #12294: the svc_probe state and gh_limit stamp too, so the dry run reads its own copies.
+    let lookup = |k: &str| {
+        env.iter()
+            .rev()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+    };
+    let svc_state = dir.join(SVC_PROBE_STATE_FILE);
+    seed_file(
+        &svc_probe::state_path(&layout.root, &lookup),
+        &svc_state,
+        fresh,
+    )?;
+    let gh_stamp = dir.join(gh_limit::STAMP_NAME);
+    seed_file(
+        &gh_limit::stamp_path(&layout.root, &lookup),
+        &gh_stamp,
+        fresh,
+    )?;
     if fresh {
         // #11826: the token-watch state too, copied under the live lock.
         let live = layout.root.join("inbox").join(token::STATE_FILE);
@@ -459,8 +496,19 @@ pub fn plan_with_seed(
                 | "ARCHITECT_PROJECT_DIR"
                 | "ARCHITECT_DRY_RUN_STATE"
                 | "ARCHITECT_READ_INBOX_DIR"
+                | "SVC_PROBE_STATE"
+                | "GH_COOLDOWN_FILE"
         )
     });
+    // #12294: the dry run's svc_probe state and gh_limit stamp are the seeded copies.
+    env.push((
+        "SVC_PROBE_STATE".to_owned(),
+        svc_state.display().to_string(),
+    ));
+    env.push((
+        "GH_COOLDOWN_FILE".to_owned(),
+        gh_stamp.display().to_string(),
+    ));
     env.push(("ARCHITECT_INBOX_DIR".to_owned(), dir.display().to_string()));
     // See MB1595: selftest, ctx-cycle and PM-message queues are read live.
     env.push((
