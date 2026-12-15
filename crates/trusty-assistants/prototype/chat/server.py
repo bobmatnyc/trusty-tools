@@ -87,7 +87,7 @@ import thread_routes
 import turn_files
 import turn_stream
 from assistants import Assistant, Registry
-from console_backend import CONSOLE_PORT, BackendError, ConsoleBackend, check_port
+from console_backend import ASK_KIND_DIGEST, CONSOLE_PORT, BackendError, ConsoleBackend, check_port
 from origin_guard import check_origin, host_allowed, origin_allowed
 from tool_ledger import ToolLedger
 from workspace import MAX_ATTACHMENT_BYTES, Workspace, WorkspaceError, share_preview
@@ -390,6 +390,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         if self.server.backend is not None and not text.strip():
             # The console ask takes a question only; attachments stay local.
             raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
+        if "kind" in body and body["kind"] != ASK_KIND_DIGEST:  # #13525: the console takes digest alone
+            raise BadRequest(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
         return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 
     def _post_brief(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:

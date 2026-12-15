@@ -53,10 +53,11 @@ use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_confi
 use trusty_code::tools::ToolRegistry;
 
 use self::approved_write::WriteClasses;
-use self::google_create::register_google_creates;
+use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
+use super::config::AskKind;
 use super::conflicts::register_conflicts;
 use super::gw_backend::GWORKSPACE_PROVIDER;
 use super::gw_scope::{self, SharedBinding};
@@ -67,7 +68,7 @@ use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
-use super::propose_handoff::ProposeHandoffTool;
+use super::propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 use super::read_saved::ReadSavedMarkdownTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
@@ -505,6 +506,10 @@ fn build_registry_with(
         ToolScope::Full => registry,
         ToolScope::ReadOnly => reads_only(&registry),
     };
+    // #13525: a digest turn drafts replies the owner sends himself; any origin.
+    if turn.kind == AskKind::Digest {
+        registry = without_digest_cut(&registry);
+    }
     // #12453: reads service health; `may_do` lists this registry's tools.
     let directory = ServiceDirectory::live(&registry);
     registry.register(Arc::new(directory));
@@ -519,6 +524,37 @@ fn build_registry_with(
         diagnostics,
         calls,
     }
+}
+
+/// The tools a [`AskKind::Digest`] turn is never offered, whatever its
+/// origin or grants: the send, the Gmail draft create and the handoff
+/// proposal (See #13525).
+/// Test: `super::tests::digest_kind_tests::an_owner_digest_turn_has_no_send_tool_even_with_send_email_granted`.
+pub const DIGEST_CUT: &[&str] = &[
+    SEND_EMAIL_TOOL_NAME,
+    GMAIL_DRAFT_TOOL_NAME,
+    PROPOSE_HANDOFF_TOOL_NAME,
+];
+
+/// Whether a `kind` turn may be offered `name`: false only for a digest
+/// turn and a [`DIGEST_CUT`] tool (#13525).
+/// Test: `super::tests::digest_kind_tests::an_owner_digest_ask_offers_and_names_no_cut_tool`.
+pub(crate) fn kind_allows(kind: AskKind, name: &str) -> bool {
+    kind != AskKind::Digest || !DIGEST_CUT.contains(&name)
+}
+
+/// `registry` without the [`DIGEST_CUT`] tools; every other tool is kept,
+/// sharing its executor (#13525).
+/// Test: `super::tests::digest_kind_tests::a_non_owner_digest_turn_has_no_send_tool_either`.
+fn without_digest_cut(registry: &ToolRegistry) -> ToolRegistry {
+    let kept: Vec<String> = registry
+        .schemas()
+        .iter()
+        .filter_map(|s| s["function"]["name"].as_str())
+        .filter(|name| kind_allows(AskKind::Digest, name))
+        .map(str::to_string)
+        .collect();
+    registry.gated(&kept)
 }
 
 /// Register the Google writes `[grants]` does not cover: `gmail_draft`,

@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ThreadRef};
+use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ReplyDraft, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{
@@ -189,6 +189,15 @@ pub struct AskReply {
     /// Test: `tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// #13525: the answer's suggested reply drafts, each with its source and
+    /// filter A's flags ([`crate::ask::reply_drafts::for_answer`]). Display
+    /// data only: nothing records a draft. Empty is omitted from the wire,
+    /// so a reply without a draft keeps its bytes; a client reads absent as
+    /// none, and an older client ignores the field.
+    /// Test: `tests::a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire`,
+    /// `crate::ask::tests::reply_drafts_tests::the_reply_json_omits_drafts_when_none_and_carries_the_contract_shape`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<ReplyDraft>,
 }
 
 /// What one ask produced.

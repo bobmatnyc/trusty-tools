@@ -135,7 +135,7 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
         tid = assistant.threads.create(_defaults(server).get(assistant.id))["id"]
     turn_id = "turn_" + secrets.token_hex(8)
     thread = assistant.threads.add_turn(tid, turn_id, text, atts, answers)  # #12453 Part F
-    assistant.new_turn(text, atts, turn_id, thread_id=tid)
+    assistant.new_turn(text, atts, turn_id, thread_id=tid, kind=body.get("kind"))  # #13525: checked by the caller
     return {"turn_id": turn_id, "attachments": atts, "thread": thread}
 
 

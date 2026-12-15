@@ -25,6 +25,7 @@ fn an_answer_parses() {
     let want = Answered {
         answer: "hi".into(),
         files: vec![],
+        drafts: vec![],
     };
     assert_eq!(parse_reply(&reply, 1).expect("answer"), want);
     // #12832 Dc4: a protocol-4 reply carries the files the ask saved.
@@ -34,6 +35,7 @@ fn an_answer_parses() {
     let want = Answered {
         answer: "hi".into(),
         files: vec!["a.md".into()],
+        drafts: vec![],
     };
     assert_eq!(
         parse_reply(&reply, FILES_PROTOCOL_VERSION).expect("answer"),

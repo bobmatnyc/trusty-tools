@@ -1327,8 +1327,49 @@ async fn a_files_session_request_saves_into_that_store_and_returns_its_files() {
         daemon_pid: 1,
         outcome: ReplyOutcome::Answer { answer: "a".into() },
         files: Vec::new(),
+        drafts: Vec::new(),
     };
     assert!(serde_json::to_value(&plain).unwrap().get("files").is_none());
+}
+
+/// #13525: an answer carrying a reply draft leaves the daemon with a
+/// `drafts` entry: the blockquote text unchanged, its source, and filter A's
+/// flag on the commitment, as char indices. With no tool call in the turn
+/// there is no source text, so `thread_id` is null and no id is cited.
+#[tokio::test]
+async fn a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let answer = "### Draft reply\n\n**For: Partner deck**\n\n> Hi Lena \u{2014}\n>\n> I'll include it.\n\n*Draft, not sent.*";
+    let llm = Arc::new(Scripted::new(vec![text(answer)]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let reply = raw_ask(&socket, "{\"protocol\":1,\"question\":\"hello\"}\n").await;
+    running.finish().await;
+
+    assert_eq!(reply["outcome"], json!("answer"), "{reply}");
+    let drafts = reply["drafts"].as_array().expect("drafts on the wire");
+    assert_eq!(drafts.len(), 1, "{reply}");
+    assert_eq!(
+        drafts[0]["text"],
+        json!("Hi Lena \u{2014}\n\nI'll include it.")
+    );
+    assert_eq!(
+        drafts[0]["source"],
+        json!({ "thread_id": null, "message_ids": [] })
+    );
+    assert_eq!(
+        drafts[0]["flags"],
+        json!([{ "start": 11, "end": 15, "rule": "commitment", "match": "I'll" }]),
+        "{reply}"
+    );
 }
 
 /// #12832 Dc4: a `files_session` that is not a UI thread id is a bad

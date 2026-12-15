@@ -20,6 +20,8 @@
 //!   state (#12881).
 //! - `relayed_status` — a relayed task's status comes only from the source
 //!   (#12881).
+//! - `reply_drafts` — the suggested reply drafts in an answer, flagged by
+//!   filter A, for the reply's `drafts` field (#13525).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
@@ -127,6 +129,8 @@ pub mod memory_write;
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
+// #13525: an answer's reply drafts and their review flags, display data only.
+pub mod reply_drafts;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
 // #12453 M24: the system prompt names only the turn's registered tools.
@@ -184,12 +188,10 @@ use std::sync::atomic::AtomicBool;
 
 use trusty_code::agent_loop::{AgentLoop, AgentLoopConfig, AgentLoopError, CompactionConfig};
 use trusty_code::llm::InferenceAdapter;
-use trusty_code::mcp::McpToolSet;
 use trusty_code::provider::resolve_context_window;
 
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
-use crate::assistants::read_overrides;
 
 pub use about_me::{ABOUT_ME_TOOL_NAME, ClientSurface};
 pub use config::{
@@ -205,6 +207,7 @@ pub use prompt::{
 }; // #12453 F3: thread-scoped prompt.
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
+pub use reply_drafts::{AskOutcome, ReplyDraft}; // #13525: the reply's drafts.
 pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 pub use shared_mcp::SharedMcp;
 pub use threads::{Origin, ThreadRef, ThreadStore};
@@ -478,14 +481,16 @@ impl AskEngine {
     }
 
     /// [`Self::ask_with_cancel`], with the names of the files this turn's
-    /// `save_markdown` calls saved, in call order (#12832 Dc4). A repeated
+    /// `save_markdown` calls saved, in call order (#12832 Dc4), and #13525
+    /// the answer's reply drafts ([`reply_drafts::for_answer`]). A repeated
     /// done thread key returns its stored reply and no files.
-    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`,
+    /// `daemon::tests::a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire`.
     pub async fn ask_with_files(
         &self,
         question: &str,
         cancel: Arc<AtomicBool>,
-    ) -> Result<(String, Vec<String>), AskError> {
+    ) -> Result<AskOutcome, AskError> {
         // #12453: checked on every ask, so a daemon already running when the
         // instance was stopped refuses its next ask.
         // #13112: when the ask was received, before recall and the model call.
@@ -501,7 +506,7 @@ impl AskEngine {
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350: an owner's `decline <key>` reply is recorded; no model runs.
         if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
-            return r.map(|answer| (answer, Vec::new()));
+            return r.map(|answer| (answer, Vec::new(), Vec::new()));
         }
         let instructions = self
             .home
@@ -549,7 +554,15 @@ impl AskEngine {
         let state = state_block::for_home(&self.home)?;
 
         // #12453 M24: the prompt offers only what this origin's registry holds.
-        let mut system = turn_prompt(&self.home, &instructions, self.origin, &loaded);
+        // #13525: and this kind's; a digest names no send or handoff tool.
+        let mut system = prompt::turn_prompt_for(
+            &self.home,
+            &instructions,
+            self.origin,
+            None,
+            self.kind,
+            &loaded,
+        );
         if let Some(state) = state {
             system.push_str("\n---\n");
             system.push_str(&state);
@@ -604,7 +617,8 @@ impl AskEngine {
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
         step_timing::timed("log_plain_turn", logged).await?;
-        Ok((answer, save_markdown::saved_names(&turn.calls)))
+        // #13525: after every settle step, so the drafts are the reply's own text.
+        Ok(turn_settle::answered(answer, &turn.calls))
     }
 
     /// Run the loop over `window` and `question` under `system`; the trimmed,
@@ -774,69 +788,6 @@ impl AskEngine {
     fn project_root(&self) -> Result<PathBuf, AskError> {
         let config = read_home_config(&self.home).map_err(AskError::Config)?;
         Ok(project_root_of(&self.home, config.as_ref()))
-    }
-
-    /// The shared MCP set, loaded by [`AskEngine::load_mcp`] on first use.
-    ///
-    /// What: #12655 — the first caller loads; a caller arriving meanwhile
-    /// waits for that load. The instance's `[mcp]` table and project root are
-    /// read at that load, so a change to either reaches the next daemon.
-    /// #12453 M39: a failed load leaves the cell empty, so the next ask retries.
-    async fn mcp_tools(&self, project_root: &Path) -> Result<Arc<McpToolSet>, AskError> {
-        // #12453: the cell is taken once, so a reset cannot swap it mid-load.
-        let cell = self.mcp_set.cell();
-        let set = cell
-            .get_or_try_init(|| async { self.load_mcp(project_root).await.map(Arc::new) })
-            .await?;
-        Ok(Arc::clone(set))
-    }
-
-    /// Load the MCP tool set from this engine's source.
-    ///
-    /// What: #11650 — spawns only the servers with at least one allowlisted
-    /// tool ([`serves_read_only_tools`]); the others are never started.
-    /// #12453 — honours the instance's `[mcp]` table through
-    /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
-    /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
-    /// #12453 M39 (fail closed): with a table, a malformed table, no shared
-    /// file path, a global file that does not parse, or a scoped file that
-    /// cannot be written is [`AskError::McpScope`]; the ask never falls back
-    /// to the global servers and never runs with none. Every server gets the
-    /// full handshake bound (#12655); callers go through
-    /// [`AskEngine::mcp_tools`].
-    /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
-    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`,
-    /// `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
-    /// `tests::connector_scope_tests::an_unresolvable_scope_refuses_the_ask`,
-    /// `tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
-    /// `tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
-    async fn load_mcp(&self, project_root: &Path) -> Result<McpToolSet, AskError> {
-        let read = read_overrides(&self.home);
-        if read.error.is_some() {
-            // #12453 M39: was a warning and the global servers. The detail is
-            // left out: a schema error's first line can quote a value.
-            return Err(AskError::McpScope(format!(
-                "the `[mcp]` table in `{}` does not parse or does not match its schema",
-                read.path.display()
-            )));
-        }
-        let overrides = read.overrides;
-        let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
-        let global = match &self.mcp {
-            McpSource::Live if overrides.is_empty() => {
-                return Ok(McpToolSet::load_only(project_root, &wanted).await);
-            }
-            // #12453: as `load_only`, never the operator's file under a test.
-            McpSource::Live if trusty_common::running_under_test_harness() => {
-                return Ok(McpToolSet::default());
-            }
-            McpSource::Live => crate::mcp::shared::shared_path().map_err(|e| {
-                AskError::McpScope(format!("no shared MCP server file path resolves: {e}"))
-            })?,
-            McpSource::At(path) => path.clone(),
-        };
-        let scoped = mcp_scope::scoped_servers(&global, &overrides).map_err(AskError::McpScope)?;
-        Ok(McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await)
     }
 }
 

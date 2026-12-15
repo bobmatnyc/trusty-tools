@@ -61,6 +61,10 @@ mod state_tests;
 mod relayed_status_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
+// #13525: the `digest` kind cuts every send, draft-creating and handoff tool.
+mod digest_kind_tests;
+// #13525: reply drafts, filter A over the fixture corpus, and no send tool.
+mod reply_drafts_tests;
 // #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
 mod read_saved_tests;
 // #12832: the one write tool, `save_markdown`.

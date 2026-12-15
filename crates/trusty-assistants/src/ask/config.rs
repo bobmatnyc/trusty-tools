@@ -37,8 +37,11 @@ pub const DEFAULT_MAX_REPLAY_CHARS: usize = 48_000;
 ///
 /// Why: the owner runs briefs on a stronger model than everyday asks.
 /// What: `ask` (the default) uses `[ask] model`; `brief` uses
-/// `[ask] brief_model` when set. Lower-case on the wire and in logs.
-/// Test: `super::tests::config_tests::a_brief_uses_brief_model_and_falls_back_to_model`.
+/// `[ask] brief_model` when set. #13525: `digest` uses `[ask] model` and
+/// cuts the send, draft-creating and handoff tools from the turn
+/// (`tools::build_registry_bound`). Lower-case on the wire and in logs.
+/// Test: `super::tests::config_tests::a_brief_uses_brief_model_and_falls_back_to_model`,
+/// `super::tests::digest_kind_tests::a_digest_runs_on_the_everyday_model`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AskKind {
@@ -47,6 +50,9 @@ pub enum AskKind {
     Ask,
     /// A brief.
     Brief,
+    /// #13525: a thread digest that may draft replies: the everyday model,
+    /// and no send, draft-creating or handoff tool for any origin.
+    Digest,
 }
 
 impl AskKind {
@@ -55,6 +61,7 @@ impl AskKind {
         match self {
             Self::Ask => "ask",
             Self::Brief => "brief",
+            Self::Digest => "digest",
         }
     }
 }
@@ -147,7 +154,8 @@ impl AskSettings {
         // See #12453: the brief model applies to briefs only.
         let brief = match kind {
             AskKind::Brief => set(&self.brief_model),
-            AskKind::Ask => None,
+            // #13525: a digest runs on the everyday model.
+            AskKind::Ask | AskKind::Digest => None,
         };
         let model = brief
             .or_else(|| set(&self.model))
