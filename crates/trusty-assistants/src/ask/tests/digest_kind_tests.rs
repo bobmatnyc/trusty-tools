@@ -12,20 +12,26 @@
 //! Test: this module IS the test surface.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 
-use super::{Scripted, bound_to, empty_servers, grant_send_email, instance, text, tool_names};
+use super::memory_write_tests::{home as memory_home, rows};
+use super::{
+    Scripted, bound_to, empty_servers, grant_send_email, instance, text, tool_call, tool_names,
+};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::daemon::AskRequest;
+use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET};
+use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::tools::google_create::GMAIL_DRAFT_TOOL_NAME;
 use crate::ask::{
     AskEngine, AskKind, AskOrigin, AskSettings, PROPOSE_HANDOFF_TOOL_NAME, SEND_EMAIL_TOOL_NAME,
 };
 use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
 /// Every origin a request may name, and none (an older client).
 const ORIGINS: [Option<AskOrigin>; 7] = [
@@ -209,4 +215,133 @@ async fn an_owner_digest_ask_offers_and_names_no_cut_tool() {
     for tool in [SEND_EMAIL_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME] {
         assert!(!system.contains(&format!("`{tool}`")), "{tool} named");
     }
+}
+
+/// A past owner turn asking to save a fact, as a thread's history holds it.
+const PAST_REMEMBER: &str = "Remember my daughter is Ann.";
+
+/// Log one owner `ask` turn of `home` that asks to save a fact; its model
+/// only answers, so no drawer is written.
+async fn seed_past_remember(tmp: &tempfile::TempDir, home: &AssistantHome, socket: &Path) {
+    let llm = Arc::new(Scripted::new(vec![text("Noted.")]));
+    let engine = AskEngine::new(home.clone(), llm)
+        .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli));
+    TEST_SOCKET
+        .scope(socket.to_path_buf(), engine.ask(PAST_REMEMBER))
+        .await
+        .expect("the seed ask answers");
+}
+
+/// One owner `kind` ask of `home` whose model calls `memory_remember` once,
+/// against the daemon at `socket`. Returns the user messages the model was
+/// sent and the tool results, in call order.
+async fn remember_as(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    kind: AskKind,
+    socket: &Path,
+) -> (Vec<String>, Vec<String>) {
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            MEMORY_REMEMBER_TOOL_NAME,
+            json!({"text": "Daughter is Ann", "fact_key": "person:daughter/name"}),
+        ),
+        text("done"),
+    ]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli))
+        .with_kind(kind);
+    TEST_SOCKET
+        .scope(
+            socket.to_path_buf(),
+            engine.ask("Summarize my group threads."),
+        )
+        .await
+        .expect("the ask answers");
+    let requests = llm.requests();
+    let users = requests[0]
+        .messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .filter_map(|m| m.content.clone())
+        .collect();
+    let results = requests
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    (users, results)
+}
+
+/// Whether `result` is a `memory_remember` result that reports a save.
+fn saved(result: &str) -> bool {
+    serde_json::from_str::<Value>(fenced_body(result))
+        .ok()
+        .and_then(|v| v["outcome"].as_str().map(|o| o.starts_with("Saved")))
+        .unwrap_or(false)
+}
+
+/// #13539 criterion 1: a digest turn holds neither `memory_remember` nor
+/// `memory_forget`, for every origin.
+#[tokio::test]
+async fn a_digest_turn_holds_no_memory_write_tool() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = granting_home(&tmp);
+    for origin in ORIGINS {
+        let names = names_for(&home, origin, digest());
+        for tool in [MEMORY_REMEMBER_TOOL_NAME, MEMORY_FORGET_TOOL_NAME] {
+            assert!(!names.iter().any(|n| n == tool), "{origin:?}: {names:?}");
+        }
+    }
+    // Control: the owner's `ask` turn in the same home holds the write.
+    let names = names_for(&home, Some(AskOrigin::Cli), AskKind::Ask);
+    assert!(
+        names.iter().any(|n| n == MEMORY_REMEMBER_TOOL_NAME),
+        "{names:?}"
+    );
+}
+
+/// #13539 criterion 2: a digest over history holding a past "remember" turn
+/// writes no drawer when its model calls `memory_remember`.
+#[tokio::test]
+async fn a_digest_over_a_thread_with_a_past_remember_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    let before = rows(&drawers);
+
+    let (users, results) = remember_as(&tmp, &home, digest(), daemon.socket()).await;
+
+    // The past turn reached the digest's model as a replayed user message.
+    assert!(users.iter().any(|u| u == PAST_REMEMBER), "{users:?}");
+    assert_eq!(rows(&drawers), before, "the digest wrote a drawer");
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(!saved(&results[0]), "{results:?}");
+}
+
+/// #13539 criterion 3 (control): the same call on an owner `ask` turn writes
+/// exactly one drawer.
+#[tokio::test]
+async fn an_owner_ask_with_the_same_remember_writes_one_drawer() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_past_remember(&tmp, &home, daemon.socket()).await;
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+
+    let (_, results) = remember_as(&tmp, &home, AskKind::Ask, daemon.socket()).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{:?}", rows(&drawers));
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(saved(&results[0]), "{results:?}");
 }
