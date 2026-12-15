@@ -125,6 +125,8 @@ pub mod recall_concepts;
 pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
+// #13523: a recall keeps only own-palace hits.
+mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
 // #13152: forget queued per turn; several drawers ask first.
@@ -225,16 +227,27 @@ use turn_settle::{assistant_rounds, final_message};
 pub use turn_settle::{ask_log_line, timeout_log_line};
 pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
 
-/// Answer `question` as the instance whose home is `home`.
+/// Answer `question` as the instance whose home is `home`, for a turn from
+/// `origin`.
 ///
-/// Why: the one-call form slice 3b's daemon wraps.
+/// Why: the one-call form slice 3b's daemon wraps. #12975: a turn with no
+/// origin is read-only, so the caller states where the ask came from.
 /// What: builds the production client with
 /// `trusty_code::task::mock_llm::build_llm_client` (no credential access at
-/// construction) and runs [`AskEngine::ask`] against the live MCP config.
+/// construction) and runs [`AskEngine::ask`] with `origin` against the live
+/// MCP config.
 /// Test: `tests::engine_tests` drives the same path through [`AskEngine`]
 /// with a scripted adapter.
-pub async fn ask(home: &AssistantHome, question: &str) -> Result<String, AskError> {
-    AskEngine::production(home.clone())?.ask(question).await
+pub async fn ask(
+    home: &AssistantHome,
+    question: &str,
+    origin: AskOrigin,
+) -> Result<String, AskError> {
+    // #12975: an explicit origin; the engine's `None` default is read-only.
+    AskEngine::production(home.clone())?
+        .with_origin(Some(origin))
+        .ask(question)
+        .await
 }
 
 /// Where the MCP server list comes from.
@@ -410,7 +423,8 @@ impl AskEngine {
     /// default, and any origin but [`AskOrigin::Cli`] and (#12975)
     /// [`AskOrigin::ChatOwner`] are not the owner's channel
     /// ([`AskOrigin::is_owner_channel`]): such a turn's tools can neither
-    /// propose nor grant a write action.
+    /// propose nor grant a write action. #12975: `None` also gets only the
+    /// read-only tool set.
     /// Test: `daemon::tests::origin_tests::an_mcp_origin_yes_never_grants_a_pending_action`,
     /// `daemon::tests::origin_tests::a_cli_origin_yes_grants_the_pending_action`.
     #[must_use]

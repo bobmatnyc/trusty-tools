@@ -1,0 +1,2891 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "token_watch.py": "50252c4ed59a4186bcf31fdcaa17d5037dee8a08"
+  }
+ },
+ "now": 1797325200.0,
+ "pane": "%5",
+ "cases": [
+  {
+   "name": "restored-url",
+   "session": "tm-architect",
+   "proc": {
+    "code": 0,
+    "stdout": "tm-architect restored https://claude.ai/code/s1\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-architect"
+    ],
+    "timeout": 120,
+    "result": [
+     "restored",
+     "https://claude.ai/code/s1"
+    ]
+   }
+  },
+  {
+   "name": "rename-only",
+   "session": "tm-architect",
+   "rename_only": true,
+   "proc": {
+    "code": 0,
+    "stdout": "x\ntm-architect renamed tm-architect\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "--rename-only",
+     "tm-architect"
+    ],
+    "timeout": 120,
+    "result": [
+     "restored",
+     "tm-architect"
+    ]
+   }
+  },
+  {
+   "name": "skipped-exit-2",
+   "session": "tm-a",
+   "proc": {
+    "code": 2,
+    "stdout": "tm-a skipped input typed\nnoise\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "skipped",
+     "input typed"
+    ]
+   }
+  },
+  {
+   "name": "failed-with-detail",
+   "session": "tm-a",
+   "proc": {
+    "code": 1,
+    "stdout": "tm-a a first\ntm-a failed no url found\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "failed",
+     "no url found"
+    ]
+   }
+  },
+  {
+   "name": "failed-no-matching-line",
+   "session": "tm-a",
+   "proc": {
+    "code": 3,
+    "stdout": "tm-ab failed x y\n tm-a x y\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "failed",
+     "exit 3"
+    ]
+   }
+  },
+  {
+   "name": "matching-line-one-space",
+   "session": "tm-a",
+   "proc": {
+    "code": 0,
+    "stdout": "tm-a a b c\ntm-a ok\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "restored",
+     ""
+    ]
+   }
+  },
+  {
+   "name": "signal-exit",
+   "session": "tm-a",
+   "proc": {
+    "code": -9,
+    "stdout": ""
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "failed",
+     "exit -9"
+    ]
+   }
+  },
+  {
+   "name": "crlf-lines",
+   "session": "tm-a",
+   "proc": {
+    "code": 0,
+    "stdout": "tm-a restored  two  spaces\r\n"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "restored",
+     " two  spaces"
+    ]
+   }
+  },
+  {
+   "name": "timeout",
+   "session": "tm-a",
+   "proc": {
+    "raise": "timeout"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "failed",
+     "timeout after 120s"
+    ]
+   }
+  },
+  {
+   "name": "oserror",
+   "session": "tm-a",
+   "proc": {
+    "raise": "oserror",
+    "msg": "Permission denied"
+   },
+   "fn": "rc_restore",
+   "expect": {
+    "argv": [
+     "rc-restore.sh",
+     "tm-a"
+    ],
+    "timeout": 120,
+    "result": [
+     "failed",
+     "cannot run rc-restore.sh: Permission denied"
+    ]
+   }
+  },
+  {
+   "name": "no-marker-clears-the-session",
+   "state": {
+    "rc": {
+     "tm-a": {
+      "last": 5,
+      "skips": 2
+     },
+     "tm-b": {
+      "last": 1,
+      "skips": 0
+     }
+    }
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-b": {
+        "last": 1,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "restore-then-debounce-then-fail",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    },
+    {
+     "now": 1797325300.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325800.25,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "runs": [
+      [
+       "failed",
+       ""
+      ]
+     ]
+    },
+    {
+     "now": 1797325900.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-a]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "calls": [
+      [
+       "tm-a",
+       false
+      ]
+     ],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:10:00Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "0936dd350b53",
+       "detail": "failed",
+       "display": "[tm-a]: rc_failed: failed"
+      }
+     ],
+     "calls": [
+      [
+       "tm-a",
+       false
+      ]
+     ],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797325800.25,
+        "skips": 0
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {}
+     }
+    }
+   ]
+  },
+  {
+   "name": "busy-skips-alert-from-three",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325230.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325260.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325290.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325320.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 2
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:01:00Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: pane busy",
+       "display": "[tm-a]: rc_failed: rc restore skipped 3 polls: pane busy"
+      }
+     ],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 3
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:01:30Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 4 polls: pane busy",
+       "display": "[tm-a]: rc_failed: rc restore skipped 4 polls: pane busy"
+      }
+     ],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 4
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:02:00Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "fb5afb9892b7",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-a]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "calls": [
+      [
+       "tm-a",
+       false
+      ]
+     ],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797325320.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "typed-and-runner-skips-count-together",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ hi\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325230.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "runs": [
+      [
+       "skipped",
+       "pane busy"
+      ]
+     ]
+    },
+    {
+     "now": 1797325260.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ hi\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "calls": [
+      [
+       "tm-a",
+       false
+      ]
+     ],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 2
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:01:00Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: input typed",
+       "display": "[tm-a]: rc_failed: rc restore skipped 3 polls: input typed"
+      }
+     ],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 3
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "suggestion-is-idle-for-a-pm",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \u001b[2mtry\u001b[0m\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-a]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "calls": [
+      [
+       "tm-a",
+       false
+      ]
+     ],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "suggestion-is-not-idle-for-empty-only",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \u001b[2mtry\u001b[0m\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "idle_boxes": [
+      "empty"
+     ]
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "stored-last-debounces",
+   "state": {
+    "rc": {
+     "tm-a": {
+      "last": 1797324601.0,
+      "skips": 1
+     }
+    }
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n"
+    },
+    {
+     "now": 1797325201.0,
+     "session": "tm-a",
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "runs": [
+      [
+       "failed",
+       "no url found"
+      ]
+     ]
+    }
+   ],
+   "fn": "rc_step",
+   "expect": [
+    {
+     "alerts": [],
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797324601.0,
+        "skips": 1
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:01Z",
+       "session": "tm-a",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "977feafb5784",
+       "detail": "no url found",
+       "display": "[tm-a]: rc_failed: no url found"
+      }
+     ],
+     "calls": [
+      [
+       "tm-a",
+       false
+      ]
+     ],
+     "reads": [],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-a": {
+        "last": 1797325201.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "first-sight-records-the-account",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {}
+     }
+    }
+   ]
+  },
+  {
+   "name": "null-record-counts-as-none",
+   "state": {
+    "architect_account": null
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% |\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "home",
+      "rc": {}
+     }
+    }
+   ]
+  },
+  {
+   "name": "account-change-restores-and-fans-out",
+   "state": {
+    "architect_account": "work"
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-architect]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "ran": true,
+     "fanout": true,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "home",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "account-change-with-rc-active-types-nothing",
+   "state": {
+    "architect_account": "work"
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% | · /rc\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "home"
+     }
+    }
+   ]
+  },
+  {
+   "name": "failed-restore-keeps-the-record-and-retries",
+   "state": {
+    "architect_account": "work"
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "failed",
+       "no url found"
+      ]
+     ]
+    },
+    {
+     "now": 1797325500.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797325800.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "7845cf7dfa7c",
+       "detail": "no url found",
+       "display": "[tm-architect]: rc_failed: no url found"
+      }
+     ],
+     "ran": true,
+     "fanout": false,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:10:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "0a1058d01f6f",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-architect]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "ran": true,
+     "fanout": true,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "home",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325800.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "rc-failed-same-account-no-fanout",
+   "state": {
+    "architect_account": "work"
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-architect]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "ran": true,
+     "fanout": false,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "rc-failed-and-rc-active-still-restores",
+   "state": {
+    "architect_account": "work"
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻home | ctx 20% |\n",
+     "set": {
+      "rc_failed": true,
+      "rc_active": true
+     },
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-architect]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "ran": true,
+     "fanout": true,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "home",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-account-on-screen",
+   "state": {
+    "architect_account": "work"
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | x | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-architect]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "ran": true,
+     "fanout": false,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "suggestion-box-skips-and-alerts-at-three",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \u001b[2mtry\u001b[0m\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": []
+    },
+    {
+     "now": 1797325230.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \u001b[2mtry\u001b[0m\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": []
+    },
+    {
+     "now": 1797325260.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \u001b[2mtry\u001b[0m\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 2
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:01:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: input suggestion",
+       "display": "[tm-architect]: rc_failed: rc restore skipped 3 polls: input suggestion"
+      }
+     ],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 3
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "owner-mismatch-is-a-skip",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect-questions"
+     ]
+    },
+    {
+     "now": 1797325230.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect-questions"
+     ]
+    },
+    {
+     "now": 1797325260.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect-questions"
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 2
+       }
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:01:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: pane %5 is not session tm-architect",
+       "display": "[tm-architect]: rc_failed: rc restore skipped 3 polls: pane %5 is not session tm-architect"
+      }
+     ],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 3
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "owner-read-error-is-a-skip",
+   "state": {
+    "rc": {
+     "tm-architect": {
+      "last": 0,
+      "skips": 2
+     }
+    }
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      {
+       "raise": "no server running on /tmp/tmux-501/default"
+      }
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: re-check capture failed: display-message: no server running on /tmp/tmux-501/default",
+       "display": "[tm-architect]: rc_failed: rc restore skipped 3 polls: re-check capture failed: display-message: no server running on /tmp/tmux-501/default"
+      }
+     ],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 3
+       }
+      },
+      "architect_account": "work"
+     }
+    }
+   ]
+  },
+  {
+   "name": "recheck-capture-error-is-a-skip",
+   "state": {
+    "rc": {
+     "tm-architect": {
+      "last": 0,
+      "skips": 2
+     }
+    }
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      {
+       "raise": "can't find pane: %5"
+      }
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: re-check capture failed: capture-pane: can't find pane: %5",
+       "display": "[tm-architect]: rc_failed: rc restore skipped 3 polls: re-check capture failed: capture-pane: can't find pane: %5"
+      }
+     ],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 3
+       }
+      },
+      "architect_account": "work"
+     }
+    }
+   ]
+  },
+  {
+   "name": "recheck-busy-is-a-skip",
+   "state": {
+    "rc": {
+     "tm-architect": {
+      "last": 0,
+      "skips": 2
+     }
+    }
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "skips",
+       "detail": "rc restore skipped 3 polls: pane not idle on re-check",
+       "display": "[tm-architect]: rc_failed: rc restore skipped 3 polls: pane not idle on re-check"
+      }
+     ],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 3
+       }
+      },
+      "architect_account": "work"
+     }
+    }
+   ]
+  },
+  {
+   "name": "recheck-dialog-is-a-skip",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ I will edit the file.\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n"
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "recheck-typed-is-a-skip",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ hello\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "fanout": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-owner-check",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": null,
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_restored",
+       "fingerprint": "7769d4910362",
+       "detail": "https://claude.ai/code/s1",
+       "display": "[tm-architect]: rc_restored: https://claude.ai/code/s1"
+      }
+     ],
+     "ran": true,
+     "fanout": false,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 1797325200.0,
+        "skips": 0
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "runner-skip-still-ran",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | /rc failed\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "skipped",
+       "pane busy"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_rc",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": true,
+     "fanout": false,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_account": "work",
+      "rc": {
+       "tm-architect": {
+        "last": 0,
+        "skips": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "named-does-nothing",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0,
+       "fails": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-box-does-nothing",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ I will edit the file.\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "unnamed-renames-then-debounces",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "tm-architect"
+      ]
+     ]
+    },
+    {
+     "now": 1797325300.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797325800.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── other ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── other ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       ""
+      ]
+     ]
+    },
+    {
+     "now": 1797325900.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'unnamed')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797325200.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325200.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'other')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797325800.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325800.0,
+       "fails": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "busy-or-typed-types-nothing",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797325201.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ hello\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797325202.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \u001b[2mtry\u001b[0m\n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "recheck-named-busy-or-dialog-types-nothing",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ]
+    },
+    {
+     "now": 1797325201.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Thinking… (12s · esc to interrupt)\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ]
+    },
+    {
+     "now": 1797325202.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ I will edit the file.\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n"
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "skip-waits-sixty-seconds",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "skipped",
+       "pane busy"
+      ]
+     ]
+    },
+    {
+     "now": 1797325230.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797325260.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "tm-architect"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0,
+       "skip": 1797325200.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0,
+       "skip": 1797325200.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'unnamed')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797325260.0,
+       "skip": 1797325200.0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "two-failures-back-off-an-hour",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "failed",
+       "no url found"
+      ]
+     ]
+    },
+    {
+     "now": 1797325800.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "failed",
+       ""
+      ]
+     ]
+    },
+    {
+     "now": 1797326400.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797329400.5,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "failed",
+       "no url found"
+      ]
+     ]
+    },
+    {
+     "now": 1797329500.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── tm-architect ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:00:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "7fa4a7131d93",
+       "detail": "session name not set: no url found",
+       "display": "[tm-architect]: rc_failed: session name not set: no url found"
+      }
+     ],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325200.0,
+       "fails": 1
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T09:10:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "7fa4a7131d93",
+       "detail": "session name not set: failed",
+       "display": "[tm-architect]: rc_failed: session name not set: failed"
+      }
+     ],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325800.0,
+       "fails": 2
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325800.0,
+       "fails": 2
+      }
+     }
+    },
+    {
+     "alerts": [
+      {
+       "ts": "2026-12-15T10:10:00Z",
+       "session": "tm-architect",
+       "pane": "%5",
+       "kind": "rc_failed",
+       "fingerprint": "7fa4a7131d93",
+       "detail": "session name not set: no url found",
+       "display": "[tm-architect]: rc_failed: session name not set: no url found"
+      }
+     ],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797329400.5,
+       "fails": 3
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797329400.5,
+       "fails": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "reconnect-without-rc-runs-the-full-restore",
+   "reconnect": true,
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       false
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'unnamed')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797325200.0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "reconnect-with-rc-active-renames-only",
+   "reconnect": true,
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% | · /rc\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "tm-architect"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'unnamed')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797325200.0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "owner-mismatch-types-nothing",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect-questions"
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ]
+     ],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "owner-read-error-is-logged",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      {
+       "raise": "no server running on /tmp/tmux-501/default"
+      }
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name re-check capture ERROR display-message: no server running on /tmp/tmux-501/default"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "recheck-capture-error-is-logged",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── other ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      {
+       "raise": "can't find pane: %5"
+      }
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name re-check capture ERROR capture-pane: can't find pane: %5"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-owner-check",
+   "state": {},
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── other ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": null,
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n──────────────────────────────────────── other ────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "tm-architect"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'other')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797325200.0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "stored-skip-and-fails-gate-the-run",
+   "state": {
+    "architect_name": {
+     "last": 1797325100.0,
+     "fails": 2,
+     "skip": 1797325170.0
+    }
+   },
+   "steps": [
+    {
+     "now": 1797325200.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797325231.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": []
+    },
+    {
+     "now": 1797328800.0,
+     "capture": "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n",
+     "owners": [
+      "tm-architect"
+     ],
+     "fresh": [
+      "⏺ Done with the task.\n\n✻ Worked for 3m 2s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────────\n  Opus 4.6 | ✻work | ctx 20% |\n"
+     ],
+     "runs": [
+      [
+       "restored",
+       "https://claude.ai/code/s1"
+      ]
+     ]
+    }
+   ],
+   "fn": "architect_name",
+   "expect": [
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325100.0,
+       "fails": 2,
+       "skip": 1797325170.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": false,
+     "calls": [],
+     "reads": [],
+     "log": [],
+     "state": {
+      "architect_name": {
+       "last": 1797325100.0,
+       "fails": 2,
+       "skip": 1797325170.0
+      }
+     }
+    },
+    {
+     "alerts": [],
+     "ran": true,
+     "calls": [
+      [
+       "tm-architect",
+       true
+      ]
+     ],
+     "reads": [
+      [
+       "owner",
+       "%5"
+      ],
+      [
+       "capture",
+       "%5"
+      ]
+     ],
+     "log": [
+      "architect name set to tm-architect (was 'unnamed')"
+     ],
+     "state": {
+      "architect_name": {
+       "last": 1797328800.0,
+       "fails": 2,
+       "skip": 1797325170.0
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

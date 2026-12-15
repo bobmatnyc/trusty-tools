@@ -3,6 +3,7 @@
 //!
 //! These tests use only APIs that exist before #12795 (the manifest is read
 //! as raw JSON), so they compile against the pre-fix tree and fail there.
+//! #12975: each ask here names the owner (`cli`) origin; no origin reads only.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,7 +20,7 @@ use crate::ask::prompt::prompt_offering;
 use crate::ask::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use crate::ask::save_markdown::{ASSISTANT_WRITTEN, SAVED_FILES_HEAD, settle_files};
 use crate::ask::{
-    AskEngine, FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, system_prompt,
+    AskEngine, AskOrigin, FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, system_prompt,
 };
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
@@ -44,6 +45,7 @@ async fn ask(
     let llm = Arc::new(Scripted::new(steps));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_files_session(Some(FilesSession::parse(SESSION).expect("valid session")))
         .ask(question)
         .await

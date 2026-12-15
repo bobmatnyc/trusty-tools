@@ -185,6 +185,41 @@ pub enum StateError {
     },
 }
 
+/// Why a Remote Control or Architect-name book in `poll-state.json` could
+/// not be read (#12294). Each message starts with the exception the
+/// prototype raises in the same case.
+///
+/// Why: a stored time or count read as 0 would bypass the debounce and the
+/// backoff and type into a pane; the step fails instead and writes nothing.
+/// What: `book` is the dotted path of the map read (`state`, `rc`,
+/// `rc.<session>`, `architect_name`), `key` the entry in it.
+/// Test: `corrupt_rc_state_is_an_error_and_writes_nothing`,
+/// `corrupt_architect_name_state_is_an_error_and_types_nothing`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RcStateError {
+    /// A stored value of the wrong JSON type.
+    #[error("TypeError: poll-state {book}[{key:?}] is {value}, not {want}")]
+    WrongType {
+        /// The map read.
+        book: String,
+        /// The entry read.
+        key: String,
+        /// The JSON found.
+        value: String,
+        /// What was wanted (`an object`, `a number`, `an integer`).
+        want: &'static str,
+    },
+    /// A required entry absent from a book that exists.
+    #[error("KeyError: poll-state {book} has no {key:?}")]
+    Missing {
+        /// The map read.
+        book: String,
+        /// The entry wanted.
+        key: String,
+    },
+}
+
 /// Why one poll cycle stopped before its alerts were written (#9171 A3b-2).
 ///
 /// The prototype raises from `read_events` and `host_alerts` and its main
