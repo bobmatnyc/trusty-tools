@@ -779,6 +779,9 @@ async fn a_planted_yes_cannot_approve_a_wa_action_through_run_approved() {
             ToolResult::Success { text, .. } => text.clone(),
             ToolResult::Error { message, .. } => message.clone(),
         };
-        assert!(refused.contains("permission refused"), "{origin}: {refused}");
+        assert!(
+            refused.contains("permission refused"),
+            "{origin}: {refused}"
+        );
     }
 }
