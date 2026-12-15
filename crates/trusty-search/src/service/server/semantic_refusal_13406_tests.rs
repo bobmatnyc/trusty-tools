@@ -100,16 +100,18 @@ async fn semantic(state: &Arc<SearchAppState>, id: &str) -> SearchReply {
     super::search_report(state, id, query).await
 }
 
-/// Assert the reply is the `503 vector_unavailable` refusal with `reason`.
-fn assert_refused(reply: SearchReply, reason: &str) {
+/// Assert the reply is the `503 vector_unavailable` refusal with `reason`
+/// and the `retryable` verdict that reason earns (#13424).
+fn assert_refused(reply: SearchReply, reason: &str, retryable: bool) {
     let (status, body) = reply.expect_err("a semantic lane that cannot run must refuse");
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["error"], "vector_unavailable", "{body}");
     assert_eq!(body["reason"], reason, "{body}");
-    assert_eq!(body["retryable"], true, "{body}");
+    assert_eq!(body["retryable"], retryable, "{body}");
 }
 
-/// No vector store wired: refused with `reason: no_vector_store`.
+/// No vector store wired: refused with `reason: no_vector_store`, not
+/// retryable — a configuration state no retry clears (#13424).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -117,10 +119,11 @@ async fn a_semantic_query_with_no_vector_store_is_503_not_an_empty_page() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let id = "semantic-no-store-13406";
     let state = state_with(id, CodeIndexer::new(id, tmp.path()), tmp.path(), true).await;
-    assert_refused(semantic(&state, id).await, "no_vector_store");
+    assert_refused(semantic(&state, id).await, "no_vector_store", false);
 }
 
-/// A store but no embedder, so no query vector: `reason: no_query_vector`.
+/// A store but no embedder, so no query vector: `reason: no_query_vector`,
+/// not retryable — a configuration state no retry clears (#13424).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -130,11 +133,12 @@ async fn a_semantic_query_with_no_query_vector_is_503_not_an_empty_page() {
     let mut indexer = CodeIndexer::new(id, tmp.path());
     indexer.set_store(Arc::new(UsearchStore::new(DIM).expect("usearch")));
     let state = state_with(id, indexer, tmp.path(), true).await;
-    assert_refused(semantic(&state, id).await, "no_query_vector");
+    assert_refused(semantic(&state, id).await, "no_query_vector", false);
 }
 
 /// The corpus holds a chunk but the store holds no vector for it:
-/// `reason: no_vectors`. This is the shape the #10194 fixture had (#13406).
+/// `reason: no_vectors`, retryable — an embed pass fills them (#13424).
+/// This is the shape the #10194 fixture had (#13406).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -145,7 +149,7 @@ async fn a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page()
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
     let indexer = CodeIndexer::new(id, tmp.path()).with_components(embedder, store);
     let state = state_with(id, indexer, tmp.path(), true).await;
-    assert_refused(semantic(&state, id).await, "no_vectors");
+    assert_refused(semantic(&state, id).await, "no_vectors", true);
 }
 
 /// The chunk map is idle-evicted while the durable corpus holds the chunk and
@@ -175,7 +179,7 @@ async fn a_semantic_query_over_evicted_chunks_with_no_vectors_is_503_not_an_empt
     let reply = tokio::time::timeout(std::time::Duration::from_secs(60), semantic(&state, id))
         .await
         .expect("the query must not wait on the held rehydrate");
-    assert_refused(reply, "no_vectors");
+    assert_refused(reply, "no_vectors", true);
 }
 
 /// Control: the lane runs over an empty corpus, so an empty `200` is the
