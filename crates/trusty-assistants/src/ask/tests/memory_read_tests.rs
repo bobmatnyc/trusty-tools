@@ -898,3 +898,20 @@ async fn an_unresolvable_own_palace_refuses_before_any_result_is_filtered() {
         "a memory read ran without an own palace"
     );
 }
+
+/// Why: #13523 — the filter skips only the reads named as returning no recall
+/// hits; any other read, including one added to `MEMORY_READ_TOOLS` later
+/// such as `memory_recall_deep`, is filtered by default.
+#[test]
+fn only_reads_named_as_not_hit_lists_skip_the_filter() {
+    use crate::ask::memory_read::MEMORY_READ_TOOLS;
+    use crate::ask::own_hits::{NOT_HIT_LISTS, is_hit_list};
+
+    for tool in NOT_HIT_LISTS {
+        assert!(MEMORY_READ_TOOLS.contains(tool), "{tool} is not a read");
+        assert!(!is_hit_list(&composed_name(MEMORY, tool)), "{tool}");
+    }
+    for tool in ["memory_recall", "memory_recall_deep", "a_future_read"] {
+        assert!(is_hit_list(&composed_name(MEMORY, tool)), "{tool}");
+    }
+}
