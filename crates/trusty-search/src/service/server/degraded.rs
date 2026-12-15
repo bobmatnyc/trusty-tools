@@ -486,9 +486,9 @@ pub(super) fn embedder_unavailable_from(
 /// answer it, and an empty `200` would read as "nothing matched".
 /// What: `VectorLaneBlocked` → `503 vector_lane_blocked`, the body
 /// `search_similar` answers, built from `gate`. `VectorLaneUnavailable` →
-/// `503 vector_unavailable` with its `reason` and `retryable: true` (a store,
-/// an embedder or an embed pass can each supply what is missing), the #5068
-/// family. `None` for any other error.
+/// `503 vector_unavailable` with its `reason`, the #5068 family; `retryable`
+/// is `true` only for `no_vectors`, which an embed pass can fill.
+/// `None` for any other error.
 /// Test: `search_semantic_refuses_a_vector_blocked_index`,
 /// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
 pub(super) fn vector_lane_refusal_from(
@@ -496,13 +496,15 @@ pub(super) fn vector_lane_refusal_from(
     gate: &crate::core::indexer::vector_gate::VectorGate,
 ) -> Option<(StatusCode, Json<serde_json::Value>)> {
     if let Some(fault) = e.downcast_ref::<crate::core::indexer::VectorLaneUnavailable>() {
+        // #13424: no store or no embedder is configuration; a retry never clears it.
+        let retryable = !matches!(fault.reason, "no_vector_store" | "no_query_vector");
         return Some((
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({
                 "error": "vector_unavailable",
                 "reason": fault.reason,
                 "index_id": fault.index_id,
-                "retryable": true,
+                "retryable": retryable,
                 "message": fault.to_string(),
             })),
         ));
