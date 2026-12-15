@@ -727,6 +727,22 @@ fn malformed_quoting_around_an_awk_bracket_class_still_refuses_13531() {
     }
 }
 
+/// #13531 critic: gawk's indirect call `@f(…)` reaches `system` without
+/// naming it, so the bracket refusal stands.
+#[test]
+fn a_gawk_indirect_call_keeps_its_bracket_refusal_13531() {
+    let line = r#"have="$(x | awk 'BEGIN { f = "sys" "tem"; @f("cat .e[n]v") }')""#;
+    assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+}
+
+/// #13531 critic: gawk's `SYMTAB` rewrites `ARGV` and `ARGC` without naming
+/// them, so the bracket refusal stands.
+#[test]
+fn a_gawk_symtab_rewrite_keeps_its_bracket_refusal_13531() {
+    let line = r#"have="$(awk 'BEGIN { SYMTAB["ARG" "V"][1] = ".e" "nv"; SYMTAB["ARG" "C"] = 2 } /[a-z.]*/')""#;
+    assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+}
+
 // #11800: the reviewed `op` shapes, refused by the unchanged guard.
 #[cfg(test)]
 #[path = "pm_guard_secret_script_op_11800_tests.rs"]

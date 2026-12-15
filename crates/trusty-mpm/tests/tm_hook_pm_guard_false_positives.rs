@@ -823,3 +823,29 @@ fn pm_guard_still_refuses_what_ansi_c_quoting_spells_10567() {
         assert!(reason.contains("GP-004"), "{command}: {reason}");
     }
 }
+
+/// 🔴 REGRESSION (#10567 critic): a `$'` opened in a `#` comment is comment
+/// text to bash, which reads the next line as code and `.\env` as `.env`.
+/// Allowed at e01eddd83d, which decoded the comment into a quote.
+#[test]
+fn pm_guard_refuses_a_comment_opened_ansi_c_quote_reading_a_secret_10567() {
+    assert_denied("true # $'\ncat .\\env # '");
+}
+
+/// 🔴 REGRESSION (#10567 critic): the same comment shape spells `git` as
+/// `gi\t`, a destructive checkout in a main checkout. Allowed at e01eddd83d.
+#[test]
+fn pm_guard_refuses_a_comment_opened_ansi_c_quote_spelling_git_10567() {
+    let main_checkout = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(main_checkout.path().join(".git")).expect(".git dir");
+    for command in [
+        "git checkout a1b2c3d -- .",
+        "true # $'\ngi\\t checkout a1b2c3d -- . # '",
+    ] {
+        let stdout = pm_guard_stdout_in(command, main_checkout.path());
+        assert!(
+            stdout.contains("\"deny\""),
+            "expected DENY for {command}: {stdout}"
+        );
+    }
+}
