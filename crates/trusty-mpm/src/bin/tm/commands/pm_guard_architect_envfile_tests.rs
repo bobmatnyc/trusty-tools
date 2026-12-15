@@ -473,11 +473,9 @@ fn cited_false_positives() -> [(&'static str, &'static str); 4] {
         ("python3 -I $D/scan.py", SECRET_FILE_READ_RULE),
         // #12361 (2026-12-03, datg.py): Python varargs `*a` read as a glob.
         ("python3 varargs.py", SECRET_FILE_READ_RULE),
-        // #10567 P4: a script whose `python3 - <<'PY'` body the parser cannot read.
-        (
-            "bash scripts/package_content.sh --version 0.1.0 --out-dir dist",
-            SECRET_FILE_READ_RULE,
-        ),
+        // #10567: P4 released scripts/package_content.sh (line 42 comment ending in a backslash); fixture now synthetic
+        // A script body the bash parser cannot read (an ERROR node).
+        ("bash unparsed.sh", SECRET_FILE_READ_RULE),
         // #10567 (live checks 2026-12-07 and 12-10): a computed `sh -c` word.
         (
             "S=/some/literal/path; nohup sh -c \"$S/gate-log --tag x\"",
@@ -487,20 +485,20 @@ fn cited_false_positives() -> [(&'static str, &'static str); 4] {
 }
 
 /// The scripts [`cited_false_positives`] run: the datg.py varargs shape and
-/// a copy of the repository's own `scripts/package_content.sh`.
+/// a script body the bash parser cannot read.
 fn cited_false_positive_files(fx: &Fixture) {
     project_file(
         fx,
         "varargs.py",
         "class Store:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *a):\n        return False\n",
     );
-    let package = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/package_content.sh"
-    );
-    let body = std::fs::read_to_string(package).expect("read package_content.sh");
-    project_file(fx, "scripts/package_content.sh", &body);
+    // #10567: P4 released scripts/package_content.sh (line 42 comment ending in a backslash); fixture now synthetic
+    project_file(fx, "unparsed.sh", UNPARSED_BODY);
 }
+
+/// A body that reads no credential but holds a stray `)`, so tree-sitter
+/// leaves an ERROR node and the script rule refuses it unread (#10567).
+const UNPARSED_BODY: &str = "#!/bin/bash\necho fake-ok )\n";
 
 /// 🔴 REGRESSION (#13183 AC1): with `secrets = false`, each cited false
 /// positive from #10567 and #12361 passes, on the guarded path's gated

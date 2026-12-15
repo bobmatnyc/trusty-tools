@@ -38,7 +38,9 @@ use super::heredoc::split_heredoc_bodies;
 use super::write_targets::{
     UnplaceableWrite, input_redirect, segment_write_targets, write_segments_map,
 };
-use crate::commands::hook_rewrite::{first_command_token, strip_wrapper_prefix};
+// #13078: the program past a `case` arm or body keyword, shared with the boundary.
+use super::write_verbs::{lead_program_word, program_lead};
+use crate::commands::hook_rewrite::strip_wrapper_prefix;
 
 /// One write a command makes, for the trust-anchor rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,11 +79,6 @@ pub(crate) enum AnchorWrite {
 /// A verb segment the guard could not lex (#8878).
 const UNLEXABLE_VERB: UnplaceableWrite =
     "a `cp`/`mv`/`ln`/`install`/`sed`/`cd` whose arguments do not lex";
-
-/// Shell keywords that open a body whose next word is a program (#12419).
-const BODY_KEYWORDS: [&str; 9] = [
-    "!", "{", "if", "then", "else", "elif", "do", "while", "until",
-];
 
 /// A Q2 write run by `xargs` (#8878 finding 4).
 const XARGS_WRITE: UnplaceableWrite = "a `cp`/`mv`/`ln`/`install`/`sed -i` run by `xargs`, \
@@ -171,7 +168,7 @@ fn program_argv(segment: &str) -> Result<Option<(Vec<String>, usize)>, Unplaceab
     let argv = match tokenize(&split_heredoc_bodies(segment).0) {
         Ok(argv) => argv,
         Err(_)
-            if first_command_token(segment)
+            if lead_program_word(segment)
                 .as_deref()
                 .is_some_and(|word| verb_of(word).is_some() || is_xargs(word)) =>
         {
@@ -180,11 +177,9 @@ fn program_argv(segment: &str) -> Result<Option<(Vec<String>, usize)>, Unplaceab
         Err(_) => return Ok(None),
     };
     // #12419 fix round: a loop or branch body (`do sed -i … $f`) runs the word
-    // after its keyword, so the keyword is not the program.
-    let lead = argv
-        .iter()
-        .take_while(|word| BODY_KEYWORDS.contains(&word.as_str()))
-        .count();
+    // after its keyword, so the keyword is not the program. #13078: so does a
+    // `case … in x)` arm.
+    let lead = program_lead(&argv);
     let at = strip_wrapper_prefix(&argv[lead..])
         .map(|at| at + lead)
         .or_else(|| {
