@@ -222,9 +222,11 @@ fn names(node: Node, ctx: &mut Ctx, level: usize) -> Result<(), ParseFailure> {
     }
     // #10567: bash joins `\`-newline before it sees `#`, so `true\` then
     // `#;./x.sh` runs `./x.sh`; tree-sitter reads a comment. Refuse the shape.
+    // #10567 P4: read the blanked context, so a `\` that ends a comment —
+    // which joins nothing in bash — does not refuse the comment after it.
     if node.kind() == "comment"
         && ctx
-            .src
+            .context
             .get(..node.start_byte())
             .is_some_and(|b| b.ends_with("\\\n"))
     {

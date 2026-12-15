@@ -313,3 +313,30 @@ pub async fn delete_drawer(
         .await?;
     Ok(json!({ "deleted": true }))
 }
+
+/// Params for `memory.drawer_get` (#13438).
+#[derive(Debug, Deserialize)]
+pub struct GetDrawerParams {
+    /// Palace holding the drawer.
+    pub palace_id: String,
+    /// Drawer to read.
+    pub drawer_id: String,
+}
+
+/// `memory.drawer_get` — read one drawer by id (#13438).
+///
+/// Socket-only: it is not an MCP tool, so no model sees it; `tm memory get`
+/// calls it. Answers [`crate::service::drawer_get::DrawerLookup`]. An id the
+/// opened palace does not hold is `found: false`, a SUCCESS, so it cannot be
+/// confused with an error: an unparsable id is `-32602`, an absent palace
+/// `-32004`, a palace format refusal `-32006`, any other failure to read the
+/// palace or the row `-32603`.
+/// Test: `rpc_drawer_get_reads_a_drawer_then_misses_it_after_a_forget`,
+/// `rpc_drawer_get_reports_a_bad_id_and_an_absent_palace_as_errors`.
+pub async fn get_drawer(state: &AppState, params: GetDrawerParams) -> Result<Value, ApiError> {
+    to_value(
+        crate::service::MemoryService::new(state.clone())
+            .get_drawer(&params.palace_id, &params.drawer_id)
+            .await?,
+    )
+}

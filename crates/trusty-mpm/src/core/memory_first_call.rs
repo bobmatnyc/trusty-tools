@@ -36,7 +36,13 @@ pub const WARM_METHOD: &str = "palace_info";
 ///
 /// An allowlist: a method not named here, including any new write, is never
 /// re-sent.
-const RETRYABLE_READS: &[&str] = &["memory_recall", "memory_list", WARM_METHOD];
+// #13438: `memory.drawer_get` reads one drawer and can meet a cold open too.
+const RETRYABLE_READS: &[&str] = &[
+    "memory_recall",
+    "memory_list",
+    WARM_METHOD,
+    super::memory_get::GET_METHOD,
+];
 
 /// May `method` be re-sent after its exchange timed out?
 pub(crate) fn is_retryable_read(method: &str) -> bool {

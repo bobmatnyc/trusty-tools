@@ -1,7 +1,7 @@
 //! A write destination spelled through a variable the same command assigns
 //! is judged at the path the variable resolves to.
 
-use super::tests::{Fixture, fixture, payload, pm_env};
+use super::tests::{Fixture, fixture, payload, pm_env, scratch};
 use super::*;
 use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
 use serde_json::json;
@@ -16,13 +16,6 @@ fn pm_bash(fx: &Fixture, command: &str) -> Option<String> {
 
 fn secret_bash(command: &str) -> Option<String> {
     evaluate_secret_file_read_in("Bash", Some(&json!({ "command": command })), None)
-}
-
-// #12750: allowed destinations resolve on disk; host `/tmp` state must not decide them.
-/// A directory under the fixture's tempdir that does not exist.
-fn scratch(fx: &Fixture) -> String {
-    let root = fx.home.parent().expect("fixture home has a parent");
-    root.join("scratch").display().to_string()
 }
 
 // #13016: a `cd` target must not sit above the fixture, wherever TMPDIR is.

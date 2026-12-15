@@ -40,6 +40,13 @@ pub(crate) fn fixture() -> Fixture {
     }
 }
 
+// #12750, #10429: allowed destinations resolve on disk; host `/tmp` state must not decide them.
+/// A directory under the fixture's tempdir that does not exist.
+pub(crate) fn scratch(fx: &Fixture) -> String {
+    let root = fx.home.parent().expect("fixture home has a parent");
+    root.join("scratch").display().to_string()
+}
+
 /// Why: the tests name `/tmp/...` as a path outside every anchor. A fixture
 /// under `/tmp` (Linux with TMPDIR unset, or TMPDIR=/tmp) puts `/tmp` above
 /// the anchor, and the guard rightly refuses it.
