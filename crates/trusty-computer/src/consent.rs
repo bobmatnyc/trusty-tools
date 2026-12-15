@@ -11,7 +11,9 @@
 //! when it does not return in time, whatever the dialog does. [`Strikes`]
 //! counts bad codes: five inside 60 s lock the path out. [`six_digits`] and
 //! [`grant_code`] draw from `/dev/urandom`.
-//! Test: `tests/consent_fail_closed.rs`.
+//! #13489: a [`PromptKind::AgentRequest`] dialog asks the person at the Mac
+//! directly and carries no code; its text is built from sanitized fields only.
+//! Test: `tests/consent_fail_closed.rs`, `tests/agent_access_request.rs`.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -38,6 +40,8 @@ pub enum PromptKind {
     Grant,
     /// Clear a persisted lockout (#11460).
     Unlock,
+    /// An agent session asks the person at the Mac for a grant; no code (#13489).
+    AgentRequest,
 }
 
 /// What the dialog shows.
@@ -51,8 +55,52 @@ pub struct Prompt {
     pub pid: u32,
     pub tools: Vec<String>,
     pub ttl_secs: u64,
-    /// The six-digit code the operator types into the CLI.
+    /// The six-digit code the operator types into the CLI; empty for an agent request.
     pub code: String,
+    /// The broker's id for the requesting session (#13489); never the request's claim.
+    pub session: String,
+    /// The window the grant would cover (#13489).
+    pub window_id: u64,
+}
+
+/// Longest run of one agent-influenced field the dialog shows (#13489).
+pub const SHOWN_MAX: usize = 80;
+
+/// `s` as the dialog may show it: at most `max` chars of letters, digits,
+/// visible ASCII and plain spaces, never a quote or backslash.
+///
+/// Why: a field an agent can influence must not add lines or buttons to the
+/// dialog, close the AppleScript string, or reorder or hide text with a
+/// bidi override, zero-width or line-separator character (#13489).
+/// What: an allow list: control and whitespace characters (U+2028, U+2029,
+/// no-break spaces) become a space; any other character outside ASCII
+/// graphic and alphanumeric (format characters such as U+202E, U+200B,
+/// U+FEFF) is dropped.
+/// Test: `agent_prompt_text_cannot_be_spoofed`, `format_characters_are_stripped`.
+pub fn shown(s: &str, max: usize) -> String {
+    s.chars()
+        .filter_map(|c| {
+            if c == '"' || c == '\\' {
+                None
+            } else if c.is_control() || c.is_whitespace() {
+                Some(' ')
+            } else if c.is_ascii_graphic() || c.is_alphanumeric() {
+                Some(c)
+            } else {
+                None
+            }
+        })
+        .take(max)
+        .collect()
+}
+
+/// A duration as the dialog shows it: whole minutes, or seconds below one minute.
+fn duration_text(secs: u64) -> String {
+    if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
 }
 
 impl Prompt {
@@ -72,6 +120,20 @@ impl Prompt {
                 "Clear the trusty-computer lockout and allow new grants?\nCode: {}",
                 self.code
             ),
+            // #13489: every field is sanitized; the session comes from the broker.
+            PromptKind::AgentRequest => {
+                let tools: Vec<String> = self.tools.iter().map(|t| shown(t, SHOWN_MAX)).collect();
+                format!(
+                    "Agent session {} asks to drive {} ({}, pid {}), window {}, for {}.\nTools: {}\nAllow only if you started this agent.",
+                    shown(&self.session, SHOWN_MAX),
+                    shown(&self.app_name, SHOWN_MAX),
+                    shown(&self.bundle_id, SHOWN_MAX),
+                    self.pid,
+                    self.window_id,
+                    duration_text(self.ttl_secs),
+                    shown(&tools.join(", "), 4 * SHOWN_MAX)
+                )
+            }
         }
     }
 }
@@ -82,6 +144,8 @@ pub enum DialogOutcome {
     Confirmed,
     Denied,
     TimedOut,
+    /// Closed without a button (#13489); the operator paths refuse it as a denial.
+    Dismissed,
     /// The helper could not run; refused like a denial.
     Failed(String),
 }
@@ -121,9 +185,14 @@ pub struct OsascriptDialog;
 /// Test: `dialog_code_stays_out_of_process_args`, `dialog_keeps_deny_default_and_cancel`.
 pub fn osascript_command(prompt: &Prompt, timeout: Duration) -> (Command, String) {
     let text = prompt.text().replace(['"', '\\'], "");
+    // #13489: an agent request has no cancel button, so Deny and a dismissal read apart.
+    let cancel = match prompt.kind {
+        PromptKind::AgentRequest => "",
+        PromptKind::Grant | PromptKind::Unlock => " cancel button \"Deny\"",
+    };
     let script = format!(
         "display dialog \"{text}\" with title \"trusty-computer\" buttons {{\"Deny\", \"Allow\"}} \
-         default button \"Deny\" cancel button \"Deny\" giving up after {}",
+         default button \"Deny\"{cancel} giving up after {}",
         timeout.as_secs().max(1)
     );
     let mut cmd = Command::new("/usr/bin/osascript");
@@ -152,21 +221,41 @@ impl ConsentDialog for OsascriptDialog {
     fn confirm(&self, prompt: &Prompt, timeout: Duration) -> DialogOutcome {
         // #12942: the script (and its code) goes to stdin, never argv.
         let (cmd, script) = osascript_command(prompt, timeout);
-        let out = run_with_stdin(cmd, &script);
-        match out {
+        match run_with_stdin(cmd, &script) {
             Err(e) => DialogOutcome::Failed(e.to_string()),
-            Ok(o) if !o.status.success() => DialogOutcome::Denied,
-            Ok(o) => {
-                let said = String::from_utf8_lossy(&o.stdout);
-                if said.contains("gave up:true") {
-                    DialogOutcome::TimedOut
-                } else if said.contains("button returned:Allow") {
-                    DialogOutcome::Confirmed
-                } else {
-                    DialogOutcome::Denied
-                }
-            }
+            Ok(o) => read_outcome(
+                prompt.kind,
+                o.status.success(),
+                &String::from_utf8_lossy(&o.stdout),
+                &String::from_utf8_lossy(&o.stderr),
+            ),
         }
+    }
+}
+
+/// How an `osascript` run ended, from its exit status and output.
+///
+/// Why: the agent path must tell Deny, a dismissal and a broken helper apart
+/// (#13489); the operator kinds keep their mapping (a non-zero exit is Deny,
+/// their cancel button).
+/// What: success with `gave up:true` is `TimedOut`, with `button returned:Allow`
+/// `Confirmed`, anything else `Denied`. A non-zero exit of an agent request is
+/// `Dismissed` on error -128 (user canceled) and `Failed` otherwise.
+/// Test: `osascript_outcomes_read_apart`.
+pub fn read_outcome(kind: PromptKind, success: bool, stdout: &str, stderr: &str) -> DialogOutcome {
+    if !success {
+        return match kind {
+            PromptKind::Grant | PromptKind::Unlock => DialogOutcome::Denied,
+            PromptKind::AgentRequest if stderr.contains("-128") => DialogOutcome::Dismissed,
+            PromptKind::AgentRequest => DialogOutcome::Failed(stderr.trim().to_owned()),
+        };
+    }
+    if stdout.contains("gave up:true") {
+        DialogOutcome::TimedOut
+    } else if stdout.contains("button returned:Allow") {
+        DialogOutcome::Confirmed
+    } else {
+        DialogOutcome::Denied
     }
 }
 

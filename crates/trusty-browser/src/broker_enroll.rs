@@ -251,6 +251,10 @@ async fn operate(core: &Arc<Core>, stream: &mut UnixStream) -> Result<Json, Faul
         .await
         .map_err(|e| Fault::Internal(e.to_string()))?;
     let op = request.get("op").and_then(Json::as_str);
+    // #13300: the Architect verifies an owner-panel row here; `NotFound` is a reply, not a fault.
+    if op == Some("attest_panel_row") {
+        return Ok(crate::panel::attest(core, &request));
+    }
     if op.is_some_and(|o| OPERATOR_OPS.contains(&o)) {
         let mut inner = core.lock();
         return Ok(core.grant_operator(&mut inner, &request, None)?);

@@ -662,6 +662,63 @@ fn default_model_layers_are_a_no_op_when_unset() {
     assert_eq!(base, layered, "absent layers must change nothing");
 }
 
+/// #13144: an empty or whitespace-only `default_model` layer counts as unset.
+///
+/// Why: `default_model: ''` in config.yaml, or `default_model = ""` in a
+/// project `.trusty-mpm.toml`, set `[models] default` to `""`, so launch
+/// passed `--model ""` instead of falling back.
+/// Test: itself.
+#[test]
+fn blank_default_model_layers_fall_through_like_unset_13144() {
+    let base = MpmConfig {
+        models: ModelsConfig {
+            default: Some("haiku".into()),
+            ..ModelsConfig::default()
+        },
+        ..MpmConfig::default()
+    };
+    for blank in ["", " ", "\t \n"] {
+        // A blank layer on either side, with the other absent, changes nothing.
+        assert_eq!(
+            base.clone().with_default_model_layers(Some(blank), None),
+            base,
+            "blank project layer {blank:?} must be unset"
+        );
+        assert_eq!(
+            base.clone().with_default_model_layers(None, Some(blank)),
+            base,
+            "blank host layer {blank:?} must be unset"
+        );
+        assert_eq!(
+            base.clone()
+                .with_default_model_layers(Some(blank), Some(blank)),
+            base,
+            "blank layers {blank:?} on both sides must be unset"
+        );
+        // A blank project layer must not shadow a set host layer.
+        let cfg = base
+            .clone()
+            .with_default_model_layers(Some(blank), Some("opus"));
+        assert_eq!(
+            resolve_agent_model(&cfg, "nobody", None, None),
+            OPUS_DEFAULT_MODEL_ID,
+            "blank project layer {blank:?} must fall through to the host layer"
+        );
+        // With no lower default either, resolution reaches the built-in.
+        let bare = MpmConfig::default().with_default_model_layers(Some(blank), Some(blank));
+        assert_eq!(
+            resolve_agent_model(&bare, "pm", None, None),
+            SONNET_DEFAULT_MODEL_ID,
+            "blank layers {blank:?} must resolve exactly as null"
+        );
+        assert_eq!(
+            bare,
+            MpmConfig::default(),
+            "blank layers {blank:?} must leave an unset default unset"
+        );
+    }
+}
+
 /// A default — from any layer — still loses to the MORE SPECIFIC settings.
 ///
 /// Why: `default_model` is a default, not an override. Wiring it must not let a

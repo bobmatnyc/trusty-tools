@@ -21,24 +21,27 @@
 //! or now — yields no drift for that server, and an unreadable record is no
 //! record. NEVER A HIDDEN ONE: an existing record is only ever extended, never
 //! replaced by a fresh probe, and a server process that cannot be found keeps
-//! its notice. Automatic restart is out of scope: the notice names the fix.
+//! its notice. A probe that times out is neither: it is reported as "could
+//! not verify" ([`super::mcp_version_drift_probe`], #13370). Automatic
+//! restart is out of scope: the notice names the fix.
 //! Test: `mcp_version_drift_tests.rs`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::version_staleness::parse_version_triple;
 
+pub use crate::core::mcp_version_drift_probe::{
+    Check, Probe, Unverified, UnverifiedReason, UnverifiedServer, probe_installed_version,
+};
+use crate::core::mcp_version_drift_probe::{launch_check, now_secs, resolve_unverified};
+
 /// Directory, under the tm state root, holding the launch records.
 pub const RECORDS_DIR: &str = "mcp-launch-versions";
-
-/// Budget for one `<binary> --version` probe; a hook runs several of them.
-const PROBE_BUDGET: Duration = Duration::from_millis(1500);
 
 /// Tolerance on a process start time: Linux `sysinfo` adds whole-second boot
 /// time to the start offset, so a start can read up to 1 s before the truth.
@@ -105,6 +108,9 @@ pub struct LaunchRecord {
     pub claude: Option<ClaudeIdentity>,
     /// Every server whose launch version could be read.
     pub servers: Vec<LaunchedServer>,
+    /// #13370: every server whose launch probe timed out, until resolved.
+    #[serde(default)]
+    pub unverified: Vec<UnverifiedServer>,
 }
 
 impl LaunchRecord {
@@ -170,21 +176,6 @@ pub fn parse_version_output(stdout: &str) -> Option<String> {
         .map(|t| t.trim_start_matches('v'))
         .find(|t| parse_version_triple(t).is_some())
         .map(str::to_owned)
-}
-
-/// Run `<binary> --version`, bounded, and parse it.
-///
-/// What: `None` on a spawn failure, a timeout, a non-zero exit or output with
-/// no version — never a guess.
-/// Test: `an_unreadable_installed_version_raises_no_notice`.
-pub fn probe_installed_version(binary: &Path) -> Option<String> {
-    let mut cmd = Command::new(binary);
-    cmd.arg("--version");
-    let out = crate::core::bounded_proc::run_bounded(cmd, PROBE_BUDGET).ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    parse_version_output(&out.stdout)
 }
 
 /// Resolve an MCP `command` to a binary: as given when it has a separator,
@@ -319,34 +310,46 @@ fn save(dir: &Path, record: &LaunchRecord) -> Result<(), DriftError> {
 /// Probe each server's version now and write a fresh record.
 ///
 /// What: a server whose version cannot be read is left out, so it can never
-/// raise a notice. Errors: [`DriftError`] for a bad id or a failed write.
+/// raise a notice. A server whose probe timed out goes to `unverified`, never
+/// dropped (#13370). Errors: [`DriftError`] for a bad id or a failed write.
 /// Test: `a_server_unreadable_at_launch_is_not_recorded`,
-/// `an_unwritable_record_dir_is_an_error_not_a_silent_success`.
-pub fn write_launch_record(
+/// `an_unwritable_record_dir_is_an_error_not_a_silent_success`,
+/// `a_launch_timeout_is_recorded_unverified_and_reported`.
+pub fn write_launch_record<R: Into<Probe>>(
     dir: &Path,
     session_id: &str,
     session_name: Option<String>,
     claude: Option<ClaudeIdentity>,
     servers: &[(String, PathBuf)],
-    probe: impl Fn(&Path) -> Option<String>,
+    probe: impl Fn(&Path) -> R,
 ) -> Result<LaunchRecord, DriftError> {
     record_path(dir, session_id, None)?;
-    let record = LaunchRecord {
+    let mut record = LaunchRecord {
         session_id: session_id.to_owned(),
         session_ids: vec![session_id.to_owned()],
         session_name,
         claude,
-        servers: servers
-            .iter()
-            .filter_map(|(name, binary)| {
-                Some(LaunchedServer {
-                    name: name.clone(),
-                    binary: binary.clone(),
-                    version: probe(binary)?,
-                })
-            })
-            .collect(),
+        servers: Vec::new(),
+        unverified: Vec::new(),
     };
+    let attempted_at = now_secs();
+    for (name, binary) in servers {
+        match probe(binary).into() {
+            Probe::Version(version) => record.servers.push(LaunchedServer {
+                name: name.clone(),
+                binary: binary.clone(),
+                version,
+            }),
+            Probe::Unreadable => {}
+            // #13370: a launch timeout is kept unverified, never dropped as checked.
+            Probe::TimedOut(budget) => record.unverified.push(UnverifiedServer {
+                name: name.clone(),
+                binary: binary.clone(),
+                attempted_at,
+                budget_ms: u64::try_from(budget.as_millis()).unwrap_or(u64::MAX),
+            }),
+        }
+    }
     save(dir, &record)?;
     Ok(record)
 }
@@ -411,13 +414,13 @@ fn find_record(
 /// Returns the record and whether it was just written.
 /// Test: `clear_keeps_the_launch_version`,
 /// `an_unidentified_claude_never_replaces_the_record`.
-pub fn ensure_record(
+pub fn ensure_record<R: Into<Probe>>(
     dir: &Path,
     session_id: &str,
     session_name: Option<String>,
     claude: Option<ClaudeIdentity>,
     servers: impl FnOnce() -> Vec<(String, PathBuf)>,
-    probe: impl Fn(&Path) -> Option<String>,
+    probe: impl Fn(&Path) -> R,
 ) -> Result<(LaunchRecord, bool), DriftError> {
     let Some(mut record) = find_record(dir, session_id, claude.as_ref())? else {
         let record = write_launch_record(dir, session_id, session_name, claude, &servers(), probe)?;
@@ -455,25 +458,35 @@ pub fn is_older(running: &str, installed: &str) -> bool {
 
 /// The servers in `record` whose installed binary now reports a newer version.
 ///
-/// What: `probe` reads the installed version; an unreadable one is no drift.
-/// `refreshed` says whether the server's running process started from the
-/// binary installed now; such a server's recorded version is raised to the
-/// installed one and it is no drift. Returns the drifts and whether `record`
-/// changed.
+/// What: `probe` reads the installed version; an unreadable one is no drift,
+/// a timed-out one is [`UnverifiedReason::TimedOut`] (#13370). `refreshed`
+/// says whether the server's running process started from the binary
+/// installed now; such a server's recorded version is raised to the installed
+/// one and it is no drift. Then the record's unverified servers are re-probed
+/// (`resolve_unverified`). Returns the findings and whether `record` changed.
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
 /// `a_reconnected_server_clears_the_notice_and_the_row`,
-/// `a_server_process_that_cannot_be_found_keeps_its_notice`.
-pub fn check_record(
+/// `a_server_process_that_cannot_be_found_keeps_its_notice`,
+/// `a_probe_timeout_is_reported_not_passed`.
+pub fn check_record<R: Into<Probe>>(
     record: &mut LaunchRecord,
-    probe: impl Fn(&Path) -> Option<String>,
+    probe: impl Fn(&Path) -> R,
     refreshed: impl Fn(Option<&ClaudeIdentity>, &LaunchedServer) -> bool,
-) -> (Vec<Drift>, bool) {
+) -> (Check, bool) {
+    let probe = |p: &Path| -> Probe { probe(p).into() };
     let claude = record.claude;
     let mut changed = false;
     let mut found = Vec::new();
+    let mut timed_out = Vec::new();
     for server in &mut record.servers {
-        let Some(installed) = probe(&server.binary) else {
-            continue;
+        let installed = match probe(&server.binary) {
+            Probe::Version(v) => v,
+            Probe::Unreadable => continue,
+            // #13370: a timeout is "could not verify", never "no drift".
+            Probe::TimedOut(budget) => {
+                timed_out.push((server.name.clone(), server.binary.clone(), budget));
+                continue;
+            }
         };
         if !is_older(&server.version, &installed) {
             continue;
@@ -492,28 +505,38 @@ pub fn check_record(
             installed,
         });
     }
-    (found, changed)
+    let mut check = Check {
+        drifts: found,
+        unverified: Vec::new(),
+    };
+    for (name, binary, budget) in timed_out {
+        check.push_unverified(record, &name, &binary, UnverifiedReason::TimedOut(budget));
+    }
+    changed |= resolve_unverified(record, probe, &refreshed, &mut check);
+    (check, changed)
 }
 
 /// One prompt's check against the record covering this session.
 ///
-/// What: [`ensure_record`]; a record written just now raises nothing.
-/// Otherwise [`check_record`], saving a refreshed version.
+/// What: [`ensure_record`]; a record written just now raises no drift, only
+/// its timed-out launch probes (#13370). Otherwise [`check_record`], saving a
+/// refreshed version.
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
-/// `a_record_from_another_claude_is_replaced_not_compared`.
-pub fn on_prompt(
+/// `a_record_from_another_claude_is_replaced_not_compared`,
+/// `a_launch_timeout_is_recorded_unverified_and_reported`.
+pub fn on_prompt<R: Into<Probe>>(
     dir: &Path,
     session_id: &str,
     session_name: Option<String>,
     claude: Option<ClaudeIdentity>,
     servers: impl FnOnce() -> Vec<(String, PathBuf)>,
-    probe: impl Fn(&Path) -> Option<String>,
+    probe: impl Fn(&Path) -> R,
     refreshed: impl Fn(Option<&ClaudeIdentity>, &LaunchedServer) -> bool,
-) -> Result<Vec<Drift>, DriftError> {
+) -> Result<Check, DriftError> {
     let (mut record, created) =
         ensure_record(dir, session_id, session_name, claude, servers, &probe)?;
     if created {
-        return Ok(Vec::new());
+        return Ok(launch_check(&record));
     }
     let (found, changed) = check_record(&mut record, &probe, refreshed);
     if changed {
@@ -547,22 +570,27 @@ pub fn end_session(
     }
 }
 
-/// Drifts across every record whose `claude` is still running, for
+/// Findings across every record whose `claude` is still running, for
 /// `tm doctor`; read-only.
 ///
 /// Test: `doctor_skips_a_record_whose_claude_is_gone`,
 /// `a_reconnected_server_clears_the_notice_and_the_row`.
-pub fn live_drifts(
+pub fn live_drifts<R: Into<Probe>>(
     dir: &Path,
     is_live: impl Fn(&ClaudeIdentity) -> bool,
-    probe: impl Fn(&Path) -> Option<String>,
+    probe: impl Fn(&Path) -> R,
     refreshed: impl Fn(Option<&ClaudeIdentity>, &LaunchedServer) -> bool,
-) -> Vec<Drift> {
-    load_records(dir)
+) -> Check {
+    let mut all = Check::default();
+    for mut r in load_records(dir)
         .into_iter()
         .filter(|r| r.claude.as_ref().is_some_and(&is_live))
-        .flat_map(|mut r| check_record(&mut r, &probe, &refreshed).0)
-        .collect()
+    {
+        let (check, _) = check_record(&mut r, &probe, &refreshed);
+        all.drifts.extend(check.drifts);
+        all.unverified.extend(check.unverified);
+    }
+    all
 }
 
 /// Whether `server`'s process under `claude` provably runs the installed

@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
-use axum::http::{HeaderMap, StatusCode, header::ORIGIN};
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -31,6 +31,7 @@ use super::routes::{
     blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
     unknown_instance,
 };
+use super::write_guard::{PlanWriteGuard, require_plan_writer, require_same_origin};
 use super::{AGENTS_APP_NAME, FilesSession, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
@@ -61,10 +62,22 @@ pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 /// public address) would otherwise answer.
 /// What: the GETs (#12453 adds `handoffs`, #12865 `plans`) and the writes,
 /// with [`require_gated_listener`] as a route layer over all of them. The ask
-/// POST and the #12865 plan writes (create, delete, pause, resume) also
-/// carry [`require_same_origin`]; the ask and the create carry a body limit.
-/// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`).
-pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
+/// POST also carries [`require_same_origin`]; the #12865 plan writes (create,
+/// delete, pause, resume) carry [`require_plan_writer`] instead (#13133),
+/// built from `self_origins` and `owner_login`. The ask and the create carry a body
+/// limit.
+/// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`),
+/// `plan_writer_tests::the_tailnet_owner_still_needs_an_origin_to_ask`.
+pub(crate) fn router(
+    self_origins: WriteOrigins,
+    owner_login: Option<Arc<str>>,
+) -> Router<AppState> {
+    // #13133: one guard state for every plan write.
+    let plan_guard = PlanWriteGuard {
+        origins: self_origins.clone(),
+        owner_login,
+    };
+    let plan_write = || from_fn_with_state(plan_guard.clone(), require_plan_writer);
     Router::new()
         .route("/api/console/assistants", get(list_handler))
         .route("/api/console/assistants/{id}/turns", get(turns_handler))
@@ -77,41 +90,28 @@ pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
             "/api/console/assistants/{id}/ask",
             post(ask_handler)
                 .layer(DefaultBodyLimit::max(MAX_ASK_BODY_BYTES))
-                .route_layer(from_fn_with_state(
-                    self_origins.clone(),
-                    require_same_origin,
-                )),
+                .route_layer(from_fn_with_state(self_origins, require_same_origin)),
         )
-        // #12865: the plan routes; every write needs the same-origin guard.
+        // #12865: the plan routes. #13133: the writes take the plan-write guard.
         .route(
             "/api/console/assistants/{id}/plans",
             get(plans::list_handler).merge(
                 post(plans::create_handler)
                     .layer(DefaultBodyLimit::max(plans::MAX_PLAN_BODY_BYTES))
-                    .route_layer(from_fn_with_state(
-                        self_origins.clone(),
-                        require_same_origin,
-                    )),
+                    .route_layer(plan_write()),
             ),
         )
         .route(
             "/api/console/assistants/{id}/plans/{plan_id}",
-            delete(plans::delete_handler).route_layer(from_fn_with_state(
-                self_origins.clone(),
-                require_same_origin,
-            )),
+            delete(plans::delete_handler).route_layer(plan_write()),
         )
         .route(
             "/api/console/assistants/{id}/plans/{plan_id}/pause",
-            post(plans::pause_handler).route_layer(from_fn_with_state(
-                self_origins.clone(),
-                require_same_origin,
-            )),
+            post(plans::pause_handler).route_layer(plan_write()),
         )
         .route(
             "/api/console/assistants/{id}/plans/{plan_id}/resume",
-            post(plans::resume_handler)
-                .route_layer(from_fn_with_state(self_origins, require_same_origin)),
+            post(plans::resume_handler).route_layer(plan_write()),
         )
         .route_layer(from_fn(require_gated_listener))
 }
@@ -137,42 +137,6 @@ async fn require_gated_listener(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Refuse with `403` a write whose `Origin` is missing or not the console's own.
-///
-/// Why: #11748 item 6. The router-wide write guard admits a POST with no
-/// `Origin` (for `curl` and `tm`); a model run from the browser page must
-/// name its origin.
-/// What: the `Origin` must be present and trusted by [`WriteOrigins`]:
-/// loopback, a bound self-origin, or (#11749, `--tailscale`) this node's
-/// MagicDNS origin. The per-listener guards have already pinned it to this
-/// listener's own authority.
-/// Test: `ask_with_a_foreign_origin_is_403`, `ask_with_no_origin_is_403`
-/// (`tests/assistants_ask.rs`).
-async fn require_same_origin(
-    State(self_origins): State<WriteOrigins>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let verdict = match req.headers().get(ORIGIN).map(|v| v.to_str()) {
-        None => Err("missing"),
-        Some(Err(_)) => Err("not UTF-8"),
-        Some(Ok(o)) if self_origins.trusts(o) => Ok(()),
-        Some(Ok(_)) => Err("not this console"),
-    };
-    if let Err(reason) = verdict {
-        warn!(
-            reason,
-            path = req.uri().path(),
-            "assistants: refused a write whose Origin is {reason}"
-        );
-        return error(
-            StatusCode::FORBIDDEN,
-            "a write needs the console's own Origin header",
-        );
-    }
-    next.run(req).await
-}
-
 /// The ask body.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -189,6 +153,9 @@ struct AskBody {
     /// [`valid_client_surface`] and refused, never forwarded, when it fails.
     #[serde(default)]
     client_surface: Option<String>,
+    /// #13525: `"digest"` or absent; any other value is refused, never forwarded.
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// Longest `client_surface` accepted; the longest known value is 6 bytes.
@@ -232,7 +199,8 @@ struct AskLog {
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
 /// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
-/// "client_surface"?:"…"}` in; `200 {"instance","answer","files"}` out,
+/// "client_surface"?:"…", "kind"?:"digest"}` in (#13525: `digest` alone is
+/// accepted and forwarded); `200 {"instance","answer","files"}` out,
 /// `files` naming what the ask saved into that thread's store (#12832 Dc4).
 /// `thread_key` (#12453) names the window
 /// thread; it is forwarded to the daemon. `client_surface` (#12945) is
@@ -297,7 +265,8 @@ pub(crate) async fn ask_handler(
         peer_login = %login,
         peer_node = %node,
         // #12453: whether this ask went to the daemon as the owner's.
-        owner = origin.is_some(),
+        // #13140: `chat` is an origin too, so only `cli` counts.
+        owner = super::owner_origin::is_owner(origin),
         owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
@@ -311,10 +280,14 @@ pub(crate) async fn ask_handler(
 /// The ask itself; records its outcome in `log`.
 ///
 /// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
-/// is `true` only when `origin` was set, i.e. the daemon ran the ask as the
-/// owner's, with its write tools (#13193).
+/// is `true` only when `origin` is `cli`, i.e. the daemon ran the ask as the
+/// owner's, with its write tools (#13193); a `chat` ask is `false` (#13140).
+/// #13525: plus `drafts`, the engine's reply drafts unchanged, only when it
+/// sent some.
 /// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
-/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `ask_passes_the_engines_drafts_through_unchanged` (`tests/assistants_ask.rs`).
 async fn ask(
     state: &AppState,
     raw_id: &str,
@@ -397,13 +370,16 @@ async fn ask(
     let socket = socket_path_in(&data_dir, &id);
     let limits = state.assistants_ask_limits;
     // #13193: read before `origin` moves into the dial; the reply names it.
-    let owner = origin.is_some();
+    // #13140: `chat` is an origin too, so only `cli` counts.
+    let owner = super::owner_origin::is_owner(origin);
     let pending = ask_socket_with_surface(
         &socket,
         &parsed.question,
         files_session.as_ref(),
         parsed.thread_key.as_deref(),
         parsed.client_surface.as_deref(),
+        // #13525: checked by `parse_question`; only `digest` gets this far.
+        parsed.kind.as_ref().map(|_| super::AskKind::Digest),
         origin,
         limits,
     );
@@ -411,9 +387,13 @@ async fn ask(
         Ok(answered) => {
             log.outcome = "answer";
             // #13193: additive `owner` says whether the ask ran with the owner's write tools.
-            let body = json!({
+            let mut body = json!({
                 "instance": id, "answer": answered.answer, "files": answered.files, "owner": owner
             });
+            // #13525: the reply drafts pass through unchanged; none, no key.
+            if !answered.drafts.is_empty() {
+                body["drafts"] = json!(answered.drafts);
+            }
             Json(body).into_response()
         }
         Err(failure) => {
@@ -463,7 +443,8 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
 /// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
 /// `ask_with_a_bad_thread_id_is_400_before_the_daemon`,
 /// `ask_with_a_bad_thread_key_is_400`,
-/// `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+/// `ask_with_a_bad_client_surface_is_400_and_never_dials`,
+/// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
 fn parse_question(
     body: Result<Bytes, Refusal>,
 ) -> Result<(AskBody, Option<FilesSession>), Refusal> {
@@ -472,7 +453,10 @@ fn parse_question(
         (
             StatusCode::BAD_REQUEST,
             "bad_body",
-            format!("the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\"}}: {e}"),
+            format!(
+                "the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\", \
+                 \"kind\"?: \"digest\"}}: {e}"
+            ),
         )
     })?;
     if parsed.question.trim().is_empty() {
@@ -522,6 +506,14 @@ fn parse_question(
                 "client_surface must be 1 to {MAX_CLIENT_SURFACE_LEN} lower-case ASCII letters, \
                  digits, `_` or `-`"
             ),
+        ));
+    }
+    // #13525: the page may ask for a digest turn and nothing else.
+    if parsed.kind.as_deref().is_some_and(|k| k != "digest") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_kind",
+            "kind must be \"digest\" or absent".into(),
         ));
     }
     Ok((parsed, files_session))

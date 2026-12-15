@@ -227,7 +227,7 @@ def notify(argv):
         sys.exit(2)
     mid = msg_id(text)
     print(f"queued-local {mid}: appended to {messages_path()}, delivery unconfirmed (not yet acked by the "
-          f"Architect; do not resend; check: pm_intake.py receipt {mid})")
+          f"Architect; do not resend; check: trusty-architect-inbox receipt {mid})")  # #13477: the Rust verb
 
 
 def append_read_back(path, line):

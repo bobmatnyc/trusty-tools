@@ -19,6 +19,7 @@
 //! degrade / project-scope coverage in `tests/manager_inference.rs`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -27,7 +28,7 @@ use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use trusty_common::inference::{ChatMessage, ChatRequest};
 
-use super::inference::{MANAGER_MAX_TOKENS, MANAGER_TEMPERATURE};
+use super::inference::MANAGER_TEMPERATURE;
 use super::status::{PortfolioStatusResponse, load_portfolio_status, rollup_of};
 use crate::daemon::error::DaemonError;
 use crate::daemon::state::DaemonState;
@@ -36,6 +37,26 @@ use crate::daemon::state::DaemonState;
 const GENERATED_BY_LLM: &str = "llm";
 /// `generated_by` marker for the deterministic templated fallback.
 const GENERATED_BY_FALLBACK: &str = "deterministic_fallback";
+
+/// Ceiling on the digest's single chat call (#13490).
+///
+/// Why: the call had no bound, so a stalled provider held the request open
+/// forever; a local model legitimately takes about 90 s. 120 s sits below the
+/// client's 130 s `CHAT_REQUEST_TIMEOUT`, so the daemon answers its own 502
+/// fallback before the client hangs up.
+/// What: wraps `adapter.chat` in [`tokio::time::timeout`]; an elapsed bound is a
+/// failed call — [`DigestOutcome::Failed`], error `inference_failed`.
+/// Test: `a_stalled_provider_degrades_to_the_failed_fallback_13490`.
+pub const DIGEST_CHAT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// `max_tokens` on the digest's single chat call (#13490).
+///
+/// Why: at the shared 900-token cap a local thinking model spent every token
+/// reasoning over a 13k-token snapshot and wrote no narrative.
+/// What: 4096 covers that reasoning plus ~300 narrative tokens with headroom;
+/// the other manager calls keep `MANAGER_MAX_TOKENS`.
+/// Test: `the_digest_requests_the_thinking_budget_13490`.
+pub const DIGEST_MAX_TOKENS: u32 = 4096;
 
 /// Query parameters for `GET /api/v1/manager/digest`.
 ///
@@ -308,7 +329,7 @@ pub async fn digest_op(
     let scope_label = scope.label();
 
     // Resolve a live adapter; no provider → deterministic fallback (503).
-    let (model, adapter) = match state.manager_state().inference().resolve() {
+    let (model, adapter) = match state.manager_state().inference().resolve_for_digest() {
         Ok(pair) => pair,
         Err(unavailable) => {
             return Ok(DigestOutcome::Unavailable(DigestResponse {
@@ -325,11 +346,12 @@ pub async fn digest_op(
 
     // Issue exactly ONE chat call; any failure degrades to the fallback (502).
     let mut request = ChatRequest::new(model.clone(), build_digest_messages(&scope_label, &scoped));
-    request.max_tokens = Some(MANAGER_MAX_TOKENS);
+    request.max_tokens = Some(DIGEST_MAX_TOKENS);
     request.temperature = Some(MANAGER_TEMPERATURE);
 
-    match adapter.chat(&request).await {
-        Ok(response) => match response.first_text().filter(|t| !t.trim().is_empty()) {
+    // #13490: bound the call; a stalled provider degrades to the 502 fallback.
+    match tokio::time::timeout(DIGEST_CHAT_TIMEOUT, adapter.chat(&request)).await {
+        Ok(Ok(response)) => match response.first_text().filter(|t| !t.trim().is_empty()) {
             Some(narrative) => Ok(DigestOutcome::Generated(DigestResponse {
                 scope: scope_label,
                 generated_by: GENERATED_BY_LLM,
@@ -339,18 +361,38 @@ pub async fn digest_op(
                 error: None,
                 message: None,
             })),
-            None => Ok(digest_call_failed(
-                scope_label,
-                scoped,
-                "provider returned an empty narrative",
-            )),
+            None => {
+                // #13490: name the cause (e.g. `length`); never the response text.
+                let finish_reason = response
+                    .choices
+                    .first()
+                    .and_then(|c| c.finish_reason.as_deref())
+                    .unwrap_or("none");
+                tracing::warn!(
+                    finish_reason = %finish_reason,
+                    "manager digest got an empty narrative; using the deterministic fallback"
+                );
+                Ok(digest_call_failed(
+                    scope_label,
+                    scoped,
+                    "provider returned an empty narrative",
+                ))
+            }
         },
-        Err(e) => {
+        Ok(Err(e)) => {
             tracing::warn!("manager digest inference call failed: {e}");
             Ok(digest_call_failed(
                 scope_label,
                 scoped,
                 "inference call failed",
+            ))
+        }
+        Err(_elapsed) => {
+            tracing::warn!("manager digest inference call exceeded {DIGEST_CHAT_TIMEOUT:?}");
+            Ok(digest_call_failed(
+                scope_label,
+                scoped,
+                "inference call timed out",
             ))
         }
     }

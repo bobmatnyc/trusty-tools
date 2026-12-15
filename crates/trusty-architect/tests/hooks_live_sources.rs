@@ -57,6 +57,15 @@ impl World {
         t.replace("<PROJ>", &self.proj)
             .replace("<W>", &self.ws)
             .replace("<OWNER>", OWNER)
+            // #13477: the frozen pm_cursor.py named `pm_intake.py`; the port names the Rust binary.
+            .replace(
+                "ack with pm_intake.py ack <id>",
+                "ack with trusty-architect-inbox ack <id>",
+            )
+            .replace(
+                "`pm_intake.py push-due --mark`",
+                "`trusty-architect-inbox push-due --mark`",
+            )
     }
 }
 

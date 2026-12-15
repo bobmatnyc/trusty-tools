@@ -9,10 +9,10 @@
 //! first `ta` on `PATH`. [`render_plist`] writes `ta plan run` with
 //! `RunAtLoad`, `KeepAlive` on a failed exit, and the home, `PATH`,
 //! assistants root and (when set) ask data directory, which
-//! [`choose_data_dir`] takes from the live ask agents' plists
-//! ([`ask_agent_data_dirs`]). [`install`] writes
+//! [`choose_root`] (#13141) and [`choose_data_dir`] take from the live ask
+//! agents' plists ([`ask_agent_roots`], [`ask_agent_data_dirs`]). [`install`] writes
 //! the plist under `<home>/Library/LaunchAgents/` and nothing else; loading
-//! it (`launchctl bootstrap`) is the operator's step.
+//! it is `super::load` (#13141), run by `install-agent --load`.
 //! Test: `super::tests::agent_tests` — the whole module;
 //! `tests/plan_cli.rs` (`install_agent_writes_the_plist_under_home_only`).
 
@@ -102,6 +102,20 @@ fn ask_prefix() -> String {
 /// no agents.
 /// Test: `tests/plan_runner.rs` (`install_agent_takes_the_live_ask_agents_data_dir`).
 pub fn ask_agent_data_dirs(home: &Path) -> std::io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
+    ask_agent_env(home, DATA_DIR_ENV)
+}
+
+/// Every ask agent plist with the `TA_ASSISTANTS_DIR` it sets (`None`: the
+/// default root), sorted by path.
+/// Test: `tests/plan_runner.rs` (`install_agent_takes_the_live_ask_agents_root`).
+pub fn ask_agent_roots(home: &Path) -> std::io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
+    // #13141: the runner must read the plan stores the ask daemons use.
+    ask_agent_env(home, crate::assistants::ASSISTANTS_DIR_ENV)
+}
+
+/// Every ask agent plist with the path its `EnvironmentVariables` sets for
+/// `key`, sorted by path; a missing directory is no agents.
+fn ask_agent_env(home: &Path, key: &str) -> std::io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
     let dir = home.join("Library/LaunchAgents");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -115,7 +129,7 @@ pub fn ask_agent_data_dirs(home: &Path) -> std::io::Result<Vec<(PathBuf, Option<
         let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
         if name.starts_with(&prefix) && name.ends_with(".plist") {
             let body = std::fs::read_to_string(&path)?;
-            found.push((path, plist_string(&body, DATA_DIR_ENV).map(PathBuf::from)));
+            found.push((path, plist_string(&body, key).map(PathBuf::from)));
         }
     }
     found.sort();
@@ -157,6 +171,28 @@ pub fn choose_data_dir(
             dir.display()
         ));
     }
+    choose_agreed("data dir", flag.map(Path::to_path_buf).or(env), live)
+}
+
+/// The assistants root the runner's plist sets (#13141).
+///
+/// What: as [`choose_data_dir`] with no flag: `env` is the installer's own
+/// explicit `TA_ASSISTANTS_DIR`. `Ok(None)` means use the default root.
+/// Test: `tests/plan_runner.rs` (`install_agent_takes_the_live_ask_agents_root`).
+pub fn choose_root(
+    env: Option<PathBuf>,
+    live: &[(PathBuf, Option<PathBuf>)],
+) -> Result<Option<PathBuf>, String> {
+    choose_agreed("assistants root (TA_ASSISTANTS_DIR)", env, live)
+}
+
+/// The value the live ask agents agree on for `what`, checked against
+/// `chosen`; `Err` names the conflict.
+fn choose_agreed(
+    what: &str,
+    chosen: Option<PathBuf>,
+    live: &[(PathBuf, Option<PathBuf>)],
+) -> Result<Option<PathBuf>, String> {
     let shown = |d: &Option<PathBuf>| {
         d.as_ref()
             .map_or("the default".to_string(), |p| p.display().to_string())
@@ -170,14 +206,13 @@ pub fn choose_data_dir(
             .map(|(p, d)| format!("{} uses {}", p.display(), shown(d)))
             .collect();
         return Err(format!(
-            "the ask agents disagree on the data dir: {}",
+            "the ask agents disagree on the {what}: {}",
             each.join("; ")
         ));
     }
-    let chosen = flag.map(Path::to_path_buf).or(env);
     match dirs.first() {
         Some(&theirs) if chosen.is_some() && chosen != *theirs => Err(format!(
-            "data dir {} differs from the live ask agents' data dir ({})",
+            "{what} {} differs from the live ask agents' {what} ({})",
             shown(&chosen),
             shown(theirs)
         )),

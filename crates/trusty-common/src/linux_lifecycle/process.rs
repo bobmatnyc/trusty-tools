@@ -58,6 +58,7 @@ pub struct PinnedProcess {
 
 impl PinnedProcess {
     /// `pidfd_open(pid)`. `Ok(None)` when no such process exists.
+    /// Test: `stop_waits_for_pid_exit_not_socket_close` (pidfd turns readable on exit).
     pub(crate) fn open(pid: u32) -> Result<Option<Self>, LifecycleError> {
         let raw_pid = libc::pid_t::try_from(pid).map_err(|_| LifecycleError::Io {
             context: format!("pid {pid} out of range"),
@@ -83,12 +84,18 @@ impl PinnedProcess {
         // SAFETY: `raw_fd` was just returned by pidfd_open and is owned by no
         // one else; OwnedFd takes sole ownership and closes it on drop.
         let owned = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-        let fd = AsyncFd::with_interest(owned, Interest::READABLE).map_err(|source| {
-            LifecycleError::Io {
+        // #13443: tokio 1.53 deprecates the safe constructors (RUSTSEC-2026-0386).
+        // SAFETY: `owned` is the sole owner of an open pidfd, and the AsyncFd
+        // takes it by value, so nothing else can close or replace that fd while
+        // the AsyncFd lives: the private `fd` field is only read via `get_ref`,
+        // never `get_mut`/`into_inner`. `OwnedFd::as_raw_fd` is stable per call.
+        let fd = unsafe { AsyncFd::register_with_interest(owned, Interest::READABLE) }.map_err(
+            |err| LifecycleError::Io {
                 context: format!("register pidfd of {pid}"),
-                source,
-            }
-        })?;
+                // Converting drops the returned OwnedFd, closing the pidfd.
+                source: io::Error::from(err),
+            },
+        )?;
         Ok(Some(Self { pid, fd }))
     }
 
@@ -139,6 +146,8 @@ impl PinnedProcess {
     /// What: awaits readability of the pidfd, which the kernel raises on exit.
     /// A readiness event is re-checked with `poll`, so only a real exit ends
     /// the wait early.
+    /// Test: `stop_waits_for_pid_exit_not_socket_close`,
+    /// `stop_returns_stopped_promptly_after_a_clean_exit`.
     pub(crate) async fn wait_exit(&self, limit: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + limit;
         loop {

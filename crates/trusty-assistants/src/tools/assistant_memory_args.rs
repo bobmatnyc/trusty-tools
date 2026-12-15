@@ -10,6 +10,10 @@ use super::operation;
 use crate::assistants::memory_policy::MemoryPolicy;
 use serde_json::{Value, json};
 
+/// The start of a forget error for a drawer the own palace does not hold;
+/// `ask::memory_forget` reads it as "not found" (#13439).
+pub(crate) const NOT_IN_PALACE: &str = "refused: that drawer is not in this assistant's palace";
+
 pub(super) fn arguments(
     policy: &MemoryPolicy,
     name: &str,
@@ -249,40 +253,45 @@ pub(super) fn write_plan(raw: &Value) -> Result<WritePlan, String> {
 impl WritePlan {
     /// The plain statement of what a stored write did, for the tool result.
     ///
-    /// What: names the new drawer, the slot (a slot write replaces that
-    /// slot's earlier fact) or "no earlier fact was replaced", the drawers
-    /// `removed`, or left for the ask turn's end (#13152), and the expiry the caller named or "no expiry was set".
-    /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`.
-    pub(super) fn outcome(&self, drawer: &str, removed: bool) -> String {
+    /// Why: #13439 — the model repeated this text to the owner, so drawer ids
+    /// and slot names reached the reply; the ids stay in the result's own
+    /// fields for a request for details.
+    /// What: says the fact was saved, whether it replaces an earlier version
+    /// (a slot write does) or sits beside it, whether its earlier versions
+    /// were `removed` or are left for the ask turn's end (#13152), and the
+    /// expiry the caller named or none. No drawer, id, slot or palace term;
+    /// it ends with how to word the reply.
+    /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`,
+    /// `crate::ask::tests::memory_write_tests::a_saved_fact_result_reads_plainly_and_keeps_the_id_apart`.
+    pub(super) fn outcome(&self, removed: bool) -> String {
         let mut out = match &self.slot {
-            Some(slot) => format!(
-                "Stored as drawer {drawer} in slot `{slot}`; it replaces any earlier fact in \
-                 that slot."
-            ),
-            None if self.replaces.is_empty() => format!(
-                "Added as new drawer {drawer}. No earlier fact was replaced; any earlier \
-                 version is still stored beside it."
-            ),
-            None => format!("Added as new drawer {drawer}."),
+            Some(_) => "Saved. It replaces any earlier version of this fact.".to_string(),
+            None if self.replaces.is_empty() => "Saved as a new fact. No earlier version was \
+                 replaced; any earlier version is still kept beside it."
+                .to_string(),
+            None => "Saved.".to_string(),
         };
         if !self.replaces.is_empty() && !removed {
-            // #13152: the ask turn's end removes them, one drawer at most.
-            out.push_str(&format!(
-                " Earlier drawer {} is removed when this turn ends; if this turn names more \
-                 than one drawer to remove, none is removed and the owner is asked.",
-                self.replaces.join(", ")
-            ));
+            // #13152: the ask turn's end removes them, one at most.
+            out.push_str(
+                " The earlier version is removed after your reply, and a line then tells the \
+                 owner whether that worked, so do not say it is removed; if this turn names \
+                 more than one memory to remove, none is removed and the owner is asked.",
+            );
         } else if !self.replaces.is_empty() {
-            out.push_str(&format!(
-                " Removed earlier drawer {}.",
-                self.replaces.join(", ")
-            ));
+            out.push_str(" The earlier version was removed.");
         }
         match &self.expiry {
-            Some(at) => out.push_str(&format!(" Expires at {at}.")),
-            None => out.push_str(" No expiry was set."),
+            Some(at) => out.push_str(&format!(" It expires at {at}.")),
+            None => out.push_str(" It does not expire."),
         }
-        out.push_str(" Tell the user only what this result states.");
+        // #13439: plain words, one confirmation; ids only on request.
+        out.push_str(PLAIN_REPLY);
         out
     }
 }
+
+/// How the model words a memory reply to the owner (#13439).
+const PLAIN_REPLY: &str = " Tell the owner in plain words what you saved, once. \
+     Do not mention drawers, ids, slots, palaces or tools unless the owner asks for details; the \
+     ids are in this result.";

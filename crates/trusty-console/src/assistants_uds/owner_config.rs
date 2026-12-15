@@ -11,6 +11,8 @@
 //! when set and not blank, wins over its key. Both values must resolve, and the
 //! token file path must be absolute after a leading `~/` is expanded;
 //! otherwise there is no owner config and no ask is ever the owner's.
+//! #13133: the tailnet plan writes need the owner login only, so
+//! [`OwnerConfig::load_settings`] also yields the login on its own.
 //! Test: `owner_token_tests::config_*`.
 
 use std::path::{Path, PathBuf};
@@ -46,6 +48,29 @@ pub struct AssistantsSection {
     /// The owner token file; a leading `~/` is the home directory.
     #[serde(default)]
     pub owner_token_file: Option<String>,
+}
+
+/// What one read of the owner settings yields (#13133).
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct OwnerSettings {
+    /// The owner-ask config: login and token file, or `None`.
+    pub ask: Option<OwnerConfig>,
+    /// The owner login alone, for the tailnet plan writes; `None` when unset
+    /// or blank. It never needs the token file.
+    pub plan_login: Option<String>,
+}
+
+impl std::fmt::Debug for OwnerSettings {
+    // #13070: the login stays out of logs and panics.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnerSettings")
+            .field("ask", &self.ask)
+            .field(
+                "plan_login",
+                &self.plan_login.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 /// The resolved owner settings: both are present, or there is no owner.
@@ -96,12 +121,21 @@ impl OwnerConfig {
         section: &AssistantsSection,
         home: Option<&Path>,
     ) -> Option<Self> {
-        let login = non_blank(env_login).or(non_blank(section.owner_login.as_deref()))?;
+        let login = Self::resolve_login(env_login, section)?;
         let file = non_blank(env_token_file).or(non_blank(section.owner_token_file.as_deref()))?;
         Some(Self {
-            login: login.to_owned(),
+            login,
             token_file: token_path(file, home)?,
         })
+    }
+
+    /// The owner login alone: the env value when not blank, else the config
+    /// key; `None` when both are missing or blank (#13133).
+    /// Test: `owner_token_tests::config_login_alone_resolves_for_plan_writes`.
+    pub fn resolve_login(env_login: Option<&str>, section: &AssistantsSection) -> Option<String> {
+        non_blank(env_login)
+            .or(non_blank(section.owner_login.as_deref()))
+            .map(str::to_owned)
     }
 
     /// Read the config file at `path` and resolve it against the env values.
@@ -116,6 +150,22 @@ impl OwnerConfig {
         env_login: Option<&str>,
         env_token_file: Option<&str>,
     ) -> Option<Self> {
+        Self::load_settings_at(path, home, env_login, env_token_file).ask
+    }
+
+    /// [`Self::load_at`], plus the owner login on its own, from one read.
+    ///
+    /// Why: #13133 — a plan write needs the owner login, never the token
+    /// file an ask needs.
+    /// What: the ask config as [`Self::resolve`], the login as
+    /// [`Self::resolve_login`]. A broken file counts as empty, as in [`Self::load_at`].
+    /// Test: `owner_token_tests::config_login_alone_resolves_for_plan_writes`.
+    pub fn load_settings_at(
+        path: &Path,
+        home: Option<&Path>,
+        env_login: Option<&str>,
+        env_token_file: Option<&str>,
+    ) -> OwnerSettings {
         let file = match trusty_common::crate_config::load_at::<ConsoleConfigFile>(path) {
             Ok(file) => file.unwrap_or_default(),
             Err(e) => {
@@ -123,14 +173,25 @@ impl OwnerConfig {
                 ConsoleConfigFile::default()
             }
         };
-        Self::resolve(env_login, env_token_file, &file.assistants, home)
+        OwnerSettings {
+            ask: Self::resolve(env_login, env_token_file, &file.assistants, home),
+            plan_login: Self::resolve_login(env_login, &file.assistants),
+        }
     }
 
     /// [`Self::load_at`] on `~/.trusty-tools/trusty-console/config.yaml` and
     /// the process environment, once at startup.
     pub fn load() -> Option<Self> {
-        let path = trusty_common::crate_config::crate_config_path(CONFIG_CRATE)?;
-        Self::load_at(
+        Self::load_settings().ask
+    }
+
+    /// [`Self::load_settings_at`] on the console's config file and the
+    /// process environment, once at startup (#13133).
+    pub fn load_settings() -> OwnerSettings {
+        let Some(path) = trusty_common::crate_config::crate_config_path(CONFIG_CRATE) else {
+            return OwnerSettings::default();
+        };
+        Self::load_settings_at(
             &path,
             dirs::home_dir().as_deref(),
             std::env::var(OWNER_LOGIN_ENV).ok().as_deref(),

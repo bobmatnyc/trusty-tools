@@ -26,6 +26,7 @@ button:focus-visible { outline: 3px solid #754725; outline-offset: 3px; }
 .secondary { background: transparent; color: #68361d; border-color: #cdb6a4; }
 .secondary:hover { background: #f1e7da; }
 #retry { margin-top: 8px; }
+#open-architect { margin-top: 8px; }
 output { display: block; text-align: center; }
 output:not(:empty) { margin-top: 8px; }
 #offline p, #online p { margin: 0 0 8px; overflow-wrap: anywhere; }

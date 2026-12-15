@@ -87,8 +87,12 @@ class Assistant:
         reply: str = "",
         viz: Optional[dict[str, Any]] = None,
         thread_id: Optional[str] = None,
+        kind: Optional[str] = None,
     ) -> str:
-        """Add a turn; a ``turn_id`` given with a ``reply`` is a finished history turn."""
+        """Add a turn; a ``turn_id`` given with a ``reply`` is a finished history turn.
+
+        #13525: ``kind`` is the ask kind the page asked for (``"digest"``), kept for the console ask.
+        """
         turn_id = turn_id or "turn_" + secrets.token_hex(8)
         with self._lock:
             if turn_id in self._turns:
@@ -102,6 +106,7 @@ class Assistant:
                 "reply": reply,
                 "viz": viz,
                 "thread": thread_id,  # #12617: the thread whose file records this turn
+                "kind": kind,  # #13525
             }
         return turn_id
 
@@ -110,6 +115,12 @@ class Assistant:
         with self._lock:
             turn = self._turns.get(turn_id)
             return None if turn is None else turn["thread"]
+
+    def kind_of(self, turn_id: str) -> Optional[str]:
+        """#13525: the turn's ask kind; None for an ordinary ask or an unknown turn."""
+        with self._lock:
+            turn = self._turns.get(turn_id)
+            return None if turn is None else turn.get("kind")
 
     def text_of(self, turn_id: str) -> str:
         with self._lock:

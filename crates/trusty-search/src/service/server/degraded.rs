@@ -479,6 +479,40 @@ pub(super) fn embedder_unavailable_from(
     ))
 }
 
+/// The 503 for a semantic query whose vector lane cannot run (#13406).
+///
+/// Why: the semantic stage is vector-only, so an embedder-mismatched index
+/// (#10664), or one with no store, no query vector or no chunk vectors, cannot
+/// answer it, and an empty `200` would read as "nothing matched".
+/// What: `VectorLaneBlocked` → `503 vector_lane_blocked`, the body
+/// `search_similar` answers, built from `gate`. `VectorLaneUnavailable` →
+/// `503 vector_unavailable` with its `reason` and `retryable: true` (a store,
+/// an embedder or an embed pass can each supply what is missing), the #5068
+/// family. `None` for any other error.
+/// Test: `search_semantic_refuses_a_vector_blocked_index`,
+/// `a_semantic_query_over_chunks_with_no_vectors_is_503_not_an_empty_page`.
+pub(super) fn vector_lane_refusal_from(
+    e: &anyhow::Error,
+    gate: &crate::core::indexer::vector_gate::VectorGate,
+) -> Option<(StatusCode, Json<serde_json::Value>)> {
+    if let Some(fault) = e.downcast_ref::<crate::core::indexer::VectorLaneUnavailable>() {
+        return Some((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "error": "vector_unavailable",
+                "reason": fault.reason,
+                "index_id": fault.index_id,
+                "retryable": true,
+                "message": fault.to_string(),
+            })),
+        ));
+    }
+    let fault = e.downcast_ref::<crate::core::indexer::VectorLaneBlocked>()?;
+    let (status, body) =
+        super::routing::vector_lane_blocked(&fault.index_id, gate, "a semantic search");
+    Some((status, Json(body)))
+}
+
 /// Verdict for an ingest whose contribution is durable but not yet merged into
 /// the serving graph (#5505).
 ///

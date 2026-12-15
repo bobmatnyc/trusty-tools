@@ -2,7 +2,8 @@
 //!
 //! Why: an event turn carries untrusted input (arriving mail) and an unknown
 //! origin is not trusted either, so neither may reach a write, a send or a
-//! proposal, whatever the instance's `[grants]` say. `Cli`, `Mcp`, `Plan` and
+//! proposal, whatever the instance's `[grants]` say; #13461: nor may a
+//! non-owner console (`chat`) turn. `Cli`, `Mcp`, `Plan` and
 //! a turn with no origin keep the registry they had before this change. No
 //! MCP server runs and no account is bound; the registry is built over an
 //! empty tool set. The system prompt follows the registry: an event turn's
@@ -36,6 +37,7 @@ use crate::ask::{
     WEB_SEARCH_TOOL_NAME, system_prompt, turn_prompt, turn_prompt_in,
 };
 use crate::assistants::AssistantHome;
+use crate::tasks::TASK_LISTS_TOOL_NAME;
 
 /// The tools a full registry holds with no `[grants]` row.
 const UNGRANTED: &[&str] = &[
@@ -50,6 +52,8 @@ const UNGRANTED: &[&str] = &[
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
+    // #13437: the read-only native task lists.
+    TASK_LISTS_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
@@ -73,6 +77,8 @@ const READS: &[&str] = &[
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
+    // #13437: read class, so an event turn keeps it.
+    TASK_LISTS_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.
@@ -215,6 +221,24 @@ async fn a_plan_turn_registry_is_unchanged() {
 async fn a_turn_with_no_origin_keeps_todays_registry() {
     assert_eq!(scope_for(None), ToolScope::Full);
     assert_unchanged(None);
+}
+
+/// #13461: a non-owner console turn (`chat`) gets the read-only set an event
+/// turn gets, grants or not, and no saved-file read; a turn with no origin
+/// keeps the full set (#12975 PR 2).
+#[tokio::test]
+async fn a_chat_turn_gets_the_read_only_tool_scope() {
+    let chat = Some(AskOrigin::Chat);
+    assert_eq!(scope_for(chat), ToolScope::ReadOnly);
+    assert_ne!(scope_for(chat), scope_for(None));
+    assert_read_only(AskOrigin::Chat).await;
+    for granted in [false, true] {
+        let names = names_for(chat, granted);
+        assert!(
+            !names.iter().any(|n| n == "read_saved_markdown"),
+            "granted={granted}: {names:?}"
+        );
+    }
 }
 
 /// A stand-in tool; only its name matters.
@@ -375,6 +399,7 @@ async fn an_event_thread_is_read_only_whatever_the_origin() {
         Some(AskOrigin::Mcp),
         Some(AskOrigin::Plan),
         Some(AskOrigin::Event),
+        Some(AskOrigin::Chat),
         Some(AskOrigin::Unknown),
         None,
     ];
@@ -605,7 +630,7 @@ fn recall_name() -> String {
 /// `okg_search` receives it.
 fn palace() -> String {
     format!(
-        "Facts the owner told you earlier live in your memory palace. Call `{}` for them \
+        "Facts the owner told you earlier live in your memory. Call `{}` for them \
          before `{OKG_SEARCH_TOOL_NAME}`, and before you say you do not know.\n",
         recall_name()
     )
@@ -661,8 +686,10 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 
 /// The system prompt exactly as `ask/mod.rs` built it at 2fa2f34224, copied
 /// verbatim, except #13178's one change: the static "Apart from ..., your
-/// tools are read-only" line is now "You cannot run commands.", and #12795's:
-/// "you cannot edit an existing file" became the `replace` revise sentence;
+/// tools are read-only" line is now "You cannot run commands.", #12795's:
+/// "you cannot edit an existing file" became the `replace` revise sentence,
+/// and #13439's: the memory-wording rule follows the Primary OKG line and
+/// `about_me` is for "memory settings", not "palace";
 /// the pin for `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
@@ -670,6 +697,7 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
+         {memory_words}\
          You cannot run commands.\n\
          The one way to save a file is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
          draft or save a document, save it with that tool (markdown text only, never a \
@@ -677,7 +705,7 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          document, pass its title or OKG path as `source`: the tool copies the document's own \
          text. Never retype or paraphrase a document into `content`; `content` is only for \
          text you wrote.\n\
-         For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
+         For your model, tools, limits or memory settings, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
          For a local Trusty service or its health, call `service_directory`; do not guess.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
@@ -722,6 +750,10 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
          asked to schedule something, and never more than one.\n",
+        // #13439: describe memory in plain words only.
+        memory_words = "In your reply, describe your memory in plain words: never name a \
+         palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
+         plain words of its result.\n",
         // #12981: the instructions of this home's own skills; empty when none.
         skills = crate::ask::skills::skills_prompt(home),
         instructions = instructions.trim_end(),

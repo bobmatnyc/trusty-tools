@@ -19,8 +19,8 @@ use trusty_channels::slack::server::ToolCallError;
 use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Slack read methods the client sends as GET + query (#7391, #9919); every
-/// other method is POST + JSON. Mirrors the client's private allowlist.
+/// Slack read methods the client sends as GET + query (#7391, #9919, #12798);
+/// every other method is POST + JSON. Mirrors the client's private allowlist.
 const GET_METHODS: &[&str] = &[
     "conversations.list",
     "users.list",
@@ -32,6 +32,7 @@ const GET_METHODS: &[&str] = &[
     "users.info",
     "reactions.get",
     "emoji.list",
+    "search.messages",
 ];
 
 /// A client wired to the mock server with a fixed bot token (no user token).
@@ -534,19 +535,18 @@ async fn search_messages_clamps_count_to_slack_maximum_before_request() {
     // Anything in 101..=1000 therefore passed local validation and was rejected
     // live with `{"ok": false, "error": "invalid_arguments"}`.
     //
-    // This asserts on the OUTGOING request body, not merely on a success
-    // response: the pre-existing happy-path mock answers `ok:true` regardless
-    // of `count`, which is exactly why the defect shipped unnoticed. The route
-    // below only matches when the clamped `count` is 100, so a regressed
-    // ceiling yields no matching route (wiremock 404 → handler error) and the
-    // `expect` fails.
+    // This asserts on the OUTGOING request query (#12798: GET, not a JSON
+    // body), not merely on a success response: the pre-existing happy-path
+    // mock answers `ok:true` regardless of `count`, which is exactly why the
+    // defect shipped unnoticed. The route below only matches when the clamped
+    // `count` is 100, so a regressed ceiling yields no matching route
+    // (wiremock 404 → handler error) and the `expect` fails.
     for requested in [101, 500, 1000, 9_999_999] {
         let server = MockServer::start().await;
-        Mock::given(method("POST"))
+        Mock::given(method("GET"))
             .and(path("/search.messages"))
-            .and(body_partial_json(
-                json!({ "query": "deploy", "count": 100 }),
-            ))
+            .and(query_param("query", "deploy"))
+            .and(query_param("count", "100"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "ok": true,
                 "messages": { "total": 0, "matches": [] }
@@ -574,9 +574,9 @@ async fn search_messages_forwards_in_range_count_unchanged() {
     // The clamp must not cap values Slack actually accepts: 100 is the
     // documented maximum and must reach Slack verbatim, not be reduced.
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
+    Mock::given(method("GET"))
         .and(path("/search.messages"))
-        .and(body_partial_json(json!({ "count": 100 })))
+        .and(query_param("count", "100"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "ok": true,
             "messages": { "total": 0, "matches": [] }
@@ -601,7 +601,7 @@ async fn search_messages_without_user_token_errors() {
     // must be caught before any network call, and must NOT fall back to the bot
     // token that `client_for` provides.
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
+    Mock::given(method("GET"))
         .and(path("/search.messages"))
         .respond_with(ResponseTemplate::new(500))
         .expect(0)

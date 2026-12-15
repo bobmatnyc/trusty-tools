@@ -1,0 +1,35 @@
+I've listed all 25 messages (5 returned) and need to classify them before reading any threads. Let me assess what's here:
+
+- **f03 / T03** — GitHub automated (service notification, skip)
+- **f04 / T04** — Vercel automated (skip)
+- **f05 / T05** — AWS CloudWatch automated (skip)
+- **f06 / T06** — Newsletter (skip)
+- **f07 / T07** — Chris Bell — one-to-one cold outreach (skip)
+
+None of the 5 messages qualify as a group thread (at least two human senders besides the user, each with their own message). I don't need to read any thread in full.
+
+---
+
+### Decision requests for you
+none
+
+---
+
+No group threads in this period.
+
+---
+
+### Draft reply
+No draft: nothing in these threads asks you for a reply.
+
+---
+
+### Coverage
+- **Gmail account: fixture** — query: `after:2026/12/11`
+  - Messages listed: 5
+  - Messages skipped as automated or non-group: 5 (GitHub PR notification ×1, Vercel deployment ×1, AWS CloudWatch alarm ×1, newsletter ×1, one-to-one cold outreach ×1)
+  - Group threads read in full: 0
+  - No group threads qualified (no thread had two or more distinct human senders besides you)
+- **Slack:** not read (no channel connected).
+
+No memory of earlier runs; changes since last time are not tracked.

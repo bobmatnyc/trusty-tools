@@ -328,10 +328,11 @@ pub(crate) async fn global_search_report(
         branch_files: None,
         branch_boost: SearchQuery::default_branch_boost(),
         branch: None,
-        // Cross-project fan-out is code-shaped by convention; per-tool
+        // #11349: the fan-out takes no `mode`, so it runs as `All` (no
+        // file-type penalty), as an unset per-index query does. Per-tool
         // search_text / search_data callers use the per-index endpoint
         // directly and carry their own `mode` in the request body.
-        mode: crate::core::indexer::SearchMode::default(),
+        mode: crate::core::indexer::SearchMode::All,
         // Cross-project fan-out keeps the downrank default (issue #74); a
         // caller that wants archived chunks gone uses the per-index endpoint
         // with `exclude_archived: true`.

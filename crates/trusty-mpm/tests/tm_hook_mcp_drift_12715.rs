@@ -8,6 +8,8 @@
 //! replaces between `tm hook --turn-task` prompts. The fix-round tests (H1-H4)
 //! run the hooks under a fake `claude` — `/bin/bash` linked as `claude` — so
 //! the hook identifies its `claude` and the fake server is that `claude`'s child.
+//! #13370: every hook runs under a roomy probe budget (`BUDGET_ENV`); the
+//! timeout tests replace the server with one that never answers `--version`.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_mcp_drift_12715::`.
 
 use crate::common;
@@ -15,6 +17,16 @@ use crate::common;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The env var naming the hook's `--version` probe budget, in milliseconds.
+const BUDGET_ENV: &str = "TRUSTY_MPM_MCP_PROBE_BUDGET_MS";
+
+/// #13370: the budget every test runs under, so a loaded host never times a
+/// fast fake server out; the timeout tests override it with [`TIGHT_BUDGET_MS`].
+const ROOMY_BUDGET_MS: &str = "60000";
+
+/// #13370: a budget the never-answering fake server always outlives.
+const TIGHT_BUDGET_MS: &str = "200";
 
 /// The `--version`/`serve` body of a fake server reporting `version`.
 fn server_script(version: &str) -> String {
@@ -24,11 +36,22 @@ fn server_script(version: &str) -> String {
     )
 }
 
+/// A fake server whose `--version` does not answer for 30 s, past any budget
+/// the tests set: the probe times out on every host, loaded or idle.
+fn hung_script(version: &str) -> String {
+    format!("#!/bin/sh\nsleep 30\necho 'trusty-browser-mcp {version}'\n")
+}
+
 /// Install (by rename) a `trusty-fake-mcp` whose `--version` prints `version`.
 fn install(bin: &Path, version: &str) {
+    install_body(bin, &server_script(version));
+}
+
+/// Install (by rename) a `trusty-fake-mcp` with the script `body`.
+fn install_body(bin: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     let tmp = bin.join(".new");
-    std::fs::write(&tmp, server_script(version)).expect("write fake server");
+    std::fs::write(&tmp, body).expect("write fake server");
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     std::fs::rename(&tmp, bin.join("trusty-fake-mcp")).expect("rename");
 }
@@ -78,6 +101,8 @@ fn hook_env<'a>(cmd: &'a mut Command, f: &Fixture, config: bool) -> &'a mut Comm
         .env("PATH", path_env(f))
         .env("CLAUDE_PROJECT_DIR", &f.project)
         .env("TRUSTY_MPM_SOCKET", f.home.path().join("no-daemon.sock"))
+        // #13370: a 1.5 s default budget times out under parallel load.
+        .env(BUDGET_ENV, ROOMY_BUDGET_MS)
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("TRUSTY_MPM_CONFIG_DIR")
         .env_remove("TMUX_PANE")
@@ -103,8 +128,15 @@ fn prompt_payload(f: &Fixture, session: &str) -> serde_json::Value {
 
 /// One prompt through `tm hook --turn-task`, not under a `claude`; stdout.
 fn prompt_with(f: &Fixture, session: &str, config: bool) -> String {
+    prompt_budget(f, session, config, ROOMY_BUDGET_MS)
+}
+
+/// [`prompt_with`] under a probe budget of `budget_ms`.
+fn prompt_budget(f: &Fixture, session: &str, config: bool, budget_ms: &str) -> String {
     let mut cmd = common::tm_command_in(f.home.path());
-    hook_env(&mut cmd, f, config).args(["hook", "--turn-task"]);
+    hook_env(&mut cmd, f, config)
+        .env(BUDGET_ENV, budget_ms)
+        .args(["hook", "--turn-task"]);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -330,4 +362,44 @@ fn a_backdated_install_keeps_the_notice() {
     assert_eq!(notice(&read(&out, "1")), None, "launch");
     let text = notice(&read(&out, "2")).expect("the old server is still stale");
     assert!(text.contains("running 0.7.0"), "{text}");
+}
+
+// #13370: a `--version` probe that times out at the next prompt is reported as
+// "could not verify", never passed as "no drift".
+#[test]
+fn a_probe_timeout_at_the_next_prompt_raises_a_could_not_verify_notice() {
+    let f = fixture();
+    install(&f.bin, "0.7.0");
+    assert_eq!(prompt_with(&f, "s-13370a", true).trim(), "", "launch");
+    install_body(&f.bin, &hung_script("0.11.0"));
+    let stdout = prompt_budget(&f, "s-13370a", true, TIGHT_BUDGET_MS);
+    let text = notice(&stdout).expect("a could-not-verify notice, not a silent pass");
+    for needle in ["`trusty-browser`", "could not verify", "within 200 ms"] {
+        assert!(text.contains(needle), "notice lacks {needle}: {text}");
+    }
+}
+
+// #13370: a probe that times out at launch is neither a notice-free launch nor
+// a server dropped from the record: the next prompt still reports it.
+#[test]
+fn a_probe_timeout_at_launch_is_reported_and_not_recorded_as_a_pass() {
+    let f = fixture();
+    install_body(&f.bin, &hung_script("0.7.0"));
+    let launch = prompt_budget(&f, "s-13370b", true, TIGHT_BUDGET_MS);
+    let text = notice(&launch).expect("the launch timeout is reported");
+    for needle in ["`trusty-browser`", "could not verify", "within 200 ms"] {
+        assert!(
+            text.contains(needle),
+            "launch notice lacks {needle}: {text}"
+        );
+    }
+    install(&f.bin, "0.11.0");
+    let next = notice(&prompt_with(&f, "s-13370b", true)).expect("still unverified, not cached");
+    for needle in [
+        "`trusty-browser`",
+        "could not read the version it launched with",
+        "0.11.0 is installed",
+    ] {
+        assert!(next.contains(needle), "next notice lacks {needle}: {next}");
+    }
 }

@@ -51,6 +51,9 @@ pub mod inbound_fake;
 // #9923: the daemon side of the Socket Mode inbound source (P6); no route.
 #[cfg(feature = "channels")]
 pub mod socket_mode;
+// #13417: the channel router's daemon env (a DM to an assistant); no route.
+#[cfg(feature = "channels")]
+pub mod channel_router;
 // #9843: the FRONT gate's answer — launch or deny the withheld runtime.
 mod front_gate_answer;
 pub mod inproject;

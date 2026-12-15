@@ -110,6 +110,8 @@ include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
+http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
 with any URL removed, and a `next` step. A leftover attachment of
@@ -183,7 +185,10 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
 | `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
+| `page_timing` | Reports how the leased page renders: navigation, paint, largest contentful paint, interaction and layout-shift timings. Read-only: it never clicks, types, navigates or reloads. Settings are data: `kinds`, `window_ms` (0 to 30000), `max_entries` (1 to 200), `focus_emulation` (default false; true lets a hidden tab draw for the window, then restores it) and `trace_id`. `drawn` false names `hidden_tab`, `debugger_busy` or `background_load`. `page` is origin plus path; elements are tag names. See DOC-97 section 5. |
 | `browser_release` | Releases a lease taken with `browser_select`. |
+
+Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` ships; the click-path explorer and the API crawler are planned.
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
 

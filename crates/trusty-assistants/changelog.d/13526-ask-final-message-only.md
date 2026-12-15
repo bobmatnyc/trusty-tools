@@ -1,0 +1,3 @@
+Fixed
+
+- `ta ask` prints only the model's final message (#13526). Text the model wrote beside a tool call in an earlier round ("Let me read a sample...") no longer leads the answer; it is logged at debug level as `ask: interim model text left out of the answer`. A turn with no Slack tool offered and none called no longer gets the no-Slack line for a message count that only the question ties to Slack; an answer sentence that itself names a Slack result still gets it. The no-Slack and `[unverified]` lines appear only when what they describe happened, as the answer's last paragraph before a closing `thread-name:` line.

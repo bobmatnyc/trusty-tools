@@ -96,6 +96,11 @@ pub enum AskError {
     #[error("the pending action could not be read, so the answer was withheld: {0}")]
     PendingAction(String),
 
+    /// #13350: the owner's decline reply could not be recorded or was
+    /// refused; the proposal is unchanged and no model ran.
+    #[error("{0}")]
+    Decline(String),
+
     /// Any other loop failure, including an inference error.
     #[error("the agent loop failed: {0}")]
     Loop(#[source] AgentLoopError),

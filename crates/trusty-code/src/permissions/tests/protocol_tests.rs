@@ -143,6 +143,7 @@ async fn respond_resolves_a_pending_request() {
         events: Some(Arc::clone(&events) as Arc<dyn PermissionEvents>),
         root: None,
         delegator: None,
+        pm_guard: None,
     };
     let gate = ctx.gate_for(
         Arc::new(agent_with_permissions("permissions:\n  bash: ask\n")),

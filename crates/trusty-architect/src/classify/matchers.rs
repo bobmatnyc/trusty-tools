@@ -331,7 +331,7 @@ fn hit_your_limit(s: &[char]) -> bool {
 }
 
 /// `ERROR.search(line)`: `Traceback|API Error`.
-// #12294 C4a: `Error: Exit code N` is a session's own command result, no longer scraped.
+// #13398, #12294 C4a: `Error: Exit code N` is a session's own command result, no longer scraped.
 pub(crate) fn is_error(line: &str) -> bool {
     ["Traceback", "API Error"].iter().any(|m| line.contains(m))
 }

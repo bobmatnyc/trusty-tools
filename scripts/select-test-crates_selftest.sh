@@ -385,6 +385,20 @@ echo 'codesign --force --sign - "$APP"' >"${SR}/scripts/sign.sh"
 echo 'codesign --force --sign - "$APP"' >"${SR}/scripts/sub/sign.sh"
 echo 'codesign --force --sign - "$APP"' >"${SR}/scripts/sign.txt"
 echo 'echo "no signing here"' >"${SR}/scripts/nosign.sh"
+# #12648: launchd label scan scope — a Makefile, *.sh, *.plist or *.yml outside
+# a skipped directory, naming a com.trusty. / com.bobmatnyc. token.
+mkdir -p "${SR}/crates/bystander/macos" "${SR}/docs"
+# The label prefixes are joined at runtime: the trusty-common launchd scan reads this
+# script too, and a literal stray label here would trip it.
+LBL_T="com"".trusty."
+LBL_B="com"".bobmatnyc."
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/scripts/label.sh"
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/scripts/label.txt"
+echo "label: ${LBL_B}stray-fixture" >"${SR}/.github/workflows/label.yml"
+printf "install:\n\tlaunchctl bootstrap gui/501 %sstray-fixture\n" "${LBL_T}" >"${SR}/crates/bystander/Makefile"
+echo "<key>Label</key><string>${LBL_T}stray-fixture</string>" >"${SR}/crates/bystander/macos/agent.plist"
+echo "launchctl bootstrap gui/501 ${LBL_T}stray-fixture" >"${SR}/crates/bystander/tests/label.sh"
+echo "label: ${LBL_T}stray-fixture" >"${SR}/docs/label.yml"
 (cd "${SR}" && git init -q . && git config user.email selftest@example.invalid &&
   git config user.name selftest && git add -A && git commit -qm base) >/dev/null 2>&1
 
@@ -443,6 +457,34 @@ trusty-code-gui
 trusty-console
 trusty-mpm
 trusty-search" "$(cd "${SR_NOCOMMON}" && bash "${SCRIPT}" --files scripts/sign.sh 2>/dev/null)"
+
+# #12648: a build file inside trusty-common's launchd label scan that names a
+# label selects trusty-common, whatever crate (if any) owns the file.
+assert_eq "launchd: scripts/label.sh naming a label -> trusty-common" \
+  "trusty-common" "$(sr_run scripts/label.sh)"
+assert_eq "launchd: .github/workflows/label.yml naming a label -> trusty-common" \
+  "trusty-common" "$(sr_run .github/workflows/label.yml)"
+assert_eq "launchd: crates/bystander/Makefile -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(sr_run crates/bystander/Makefile)"
+assert_eq "launchd: crates/bystander/macos/agent.plist -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(sr_run crates/bystander/macos/agent.plist)"
+assert_eq "launchd: scripts/label.txt (not a scanned kind) -> nothing" \
+  "" "$(sr_run scripts/label.txt)"
+assert_eq "launchd: crates/bystander/tests/label.sh (tests/ skipped) -> bystander" \
+  "bystander" "$(sr_run crates/bystander/tests/label.sh)"
+assert_eq "launchd: docs/label.yml (docs/ skipped) -> nothing" \
+  "" "$(sr_run docs/label.yml)"
+assert_eq "launchd: a deleted scripts/gone.sh -> nothing" \
+  "" "$(sr_run scripts/gone.sh)"
+assert_eq "launchd: trusty-common not a workspace member -> all crates" \
+  "bystander
+search-consumer
+trusty-code-gui
+trusty-console
+trusty-mpm
+trusty-search" "$(cd "${SR_NOCOMMON}" && bash "${SCRIPT}" --files scripts/label.sh 2>/dev/null)"
 
 # A canary missing from the workspace fails open rather than testing less.
 SR_NOCANARY="${WORK}/scriptref-nocanary"
@@ -546,6 +588,160 @@ srr git merge -q --no-ff -m "clean merge" "${SRR_P2}"
 SRR_CLEAN="$(cd "${SR_RANGE}" && git rev-parse HEAD)"
 assert_eq "--range <clean-merge>^! -> all crates" \
   "${SR_ALL}" "$(cd "${SR_RANGE}" && bash "${SCRIPT}" --range "${SRR_CLEAN}^!" 2>/dev/null)"
+
+# ---------------------------------------------------------------------------
+# #12648 part 2: rules that read the diff's ADDED lines of a `.rs` file.
+#   R1  an added non-comment line naming a launchd label prefix -> trusty-common
+#   R4  an added line mutating the env AND naming a credential   -> trusty-mpm
+# Removed and unchanged lines never trigger either. R2, R3 (trusty-search
+# source sweeps) and R5, R6 (manifest add/delete) have no rule: their anchor
+# cases pin what the selector answers today, so a later rule shows up here.
+# The label and address strings are built at runtime: the repo's own scans read
+# this file too.
+# ---------------------------------------------------------------------------
+echo "fixture: added-line rules R1 and R4, anchors R2, R3, R5, R6 (#12648 part 2)"
+SR_ADD="${WORK}/addedlines"
+cp -R "${SR}" "${SR_ADD}"
+sa() { (cd "${SR_ADD}" && "$@") >/dev/null 2>&1; }
+TCP_ADDR="127.0.0"".1:7878"
+echo "pub fn old() { let _l = \"${LBL_T}old-fixture\"; }" >"${SR_ADD}/crates/bystander/src/old_label.rs"
+echo 'pub fn old() { std::env::set_var("GH_TOKEN", "x"); }' >"${SR_ADD}/crates/bystander/src/old_cred.rs"
+sr_add_crate() {
+  mkdir -p "${SR_ADD}/crates/$1/src"
+  : >"${SR_ADD}/crates/$1/src/lib.rs"
+  printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$1" >"${SR_ADD}/crates/$1/Cargo.toml"
+}
+sr_add_crate gone
+echo Cargo.lock >>"${SR_ADD}/.git/info/exclude"
+sa git add crates/bystander/src/old_label.rs crates/bystander/src/old_cred.rs crates/gone
+sa git commit -qm "added-line fixture base"
+SA_BASE="$(cd "${SR_ADD}" && git rev-parse HEAD)"
+# sa_range <file> <content> [<file> <content>]... — commit each file's content
+# on top of the base, print the selection for base..head, and rewind.
+sa_range() {
+  local f
+  while [ $# -ge 2 ]; do
+    f="$1"
+    mkdir -p "${SR_ADD}/$(dirname "$f")"
+    printf '%s\n' "$2" >"${SR_ADD}/${f}"
+    sa git add "$f"
+    shift 2
+  done
+  sa git commit -qm change
+  (cd "${SR_ADD}" && bash "${SCRIPT}" --range "${SA_BASE}..HEAD" 2>/dev/null)
+  sa git reset -q --hard "${SA_BASE}"
+}
+
+# R1: an added label literal in a `.rs` file.
+assert_eq "R1: added label literal in a .rs file -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(sa_range crates/bystander/src/lbl.rs "pub fn f() { let _l = \"${LBL_T}stray-fixture\"; }")"
+assert_eq "R1: the second label prefix counts too -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(sa_range crates/bystander/src/lbl.rs "pub fn f() { let _l = \"${LBL_B}stray-fixture\"; }")"
+assert_eq "R1: a label on an added comment line -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/lbl.rs "// ${LBL_T}stray-fixture")"
+assert_eq "R1: an unrelated line added beside an old label -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/old_label.rs "pub fn old() { let _l = \"${LBL_T}old-fixture\"; }
+pub fn another() {}")"
+assert_eq "R1: the label line removed -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/old_label.rs "pub fn old() {}")"
+assert_eq "R1: label in tests/ (the scan skips it) -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/tests/lbl_it.rs "fn t() { let _l = \"${LBL_T}stray-fixture\"; }")"
+assert_eq "R1: label in a *_tests.rs file (the scan skips it) -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/lbl_tests.rs "fn t() { let _l = \"${LBL_T}stray-fixture\"; }")"
+assert_eq "R1: --files has no diff, so no added-line rule -> bystander only" \
+  "bystander" "$(cd "${SR_ADD}" && echo "pub fn f() { let _l = \"${LBL_T}x\"; }" >crates/bystander/src/lbl.rs &&
+    bash "${SCRIPT}" --files crates/bystander/src/lbl.rs 2>/dev/null; rm -f "${SR_ADD}/crates/bystander/src/lbl.rs")"
+echo "pub fn f() { let _l = \"${LBL_T}stray-fixture\"; }" >"${SR_ADD}/crates/bystander/src/lbl.rs"
+assert_eq "R1: --staged, an untracked .rs naming a label -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(cd "${SR_ADD}" && bash "${SCRIPT}" --staged 2>/dev/null)"
+sa git add crates/bystander/src/lbl.rs
+assert_eq "R1: --staged, a staged .rs naming a label -> bystander + trusty-common" \
+  "bystander
+trusty-common" "$(cd "${SR_ADD}" && bash "${SCRIPT}" --staged 2>/dev/null)"
+sa git reset -q --hard "${SA_BASE}"
+rm -f "${SR_ADD}/crates/bystander/src/lbl.rs"
+
+# R4: an added env mutation that names a credential variable.
+assert_eq "R4: added set_var of a *_TOKEN name -> bystander + trusty-mpm" \
+  "bystander
+trusty-mpm" "$(sa_range crates/bystander/src/cred.rs 'pub fn f() { std::env::set_var("GH_TOKEN", "x"); }')"
+assert_eq "R4: an EnvVarGuard on a *_API_KEY name -> bystander + trusty-mpm" \
+  "bystander
+trusty-mpm" "$(sa_range crates/bystander/src/cred.rs 'fn t() { let _g = EnvVarGuard::set("OPENAI_API_KEY", "x"); }')"
+assert_eq "R4: credential mutation in tests/ still counts -> bystander + trusty-mpm" \
+  "bystander
+trusty-mpm" "$(sa_range crates/bystander/tests/cred_it.rs 'fn t() { std::env::set_var("SLACK_BOT_TOKEN", "x"); }')"
+assert_eq "R4: set_var of a non-credential name -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub fn f() { std::env::set_var("HOME_DIR", "x"); }')"
+assert_eq "R4: a *_PAT name is not in MARKERS -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub fn f() { std::env::set_var("GH_PAT", "x"); }')"
+# #13502 shape: the mutation and the credential name sit on different added
+# lines of one file; the rule is per file, not per line.
+assert_eq "R4: mutation and credential name on separate added lines -> bystander + trusty-mpm" \
+  "bystander
+trusty-mpm" "$(sa_range crates/bystander/src/cred.rs 'fn t() { let _s = CredentialSandbox::enter(); }
+const TOKEN: &str = "x";')"
+assert_eq "R4: mutation on one added line, credential name only in another file -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/cred.rs 'fn t() { let _s = CredentialSandbox::enter(); }' crates/bystander/src/other.rs 'const TOKEN: &str = "x";')"
+assert_eq "R4: an added mutation beside an old credential line (not added) -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/old_cred.rs 'pub fn old() { std::env::set_var("GH_TOKEN", "x"); }
+fn t() { let _s = CredentialSandbox::enter(); }')"
+assert_eq "R4: a credential name with no mutation -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/cred.rs 'pub const NAME: &str = "GH_TOKEN";')"
+assert_eq "R4: the credential line removed -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/old_cred.rs 'pub fn old() {}')"
+assert_eq "R4: an unrelated line added beside an old credential line -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/old_cred.rs 'pub fn old() { std::env::set_var("GH_TOKEN", "x"); }
+pub fn another() {}')"
+assert_eq "R4: a credential mutation in a non-.rs file -> nothing" \
+  "" "$(sa_range docs/cred.md 'std::env::set_var("GH_TOKEN", "x");')"
+
+# A rule's crate that is not a workspace member fails open to every crate.
+sa sh -c 'echo "pub fn f() { std::env::set_var(\"GH_TOKEN\", \"x\"); }" >crates/bystander/src/cred.rs && git add crates/bystander/src/cred.rs && git commit -qm cred'
+SA_CRED="$(cd "${SR_ADD}" && git rev-parse HEAD)"
+SA_NOMPM="${WORK}/addedlines-nompm"
+cp -R "${SR_ADD}" "${SA_NOMPM}" && rm -rf "${SA_NOMPM}/crates/trusty-mpm"
+assert_eq "R4: trusty-mpm not a workspace member -> all crates" \
+  "bystander
+gone
+search-consumer
+trusty-code-gui
+trusty-common
+trusty-console
+trusty-search" "$(cd "${SA_NOMPM}" && bash "${SCRIPT}" --range "${SA_BASE}..${SA_CRED}" 2>/dev/null)"
+sa git reset -q --hard "${SA_BASE}"
+sa sh -c "echo 'pub fn f() { let _l = \"${LBL_T}stray-fixture\"; }' >crates/bystander/src/lbl.rs && git add crates/bystander/src/lbl.rs && git commit -qm lbl"
+SA_LBL="$(cd "${SR_ADD}" && git rev-parse HEAD)"
+SA_NOCOMMON="${WORK}/addedlines-nocommon"
+cp -R "${SR_ADD}" "${SA_NOCOMMON}" && rm -rf "${SA_NOCOMMON}/crates/trusty-common"
+assert_eq "R1: trusty-common not a workspace member -> all crates" \
+  "bystander
+gone
+search-consumer
+trusty-code-gui
+trusty-console
+trusty-mpm
+trusty-search" "$(cd "${SA_NOCOMMON}" && bash "${SCRIPT}" --range "${SA_BASE}..${SA_LBL}" 2>/dev/null)"
+sa git reset -q --hard "${SA_BASE}"
+
+# Anchors: R2, R3, R5, R6 select nothing beyond the owning crate today.
+assert_eq "anchor R2: a .rs dialing the search daemon over TCP -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/src/dial.rs "pub const A: &str = \"${TCP_ADDR}\";")"
+assert_eq "anchor R3: a UI source under crates/*/ui*/src -> bystander only" \
+  "bystander" "$(sa_range crates/bystander/ui/src/app.js "fetch('http://${TCP_ADDR}/x');")"
+assert_eq "anchor R5: a crate manifest added -> that crate only" \
+  "fresh" "$(sa_range crates/fresh/Cargo.toml '[package]
+name = "fresh"
+version = "0.1.0"
+edition = "2021"' crates/fresh/src/lib.rs 'pub fn x() {}')"
+sa git rm -rq crates/gone
+sa git commit -qm "delete crate"
+assert_eq "anchor R6: a crate manifest deleted -> all crates (fails open)" \
+  "${SR_ALL}" "$(cd "${SR_ADD}" && bash "${SCRIPT}" --range "${SA_BASE}..HEAD" 2>/dev/null)"
+sa git reset -q --hard "${SA_BASE}"
 
 # The literal scan needs git; outside a repo it must fail open, never answer
 # "no reference". Asserted on a path that answers `trusty-mpm` when git works.
@@ -686,6 +882,36 @@ sed 's#^trusty-mcp crates/trusty-memory/src/transport/uds.rs$#no-such-crate crat
 assert_eq "live: SOURCE_READERS non-member crate -> all crates" \
   "$(live_run Cargo.lock)" \
   "$(cd "${REPO_ROOT}" && bash "${WORK}/select-test-crates-nonmember.sh" --files crates/trusty-memory/src/transport/uds.rs 2>/dev/null)"
+
+# #12648: build files the launchd label scan reads select trusty-common.
+echo "live: this repo's own launchd label scan scope (#12648)"
+live_has "live: scripts/lib/perf_timer_gate.sh -> trusty-common" \
+  trusty-common scripts/lib/perf_timer_gate.sh
+live_has "live: trusty-mpm supervisor plist -> trusty-common" \
+  trusty-common crates/trusty-mpm/deploy/supervisor/com.trusty.mpm.supervisor.plist
+# Drift guard: the selector's copy of the scan scope equals what
+# crates/trusty-common/src/launchd_labels/tests.rs walks and extracts.
+LAUNCHD_TESTS="${REPO_ROOT}/crates/trusty-common/src/launchd_labels/tests.rs"
+selector_list() {
+  sed -n "s/^$1=\"\\(.*\\)\"\$/\\1/p" "${SCRIPT}" | tr ' ' '\n' | grep . | sort
+}
+scan_skips="$(awk '/^fn collect_scannable_files/ { f = 1 } f && /matches!\(/ { m = 1 } m { print } m && /\) \{/ { exit }' \
+  "${LAUNCHD_TESTS}" | grep -oE '"[^"]+"' | tr -d '"' | sort)"
+scan_names="$(awk '/let is_build_or_deploy/ { on = 1 } on { print } on && /;/ { exit }' "${LAUNCHD_TESTS}" |
+  sed -nE 's/.*== "([^"]+)".*/\1/p; s/.*ends_with\("([^"]+)"\).*/*\1/p' | sort)"
+scan_prefixes="$(grep -E 'const PREFIXES: &\[&str\]' "${LAUNCHD_TESTS}" | grep -oE '"[^"]+"' | tr -d '"' | sort)"
+if [ "$(printf '%s\n' "${scan_skips}" | grep -c .)" -ge 5 ] &&
+  [ "$(printf '%s\n' "${scan_names}" | grep -c .)" -ge 4 ] &&
+  [ "$(printf '%s\n' "${scan_prefixes}" | grep -c .)" -ge 2 ]; then
+  assert_eq "drift guard: LAUNCHD_SCAN_SKIP_DIRS == collect_scannable_files skips" \
+    "${scan_skips}" "$(selector_list LAUNCHD_SCAN_SKIP_DIRS)"
+  assert_eq "drift guard: LAUNCHD_SCAN_NAMES == collect_scannable_files kinds" \
+    "${scan_names}" "$(selector_list LAUNCHD_SCAN_NAMES)"
+  assert_eq "drift guard: LAUNCHD_SCAN_PREFIXES == extract_labels PREFIXES" \
+    "${scan_prefixes}" "$(selector_list LAUNCHD_SCAN_PREFIXES)"
+else
+  fail "drift guard: could not read the launchd scan scope from ${LAUNCHD_TESTS}"
+fi
 
 echo
 echo "${CASES} cases, ${FAILURES} failures"

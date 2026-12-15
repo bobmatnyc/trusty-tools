@@ -37,12 +37,13 @@ const SURFACES: [ClientSurface; 8] = [
 ];
 
 /// Every origin a request can carry, none included.
-const ORIGINS: [Option<AskOrigin>; 6] = [
+const ORIGINS: [Option<AskOrigin>; 7] = [
     None,
     Some(AskOrigin::Cli),
     Some(AskOrigin::Mcp),
     Some(AskOrigin::Plan),
     Some(AskOrigin::Event),
+    Some(AskOrigin::Chat),
     Some(AskOrigin::Unknown),
 ];
 
@@ -131,7 +132,7 @@ async fn about_me_reports_the_asks_model_and_turn() {
     .unwrap();
     let llm = Arc::new(Scripted::new(vec![
         tool_call(ABOUT_ME_TOOL_NAME, json!({})),
-        text("done"),
+        text("here it is"),
     ]));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
@@ -141,7 +142,7 @@ async fn about_me_reports_the_asks_model_and_turn() {
         .ask("hi")
         .await
         .unwrap();
-    assert_eq!(answer, "done");
+    assert_eq!(answer, "here it is");
     let tool_reply = llm.requests()[1]
         .messages
         .iter()
@@ -216,6 +217,7 @@ async fn origin_never_fills_the_client_surface_slot() {
             Some(AskOrigin::Mcp) => "mcp",
             Some(AskOrigin::Plan) => "plan",
             Some(AskOrigin::Event) => "event",
+            Some(AskOrigin::Chat) => "chat",
             Some(AskOrigin::Unknown) => "unknown",
         };
         assert_eq!(turn["origin"], expected, "{out}");
@@ -469,7 +471,9 @@ fn the_system_prompt_points_at_about_me() {
     let tmp = tempfile::tempdir().unwrap();
     let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
     assert!(
-        prompt.contains("For your model, tools, limits or palace, call `about_me`; do not guess."),
+        prompt.contains(
+            "For your model, tools, limits or memory settings, call `about_me`; do not guess."
+        ),
         "{prompt}"
     );
     assert!(!prompt.contains(crate::agents::FALLBACK_MODEL), "{prompt}");

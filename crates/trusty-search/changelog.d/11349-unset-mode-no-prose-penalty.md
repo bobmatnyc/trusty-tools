@@ -1,0 +1,2 @@
+Fixed
+- A search that sets no `mode` no longer applies the `code` file-type penalty (prose 0.1x, data 0.2x) or drops prose and data hits, for any query intent; Usage and BugDebt queries used to keep it. A request body without `mode`, the all-index fan-out and the UI search now run as `all`. An explicit `mode: "code"` behaves as before. The MCP `mode` descriptors no longer declare a `"code"` default (#11349).

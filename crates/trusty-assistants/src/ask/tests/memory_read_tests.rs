@@ -12,7 +12,7 @@
 
 #![cfg(unix)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -20,7 +20,9 @@ use trusty_code::mcp::composed_name;
 
 use super::connector_scope_tests::{fixture, global, home};
 use super::{Scripted, text, tool_call};
-use crate::ask::AskEngine;
+use crate::ask::memory_read::READ_FAILED;
+use crate::ask::tool_fence::fenced_body;
+use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
 
 /// The server name.
@@ -32,8 +34,11 @@ const PALACE_READS: &[&str] = &[
     "memory_list",
     "kg_query",
     "kg_list_subjects",
-    "palace_info",
 ];
+
+/// A palace-probing read that takes `palace` but reads no memory; not offered
+/// (#13470).
+const PALACE_PROBES: &[&str] = &["palace_info"];
 
 /// Reads that cross palaces: `memory_recall_all` and `palace_list` by design,
 /// and the two prompt-fact reads, which gather facts from every palace.
@@ -49,6 +54,7 @@ fn memory_server(dir: &Path) -> super::connector_scope_tests::Fixture {
     let tools: Vec<&str> = PALACE_READS
         .iter()
         .chain(CROSS_PALACE_READS)
+        .chain(PALACE_PROBES)
         .copied()
         .collect();
     fixture(dir, "memory", &tools)
@@ -209,4 +215,420 @@ async fn an_unresolvable_own_palace_refuses_every_memory_read() {
         "",
         "a memory read ran without an own palace"
     );
+}
+
+/// A stdio `trusty-memory` stand-in whose every `tools/call` is answered by
+/// the JSON-RPC error `{CODE}` / `{MESSAGE}`; each request line is logged to
+/// `{CALLS}`. Same handshake as `connector_scope_tests`' fixture.
+const REFUSING_SCRIPT: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  rest=${line#*\"id\":}
+  id=${rest%%[!0-9]*}
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}}\n' "$id"
+      ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{TOOLS}]}}\n' "$id"
+      ;;
+    *'"method":"tools/call"'*)
+      printf '%s\n' "$line" >> '{CALLS}'
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":{CODE},"message":"{MESSAGE}"}}\n' "$id"
+      ;;
+  esac
+done
+"#;
+
+/// A refusing fixture on disk: its script and its `tools/call` log.
+struct Refusing {
+    script: PathBuf,
+    calls: PathBuf,
+}
+
+impl Refusing {
+    /// The `tools/call` lines the server received.
+    fn calls(&self) -> String {
+        std::fs::read_to_string(&self.calls).unwrap_or_default()
+    }
+}
+
+/// A `trusty-memory` fixture under `dir` serving the palace reads and
+/// answering every call with JSON-RPC error `code` / `message`, the way the
+/// installed daemon answers a read of a palace that does not exist (#13470).
+fn refusing_server(dir: &Path, code: i64, message: &str) -> Refusing {
+    let script = dir.join("refusing-memory.sh");
+    let calls = dir.join("refusing-memory.calls");
+    let listed: Vec<String> = PALACE_READS
+        .iter()
+        .chain(CROSS_PALACE_READS)
+        .chain(PALACE_PROBES)
+        .map(|t| {
+            format!(
+                r#"{{"name":"{t}","description":"fixture tool","inputSchema":{{"type":"object","properties":{{}}}}}}"#
+            )
+        })
+        .collect();
+    let body = REFUSING_SCRIPT
+        .replace("{CALLS}", &calls.display().to_string())
+        .replace("{TOOLS}", &listed.join(","))
+        .replace("{CODE}", &code.to_string())
+        .replace("{MESSAGE}", message);
+    // #10248: no write fd to the stub in this process.
+    trusty_common::exec_stub::write_executable(&script, &body).expect("write fixture");
+    std::process::Command::new(&script)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("warm the fixture");
+    Refusing { script, calls }
+}
+
+/// Home `home-a` under `dir` whose own palace is `a-notes`.
+fn home_with_own_palace(dir: &Path) -> AssistantHome {
+    let a = home(dir, "home-a");
+    std::fs::write(a.config_path(), "[memory]\npalace = \"a-notes\"\n").unwrap();
+    a
+}
+
+/// Run one ask whose model makes each of `calls`; the text of every tool
+/// message the model was sent back, in call order.
+async fn tool_replies(
+    home: AssistantHome,
+    servers: &Path,
+    calls: &[(String, Value)],
+) -> Vec<String> {
+    let mut script: Vec<_> = calls
+        .iter()
+        .map(|(name, args)| tool_call(name, args.clone()))
+        .collect();
+    script.push(text("ok"));
+    let llm = Arc::new(Scripted::new(script));
+    AskEngine::new(home, llm.clone())
+        .with_mcp_config(servers)
+        .ask("what do you remember about me?")
+        .await
+        .expect("the ask answers");
+    llm.requests()
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Why: #13470 criterion 1 and 3 — an assistant that has never saved has no
+/// palace, and the installed daemon answers a read of it with `-32004 palace
+/// not found`. The model must see an empty result, not an error it then
+/// reports as "the palace ID is being rejected"; only reads reach the server,
+/// so the read creates nothing.
+#[tokio::test]
+async fn a_read_of_an_own_palace_not_yet_created_finds_no_memories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = refusing_server(tmp.path(), -32004, "palace not found: a-notes");
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let calls = vec![
+        (
+            composed_name(MEMORY, "memory_recall"),
+            json!({ "query": "my plans" }),
+        ),
+        (composed_name(MEMORY, "memory_list"), json!({})),
+    ];
+
+    let replies = tool_replies(a, &servers, &calls).await;
+
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    for reply in &replies {
+        assert!(
+            reply.contains(r#""results":[]"#),
+            "not an empty result: {reply}"
+        );
+        assert!(
+            !reply.contains("palace not found"),
+            "the error leaked: {reply}"
+        );
+    }
+    assert_eq!(
+        received(&memory.calls()),
+        [
+            ("memory_recall".to_string(), Some("a-notes".to_string())),
+            ("memory_list".to_string(), Some("a-notes".to_string())),
+        ]
+    );
+}
+
+/// Why: #13470 criterion 2 — with the own palace missing, a read naming
+/// another palace is still refused before the call, so the empty answer can
+/// never come from, or open, any palace but the own one.
+#[tokio::test]
+async fn a_missing_own_palace_never_redirects_a_read_to_another_palace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = refusing_server(tmp.path(), -32004, "palace not found: a-notes");
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let recall = composed_name(MEMORY, "memory_recall");
+    let calls = vec![
+        (
+            recall.clone(),
+            json!({ "palace": "home-b", "query": "plans" }),
+        ),
+        (recall, json!({ "palace": "a-notes", "query": "plans" })),
+    ];
+
+    let replies = tool_replies(a, &servers, &calls).await;
+
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    // #13439: the refusal in plain words; its raw reason is logged.
+    assert!(replies[0].contains("not allowed"), "{}", replies[0]);
+    assert!(!replies[0].contains(r#""results":[]"#), "{}", replies[0]);
+    assert!(replies[1].contains(r#""results":[]"#), "{}", replies[1]);
+    assert_eq!(
+        received(&memory.calls()),
+        [("memory_recall".to_string(), Some("a-notes".to_string()))]
+    );
+}
+
+/// Why: #13470 criterion 5 — only "palace not found" for the own palace reads
+/// as empty. Another palace's absence and any other daemon error still reach
+/// the model as an error; #13439: as the plain read-failed lead, with
+/// the daemon's message in the log only.
+#[tokio::test]
+async fn other_memory_errors_still_reach_the_model_as_errors() {
+    let cases: &[(i64, &str)] = &[
+        (-32004, "palace not found: a-notes-archive"),
+        (-32004, "palace not found: home-b"),
+        (-32603, "internal error: the drawer store is locked"),
+    ];
+    for (code, message) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let memory = refusing_server(tmp.path(), *code, message);
+        let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+        let a = home_with_own_palace(tmp.path());
+        let calls = vec![(
+            composed_name(MEMORY, "memory_recall"),
+            json!({ "query": "plans" }),
+        )];
+
+        let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+
+        assert_eq!(replies.len(), 1, "{message}: {replies:?}");
+        // #13439: an error result in plain words; the raw message is logged.
+        let ids = ["a-notes", "home-b"];
+        let lead = assert_plain_error(&replies[0], flags[0], &ids, message);
+        assert_eq!(lead, READ_FAILED.to_lowercase(), "{message}");
+        assert_logged(&log, message);
+        assert!(
+            !replies[0].contains(r#""results":[]"#),
+            "{message}: {}",
+            replies[0]
+        );
+    }
+}
+
+/// Why: #13470 criterion 4 — palace-probing tools are not offered on an ask;
+/// the model reads memories, it does not inspect or list palaces.
+#[tokio::test]
+async fn palace_probing_tools_are_not_offered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+
+    let offered = ask_with(a, &servers, &[]).await;
+
+    for probe in ["palace_info", "palace_list"] {
+        let name = composed_name(MEMORY, probe);
+        assert!(!offered.contains(&name), "{name} was offered: {offered:?}");
+    }
+}
+
+/// The terms #13439 keeps out of a memory error.
+const INTERNAL_TERMS: &[&str] = &[
+    "palace",
+    "drawer",
+    "okg",
+    "json-rpc",
+    "jsonrpc",
+    "namespace",
+    "trusty-memory",
+    "mcp__",
+    "memory_",
+];
+
+/// Asserts the memory tool error `reply` is plain words only (#13439
+/// criterion 4: the raw detail goes to the log only), and that its tool result was
+/// an error (`is_error`, Fail-Open check 4). The result is one plain
+/// sentence: no "Details" offer, no raw `detail`, no internal term, no
+/// digit (a raw error code), no `id` word and none of `ids`. Returns it,
+/// lowercased, for a test of what it says.
+pub(super) fn assert_plain_error(
+    reply: &str,
+    is_error: bool,
+    ids: &[&str],
+    detail: &str,
+) -> String {
+    assert!(is_error, "not an error result: {reply}");
+    let body = fenced_body(reply).trim();
+    assert!(!body.contains("Details"), "a details offer: {reply}");
+    assert!(
+        !body.contains(detail),
+        "raw `{detail}` in the result: {reply}"
+    );
+    let lower = body.to_lowercase();
+    assert!(lower.ends_with('.'), "not a sentence: {reply}");
+    for term in INTERNAL_TERMS {
+        assert!(!lower.contains(term), "`{term}` in the result: {reply}");
+    }
+    let id_word = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "id" || w == "ids");
+    assert!(!id_word, "an id word in the result: {reply}");
+    assert!(
+        !lower.chars().any(|c| c.is_ascii_digit()),
+        "an error code in the result: {reply}"
+    );
+    for id in ids {
+        assert!(!body.contains(id), "`{id}` in the result: {reply}");
+    }
+    lower
+}
+
+/// Asserts the raw `detail` a memory tool error left out of its result was
+/// logged at its error site (#13439).
+pub(super) fn assert_logged(log: &str, detail: &str) {
+    let logged = log
+        .lines()
+        .any(|l| l.contains("ask: memory tool error") && l.contains(detail));
+    assert!(logged, "`{detail}` not logged:\n{log}");
+}
+
+/// `ask` run under a log capture: its output and, in call order, whether
+/// each memory tool call of it returned an error (#13439 Fail-Open check 4).
+pub(super) async fn with_error_flags<T>(
+    ask: impl std::future::Future<Output = T>,
+) -> (T, Vec<bool>) {
+    let (out, flags, _) = with_error_log(ask).await;
+    (out, flags)
+}
+
+/// [`with_error_flags`], plus the captured log (#13439: the raw details).
+///
+/// What: reads the `ask: tool call` line each call logs with its outcome;
+/// the second dispatcher keeps a sibling test from caching "never" for that
+/// callsite (see `crate::test_env::CaptureWriter`).
+pub(super) async fn with_error_log<T>(
+    ask: impl std::future::Future<Output = T>,
+) -> (T, Vec<bool>, String) {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    let out = ask.await;
+    drop(guard);
+    let log = capture.contents();
+    let flags = log
+        .lines()
+        .filter(|l| l.contains("ask: tool call name=") && l.contains("memory_"))
+        .map(|l| l.contains(" result=error"))
+        .collect();
+    (out, flags, log)
+}
+
+/// Why: #13439 criterion 4 — a memory read the daemon fails, or that the ask
+/// refuses, reached the model as raw text naming the palace and the error
+/// code, and the reply repeated it. Each is now one plain sentence;
+/// the raw reason goes to the log only (#13439).
+#[tokio::test]
+async fn a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = refusing_server(
+        tmp.path(),
+        -32603,
+        "internal error: the drawer store is locked",
+    );
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let recall = composed_name(MEMORY, "memory_recall");
+    let calls = vec![
+        (recall.clone(), json!({ "query": "plans" })),
+        (
+            recall.clone(),
+            json!({ "palace": "home-b", "query": "plans" }),
+        ),
+        (recall, json!({ "namespace": "home-b", "query": "plans" })),
+    ];
+
+    let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    let ids = ["a-notes", "home-b"];
+    let details = ["the drawer store is locked", "home-b", "namespace"];
+    for (n, detail) in details.iter().enumerate() {
+        // #13439: plain words in the result; the raw reason in the log.
+        assert_plain_error(&replies[n], flags[n], &ids, detail);
+        assert_logged(&log, detail);
+    }
+}
+
+/// Why: #13439 criterion 4 — an own palace that cannot be resolved refused
+/// every read with its raw reason; the refusal is now plain words, and the
+/// reason is logged only (#13439). No read reaches the server.
+#[tokio::test]
+async fn an_unresolvable_own_palace_read_leads_plainly_and_logs_the_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    std::fs::write(a.config_path(), "[memory]\npalace = \"../home-b\"\n").unwrap();
+    let calls = vec![(
+        composed_name(MEMORY, "memory_recall"),
+        json!({ "query": "plans" }),
+    )];
+
+    let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_plain_error(
+        &replies[0],
+        flags[0],
+        &["home-a", "home-b"],
+        "cannot be resolved",
+    );
+    assert_logged(&log, "cannot be resolved");
+    assert_eq!(
+        memory.calls(),
+        "",
+        "a memory read ran without an own palace"
+    );
+}
+
+/// The prompt's rule on memory wording (#13439).
+const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: never name a \
+     palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
+     plain words of its result.\n";
+
+/// Why: #13439 (c) — the prompt called memory a "palace", and the model
+/// repeated the word. The offered prompt now holds the memory-wording rule,
+/// and outside that rule never says "palace", on a full and on an event
+/// turn holding `memory_recall`.
+#[test]
+fn the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = home(tmp.path(), "home-a");
+    let loaded = [composed_name(MEMORY, "memory_recall")];
+    for origin in [Some(AskOrigin::Cli), Some(AskOrigin::Event)] {
+        let prompt = turn_prompt(&a, "be brief", origin, &loaded);
+        assert!(prompt.contains(&loaded[0]), "{origin:?}: {prompt}");
+        assert!(prompt.contains(MEMORY_WORDS), "{origin:?}: {prompt}");
+        let rest = prompt.replacen(MEMORY_WORDS, "", 1).to_lowercase();
+        assert!(!rest.contains("palace"), "{origin:?}: {prompt}");
+    }
 }

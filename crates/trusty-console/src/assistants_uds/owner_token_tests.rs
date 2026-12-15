@@ -2,7 +2,7 @@
 //!
 //! What: every refusal case starts from the one passing case and changes one
 //! input, so a check that failed open would turn that case into `Cli` and
-//! fail its assertion.
+//! fail its assertion. #13140: every refusal case is `Chat`, never no origin.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -16,6 +16,8 @@ use super::owner_origin_tests::{TOKEN, TokenFile};
 use crate::tailnet_peer::{AdmittedBy, PeerIdentity};
 
 const OWNER: &str = "owner@example.com";
+/// #13140: what every non-owner arm forwards.
+const CHAT: Option<AskOrigin> = Some(AskOrigin::Chat);
 
 fn tailnet(login: &str, tagged: bool) -> AdmittedBy {
     let peer: SocketAddr = "198.51.100.2:5555".parse().expect("addr");
@@ -151,11 +153,11 @@ fn the_decision_table() {
         ),
     ];
     for (name, admitted, config, hdrs, fact) in cases {
-        assert_eq!(ask_origin(admitted, config, &hdrs), (None, fact), "{name}");
+        assert_eq!(ask_origin(admitted, config, &hdrs), (CHAT, fact), "{name}");
     }
     assert_eq!(
         ask_origin(Some(&no_identity), Some(&owner), &good),
-        (None, OwnerToken::NotChecked)
+        (CHAT, OwnerToken::NotChecked)
     );
 }
 
@@ -170,13 +172,13 @@ fn the_token_file_must_be_usable() {
     let open = TokenFile::new(0o644);
     assert_eq!(
         check(&open.owner()),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "0644"
     );
     let group = TokenFile::new(0o640);
     assert_eq!(
         check(&group.owner()),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "0640"
     );
 
@@ -184,7 +186,7 @@ fn the_token_file_must_be_usable() {
     std::fs::remove_file(&missing.path).expect("rm");
     assert_eq!(
         check(&missing.owner()),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "missing"
     );
 
@@ -193,7 +195,7 @@ fn the_token_file_must_be_usable() {
     let short_owner = short.owner();
     assert_eq!(
         ask_origin(Some(&me), Some(&short_owner), &headers(&["short"])),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "a token under 32 bytes"
     );
 
@@ -204,7 +206,7 @@ fn the_token_file_must_be_usable() {
     };
     assert_eq!(
         check(&as_dir),
-        (None, OwnerToken::Unavailable),
+        (CHAT, OwnerToken::Unavailable),
         "a directory"
     );
 }
@@ -259,6 +261,25 @@ fn config_without_both_values_is_no_owner() {
     }
 }
 
+/// #13133: the owner login alone resolves for the plan writes and leaves the
+/// ask config off; a blank login is no login.
+#[test]
+fn config_login_alone_resolves_for_plan_writes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.yaml");
+    std::fs::write(&path, "assistants:\n  owner_login: ' y@example.com '\n").expect("write");
+    let got = OwnerConfig::load_settings_at(&path, None, None, None);
+    assert_eq!(got.plan_login.as_deref(), Some("y@example.com"));
+    assert_eq!(got.ask, None, "an ask still needs the token file");
+    std::fs::write(&path, "assistants:\n  owner_login: '  '\n").expect("write");
+    assert_eq!(
+        OwnerConfig::load_settings_at(&path, None, None, None).plan_login,
+        None
+    );
+    let env = OwnerConfig::load_settings_at(&path, None, Some("e@example.com"), None);
+    assert_eq!(env.plan_login.as_deref(), Some("e@example.com"));
+}
+
 /// The YAML keys load; an absent file is env-only; a broken file is no owner.
 #[test]
 fn config_file_round_trip_and_broken_file() {
@@ -295,4 +316,59 @@ fn config_debug_redacts_the_login() {
     let file = TokenFile::new(0o600);
     let shown = format!("{:?}", file.owner());
     assert!(!shown.contains(OWNER), "{shown}");
+}
+
+/// #13461 guard: the console never forwards an ask with no origin. Over every
+/// listener mark, owner config and token header the decision can see, the
+/// origin is `cli` or `chat`, and `cli` only for the owner's node with the
+/// token.
+#[test]
+fn every_console_ask_resolves_to_cli_or_chat_never_none() {
+    let file = TokenFile::new(0o600);
+    let open = TokenFile::new(0o644);
+    let configs = [
+        None,
+        Some(file.owner()),
+        Some(open.owner()),
+        Some(OwnerConfig {
+            login: "  ".to_owned(),
+            token_file: file.path.clone(),
+        }),
+    ];
+    let marks = [
+        None,
+        Some(AdmittedBy::Loopback),
+        Some(tailnet(OWNER, false)),
+        Some(tailnet(OWNER, true)),
+        Some(tailnet("other@example.com", false)),
+        Some(AdmittedBy::Tailnet {
+            peer: "198.51.100.2:5555".parse().expect("addr"),
+            identity: None,
+        }),
+    ];
+    let wrong = "f".repeat(TOKEN.len());
+    let header_sets = [
+        headers(&[]),
+        headers(&[TOKEN]),
+        headers(&[&wrong]),
+        headers(&[TOKEN, TOKEN]),
+    ];
+    let mut owner_rows = 0;
+    for config in &configs {
+        for mark in &marks {
+            for hdrs in &header_sets {
+                let (origin, fact) = ask_origin(mark.as_ref(), config.as_ref(), hdrs);
+                assert!(
+                    matches!(origin, Some(AskOrigin::Cli | AskOrigin::Chat)),
+                    "{mark:?} {config:?} -> {origin:?}"
+                );
+                if origin == Some(AskOrigin::Cli) {
+                    assert_eq!(fact, OwnerToken::Accepted);
+                    owner_rows += 1;
+                }
+            }
+        }
+    }
+    // Only the owner's untagged node, the usable token file and the token.
+    assert_eq!(owner_rows, 1);
 }

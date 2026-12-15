@@ -1,0 +1,3 @@
+Fixed
+- `trusty-architect-hooks` now writes the per-turn record (`local/ilio/turns.jsonl`) on Stop through a new `turn-record-stop` data rule, the Rust port of the Architect's `scripts/turn_record.py`, so the Architect's `.claude/settings.json` can name only the router ([#12599](https://github.com/bobmatnyc/trusty-tools/issues/12599))
+- `trusty-architect-session init` removes the `python3 scripts/turn_record.py` Stop hook from `.claude/settings.json` once a router Stop hook is present. It stops with exit 1 and leaves the file unchanged when the file is unreadable, has an unexpected shape, or has no router Stop hook to take over ([#12599](https://github.com/bobmatnyc/trusty-tools/issues/12599))

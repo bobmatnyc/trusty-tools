@@ -1343,3 +1343,109 @@ exit 1
         handle.shutdown().await;
     }
 }
+
+// #12582: the startup probe's first embed may take the whole probe budget; the
+// per-call IPC timeout must not cut it off first.
+#[cfg(unix)]
+mod probe_call_timeout_12582 {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The call timeout every test here hands the client: shorter than the
+    /// probe budget, like the 120 s launchd pin against a 240 s budget.
+    const CALL_TIMEOUT: Duration = Duration::from_secs(2);
+    /// The probe budget (`startup_timeout_secs`), unscaled by host load.
+    const PROBE_BUDGET_SECS: u64 = 6;
+
+    /// A first-spawn config whose probe budget is exactly
+    /// `PROBE_BUDGET_SECS`: `startup_load_scale_max = 1` turns load scaling off.
+    fn probe_config() -> SupervisorConfig {
+        let mut cfg = SupervisorConfig {
+            startup_timeout_secs: PROBE_BUDGET_SECS,
+            ..SupervisorConfig::default()
+        };
+        cfg.recycle.startup_load_scale_max = 1;
+        cfg
+    }
+
+    /// Write `body` as an executable `/bin/sh` stub that first records its
+    /// pid in `<dir>/pid`; returns the guard dir and the stub path.
+    fn write_stub(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let path = dir.path().join("stub-embedderd.sh");
+        let pid_file = dir.path().join("pid");
+        let script = format!("#!/bin/sh\necho $$ > '{}'\n{body}", pid_file.display());
+        crate::exec_stub::write_executable(&path, script).expect("write stub");
+        (dir, path)
+    }
+
+    /// `true` while `pid` exists and is not a zombie (`ps` state `Z`).
+    fn process_running(pid: &str) -> bool {
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .map(|o| {
+                let stat = String::from_utf8_lossy(&o.stdout);
+                let stat = stat.trim();
+                !stat.is_empty() && !stat.starts_with('Z')
+            })
+            .unwrap_or(false)
+    }
+
+    /// Why: a cold python import answered its first embed after the 120 s
+    /// call timeout but inside the 240 s probe budget, and the probe failed
+    /// with "embed call timed out" (#12582).
+    /// What: a stub answers the probe embed after 4 s; the call timeout is
+    /// 2 s and the probe budget 6 s. The spawn must succeed.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial]
+    async fn cold_probe_slower_than_the_call_timeout_still_succeeds() {
+        let (_dir, stub) = write_stub(
+            r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  [ -n "$id" ] || id=1
+  [ "$id" = 1 ] && sleep 4
+  printf '{"jsonrpc":"2.0","result":{"embeddings":[[0.1]]},"id":%s}\n' "$id"
+done
+"#,
+        );
+        let spawned =
+            spawn_child_with_call_timeout(&stub, &probe_config(), SpawnKind::First, CALL_TIMEOUT)
+                .await;
+        let (mut child, _client) = spawned.expect("cold probe within the budget must succeed");
+        let _ = child.kill().await;
+    }
+
+    /// Why: raising the probe's call bound must not let a silent sidecar hang
+    /// the spawn (#12582 error arm).
+    /// What: a stub that never replies fails at the 6 s probe budget, not
+    /// before it and not much after, and its process is gone afterwards.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial]
+    async fn silent_sidecar_fails_at_the_probe_budget_and_is_killed() {
+        let (dir, stub) = write_stub("exec sleep 600\n");
+        let started = Instant::now();
+        let spawned =
+            spawn_child_with_call_timeout(&stub, &probe_config(), SpawnKind::First, CALL_TIMEOUT)
+                .await;
+        let elapsed = started.elapsed();
+        let err = spawned.err().expect("a silent sidecar must fail the probe");
+        let budget = Duration::from_secs(PROBE_BUDGET_SECS);
+        assert!(
+            elapsed >= budget - Duration::from_millis(500) && elapsed < budget * 2,
+            "probe must fail at the {budget:?} budget, failed after {elapsed:?}: {err:#}"
+        );
+        let pid = std::fs::read_to_string(dir.path().join("pid")).expect("stub wrote its pid");
+        let pid = pid.trim();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_running(pid) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            !process_running(pid),
+            "stub {pid} must be killed after the failed probe"
+        );
+    }
+}

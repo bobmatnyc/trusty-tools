@@ -25,9 +25,14 @@
 //! rewrites that file in place ([`revise`]) and returns `status: "revised"`;
 //! a new save under the title of a file this ask read is refused and told to
 //! use `replace` ([`revise::use_replace`]).
-//! Test: `super::tests::save_markdown_tests`.
+//! #12795: `category` saves to `media/<kind>/<doc-id>.md` of the project tree and
+//! `restore` (with `replace`) puts a kept revision back; both write only after
+//! the owner's yes through the approval gate ([`gated`]).
+//! Test: `super::tests::save_markdown_tests`, `super::tests::approved_save_tests`.
 
 // #12795: split out to keep this file under the line cap.
+pub mod category;
+pub mod gated;
 pub mod revise;
 mod source;
 
@@ -50,6 +55,7 @@ use super::save_claims::unsaved_artifacts;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
+use crate::handoff::architect::ask_thread_id;
 
 /// The tool's registered name.
 pub const SAVE_MARKDOWN_TOOL_NAME: &str = "save_markdown";
@@ -173,6 +179,11 @@ pub struct SaveMarkdownTool {
     writes: AtomicUsize,
     /// This ask's tool calls so far, for [`retyped_document`].
     calls: ToolCalls,
+    /// #12795: the home the approval gate and the project root are read from.
+    home: AssistantHome,
+    /// #12795: the thread `AskTurn::current_or` names outside an ask turn,
+    /// which the gate refuses.
+    fallback_thread: String,
 }
 
 impl SaveMarkdownTool {
@@ -185,6 +196,8 @@ impl SaveMarkdownTool {
             session: session.into(),
             writes: AtomicUsize::new(0),
             calls: ToolCalls::default(),
+            home: home.clone(),
+            fallback_thread: ask_thread_id(home.id()),
         }
     }
 
@@ -232,6 +245,8 @@ fn parse_args(args: &Value) -> Result<Parsed, String> {
         .keys()
         .map(String::as_str)
         .filter(|k| !matches!(*k, "content" | "source" | "title" | "replace"))
+        // #12795: the gated keys route to `gated` before this parse.
+        .filter(|k| !matches!(*k, "category" | "restore" | "approval_id"))
         .collect();
     if !ignored.is_empty() {
         tracing::info!(
@@ -358,7 +373,15 @@ impl ToolExecutor for SaveMarkdownTool {
                      chosen for you. Text only: no images or other file types. Returns the saved \
                      file's name and path. To revise a file you saved in this conversation, read \
                      it with `read_saved_markdown`, then pass its name as `replace` with the full \
-                     new `content`: the same file is rewritten, never copied. {TWO_SAVES}"
+                     new `content`: the same file is rewritten, never copied; the result lists \
+                     its kept `revisions`. To save into the project instead, add `category` (the \
+                     kind, one lower-case folder name such as `briefs`): the file is saved at \
+                     `media/<kind>/<doc-id>.md`, where the doc id is made from the title and the \
+                     text, and the result returns `doc_id`. Nothing is written until the owner \
+                     replies yes; then call again with the same arguments plus `approval_id`. \
+                     The same text saved twice in one kind is refused. To put a \
+                     kept revision back, pass `replace` and `restore` (a revision name such as \
+                     `1.md`); it also needs the owner's yes and `approval_id`. {TWO_SAVES}"
                 ),
                 "parameters": {
                     "type": "object",
@@ -376,6 +399,19 @@ impl ToolExecutor for SaveMarkdownTool {
                         "replace": {
                             "type": "string",
                             "description": "The name of a file you saved in this conversation, as save_markdown or read_saved_markdown named it; that file is rewritten with `content`. Never a path."
+                        },
+                        // #12795: approval-gated writes.
+                        "category": {
+                            "type": "string",
+                            "description": "The kind: one lower-case folder name (letters, digits, `-`, `_`) such as `briefs`, never a path. After the owner's yes the file is saved at `media/<kind>/<doc-id>.md` in the project."
+                        },
+                        "restore": {
+                            "type": "string",
+                            "description": "With `replace`: the kept revision (such as `1.md`) to put back, after the owner's yes."
+                        },
+                        "approval_id": {
+                            "type": "string",
+                            "description": "The approval id a `category` or `restore` call returned, once the owner replied yes."
                         }
                     }
                 }
@@ -384,6 +420,10 @@ impl ToolExecutor for SaveMarkdownTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        // #12795: a project or restore write runs only through the gate.
+        if gated::wanted(&args) {
+            return gated::execute(self, args).await;
+        }
         let fail = |why: &str| ToolResult::err(format!("{SAVE_MARKDOWN_TOOL_NAME}: {why}"));
         let (body, title, replace) = match parse_args(&args) {
             Ok(parsed) => parsed,
@@ -449,12 +489,16 @@ impl ToolExecutor for SaveMarkdownTool {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 tracing::info!(session = %row.session_id, %file, bytes = row.size, %status, "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote a file");
+                // #12795: the kept revisions `restore` can name.
+                let revisions: Vec<&str> =
+                    row.revisions.iter().map(|r| r.stored.as_str()).collect();
                 ToolResult::ok(
                     json!({
                         "status": status,
                         "file": file,
                         "path": row.stored_path.display().to_string(),
                         "bytes": row.size,
+                        "revisions": revisions,
                     })
                     .to_string(),
                 )
@@ -479,8 +523,8 @@ pub fn saved_files(calls: &[ToolCallRecord]) -> Vec<(String, String)> {
         .iter()
         .filter(|c| c.ok && c.name == SAVE_MARKDOWN_TOOL_NAME)
         .filter_map(|c| serde_json::from_str::<Value>(&c.text).ok())
-        // #12795: a revised file is this turn's write too.
-        .filter(|v| v["status"] == "saved" || v["status"] == "revised")
+        // #12795: a revised or restored file is this turn's write too.
+        .filter(|v| matches!(v["status"].as_str(), Some("saved" | "revised" | "restored")))
         .filter_map(|v| {
             Some((
                 v["file"].as_str()?.to_string(),
@@ -510,7 +554,8 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// with or without a subject, is a claim. With no file saved, each paragraph
 /// holding a claim ([`claims_a_save`]) is replaced by [`NO_FILE_SAVED`], once
 /// (#12832, Dc4 UAT at 553b75d7e3: an appended note left the false claim
-/// standing). With a file saved, each claimed name no `save_markdown` call of
+/// standing), except a paragraph citing a refused duplicate save's existing
+/// file ([`cites_existing`], #13345). With a file saved, each claimed name no `save_markdown` call of
 /// this turn wrote, and each artifact claimed by noun that no saved file
 /// covers ([`unsaved_artifacts`]), gets a "Not saved" note, then a [`SAVED_FILES_HEAD`] note
 /// lists each saved file as `` `file` at `path` ``. Any other answer is
@@ -518,11 +563,19 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
 /// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`,
 /// `super::tests::save_markdown_tests::a_false_save_claim_paragraph_is_replaced_not_appended_to`,
-/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`.
+/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`,
+/// `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`.
 pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     let saved = saved_files(calls);
     if saved.is_empty() {
-        return replace_claims(answer);
+        // #13345: a refused duplicate save's own result names a file on disk.
+        let existing: Vec<&str> = calls
+            .iter()
+            .filter(|c| !c.ok && c.name == SAVE_MARKDOWN_TOOL_NAME)
+            .filter_map(|c| gated::already_saved(&c.text))
+            .collect();
+        return replace_claims(answer, &existing);
     }
     let mut out = answer.to_string();
     let folded = answer.replace(['\u{2019}', '\u{2018}'], "'");
@@ -559,16 +612,24 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     out
 }
 
+/// Longest excerpt of a replaced paragraph the debug log carries (#13345).
+const LOGGED_PARAGRAPH_CHARS: usize = 500;
+
 /// `answer` with each paragraph claiming a save replaced by one
-/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9).
-fn replace_claims(answer: &str) -> String {
+/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9). A
+/// paragraph citing a file a refused duplicate save named (`existing`) is
+/// kept ([`cites_existing`], #13345).
+fn replace_claims(answer: &str, existing: &[&str]) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut replaced = 0usize;
     for paragraph in answer.split("\n\n") {
-        if !claims_a_save(paragraph) {
+        if !claims_a_save(paragraph) || cites_existing(paragraph, existing) {
             kept.push(paragraph);
             continue;
         }
+        // #13345: the replaced words are the evidence a wrong replacement needs.
+        let excerpt: String = paragraph.chars().take(LOGGED_PARAGRAPH_CHARS).collect();
+        tracing::debug!(paragraph = %excerpt, "ask: a save claim paragraph was replaced");
         if replaced == 0 {
             kept.push(NO_FILE_SAVED);
         }
@@ -582,6 +643,41 @@ fn replace_claims(answer: &str) -> String {
         "ask: the reply claimed a save this turn did not make; the claim was replaced"
     );
     kept.join("\n\n")
+}
+
+/// Whether `paragraph` cites a file a refused duplicate save named and
+/// claims no other file.
+///
+/// Why: #13345 — a turn whose save was refused as a duplicate has saved no
+/// file, so the reply's truthful "already saved at `<path>`" paragraph was
+/// replaced by [`NO_FILE_SAVED`] and the existing path was lost.
+/// What: `existing` holds the `media/<kind>/<file>` paths the refused calls'
+/// results name ([`gated::already_saved`]). The paragraph is split on
+/// [`SENTENCE_END`]. True when at least one sentence claims a save
+/// ([`claims_a_save`]) and every such sentence holds one of the `existing`
+/// paths and claims ([`claimed_files`]) only their base names; any other
+/// claiming sentence keeps the paragraph a false claim.
+/// Test: `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`,
+/// `super::tests::source_lookup_tests::a_noun_only_save_claim_beside_a_refused_duplicate_is_replaced`,
+/// `super::tests::source_lookup_tests::a_name_before_its_save_verb_beside_a_refused_duplicate_is_replaced`.
+fn cites_existing(paragraph: &str, existing: &[&str]) -> bool {
+    let folded = paragraph.replace(['\u{2019}', '\u{2018}'], "'");
+    let refused = |file: &String| {
+        existing
+            .iter()
+            .any(|path| path.rsplit('/').next() == Some(file.as_str()))
+    };
+    // #13345: each claiming sentence on its own, so a new claim beside the citation fails.
+    let claims: Vec<&str> = SENTENCE_END
+        .split(&folded)
+        .filter(|sentence| claims_a_save(sentence))
+        .collect();
+    !claims.is_empty()
+        && claims.iter().all(|sentence| {
+            existing.iter().any(|path| sentence.contains(path))
+                && claimed_files(sentence).iter().all(refused)
+        })
 }
 
 /// Whether `paragraph` says a file was saved: a first-person save, a passive

@@ -357,6 +357,46 @@ async fn write_method_still_posts_json() {
     assert_eq!(requests[0].url.query(), None);
 }
 
+// #12798: search.messages is a read; a POST/JSON body answers invalid_arguments.
+#[tokio::test]
+async fn search_messages_sends_query_as_get_params() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search.messages"))
+        .and(header("authorization", "Bearer xoxp-test"))
+        .and(query_param("query", "deploy"))
+        .and(query_param("count", "20"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true,
+            "messages": { "total": 0, "matches": [] }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = BaseClient::with_endpoint_tokens(
+        server.uri(),
+        Some("xoxb-test".into()),
+        Some("xoxp-test".into()),
+    )
+    .unwrap();
+    dispatch(
+        &client,
+        "slack_search_messages",
+        json!({ "query": "deploy", "count": 20 }),
+    )
+    .await
+    .expect("search.messages must go out as GET with URL query params");
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0].body.is_empty(),
+        "search.messages carries no body"
+    );
+    let mut sent = query_pairs(&requests[0]);
+    sent.sort();
+    assert_eq!(sent, pairs(&[("count", "20"), ("query", "deploy")]));
+}
+
 /// The query pairs of one received request, in wire order.
 fn query_pairs(request: &wiremock::Request) -> Vec<(String, String)> {
     request.url.query_pairs().into_owned().collect()

@@ -1,0 +1,2 @@
+Added
+- `ta ask` honours a `[slack_read] channels = ["C…"]` table in an instance's `config.toml`. With the table, the instance is offered only `slack_read_channel` and `slack_read_thread`, and a read of any channel off the list is refused with an error before Slack is called; `channels = []` reads no channel. A malformed table (a bad channel id, a missing or non-list `channels`, an unknown key) refuses every Slack read. With no table the seven Slack read tools are unchanged (#13538).

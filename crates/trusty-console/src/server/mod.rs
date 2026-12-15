@@ -181,6 +181,9 @@ pub struct AppState {
     /// #12453, #13070: the owner login and token file; `None` (the default)
     /// means no ask is ever the owner's.
     pub(crate) assistants_owner: Option<Arc<crate::assistants_uds::owner_config::OwnerConfig>>,
+    /// #13133: the owner login alone, for the tailnet plan writes; `None`
+    /// (the default) refuses every tailnet plan write.
+    pub(crate) assistants_plan_owner_login: Option<Arc<str>>,
     /// #9076: what console's `trusty-events` client has seen — its state and
     /// the events it relays. `Starting` until `run_serve` starts the client.
     events: Arc<crate::events_uds::EventsRelay>,
@@ -203,6 +206,10 @@ pub struct AppState {
     /// #10907: request counters, written by the router-wide middleware and
     /// read by `console.console_metrics`.
     request_metrics: Arc<crate::request_metrics::RequestMetrics>,
+    /// #12717 PR2: the Architect dashboard mount; `None` (the default) answers
+    /// its paths 404.
+    #[cfg(feature = "architect-dashboard")]
+    pub(crate) architect_dashboard: Option<crate::architect_dashboard::mount::Mount>,
 }
 
 impl AppState {
@@ -313,11 +320,14 @@ impl AppState {
                 crate::assistants_uds::ask_route::MAX_CONCURRENT_ASKS,
             )),
             assistants_owner: None,
+            assistants_plan_owner_login: None,
             events: Arc::new(crate::events_uds::EventsRelay::new()),
             #[cfg(unix)]
             secrets: Arc::new(crate::secrets_uds::SecretsBridge::disabled()),
             started_at: Instant::now(),
             request_metrics: Arc::new(crate::request_metrics::RequestMetrics::new()),
+            #[cfg(feature = "architect-dashboard")]
+            architect_dashboard: None,
         }
     }
 

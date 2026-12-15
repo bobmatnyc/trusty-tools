@@ -36,6 +36,8 @@
 //!
 //! [`AgentLoop::run_with_transcript`]: crate::agent_loop::AgentLoop::run_with_transcript
 
+// #12707: turn-boundary inputs (cancel, stop signal, steering inbox).
+mod boundary;
 // #12518: per-run cache placement.
 pub(crate) mod cache_placement;
 #[cfg(test)]
@@ -84,6 +86,7 @@ pub use compaction::CompactionConfig;
 // (#2260) Crate-internal re-export so `llm::bedrock::cache` can reuse the
 // same chars/4 token-estimate heuristic for its cachePoint min-size guard
 // instead of duplicating it.
+pub use boundary::SteerInbox;
 pub(crate) use compaction::estimate_tokens;
 pub use error::AgentLoopError;
 pub use goals::{GOAL_SLOT_COUNT, GoalSlot, GoalSlotError, GoalSlots, GoalSource};
@@ -304,6 +307,9 @@ pub struct AgentLoop {
     /// (#7948) This loop's permission gate, consulted before every dispatch.
     /// `None` means no gate runs, exactly as before #7948.
     permissions: Option<Arc<crate::permissions::PermissionGate>>,
+    /// #12707: messages `session.send` queued while this loop runs; see
+    /// [`Self::with_steer_inbox`].
+    steer: Option<SteerInbox>,
 }
 
 impl AgentLoop {
@@ -338,6 +344,7 @@ impl AgentLoop {
             finish_gate: None,
             suppress_redundant_reruns: false,
             permissions: None,
+            steer: None,
         }
     }
 
@@ -453,46 +460,6 @@ impl AgentLoop {
         self
     }
 
-    /// Attach a cancellation flag checked once per turn boundary (#2056).
-    ///
-    /// Why: `session.cancel` on an in-flight daemon-driven run must stop the
-    /// loop cooperatively; sharing one `Arc<AtomicBool>` between the caller and
-    /// every loop it spawns (PM + any delegated sub-agent loops) is the
-    /// cheapest possible cancellation signal.
-    /// What: Builder-style setter; returns `self` for chaining. The flag is
-    /// checked with `Ordering::Relaxed` — only "has it been set at all" matters,
-    /// not fine-grained memory ordering with other state.
-    /// Test: `agent_loop::tests::cancel_flag_aborts_before_next_turn`.
-    pub fn with_cancel_flag(mut self, cancel: Arc<AtomicBool>) -> Self {
-        self.cancel = Some(cancel);
-        self
-    }
-
-    /// Attach an external stop condition checked once per turn boundary
-    /// (#2265 fix #5).
-    ///
-    /// Why: Some callers know, independently of this loop's own turn/timeout
-    /// budget, that a shared external condition has made further turns
-    /// pointless — `run_task`'s PM loop is the motivating case: once its
-    /// shared `redelegation::RedelegationCapSignal` latches (the engineer
-    /// delegation retry decorator has exhausted `MAX_REDELEGATIONS`), every
-    /// subsequent `delegate_to_agent` call is a guaranteed dead end, so the
-    /// PM must stop issuing them rather than silently burning its remaining
-    /// `max_turns` one doomed tool call at a time (the exact bake-off L1
-    /// regression this fix closes). Modelled as a boolean-returning closure,
-    /// not a narrower `RedelegationCapSignal`-specific hook, so `agent_loop`
-    /// stays generic and does not need to depend on `run_task`.
-    /// What: Builder-style setter; returns `self` for chaining. Checked with
-    /// the SAME turn-boundary placement as [`Self::with_cancel_flag`] — once
-    /// per iteration, before the next `chat` call, never mid-tool-call — so a
-    /// tool dispatch already in flight always completes and is answered
-    /// first.
-    /// Test: `agent_loop::tests::stop_signal_aborts_before_next_turn`.
-    pub fn with_stop_signal(mut self, signal: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
-        self.stop_signal = Some(signal);
-        self
-    }
-
     /// Attach a [`FinishGate`] consulted the moment a successful
     /// `finish_task` call would otherwise terminate the loop (#2279).
     ///
@@ -577,6 +544,8 @@ impl AgentLoop {
         transcript: &mut Transcript,
         task: &str,
     ) -> Result<AgentOutput, AgentLoopError> {
+        // #12707: the steering inbox closes on every exit; a later send is refused.
+        let _steer_closed = self.steer_close_guard();
         // #12518: a set but unreadable override fails before any model call.
         crate::provider::RequestOverrides::resolved().map_err(|e| {
             AgentLoopError::Llm(crate::llm::InferenceError::Provider(e.to_string()))
@@ -624,11 +593,14 @@ impl AgentLoop {
     /// cancellation returns `Cancelled`; an observed (#2265 fix #5) external
     /// stop signal returns `StoppedBySignal` — all three with the partial
     /// transcript. (#12738) A reply cut off at its output-token limit is
-    /// retried once and then fails the turn (`output_cap`).
+    /// retried once and then fails the turn (`output_cap`). (#12707) Each
+    /// boundary appends queued `session.send` text as user turns; a final
+    /// turn continues while such text waits and a turn is left.
     /// Test: Same tests as `run`, plus `cancel_flag_aborts_before_next_turn`,
     /// `stop_signal_aborts_before_next_turn`,
     /// `explicit_finish_task_terminates_loop_with_structured_summary`,
-    /// `tests::sink_events::silent_terminal_turn_is_nudged_into_a_real_final_message`.
+    /// `tests::sink_events::silent_terminal_turn_is_nudged_into_a_real_final_message`,
+    /// `tests::steering::steer_sent_during_the_final_turn_continues_the_run`.
     async fn run_inner(
         &self,
         transcript: &mut Transcript,
@@ -664,6 +636,10 @@ impl AgentLoop {
                     partial: Box::new(build_output(transcript, perf)),
                 });
             }
+
+            // #12707: `session.send` text queued since the last boundary
+            // becomes a user turn, so this turn's request carries it.
+            self.take_steering(transcript);
 
             // #2346: cadence compression runs FIRST, same turn boundary as
             // the checks above — the continuous, turn-count-driven mechanism
@@ -716,7 +692,10 @@ impl AgentLoop {
             if tool_calls.is_empty() {
                 // #8238: a turn with neither tool calls NOR text is the run
                 // going idle with nothing said, not a completion.
-                if final_message::nudge_once(&response, transcript, &mut nudged, turns_left) {
+                // #12707: a message sent during this turn earns one more turn.
+                if final_message::nudge_once(&response, transcript, &mut nudged, turns_left)
+                    || self.steering_pending(turns_left)
+                {
                     continue;
                 }
                 return Ok(build_output(transcript, perf));
@@ -824,9 +803,10 @@ impl AgentLoop {
             // #7948: the permission gate runs BEFORE any dispatch. A refusal
             // becomes a recoverable tool result and the tool never executes.
             // After `tool_started`, so a client sees the refused (or waiting)
-            // call rather than a silent gap.
+            // call rather than a silent gap. #12707: `&mut` so tm's `bash`
+            // rewrite (`updatedInput`) is what runs.
             if let Some(gate) = &self.permissions {
-                let outcome = gate.resolve(tool, &args).await;
+                let outcome = gate.resolve_call(tool, &mut args).await;
                 if let Some(message) = outcome.message() {
                     tracing::warn!(
                         tool = %tool,

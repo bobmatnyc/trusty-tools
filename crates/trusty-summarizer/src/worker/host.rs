@@ -53,6 +53,28 @@ const STDERR_TAIL: usize = 2048;
 /// Test: `workers/summarizer-convert/tests/worker.rs` (missing_worker_is_an_error_record,
 /// worker_is_found_beside_the_executable)
 pub fn locate_worker(configured: Option<&Path>) -> std::result::Result<PathBuf, String> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
+    locate_worker_from(configured, exe_dir.as_deref())
+}
+
+/// [`locate_worker`] with the running executable's directory supplied.
+///
+/// Why (#13001): an integration test in another package cannot control
+/// `current_exe()`; under Cargo build-dir layout v2 the test binary is not
+/// in `deps/`. The test passes the real artifact directory instead. It is
+/// `pub` and `#[doc(hidden)]` only because that test is outside this crate.
+/// What: the whole search of [`locate_worker`], with `exe_dir` standing in
+/// for the directory of `current_exe()`; `None` skips the beside-the-exe
+/// step.
+/// Test: `workers/summarizer-convert/tests/worker.rs`
+/// (worker_is_found_beside_the_executable)
+#[doc(hidden)]
+pub fn locate_worker_from(
+    configured: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> std::result::Result<PathBuf, String> {
     let named = configured
         .map(Path::to_path_buf)
         .or_else(|| std::env::var_os(WORKER_ENV).map(PathBuf::from));
@@ -65,10 +87,7 @@ pub fn locate_worker(configured: Option<&Path>) -> std::result::Result<PathBuf, 
     }
     let file = format!("{WORKER_BIN}{}", std::env::consts::EXE_SUFFIX);
     let mut dirs = Vec::new();
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(Path::to_path_buf))
-    {
+    if let Some(dir) = exe_dir.map(Path::to_path_buf) {
         if dir.file_name().is_some_and(|n| n == "deps")
             && let Some(up) = dir.parent()
         {

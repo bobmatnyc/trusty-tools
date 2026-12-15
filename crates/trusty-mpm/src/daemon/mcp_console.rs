@@ -487,7 +487,8 @@ pub(crate) fn config_write_at(
 /// "load, merge, save".
 /// What: when `workspace_root_template`/`auto_resume`/`default_model` are
 /// `Some`, they overlay the corresponding TOP-LEVEL field (unchanged
-/// behaviour, #1220). When `project_name` is `None`, the `github_*` args
+/// behaviour, #1220); an empty or whitespace-only `default_model` clears the
+/// field to unset (#13144). When `project_name` is `None`, the `github_*` args
 /// overlay the GLOBAL `config.github` tier (creating it if absent and at
 /// least one `github_*` field is supplied); `commit_*` args with no
 /// `project_name` are rejected (#2184 defines commit identity as
@@ -504,6 +505,7 @@ pub(crate) fn config_write_at(
 /// tier when `Some`) — unlike commit identity, untracked-sync HAS a global
 /// tier, so no project_name is required for it.
 /// Test: `config_write_merges_top_level_fields`,
+/// `config_write_blank_default_model_clears_to_null_13144`,
 /// `config_write_sets_global_github_binding`,
 /// `config_write_sets_project_github_and_commit_identity`,
 /// `config_write_project_not_found_errors`,
@@ -534,7 +536,8 @@ fn apply_config_write(
         config.auto_resume = Some(a);
     }
     if let Some(m) = default_model {
-        config.default_model = Some(m.to_string());
+        // #13144: the schema takes a string only, so a blank value is the clear.
+        config.default_model = (!m.trim().is_empty()).then(|| m.to_string());
     }
 
     let has_github_edit = github_config_dir.is_some()

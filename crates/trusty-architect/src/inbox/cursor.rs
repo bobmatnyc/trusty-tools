@@ -237,17 +237,20 @@ impl Inbox {
         }
         let stranded = self.split_stranded(&todo, &msgs);
         if !stranded.is_empty() && !no_reply_needed {
-            // #12320 (bundled #12249): no seeded command writes a reply yet; name the no-reply ack.
+            // #13477: name the Rust reply writer, then the Rust no-reply ack.
+            let replies: Vec<String> = stranded
+                .iter()
+                .map(|i| format!("trusty-architect-mcp reply {i} \"<text>\""))
+                .collect();
             let cmds: Vec<String> = stranded
                 .iter()
                 .map(|i| {
-                    format!(
-                        "python3 scripts/pm_intake.py ack {i} --outcome \"<text>\" --no-reply-needed"
-                    )
+                    format!("trusty-architect-inbox ack {i} --outcome \"<text>\" --no-reply-needed")
                 })
                 .collect();
             return Ok(Err(AckError(format!(
-                "MCP message has no reply; the sender would stay pending. No seeded command writes a reply yet; to ack without one: {}",
+                "MCP message has no reply; the sender would stay pending. Reply (writes the reply and the ack): {}; to ack without one: {}",
+                replies.join("; "),
                 cmds.join("; ")
             ))));
         }

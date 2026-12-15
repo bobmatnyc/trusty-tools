@@ -47,6 +47,8 @@ main{flex:1;display:flex;flex-direction:column;min-width:0;padding:0}
 #tip[hidden]{display:none}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .srcs{font:var(--fs-xs) var(--font-mono);color:var(--ink-2);padding:2px 12px 10px}
+.stalebar{font:var(--fs-xs) var(--font-mono);color:var(--st-stop-ink);border:1px solid var(--st-stop);border-radius:var(--r-sm);background:color-mix(in srgb,var(--st-stop) var(--st-soft),var(--surface-1));padding:4px 8px;margin:0 0 6px;overflow-wrap:anywhere}
+.stalebar[hidden],#age[hidden]{display:none}
 /* drawer */
 .scrim{position:fixed;inset:0;background:var(--scrim);z-index:19}
 #drawer{position:fixed;z-index:20;top:0;right:0;bottom:0;width:min(600px,100%);background:var(--surface-0);color:var(--ink-1);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
@@ -148,7 +150,7 @@ html.kiosk #khint{display:block;position:fixed;z-index:6;left:10px;bottom:8px;fo
 </head>
 <body>
 <header>
-  <h1>Fleet <span class="tag" id="conn">connecting</span></h1>
+  <h1>Fleet <span class="tag" id="conn">connecting</span> <span class="tag" id="age" title="Age of the snapshot shown" hidden></span></h1>
   <nav aria-label="Views"><a class="ctl navl" aria-current="page" href="/live">Live</a><a class="ctl navl" href="/">State</a></nav>
   <span class="sp"></span>
   <button class="ctl" id="sidebtn" aria-pressed="true" title="Show or hide the events and docs panel">Panel</button>
@@ -157,6 +159,7 @@ html.kiosk #khint{display:block;position:fixed;z-index:6;left:10px;bottom:8px;fo
 </header>
 <button class="ctl" id="kfs" type="button" title="Toggle browser full screen (F)">Full screen</button><button class="ctl" id="kfit" type="button" title="Fit all spheres (0)">Fit all</button><button class="ctl" id="kexit" type="button" title="Leave kiosk (Esc)">Exit kiosk</button><div id="khint" aria-hidden="true">wheel/pinch zoom &middot; drag pan &middot; click sphere to centre &middot; 0 fit &middot; Tab next &middot; Esc exit<span id="ktour"></span></div>
 <main>
+  <div id="stalebar" class="stalebar" role="alert" hidden></div>
   <div id="live"><button class="ctl" id="sopen" type="button" title="Open the events and docs panel" hidden>Events / Docs</button><div id="focusbar" hidden><button class="ctl" id="fback" type="button" title="Back to the whole fleet (Escape)">&larr; Fleet</button><button class="ctl" id="fdetails" type="button" title="Open this session's details drawer">Details</button></div><div id="lvload" role="status" aria-busy="true"><span class="lvspin" aria-hidden="true"></span><span id="lvmsg">Loading live view…</span><button class="ctl" id="lvretry" type="button" hidden>Retry</button></div><svg id="scene" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet" role="group" aria-label="Fleet map: the Architect in the centre, project sessions on a fan: most active at 12, least active toward 6"></svg></div>
   <div class="legend" id="legend" aria-label="Legend"></div>
   <div id="srcs" class="srcs" aria-live="polite"></div>
@@ -755,6 +758,28 @@ function emitPulse(p, dir, blk, agent) {
   el("path", { d: "M" + 9 * z + " 0L" + -5 * z + " " + -6 * z + "L" + -5 * z + " " + 6 * z + "Z", fill: c, stroke: "var(--surface-1)", "stroke-width": 1 }, g);
   pulses.push({ p, a: agent || null, dir, blk, t0: simT, dur: blk ? 2600 : 1900, g });
 }
+// #12718: show the snapshot's age and a failed or stale build from the server's `meta`; no `meta` changes nothing.
+let metaState = "";   /* the last stale/error state warned about, so the console gets one line per change */
+function showMeta(snap) {
+  const m = snap.meta && typeof snap.meta === "object" ? snap.meta : null;
+  const num = (v) => typeof v === "number" && isFinite(v);
+  const age = m && num(m.age_s) ? Math.max(0, Math.round(m.age_s)) : null;
+  $("age").hidden = age == null;
+  if (age != null) $("age").textContent = "data " + (age < 90 ? age + " s" : Math.round(age / 60) + " min") + " old";
+  const err = m && m.error != null ? String(m.error) : "";
+  const bad = !!m && (m.stale === true || err !== "");
+  const bar = $("stalebar");
+  bar.hidden = !bad;
+  if (bad) {
+    const last = num(m.last_ok_epoch) ? m.last_ok_epoch : num(snap.epoch) ? snap.epoch : null;
+    const lastAgo = last != null && age != null && num(snap.epoch) ? Math.max(0, Math.round(snap.epoch + age - last)) : null;
+    bar.textContent = (err ? "Live data is not updating: the snapshot build failed: " + err + "." : "Live data is stale: the snapshot was not rebuilt.") +
+      (last != null ? " Last good snapshot " + clock(last) + (lastAgo != null ? " (" + (lastAgo < 90 ? lastAgo + " s" : Math.round(lastAgo / 60) + " min") + " ago)" : "") + "." : "");
+  }
+  const st = bad ? (m.stale === true ? "stale" : "fresh") + "|" + err : "";
+  if (st !== metaState) { console.warn(bad ? "live: snapshot " + (err ? "build error: " + err : "stale") : "live: snapshot current again"); metaState = st; }
+  return bad;
+}
 function ingest(snap) {
   skew = snap.epoch - Date.now() / 1000;
   const at = Date.now(), names = new Set(snap.sessions.map((s) => s.name));
@@ -800,7 +825,8 @@ function ingest(snap) {
   firstPoll = false;
   layout();   /* the narrow scene height follows the PM count */
   const miss = Object.entries(snap.sources).filter((x) => x[1] !== "ok").map((x) => x[0] + ": " + (x[1] === "missing" ? "unavailable" : "none in window"));
-  $("srcs").textContent = miss.length ? "Sources not live: " + miss.join(" · ") : "All sources live.";
+  const bad = showMeta(snap);
+  $("srcs").textContent = miss.length ? "Sources not live: " + miss.join(" · ") : bad ? "Source status is from an old snapshot." : "All sources live.";
   $("conn").textContent = (DEMO ? "demo · " : "live · ") + clock(snap.epoch).slice(0, 5) + "Z";
   $("conn").classList.remove("off");
   renderAll();

@@ -5,8 +5,10 @@
 //! across a trusty-memory restart.
 //! What: the first two tests run `arguments` and `call` against a
 //! `uds_mock` daemon that applies the slot and per-palace rules the real
-//! daemon applies; the third runs against a sandbox daemon started by
-//! `scripts/sandbox_memory_daemon.sh` and is ignored by default.
+//! daemon applies; the last two (the restart proof and the two-assistant
+//! isolation proof, See #12453 R2) run against a sandbox daemon started by
+//! `scripts/sandbox_memory_daemon.sh` and are ignored by default; Gate 4
+//! runs both (#13186).
 //! Test: this module IS the test surface.
 
 use super::*;
@@ -29,6 +31,35 @@ fn policy(assistant: &str) -> MemoryPolicy {
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::Audited).await
+}
+
+/// [`slot_daemon`], except that a forget which removes a drawer then answers
+/// `-32008`, as trusty-memory does when it cannot write the removal's audit
+/// record (#13235): the drawer is gone and the call is an error.
+pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::Unaudited).await
+}
+
+/// [`slot_daemon`], except that every forget fails with an internal error and
+/// removes nothing (#12453 R2).
+pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::Fails).await
+}
+
+/// How the slot mock answers a forget.
+#[derive(Clone, Copy, PartialEq)]
+enum Forget {
+    /// Removes the drawer and answers `deleted` (or `not_found`).
+    Audited,
+    /// Answers a real removal with `-32008`.
+    Unaudited,
+    /// Removes nothing and answers an internal error.
+    Fails,
+}
+
+/// The slot mock; `forget` sets how it answers a forget.
+async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let drawers = drawers.clone();
         let method = method.to_string();
@@ -63,6 +94,9 @@ pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon 
                 }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
+                    if forget == Forget::Fails {
+                        return Err(RpcError::internal("forget: store unavailable"));
+                    }
                     let before = rows.len();
                     rows.retain(|r| !(r.0 == palace && r.1 == id));
                     let status = if rows.len() < before {
@@ -70,6 +104,14 @@ pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon 
                     } else {
                         "not_found"
                     };
+                    if status == "deleted" && forget == Forget::Unaudited {
+                        return Err(RpcError::new(
+                            -32008,
+                            format!(
+                                "forget: drawer {id} removed; its audit record was not written"
+                            ),
+                        ));
+                    }
                     Ok(json!({ "status": status, "drawer_id": id, "palace": palace }))
                 }
                 _ => Err(RpcError::method_not_found(&method, &[])),
@@ -246,6 +288,41 @@ async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
     );
 }
 
+/// Why: #13235 — trusty-memory answers `-32008` when it removed a drawer but
+/// could not write its audit record. A correction whose earlier drawer came
+/// back so must not say "both are stored": the earlier drawer is gone. It is
+/// still an error, naming the lost audit.
+#[tokio::test]
+async fn a_correction_whose_removal_was_not_audited_does_not_claim_both_stored() {
+    let drawers: Drawers = Arc::default();
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let one = policy("one");
+    let earlier = stored_id(&daemon, &one, "Marker is A").await;
+    let result = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        json!({"text": "Marker is B", "replaces": [earlier]}),
+        Replaces::Now,
+    )
+    .await;
+    assert!(result.is_error(), "{}", result.content());
+    assert!(
+        !result.content().contains("both are stored"),
+        "{}",
+        result.content()
+    );
+    assert!(
+        result.content().contains("could not be audited"),
+        "{}",
+        result.content()
+    );
+    assert_eq!(
+        texts(&drawers),
+        [(one.namespace.clone(), "Marker is B".to_string())]
+    );
+}
+
 /// Why: #13138 review (MEDIUM) — a `replaces` of more than 10 ids, or of a
 /// blank id, is refused before any write; the stored drawers are unchanged.
 #[tokio::test]
@@ -276,6 +353,51 @@ async fn an_oversized_or_blank_replaces_is_refused_before_any_write() {
         );
     }
     assert!(!old.is_empty());
+}
+
+/// Why: #13059 removed the embedded fallback store, so a remember with no
+/// trusty-memory daemon must fail visibly rather than land in a local file.
+/// What: a remember through `run_in_policy` on a socket path nothing serves,
+/// inside a tempdir. The socket is the function's own argument, so no
+/// process-global env var is set. Asserts an error naming trusty-memory, the
+/// socket and the failed dial, and no redb or usearch file under the tempdir.
+/// Test: this test.
+#[tokio::test]
+async fn a_remember_on_a_dead_memory_socket_is_an_error_and_writes_no_local_store() {
+    // #13059: no fallback store; the dead socket is the only outcome.
+    let root = tempfile::tempdir().expect("tempdir");
+    let socket = root.path().join("missing.sock");
+    let result = run_in_policy(
+        &socket,
+        &policy("one"),
+        "memory_remember",
+        json!({"text": "Marker is A"}),
+        Replaces::Now,
+    )
+    .await;
+    let text = result.content();
+    assert!(result.is_error(), "a dead socket returned success: {text}");
+    assert!(!text.trim().is_empty(), "the error is empty");
+    assert!(
+        text.starts_with("Durable memory operation failed"),
+        "{text}"
+    );
+    assert!(text.contains("trusty-memory"), "{text}");
+    assert!(text.contains(&socket.display().to_string()), "{text}");
+    assert!(text.contains("dial"), "not a dial failure: {text}");
+    let stores: Vec<_> = walkdir::WalkDir::new(root.path())
+        .into_iter()
+        .filter_map(Result::ok)
+        .map(|entry| entry.into_path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "redb" || ext == "usearch")
+        })
+        .collect();
+    assert!(
+        stores.is_empty(),
+        "a fallback store was written: {stores:?}"
+    );
 }
 
 fn contents(recalled: &Value) -> Vec<String> {
@@ -569,4 +691,167 @@ async fn a_fact_survives_a_daemon_restart() {
         "the corrected fact is still current: {text}"
     );
     assert_eq!(recalled["namespace"], one.namespace);
+}
+
+/// One tool operation of `policy` against a real daemon at `socket`.
+async fn on_socket(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> anyhow::Result<Value> {
+    let (method, args) = arguments(policy, tool, args).map_err(|e| anyhow::anyhow!(e))?;
+    call(socket, policy, &method, args).await
+}
+
+/// `policy`'s recall of `query`, retried for up to 60 s until it names
+/// `token` (the daemon indexes a write asynchronously); the last answer, or
+/// the last error, as text.
+async fn recall_until(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    query: &str,
+    token: &str,
+) -> String {
+    let mut text = String::new();
+    for _ in 0..60 {
+        text = match on_socket(socket, policy, "memory_recall", json!({ "query": query })).await {
+            Ok(value) => value.to_string(),
+            Err(error) => format!("recall error: {error:#}"),
+        };
+        if text.contains(token) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    text
+}
+
+/// Why: See #12453 R2 item 5A — the per-palace rule was proved only against
+/// `uds_mock`; this proves it on the real daemon: a fact assistant A saves is
+/// not recalled, listed or forgotten by assistant B on the same trusty-memory,
+/// and A still recalls it afterwards.
+/// What: one sandbox daemon; A and B each save one fact; B recalls (its own
+/// palace, then naming A's), lists, and forgets A's drawer by id; A recalls.
+/// Every answer is collected before the daemon stops, then asserted, so a
+/// failed check never leaves the daemon running.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemon; the test \
+            starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemon() {
+    const A_TOKEN: &str = "zephyr-4417";
+    const B_TOKEN: &str = "tandem-bicycle";
+    let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/sandbox_memory_daemon.sh");
+    // Under /tmp: the launcher refuses a socket path longer than 100 bytes.
+    let dir = tempfile::Builder::new()
+        .prefix("m47i-")
+        .tempdir_in("/tmp")
+        .expect("sandbox dir");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let (a, b) = (policy("m47-iso-a"), policy("m47-iso-b"));
+    assert_ne!(
+        a.namespace, b.namespace,
+        "the two assistants share a palace"
+    );
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved_a = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": format!("The owner's locker code is {A_TOKEN}") }),
+    )
+    .await;
+    let saved_b = on_socket(
+        &socket,
+        &b,
+        "memory_remember",
+        json!({ "text": format!("The owner rides a {B_TOKEN} on Sundays") }),
+    )
+    .await;
+    let a_id = saved_a
+        .as_ref()
+        .ok()
+        .and_then(|v| {
+            v["result"]["drawer_id"]
+                .as_str()
+                .or_else(|| v["result"]["id"].as_str())
+        })
+        .unwrap_or_default()
+        .to_string();
+    let a_before = recall_until(&socket, &a, "locker code", A_TOKEN).await;
+    // B's own fact proves B's reads work, so its misses below are not vacuous.
+    let b_own = recall_until(&socket, &b, "bicycle", B_TOKEN).await;
+    let b_recall = on_socket(
+        &socket,
+        &b,
+        "memory_recall",
+        json!({"query": "locker code"}),
+    )
+    .await;
+    // Naming A's palace: refusing before the daemon is the stronger answer.
+    let b_named = match arguments(
+        &b,
+        "memory_recall",
+        json!({"query": "locker code", "palace": a.namespace}),
+    ) {
+        Err(_) => None,
+        Ok((method, args)) => Some(call(&socket, &b, &method, args).await),
+    };
+    let b_list = on_socket(&socket, &b, "memory_list", json!({})).await;
+    let b_forget = on_socket(&socket, &b, "memory_forget", json!({ "drawer_id": a_id })).await;
+    let b_forget_named = arguments(
+        &b,
+        "memory_forget",
+        json!({"drawer_id": a_id, "palace": a.namespace}),
+    );
+    let a_after = recall_until(&socket, &a, "locker code", A_TOKEN).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    assert!(
+        saved_a.is_ok() && saved_b.is_ok(),
+        "a write failed: {saved_a:?} {saved_b:?}"
+    );
+    assert!(!a_id.is_empty(), "A's write named no drawer: {saved_a:?}");
+    assert!(
+        a_before.contains(A_TOKEN),
+        "A cannot recall its own fact: {a_before}"
+    );
+    assert!(
+        b_own.contains(B_TOKEN),
+        "B cannot recall its own fact: {b_own}"
+    );
+    let b_recall = b_recall.expect("B's own-palace recall answers");
+    assert_eq!(b_recall["namespace"], b.namespace);
+    assert!(
+        !b_recall.to_string().contains(A_TOKEN),
+        "B recalled A's fact: {b_recall}"
+    );
+    if let Some(Ok(named)) = &b_named {
+        assert!(
+            !named.to_string().contains(A_TOKEN),
+            "B read A's palace by name: {named}"
+        );
+    }
+    let b_list = b_list.expect("B's own-palace list answers");
+    assert!(
+        !b_list.to_string().contains(A_TOKEN),
+        "B listed A's fact: {b_list}"
+    );
+    assert!(
+        b_forget.is_err(),
+        "B forgot A's drawer {a_id}: {b_forget:?}"
+    );
+    assert!(
+        b_forget_named.is_err(),
+        "B was allowed to name A's palace in a forget"
+    );
+    assert!(
+        a_after.contains(A_TOKEN),
+        "A's fact did not survive B's forget: {a_after}"
+    );
 }

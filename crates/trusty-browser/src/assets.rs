@@ -36,7 +36,10 @@ macro_rules! embed {
 }
 
 /// Every extension file as `(relative path, bytes)`.
-pub const EMBEDDED: [(&str, &[u8]); 17] = embed![
+pub const EMBEDDED: [(&str, &[u8]); 22] = embed![
+    "architect_panel.css",
+    "architect_panel.html",
+    "architect_panel.js",
     "codes.js",
     "emulation.js",
     "icons/trusty-browser-128.png",
@@ -50,9 +53,11 @@ pub const EMBEDDED: [(&str, &[u8]); 17] = embed![
     "pages.js",
     "pages_frames.js",
     "pages_read.js",
+    "panel_link.js",
     "setup.css",
     "setup.html",
     "setup.js",
+    "timing.js",
     "worker.js",
 ];
 

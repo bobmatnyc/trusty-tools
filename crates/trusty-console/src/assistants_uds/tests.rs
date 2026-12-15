@@ -58,6 +58,9 @@ const HEALTH: &str = "trusty-agents-common/src/health.rs";
 const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
 const SAVE_MARKDOWN: &str = "trusty-assistants/src/ask/save_markdown.rs";
 const OWNER_TURNS: &str = "trusty-assistants/src/ask/owner_turns.rs";
+// #13525: the reply-draft structs `AskReply::drafts` carries.
+const REPLY_DRAFTS: &str = "trusty-assistants/src/ask/reply_drafts.rs";
+const REPLY_DRAFT_RULES: &str = "trusty-assistants/src/ask/reply_drafts/filter.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
@@ -193,7 +196,7 @@ fn the_wire_structs_match_the_source() {
         // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         // #12832 Dc4: `files_session`, sent at protocol 4; mirrored.
         // #12453: `origin`; the console sends `cli` only for the configured
-        // tailnet owner (`owner_origin::ask_origin`), else none.
+        // tailnet owner (`owner_origin::ask_origin`), else `chat` (#13140).
         [
             "protocol: u32",
             "question: String",
@@ -217,7 +220,8 @@ fn the_wire_structs_match_the_source() {
     );
     for needle in [
         "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
-        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n}",
+        // #13525: `digest`, the kind the console forwards from the page.
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,\n}",
     ] {
         assert!(
             config.contains(needle),
@@ -231,8 +235,54 @@ fn the_wire_structs_match_the_source() {
             "protocol: u32",
             "daemon_pid: u32",
             "outcome: ReplyOutcome",
-            "files: Vec<String>"
+            "files: Vec<String>",
+            // #13525: the answer's reply drafts, mirrored as `ReplyDraft`.
+            "drafts: Vec<ReplyDraft>"
         ]
+    );
+    // #13525: omitted when empty, and the draft shape the console mirrors.
+    assert!(
+        text.contains(
+            "#[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub drafts: Vec<ReplyDraft>,"
+        ),
+        "`drafts` is not omitted when empty in {}",
+        path.display()
+    );
+    let (drafts_path, drafts) = source(REPLY_DRAFTS);
+    for (name, fields) in [
+        (
+            "ReplyDraft",
+            &[
+                "text: String",
+                "source: DraftSource",
+                "flags: Vec<DraftFlag>",
+            ][..],
+        ),
+        (
+            "DraftSource",
+            &["thread_id: Option<String>", "message_ids: Vec<String>"][..],
+        ),
+        (
+            "DraftFlag",
+            &[
+                "start: usize",
+                "end: usize",
+                "rule: FlagRule",
+                "matched: String",
+            ][..],
+        ),
+    ] {
+        assert_eq!(struct_fields(&drafts_path, &drafts, name), fields, "{name}");
+    }
+    assert!(
+        drafts.contains("#[serde(rename = \"match\")]\n    pub matched: String,"),
+        "`match` is not the wire name of `matched` in {}",
+        drafts_path.display()
+    );
+    // The console mirrors `rule` as a string: a rule name the engine adds still passes.
+    declares(
+        REPLY_DRAFT_RULES,
+        "#[serde(rename_all = \"snake_case\")]\npub enum FlagRule {",
     );
     // #12832 Dc4: both new fields are omitted when empty, both ways.
     for field in [
@@ -276,9 +326,14 @@ fn the_turn_record_fields_match_the_source() {
             "question: String",
             "answer: String",
             "thread_key: Option<String>",
+            "turn_id: Option<String>",
             "origin: Option<AskOrigin>"
         ]
     );
+    // See #12453 R2: a line without `turn_id` keeps its old bytes, both ways.
+    assert!(text.contains(
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub turn_id: Option<String>,"
+    ));
     // #13112: a line without `asked_at` keeps its old bytes, both ways.
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub asked_at: Option<String>,"
@@ -333,16 +388,28 @@ fn the_wire_shapes_are_pinned() {
         serde_json::to_value(&owner).expect("ser"),
         json!({"protocol": 1, "question": "q", "origin": "cli"})
     );
+    // #13140: a non-owner ask goes as `"origin": "chat"`, which the daemon
+    // declares and which is not its owner channel.
+    let chat = AskRequest {
+        origin: Some(AskOrigin::Chat),
+        ..owner
+    };
+    assert_eq!(
+        serde_json::to_value(&chat).expect("ser"),
+        json!({"protocol": 1, "question": "q", "origin": "chat"})
+    );
     declares(
         OWNER_TURNS,
         "#[serde(rename_all = \"snake_case\")]\npub enum AskOrigin {\n    /// `ta ask` at the owner's terminal: the owner channel.\n    Cli,",
     );
+    declares(OWNER_TURNS, "    Chat,\n");
     declares(OWNER_TURNS, "matches!(origin, Some(Self::Cli))");
     let answer = AskReply {
         protocol: 1,
         daemon_pid: 7,
         outcome: ReplyOutcome::Answer { answer: "a".into() },
         files: vec![],
+        drafts: vec![],
     };
     assert_eq!(
         serde_json::to_value(&answer).expect("ser"),
@@ -560,25 +627,45 @@ fn a_bad_line_is_counted_not_fatal() {
 }
 
 /// #13138: a line `ta` wrote with `origin` is kept, not skipped as an
-/// unknown field. #13112: an ordinary turn is served with no `origin`, so
-/// neither line carries one.
+/// unknown field; #13140: a `chat` line too. #13112: an ordinary turn is
+/// served with no `origin`, so no line carries one.
 #[test]
 fn a_line_with_an_origin_is_kept_not_skipped() {
     let dir = tempfile::tempdir().expect("tempdir");
     let log = dir.path().join(TURN_LOG_FILE);
     let body = format!(
-        "{}\n{}\n",
+        "{}\n{}\n{}\n",
         line(1),
-        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#
+        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#,
+        r#"{"v":1,"at":"t3","question":"q","answer":"a","origin":"chat"}"#
     );
     std::fs::write(&log, body).expect("write");
     let tail = read_tail(&log, 10).expect("read");
-    assert_eq!((tail.total, tail.skipped), (2, 0));
+    assert_eq!((tail.total, tail.skipped), (3, 0));
     let origins: Vec<_> = tail.turns.iter().map(|t| t.origin.as_deref()).collect();
-    assert_eq!(origins, [None, None]);
+    assert_eq!(origins, [None, None, None]);
     let served = serde_json::to_value(&tail.turns).expect("serialize");
     assert!(served[1].get("origin").is_none(), "{served}");
     assert_eq!(served[1]["at"], "t2", "{served}");
+}
+
+/// See #12453 R2: a line `ta` wrote with a `turn_id`, or an older one with
+/// `null`, is kept, not skipped as an unknown field.
+#[test]
+fn a_line_with_a_turn_id_is_kept_not_skipped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join(TURN_LOG_FILE);
+    let body = format!(
+        "{}\n{}\n{}\n",
+        line(1),
+        r#"{"v":1,"at":"t2","question":"q","answer":"a","turn_id":"7f1c0b9e-1d2a-4e1b-9a3c-2b4d6e8f0a1c","origin":"cli"}"#,
+        r#"{"v":1,"at":"t3","question":"q","answer":"a","turn_id":null}"#
+    );
+    std::fs::write(&log, body).expect("write");
+    let tail = read_tail(&log, 10).expect("read");
+    assert_eq!((tail.total, tail.skipped), (3, 0));
+    let ats: Vec<_> = tail.turns.iter().map(|t| t.at.as_str()).collect();
+    assert_eq!(ats, ["t1", "t2", "t3"]);
 }
 
 /// #11747: a cut window drops its first, partial line uncounted, and a window

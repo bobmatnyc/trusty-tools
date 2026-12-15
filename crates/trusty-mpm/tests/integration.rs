@@ -131,6 +131,8 @@ mod tm_hook_pm_guard_stale_copy_10574;
 mod tm_hook_pm_guard_fable_11353;
 // #12897: GP-057, the PM dispatch's `Task:` line, in both modes.
 mod tm_hook_pm_guard_task_ref_12897;
+// #12897 AC3: the task-id warning on the egress guard while pm-guard is off.
+mod tm_hook_egress_task_ref_12897;
 // #10033: `tm fleet relaunch` denied for every hooked session, under each bypass.
 mod tm_hook_pm_guard_fleet_relaunch_10033;
 mod tm_hook_pm_guard_head_switch;

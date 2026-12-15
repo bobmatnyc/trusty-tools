@@ -14,7 +14,10 @@ use crate::plan::rule::{Rule, parse_clock};
 use crate::plan::store::{
     NewPlan, PLAN_RECORD_VERSION, PlanRecord, PlanState, PlanStore, RunState,
 };
-use crate::plan::tick::{Poster, homes_under, slot_key, tick_homes, tick_store, tick_store_within};
+use crate::plan::tick::{
+    CANCELLED, POST_TIMEOUT, Poster, RETRY_AFTER, homes_under, slot_key, tick_homes, tick_store,
+    tick_store_hooked, tick_store_within,
+};
 
 /// Records every post; fails each one when `fail` is set.
 #[derive(Default)]
@@ -535,4 +538,460 @@ async fn a_plan_deleted_while_its_run_is_in_flight_does_not_fire_again() {
     assert!(second.runs.is_empty(), "a deleted plan fires nothing");
     assert_eq!(poster.inner.keys(), vec![slot_key(&p.id, slot1)]);
     assert_eq!(fired_slots(&store, &p.id), vec![slot1], "no slot-2 claim");
+}
+
+/// #12453: on the first post of a tick, deletes or pauses the other of two
+/// plans, so that plan's claim is already taken when the change lands.
+struct ActingPoster {
+    store: PlanStore,
+    ids: [String; 2],
+    pause: bool,
+    acted: Mutex<Option<String>>,
+    inner: FakePoster,
+}
+
+impl ActingPoster {
+    fn new(store: &PlanStore, ids: [String; 2], pause: bool) -> Self {
+        Self {
+            store: PlanStore::at(store.path()),
+            ids,
+            pause,
+            acted: Mutex::new(None),
+            inner: FakePoster::default(),
+        }
+    }
+
+    /// The plan the poster deleted or paused.
+    fn acted(&self) -> String {
+        self.acted
+            .lock()
+            .expect("acted")
+            .clone()
+            .expect("the first post changed the other plan")
+    }
+
+    /// Every posted key of plan `id`.
+    fn keys_of(&self, id: &str) -> Vec<String> {
+        let prefix = format!("plan_{id}@");
+        self.inner
+            .keys()
+            .into_iter()
+            .filter(|k| k.starts_with(&prefix))
+            .collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl Poster for ActingPoster {
+    async fn post(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+    ) -> Result<String, String> {
+        let target = {
+            let mut acted = self.acted.lock().expect("acted");
+            match acted.as_ref() {
+                Some(_) => None,
+                None => {
+                    let other = self
+                        .ids
+                        .iter()
+                        .find(|id| !thread.key.starts_with(&format!("plan_{id}@")))
+                        .cloned()
+                        .expect("the other plan");
+                    *acted = Some(other.clone());
+                    Some(other)
+                }
+            }
+        };
+        if let Some(id) = target {
+            let at = utc("2027-01-01T09:00:01Z");
+            let changed = if self.pause {
+                self.store.pause(&id, at).await
+            } else {
+                self.store.delete(&id, at).await
+            };
+            changed.map_err(|e| e.to_string())?;
+        }
+        self.inner.post(assistant, text, thread).await
+    }
+}
+
+/// Two daily 09:00 plans in one store.
+async fn two_plans(store: &PlanStore) -> [String; 2] {
+    let created = utc("2027-01-01T00:00:00Z");
+    let a = store
+        .add(plan(daily("09:00"), Tz::UTC), created)
+        .await
+        .expect("add a");
+    let b = store
+        .add(plan(daily("09:00"), Tz::UTC), created)
+        .await
+        .expect("add b");
+    [a.id, b.id]
+}
+
+/// Every `settled` record for `id`'s `slot`, read from the file.
+fn settled_for(store: &PlanStore, id: &str, at: DateTime<Utc>) -> Vec<(RunState, Option<String>)> {
+    std::fs::read_to_string(store.path())
+        .expect("store")
+        .lines()
+        .map(|l| serde_json::from_str::<PlanRecord>(l).expect("record"))
+        .filter_map(|r| match r {
+            PlanRecord::Settled {
+                id: rid,
+                slot,
+                state,
+                error,
+                ..
+            } if rid == id && slot == at => Some((state, error)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #12453 R5: a plan deleted after its slot was claimed and before its post
+/// is not posted, then or on a replay; the other claim of the tick posts.
+#[tokio::test]
+async fn a_plan_deleted_after_its_claim_is_not_posted() {
+    let (_dir, store) = store();
+    let ids = two_plans(&store).await;
+    let poster = ActingPoster::new(&store, ids.clone(), false);
+    let slot = utc("2027-01-01T09:00:00Z");
+    let runs = tick_store(&store, &poster, slot).await.expect("tick");
+    let gone = poster.acted();
+    let kept = ids.iter().find(|id| **id != gone).expect("kept").clone();
+    assert!(
+        poster.keys_of(&gone).is_empty(),
+        "the deleted plan posts nothing"
+    );
+    assert_eq!(poster.keys_of(&kept), vec![slot_key(&kept, slot)]);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].id, kept);
+    assert_eq!(runs[0].state, RunState::Done);
+    assert_eq!(
+        settled_for(&store, &gone, slot),
+        vec![(RunState::Failed, Some(CANCELLED.to_string()))],
+        "the cancelled claim is closed in the file"
+    );
+
+    // A restarted runner past the retry age, then the next day's slot.
+    let restarted = PlanStore::at(store.path());
+    for now in [
+        slot + RETRY_AFTER + chrono::TimeDelta::minutes(1),
+        utc("2027-01-02T09:00:00Z"),
+    ] {
+        tick_store(&restarted, &poster, now).await.expect("tick");
+    }
+    assert!(poster.keys_of(&gone).is_empty(), "never posted later");
+    assert_eq!(
+        poster.keys_of(&kept).len(),
+        2,
+        "the live plan keeps running"
+    );
+}
+
+/// #12453 R5: a plan paused after its claim is not posted, the replay does
+/// not post the claimed slot, and after resume the next slot fires.
+#[tokio::test]
+async fn a_plan_paused_after_its_claim_is_not_posted_and_resumes_at_the_next_slot() {
+    let (_dir, store) = store();
+    let ids = two_plans(&store).await;
+    let poster = ActingPoster::new(&store, ids.clone(), true);
+    let slot = utc("2027-01-01T09:00:00Z");
+    let runs = tick_store(&store, &poster, slot).await.expect("tick");
+    let paused = poster.acted();
+    let kept = ids.iter().find(|id| **id != paused).expect("kept").clone();
+    assert!(
+        poster.keys_of(&paused).is_empty(),
+        "the paused plan posts nothing"
+    );
+    assert_eq!(poster.keys_of(&kept), vec![slot_key(&kept, slot)]);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].id, kept);
+    let fold = store.fold().await.expect("fold");
+    let held = fold.get(&paused).expect("plan");
+    assert_eq!(held.state, PlanState::Paused);
+    assert_eq!(held.last_slot, Some(slot));
+    assert_eq!(held.last_state, Some(RunState::Failed));
+    assert_eq!(held.last_error.as_deref(), Some(CANCELLED));
+
+    let replay = slot + RETRY_AFTER + chrono::TimeDelta::minutes(1);
+    let restarted = PlanStore::at(store.path());
+    tick_store(&restarted, &poster, replay).await.expect("tick");
+    assert!(poster.keys_of(&paused).is_empty(), "no replay while paused");
+
+    let resumed = store
+        .resume(&paused, utc("2027-01-01T12:00:00Z"))
+        .await
+        .expect("resume");
+    let next = utc("2027-01-02T09:00:00Z");
+    assert_eq!(resumed.next_run, Some(next));
+    tick_store(&restarted, &poster, utc("2027-01-01T12:30:00Z"))
+        .await
+        .expect("tick");
+    assert!(poster.keys_of(&paused).is_empty(), "no replay after resume");
+    tick_store(&restarted, &poster, next).await.expect("tick");
+    assert_eq!(
+        poster.keys_of(&paused),
+        vec![slot_key(&paused, next)],
+        "the next slot fires, not the cancelled one"
+    );
+}
+
+/// #12453 R5 fail-closed: a re-read that fails between claim and post posts
+/// nothing and does not settle the slot as run; the replay re-checks and
+/// posts it once under its key.
+#[tokio::test]
+async fn a_failed_recheck_posts_nothing_and_leaves_the_slot_for_retry() {
+    const BAD: &str = "not a plan record\n";
+    let (_dir, store) = store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let path = store.path().to_path_buf();
+    let corrupt = move |_: &str| {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open store");
+        file.write_all(BAD.as_bytes()).expect("corrupt store");
+    };
+    let poster = FakePoster::default();
+    let slot = utc("2027-01-01T09:00:00Z");
+    let tick = tick_store_hooked(&store, &poster, slot, POST_TIMEOUT, &corrupt).await;
+    assert!(tick.is_err(), "an unreadable store is an error: {tick:?}");
+    assert!(
+        poster.keys().is_empty(),
+        "nothing is posted on a failed re-read"
+    );
+
+    let text = std::fs::read_to_string(store.path()).expect("store");
+    let repaired = text.strip_suffix(BAD).expect("the bad line is last");
+    std::fs::write(store.path(), repaired).expect("repair");
+    let fold = store.fold().await.expect("fold");
+    let held = fold.get(&p.id).expect("plan");
+    assert_eq!(held.last_slot, Some(slot));
+    assert_eq!(
+        held.last_state,
+        Some(RunState::Running),
+        "not settled as run"
+    );
+
+    let replay = slot + RETRY_AFTER + chrono::TimeDelta::minutes(1);
+    let runs = tick_store(&store, &poster, replay).await.expect("tick");
+    assert_eq!(poster.keys(), vec![slot_key(&p.id, slot)]);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, RunState::Done);
+}
+
+/// A `fired` record for `id`'s `slot`, claimed at the slot with the next run
+/// a day later and never settled: what a runner that died mid-claim leaves.
+async fn crashed_claim(store: &PlanStore, id: &str, slot: DateTime<Utc>) {
+    let key = slot_key(id, slot);
+    let thread = crate::ask::threads::thread_id(Origin::Task, &key);
+    let id = id.to_string();
+    store
+        .apply_many(move |_| {
+            Ok(vec![PlanRecord::Fired {
+                v: PLAN_RECORD_VERSION,
+                id,
+                at: slot,
+                slot,
+                key,
+                thread,
+                next_run: Some(slot + chrono::TimeDelta::days(1)),
+                skipped: 0,
+            }])
+        })
+        .await
+        .expect("fired");
+}
+
+/// #12453 R5: on its first post, runs a second tick on the same store at the
+/// same instant, the way a second runner waking mid-post would; records how
+/// many runs that racing tick reported.
+struct RacingPoster {
+    other: PlanStore,
+    now: DateTime<Utc>,
+    raced: Mutex<Option<usize>>,
+    inner: FakePoster,
+}
+
+#[async_trait::async_trait]
+impl Poster for RacingPoster {
+    async fn post(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+    ) -> Result<String, String> {
+        let first = self.raced.lock().expect("raced").is_none();
+        if first {
+            *self.raced.lock().expect("raced") = Some(0);
+            let runs = tick_store(&self.other, self, self.now)
+                .await
+                .map_err(|e| e.to_string())?;
+            *self.raced.lock().expect("raced") = Some(runs.len());
+        }
+        self.inner.post(assistant, text, thread).await
+    }
+}
+
+/// #12453 R5 dedup: two ticks that both find one slot fired long ago and
+/// never settled replay it once between them: one post, one settled record.
+#[tokio::test]
+async fn two_ticks_replaying_one_unsettled_slot_post_it_once() {
+    let (_dir, store) = store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let slot = utc("2027-01-01T09:00:00Z");
+    crashed_claim(&store, &p.id, slot).await;
+    let now = slot + RETRY_AFTER + chrono::TimeDelta::minutes(1);
+    let poster = RacingPoster {
+        other: PlanStore::at(store.path()),
+        now,
+        raced: Mutex::new(None),
+        inner: FakePoster::default(),
+    };
+    let runs = tick_store(&store, &poster, now).await.expect("tick");
+    assert_eq!(
+        *poster.raced.lock().expect("raced"),
+        Some(0),
+        "the racing tick finds the replay in flight and posts nothing"
+    );
+    assert_eq!(
+        poster.inner.keys(),
+        vec![slot_key(&p.id, slot)],
+        "one dispatch of the replayed slot"
+    );
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(
+        settled_for(&store, &p.id, slot),
+        vec![(RunState::Done, None)],
+        "one result for the slot"
+    );
+}
+
+/// Runs each post through the home's thread store under
+/// `OpenTurns::RecoverOrphan`, as the ask daemon does under its ask lock,
+/// and counts the turns that actually ran.
+struct ThreadPoster {
+    threads: crate::ask::ThreadStore,
+    ran: Mutex<usize>,
+    texts: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl Poster for ThreadPoster {
+    async fn post(&self, _: &str, text: &str, thread: &ThreadRef) -> Result<String, String> {
+        use crate::ask::threads::{Begin, OpenTurns};
+        self.texts.lock().expect("texts").push(text.to_string());
+        let begun = self
+            .threads
+            .begin(thread, text, OpenTurns::RecoverOrphan)
+            .map_err(|e| e.to_string())?;
+        match begun {
+            Begin::Answered(reply) => Ok(reply),
+            Begin::Run(turn) => {
+                *self.ran.lock().expect("ran") += 1;
+                turn.done("brief ready").map_err(|e| e.to_string())?;
+                Ok("brief ready".to_string())
+            }
+        }
+    }
+}
+
+/// #12453 R5 dedup: a slot posted but never settled (the runner died after
+/// the post) is replayed under its key with the same text, so its thread
+/// answers from the stored reply and the work runs once.
+#[tokio::test]
+async fn a_slot_posted_but_never_settled_runs_its_work_once_on_replay() {
+    let (_root, homes, store) = home_store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let poster = ThreadPoster {
+        threads: crate::ask::ThreadStore::for_home(&homes[0]),
+        ran: Mutex::new(0),
+        texts: Mutex::default(),
+    };
+    let slot = utc("2027-01-01T09:00:00Z");
+    tick_store(&store, &poster, slot).await.expect("tick");
+
+    // The runner died between the post and its settled record.
+    let text = std::fs::read_to_string(store.path()).expect("store");
+    let unsettled: String = text
+        .lines()
+        .filter(|l| {
+            !matches!(
+                serde_json::from_str::<PlanRecord>(l),
+                Ok(PlanRecord::Settled { .. })
+            )
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(store.path(), unsettled).expect("rewrite");
+    let fold = store.fold().await.expect("fold");
+    assert_eq!(
+        fold.get(&p.id).expect("plan").last_state,
+        Some(RunState::Running)
+    );
+
+    let replay = slot + RETRY_AFTER + chrono::TimeDelta::minutes(1);
+    let runs = tick_store(&store, &poster, replay).await.expect("tick");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].state, RunState::Done);
+    let texts = poster.texts.lock().expect("texts").clone();
+    assert_eq!(texts.len(), 2, "the replay posts under the slot's key");
+    assert_eq!(texts[0], texts[1], "the replay text is the first post's");
+    assert_eq!(*poster.ran.lock().expect("ran"), 1, "the work ran once");
+    let key = ThreadRef {
+        origin: Origin::Task,
+        key: slot_key(&p.id, slot),
+    };
+    let thread = poster
+        .threads
+        .load(&key)
+        .expect("load")
+        .expect("the slot's thread");
+    assert_eq!(thread.turns.len(), 1, "{thread:?}");
+    assert_eq!(thread.turns[0].state, crate::ask::threads::TurnState::Done);
+}
+
+/// #12453 R5 cancel: a plan paused or deleted while a slot of it sits fired
+/// and unsettled (its runner died) is posted neither by the replay nor at
+/// its next slot.
+#[tokio::test]
+async fn a_plan_cancelled_while_its_slot_is_unsettled_is_never_replayed() {
+    for pause in [true, false] {
+        let (_dir, store) = store();
+        let p = store
+            .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+            .await
+            .expect("add");
+        let slot = utc("2027-01-01T09:00:00Z");
+        crashed_claim(&store, &p.id, slot).await;
+        let at = utc("2027-01-01T09:01:00Z");
+        if pause {
+            store.pause(&p.id, at).await.expect("pause");
+        } else {
+            store.delete(&p.id, at).await.expect("delete");
+        }
+        let poster = FakePoster::default();
+        for now in [
+            slot + RETRY_AFTER + chrono::TimeDelta::minutes(1),
+            utc("2027-01-02T09:00:00Z"),
+        ] {
+            let runs = tick_store(&store, &poster, now).await.expect("tick");
+            assert!(runs.is_empty(), "pause={pause} at {now}: {runs:?}");
+        }
+        assert!(poster.keys().is_empty(), "pause={pause}: nothing posted");
+    }
 }

@@ -24,6 +24,49 @@ use serde_json::{Value, json};
 /// under: it writes `host:port` to `resolve_data_dir("trusty-architect")/http_addr`.
 pub(crate) const ARCHITECT_DASHBOARD_APP: &str = "trusty-architect";
 
+/// The dashboard paths (#12717 PR2), matched ahead of the `/api/{service}`
+/// proxy because `architect` is a static segment.
+const DASHBOARD_PATHS: [&str; 3] = [
+    "/api/architect/{*path}",
+    "/tools/architect/",
+    "/tools/architect/{*path}",
+];
+
+/// The Architect dashboard's routes for this console.
+///
+/// Why: #12717 PR2 — the plan answers these paths 404 with the feature off
+/// or no config, and they must never reach the proxy, which would answer
+/// `400 unknown daemon` instead.
+/// What: with the `architect-dashboard` feature and a mount in `state`, the
+/// mounted dashboard (`architect_dashboard::mounted`); otherwise a JSON 404
+/// on [`DASHBOARD_PATHS`].
+/// Test: `unmounted_dashboard_paths_are_404_not_the_proxy`
+/// (`tests/architect_dashboard_unmounted.rs`),
+/// `mounted_console_serves_the_repo_page_and_the_store_decisions`.
+#[cfg_attr(not(feature = "architect-dashboard"), allow(unused_variables))]
+pub(crate) fn dashboard_routes(
+    state: &crate::server::AppState,
+    self_origins: &crate::routes::origin_guard::WriteOrigins,
+) -> axum::Router<crate::server::AppState> {
+    #[cfg(feature = "architect-dashboard")]
+    if let Some(m) = state.architect_dashboard() {
+        return crate::architect_dashboard::mounted(m, self_origins.clone());
+    }
+    DASHBOARD_PATHS
+        .into_iter()
+        .fold(axum::Router::new(), |r, path| {
+            r.route(path, axum::routing::any(dashboard_not_mounted))
+        })
+}
+
+/// A dashboard path on a console with no dashboard mounted: 404.
+async fn dashboard_not_mounted() -> (axum::http::StatusCode, Json<Value>) {
+    (
+        axum::http::StatusCode::NOT_FOUND,
+        Json(json!({ "error": "the architect dashboard is not mounted on this console" })),
+    )
+}
+
 /// The longest the liveness probe may take, across every candidate address.
 ///
 /// A loopback connect answers in microseconds, so this only ever runs out

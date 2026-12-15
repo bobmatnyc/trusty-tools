@@ -83,9 +83,15 @@ fn two_facet_state(
         status: StageStatus::Ready,
         ..Default::default()
     };
+    // #13406: the base facet carries a vector lane (embedder + store), or the
+    // vector-only semantic stage refuses it as `no_vector_store`.
+    let base_indexer = CodeIndexer::new("base", base_root.path()).with_components(
+        Arc::new(crate::core::embed::MockEmbedder::new(8)),
+        Arc::new(crate::core::store::UsearchStore::new(8).expect("usearch")),
+    );
     let mut base = IndexHandle::bare(
         IndexId::new("base".to_string()),
-        Arc::new(RwLock::new(CodeIndexer::new("base", base_root.path()))),
+        Arc::new(RwLock::new(base_indexer)),
         base_root.path().to_path_buf(),
     );
     base.skip_vector = false;

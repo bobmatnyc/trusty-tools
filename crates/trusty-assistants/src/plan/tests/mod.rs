@@ -10,6 +10,8 @@ mod agent_tests;
 // #12837: missed runs after downtime.
 mod catchup_tests;
 mod cli_tests;
+// #13141: loading the agent, against a fake launchctl.
+mod load_tests;
 mod rule_tests;
 mod run_tests;
 mod store_tests;

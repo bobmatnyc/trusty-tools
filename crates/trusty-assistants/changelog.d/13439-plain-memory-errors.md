@@ -1,0 +1,3 @@
+Fixed
+
+- An assistant's memory errors no longer leak internal terms into its replies ([#13439](https://github.com/bobmatnyc/trusty-tools/issues/13439)). On an ask, every error or refusal a memory read, save, list or forget returns to the model is one plain sentence ("Something went wrong while reading my memory, so I couldn't check what is saved.") with no palace, drawer, OKG, error code or id. The raw reason, with any id or daemon error, goes to the log only. The system prompt no longer calls memory a "memory palace", points `about_me` at "memory settings", and adds one rule: describe memory in plain words, with no internal terms. A read of an own memory that does not exist yet still answers "Nothing is saved in memory yet."

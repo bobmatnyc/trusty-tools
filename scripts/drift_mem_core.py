@@ -353,3 +353,61 @@ def check_scope_covers(m, pal, own):
     if hidden:
         raise RunAborted(f"wing {RECALL_WING!r} of {pal} misses {len(hidden)} seeded drawer(s); "
                          f"a scoped recall would under-score: {sorted(hidden)[:10]}")
+
+
+# #12742: a cold-parked index (TRUSTY_MAX_RESIDENT_INDEXES) answers its first
+# search with `query_timeout` while it reloads, then `index_loading` until done.
+COLD_PARK_CLASSES = ("index_loading", "query_timeout")
+ERR_TEXT_MAX = 200
+WARMUP_CAP_S = 120.0
+WARMUP_BACKOFF_S = (1.0, 2.0, 4.0, 8.0, 15.0)  # the last step repeats until the cap
+
+
+def error_class(err):
+    """`index_loading`, `query_timeout` or `other` for an error text; None for no error."""
+    if err is None:
+        return None
+    s = str(err)
+    return next((c for c in COLD_PARK_CLASSES if c in s), "other")
+
+
+def error_text(err, query=None):
+    """The error text bounded to ERR_TEXT_MAX, with the query text masked (#12742)."""
+    if err is None:
+        return None
+    s = str(err)
+    if query:
+        s = s.replace(query, "<query>")
+    return s[:ERR_TEXT_MAX]
+
+
+def warm_index(s, ix, cap_s=WARMUP_CAP_S, sleep=time.sleep, clock=time.monotonic):
+    """Warm one index, waiting out a cold-park reload; read-only (`search` only).
+
+    Why: a cold-parked index times out its first search and answers
+    `index_loading` until the reload ends, so queries sent right after a
+    one-shot warmup fail and count as misses (#12742). What: retries the
+    warmup search with WARMUP_BACKOFF_S while the error class is a cold-park
+    class and the wall time is under `cap_s`; any other error stops at once.
+    Returns (first call ms, record). Test: `test_warmup_waits_out_index_loading`,
+    `test_warmup_gives_up_past_cap`."""
+    t0, attempts, first_ms, err, parked = clock(), 0, None, None, False
+    while True:
+        _, ms, err = s.call("search", {"query": "readme", "index_id": ix, "top_k": 1, "compact": True})
+        attempts += 1
+        first_ms = ms if first_ms is None else first_ms
+        cls = error_class(err)
+        parked = parked or cls in COLD_PARK_CLASSES
+        left = cap_s - (clock() - t0)
+        if cls not in COLD_PARK_CLASSES or left <= 0:
+            break
+        sleep(min(WARMUP_BACKOFF_S[min(attempts, len(WARMUP_BACKOFF_S)) - 1], left))
+    return first_ms, {"wall_ms": round((clock() - t0) * 1000), "attempts": attempts, "cold_parked": parked,
+                      "ready": err is None, "cap_s": cap_s, "error_class": error_class(err),
+                      "error": error_text(err)}
+
+
+def cold_park_split(rows):
+    """(count of cold-park failures, summary over the rest) for one lane's rows (#12742)."""
+    keep = [r for r in rows if r.get("error_class") not in COLD_PARK_CLASSES]
+    return len(rows) - len(keep), summarize(keep)

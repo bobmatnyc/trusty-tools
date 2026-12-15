@@ -375,6 +375,8 @@ impl OpenTurn {
                     answer: reply.clone(),
                     thread_key: None,
                     origin: None,
+                    // See #12453 R2: the thread turn's own id.
+                    turn_id: Some(t.turn_id.clone()),
                 })
             })
             .collect()

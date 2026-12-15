@@ -38,7 +38,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::agent_loop::Transcript;
+use crate::agent_loop::{SteerInbox, Transcript};
 use crate::binding::ProjectBinding;
 use crate::events::{
     ContextBudgetSnapshot, Event, IndexReadinessSnapshot, SearchAuditRecord, SessionEventEnvelope,
@@ -66,6 +66,9 @@ pub const DEFAULT_RING_CAPACITY: usize = 1000;
 /// background execution state + last completed run's outcome.
 struct SessionEntry {
     session: Session,
+    /// #12707: minted, adopted or restored under a tm-managed id, so every
+    /// run on it is checked by tm's pm-guard, whichever field named it.
+    managed: bool,
     /// Last-assigned per-session sequence number; the next event gets
     /// `seq + 1`. Starts at `0` so the first recorded event is `seq = 1`.
     seq: u64,
@@ -288,6 +291,8 @@ struct Execution {
     /// #12453 (I1): this run's turn id and start, stamped on every envelope
     /// recorded while it is tracked.
     turn: TurnStamp,
+    /// #12707: `session.send` text queued for this run's next turn boundary.
+    steer: SteerInbox,
 }
 
 /// The daemon-owned session registry (Axiom 4).
@@ -413,15 +418,23 @@ impl SessionRegistry {
     /// `session.send`: deliver input to a session and publish an observable
     /// event proving the daemon received it.
     ///
-    /// Why: #2054/#2055 do not wire a real agent loop (that is `task.*`,
-    /// #2056); publishing `Event::SessionInput` is what makes `session.send`
-    /// observably reach a `session.attach`ed client NOW, and gives #2056 a
-    /// concrete event to build real echo/ack behaviour on top of.
+    /// Why: `Event::SessionInput` makes `session.send` observable to a
+    /// `session.attach`ed client; (#12707) queueing the text on a running
+    /// task's inbox is what lets the send change what that task does.
     /// What: errors with `session_not_found` if `id` is unknown; otherwise
-    /// records+publishes `Event::SessionInput { session_id, input }`.
+    /// records+publishes `Event::SessionInput { session_id, input }`, then,
+    /// when a task is running, pushes `input` onto its [`SteerInbox`]. The
+    /// loop reads the inbox only at a turn boundary — see
+    /// `AgentLoop::with_steer_inbox` for that limit. Returns `Ok(true)` when
+    /// the text was queued for the run; `Ok(false)` with no task running, or
+    /// when the run's loop has stopped taking input (closed inbox, logged at
+    /// `warn`).
     /// Test: `registry_tests::send_publishes_input_event`,
-    /// `registry_tests::send_unknown_session_errors`.
-    pub fn send(&self, id: &str, input: &str) -> Result<(), RpcError> {
+    /// `registry_tests::send_unknown_session_errors`,
+    /// `registry_tests::send_during_a_running_task_reaches_its_inbox`,
+    /// `registry_tests::send_to_an_idle_session_queues_nothing_for_a_later_run`,
+    /// `protocol::tests::send_after_the_loop_exits_is_refused_not_queued`.
+    pub fn send(&self, id: &str, input: &str) -> Result<bool, RpcError> {
         if !self.lock().contains_key(id) {
             return Err(RpcError::session_not_found(id));
         }
@@ -432,7 +445,19 @@ impl SessionRegistry {
                 input: input.to_string(),
             },
         );
-        Ok(())
+        // #12707: a running task takes the text up at its next turn boundary;
+        // a loop that has stopped taking input has closed its inbox.
+        let Some(inbox) = self.steer_inbox(id) else {
+            return Ok(false);
+        };
+        let queued = inbox.push(input);
+        if !queued {
+            tracing::warn!(
+                session_id = id,
+                "session.send arrived after the run stopped taking input; not delivered to the run"
+            );
+        }
+        Ok(queued)
     }
 
     /// `session.cancel`: send a cancellation signal and mark the session
@@ -693,6 +718,7 @@ impl SessionRegistry {
                     turn_id: Uuid::new_v4().to_string(),
                     started_at: Utc::now(),
                 },
+                steer: SteerInbox::default(),
             });
             (cancel, resumed)
         };
@@ -739,6 +765,21 @@ impl SessionRegistry {
         if let Some(entry) = sessions.get_mut(id) {
             entry.execution = None;
         }
+    }
+
+    /// The steering inbox of `id`'s running execution (#12707).
+    ///
+    /// Why: the executor hands this to the run's `AgentLoop`, so text that
+    /// `session.send` queues reaches the loop at its next turn boundary.
+    /// What: a clone of the inbox `begin_execution` minted for this run;
+    /// `None` when `id` is unknown or idle. Each run gets a fresh inbox, so a
+    /// send to an idle session never leaks into a later run.
+    /// Test: `registry_tests::send_during_a_running_task_reaches_its_inbox`,
+    /// `registry_tests::send_to_an_idle_session_queues_nothing_for_a_later_run`.
+    pub fn steer_inbox(&self, id: &str) -> Option<SteerInbox> {
+        let sessions = self.lock();
+        let execution = sessions.get(id)?.execution.as_ref()?;
+        Some(execution.steer.clone())
     }
 
     /// Whether `id` currently has a background execution in flight (#2056).

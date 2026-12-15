@@ -133,6 +133,25 @@ A relaunched app has a new pid and needs a rescope.
    grants it redeemed.
 4. Five bad codes in 60 s lock out minting and redeeming.
 
+An agent can also ask the person at the Mac directly (#13489). The MCP tool
+`computer_request_access` (bundle id, pid, window id, optional `ttl` and
+`tools`) makes the broker show a dialog naming the requesting session (the
+broker's own session id, never a name the agent sends), the app, pid, window,
+duration and tools. Deny is the default button. Allow mints the grant, binds
+it to that session and takes the lease; no code is shown or relayed. Deny, a
+timeout, a closed dialog and a failed helper answer `access_denied`,
+`access_timeout`, `access_dismissed` and `access_failed`; nothing is minted.
+The request can ask for no more than an operator grant with defaults: `ttl` at
+most 1800 s, the default idle TTL and action cap, tools from the same list,
+and no sensitive app (those still need the operator's `--allow-sensitive`).
+Any other key is refused `bad_request`. Agent dialogs are limited to 3 per
+session and 6 broker-wide per 10 minutes, and a denied, closed or unanswered
+dialog starts a 60 s cooldown for every session. Closing a connection resets
+no budget. A request over a limit is refused `rate_limited` and shows no
+dialog.
+Only one agent dialog is open at a time (`request_pending`). `abort`,
+`revoke`, `lockout` and the action cap apply to these grants as to any other.
+
 A grant covers the default tools only. Every other tool needs its name in
 `--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click, drag and
 scroll at a coordinate), `window_management` (focus, move, resize),
@@ -181,7 +200,8 @@ stops the daemon and exits the broker.
 
 | Tool | What it does |
 |---|---|
-| `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued). |
+| `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued); with no code, reconnect the grant `computer_request_access` returned. |
+| `computer_request_access` | Ask the person at the Mac for one app window through a consent dialog; Allow grants this session and takes the lease. 3 per session and 6 broker-wide per 10 minutes; 60 s cooldown after a refused dialog. |
 | `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state, and per grant the action cap and actions remaining. |
 | `computer_release` | Give up the lease for the next grant. |
 | `computer_disconnect` | End the session and drop its grant bindings. |

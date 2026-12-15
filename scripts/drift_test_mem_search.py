@@ -31,9 +31,10 @@ sys.path.insert(0, HERE)  # `-I` drops the script dir from sys.path; the split m
 
 from drift_mem_core import *  # noqa: E402,F401,F403  (re-exported for the test module)
 from drift_mem_core import (DREAM_TOOLS, RULINGS_DEGRADED, SEARCH_LANES, TH_COLD_TOL, TH_DEGRADED,  # noqa: E402
-                            TH_P95_X, TH_RECALL10, TEST_NAME_RE, Mcp, PalaceGuard, RunAborted, best_mode,
-                            check_own, check_scope_covers, compare, list_all, map_expected, memory_degraded,
-                            path_match, recall, score_query, search_degraded, summarize)
+                            TH_P95_X, TH_RECALL10, TEST_NAME_RE, WARMUP_CAP_S, Mcp, PalaceGuard, RunAborted,
+                            best_mode, check_own, check_scope_covers, cold_park_split, compare, error_class,
+                            error_text, list_all, map_expected, memory_degraded, path_match, recall, score_query,
+                            search_degraded, summarize, warm_index)
 from drift_mem_dream import *  # noqa: E402,F401,F403
 from drift_mem_dream import dream_findings, dream_pass, print_dream  # noqa: E402
 
@@ -76,14 +77,19 @@ def load_golden(paths):
     return g, digests
 
 
-def run_search(golden, rows, info):
-    """Both search lanes; as-called runs first, so best-mode reuses its warm embeds."""
+def run_search(golden, rows, info, warmup_cap_s=WARMUP_CAP_S, sleep=time.sleep, clock=time.monotonic):
+    """Both search lanes; as-called runs first, so best-mode reuses its warm embeds.
+
+    #12742: each index's warmup waits out a cold-park reload (warm_index) and
+    is recorded in info["search_warmup"]; a failed query keeps its bounded
+    error text and class. Test: `test_query_error_kept_and_split`."""
     s = Mcp(["trusty-search", "serve"])
     try:
         info["versions"]["trusty-search"] = s.server.get("version")
         for ix in sorted({q["index"] for q in golden["search"]}):
-            _, ms, err = s.call("search", {"query": "readme", "index_id": ix, "top_k": 1, "compact": True})
+            ms, rec = warm_index(s, ix, warmup_cap_s, sleep, clock)
             info["warmup_ms"][f"search:{ix}"] = round(ms)
+            info.setdefault("search_warmup", {})[ix] = rec
             st, _, _ = s.call("index_status", {"index_id": ix})
             if st:
                 info["indexes"][ix] = {"chunks": st.get("chunk_count"), "disk_bytes": st.get("disk_bytes"),
@@ -102,13 +108,17 @@ def run_search(golden, rows, info):
                 sc = score_query(ranked, q["expected"], path_match)
                 emb = ((resp or {}).get("meta", {}).get("timings", {}) or {}).get("embed_ms")
                 rows.append({"lane": lane, "id": q["id"], "ms": ms, "degraded": bool(why), "why": why,
-                             "embed_ms": emb, "mode": args.get("mode"), **sc})
+                             "embed_ms": emb, "mode": args.get("mode"), "error": error_text(err, q["query"]),
+                             "error_class": error_class(err) or (None if resp is not None else "other"), **sc})
     finally:
         s.close()
 
 
 def metrics(rows):
     out = {lane: summarize([r for r in rows if r["lane"] == lane]) for lane in SEARCH_LANES + ("memory",)}
+    for lane in SEARCH_LANES:  # #12742: added fields only; compare() still grades the all-queries numbers
+        n, rest = cold_park_split([r for r in rows if r["lane"] == lane])
+        out[lane].update(cold_park_failures=n, excl_cold_park=rest)
     out["memory:dated-rulings"] = summarize([r for r in rows if r["lane"] == "memory" and r.get("kind") == "dated_ruling"])
     # overall = what agents get today: as-called search plus memory.
     out["overall"] = summarize([r for r in rows if r["lane"] in ("search:as-called", "memory")])
@@ -345,6 +355,10 @@ def print_table(mt):
         print(f"{lane:22} {x['n']:>3} {x['recall5']:>6} {x['recall10']:>6} {x['mrr']:>6} {x['p50_ms']:>6} "
               f"{x['p95_ms']:>6} {x['degraded_share'] * 100:>6.1f} {cold:>6}")
     for lane, x in mt.items():
+        e = x.get("excl_cold_park")
+        if x.get("cold_park_failures"):
+            print(f"{lane}: {x['cold_park_failures']} cold-park failures; without them n={e.get('n')} "
+                  f"R@10={e.get('recall10')} MRR={e.get('mrr')} p95ms={e.get('p95_ms')}")
         if x.get("rulings_degraded_share") is not None:
             print(f"rulings_degraded % {lane}: {x['rulings_degraded_share'] * 100:.1f}")
 
@@ -361,6 +375,8 @@ def main(argv=None):
     ap.add_argument("--dream", action="store_true", help="also run the dream lane on the memory lane's seeding")
     ap.add_argument("--dream-source", default="supervisor", help="palace whose test copy is dreamed")
     ap.add_argument("--lanes", default=",".join(LANES), help="comma list of lanes to run (default: search,memory)")
+    ap.add_argument("--warmup-cap-s", type=float, default=WARMUP_CAP_S,
+                    help="seconds a search warmup waits out index_loading per index (#12742)")
     a = ap.parse_args(argv)
     if a.selftest:
         runpy.run_path(os.path.join(HERE, "test_drift_test_mem_search.py"), run_name="__main__")
@@ -386,7 +402,7 @@ def main(argv=None):
     rows, info, dream, lane_errors = [], {"versions": {}, "indexes": {}, "palaces": {}, "warmup_ms": {}}, None, []
     if "search" in lanes:
         try:
-            run_search(golden, rows, info)
+            run_search(golden, rows, info, a.warmup_cap_s)
         except Exception as e:
             lane_errors.append(f"search lane failed: {type(e).__name__}: {e}")
     if "memory" in lanes:
@@ -428,7 +444,7 @@ def main(argv=None):
            "embed_cold_share": {k: v.get("embed_cold_share") for k, v in mt.items()},
            "metrics": mt, "findings": findings, "checks_skipped": skipped,
            "queries": [{k: r.get(k) for k in ("lane", "id", "r5", "r10", "rr", "degraded", "why", "embed_ms", "mode",
-                                                   "rulings_degraded")}
+                                                   "rulings_degraded", "error", "error_class")}
                        | {"ms": round(r["ms"])} for r in rows]}
     dfind = []
     if dream:
@@ -452,6 +468,8 @@ def main(argv=None):
         json.dump(b, open(a.baseline, "w"), indent=1)
     print_table(mt)
     print("versions:", info["versions"], "| warmup_ms:", info["warmup_ms"])
+    if info.get("search_warmup"):
+        print("search warmup:", info["search_warmup"])
     print("golden sha256:", digests)
     print("memory palaces:", {s: {k: p.get(k) for k in ("seeded", "golden_targets_missing",
                                                         "partial_queries", "unmapped_queries")}

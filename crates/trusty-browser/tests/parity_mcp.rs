@@ -485,3 +485,90 @@ fn bad_flags_and_credentials_are_refused() {
         "{err}"
     );
 }
+
+/// #13486: the `page_timing` entry of the connect tools list carries exactly
+/// its `Tool` row's fields, in order: `lease` required, every other one with
+/// its default (DOC-97 5.2, 5.8).
+#[test]
+fn page_timing_schema_matches_its_tool_row() {
+    let list = Json::parse(trusty_browser::mcp_tools::CONNECT_TOOLS.as_bytes()).expect("json");
+    let tools = items(list.get("tools").expect("tools"));
+    let entry = tools
+        .iter()
+        .find(|t| t.get("name") == Some(&Json::from("page_timing")))
+        .expect("page_timing is listed");
+    let schema = entry.get("inputSchema").expect("inputSchema");
+    let Some(Json::Object(props)) = schema.get("properties") else {
+        panic!("properties");
+    };
+    let row = CONNECT
+        .iter()
+        .find(|t| t.name == "page_timing")
+        .expect("row");
+    assert_eq!(row.op, "page_timing");
+    let names: Vec<&str> = props.iter().map(|(k, _)| k.as_str()).collect();
+    let fields: Vec<&str> = row.fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, fields);
+    let required = schema
+        .get("required")
+        .map(|r| r.dumps(false).expect("dumps"));
+    assert_eq!(required.as_deref(), Some(r#"["lease"]"#));
+    let defaults: Vec<String> = props
+        .iter()
+        .skip(1)
+        .map(|(_, p)| p.get("default").map(|d| d.dumps(false).expect("dumps")))
+        .map(Option::unwrap_or_default)
+        .collect();
+    assert_eq!(defaults, ["null", "0", "50", "false", "null"]);
+    let description = entry.get("description").and_then(Json::as_str);
+    assert!(description.is_some_and(|d| d.contains("Read-only")));
+}
+
+/// #13486 (DOC-97 4.1, 8.2): the `page_timing` tool sends the broker op's
+/// frame, every default filled in tool order, and returns the broker's reply as
+/// its structured result. The frame and reply are the neutral fixture the broker
+/// op replays in `tests/parity_pages.rs`, so both surfaces give one result. An
+/// argument the tool does not list is refused and sends no frame.
+#[test]
+fn page_timing_tool_sends_the_op_and_returns_its_result() {
+    let dir = private_dir();
+    let state = dir.path().join("state");
+    fs::create_dir(&state).expect("mkdir");
+    let broker = FakeBroker::start(&state.join("agent.sock"));
+    let fixture = json("timing/neutral.json");
+    let reply = fixture
+        .get("reply")
+        .expect("reply")
+        .dumps(false)
+        .expect("dumps");
+    let attached = r#"{"ok":true,"grant":"g-0123456789ab","profile":"p1","email":"a@example.com"}"#;
+    broker.queue(vec![Some(attached.to_owned()), Some(reply.clone())]);
+    let mut mcp = Mcp::spawn(&["--state", state.to_str().expect("utf-8")]);
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_connect", "arguments": {"profile": "p1"}}}"#);
+    mcp.recv();
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "page_timing", "arguments": {"lease": "L1", "trace_id": "neutral-1"}}}"#);
+    let line = Json::parse(mcp.recv().as_bytes()).expect("json");
+    let result = line.get("result").expect("result");
+    assert_eq!(result.get("isError"), Some(&Json::Bool(false)), "{line:?}");
+    let structured = result.get("structuredContent").expect("structuredContent");
+    assert_eq!(structured.dumps(false).expect("dumps"), reply);
+    let mut request = fixture.get("request").expect("request").clone();
+    request.insert("lease", Json::from("L1"));
+    let (frames, left) = broker.take();
+    assert_eq!(left, 0, "scripted replies not consumed");
+    let sent: Vec<&str> = frames.iter().map(|(r, _)| r.as_str()).collect();
+    let timing = request.dumps_spaced().expect("dumps");
+    assert_eq!(
+        sent,
+        [r#"{"op": "attach", "profile": "p1"}"#, timing.as_str()]
+    );
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "page_timing", "arguments": {"lease": "L1", "script": "document.cookie"}}}"#);
+    let refused = mcp.recv();
+    assert!(
+        refused.contains(r#"\"error\":\"InvalidRequest\""#),
+        "{refused}"
+    );
+    assert!(refused.contains(r#""isError":true"#), "{refused}");
+    assert!(broker.take().0.is_empty(), "a refused call sent a frame");
+    mcp.finish();
+}

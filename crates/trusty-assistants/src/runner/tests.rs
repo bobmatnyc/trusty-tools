@@ -459,6 +459,13 @@ async fn a_flapping_listener_backs_off() {
         Duration::from_secs(10),
     );
     tokio::time::sleep(Duration::from_millis(1200)).await;
+    // #13327: a loaded host can leave the window short of the third serve;
+    // wait on that observable condition instead of a longer sleep.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while warmups.load(Ordering::SeqCst) < 3 {
+        assert!(Instant::now() < deadline, "the fault never ran 3 serves");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     let summaries = hosted.finish().await;
     let s = &summaries[0];
     // Backing off: 20+40+80+160+320+400 ms of waits fill the window in about
@@ -468,11 +475,18 @@ async fn a_flapping_listener_backs_off() {
         s.serves <= 10,
         "the flapping listener did not back off: {s:?}"
     );
-    assert_eq!(s.failures, s.serves, "{s:?}");
-    assert_eq!(
-        warmups.load(Ordering::SeqCst),
-        s.serves,
-        "one MCP start per serve"
+    // #13327: the stop can land inside a serve (or its MCP start), and that
+    // serve ends by the stop, not by a lost listener, so it is no failure.
+    // Every serve but that last one failed; none is left unaccounted for.
+    assert!(
+        s.failures == s.serves || s.failures + 1 == s.serves,
+        "a serve ended without failing and without the stop: {s:?}"
+    );
+    // One MCP start per serve; the stop can land before the last start.
+    let started = warmups.load(Ordering::SeqCst);
+    assert!(
+        started == s.serves || started + 1 == s.serves,
+        "one MCP start per serve: {started} starts for {s:?}"
     );
 }
 

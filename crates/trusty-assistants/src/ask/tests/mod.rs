@@ -11,7 +11,8 @@ mod about_me_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
 // #12453 M48: timing spans for cold-start measurement.
-mod ask_timing_tests;
+// #13441: `capture` is shared with the daemon's turn-timing tests.
+pub(crate) mod ask_timing_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
@@ -21,9 +22,15 @@ mod config_tests;
 mod coverage_totals_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
+// #13350: the owner's chat reply that declines a handoff proposal.
+mod decline_reply_tests;
 mod engine_tests;
+// #13526: the printed answer is the final message; notices only when due.
+mod final_message_tests;
 // #12453 M24: event and unknown-origin turns get a read-only registry.
 mod event_turn_tools_tests;
+// #13317: Google writes behind the approved-write wrapper, per-call classes.
+mod google_writes_tests;
 // #12453: every gworkspace tool runs as the bound account.
 mod gw_scope_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
@@ -54,23 +61,48 @@ mod state_tests;
 mod relayed_status_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
+// #13525: the `digest` kind cuts every send, draft-creating and handoff tool.
+mod digest_kind_tests;
+// #13525: reply drafts, filter A over the fixture corpus, and no send tool.
+mod reply_drafts_tests;
 // #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
 mod read_saved_tests;
 // #12832: the one write tool, `save_markdown`.
 mod save_markdown_tests;
+// #13461: a non-owner console (`chat`) turn reads only.
+mod chat_read_only_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
 mod revise_saved_tests;
+// #12795: approval-gated category saves and revision restores.
+mod approved_save_tests;
+// #13321: the approved-write wrapper and its `ta approve` step.
+mod approved_write_tests;
+// #13369: declining a pending write action (`pa-` id).
+mod approved_write_decline_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
+// #13538: the per-instance `[slack_read]` channel allowlist.
+mod slack_allowlist_tests;
 // #12841: a request built on a named document searches the OKG first.
 mod source_lookup_tests;
 // #12860: a source label must name a known source.
 mod source_labels_tests;
+// #13419: per-step timing of a thread ask; one line for a slow one.
+mod step_timing_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
+// #13322: the untrusted fence on outside tool results.
+// #13437: the read-only native task lists tool.
+mod task_lists_tests;
+mod tool_fence_engine_tests;
+mod tool_fence_tests;
+// #13197: the Rust name-line rule against the shared case file.
+mod name_line_tests;
 mod tools_tests;
+// #13309: a failed or Slack-qualified plain-ask turn stays out of the turn log.
+mod turn_left_out_tests;
 mod turn_log_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
 mod web_search_tests;

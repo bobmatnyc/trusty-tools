@@ -10,7 +10,8 @@
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
 //!   A by-title lookup request ([`lookup_title`], #12832 item 11) is read
-//!   only for the document with exactly that title.
+//!   only for the document with exactly that title, over every OKG file's
+//!   head, past the [`MAX_FILES_SCANNED`] budget.
 //! - [`settle`]: an editor link the model put under a host
 //!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
 //!   relative `/docs?file=…` link shows. A question naming a title gets that
@@ -23,7 +24,8 @@
 //!   above. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
-//!   `.markdown` or `.txt` path that no successful tool result or the
+//!   `.markdown` or `.txt` path that no successful tool result, refused
+//!   duplicate save (#12831) or the
 //!   question holds as a whole path, and that does not exist (#12869:
 //!   `unmatched_path`), is replaced by [`no_match_reply`]. Then
 //!   [`handoff_claims::guard`] runs.
@@ -47,6 +49,8 @@ use super::okg_docs::{self, Document};
 use super::okg_search::{
     CLOSEST_TITLES, FEWER_TERMS, MAX_FILES_SCANNED, NO_MATCHES, OKG_SEARCH_TOOL_NAME,
 };
+use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
+use super::save_markdown::gated::already_saved;
 use super::source_lookup;
 use crate::assistants::AssistantHome;
 
@@ -55,9 +59,43 @@ const TITLE_READ_CALL_ID: &str = "engine-read-title";
 
 /// A line the chat window takes as a thread name (#12617): `thread_names.py`
 /// `_LINE_RE`, any case, after optional whitespace and `-`/`+`/`>` markers.
+/// Group 1 is the raw name (#13197).
 static THREAD_NAME_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:").expect("static regex")
+    // #13197: the whole `_LINE_RE`, so the name value can be read too.
+    Regex::new(concat!(
+        r"(?i)^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name",
+        r"[*_`]{0,3}:[*_`]{0,3}\s*(.*?)\s*$"
+    ))
+    .expect("static regex")
 });
+
+/// The longest name a thread header shows, in characters (`thread_names.py`
+/// `MAX_NAME`).
+pub(crate) const MAX_NAME: usize = 80;
+
+/// A name the thread header can show, or `None` when `raw` is empty.
+///
+/// Why: #13197 — the Rust rule must give the name the shared cases
+/// (`tests/fixtures/name_lines.json`) give, as `thread_names.clean_name` does.
+/// What: whitespace runs become one space; wrapping `"'`*_` marks, outer
+/// whitespace and trailing dots go; a name over [`MAX_NAME`] characters is
+/// cut to `MAX_NAME - 1` and ends in `…`.
+/// Test: `super::tests::name_line_tests::the_rust_rule_matches_every_shared_case`.
+pub(crate) fn clean_name(raw: &str) -> Option<String> {
+    let joined = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = joined
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '_'))
+        .trim()
+        .trim_end_matches('.');
+    if name.is_empty() {
+        return None;
+    }
+    if name.chars().count() <= MAX_NAME {
+        return Some(name.to_string());
+    }
+    let cut: String = name.chars().take(MAX_NAME - 1).collect();
+    Some(format!("{}…", cut.trim_end()))
+}
 
 /// Whether `line` is a line the chat window reads as a thread name.
 /// Test: `super::tests::mail_tests::a_thread_name_line_is_refused`.
@@ -78,9 +116,22 @@ static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The documents under `home`'s OKG, read off the async runtime.
-async fn documents(home: &AssistantHome) -> Vec<Document> {
+///
+/// Why: #12832 item 11 — a by-title lookup said "not found" for a draft
+/// whose file sorted after the first [`MAX_FILES_SCANNED`] files.
+/// What: for a by-title lookup (`lookup`) every markdown file's head is
+/// read, so "not found" means no file has the title; any other question
+/// keeps the [`MAX_FILES_SCANNED`] budget.
+/// Test: `super::tests::writing_tests::a_by_title_request_finds_a_draft_past_the_scan_budget`.
+async fn documents(home: &AssistantHome, lookup: bool) -> Vec<Document> {
     let okg = home.okg_dir();
-    tokio::task::spawn_blocking(move || okg_docs::documents(&okg, MAX_FILES_SCANNED))
+    // #12832: a lookup reads only front matter and heading, so no budget.
+    let budget = if lookup {
+        usize::MAX
+    } else {
+        MAX_FILES_SCANNED
+    };
+    tokio::task::spawn_blocking(move || okg_docs::documents(&okg, budget))
         .await
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, "ask: OKG document titles not read");
@@ -105,9 +156,9 @@ pub async fn read_titled(
     transcript: &mut Transcript,
     bound: Duration,
 ) -> Option<String> {
-    let docs = documents(home).await;
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
+    let docs = documents(home, asked.is_some()).await;
     let (_, title) = match &asked {
         Some(asked) => okg_docs::title_match(asked, &docs),
         None => okg_docs::named_title(question, &docs),
@@ -140,40 +191,83 @@ pub async fn read_titled(
     Some(title.to_string())
 }
 
-/// `answer` less trailing blank lines, split into the body and its closing
-/// thread-name line, if any.
+/// `answer`'s closing thread-name line, if any: the body before it, less
+/// trailing blank lines, and the raw line.
 ///
 /// Why: #13237 — the chat client takes the last non-blank line as the thread
 /// name, so a settle-time line must go before it, never after.
-/// What: the last non-blank line is the name when [`is_name_line`] matches it
-/// and no code fence is open above it; the body is then trimmed.
-/// Otherwise the whole trimmed answer is the body and there is no name.
-/// Test: `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`,
+/// What: the last non-blank line is the name line when [`is_name_line`]
+/// matches it and no code fence is open above it (`thread_names.split_name`'s
+/// fence rule); an empty `thread-name:` line counts. `None` otherwise.
+/// Test: `super::tests::name_line_tests::the_rust_rule_matches_every_shared_case`,
 /// `super::tests::store_claims_tests::a_name_like_line_that_is_not_the_closing_line_is_not_the_name`.
-pub(crate) fn split_name(answer: &str) -> (&str, Option<&str>) {
-    let body = answer.trim_end();
-    let (head, last) = body
-        .rfind('\n')
-        .map_or(("", body), |i| (&body[..i], &body[i + 1..]));
-    // #13237: a name-like line inside an open fence is fence text, no name.
-    let fences = head.lines().filter(|l| l.trim_start().starts_with("```"));
-    if is_name_line(last) && fences.count() % 2 == 0 {
-        (head.trim_end(), Some(last))
-    } else {
-        (body, None)
+pub(crate) fn split_name_line(answer: &str) -> Option<(&str, &str)> {
+    let mut fence = false;
+    let mut last: Option<(usize, &str)> = None;
+    let mut start = 0;
+    for line in answer.split('\n') {
+        if !line.trim().is_empty() {
+            last = (!fence).then_some((start, line));
+        }
+        // #13237: a name-like line inside an open fence is fence text, no name.
+        if line.trim_start().starts_with("```") {
+            fence = !fence;
+        }
+        start += line.len() + 1;
+    }
+    let (at, line) = last.filter(|(_, l)| is_name_line(l))?;
+    // #13197: the lines above the name line, less trailing blank lines; the
+    // text itself is kept as is.
+    let mut body = answer[..at].strip_suffix('\n').unwrap_or("");
+    loop {
+        let line_start = body.rfind('\n').map_or(0, |j| j + 1);
+        if !body[line_start..].trim().is_empty() {
+            break;
+        }
+        if line_start == 0 {
+            body = "";
+            break;
+        }
+        body = &body[..line_start - 1];
+    }
+    Some((body, line.trim_end()))
+}
+
+/// `answer` without its closing thread-name line, and the cleaned name.
+///
+/// Why: #13197 — the Rust rule must match the shared name-line cases
+/// (`tests/fixtures/name_lines.json`) that `thread_names.split_name` meets.
+/// What: with a closing name line ([`split_name_line`]) the body and the
+/// line's [`clean_name`]d value (`None` for an empty name); with none,
+/// `answer` byte for byte and `None`.
+/// Test: `super::tests::name_line_tests::the_rust_rule_matches_every_shared_case`,
+/// `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`.
+pub(crate) fn split_name(answer: &str) -> (&str, Option<String>) {
+    match split_name_line(answer) {
+        Some((body, line)) => (body, name_of(line)),
+        // #13197: no name line, so the answer comes back unchanged.
+        None => (answer, None),
     }
 }
 
+/// The cleaned name a thread-name `line` carries; `None` when `line` is not
+/// one or its name is empty.
+fn name_of(line: &str) -> Option<String> {
+    let raw = THREAD_NAME_LINE.captures(line)?.get(1)?.as_str();
+    clean_name(raw)
+}
+
 /// Add `note` as a paragraph, before a closing `thread-name:` line if any
-/// ([`split_name`]).
+/// ([`split_name_line`]).
 /// Test: `super::tests::writing_unit_tests::a_note_goes_before_the_thread_name_line`,
 /// `super::tests::writing_unit_tests::a_note_goes_before_a_marked_thread_name_line`.
 pub fn append_note(answer: &mut String, note: &str) {
     // #13237: every settle-time line keeps the name line last.
-    *answer = match split_name(answer) {
-        ("", Some(name)) => format!("{note}\n\n{name}"),
-        (body, Some(name)) => format!("{body}\n\n{note}\n\n{name}"),
-        (body, None) => format!("{body}\n\n{note}"),
+    // #13197: the raw line is put back, so its marks survive.
+    *answer = match split_name_line(answer) {
+        Some((body, line)) if body.trim().is_empty() => format!("{note}\n\n{line}"),
+        Some((body, line)) => format!("{}\n\n{note}\n\n{line}", body.trim_end()),
+        None => format!("{}\n\n{note}", answer.trim_end()),
     };
 }
 
@@ -232,9 +326,9 @@ pub async fn settle(
     home: &AssistantHome,
 ) -> String {
     let mut out = relative_links(answer);
-    let docs = documents(home).await;
     // #12832 item 11: only a lookup by title may replace the answer.
     let asked = lookup_title(question);
+    let docs = documents(home, asked.is_some()).await;
     let named = match &asked {
         Some(asked) => okg_docs::title_match(asked, &docs),
         None => okg_docs::named_title(question, &docs),
@@ -360,12 +454,14 @@ fn exists(okg: &Path, path: &str) -> bool {
 /// The [`no_match_reply`] for `answer` when no search of the turn matched a
 /// file and `answer` names a path that is not legitimate; `None` otherwise.
 /// #12869: a path is legitimate when `question` or a successful tool result
-/// holds it as a whole path token (a bare file name may end one), when it
+/// holds it as a whole path token (a bare file name may end one), when a
+/// refused duplicate save names it ([`already_saved`]), when it
 /// exists under the OKG or as an absolute path, or when it is this
 /// instance's `okg://` path to an OKG file. A closing `thread-name:` line is
 /// kept. #12831 has already marked such a path as from the conversation;
 /// this reply also says no document matched and names the closest titles.
 /// Test: `super::tests::catch_up_retrieval_tests::an_answer_naming_a_fewer_terms_result_path_is_kept`,
+/// `super::tests::approved_save_tests::a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note`,
 /// `super::tests::catch_up_retrieval_tests::an_answer_naming_a_listed_source_after_no_match_is_kept`,
 /// `super::tests::catch_up_retrieval_tests::an_invented_path_after_a_partial_search_is_still_replaced`.
 fn unmatched_path(
@@ -387,6 +483,12 @@ fn unmatched_path(
     // #12869: whole path tokens of what this ask read, never a substring of
     // it, and never a failed call's text (it can echo a path it never read).
     let read = std::iter::once(question).chain(calls.iter().filter(|c| c.ok).map(|c| &c.text[..]));
+    // #12831: a refused duplicate save names a file that is on disk.
+    let refused = calls
+        .iter()
+        .filter(|c| c.name == SAVE_MARKDOWN_TOOL_NAME)
+        .filter_map(|c| already_saved(&c.text));
+    let read = read.chain(refused);
     let returned: Vec<String> = read
         .flat_map(|text| PATH.find_iter(text))
         .map(|m| m.as_str().to_lowercase())

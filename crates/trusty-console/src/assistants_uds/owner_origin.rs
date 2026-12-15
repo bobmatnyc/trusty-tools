@@ -14,7 +14,7 @@
 //! [`OWNER_TOKEN_HEADER`]. Owner means: admitted by the tailnet peer gate, an
 //! untagged node, a whois login equal to the configured owner login, and a
 //! header equal to the owner token file's content, compared in constant time.
-//! Every other case is not owner; the ask still proceeds.
+//! Every other case is not owner: the ask still proceeds, as `chat` (#13140).
 //! Test: `owner_origin_tests.rs` and `owner_token_tests.rs` beside this file.
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use std::sync::Arc;
 use axum::http::HeaderMap;
 
 use super::AskOrigin;
-use super::owner_config::{OWNER_TOKEN_HEADER, OwnerConfig};
+use super::owner_config::{OWNER_TOKEN_HEADER, OwnerConfig, OwnerSettings};
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
 
@@ -67,6 +67,27 @@ fn presented_token(headers: &HeaderMap) -> Result<Option<&str>, ()> {
     first.to_str().map(Some).map_err(|_| ())
 }
 
+/// Whether `admitted` is the owner's own node, by whois login.
+///
+/// Why: #12453 controls 1 and 2 — the one identity check the ask's owner
+/// origin and (#13133) the tailnet plan writes both use.
+/// What: true only for [`AdmittedBy::Tailnet`] with a whois identity that is
+/// untagged and whose login equals `owner_login` (trimmed, non-empty). No
+/// login, a blank login, a failed or missing whois, loopback (serve traffic)
+/// and an unmarked request are all false. Reads no header.
+/// Test: `owner_token_tests::the_decision_table`,
+/// `plan_writer_tests::a_plan_write_without_a_whois_identity_is_403_and_writes_nothing`.
+pub(crate) fn is_owner_login(admitted: Option<&AdmittedBy>, owner_login: Option<&str>) -> bool {
+    let Some(login) = owner_login.map(str::trim) else {
+        return false;
+    };
+    matches!(
+        admitted,
+        Some(AdmittedBy::Tailnet { identity: Some(id), .. })
+            if !login.is_empty() && !id.tagged && id.login == login
+    )
+}
+
 /// The origin the console sends with an ask admitted as `admitted`, given
 /// the configured `owner` and the request's `headers`.
 ///
@@ -78,29 +99,25 @@ fn presented_token(headers: &HeaderMap) -> Result<Option<&str>, ()> {
 /// (`trusty_common::console_token::load_from_path`: a regular file, no group
 /// or other permission bit, 32 to 4096 visible ASCII bytes). The file is read
 /// per ask, only once every other check passed, so a rotated secret needs no
-/// restart. Any other case is `None`, with the [`OwnerToken`] fact for the log.
+/// restart. Any other case is [`AskOrigin::Chat`] (#13140), with the
+/// [`OwnerToken`] fact for the log. The result is always `Some`; no request
+/// field or header other than the token header moves it.
 /// Test: `owner_token_tests::the_decision_table`,
 /// `owner_token_tests::the_token_file_must_be_usable`,
-/// `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`.
+/// `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `owner_origin_tests::a_client_origin_or_surface_never_sets_the_forwarded_origin`.
 pub(crate) fn ask_origin(
     admitted: Option<&AdmittedBy>,
     owner: Option<&OwnerConfig>,
     headers: &HeaderMap,
 ) -> (Option<AskOrigin>, OwnerToken) {
-    let not_owner = |token| (None, token);
-    // #12453 control 1: no owner config, no owner.
-    let Some(owner) = owner else {
+    // #13140: a non-owner ask names the console's non-owner channel.
+    let not_owner = |token| (Some(AskOrigin::Chat), token);
+    // #12453 controls 1 and 2, shared with the plan writes (#13133).
+    let Some(owner) = owner.filter(|o| is_owner_login(admitted, Some(&o.login))) else {
         return not_owner(OwnerToken::NotChecked);
     };
-    let login = owner.login.trim();
-    match admitted {
-        // #12453 control 1: the whois-verified login must be the owner's.
-        Some(AdmittedBy::Tailnet {
-            identity: Some(id), ..
-        }) if !login.is_empty() && !id.tagged && id.login == login => {}
-        // #12453 control 2: loopback (serve traffic) and no mark are never owner.
-        _ => return not_owner(OwnerToken::NotChecked),
-    }
     // #13070: the shared secret, from the owner's gateway only.
     let presented = match presented_token(headers) {
         Ok(Some(value)) => value,
@@ -122,6 +139,18 @@ pub(crate) fn ask_origin(
     }
 }
 
+/// Whether an ask forwarded with `origin` runs as the owner's.
+///
+/// Why: #13140 — a non-owner ask now carries `chat`, so "has an origin" no
+/// longer means "is the owner's".
+/// What: true only for [`AskOrigin::Cli`]; the ask log line and the reply's
+/// `owner` field (#13193) both read it.
+/// Test: `owner_origin_tests::the_ask_log_line_marks_only_the_owner_ask_as_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`.
+pub(crate) fn is_owner(origin: Option<AskOrigin>) -> bool {
+    matches!(origin, Some(AskOrigin::Cli))
+}
+
 impl AppState {
     /// The configured owner settings, if any (#12453).
     pub(crate) fn assistants_owner(&self) -> Option<&OwnerConfig> {
@@ -136,5 +165,23 @@ impl AppState {
     pub fn with_assistants_owner(mut self, owner: Option<OwnerConfig>) -> Self {
         self.assistants_owner = owner.map(Arc::new);
         self
+    }
+
+    /// The owner login the tailnet plan writes trust (#13133); `None` turns
+    /// tailnet plan writes off. Independent of the ask's owner config.
+    /// Test: `plan_writer_tests::the_owner_login_alone_admits_tailnet_plan_writes`.
+    #[must_use]
+    pub fn with_assistants_plan_owner_login(mut self, login: Option<String>) -> Self {
+        self.assistants_plan_owner_login = login.map(Arc::from);
+        self
+    }
+
+    /// Both owner settings from one load: the ask config and the plan-write
+    /// login (#13133). Production passes [`OwnerConfig::load_settings`].
+    /// Test: `plan_writer_tests::the_owner_login_alone_admits_tailnet_plan_writes`.
+    #[must_use]
+    pub fn with_owner_settings(self, settings: OwnerSettings) -> Self {
+        self.with_assistants_owner(settings.ask)
+            .with_assistants_plan_owner_login(settings.plan_login)
     }
 }

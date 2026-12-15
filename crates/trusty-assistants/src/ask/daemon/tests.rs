@@ -28,6 +28,14 @@ use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, Wai
 #[path = "origin_tests.rs"]
 mod origin_tests;
 
+// #13441: one timing line per ask turn.
+#[path = "turn_timing_tests.rs"]
+mod turn_timing_tests;
+
+// #13419: the step clock spans the whole daemon turn.
+#[path = "turn_steps_tests.rs"]
+mod turn_steps_tests;
+
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -1319,8 +1327,49 @@ async fn a_files_session_request_saves_into_that_store_and_returns_its_files() {
         daemon_pid: 1,
         outcome: ReplyOutcome::Answer { answer: "a".into() },
         files: Vec::new(),
+        drafts: Vec::new(),
     };
     assert!(serde_json::to_value(&plain).unwrap().get("files").is_none());
+}
+
+/// #13525: an answer carrying a reply draft leaves the daemon with a
+/// `drafts` entry: the blockquote text unchanged, its source, and filter A's
+/// flag on the commitment, as char indices. With no tool call in the turn
+/// there is no source text, so `thread_id` is null and no id is cited.
+#[tokio::test]
+async fn a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let answer = "### Draft reply\n\n**For: Partner deck**\n\n> Hi Lena \u{2014}\n>\n> I'll include it.\n\n*Draft, not sent.*";
+    let llm = Arc::new(Scripted::new(vec![text(answer)]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let reply = raw_ask(&socket, "{\"protocol\":1,\"question\":\"hello\"}\n").await;
+    running.finish().await;
+
+    assert_eq!(reply["outcome"], json!("answer"), "{reply}");
+    let drafts = reply["drafts"].as_array().expect("drafts on the wire");
+    assert_eq!(drafts.len(), 1, "{reply}");
+    assert_eq!(
+        drafts[0]["text"],
+        json!("Hi Lena \u{2014}\n\nI'll include it.")
+    );
+    assert_eq!(
+        drafts[0]["source"],
+        json!({ "thread_id": null, "message_ids": [] })
+    );
+    assert_eq!(
+        drafts[0]["flags"],
+        json!([{ "start": 11, "end": 15, "rule": "commitment", "match": "I'll" }]),
+        "{reply}"
+    );
 }
 
 /// #12832 Dc4: a `files_session` that is not a UI thread id is a bad
@@ -1647,7 +1696,7 @@ async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
     ];
     let replies = cases
         .iter()
-        .flat_map(|_| [tool_call("about_me", json!({})), text("done")])
+        .flat_map(|_| [tool_call("about_me", json!({})), text("here it is")])
         .collect();
     let llm = Arc::new(Scripted::new(replies));
     let dir = short_dir();
@@ -1666,7 +1715,7 @@ async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
             wire["client_surface"] = json!(surface);
         }
         let reply = raw_ask(&socket, &format!("{wire}\n")).await;
-        assert_eq!(reply["answer"], "done", "{reply}");
+        assert_eq!(reply["answer"], "here it is", "{reply}");
         let requests = llm.requests();
         let first = &requests[2 * index];
         let offered = first.tools.as_ref().expect("tools");

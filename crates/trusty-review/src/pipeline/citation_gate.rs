@@ -45,7 +45,7 @@ use crate::pipeline::diff_analyzer::models::FilteredDiff;
 mod anchors;
 use anchors::{
     Anchors, bracket_anchors, finding_anchors, is_removal_claim, parse_locator, placing_anchors,
-    ref_citations, same_file,
+    ref_citations, required_anchors, same_file,
 };
 pub(crate) use anchors::{is_usable_quote, text_quote}; // #10782: for `quote_admission`
 
@@ -242,7 +242,13 @@ fn gate_finding(f: &mut Finding, index: &LineIndex) -> Result<Outcome, GateError
     if f.file.trim().is_empty() || f.file == UNKNOWN_FILE_PLACEHOLDER {
         return Ok(Outcome::Drop(DropCause::new("the finding cites no file")));
     }
-    let anchors = finding_anchors(f);
+    // #13306: beside a structured quote, consequence spans are never required,
+    // here or by an excerpt-free bracket on the finding's own file below.
+    let anchors = if f.quoted_snippet.is_some() {
+        required_anchors(f)
+    } else {
+        finding_anchors(f)
+    };
     let removal_ok = is_removal_claim(f);
     let mut moved = false;
     // #10782: a structured quote alone places the finding on its line.

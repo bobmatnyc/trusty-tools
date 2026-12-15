@@ -14,9 +14,11 @@ use trusty_computer::policy::{self, Verdict};
 
 /// Plan section 5, in table order, plus `computer_screenshot` (#11694) and
 /// `computer_invoke_menu` (#11695), and the later tools in surface order
-/// (`computer_displays`, #13161; `computer_permissions`, #13162; `computer_zoom`, #13164).
-const PLAN_TOOLS: [&str; 33] = [
+/// (`computer_displays`, #13161; `computer_permissions`, #13162; `computer_zoom`, #13164),
+/// and `computer_request_access` (#13489) after `computer_connect`.
+const PLAN_TOOLS: [&str; 34] = [
     "computer_connect",
+    "computer_request_access",
     "computer_status",
     "computer_release",
     "computer_disconnect",
@@ -236,4 +238,42 @@ fn undeclared_arguments_are_refused() {
             "{name}: {reply}"
         );
     }
+}
+
+/// #13489: `computer_request_access` grants through the dialog alone; the
+/// session then drives the app and reconnects with no code.
+#[test]
+fn agent_request_through_mcp_drives_the_app() {
+    use common::dialog::Answer;
+    use trusty_computer::consent::DialogOutcome;
+
+    let mut rig = Rig::new();
+    let released = rig.conn.send(&json!({"op": "release"}));
+    assert_eq!(released["ok"], true, "{released}");
+    let mut mcp = trusty_computer::mcp::McpServer::new(rig.state());
+    let ask = json!({"bundle_id": common::rig::BUNDLE, "pid": std::process::id(),
+        "window_id": WINDOW});
+    let ask = ask.as_object().expect("object").clone();
+
+    rig.dialog.set(Answer::Say(DialogOutcome::Denied));
+    let denied = mcp.call("computer_request_access", &ask);
+    assert_eq!(
+        denied["structuredContent"]["code"], "access_denied",
+        "{denied}"
+    );
+    let unbound = mcp.call("computer_apps", &serde_json::Map::new());
+    assert_eq!(unbound["structuredContent"]["code"], "not_connected");
+
+    rig.dialog.set(Answer::Say(DialogOutcome::Confirmed));
+    rig.advance(61.0); // past the cooldown the Deny started
+    let granted = mcp.call("computer_request_access", &ask);
+    assert_eq!(granted["isError"], false, "{granted}");
+    let read_args = json!({"pid": std::process::id(), "window_id": WINDOW});
+    let read = mcp.call("computer_read", read_args.as_object().expect("object"));
+    assert_eq!(read["isError"], false, "{read}");
+    let release = mcp.call("computer_release", &serde_json::Map::new());
+    assert_eq!(release["isError"], false, "{release}");
+    let again = mcp.call("computer_connect", &serde_json::Map::new());
+    assert_eq!(again["isError"], false, "{again}");
+    assert_eq!(again["structuredContent"]["lease"], "held", "{again}");
 }

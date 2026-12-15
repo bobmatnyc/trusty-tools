@@ -11,7 +11,8 @@
 //! evaluates it ([`rules::eval::evaluate`]). A deny prints the event's deny
 //! document and nothing else runs. Otherwise the allow, the context rules
 //! and each `run` built-in (through [`cli::outcome`], the verbs' own code
-//! path, or `secondary::cli::run` for the guard) print, merged into one
+//! path, or the guard's own code, both its roles on PreToolUse per #12286)
+//! print, merged into one
 //! JSON document when more than one does. Exit is always 0; every error is
 //! a stderr line. A built-in error under a `fail_closed` rule denies, and a
 //! built-in's own PreToolUse deny is printed alone, over any allow. Input
@@ -200,17 +201,22 @@ fn remaining(deps: &Deps) -> Duration {
 
 /// Why: one call site for every built-in a `run` rule names.
 /// What: a `hooks::cli` verb's printed outcome and its swallowed error. The
-/// secondary guard (#12599 PR 2) runs its own command line with the hook
-/// entries' arguments: `pre-tool --role architect` on PreToolUse, else
-/// `prompt` (load-time `check` allows no other event). The guard keeps its
+/// secondary guard (#12599 PR 2) runs, on PreToolUse, both its roles in one
+/// in-process call (#12286, owner ruling D5d:
+/// [`guard::pre_tool_both_roles`]; the `architect` role decides when it is
+/// engaged, the `pm` role when it is inactive), else its `prompt` command
+/// line (load-time `check` allows no other event). The guard keeps its
 /// fail-closed wrapper; its wait is the process deadline's remainder
 /// ([`remaining`], at most `SECONDARY_GUARD_TIMEOUT`, default 4 s): a
 /// fault, a panic or a timeout is its own SU-20 deny on stdout, and it
 /// exits 0; a nonzero exit is still reported as an error, so a
 /// `fail_closed` rule denies. `datg_start` (#12599 PR 3) runs
 /// [`super::datg_start::run`] with the owner name the Architect config
-/// gives; no checkout is its error.
+/// gives; no checkout is its error. `turn_record` (#12599) appends the
+/// per-turn line ([`super::turn_record::run`]) where `writes` says.
 /// Test: `secondary_guard_runs_on_routed_pre_tool`,
+/// `a_routed_stop_appends_the_turn_record_line`,
+/// `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user`,
 /// `the_routed_session_start_runs_datg_start_in_tm_architect_only`,
 /// `a_hung_or_faulting_guard_denies_through_the_router`,
 /// `a_hung_tmux_lookup_still_denies_within_the_guard_deadline`.
@@ -225,6 +231,14 @@ fn builtin(
         (Some(hook), _) => (hook, cli::outcome(hook, stdin, deps.hooks, writes)),
         // #12599 PR 3: the datg SessionStart port.
         (None, Builtin::DatgStart) => ("datg-start", datg_start(stdin, deps.hooks)),
+        // #12599: AC1, the turn record moves off the `python3 scripts/turn_record.py` Stop entry.
+        (None, Builtin::TurnRecord) => ("turn-record", cli::record_turn(stdin, deps.hooks, writes)),
+        // #12286 (D5d): routed PreToolUse runs both guard roles in one call.
+        (None, Builtin::SecondaryGuard) if event == Event::PreToolUse => {
+            let mut read = || Ok::<_, String>(stdin.to_vec());
+            let cap = Some(remaining(deps));
+            return guard_printed(guard::pre_tool_both_roles(&mut read, deps.guard, cap));
+        }
         (None, _) => return run_guard(event, Ok(stdin), deps),
     };
     let error = out.error.as_ref().map(ToString::to_string);
@@ -252,7 +266,8 @@ fn datg_start(stdin: &[u8], d: &cli::Deps) -> Outcome {
     out
 }
 
-/// The guard's command line for `event` over `stdin` (see [`builtin`]).
+/// The guard's command line for `event` over `stdin`: `pre-tool --role
+/// architect` (the standalone entry, for [`unrouted`] input) or `prompt`.
 fn run_guard(event: Event, stdin: Result<&[u8], &str>, deps: &Deps) -> (Printed, Option<String>) {
     let args: &[&str] = if event == Event::PreToolUse {
         &["pre-tool", "--role", "architect"]
@@ -262,6 +277,11 @@ fn run_guard(event: Event, stdin: Result<&[u8], &str>, deps: &Deps) -> (Printed,
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     let mut read = || stdin.map(<[u8]>::to_vec).map_err(str::to_owned);
     let out = guard::run_within(&args, &mut read, deps.guard, Some(remaining(deps)));
+    guard_printed(out)
+}
+
+/// The guard's outcome as printed streams; a nonzero exit is the error.
+fn guard_printed(out: crate::writers::Outcome) -> (Printed, Option<String>) {
     let error = (out.code != 0).then(|| format!("secondary-guard exited {}", out.code));
     let printed = Printed {
         stdout: out.stdout,

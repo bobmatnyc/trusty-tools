@@ -18,10 +18,12 @@
 //! Test: `service::server::tests_5349`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::Json;
 
+use crate::core::indexer::query_timings;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::lazy_loader::{
     cold_reload_timeout, get_or_load_index, LazyLoadError, LazyRestoreOutcome,
@@ -134,7 +136,8 @@ pub(super) async fn resolve_or_load_index(
         index_id,
         &state.registry,
         &state.cold_store,
-        cold_reload_timeout(),
+        // #13387: answer `index_loading` before the query deadline fires.
+        lazy_load_wait(),
         move |entry| async move {
             #[cfg(test)]
             test_cold_load_delay(&entry.id).await;
@@ -177,6 +180,31 @@ pub(super) async fn resolve_or_load_index(
         Err(LazyLoadError::Loading { retry_after_secs }) => {
             Err(index_loading_response(index_id, retry_after_secs))
         }
+    }
+}
+
+/// How long before the query deadline a lazy load gives up waiting, so the
+/// `index_loading` answer is rendered before the deadline cancels the query.
+const LOADING_ANSWER_MARGIN: Duration = Duration::from_secs(1);
+
+/// How long one request waits on a lazy load before answering `index_loading`.
+///
+/// Why (#13387): the wait was `cold_reload_timeout()` alone. When the restore
+/// bound exceeded the query deadline, the deadline fired first and the query
+/// ended `query_timeout` at stage=resolve instead of the retryable 503.
+/// What: `cold_reload_timeout()`, capped inside an interactive query at the
+/// time left before its deadline minus [`LOADING_ANSWER_MARGIN`]. The restore
+/// bound is not folded in here: `restore_one_index_bounded` already applies it
+/// inside the load, and a second timer of the same length would race it and
+/// drop its slow-volume warning. The effective wait is the minimum of all
+/// three. Outside a query (the write endpoints) the wait is unchanged. On
+/// expiry the detached restore keeps running and registers the index.
+/// Test: `first_query_past_the_deadline_answers_loading_not_timeout_13387`.
+fn lazy_load_wait() -> Duration {
+    let wait = cold_reload_timeout();
+    match query_timings::remaining() {
+        Some(left) => wait.min(left.saturating_sub(LOADING_ANSWER_MARGIN)),
+        None => wait,
     }
 }
 
@@ -228,9 +256,34 @@ pub(super) static TEST_DETACHED_RESTORE_DELAY: std::sync::Mutex<
 pub(super) static TEST_DETACHED_RESTORE_STARTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// An armed index id and the receiver its restore blocks on.
+#[cfg(test)]
+pub(super) type RestoreHold = Option<(String, std::sync::mpsc::Receiver<()>)>;
+
+/// #13387 test hook: holds the detached restore for one index id until the
+/// test sends on, or drops, the paired sender, so no sleep sets the timing.
+#[cfg(test)]
+pub(super) static TEST_DETACHED_RESTORE_HOLD: std::sync::Mutex<RestoreHold> =
+    std::sync::Mutex::new(None);
+
 /// Runs on the blocking-pool thread, so it blocks with `std::thread::sleep`.
 #[cfg(test)]
 fn test_detached_restore_delay(id: &str) {
+    let held = {
+        let mut slot = TEST_DETACHED_RESTORE_HOLD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|(armed, _)| armed == id) {
+            slot.take().map(|(_, release)| release)
+        } else {
+            None
+        }
+    };
+    if let Some(release) = held {
+        TEST_DETACHED_RESTORE_STARTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A send or a dropped sender both release the restore.
+        let _ = release.recv();
+    }
     let delay = TEST_DETACHED_RESTORE_DELAY
         .lock()
         .unwrap_or_else(|e| e.into_inner())

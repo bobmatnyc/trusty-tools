@@ -5,7 +5,8 @@
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
 //! the owner's step. #12832: the one write is [`ASK_WRITE_TOOL`],
-//! `save_markdown`, which saves markdown into the thread's own file store; the
+//! `save_markdown`, which saves markdown into the thread's own file store
+//! (#12795: or, after the owner's yes, into a project category); the
 //! filter admits it by its exact name and nothing else. `send_email` sends mail only after the owner's typed
 //! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
 //! private registry. No MCP write or send tool is registered. The catalog carries no read/write
@@ -21,25 +22,44 @@
 //! delegate, finish) is ever registered.
 //! #12453: every gworkspace path of the registry (the wrapped reads, the own
 //! calendar, conflict and task tools, and `send_email`) acts as the account
-//! bound in the home's `config.toml`; `workspace_edit` is not registered.
+//! bound in the home's `config.toml`; `workspace_edit` is not registered (#13317: see below).
 //! #12921: `own_calendar` and `own_tasks` are registered only when the home's
 //! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
 //! #12453: `send_email` is registered only on `[grants] send_email = "approve"`.
 //! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
 //! #12453 M24: an event or unknown-origin turn, and any turn in an `event`
 //! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
+//! #13461: so does a non-owner console (`chat`) turn; a read-only turn is
+//! never offered `save_markdown`, `read_saved_markdown` or `propose_handoff`.
 //! #12974: the invite read and its private copy are registered for every
 //! instance; the copy writes only after the owner's yes, not by `[grants]`.
+//! #13321: each outside write tool is then put behind [`approved_write::wrap`],
+//! which runs it by its `[write_classes]` row (default `approve`).
+//! #13317: `gmail_draft`, `drive_create` and `workspace_edit` are registered
+//! only for an instance with a bound account whose `[write_classes]` names
+//! them; every Google write is classed per call and held to that account.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
 
+// #13321: declared here, not in `ask/mod.rs`, which sits at the SLOC cap.
+#[path = "approved_write.rs"]
+pub mod approved_write;
+// #13317: the Gmail draft and new Doc or folder tools; same reason.
+#[path = "google_create.rs"]
+pub mod google_create;
+
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use self::approved_write::WriteClasses;
+use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
+use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
+use super::config::AskKind;
 use super::conflicts::register_conflicts;
+use super::gw_backend::GWORKSPACE_PROVIDER;
 use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
@@ -48,14 +68,16 @@ use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
-use super::propose_handoff::ProposeHandoffTool;
+use super::propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 use super::read_saved::ReadSavedMarkdownTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
+use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
 use super::web_search::WebSearchTool;
+use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
@@ -176,7 +198,7 @@ pub const THINGS_READ_TOOLS: &[&str] = &[
     "routines_list",
 ];
 
-/// The ask path's one write tool, admitted by [`read_only_view`] by this exact
+/// The ask path's one write tool, admitted by [`read_only_view_with_slack`] by this exact
 /// name (#12832). An MCP tool is composed `mcp__<server>__<tool>`, so no
 /// server's tool can take it.
 /// Test: `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
@@ -343,7 +365,7 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], then #12832's
 /// [`SaveMarkdownTool`] for `<home>/attachments/<session>`; keeps the
-/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view`], then
+/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view_with_slack`], then
 /// registers [`OkgSearchTool`] rooted at the home's OKG, [`ProposeHandoffTool`]
 /// bound to the home and [`WebSearchTool`] (#12453).
 /// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
@@ -357,11 +379,14 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// registered last; no tool is registered after this returns. #12453:
 /// `service_directory` is registered just before it, over the same registry.
 /// #12453 M24: before both, [`scope_for_turn`] over `turn.origin` and
-/// `turn.thread_origin` may cut the registry to [`reads_only`].
+/// `turn.thread_origin` may cut the registry to [`reads_only`]; #13461: under
+/// that read-only scope the three store tools are never registered.
 /// #12453 M47: an owner-channel turn ([`memory_write::owner_may_write`])
 /// also gets the own-palace memory writes.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
+/// `super::tests::chat_read_only_tests::a_chat_turn_is_offered_none_of_the_store_tools`,
+/// `super::tests::chat_read_only_tests::a_cli_turn_keeps_the_store_tools_and_still_saves`,
 /// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
 /// `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
@@ -374,15 +399,50 @@ pub fn build_registry_bound(
     turn: AboutTurn,
     session: &str,
 ) -> AskTools {
+    build_registry_with(home, set, binding, turn, session, true)
+}
+
+/// [`build_registry_bound`] with no approved-write wrapper: each write tool
+/// runs as registered.
+///
+/// Why: #13321 — `ta approve` runs an approved action through the tool
+/// itself; wrapped, the run would only record a second proposal.
+/// Test: `super::tests::approved_write_tests::the_direct_registry_holds_the_bare_write_tool`.
+pub(crate) fn build_registry_direct(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    binding: SharedBinding,
+    turn: AboutTurn,
+    session: &str,
+) -> AskTools {
+    build_registry_with(home, set, binding, turn, session, false)
+}
+
+/// The builder behind [`build_registry_bound`] and [`build_registry_direct`];
+/// `gate_writes` puts the outside writes behind [`approved_write::wrap`].
+fn build_registry_with(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    binding: SharedBinding,
+    turn: AboutTurn,
+    session: &str,
+    gate_writes: bool,
+) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
     let calls = ToolCalls::default();
-    // #12832 crit 7: `save_markdown` sees which documents this ask read.
-    scratch.register(Arc::new(
-        SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
-    ));
+    // #12453 M24: computed once; it cuts the registry below.
+    let scope = scope_for_turn(turn.origin, turn.thread_origin);
+    // #13461: a read-only turn is never offered the store tools at all.
+    let store_tools = scope == ToolScope::Full;
     let mut loaded = diagnostics.tools.clone();
-    loaded.push(ASK_WRITE_TOOL.to_string());
+    if store_tools {
+        // #12832 crit 7: `save_markdown` sees which documents this ask read.
+        scratch.register(Arc::new(
+            SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
+        ));
+        loaded.push(ASK_WRITE_TOOL.to_string());
+    }
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
     let own = memory_read::own_palace_of(home);
@@ -390,16 +450,26 @@ pub fn build_registry_bound(
     let palace = own.clone().ok();
     // #12453 M47: the memory writes use the palace the reads are held to.
     let own_for_writes = own.clone();
-    let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
+    // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
+    let slack = SlackReadScope::for_home(home);
+    let (mut registry, excluded) =
+        read_only_view_with_slack(&scratch, &loaded, &binding, assistant, own, slack);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
-    // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
-    registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
-    // #12453 M10: proposes only; `ta approve` dispatches.
-    registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    // #13437: read-only native task lists; the viewer is fixed here, never by the
+    // model, and a turn off the owner channel has none, so every call is refused.
+    let viewer = crate::tasks::viewer_for(turn.origin, turn.thread_origin);
+    registry.register(Arc::new(crate::tasks::TaskListsTool::new(home, viewer)));
+    // #13461: neither is registered for a read-only turn (see `store_tools`).
+    if store_tools {
+        // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
+        registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
+        // #12453 M10: proposes only; `ta approve` dispatches.
+        registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
     registry.register(Arc::new(WebSearchTool::live()));
-    // See #12453: the conflict read; `workspace_edit` stays held.
+    // See #12453: the conflict read; `workspace_edit` only by `register_google_writes`.
     register_conflicts(&mut registry, home);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
@@ -417,7 +487,7 @@ pub fn build_registry_bound(
         let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
         registry.register(Arc::new(SendEmailTool::new(
             home.clone(),
-            Some(binding),
+            Some(Arc::clone(&binding)),
             sender,
         )));
     }
@@ -428,12 +498,22 @@ pub fn build_registry_bound(
         let own_for_writes = memory_write::write_palace(home, own_for_writes);
         memory_write::register(&mut registry, home, own_for_writes);
     }
+    // #13317: the other Google writes, only where the class table names them.
+    register_google_writes(&mut registry, home, &binding);
+    // #13321: every outside write runs by its `[write_classes]` row.
+    if gate_writes {
+        registry = approved_write::wrap(registry, home, session, binding);
+    }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
-    let mut registry = match scope_for_turn(turn.origin, turn.thread_origin) {
+    let mut registry = match scope {
         ToolScope::Full => registry,
         ToolScope::ReadOnly => reads_only(&registry),
     };
+    // #13525: a digest turn drafts replies the owner sends himself; any origin.
+    if turn.kind == AskKind::Digest {
+        registry = without_digest_cut(&registry);
+    }
     // #12453: reads service health; `may_do` lists this registry's tools.
     let directory = ServiceDirectory::live(&registry);
     registry.register(Arc::new(directory));
@@ -447,6 +527,65 @@ pub fn build_registry_bound(
         excluded,
         diagnostics,
         calls,
+    }
+}
+
+/// The tools a [`AskKind::Digest`] turn is never offered, whatever its
+/// origin or grants: the send, the Gmail draft create and the handoff
+/// proposal (See #13525).
+/// Test: `super::tests::digest_kind_tests::an_owner_digest_turn_has_no_send_tool_even_with_send_email_granted`.
+pub const DIGEST_CUT: &[&str] = &[
+    SEND_EMAIL_TOOL_NAME,
+    GMAIL_DRAFT_TOOL_NAME,
+    PROPOSE_HANDOFF_TOOL_NAME,
+];
+
+/// Whether a `kind` turn may be offered `name`: false only for a digest
+/// turn and a [`DIGEST_CUT`] tool (#13525).
+/// Test: `super::tests::digest_kind_tests::an_owner_digest_ask_offers_and_names_no_cut_tool`.
+pub(crate) fn kind_allows(kind: AskKind, name: &str) -> bool {
+    kind != AskKind::Digest || !DIGEST_CUT.contains(&name)
+}
+
+/// `registry` without the [`DIGEST_CUT`] tools; every other tool is kept,
+/// sharing its executor (#13525).
+/// Test: `super::tests::digest_kind_tests::a_non_owner_digest_turn_has_no_send_tool_either`.
+fn without_digest_cut(registry: &ToolRegistry) -> ToolRegistry {
+    let kept: Vec<String> = registry
+        .schemas()
+        .iter()
+        .filter_map(|s| s["function"]["name"].as_str())
+        .filter(|name| kind_allows(AskKind::Digest, name))
+        .map(str::to_string)
+        .collect();
+    registry.gated(&kept)
+}
+
+/// Register the Google writes `[grants]` does not cover: `gmail_draft`,
+/// `drive_create` and `workspace_edit`.
+///
+/// Why: #13317 — they write as the instance's bound account, so an instance
+/// with none gets none; and like `[grants]` (#12921) the default is deny:
+/// the owner opts an instance in by naming the tool in `[write_classes]`.
+/// What: nothing when [`forced_account`] over `binding` refuses or the class
+/// table is refused; otherwise each tool a row names, whole-tool or
+/// `<tool>.<action>` ([`WriteClasses::names_tool`]). The wrapper then classes
+/// every call.
+/// Test: `super::tests::google_writes_tests::a_google_write_is_registered_only_where_a_row_names_it`.
+fn register_google_writes(
+    registry: &mut ToolRegistry,
+    home: &AssistantHome,
+    binding: &SharedBinding,
+) {
+    if forced_account(&**binding, home.id().as_str(), GWORKSPACE_PROVIDER).is_err() {
+        return;
+    }
+    let Ok(classes) = WriteClasses::read(home) else {
+        return;
+    };
+    register_google_creates(registry, home, &|name| classes.names_tool(name));
+    if classes.names_tool(WORKSPACE_EDIT_TOOL_NAME) {
+        register_workspace_edit_approved(registry, home);
     }
 }
 
@@ -467,8 +606,11 @@ pub(crate) enum ToolScope {
 /// What: one named arm per [`AskOrigin`] variant and for `None`, no
 /// wildcard, so a new variant fails to compile until someone picks its scope.
 /// `None` keeps the full set: a known limit, closed by #12975 PR 2.
+/// #13461: `Chat` (a non-owner console ask) is read-only: it may read, but
+/// never save, read back saved files or propose a handoff.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
-/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`.
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`,
+/// `super::tests::event_turn_tools_tests::a_chat_turn_gets_the_read_only_tool_scope`.
 pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
     match origin {
         // #12975 PR 2 closes this: no origin keeps today's tools for now.
@@ -477,6 +619,8 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::Mcp) => ToolScope::Full,
         Some(AskOrigin::Plan) => ToolScope::Full,
         Some(AskOrigin::Event) => ToolScope::ReadOnly,
+        // #13461: a non-owner console ask reads only.
+        Some(AskOrigin::Chat) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }
@@ -527,6 +671,7 @@ pub(crate) fn reads_only(registry: &ToolRegistry) -> ToolRegistry {
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
 /// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`,
 /// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
+#[cfg(test)]
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],
@@ -534,8 +679,31 @@ pub(crate) fn read_only_view(
     assistant: &str,
     own: Result<String, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
+    read_only_view_with_slack(
+        scratch,
+        loaded,
+        binding,
+        assistant,
+        own,
+        SlackReadScope::Unrestricted,
+    )
+}
+
+/// The allowlisted subset of `scratch`, with the Slack reads held to `slack`,
+/// the instance's `[slack_read]` channel allowlist (#13538). The test-only
+/// `read_only_view` calls it with every channel admitted.
+/// Test: `super::tests::slack_allowlist_tests::a_channel_off_the_list_is_refused_before_any_slack_call`,
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+pub(crate) fn read_only_view_with_slack(
+    scratch: &ToolRegistry,
+    loaded: &[String],
+    binding: &SharedBinding,
+    assistant: &str,
+    own: Result<String, String>,
+    slack: SlackReadScope,
+) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    let (kept, slack) = slack_read::wrap(scratch, kept);
+    let (kept, slack) = slack_read::wrap(scratch, kept, slack);
     // See #12453: every gworkspace read runs as the bound account.
     let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
     let (plain, memory) = memory_read::wrap(scratch, kept, own);

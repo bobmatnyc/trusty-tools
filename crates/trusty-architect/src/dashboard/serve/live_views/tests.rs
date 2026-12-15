@@ -1,0 +1,221 @@
+//! `serve::live_views` unit tests (#12717 PR1): the checkout readers, the
+//! fail-closed write guard, the alerts route and the deferred answers.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::own::WRITE_REFUSED;
+use super::{EnvFn, LiveError, LiveSources, LiveViews, load_projects};
+use crate::dashboard::serve::ServeOptions;
+use crate::dashboard::serve::seam::{Exchange, OwnRoute, ViewError, Views};
+
+/// An environment with only `HOME` set, to `home`.
+fn env_for(home: &Path) -> EnvFn {
+    let home = home.to_string_lossy().into_owned();
+    Arc::new(move |k: &str| (k == "HOME").then(|| home.clone()))
+}
+
+/// A minimal checkout: the page and an empty store under `root`.
+fn checkout(root: &Path) -> (PathBuf, PathBuf) {
+    let tpl = root.join("templates").join("dashboard");
+    std::fs::create_dir_all(&tpl).expect("templates");
+    std::fs::write(tpl.join("index.html"), "<html></html>").expect("page");
+    let store = root.join("local").join("owner-queue");
+    std::fs::create_dir_all(&store).expect("store");
+    (root.to_path_buf(), store)
+}
+
+fn live(root: &Path) -> (ServeOptions, LiveViews) {
+    let (co, store) = checkout(root);
+    let env = env_for(root);
+    let opts = ServeOptions::from_checkout(&co, &store, 7890, &*env).expect("options");
+    let src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    let views = LiveViews::new(&opts, src).expect("views");
+    (opts, views)
+}
+
+/// An [`Exchange`] over a fixed method and query that records the answer.
+struct Ex {
+    method: String,
+    query: Vec<(String, Vec<String>)>,
+    sent: Option<(u16, String)>,
+}
+
+impl Ex {
+    fn new(method: &str) -> Self {
+        Self {
+            method: method.into(),
+            query: Vec::new(),
+            sent: None,
+        }
+    }
+}
+
+impl Exchange for Ex {
+    fn method(&self) -> &str {
+        &self.method
+    }
+    fn header(&self, _name: &str) -> Option<&str> {
+        None
+    }
+    fn query(&self) -> &[(String, Vec<String>)] {
+        &self.query
+    }
+    fn port(&self) -> u16 {
+        7890
+    }
+    fn tailnet_names(&self) -> &[String] {
+        &[]
+    }
+    fn read_body(&mut self, _n: usize) -> io::Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+    fn send_json(&mut self, status: u16, json: &str) -> io::Result<()> {
+        self.sent = Some((status, json.to_owned()));
+        Ok(())
+    }
+    fn err(&mut self, status: u16, code: &str, message: &str) -> io::Result<()> {
+        self.sent = Some((status, format!("{code}: {message}")));
+        Ok(())
+    }
+}
+
+#[test]
+fn load_projects_reads_root_lines_and_roots_json() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonical");
+    let (alpha, beta) = (root.join("alpha"), root.join("beta"));
+    std::fs::create_dir_all(&alpha).expect("alpha");
+    std::fs::create_dir_all(&beta).expect("beta");
+    let pdir = root.join("repo").join("local").join("projects");
+    std::fs::create_dir_all(&pdir).expect("projects dir");
+    let line = |p: &Path| format!("# A\n- Root: `{}`\n", p.display());
+    std::fs::write(pdir.join("alpha.md"), line(&alpha)).expect("alpha.md");
+    // No space after the colon: not a root line.
+    std::fs::write(
+        pdir.join("nospace.md"),
+        format!("- Root:`{}`\n", alpha.display()),
+    )
+    .expect("nospace.md");
+    std::fs::write(pdir.join("gone.md"), "- Root `/no/such/dir`\n").expect("gone.md");
+    std::fs::write(
+        pdir.join("roots.json"),
+        format!(
+            r#"{{"alpha": "{}", "x/y": "{}", "n": 3}}"#,
+            beta.display(),
+            beta.display()
+        ),
+    )
+    .expect("roots.json");
+    std::fs::create_dir_all(root.join("repo")).expect("repo");
+    let got = load_projects(&root.join("repo"));
+    assert_eq!(
+        got,
+        vec![
+            ("architect".to_owned(), root.join("repo")),
+            ("alpha".to_owned(), beta.clone()),
+        ],
+        "roots.json overrides, bad names and missing roots drop"
+    );
+}
+
+#[test]
+fn from_checkout_refuses_a_missing_store_root() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (co, _) = checkout(dir.path());
+    let env = env_for(dir.path());
+    let missing = dir.path().join("no-store");
+    match ServeOptions::from_checkout(&co, &missing, 7890, &*env) {
+        Err(LiveError::MissingStoreRoot(p)) => assert_eq!(p, missing),
+        Err(e) => panic!("wrong error: {e}"),
+        Ok(_) => panic!("a missing store root built options"),
+    }
+}
+
+#[test]
+fn from_checkout_fills_the_architect_paths() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (co, store) = checkout(dir.path());
+    let env = env_for(dir.path());
+    let opts = ServeOptions::from_checkout(&co, &store, 7891, &*env).expect("options");
+    assert_eq!(opts.port, 7891);
+    assert_eq!(opts.store_root, store);
+    assert_eq!(opts.store_format, "dir");
+    assert!(opts.architect());
+    assert_eq!(opts.inbox, co.join("inbox"));
+    assert_eq!(opts.viz_cache_dir, Some(co.join("local/cache/viz")));
+    assert_eq!(opts.owner_fallback, "the owner");
+    assert_eq!((opts.projects)()[0].0, "architect");
+    let src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    assert_eq!(src.architect_il, co.join("local/il"));
+    assert_eq!(src.tasks_db, co.join("local/cache/tasks.db"));
+    assert_eq!(
+        src.archive_root,
+        co.join("local/briefs-archive").to_string_lossy()
+    );
+    assert_eq!(src.mpm_root, dir.path().join(".trusty-mpm"));
+}
+
+#[test]
+fn live_views_refuse_every_guarded_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, views) = live(dir.path());
+    let header = |_: &str| Some("token".to_owned());
+    for (m, verb) in [("POST", "list"), ("POST", "session"), ("DELETE", "")] {
+        let got = views.write_refusal(m, verb, &header);
+        assert_eq!(
+            got,
+            Some((
+                403,
+                "permission_denied".to_owned(),
+                WRITE_REFUSED.to_owned()
+            )),
+            "{m} {verb}"
+        );
+    }
+}
+
+#[test]
+fn live_views_alerts_answer_and_deferred_routes_404() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, views) = live(dir.path());
+    let mut ex = Ex::new("GET");
+    views
+        .handle(OwnRoute::Alerts, &[], &mut ex)
+        .expect("alerts answers");
+    let (status, body) = ex.sent.take().expect("an answer");
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.starts_with("{\"reminders\": [], \"messages\": []"),
+        "{body}"
+    );
+    let mut ex = Ex::new("POST");
+    views.handle(OwnRoute::Alerts, &[], &mut ex).expect("405");
+    assert_eq!(ex.sent.map(|s| s.0), Some(405));
+    for route in [
+        OwnRoute::Secrets,
+        OwnRoute::Lifecycle,
+        OwnRoute::Add,
+        OwnRoute::Remind,
+        OwnRoute::Share,
+    ] {
+        let mut ex = Ex::new("POST");
+        views.handle(route, &[], &mut ex).expect("404");
+        assert_eq!(
+            ex.sent,
+            Some((404, "not_found: no such path".to_owned())),
+            "{route:?}"
+        );
+    }
+    let not_found = ViewError::Store {
+        status: 404,
+        code: "not_found".into(),
+        message: "no such path".into(),
+    };
+    assert_eq!(views.key_names(false), Err(not_found.clone()));
+    assert_eq!(views.build(7), Err(not_found.clone()));
+    assert_eq!(views.brief_rows(), Err(not_found.clone()));
+    assert_eq!(views.check_updates("T01"), Err(not_found));
+    assert_eq!(views.doc_sync(dir.path(), false), Ok(None));
+}

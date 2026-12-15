@@ -1,0 +1,161 @@
+// #13300: the Architect side panel, worker side (P2). The broker contract is crates/trusty-browser/src/panel.rs.
+// Why: the panel talks to the live Architect over the already paired, HMAC-authenticated native port, so the
+//   worker, which owns that port, carries the panel's requests and the broker's replies; no new secret.
+// What: request() sends `{id, op, ...}` with a fresh `p-<n>` id and resolves with the response of that id;
+//   push() takes a `panel_reply` push (op, no id), stores it under KEY in the extension's local storage, then acks it.
+//   The worker is the one writer of KEY; the panel page reads it and re-renders on storage.onChanged. Message
+//   text is never logged.
+// Test: tests/js/architect_panel.test.mjs.
+globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
+  const KEY = "architect_panel", THREAD = /^[A-Za-z0-9._-]{1,64}$/, ERROR = /^[A-Za-z]{1,40}$/;
+  const MAX_TEXT = 4000, REQUEST_MS = 10000, KEEP_MESSAGES = 500, KEEP_SEEN = 1000;
+  const PANEL_TYPES = ["panel_status", "panel_send", "panel_thread"];
+  const pending = new Map();
+  let serial = 0;
+  const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
+  // The broker's rule (panel_send.rs `is_control`): C0 controls except tab, newline and CR, plus DEL.
+  const control = text => [...text].some(c => {
+    const n = c.codePointAt(0);
+    return (n < 32 && n !== 9 && n !== 10 && n !== 13) || n === 127;
+  });
+
+  // A request frame on the active port; resolves with the broker's `{id, ok, ...}`, never rejects.
+  function request(frame) {
+    const id = "p-" + ++serial;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { if (pending.delete(id)) resolve({ok:false, error:"Timeout"}); }, REQUEST_MS);
+      pending.set(id, reply => { clearTimeout(timer); resolve(reply); });
+      if (!send({id, ...frame})) {
+        pending.delete(id);
+        clearTimeout(timer);
+        resolve({ok:false, error:"NotConnected"});
+      }
+    });
+  }
+  // A frame with an id and no op answers one of our requests; an unmatched one (late, after Timeout) is dropped.
+  function response(msg) {
+    const done = pending.get(msg.id);
+    if (!done) return false;
+    pending.delete(msg.id);
+    done(msg);
+    return true;
+  }
+  // The port closed: every open request fails as NotConnected.
+  function closed() {
+    for (const [id, done] of [...pending]) { pending.delete(id); done({ok:false, error:"NotConnected"}); }
+  }
+
+  const wellFormed = data => !!data && Array.isArray(data.threads) && Array.isArray(data.seen);
+  let chain = Promise.resolve();
+  // Serialized read-modify-write of KEY; resolves with edit's result once the write landed, rejects if it failed.
+  function change(edit) {
+    const step = chain.then(async () => {
+      await storageReady;
+      const {[KEY]:stored} = await chrome.storage.local.get(KEY);
+      const data = wellFormed(stored) ? stored : {threads:[], seen:[]};
+      const out = edit(data);
+      await chrome.storage.local.set({[KEY]:data});
+      return out;
+    });
+    chain = step.catch(() => {});
+    return step;
+  }
+  const trim = (list, keep) => list.splice(0, Math.max(0, list.length - keep));
+  function newThread(data, id = "t-" + random(6), title = "Thread " + (data.threads.length + 1)) {
+    const thread = {id, title, created:Date.now(), messages:[]};
+    data.threads.push(thread);
+    return thread;
+  }
+
+  // Why: delivery is at-least-once and repeats on every reconnect until acked, so nothing may be lost or shown twice.
+  // What: a well-formed reply is stored under its thread (made if unknown) unless its reply_id was seen; the owner
+  //   messages it answers turn `answered`. The ack goes out only after the write landed, for a repeat too; a
+  //   failed write sends no ack, so the broker pushes it again.
+  // Test: `a reply lands under its own thread and marks the message answered`, `a repeated reply_id is stored once
+  //   and acked again`, `a reply is acked only after it is stored`, `a reply with no panel open is stored and acked`.
+  async function reply(msg) {
+    const fields = ["thread", "task_id", "reply_id", "text"];
+    if (fields.some(k => typeof msg[k] !== "string") || !THREAD.test(msg.thread) || !msg.reply_id) return;
+    await change(data => {
+      if (data.seen.includes(msg.reply_id)) return;
+      const thread = data.threads.find(t => t.id === msg.thread) ?? newThread(data, msg.thread, msg.thread);
+      for (const m of thread.messages) {
+        if (m.role === "owner" && m.state === "sent" && m.task_id === msg.task_id) m.state = "answered";
+      }
+      thread.messages.push({key:"r-" + data.seen.length + "-" + random(4), role:"architect", text:msg.text,
+        task_id:msg.task_id, reply_id:msg.reply_id, at:Date.now()});
+      trim(thread.messages, KEEP_MESSAGES);
+      data.seen.push(msg.reply_id);
+      trim(data.seen, KEEP_SEEN);
+    });
+    await request({op:"panel_reply_ack", reply_id:msg.reply_id});
+  }
+  // A push (op, no id); true when it is the panel's.
+  function push(msg) {
+    if (msg.op !== "panel_reply") return false;
+    void reply(msg).catch(() => {});
+    return true;
+  }
+
+  // Why: the panel shows one of five offline states, each from a real signal (#13300 AC "offline states").
+  // What: no answer (port down, handshake not active, Timeout, a refusal) is `disconnected`; then
+  //   `configured:false`, `architect_live` false, "unknown" and true.
+  // Test: `panel_status maps to the five offline states`.
+  function stateOf(status) {
+    if (status?.ok !== true) return "disconnected";
+    if (status.configured !== true) return "unconfigured";
+    if (status.architect_live === true) return "online";
+    if (status.architect_live === false) return "architect_down";
+    return "architect_unknown";
+  }
+
+  // Why: a failed send must show its error, a sent one its task id.
+  // What: checks thread and text as the broker does, stores the message as `sending`, sends `owner_panel_send`,
+  //   then stores `sent` with the task id or `failed` with the error code.
+  // Test: `a send stores sending, then sent with its task id`, `each send error code is stored on the message`.
+  async function sendText({thread, text}) {
+    if (typeof thread !== "string" || !THREAD.test(thread) || typeof text !== "string" || !text.trim()
+      || [...text].length > MAX_TEXT || control(text)) return {ok:false, error:"InvalidRequest"};
+    const key = "m-" + random(8);
+    const known = await change(data => {
+      const t = data.threads.find(x => x.id === thread);
+      if (!t) return false;
+      t.messages.push({key, role:"owner", text, state:"sending", at:Date.now()});
+      trim(t.messages, KEEP_MESSAGES);
+      return true;
+    });
+    if (!known) return {ok:false, error:"UnknownThread"};
+    const result = await request({op:"owner_panel_send", thread, text});
+    const sent = result?.ok === true && typeof result.task_id === "string";
+    const error = sent ? null : ERROR.test(result?.error ?? "") ? result.error : "SendFailed";
+    await change(data => {
+      const m = data.threads.find(x => x.id === thread)?.messages.find(x => x.key === key);
+      if (!m) return;
+      if (sent) Object.assign(m, {state:"sent", task_id:result.task_id});
+      else Object.assign(m, {state:"failed", error});
+    });
+    return sent ? {ok:true, key, task_id:result.task_id} : {ok:false, key, error};
+  }
+
+  async function answer(msg) {
+    if (msg.type === "architect_group") {
+      if (!Number.isInteger(msg.tab)) return {ok:false, error:"InvalidRequest"};
+      await architect(msg.tab);
+      return {ok:true};
+    }
+    if (msg.type === "panel_thread") return {ok:true, thread:(await change(data => newThread(data))).id};
+    if (msg.type === "panel_send") return sendText(msg);
+    return {ok:true, state:stateOf(await request({op:"panel_status"}))};
+  }
+  // The panel page may ask for status, threads and sends; the popup only for the Architect group.
+  function claims(msg, sender) {
+    if (sender?.id !== chrome.runtime.id) return false;
+    if (sender.url === origin + "/architect_panel.html") return PANEL_TYPES.includes(msg?.type);
+    return sender.url === origin + "/setup.html" && msg?.type === "architect_group";
+  }
+  function message(msg, reply) {
+    answer(msg).then(reply, error => reply({ok:false, error:ERROR.test(error?.message ?? "") ? error.message : "Failed"}));
+    return true;
+  }
+  return {request, response, closed, push, stateOf, claims, message};
+};

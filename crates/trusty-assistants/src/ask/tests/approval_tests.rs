@@ -600,6 +600,41 @@ fn a_turn_off_the_owner_channel_can_neither_propose_nor_grant() {
     assert!(permission(&owner, MAIL, &pending.id, &mail()).is_ok());
 }
 
+/// #13140: a non-owner console ask (`chat`) is not an owner channel, reads
+/// back from its wire name, and its turn can neither propose nor grant; the
+/// refusal consumes nothing, so the owner's own yes still grants once.
+#[test]
+fn a_chat_origin_is_not_an_owner_channel_and_grants_nothing() {
+    let chat = Some(AskOrigin::Chat);
+    assert!(!AskOrigin::is_owner_channel(chat));
+    let read: AskOrigin = serde_json::from_str("\"chat\"").expect("chat");
+    assert_eq!(read, AskOrigin::Chat);
+    let ada = AssistantInstanceId::new("ada").expect("id");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    let turn = crate::ask::turn_for(&ada, None, None, "yes", chat);
+    assert!(turn.from_engine() && !turn.owner_channel());
+    let ctx = ApprovalCtx {
+        turn,
+        ..at(&dir, "yes")
+    };
+    assert!(matches!(
+        propose(&ctx, MAIL, &mail()),
+        Err(ApprovalError::NotOwnerChannel)
+    ));
+    assert_eq!(
+        permission(&ctx, MAIL, &pending.id, &mail()),
+        Err(Refused::NotOwnerChannel {
+            id: pending.id.clone()
+        })
+    );
+    let owner = ApprovalCtx {
+        turn: crate::ask::turn_for(&ada, None, None, "yes", OWNER),
+        ..at(&dir, "yes")
+    };
+    assert!(permission(&owner, MAIL, &pending.id, &mail()).is_ok());
+}
+
 /// #12453 M24: an event-origin turn in an event thread fails the gate exactly
 /// as an MCP turn does, and an event thread holds no owner turn, so even an
 /// owner-channel turn finds no yes in it.
@@ -711,6 +746,7 @@ fn only_the_cli_origin_is_an_owner_channel() {
         Some(AskOrigin::Mcp),
         Some(AskOrigin::Plan),
         Some(AskOrigin::Event),
+        Some(AskOrigin::Chat),
         Some(AskOrigin::Unknown),
     ] {
         assert!(!AskOrigin::is_owner_channel(origin), "{origin:?}");

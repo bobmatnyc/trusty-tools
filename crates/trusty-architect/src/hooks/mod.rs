@@ -32,7 +32,9 @@ pub mod pending_output; // See #12291 W3c-2
 pub mod py; // See #12291 W3c-2
 pub mod route; // See #12599
 pub mod rules; // See #12599
+pub mod settings_cut; // #12599: AC1, drop the turn_record.py Stop hook
 pub mod transcript;
+pub mod turn_record; // #12599: the turn_record.py Stop entry, routed
 
 use std::path::PathBuf;
 

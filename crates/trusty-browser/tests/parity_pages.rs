@@ -762,19 +762,24 @@ async fn a_stalled_click_is_audited_with_its_stage() {
         (
             "OutcomeUnknown",
             r#","reason":"timed_out","site":"act.bound","stage":"page_enable""#,
-            r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"page_enable"}"#,
+            // #12660: a timed-out click also names its cause and next step.
+            format!(
+                r#"{{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"page_enable"{}}}"#,
+                act_timeout_tail()
+            ),
             Some("page_enable"),
         ),
         (
             "DebuggerBusy",
             r#","tab":7,"holder":"unknown","stage":"attach""#,
-            r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"unknown","stage":"attach"}"#,
+            r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"unknown","stage":"attach"}"#
+                .to_owned(),
             Some("attach"),
         ),
         (
             "Obscured",
             r#","tab":7,"stage":"somewhere_else""#,
-            r#"{"ok":false,"error":"Obscured","tab":7,"stage":"somewhere_else"}"#,
+            r#"{"ok":false,"error":"Obscured","tab":7,"stage":"somewhere_else"}"#.to_owned(),
             None,
         ),
     ];
@@ -819,9 +824,13 @@ async fn an_unknown_click_naming_its_reason_keeps_the_lease() {
     send_json(&mut a, &click("k1")).await;
     let fields = r#","reason":"timed_out","site":"act.bound","stage":"dispatch""#;
     refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    // #12660: the reply also names its cause and next step (`a_timed_out_click_names_its_cause_and_next_step`).
+    let reply = recv_json(&mut a).await;
     assert_eq!(
-        wire(&recv_json(&mut a).await),
-        r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"dispatch"}"#
+        reply.get("reason").and_then(Json::as_str),
+        Some("timed_out"),
+        "{}",
+        wire(&reply)
     );
     // The next click goes to the worker; the broker does not answer StaleLease itself.
     send_json(&mut a, &click("k2")).await;
@@ -884,6 +893,229 @@ async fn an_unknown_navigate_naming_its_reason_drops_the_lease() {
         next.map(|r| wire(&r)).ok().as_deref(),
         Some(r#"{"ok":false,"error":"StaleLease"}"#)
     );
+    broker.close().await;
+}
+
+/// #12660: the `cause` and `next` fields a timed-out action's reply ends with
+/// (`refusal::ACT_TIMEOUT_CAUSE`, `refusal::TIMEOUT_NEXT`), as wire JSON.
+fn act_timeout_tail() -> String {
+    use trusty_browser::refusal::{ACT_TIMEOUT_CAUSE, TIMEOUT_NEXT};
+    format!(r#","cause":"{ACT_TIMEOUT_CAUSE}","next":"{TIMEOUT_NEXT}""#)
+}
+
+/// #12660 criterion 1: a click the worker stopped at its 5 s bound (the page's
+/// main thread was busy) reaches the agent with a `cause` saying so and a
+/// `next` step, after the worker's `reason`, `site` and `stage`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timed_out_click_names_its_cause_and_next_step() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click =
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"t1","ref":"e1"}}"#);
+    send_json(&mut a, &click).await;
+    let fields = r#","reason":"timed_out","site":"act.bound","stage":"dispatch""#;
+    refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(
+            r#"{{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"dispatch"{}}}"#,
+            act_timeout_tail()
+        )
+    );
+    broker.close().await;
+}
+
+/// Wait out the broker's 8 s reply wait on the already-received command `cmd`;
+/// returns the agent's reply. #12660.
+async fn time_out(agent: &mut UnixStream, cmd: &Json) -> Json {
+    assert!(cmd.get("id").is_some(), "{}", wire(cmd));
+    let wait = Duration::from_secs_f64(trusty_browser::peer_conn::PAGE_WAIT + 4.0);
+    tokio::time::timeout(wait, recv_json(agent))
+        .await
+        .expect("the broker answers once its wait runs out")
+}
+
+/// Answer `cmd` late, after the broker stopped waiting for it. #12660.
+async fn answer_late(worker: &mut UnixStream, cmd: &Json, result: &str) {
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    let email = cmd.get("email").and_then(Json::as_str).expect("email");
+    let tab = wire(&cmd.get("tab").cloned().unwrap_or(Json::Null));
+    let reply =
+        format!(r#"{{"id":"{id}","ok":true,"email":"{email}","result":{result},"tab":{tab}}}"#);
+    send_json(worker, &reply).await;
+}
+
+/// The worker's `page_read` result for tab 7, as the capture tests answer it.
+const READ7: &str = r#"{"document":"d1","origin":"https://example.test","url":"https://example.test/","title":"t","text":"","elements":[],"truncated":false}"#;
+
+/// #12660 criterion 2: a `page_read` the worker never answers (its page's main
+/// thread is busy) answers with reason `reply_timeout`, a cause and a next
+/// step after the 8 s wait, and keeps the worker connection: the late reply is
+/// dropped quietly, the next read on the same lease reaches the worker, and
+/// another session's op still runs on the same connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link() {
+    use trusty_browser::refusal::{REPLY_TIMEOUT_CAUSE, TIMEOUT_NEXT};
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let stalled = recv_json(&mut worker).await;
+    assert_eq!(stalled.get("op"), Some(&Json::from("page_read")));
+    assert_eq!(
+        wire(&time_out(&mut a, &stalled).await),
+        format!(
+            r#"{{"ok":false,"error":"BrowserDisconnected","reason":"reply_timeout","site":"broker.wait","cause":"{REPLY_TIMEOUT_CAUSE}","next":"{TIMEOUT_NEXT}"}}"#
+        )
+    );
+    // The stall ends: the late reply must not end the worker connection.
+    answer_late(&mut worker, &stalled, READ7).await;
+    send_json(&mut a, &read).await;
+    let next = tokio::time::timeout(Duration::from_secs(2), answer(&mut worker, READ7)).await;
+    let reply = wire(&recv_json(&mut a).await);
+    let cmd = next.unwrap_or_else(|_| panic!("the next read never reached the worker: {reply}"));
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_read")));
+    assert!(reply.starts_with(r#"{"ok":true,"tab":7,"#), "{reply}");
+    // Another session's link stands: its op runs on the same worker connection.
+    send_json(&mut b, r#"{"op":"tabs"}"#).await;
+    answer(&mut worker, &format!(r#"{{"tabs":[{TAB7}]}}"#)).await;
+    let listed = recv_json(&mut b).await;
+    assert_eq!(
+        listed.get("ok"),
+        Some(&Json::Bool(true)),
+        "{}",
+        wire(&listed)
+    );
+    broker.close().await;
+}
+
+/// #12660: a reply carrying an id no command waits for (a late reply whose id
+/// the broker no longer remembers, or a foreign one) is dropped and the worker
+/// connection stays: the next read reaches the worker. On e301cab987 the read
+/// loop answered `UnexpectedReply` and ended the link for every session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_no_command_waits_for_keeps_the_browser_link() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let stray = r#"{"id":"never-issued","ok":true,"email":"x","result":null,"tab":7}"#;
+    send_json(&mut worker, stray).await;
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let next = tokio::time::timeout(Duration::from_secs(2), answer(&mut worker, READ7)).await;
+    let reply = wire(&recv_json(&mut a).await);
+    next.unwrap_or_else(|_| panic!("the read never reached the worker: {reply}"));
+    assert!(reply.starts_with(r#"{"ok":true,"tab":7,"#), "{reply}");
+    broker.close().await;
+}
+
+/// The worker's `page_read` result for tab 12, on the document `PROBED` names.
+const READ12: &str = r#"{"document":"d","origin":"https://example.test","url":"https://example.test/","title":"t","text":"","elements":[],"truncated":false}"#;
+
+/// Read on `lease` and answer the worker with `result` within 2 s; returns the agent's reply.
+async fn read_through(
+    agent: &mut UnixStream,
+    worker: &mut UnixStream,
+    lease: &str,
+    result: &str,
+) -> String {
+    send_json(agent, &format!(r#"{{"op":"page_read","lease":"{lease}"}}"#)).await;
+    let cmd = tokio::time::timeout(Duration::from_secs(2), answer(worker, result)).await;
+    let reply = wire(&recv_json(agent).await);
+    let cmd =
+        cmd.unwrap_or_else(|_| panic!("the read on {lease} never reached the worker: {reply}"));
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_read")));
+    reply
+}
+
+/// #12660 criterion 2: one stalled tab does not disconnect other sessions.
+/// Session A's read on tab 7 outlasts the broker's wait; session B's lease on
+/// tab 12 still reaches the worker and succeeds, and so does A's own lease.
+/// On e301cab987's parent the timeout called `kill()`, which ended the worker
+/// connection and with it every session's lease, so B's read never reached
+/// the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_stalled_tab_keeps_other_sessions_leases_and_link() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    let selected = select(&mut b, &mut worker, 12).await;
+    let b_lease = selected.get("lease").and_then(Json::as_str).expect("lease");
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let stalled = recv_json(&mut worker).await;
+    let late = time_out(&mut a, &stalled).await;
+    assert_eq!(
+        late.get("reason"),
+        Some(&Json::from("reply_timeout")),
+        "{}",
+        wire(&late)
+    );
+    let theirs = read_through(&mut b, &mut worker, b_lease, READ12).await;
+    assert!(theirs.starts_with(r#"{"ok":true,"tab":12,"#), "{theirs}");
+    let ours = read_through(&mut a, &mut worker, A_EARLY_LEASE, READ7).await;
+    assert!(ours.starts_with(r#"{"ok":true,"tab":7,"#), "{ours}");
+    broker.close().await;
+}
+
+/// #12660 criterion 3: after an opened tab's click times out in the worker and
+/// the next read outlasts the broker's wait, the session still closes the tab
+/// it opened: the opener link survives the timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_opened_tab_closes_after_a_click_and_a_read_time_out() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let opened = open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    let lease = opened.get("lease").and_then(Json::as_str).expect("lease");
+    let click = format!(r#"{{"op":"page_click","lease":"{lease}","request_id":"k12","ref":"e1"}}"#);
+    send_json(&mut a, &click).await;
+    let fields = r#","reason":"timed_out","site":"act.bound","stage":"dispatch""#;
+    refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    let clicked = recv_json(&mut a).await;
+    assert_eq!(clicked.get("error"), Some(&Json::from("OutcomeUnknown")));
+    send_json(
+        &mut a,
+        &format!(r#"{{"op":"page_read","lease":"{lease}"}}"#),
+    )
+    .await;
+    let stalled = recv_json(&mut worker).await;
+    let late = time_out(&mut a, &stalled).await;
+    assert_eq!(
+        late.get("reason"),
+        Some(&Json::from("reply_timeout")),
+        "{}",
+        wire(&late)
+    );
+    send_json(&mut a, r#"{"op":"close_tab","request_id":"c12","tab":12}"#).await;
+    let close = tokio::time::timeout(
+        Duration::from_secs(2),
+        answer(&mut worker, r#"{"closed":true}"#),
+    )
+    .await;
+    let reply = wire(&recv_json(&mut a).await);
+    let cmd = close.unwrap_or_else(|_| panic!("no page_close_tab reached the worker: {reply}"));
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(reply, r#"{"ok":true,"tab":12,"closed":true}"#);
     broker.close().await;
 }
 
@@ -1941,5 +2173,137 @@ async fn no_socket_answers_a_typing_grant_verb() {
     let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
     assert_eq!(cmd.get("op"), Some(&Json::from("page_click")));
     recv_json(&mut a).await;
+    broker.close().await;
+}
+
+/// #13486: the neutral `page_timing` fixture's request with `lease` filled in.
+fn timing_request(lease: &str) -> (Json, Json) {
+    let fixture = json("timing/neutral.json");
+    let mut request = fixture.get("request").expect("request").clone();
+    request.insert("lease", Json::from(lease));
+    (request, fixture)
+}
+
+/// #13486 (DOC-97 5, 8.2): `page_timing` reaches the worker as one command
+/// with the lease's tab and document and the settings only (no `trace_id`),
+/// and the agent gets the fixture's typed result with its own trace id. A
+/// code-like field is refused `InvalidRequest` and reaches no worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_timing_round_trip_relays_the_typed_result() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let (request, fixture) = timing_request(A_LEASE);
+    send_json(&mut a, &wire(&request)).await;
+    let observed = wire(fixture.get("worker").expect("worker"));
+    let cmd = answer(&mut worker, &observed).await;
+    let keys: Vec<&str> = match &cmd {
+        Json::Object(pairs) => pairs.iter().map(|(k, _)| k.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "op",
+            "email",
+            "grant",
+            "tab",
+            "document",
+            "kinds",
+            "window_ms",
+            "max_entries",
+            "focus_emulation"
+        ],
+        "{}",
+        wire(&cmd)
+    );
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_timing")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(7)));
+    assert_eq!(cmd.get("document"), Some(&Json::from("doc-1")));
+    let all = r#"["navigation","paint","lcp","interaction","layout_shift"]"#;
+    assert_eq!(cmd.get("kinds").map(wire).as_deref(), Some(all));
+    let reply = wire(&recv_json(&mut a).await);
+    assert_eq!(reply, wire(fixture.get("reply").expect("reply")));
+    let line = last_audit(state);
+    assert_eq!(line.get("op"), Some(&Json::from("page_timing")));
+    assert_eq!(line.get("outcome"), Some(&Json::from("ok")));
+    let mut code = request.clone();
+    code.insert("script", Json::from("document.cookie"));
+    send_json(&mut a, &wire(&code)).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"InvalidRequest"}"#
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "a refused page_timing reached the worker");
+    broker.close().await;
+}
+
+/// #13486: `ObserveUnsupported` is relayed with its tab and keeps the lease,
+/// so the next `page_timing` on the same lease reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_timing_keeps_the_lease_when_the_page_cannot_be_observed() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let (request, fixture) = timing_request(A_LEASE);
+    send_json(&mut a, &wire(&request)).await;
+    refuse_next(&mut worker, "ObserveUnsupported", r#","tab":7"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"ObserveUnsupported","tab":7}"#
+    );
+    send_json(&mut a, &wire(&request)).await;
+    answer(&mut worker, &wire(fixture.get("worker").expect("worker"))).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    broker.close().await;
+}
+
+/// #13486: a `page_timing` observation that outran its bound
+/// (`BrowserDisconnected`, reason `observer_timeout`, site `timing.bound`) is
+/// relayed with its cause and next step and keeps the lease, as
+/// `ObserveUnsupported` and `reply_timeout` do: the next call reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_timing_keeps_the_lease_when_the_observer_times_out() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let (request, fixture) = timing_request(A_LEASE);
+    send_json(&mut a, &wire(&request)).await;
+    let fields = r#","tab":7,"reason":"observer_timeout","site":"timing.bound""#;
+    refuse_next(&mut worker, "BrowserDisconnected", fields).await;
+    let reply = recv_json(&mut a).await;
+    let text = |k: &str| reply.get(k).and_then(Json::as_str).map(str::to_owned);
+    assert_eq!(
+        text("error").as_deref(),
+        Some("BrowserDisconnected"),
+        "{}",
+        wire(&reply)
+    );
+    assert_eq!(text("reason").as_deref(), Some("observer_timeout"));
+    assert_eq!(text("site").as_deref(), Some("timing.bound"));
+    assert_eq!(
+        text("cause").as_deref(),
+        Some(trusty_browser::refusal::OBSERVER_TIMEOUT_CAUSE)
+    );
+    assert_eq!(
+        text("next").as_deref(),
+        Some(trusty_browser::refusal::TIMEOUT_NEXT)
+    );
+    send_json(&mut a, &wire(&request)).await;
+    answer(&mut worker, &wire(fixture.get("worker").expect("worker"))).await;
+    let again = recv_json(&mut a).await;
+    assert_eq!(again.get("ok"), Some(&Json::Bool(true)), "{}", wire(&again));
     broker.close().await;
 }

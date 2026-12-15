@@ -1323,9 +1323,9 @@ python3 -I -B tests/fixtures/replay/gen_feeds.py $TMP/scripts <target>/debug/tru
 
 ## architect_mcp (#12300 W4c)
 
-Fifty-two runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`
-(the script is unchanged since), with `pm_intake.py`, `pm_cursor.py` and
-`task_tag.py` beside it, recorded with `--clock 1795784400` and replayed in
+Fifty-three runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`,
+with `pm_intake.py`, `pm_cursor.py` and `task_tag.py` beside it, recorded
+with `--clock 1795784400` and replayed in
 `tests/replay_architect_mcp.rs` against `examples/replay_port.rs
 architect_mcp`. `driver.py` (copied beside the frozen modules as
 `am_driver.py`) puts the checkout at the sandbox root, counts the uuid4
@@ -1344,6 +1344,11 @@ sender, text and id is made up, and no name has the `tm-` session shape
   is a directory, the reply reads (with and without a wait), and the status
   commands (ok and failing, truncated at 8 KB inside a character, missing).
 - `reply-*`, `show-*`, `list-*`, `ack-*`: the Architect-side verbs.
+- `reply-second`, `reply-force` and `reply-identical` are recorded from
+  Architect `ed5ef9b910` (all four modules at that commit), where a second
+  reply with changed text is written as a follow-up and the same text again
+  writes nothing, exit 0 (#13503). The other recordings replay clean against
+  that commit too.
 - `help*`, `bad-arg-*`: the argparse paths.
 
 Not recorded: a run that ends in a traceback (see the README's MCP bridge

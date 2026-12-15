@@ -13,10 +13,10 @@ hook text: "PM MESSAGES UNREAD" plus one line per unacked wake message (cap 10 +
 It repeats on every call (no dedupe). MCP-channel messages (source "mcp" / session "mcp:*", from an
 outside MCP sender) with no row in mcp-replies.jsonl are listed first under their own "MCP MESSAGES UNREAD"
 header, tagged `[MCP]`; `ack` and `ack_through` refuse or skip them until a reply row exists
-(`no_reply_needed=True` is the explicit escape: `pm_intake.py ack <id>... --outcome T --no-reply-needed`).
-No seeded script writes mcp-replies.jsonl yet (#12249: the reply writer is a follow-up). `record_wake_result` writes/clears the alert file for fleet-poll.
+(`no_reply_needed=True` is the explicit escape: `trusty-architect-inbox ack <id>... --outcome T --no-reply-needed`).
+`trusty-architect-mcp reply <id> <text>` writes the reply row and the ack (#13477). `record_wake_result` writes/clears the alert file for fleet-poll.
 `escalate` keeps ONE dashboard summary action for wake messages unacked 30+ min (since the first run, under 24 h) and records "push due" at 60+
-min in pm-escalation.json; it never sends a push (the Architect does, `pm_intake.py push-due --mark`).
+min in pm-escalation.json; it never sends a push (the Architect does, `trusty-architect-inbox push-due --mark`).
 Test: scripts/test_pm_cursor.py
 """
 import json
@@ -161,8 +161,13 @@ def needs_reply(msg, mid, replied):
 
 
 def ack_command(mid):
-    # #12249: the seed ships no reply writer; name the seeded ack that records no reply.
-    return f'python3 scripts/pm_intake.py ack {mid} --outcome "<text>" --no-reply-needed'
+    # #13477: the Rust binary, not the Python script, takes the ack.
+    return f'trusty-architect-inbox ack {mid} --outcome "<text>" --no-reply-needed'
+
+
+def reply_command(mid):
+    # #13477: the reply writer the stale #12249 text said did not exist.
+    return f'trusty-architect-mcp reply {mid} "<text>"'
 
 
 class ReplyRequired(ValueError):
@@ -187,10 +192,10 @@ def ack(ids, outcome, source=None, acks=None, now=None, no_reply_needed=False, r
     replied = replied_ids(replies)
     stranded = [i for i in todo if needs_reply(msgs[i], i, replied)]
     if stranded and not no_reply_needed:
-        # #12249: no seeded command writes a reply yet; point at the seeded no-reply ack.
-        raise ReplyRequired("MCP message has no reply; the sender would stay pending. No seeded command "
-                            "writes a reply yet; to ack without one: "
-                            + "; ".join(ack_command(i) for i in stranded))
+        # #13477: name the reply writer first, then the no-reply ack.
+        raise ReplyRequired("MCP message has no reply; the sender would stay pending. Reply (writes the reply "
+                            "and the ack): " + "; ".join(reply_command(i) for i in stranded)
+                            + "; to ack without one: " + "; ".join(ack_command(i) for i in stranded))
     plain = [i for i in todo if i not in stranded]
     _write_acks(plain, outcome, acks, now)
     _write_acks(stranded, NO_REPLY_PREFIX + outcome, acks, now)
@@ -276,8 +281,8 @@ def _dashboard_sync(item_id, summary):
         data = {"kind": "action", "status": "open", "rank": 1, "urgent": True, "goal": None,
                 "session": str(o.get("session") or os.environ.get("ARCHITECT_SESSION") or "tm-architect"), "updated": now,
                 "title": f"{summary['count']} PM messages unacked 30+ min: oldest {o['id']} {o.get('session')}",
-                "detail": _line(o) + "\nList: python3 scripts/pm_intake.py unread --wake-only\n"
-                          "Ack: python3 scripts/pm_intake.py ack <id> --outcome '<text>'"}
+                "detail": _line(o) + "\nList: trusty-architect-inbox unread --wake-only\n"
+                          "Ack: trusty-architect-inbox ack <id> --outcome '<text>'"}  # #13477
     else:
         data = {"status": "done", "done_at": now, "updated": now, "outcome": "all escalated PM messages acked"}
     if item_id:
@@ -370,18 +375,18 @@ def inject_block(source=None, acks=None, now=None, alert_path=None, esc_path=Non
     shown_mcp = [m for m in shown if m in mcp]
     shown_pm = [m for m in shown if m not in mcp]
     if shown_mcp:
-        # #12249: name only seeded commands; no seeded command writes a reply yet.
-        lines.append("MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; "
-                     "pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py "
-                     "ack <id> --outcome ... --no-reply-needed)")
+        # #13477: the Rust reply writer, then the no-reply ack.
+        lines.append("MCP MESSAGES UNREAD (outside agent waits on a reply; reply with: trusty-architect-mcp reply "
+                     "<id> \"<text>\"; a plain ack is refused, so ack without a reply with: "
+                     "trusty-architect-inbox ack <id> --outcome ... --no-reply-needed)")
         lines += ["[MCP] " + _line(m) for m in shown_mcp]
     if shown_pm:
-        lines.append("PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)")
+        lines.append("PM MESSAGES UNREAD (ack with trusty-architect-inbox ack <id> --outcome ...)")
         lines += [_line(m) for m in shown_pm]
     if len(wake) > MAX_LINES:
         lines.append(f"+{len(wake) - MAX_LINES} more")
     ids = [k for k, v in esc["push_due"].items() if not v.get("pushed")]
     if ids:
         lines.append("PUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then "
-                     "`pm_intake.py push-due --mark`): " + " ".join(ids))
+                     "`trusty-architect-inbox push-due --mark`): " + " ".join(ids))
     return "\n".join(lines)

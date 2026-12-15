@@ -5,7 +5,8 @@
 //! What: [`run`] creates `inbox/`, `local/` and `owner/` (templates copied,
 //! never overwritten), links `inbox/briefs` to `local/briefs`, creates the
 //! ledgers and `local/.gitignore`, merges two keys into
-//! `.claude/settings.json` only when absent, installs the notify hook in each
+//! `.claude/settings.json` only when absent, removes the `turn_record.py` Stop
+//! hook the router now runs (#12599, [`crate::hooks::settings_cut`]), installs the notify hook in each
 //! watch-set project tmux can show, prints (never writes) the tm supervisor
 //! grant, runs the doctor (its failure does not stop init) and, with
 //! `--start`, the architect start. A step that fails stops the run with its
@@ -289,6 +290,16 @@ fn prepare(root: &Path, d: &Deps<'_>, out: &mut String, err: &mut String) -> Res
     std::fs::create_dir_all(root.join(".claude"))
         .map_err(|e| Stop(format!("mkdir: .claude: {}\n", strerror(&e)), 1))?;
     merge_settings(root, out)?;
+    // #12599: AC1, the router's turn-record rule replaces the Python Stop hook;
+    // a cut it cannot make stops init (fail closed).
+    match crate::hooks::settings_cut::apply(root) {
+        Ok(None) => {}
+        Ok(Some(n)) => out.push_str(&format!(
+            "updated  .claude/settings.json (removed {n} {} Stop hook(s))\n",
+            crate::hooks::settings_cut::PYTHON_HOOK
+        )),
+        Err(e) => return Err(Stop(format!("init: .claude/settings.json: {e}\n"), 1)),
+    }
     let watch = if root.join("local/state.md").is_file() {
         watch_set(root)
     } else {

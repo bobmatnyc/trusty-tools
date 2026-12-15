@@ -36,7 +36,11 @@ pub mod plans_cli;
 pub mod routes;
 // #13112: finished `ta plan` runs, read from their thread files.
 pub mod scheduled;
+// #13414: the startup report on the ask-socket directory.
+pub(crate) mod socket_dir_report;
 pub mod turns;
+// #13133: the same-origin guard and the plan-write owner guard.
+pub(crate) mod write_guard;
 
 #[cfg(test)]
 mod ask_tests;
@@ -47,7 +51,12 @@ mod owner_origin_tests;
 #[cfg(all(test, unix))]
 mod owner_token_tests;
 #[cfg(all(test, unix))]
+mod plan_writer_tests;
+#[cfg(all(test, unix))]
 mod plans_tests;
+// #13414: the startup report on the ask-socket directory.
+#[cfg(test)]
+mod socket_dir_report_tests;
 #[cfg(test)]
 mod tests;
 
@@ -72,8 +81,9 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 
 /// The version a request carrying `kind` is sent at
-/// (`ask/daemon/mod.rs` `request_protocol`). The console sends no kind, so its
-/// requests go at [`MIN_PROTOCOL_VERSION`] and any daemon build answers them.
+/// (`ask/daemon/mod.rs` `request_protocol`). An ask without a kind goes at
+/// [`MIN_PROTOCOL_VERSION`] and any daemon build answers it; #13525: one
+/// with `digest` goes at [`PROTOCOL_VERSION`] or above.
 /// Test: `tests::the_mirrored_constants_match_the_source`,
 /// `tests::the_wire_shapes_are_pinned`.
 pub fn request_protocol(kind: Option<AskKind>) -> u32 {
@@ -149,7 +159,7 @@ impl From<FilesSession> for String {
 }
 
 /// Which model an ask runs on (`ask/config.rs` `AskKind`, #12453). The
-/// console never sets one; mirrored so a request with a kind still parses.
+/// console sets only `digest` (#13525), when the page asks for one.
 /// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -159,20 +169,29 @@ pub enum AskKind {
     Ask,
     /// A brief.
     Brief,
+    /// #13525: a thread digest; the engine offers it no send, draft-creating
+    /// or handoff tool.
+    Digest,
 }
 
 /// The entry point an ask names (`ask/owner_turns.rs` `AskOrigin`, #12453).
 ///
-/// Why: #12453 — the console sends an origin only for the configured owner
-/// on the tailnet; it mirrors the one value it may send.
-/// What: only `cli`, which trusty-assistants' `AskOrigin::is_owner_channel`
-/// accepts. The console never sends any other value; no origin is the default.
+/// Why: #12453 — the console names the owner channel only for the configured
+/// owner on the tailnet; #13140 — every other ask names the console's own
+/// non-owner channel, so the daemon's turn log and `about_me` can tell it
+/// apart from an older client. It mirrors the two values it may send.
+/// What: `cli`, which trusty-assistants' `AskOrigin::is_owner_channel`
+/// accepts, and `chat`, which it does not. Only `owner_origin::ask_origin`
+/// picks one; no client text does.
 /// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskOrigin {
     /// The owner channel.
     Cli,
+    // #13140: the console's non-owner channel; grants nothing.
+    /// Any console ask the console cannot tie to the owner.
+    Chat,
 }
 
 /// The assistants-root override `ta` reads first (`assistants/home.rs`).
@@ -284,8 +303,9 @@ pub struct AskRequest {
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<String>,
-    /// #12453: the owner origin, set only by `owner_origin::ask_origin`; `None`
-    /// (every loopback and non-owner ask) is omitted from the wire.
+    /// #12453: the origin, set only by `owner_origin::ask_origin`: `cli` for
+    /// the owner, `chat` for every loopback and non-owner ask (#13140). `None`
+    /// (a caller of `ask_socket`) is omitted from the wire.
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
@@ -307,6 +327,47 @@ pub struct AskReply {
     /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// #13525: the answer's suggested reply drafts with their review flags;
+    /// absent on the wire means none. Forwarded to the page as is.
+    /// Test: `tests::the_wire_structs_match_the_source`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<ReplyDraft>,
+}
+
+/// One suggested reply in an answer, mirrored from trusty-assistants'
+/// `ask::reply_drafts::ReplyDraft` (#13525): display data, never a commitment.
+/// Test: `tests::the_wire_structs_match_the_source`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyDraft {
+    /// The draft text as the answer shows it.
+    pub text: String,
+    /// The thread and messages the draft answers.
+    pub source: DraftSource,
+    /// The spans of `text` the engine's filter marks for review.
+    pub flags: Vec<DraftFlag>,
+}
+
+/// The thread and messages one draft answers (#13525).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftSource {
+    /// The source thread, or null when the engine could not name it.
+    pub thread_id: Option<String>,
+    /// The cited message ids, in order.
+    pub message_ids: Vec<String>,
+}
+
+/// One flagged span of a draft (#13525): char indices, end exclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFlag {
+    /// First char of the span.
+    pub start: usize,
+    /// One past the last char of the span.
+    pub end: usize,
+    /// The engine's rule name, kept as a string so a new rule still passes.
+    pub rule: String,
+    /// The matched text.
+    #[serde(rename = "match")]
+    pub matched: String,
 }
 
 /// What one ask produced.

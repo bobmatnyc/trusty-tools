@@ -13,7 +13,8 @@
 //! - `server` — [`bind`] and [`BoundDaemon::serve`]: the accept loop, the
 //!   peer check, one ask at a time, cancel on client hang-up, idle exit;
 //! - `client` — [`ask_instance`]: start the daemon on demand, then ask;
-//! - `run` — [`run_daemon`], the `ta ask-daemon` body.
+//! - `run` — [`run_daemon`], the `ta ask-daemon` body;
+//! - `turn_timing` — the one `ask turn timing:` line per ask (#13441).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
@@ -29,6 +30,7 @@
 mod client;
 mod run;
 mod server;
+mod turn_timing;
 
 #[cfg(test)]
 mod tests;
@@ -40,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ThreadRef};
+use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ReplyDraft, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{
@@ -152,12 +154,14 @@ pub struct AskRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
     /// #12453: the entry point that sent the ask. Only [`AskOrigin::Cli`] is
-    /// an owner channel; absent (an older client, a non-owner console ask) and any value
-    /// this build does not know are not, so their turns can neither propose
-    /// nor grant a write action. Any protocol version carries it; an older
-    /// daemon ignores it.
+    /// an owner channel; absent (an older client), `chat` (a non-owner
+    /// console ask, #13140) and any value this build does not know are not,
+    /// so their turns can neither propose nor grant a write action. Any
+    /// protocol version carries it; an older daemon ignores it, and one
+    /// built before #13140 reads `chat` as unknown.
     /// Test: `tests::origin_tests::a_yes_with_no_origin_or_an_unknown_origin_never_grants`,
-    /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
+    /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`,
+    /// `tests::origin_tests::an_older_build_reads_a_chat_origin_as_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
     /// #12945: the UI family the client reports; display only, printed by
@@ -185,6 +189,15 @@ pub struct AskReply {
     /// Test: `tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// #13525: the answer's suggested reply drafts, each with its source and
+    /// filter A's flags ([`crate::ask::reply_drafts::for_answer`]). Display
+    /// data only: nothing records a draft. Empty is omitted from the wire,
+    /// so a reply without a draft keeps its bytes; a client reads absent as
+    /// none, and an older client ignores the field.
+    /// Test: `tests::a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire`,
+    /// `crate::ask::tests::reply_drafts_tests::the_reply_json_omits_drafts_when_none_and_carries_the_contract_shape`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<ReplyDraft>,
 }
 
 /// What one ask produced.

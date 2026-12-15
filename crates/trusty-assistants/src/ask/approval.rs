@@ -343,6 +343,24 @@ pub fn propose(
     kind: &str,
     payload: &Value,
 ) -> Result<PendingAction, ApprovalError> {
+    propose_shown(ctx, kind, payload, payload)
+}
+
+/// [`propose`], with the display rendered from `shown` instead of `payload`.
+///
+/// Why: #13439 — a forget's payload is drawer ids, which tell the owner
+/// nothing; he approves the memories' text.
+/// What: the binding is unchanged: the hash, and so [`permission`], cover
+/// `payload` alone, and the stored display is [`render`] of `shown` under the
+/// same display and escape rules. The caller builds `shown` from what
+/// `payload` names, read at proposal time.
+/// Test: `crate::ask::tests::memory_forget_tests::approving_the_shown_memories_deletes_exactly_those`.
+pub(crate) fn propose_shown(
+    ctx: &ApprovalCtx,
+    kind: &str,
+    payload: &Value,
+    shown: &Value,
+) -> Result<PendingAction, ApprovalError> {
     if !ctx.turn.from_engine() {
         return Err(ApprovalError::NotInTurn);
     }
@@ -392,7 +410,8 @@ pub fn propose(
     if entries.contains_key(&id) {
         return Err(store(format!("id `{id}` already exists; propose again")));
     }
-    let display = render(kind, &ctx.account, payload);
+    // #13439: rendered from `shown`; the hash above is of `payload`.
+    let display = render(kind, &ctx.account, shown);
     log.append(WriteRecord::Proposed {
         v: WRITE_APPROVAL_RECORD_VERSION,
         id: id.clone(),
@@ -462,6 +481,44 @@ pub fn pending_in_turn(
             payload_hash: e.payload_sha256,
             display: e.display,
         }))
+}
+
+/// Whether an open action of `turn`'s thread is anchored at `turn` or at the
+/// owner turn just before it.
+///
+/// Why: #13309 — a plain-ask turn left out of `ask-turns.jsonl` must not move
+/// a proposal's owner-turn position: a proposing turn left out makes the
+/// owner's yes miss it, and an interrupting turn left out lets a later yes
+/// grant a proposal the owner moved past.
+/// What: `false` when the store file does not exist (nothing is created).
+/// Otherwise, under the store lock, `true` when a not voided, not consumed
+/// proposal of `instance` and the thread was made at this position or the
+/// one before it, with the anchor the turns before it still give. Errors as
+/// [`pending_in_turn`] reports them.
+/// Test: `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`.
+pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool, ApprovalError> {
+    let exists = store_path(home)
+        .try_exists()
+        .map_err(|e| ApprovalError::Store {
+            reason: e.to_string(),
+        })?;
+    if !exists {
+        return Ok(false);
+    }
+    let log = open_store(home).map_err(|reason| ApprovalError::Store { reason })?;
+    let turns =
+        owner_turns(home, instance, turn).map_err(|reason| ApprovalError::Thread { reason })?;
+    let len = turns.len();
+    Ok(fold(log.records()).values().any(|e| {
+        !e.voided
+            && !e.consumed
+            && e.instance == instance
+            && e.thread_id == turn.thread_id()
+            && (e.owner_turns == len || e.owner_turns + 1 == len)
+            && turns
+                .get(..e.owner_turns)
+                .is_some_and(|before| position(before).1 == e.anchor_sha256)
+    }))
 }
 
 /// The engine's pending-action block: a constant header naming the id, then

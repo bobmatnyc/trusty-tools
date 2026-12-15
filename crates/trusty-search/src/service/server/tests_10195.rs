@@ -7,7 +7,8 @@
 //! What: drives `search_report` / `global_search_report` and asserts on the
 //! reply and on the log lines a thread-local subscriber captures. The deadline
 //! test holds the index write lock and injects a 50 ms deadline, so nothing
-//! waits on a sleep.
+//! waits on a sleep. #12108 AC3: the cold first query's structure (disk load,
+//! mmap-view read, no promotion, nested timings) has its own check here.
 //! Test: this module.
 
 use std::time::Duration;
@@ -362,4 +363,141 @@ async fn search_log_splits_the_fusion_stage() {
             "missing `{key}` in: {line}"
         );
     }
+}
+
+/// One field of `meta.timings` as a number, or a panic naming the body.
+fn timing(body: &serde_json::Value, key: &str) -> u64 {
+    body["meta"]["timings"][key]
+        .as_u64()
+        .unwrap_or_else(|| panic!("meta.timings.{key} missing: {body}"))
+}
+
+/// #12108: one reply's stage and vector-split timings nest inside its total.
+///
+/// Each stage is a disjoint, sequential lap inside the request span, and each
+/// vector sub-step runs inside the vector lap, so the floored milliseconds can
+/// only sum to at most their parent. No wall-clock threshold is asserted.
+fn assert_timings_nest(body: &serde_json::Value) {
+    let total = timing(body, "total_ms");
+    assert_eq!(Some(total), body["latency_ms"].as_u64(), "{body}");
+    let stages: u64 = [
+        "resolve_ms",
+        "lock_ms",
+        "embed_ms",
+        "vector_ms",
+        "lexical_ms",
+        "ripgrep_ms",
+        "fusion_ms",
+    ]
+    .iter()
+    .map(|k| timing(body, k))
+    .sum();
+    assert!(
+        stages <= total,
+        "stages sum {stages} > total {total}: {body}"
+    );
+    let split: u64 = ["vector_lock_ms", "vector_traverse_ms", "vector_map_ms"]
+        .iter()
+        .map(|k| timing(body, k))
+        .sum();
+    let vector = timing(body, "vector_ms");
+    assert!(
+        split <= vector,
+        "split {split} > vector_ms {vector}: {body}"
+    );
+}
+
+/// #12108 AC3: the first query on a cold-parked index loads it from disk,
+/// runs the vector lane on the mmap view without promoting it, and reports a
+/// nested timing breakdown; the repeat query takes the warm path.
+///
+/// Why: the reported 27 s cold first query (`vector_ms=27150`,
+/// `hnsw_promoted=false`) had no regression check. Its latency depends on
+/// host RAM and page cache, so this guards the cold path's structure instead.
+/// What: seeds a colocated index and its HNSW snapshot on disk, parks it in
+/// the cold store, then queries twice through `search_report`. Asserts the
+/// cold-to-hot transition, the hit, `hnsw_view=true`, `hnsw_promoted=false`,
+/// `rehydrate_ran=false` and nested timings on both replies, and one log line
+/// per query. No latency figure is asserted; the host-dependent bench is the
+/// sandbox sequence recorded on #12108.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn cold_first_query_loads_from_disk_and_reads_the_mmap_view() {
+    use crate::service::persistence::{hnsw_path_for_entry, PersistedIndex};
+    use crate::service::persistence_loader::build_indexer_from_entry;
+
+    let id = "cold-first-12108";
+    let embedder: Arc<dyn Embedder> = Arc::new(crate::core::embed::MockEmbedder::new(8));
+    let (_dir, root) = super::test_support::allowlisted_index_root("ts-12108-cold-");
+    let mut entry = PersistedIndex::new(id.to_string(), root);
+    entry.colocated = true;
+
+    // Seed: index one file and write the HNSW snapshot, then close the index
+    // so the query reopens it from disk, as after a daemon restart.
+    {
+        let seed = build_indexer_from_entry(&entry, &embedder)
+            .await
+            .expect("seed build");
+        seed.index_files_batch(&[("src/a.rs".into(), "fn cold_symbol_12108() {}\n".into())])
+            .await
+            .expect("index batch");
+        let snapshot = hnsw_path_for_entry(&entry).expect("hnsw path");
+        assert!(
+            seed.save_vector_store(&snapshot).await.expect("save"),
+            "the seed wrote an HNSW snapshot"
+        );
+    }
+
+    let state = SearchAppState::new(IndexRegistry::new());
+    state.install_embedder(Arc::clone(&embedder)).await;
+    let state = Arc::new(state);
+    state.cold_store.register_cold_entries(vec![entry]);
+    let index_id = IndexId::new(id.to_string());
+    assert!(state.registry.get(&index_id).is_none(), "starts cold");
+
+    let (cap, _guard) = capture(tracing::Level::INFO);
+    let cold = super::search::search_report(&state, id, query("cold symbol lookup"))
+        .await
+        .unwrap_or_else(|(s, b)| panic!("cold query: expected 200, got {s}: {b}"));
+
+    // Cold path: the query restored the index from disk into the registry.
+    assert!(state.registry.get(&index_id).is_some(), "loaded: {cold}");
+    assert!(!state.cold_store.contains(&index_id), "cold entry consumed");
+    let hits = cold["results"].as_array().expect("results");
+    assert!(
+        hits.iter()
+            .any(|h| h["file"].as_str().is_some_and(|f| f.ends_with("src/a.rs"))),
+        "the seeded chunk answers the cold query: {cold}"
+    );
+    let t = &cold["meta"]["timings"];
+    assert_eq!(
+        t["hnsw_view"], true,
+        "vector lane ran on the mmap view: {cold}"
+    );
+    assert_eq!(t["hnsw_promoted"], false, "a read does not promote: {cold}");
+    assert_eq!(t["rehydrate_ran"], false, "no evict rehydrate: {cold}");
+    assert_timings_nest(&cold);
+    let line = cap.line(&format!(": search index_id={id} "));
+    for field in [
+        "hnsw_view=true",
+        "hnsw_promoted=false",
+        "vector_traverse_ms=",
+    ] {
+        assert!(line.contains(field), "missing `{field}` in: {line}");
+    }
+
+    // Warm path: the repeat query finds the index hot and still on the view.
+    let warm = super::search::search_report(&state, id, query("cold symbol lookup"))
+        .await
+        .unwrap_or_else(|(s, b)| panic!("warm query: expected 200, got {s}: {b}"));
+    let t = &warm["meta"]["timings"];
+    assert_eq!(t["hnsw_view"], true, "{warm}");
+    assert_eq!(t["hnsw_promoted"], false, "{warm}");
+    assert_eq!(t["rehydrate_ran"], false, "{warm}");
+    assert_timings_nest(&warm);
+    let needle = format!(": search index_id={id} ");
+    let log = cap.text();
+    let lines = log.lines().filter(|l| l.contains(&needle)).count();
+    assert_eq!(lines, 2, "one search line per query:\n{log}");
 }

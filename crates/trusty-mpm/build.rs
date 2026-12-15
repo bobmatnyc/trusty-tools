@@ -1,5 +1,5 @@
 //! Build script: mint ONE build id per package build, shared by every target
-//! this package compiles (#7873).
+//! this package compiles (#7873), and record the build commit (#13522).
 //!
 //! Why: #7822 fingerprinted the running executable as `"<mtime>:<size>"` so
 //! `tm doctor`'s `daemon_version` check could tell two same-version builds
@@ -31,17 +31,71 @@
 //! stat-ing every crate's tree — including the Svelte UI `node_modules` — on
 //! every build, which is the worse trade for a diagnostic field.
 //!
-//! No git SHA. A correct one needs the per-worktree `HEAD` / `logs/HEAD` / ref
-//! watching that `crates/trusty-audit/build.rs` spells out over 130 lines,
-//! because a SHA captured by a cached script silently goes stale; the id's job
-//! is to differ between builds, not to name a commit.
+//! Build commit (#13522): emits `TRUSTY_MPM_GIT_COMMIT`, the 12-digit short SHA
+//! `tm --version` prints, only when one is known. A packaged crate (crates.io)
+//! reads `git.sha1` from the `.cargo_vcs_info.json` `cargo package` writes, and
+//! never runs git, so a tarball unpacked inside some other repo cannot borrow
+//! that repo's commit. Otherwise `git rev-parse` runs in the manifest dir: a
+//! local checkout, a worktree, and a `cargo install --git` checkout (cargo
+//! clones a real `.git` into `~/.cargo/git/checkouts/<repo>/<rev>/`) all answer
+//! it. Neither source: no variable, and the version prints bare.
+//!
+//! A SHA replayed from a cached script run goes stale silently, which is why
+//! this script once refused to carry one. So git builds also watch the
+//! per-worktree `HEAD`, the checked-out branch ref and `logs/HEAD` (the
+//! `crates/trusty-code/build.rs` set): the script reruns when HEAD moves and at
+//! no other new time. That costs one rebuild of this package per commit or
+//! checkout, the least that keeps the SHA correct.
 //!
 //! Test: `core::build_identity::tests::build_id_does_not_vary_with_the_executable_file`
 //! fails if this script stops being the id's source;
-//! `build_id_is_a_nonempty_decimal_counter` pins the shape. A build script has
-//! no `cargo test` target of its own.
+//! `build_id_is_a_nonempty_decimal_counter` pins the shape;
+//! `version_names_the_compiled_in_commit` pins the commit's shape. A build
+//! script has no `cargo test` target of its own.
 
+use std::path::Path;
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Digits of the short SHA, matching the form the issue reports (#13522).
+const SHORT_SHA: usize = 12;
+
+/// Trimmed stdout of `git <args>`, or `None` on a missing git, a failure, or
+/// empty output.
+fn git(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// `git.sha1` from a packaged crate's `.cargo_vcs_info.json`, shortened.
+/// `Err(())` when the file is absent, so the caller may fall back to git.
+fn packaged_commit() -> Result<Option<String>, ()> {
+    let info = std::fs::read_to_string(".cargo_vcs_info.json").map_err(|_| ())?;
+    let sha = info
+        .split_once("\"sha1\"")
+        .and_then(|(_, rest)| rest.split('"').nth(1))
+        .filter(|sha| sha.len() >= SHORT_SHA && sha.chars().all(|c| c.is_ascii_hexdigit()));
+    Ok(sha.map(|sha| sha[..SHORT_SHA].to_owned()))
+}
+
+/// The checkout's HEAD commit, after declaring the git paths that move with it.
+fn checkout_commit() -> Option<String> {
+    let mut watched = vec![
+        git(&["rev-parse", "--git-path", "HEAD"]),
+        git(&["rev-parse", "--git-path", "logs/HEAD"]),
+    ];
+    if let Some(branch) = git(&["symbolic-ref", "--quiet", "HEAD"]) {
+        watched.push(git(&["rev-parse", "--git-path", &branch]));
+    }
+    // Only existing paths: a missing one would rerun this script on every build.
+    for path in watched.into_iter().flatten() {
+        if let Ok(path) = Path::new(&path).canonicalize() {
+            println!("cargo::rerun-if-changed={}", path.display());
+        }
+    }
+    git(&["rev-parse", &format!("--short={SHORT_SHA}"), "HEAD"])
+}
 
 fn main() {
     // Declared only when the path EXISTS: Cargo treats a missing
@@ -70,4 +124,10 @@ fn main() {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since_epoch| since_epoch.as_nanos());
     println!("cargo::rustc-env=TRUSTY_MPM_BUILD_ID={build_id}");
+
+    // #13522: no commit known means no variable; the build never fails on it.
+    let commit = packaged_commit().unwrap_or_else(|()| checkout_commit());
+    if let Some(commit) = commit {
+        println!("cargo::rustc-env=TRUSTY_MPM_GIT_COMMIT={commit}");
+    }
 }

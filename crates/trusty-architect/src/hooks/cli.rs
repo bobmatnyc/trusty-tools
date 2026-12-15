@@ -39,7 +39,7 @@ use crate::hooks::live_sources::{KNOB, LiveDeps, LiveSources, Target};
 use crate::hooks::live_writes::{Effects, Writes};
 use crate::hooks::pending_output::{self, Sources};
 use crate::hooks::py::PyErr;
-use crate::hooks::{HookError, Outcome, dash_footer_stop, ilio_start, ilio_stop};
+use crate::hooks::{HookError, Outcome, dash_footer_stop, ilio_start, ilio_stop, turn_record};
 
 /// The hook names the binary takes, one per ported script.
 pub const HOOKS: [&str; 4] = [
@@ -189,14 +189,39 @@ fn footer(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
     out
 }
 
-fn stop(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
-    let dir = match writes {
+/// Where ilio-stop and the turn record write: the shadow, or
+/// `ilio.ilio_dir()` (`$ILIO_DIR`, else `<checkout>/local/ilio`).
+fn ilio_dir(checkout: &Path, deps: &Deps, writes: Writes) -> PathBuf {
+    match writes {
         Writes::Shadow => shadow_dir(checkout).join("ilio"),
         // #12599 PR 5: `ilio.ilio_dir()`: `$ILIO_DIR` or `<checkout>/local/ilio`.
         Writes::Live => (deps.env)("ILIO_DIR")
             .filter(|d| !d.is_empty())
             .map_or_else(|| checkout.join("local").join("ilio"), PathBuf::from),
+    }
+}
+
+/// Why: the router's `turn_record` built-in (#12599 AC1).
+/// What: [`turn_record::run`] writing `turns.jsonl` to [`ilio_dir`]; no
+/// checkout is its error.
+/// Test: `a_routed_stop_appends_the_turn_record_line`.
+pub(crate) fn record_turn(stdin: &[u8], deps: &Deps, writes: Writes) -> Outcome {
+    let Some(checkout) = deps.checkout else {
+        return refused(HookError::NoCheckout(deps.cwd.to_path_buf()));
     };
+    let dir = ilio_dir(checkout, deps, writes);
+    let ctx = turn_record::Context {
+        env: deps.env,
+        cwd: deps.cwd,
+        dir: &dir,
+        now: deps.clock.now_unix(),
+        pane_session: deps.pane_session,
+    };
+    turn_record::run(stdin, &ctx)
+}
+
+fn stop(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
+    let dir = ilio_dir(checkout, deps, writes);
     let apply = |text: &str| match writes {
         // #12291: no ledger apply in the shadow.
         Writes::Shadow => Ok(()),

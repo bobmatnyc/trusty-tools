@@ -1,0 +1,2 @@
+Fixed
+- With `[pm_guard] enabled = false`, a PM `Agent` or `Task` dispatch whose prompt has no `Task: <id>` line now gets the task-id warning as `additionalContext`. `tm hook --egress-guard`, which is always installed, carries it in the same object as the project-rules `updatedInput`. This path only warns; it never refuses, whatever `[pm] task_ref_mode` says. With pm-guard on, the egress guard adds nothing, because `tm hook --pm-guard` warns itself ([#12897](https://github.com/bobmatnyc/trusty-tools/issues/12897)).

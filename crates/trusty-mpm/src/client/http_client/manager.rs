@@ -391,15 +391,24 @@ impl DaemonClient {
     /// [`Self::manager_endpoint_available`] reports the route unmounted, else
     /// `Err` carrying the daemon's own 404 message; on any other
     /// unrecognized-shape non-2xx, `Err` carrying the body text.
+    /// Uses [`super::config::CHAT_REQUEST_TIMEOUT`], above the daemon's own
+    /// 120 s digest bound, since the call waits on one LLM round trip (#13490).
     /// Test: `manager_digest_outcome_reads_real_daemon_shape`,
-    /// `manager_digest_outcome_marks_deterministic_fallback`; live HTTP in
+    /// `manager_digest_outcome_marks_deterministic_fallback`,
+    /// `manager_digest_client_outlives_the_default_timeout_13490`; live HTTP in
     /// `crates/trusty-mpm/tests/manager_cli_client.rs`.
     pub async fn manager_digest(
         &self,
         scope: &str,
     ) -> anyhow::Result<Option<ManagerDigestOutcome>> {
         let url = "/api/v1/manager/digest".to_string();
-        let resp = self.get(&url).query(&[("scope", scope)]).send().await?;
+        // #13490: the 10 s default hung up on a ~90 s local-model digest.
+        let resp = self
+            .get(&url)
+            .query(&[("scope", scope)])
+            .timeout(super::config::CHAT_REQUEST_TIMEOUT)
+            .send()
+            .await?;
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
 

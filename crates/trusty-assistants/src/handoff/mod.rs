@@ -34,6 +34,8 @@ pub mod approvals;
 // #12453 M22: the Architect as a proposal-only handoff target.
 pub mod architect;
 pub mod clients;
+// #13350: the owner's decline of a pending proposal.
+pub mod decline;
 pub mod ledger;
 // #12453: `ta handoff <instance> --resolve <key>`.
 pub mod resolve;
@@ -55,6 +57,7 @@ use thiserror::Error;
 pub use approvals::{report_json, shown_result};
 pub use architect::{ArchitectClient, StdioArchitect};
 pub use clients::{CallError, StdioTm, TcClient, TmClient, TmSessionState, UdsTc};
+pub use decline::decline_reply;
 pub use ledger::{
     DelegationStatus, LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, LedgerSnapshot,
     OpenDelegation, Outcome, TmSessionUse,

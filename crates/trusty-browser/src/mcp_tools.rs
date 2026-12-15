@@ -247,6 +247,27 @@ pub const CONNECT: &[Tool] = &[
         "page_type_at",
         &["lease", "capture_id", "x", "y", "text", "request_id"],
     ),
+    // #13486: read-only rendering timings; settings are data only (DOC-97 5.2).
+    tool(
+        "page_timing",
+        &[
+            LEASE,
+            field("kinds", K::OptListStr, D::Null),
+            field("window_ms", K::Int, D::Int(0)),
+            field("max_entries", K::Int, D::Int(50)),
+            field("focus_emulation", K::Bool, D::Bool(false)),
+            field("trace_id", K::OptStr, D::Null),
+        ],
+        "page_timing",
+        &[
+            "lease",
+            "kinds",
+            "window_ms",
+            "max_entries",
+            "focus_emulation",
+            "trace_id",
+        ],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -313,6 +334,20 @@ impl Server {
         let Some(tool) = self.tools().iter().find(|t| t.name == name) else {
             return Err(format!("Unknown tool: {name}"));
         };
+        // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
+        if tool.name == "page_timing"
+            && let Json::Object(items) = args
+            && let Some((key, _)) = items
+                .iter()
+                .find(|(k, _)| tool.fields.iter().all(|f| f.name != k.as_str()))
+        {
+            let mut refusal = local(
+                "InvalidRequest",
+                "page_timing takes only the settings it lists",
+            );
+            refusal.insert("field", Json::from(key.as_str()));
+            return Err(error_text(name, &refusal));
+        }
         let values = validate(tool.name, tool.fields, args)
             .map_err(|e| format!("Error executing tool {name}: {e}"))?;
         let get = |k: &str| values.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());

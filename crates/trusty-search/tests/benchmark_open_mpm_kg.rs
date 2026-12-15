@@ -39,7 +39,7 @@
 //! Prerequisites:
 //!   - dedicated daemon and disposable source copy configured as documented
 //!     in `support/isolated_benchmark.rs`
-//!   - `crates/trusty-agents/` present in the disposable workspace copy
+//!   - `crates/trusty-assistants/` present in the disposable workspace copy
 //!
 //! Like `benchmark_open_mpm.rs`, this harness does NOT spin up its own
 //! daemon — it uses the developer's already-running instance. Unlike that
@@ -163,7 +163,8 @@ struct QueryResult {
 // ── Path helpers ────────────────────────────────────────────────────────────
 
 fn open_mpm_root() -> PathBuf {
-    isolated_benchmark::corpus_root("crates/trusty-agents")
+    // #11632: crate renamed from trusty-agents
+    isolated_benchmark::corpus_root("crates/trusty-assistants")
 }
 
 fn ground_truth_path() -> PathBuf {
@@ -264,7 +265,7 @@ async fn probe_existing_index(client: &Client) -> Option<u64> {
     let expected = open_mpm_root();
     let expected_str = expected.to_string_lossy();
     // Permit equality or suffix match (the daemon may canonicalise).
-    if registered != expected_str && !registered.ends_with("crates/trusty-agents") {
+    if registered != expected_str && !registered.ends_with("crates/trusty-assistants") {
         println!(
             "    existing index root '{registered}' does not match expected '{expected_str}' — \
              will recreate"
@@ -287,7 +288,7 @@ async fn register_index(client: &Client) {
     let root = open_mpm_root();
     assert!(
         root.is_dir(),
-        "trusty-agents crate root does not exist at {root:?} — wrong workspace layout?"
+        "trusty-assistants crate root does not exist at {root:?} — wrong workspace layout?"
     );
     let body = json!({
         "id": INDEX_NAME,
@@ -514,8 +515,8 @@ async fn run_query(client: &Client, query: &GroundTruthQuery, tool: Tool) -> Que
 
 fn normalise_path(file: &str) -> String {
     let trimmed = file.trim_start_matches("./");
-    if let Some(idx) = trimmed.find("trusty-agents/") {
-        let after = &trimmed[idx + "trusty-agents/".len()..];
+    if let Some(idx) = trimmed.find("trusty-assistants/") {
+        let after = &trimmed[idx + "trusty-assistants/".len()..];
         return after.to_string();
     }
     trimmed.to_string()

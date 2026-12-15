@@ -13,6 +13,9 @@
 //! [`own_palace_of`] resolves that palace by the one rule,
 //! [`crate::assistants::own_palace_for`]; when it cannot, every memory read is
 //! refused, never forwarded unscoped.
+//! #13470: an own palace that does not exist yet (the assistant never saved)
+//! reads as empty ([`NO_MEMORIES_YET`]); the read creates nothing.
+//! #13439: every other error reaches the model through [`plain_error`].
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -37,14 +40,39 @@ pub const MEMORY_RECALL: &str = "memory_recall";
 /// Why: `memory_recall_all` and `palace_list` cross palaces by design, and
 /// `get_prompt_context` and `list_prompt_facts` read facts gathered from every
 /// palace with no palace argument, so none of the four can be held to one.
-/// Test: `super::tests::memory_read_tests::cross_palace_memory_reads_are_not_offered`.
-pub const MEMORY_READ_TOOLS: &[&str] = &[
-    MEMORY_RECALL,
-    "memory_list",
-    "kg_query",
-    "kg_list_subjects",
-    "palace_info",
-];
+/// #13470: `palace_info` probes the palace rather than reading memories, and
+/// its "not found" became the model's "the palace ID is being rejected".
+/// Test: `super::tests::memory_read_tests::cross_palace_memory_reads_are_not_offered`,
+/// `super::tests::memory_read_tests::palace_probing_tools_are_not_offered`.
+pub const MEMORY_READ_TOOLS: &[&str] =
+    &[MEMORY_RECALL, "memory_list", "kg_query", "kg_list_subjects"];
+
+/// What a read of an own palace that does not exist yet answers (#13470).
+pub const NO_MEMORIES_YET: &str = r#"{"results":[],"note":"Nothing is saved in memory yet."}"#;
+
+/// The lead of a read the ask refused before the call (#13439).
+const READ_REFUSED: &str = "That memory read was not allowed, so nothing was read.";
+/// The lead of a read, or a write, without a resolvable own memory (#13439).
+pub(crate) const MEMORY_UNAVAILABLE: &str =
+    "I couldn't reach my memory just now, so I can't use it for this.";
+/// The lead of a read the memory server failed (#13439).
+pub(crate) const READ_FAILED: &str =
+    "Something went wrong while reading my memory, so I couldn't check what is saved.";
+
+/// A memory tool error the model can repeat as it stands.
+///
+/// Why: #13439 — raw errors named the palace, a drawer or a JSON-RPC code,
+/// and the model copied them into its reply.
+/// What: the result is `lead` alone, one plain sentence; the raw `detail`
+/// (ids, reason, daemon error) goes to the tracing log only (#13439).
+/// Test: `super::tests::memory_read_tests::a_failed_or_refused_memory_read_leads_plainly_and_logs_the_details`,
+/// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
+/// `super::tests::memory_forget_tests::a_refused_forget_leads_plainly_and_logs_the_details`.
+pub(crate) fn plain_error(tool: &str, lead: &str, detail: &str) -> ToolResult {
+    tracing::warn!(tool = %tool, detail = %detail, "ask: memory tool error");
+    // #13439: logs only; the model sees plain words.
+    ToolResult::err(lead)
+}
 
 /// The instance's own palace, or why it cannot be resolved.
 ///
@@ -116,6 +144,24 @@ fn scoped_args(own: &str, mut args: Value) -> Result<Value, String> {
     Ok(args)
 }
 
+/// Whether `message` is trusty-memory's "palace not found" for `own` itself.
+///
+/// Why: #13470 — the palace is created on the first save, so a read before
+/// it answers `-32004 palace not found: <own>`; that is "no memories", not a
+/// fault. Any other palace's absence, or any other error, is not matched.
+/// Test: `super::tests::memory_read_tests::a_read_of_an_own_palace_not_yet_created_finds_no_memories`,
+/// `super::tests::memory_read_tests::other_memory_errors_still_reach_the_model_as_errors`.
+fn is_own_palace_missing(message: &str, own: &str) -> bool {
+    const MARKER: &str = "palace not found: ";
+    message.match_indices(MARKER).any(|(at, _)| {
+        let Some(tail) = message[at + MARKER.len()..].strip_prefix(own) else {
+            return false;
+        };
+        // An id character after `own` names a longer, different palace.
+        !tail.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
 /// One trusty-memory read held to the own palace.
 pub struct MemoryReadTool {
     name: String,
@@ -137,20 +183,34 @@ impl ToolExecutor for MemoryReadTool {
     }
 
     /// Refuse without an own palace or with another palace; else forward.
+    /// A missing own palace reads as [`NO_MEMORIES_YET`] (#13470); every
+    /// other error is a [`plain_error`] (#13439).
     /// Test: `super::tests::memory_read_tests` — the whole module.
     async fn execute(&self, args: Value) -> ToolResult {
         let own = match self.own.as_ref() {
             Ok(own) => own,
             Err(reason) => {
-                return ToolResult::err(format!(
+                let detail = format!(
                     "refused: this assistant's own palace cannot be resolved ({reason}); \
                      memory reads are unavailable"
-                ));
+                );
+                return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
             }
         };
         match scoped_args(own, args) {
-            Ok(args) => self.inner.dispatch(&self.name, args).await,
-            Err(reason) => ToolResult::err(reason),
+            Ok(args) => {
+                let result = self.inner.dispatch(&self.name, args).await;
+                if !result.is_error() {
+                    return result;
+                }
+                // #13470: no palace until the first save; a read finds nothing.
+                if is_own_palace_missing(result.content(), own) {
+                    return ToolResult::ok(NO_MEMORIES_YET);
+                }
+                // #13439: a plain lead the model can repeat; the raw error is logged.
+                plain_error(&self.name, READ_FAILED, result.content())
+            }
+            Err(reason) => plain_error(&self.name, READ_REFUSED, &reason),
         }
     }
 }

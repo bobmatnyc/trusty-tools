@@ -133,4 +133,24 @@ $("disconnect").addEventListener("click", async () => {
   finally { $("disconnect").disabled = false; }
 });
 $("retry").addEventListener("click", () => { statusLine.textContent = ""; void load(); });
+// Why: the owner opens the Architect side panel and its tab group in one click (#13300).
+// What: the active tab is read at popup load, because chrome.sidePanel.open needs this click's user gesture and
+//   any await before it loses the gesture. The click enables the panel for that tab only, opens it, and asks
+//   the worker to put the tab in the "Architect" group, all before the first await.
+// Test: tests/js/architect_panel.test.mjs `Open Architect enables and opens the panel in the click, then groups the tab`.
+const architectButton = $("open-architect");
+let architectTab = null;
+void Promise.resolve(chrome.tabs?.query({active:true, currentWindow:true})).then(([tab] = []) => {
+  architectTab = Number.isInteger(tab?.id) ? tab.id : null;
+  architectButton.disabled = architectTab === null || typeof chrome.sidePanel?.open !== "function";
+}, () => {});
+architectButton.addEventListener("click", () => {
+  if (architectTab === null) return;
+  const tabId = architectTab;
+  const steps = [chrome.sidePanel.setOptions({tabId, path:"architect_panel.html", enabled:true}),
+    chrome.sidePanel.open({tabId}), chrome.runtime.sendMessage({type:"architect_group", tab:tabId})];
+  void Promise.all(steps).catch(error => {
+    statusLine.textContent = "Could not open the Architect panel: " + (error?.message || "unknown error");
+  });
+});
 void load();

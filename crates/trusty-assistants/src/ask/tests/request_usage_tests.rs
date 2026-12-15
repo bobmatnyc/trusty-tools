@@ -163,7 +163,7 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
             bedrock_usage(),
             ERGO,
         ),
-        with_usage(text("Done."), bedrock_usage(), ERGO),
+        with_usage(text("Here it is."), bedrock_usage(), ERGO),
     ]));
     let answer = AskEngine::new(home, llm)
         .with_mcp_config(empty_servers(&tmp))
@@ -171,7 +171,7 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
         .ask("Find x for me")
         .await
         .unwrap();
-    assert_eq!(answer, "Done.");
+    assert_eq!(answer, "Here it is.");
     assert_eq!(
         lines(&log),
         [
@@ -188,7 +188,7 @@ async fn an_ask_without_a_usage_log_writes_no_file() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let llm = Arc::new(Scripted::new(vec![with_usage(
-        text("Done."),
+        text("Here it is."),
         bedrock_usage(),
         ERGO,
     )]));
@@ -208,7 +208,7 @@ async fn an_ask_without_a_usage_log_writes_no_file() {
         .ask("Anything")
         .await
         .unwrap();
-    assert_eq!(answer, "Done.");
+    assert_eq!(answer, "Here it is.");
     assert_eq!(names(), before, "no usage file is created");
 }
 
