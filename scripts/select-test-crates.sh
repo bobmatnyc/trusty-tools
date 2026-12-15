@@ -99,6 +99,22 @@
 #      LAUNCHD_SCAN_PREFIXES token -> trusty-common, direct only. A deleted
 #      file, or one naming no label, cannot add a stray and selects nothing.
 #      The selftest's drift guard fails when these lists and the test differ.
+#   Plus (#12648 part 2), for a `.rs` path, from the diff's ADDED lines only
+#      (a removed or unchanged line never triggers; `--files` mode has no diff,
+#      so these rules stay silent there):
+#      R1: a non-comment added line naming a LAUNCHD_SCAN_PREFIXES token, in a
+#          `.rs` file the label scan walks (no LAUNCHD_SCAN_SKIP_DIRS segment,
+#          not a `tests.rs` / `*_test(s).rs`)        -> trusty-common, direct.
+#      R4: per file: the file's added lines name a credential-test mutation
+#          (CRED_MUTATIONS) on any line and an upper-case credential name
+#          (TOKEN, SECRET, PASSWORD, API_KEY, _KEY) on any line, in ANY `.rs`
+#          file
+#          -> trusty-mpm (`every_credential_test_is_serial_and_sandboxed`),
+#          direct. Mirrors MUTATIONS / MARKERS in
+#          crates/trusty-mpm/src/credential_test_scan_tests.rs.
+#      R2, R3 (trusty-search source sweeps) and R5, R6 (manifest add/delete/
+#      rename read by trusty-mpm's component labels test) add NO rule: the
+#      selftest's anchor cases pin that they select nothing extra today.
 #   5. `docs/**`, `website/**`, a root-level `*.md`
 #                                    -> NO crates.
 #   6. anything else                -> ALL crates (fail open on an
@@ -306,6 +322,10 @@ LAUNCHD_SCAN_CRATE="trusty-common"
 LAUNCHD_SCAN_SKIP_DIRS="target tests benches node_modules docs .git .claude test-data testdata vmtest-harness"
 LAUNCHD_SCAN_NAMES="Makefile *.sh *.plist *.yml"
 LAUNCHD_SCAN_PREFIXES="com.trusty. com.bobmatnyc."
+# #12648 part 2, R4: the crate whose test scans every credential test, and the
+# env-mutation words (whole identifiers) that scan keys on.
+CRED_SCAN_CRATE="trusty-mpm"
+CRED_MUTATIONS="set_var remove_var load_env_local_once EnvVarGuard with_env in_sandbox CredentialSandbox"
 # #12023: the ONE declaration of which scripts a crate's tests read or run
 # WITHOUT a `scripts/<name>` literal in Rust source (rule 4's scan cannot see
 # a path built with `.join(name)`). One `<crate> <path>` pair per line.
@@ -792,6 +812,59 @@ relevant_ui_crates() {
   done
 }
 
+# added_line_hits — #12648 part 2: reads the change set's ADDED lines and
+# prints `R1 <path>` / `R4 <path>` for each `.rs` file an added-lines rule
+# fires on. `--files` has no diff, so it prints nothing there. Prints nothing
+# on a clean miss; a git failure returns 1 (the caller fails open).
+added_line_hits() {
+  local diff_text
+  case "$MODE" in
+    range) diff_text="$(git -c core.quotePath=false diff -U0 --no-renames "$RANGE_SPEC" -- '*.rs' 2>/dev/null)" || return 1 ;;
+    staged)
+      diff_text="$(git -c core.quotePath=false diff -U0 --staged --no-renames -- '*.rs' 2>/dev/null)" || return 1
+      # An untracked file is all added lines.
+      local f
+      while IFS= read -r f; do
+        [ -f "$f" ] || continue
+        diff_text+=$'\n'"diff --git a/${f} b/${f}"$'\n'"+++ b/${f}"$'\n@@ -0,0 +1 @@\n'"$(sed 's/^/+/' "$f")"
+      done < <(git ls-files --others --exclude-standard -- '*.rs' 2>/dev/null)
+      ;;
+    *) return 0 ;;
+  esac
+  [ -n "$diff_text" ] || return 0
+  printf '%s\n' "$diff_text" | awk -v prefixes="$LAUNCHD_SCAN_PREFIXES" \
+    -v skip=" ${LAUNCHD_SCAN_SKIP_DIRS} " -v muts="$CRED_MUTATIONS" '
+    function label_scanned(p,   n, a, i, base) {
+      n = split(p, a, "/"); base = a[n]
+      if (base == "tests.rs" || base ~ /_tests?\.rs$/) return 0
+      for (i = 1; i < n; i++) if (index(skip, " " a[i] " ")) return 0
+      return 1
+    }
+    BEGIN {
+      np = split(prefixes, pre, " ")
+      split(muts, m, " ")
+      mre = ""
+      for (i in m) mre = mre (mre == "" ? "" : "|") m[i]
+      mre = "(^|[^[:alnum:]_])(" mre ")([^[:alnum:]_]|$)"
+      kre = "(TOKEN|SECRET|PASSWORD|API_KEY|_KEY)"
+    }
+    /^diff --git / { hdr = 1; file = ""; next }
+    hdr && /^\+\+\+ / { file = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
+    /^@@/ { hdr = 0; next }
+    hdr || file == "" || substr($0, 1, 1) != "+" { next }
+    {
+      line = substr($0, 2)
+      if (!(("R1" SUBSEP file) in seen) && line !~ /^[ \t]*\/\// && label_scanned(file))
+        for (i = 1; i <= np; i++) if (index(line, pre[i])) { seen["R1" SUBSEP file] = 1; print "R1 " file; break }
+      if (line ~ mre) mut[file] = 1
+      if (line ~ kre) mark[file] = 1
+    }
+    END { for (f in mut) if (f in mark) print "R4 " f }'
+}
+
+ADDED_HITS=""
+ADDED_HITS="$(added_line_hits)" || fail_open "git could not read the added lines of the change set"
+
 declare -A DIRECT_SET=()
 # Rules 3 and 4 select crates directly, never through the reverse closure.
 declare -A EXTRA_SET=()
@@ -799,6 +872,9 @@ ANY_ALL=0
 CANARY_HIT=0
 CODESIGN_HIT=0
 LAUNCHD_HIT=0
+CRED_HIT=0
+case "$ADDED_HITS" in *R1\ *) LAUNCHD_HIT=1 ;; esac
+case "$ADDED_HITS" in *R4\ *) CRED_HIT=1 ;; esac
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   # #12648: trusty-common's launchd label scan reads build files of any class.
@@ -862,6 +938,12 @@ if [ "$LAUNCHD_HIT" = "1" ]; then
   [ -n "${IS_MEMBER[$LAUNCHD_SCAN_CRATE]:-}" ] ||
     fail_open "launchd scan crate '${LAUNCHD_SCAN_CRATE}' is not a workspace member"
   EXTRA_SET["$LAUNCHD_SCAN_CRATE"]=1
+fi
+
+if [ "$CRED_HIT" = "1" ]; then
+  [ -n "${IS_MEMBER[$CRED_SCAN_CRATE]:-}" ] ||
+    fail_open "credential scan crate '${CRED_SCAN_CRATE}' is not a workspace member"
+  EXTRA_SET["$CRED_SCAN_CRATE"]=1
 fi
 
 # Nothing owns a crate (docs, website, root md, an unreferenced script): print
