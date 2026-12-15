@@ -168,7 +168,10 @@ fn names_value(names: &[Name]) -> PyValue {
 }
 
 /// One project's row and the owner vaults it reported.
-fn project_entry(p: &PyValue, runner: &KeyRunner) -> (PyValue, Vec<Vault>) {
+type ProjectEntry = (PyValue, Vec<Vault>);
+
+/// Builds one project's [`ProjectEntry`].
+fn project_entry(p: &PyValue, runner: &KeyRunner) -> ProjectEntry {
     let id = get(p, "id").cloned().unwrap_or(PyValue::Null);
     let label = get(p, "label")
         .filter(|l| truthy(l))
@@ -274,7 +277,7 @@ fn sort_text(v: Option<&PyValue>) -> String {
 /// `build(projects, runner)`: `{"owners": [...]}`; projects are listed
 /// [`MAX_WORKERS`] at a time.
 fn build(projects: &[&PyValue], runner: &KeyRunner) -> PyValue {
-    let slots: Vec<Mutex<Option<(PyValue, Vec<Vault>)>>> =
+    let slots: Vec<Mutex<Option<ProjectEntry>>> =
         projects.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
