@@ -73,6 +73,7 @@ pub(crate) fn new_state(opts: ServeOptions, views: Arc<dyn Views>) -> Result<Sta
         hbody: Mutex::new(None),
         doc_put: Mutex::new(()),
         views,
+        prefix: None,
         opts,
     })
 }

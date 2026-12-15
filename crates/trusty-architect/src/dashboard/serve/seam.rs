@@ -268,4 +268,12 @@ pub trait Views: Send + Sync {
     fn chat(&self) -> Option<&dyn ChatMount> {
         None
     }
+    /// `dashboard_http.features()`: which optional backends this install
+    /// serves, as `(name, on)` in answer order. Empty (the default) leaves
+    /// `/config.json` without a `features` key, which the page reads as
+    /// "everything on".
+    // #12717: PR3a-1, the page hides a tab whose routes this build still 404s.
+    fn features(&self) -> Vec<(&'static str, bool)> {
+        Vec::new()
+    }
 }

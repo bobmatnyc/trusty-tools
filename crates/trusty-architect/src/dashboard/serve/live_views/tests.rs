@@ -213,7 +213,6 @@ fn live_views_alerts_answer_and_deferred_routes_404() {
         code: "not_found".into(),
         message: "no such path".into(),
     };
-    assert_eq!(views.key_names(false), Err(not_found.clone()));
     assert_eq!(views.build(7), Err(not_found.clone()));
     assert_eq!(views.brief_rows(), Err(not_found.clone()));
     assert_eq!(views.check_updates("T01"), Err(not_found));

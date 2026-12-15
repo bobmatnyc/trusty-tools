@@ -42,6 +42,7 @@ mod items;
 mod live;
 pub mod live_views; // #12717: PR1, the production `Views` and `production()`
 pub(crate) mod page;
+mod prefix; // #12717: PR3a-1, the page under a mount prefix
 mod reader;
 mod route;
 mod seam;
@@ -65,6 +66,7 @@ pub use guard::{
 pub use harness_cache::HarnessCache;
 pub use http::{DashRequest, DashResponse};
 pub use page::session_config;
+pub use prefix::{Prefix, PrefixError};
 pub use seam::{Attachment, ChatMount, Exchange, OwnRoute, PaneOutcome, ViewError, Views};
 pub use swr::SwrCache;
 
@@ -164,6 +166,8 @@ pub(crate) type HarnessBody = (Arc<PyValue>, Vec<u8>, Vec<u8>);
 /// The server's shared state, explicit (no globals).
 pub(crate) struct State {
     pub(crate) opts: ServeOptions,
+    /// #12717: the mount the page is served under; `None` serves it as is.
+    pub(crate) prefix: Option<Prefix>,
     pub(crate) views: Arc<dyn Views>,
     pub(crate) store: Arc<PyStore>,
     pub(crate) revs: page::RevCache,
@@ -218,6 +222,16 @@ impl Dashboard {
         Ok(Self {
             state: api::new_state(opts, views)?,
         })
+    }
+
+    /// Serves the page under `prefix` (the console mount): the page and the
+    /// Live page are adapted as [`Prefix::adapt`] says. Not called, the
+    /// served bytes are the Python server's.
+    // #12717: PR3a-1.
+    #[must_use]
+    pub fn with_prefix(mut self, prefix: Prefix) -> Self {
+        self.state.prefix = Some(prefix);
+        self
     }
 
     /// Answers one request whose body is `body`.

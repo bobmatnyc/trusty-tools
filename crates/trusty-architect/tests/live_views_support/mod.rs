@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use trusty_architect::dashboard::serve::ServeOptions;
-use trusty_architect::dashboard::serve::live_views::{EnvFn, LiveSources, LiveViews};
+use trusty_architect::dashboard::serve::live_views::{CliSources, EnvFn, LiveSources, LiveViews};
 use trusty_architect::dashboard::views::{ViewsError, il, pane, projects, viz};
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
@@ -301,6 +301,15 @@ pub fn sources(root: &Path) -> LiveSources {
         clock: Arc::new(FakeClock::new(NOW)),
         env: Arc::new(|_: &str| None),
         gh_dirs: Default::default(),
+        key_runner: Arc::new(|_: &str| (None, String::new())),
+        cli: CliSources {
+            file: root.join("cli-profiles.json"),
+            roots: Vec::new(),
+            home: None,
+            env: Vec::new(),
+            runner: Arc::new(trusty_architect::profiles::SystemRunner),
+            ttl: 60,
+        },
     }
 }
 

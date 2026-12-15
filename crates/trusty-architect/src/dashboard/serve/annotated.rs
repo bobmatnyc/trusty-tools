@@ -231,6 +231,9 @@ impl<S: StepReader, M: MessageReader> Views for AnnotatingViews<S, M> {
     fn chat(&self) -> Option<&dyn ChatMount> {
         self.inner.chat()
     }
+    fn features(&self) -> Vec<(&'static str, bool)> {
+        self.inner.features()
+    }
 }
 
 #[cfg(test)]
