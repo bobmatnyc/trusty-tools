@@ -538,6 +538,28 @@ mod tests {
         }
     }
 
+    /// #13439: a reply that only requested the forget, or puts it in the
+    /// future, is no done claim; a past-tense one still is.
+    #[test]
+    fn claims_done_reads_a_requested_forget_as_not_done() {
+        for not_done in [
+            "I've requested that your favourite colour (teal) be removed from my memory. \
+             You'll see a confirmation line below this reply…",
+            "I have asked for it to be deleted.",
+            "It should be removed from my memory.",
+            "Your colour will be removed.",
+            "You'll see a confirmation below.",
+        ] {
+            assert!(!claims_done(not_done), "{not_done}");
+        }
+        for done in [
+            "I've removed your favourite colour from my memory.",
+            "It has been deleted.",
+        ] {
+            assert!(claims_done(done), "{done}");
+        }
+    }
+
     /// #13439: the approval text is each memory on one line, sorted as the
     /// bound ids are; one unread memory withholds the whole approval.
     #[test]

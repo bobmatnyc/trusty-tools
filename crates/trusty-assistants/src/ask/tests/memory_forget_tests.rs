@@ -259,6 +259,32 @@ async fn a_confirmed_forget_is_stated_once_in_plain_words() {
     assert_plain(&quiet);
 }
 
+/// Why: #13439 criterion 2 — after a confirmed forget the live reply said
+/// it had only requested the removal, and no completion line followed.
+/// What: that reply, with the drawer deleted, ends with one [`FORGOTTEN`].
+#[tokio::test]
+async fn a_confirmed_forget_the_reply_only_requested_gets_its_line() {
+    const REQUESTED: &str = "I've requested that your favourite colour (teal) be removed \
+         from my memory. You'll see a confirmation line below this reply…";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let (_, answer) = ask_saying(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+        REQUESTED,
+    )
+    .await;
+    assert!(rows(&drawers).is_empty(), "{answer}");
+    assert_eq!(answer, format!("{REQUESTED}\n\n{FORGOTTEN}"));
+}
+
 /// Why: #13439 criterion 3 — the model was told the forget was "queued" and
 /// replied "Done" before anything was deleted. The pending result says it is
 /// not forgotten yet and not to say it is, uses no queue wording, and keeps
