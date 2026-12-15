@@ -38,7 +38,8 @@ pub mod worker;
 pub const TEXT_EXTENSIONS: &[&str] = DEFAULT_EXTENSIONS;
 
 /// Extensions whose leading YAML block is the file's own frontmatter.
-const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdx"];
+// #12832: shared with the doc-store scan, which splits it the same way.
+pub(crate) const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdx"];
 
 /// What the source says an item is (Appendix B `type_hint`).
 #[derive(Debug, Clone, PartialEq, Eq)]
