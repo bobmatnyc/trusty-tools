@@ -117,6 +117,9 @@ pub struct Turn {
     pub engine_read: Option<String>,
     /// Every tool call of the turn, the engine read included.
     pub calls: Vec<ToolCallRecord>,
+    /// Whether the turn's registry offered a `slack-mcp` tool (#13526): with
+    /// none offered and none called, the no-Slack line is not shown.
+    pub slack_offered: bool,
 }
 
 /// The server half of a registered tool name.

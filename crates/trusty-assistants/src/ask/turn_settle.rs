@@ -39,7 +39,8 @@ use crate::assistants::AssistantHome;
 /// bare answer.
 #[cfg(test)] // #13178: the asks call `settle_turn_saves` with the request.
 pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
-    settle_turn_saves(answer, "", home, calls)
+    // #13526: as in a turn that offered a Slack tool.
+    settle_turn_saves(answer, "", home, calls, true)
 }
 
 /// `answer` with this turn's saves settled (#12832 D1).
@@ -49,7 +50,8 @@ pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCall
 /// under [`save_markdown::NO_FILE_SAVED`]; a turn without one gets
 /// [`artifact_claims::checked`], as on main. #13178: then
 /// [`store_claims::qualified`] over the answer and the owner's `question`,
-/// so no save claim or save request stands without a write.
+/// so no save claim or save request stands without a write; #13526:
+/// `slack_offered` is [`live_state::Turn::slack_offered`].
 /// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 /// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`.
@@ -58,8 +60,9 @@ pub(crate) fn settle_turn_saves(
     question: &str,
     home: &AssistantHome,
     calls: &[ToolCallRecord],
+    slack_offered: bool,
 ) -> String {
-    settled_saves(answer, question, home, calls).0
+    settled_saves(answer, question, home, calls, slack_offered).0
 }
 
 /// [`settle_turn_saves`], and whether the claim guard added its no-Slack
@@ -70,6 +73,7 @@ pub(crate) fn settled_saves(
     question: &str,
     home: &AssistantHome,
     calls: &[ToolCallRecord],
+    slack_offered: bool,
 ) -> (String, bool) {
     let answer = if calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
         let answer = save_markdown::settle_files(answer, calls);
@@ -79,7 +83,7 @@ pub(crate) fn settled_saves(
         artifact_claims::checked(answer, home, calls).into_owned()
     };
     // #13178: last, so a claim the checks above kept still needs a write.
-    let (answer, slack) = store_claims::qualified(&answer, question, calls);
+    let (answer, slack) = store_claims::qualified(&answer, question, calls, slack_offered);
     (answer.into_owned(), slack)
 }
 
@@ -225,7 +229,7 @@ impl AskEngine {
                 // #12832, #12841: as in a plain ask.
                 // #13178: the owner's request is read too.
                 let answer = step_timing::sync("settle_turn_saves", || {
-                    settle_turn_saves(&answer, &text, &self.home, &turn.calls)
+                    settle_turn_saves(&answer, &text, &self.home, &turn.calls, turn.slack_offered)
                 });
                 // #12832 crit 10: as in a plain ask.
                 let session = self.file_session();
@@ -279,7 +283,13 @@ impl AskEngine {
         let settle = writing::settle(&answer, question, &turn.calls, &self.home);
         let answer = step_timing::timed("writing_settle", settle).await;
         let (answer, slack) = step_timing::sync("settle_turn_saves", || {
-            settled_saves(&answer, question, &self.home, &turn.calls)
+            settled_saves(
+                &answer,
+                question,
+                &self.home,
+                &turn.calls,
+                turn.slack_offered,
+            )
         });
         let session = self.file_session();
         let answer = step_timing::sync("writing_flow", || {
@@ -470,6 +480,40 @@ pub fn ask_log_line(
     model: &str,
 ) -> String {
     format!("ask: instance={instance} kind={kind} model={model}")
+}
+
+/// The answer of one model-loop run: its final assistant message (#13526).
+///
+/// Why: trusty-code's `AgentOutput::content` joins every assistant text of
+/// the run, so text the model wrote beside a tool call ("Let me read a
+/// sample...") led the printed answer.
+/// What: the last assistant text recorded since `mark`
+/// ([`Transcript::assistant_text_mark`] before the run). The earlier texts
+/// are logged at debug level, never dropped unseen. A `finish_task` run
+/// (`summary`) or a run with no text since `mark` keeps `content`.
+/// Test: `super::tests::final_message_tests::a_tool_turn_then_an_answer_prints_only_the_final_message`,
+/// `super::tests::final_message_tests::the_interim_text_is_in_the_debug_log`.
+pub(super) fn final_message(
+    transcript: &Transcript,
+    mark: usize,
+    content: &str,
+    summary: bool,
+) -> String {
+    let end = transcript.assistant_text_mark();
+    if summary || end <= mark {
+        return content.to_string();
+    }
+    let last = transcript.assistant_text_since(end - 1);
+    if end - 1 > mark {
+        let all = transcript.assistant_text_since(mark);
+        let interim = all.strip_suffix(last.as_str()).unwrap_or(&all).trim_end();
+        tracing::debug!(
+            texts = end - 1 - mark,
+            interim = %interim,
+            "ask: interim model text left out of the answer",
+        );
+    }
+    last
 }
 
 /// The assistant messages in `transcript`: one per model round.

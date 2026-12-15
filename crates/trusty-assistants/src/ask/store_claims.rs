@@ -23,6 +23,10 @@
 //! #13309: a sentence stating a Slack result or failure ([`SLACK_RESULT`])
 //! with no successful `slack-mcp` call gets [`NO_SLACK_CALL`]; a search count
 //! with no successful `slack_search_messages` gets [`NO_SLACK_SEARCH`].
+//! #13526: with no Slack tool offered ([`slack_offered`]) or called, only an
+//! answer sentence naming Slack gets either line; its place is the answer's
+//! last paragraph, before a closing `thread-name:` line
+//! ([`super::writing::append_note`]).
 //! Test: `super::tests::store_claims_tests` — the whole module.
 
 use std::borrow::Cow;
@@ -257,8 +261,12 @@ fn store_request(question: &str) -> bool {
 /// `own` (the answer's own words); the Slack name is read with only quotes
 /// blanked, so inline code may name it. With no successful `slack-mcp` call a
 /// claim gets [`NO_SLACK_CALL`]; with one but no successful
-/// `slack_search_messages`, a count gets [`NO_SLACK_SEARCH`].
-/// Test: `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
+/// `slack_search_messages`, a count gets [`NO_SLACK_SEARCH`]. #13526: with
+/// no Slack tool offered (`slack_offered`) and none called, the turn had no
+/// Slack in it, so a count that only the question ties to Slack is no Slack
+/// claim; an answer sentence naming Slack still is (#13309 case 4).
+/// Test: `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
+/// `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
 /// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
 /// `super::tests::store_claims_tests::a_slack_result_after_a_successful_slack_call_is_unchanged`,
 /// `super::tests::store_claims_tests::a_slack_name_in_inline_code_still_names_a_slack_result`,
@@ -269,6 +277,7 @@ fn unbacked_slack_result(
     own: &str,
     question: &str,
     calls: &[ToolCallRecord],
+    slack_offered: bool,
 ) -> Option<&'static str> {
     let prefix = composed_name(SLACK_SERVER, "");
     let search = composed_name(SLACK_SERVER, SEARCH_MESSAGES);
@@ -278,7 +287,9 @@ fn unbacked_slack_result(
     let slack_ok = calls.iter().any(|c| c.ok && c.name.starts_with(&prefix));
     // #13309: inline code may name Slack; result words stay read outside it.
     let named = blanked(answer, &QUOTES);
-    let slack_turn = SLACK_NAMED.is_match(question);
+    // #13526: a question naming Slack makes a Slack turn only if Slack was in it.
+    let slack_in_turn = slack_offered || calls.iter().any(|c| c.name.starts_with(&prefix));
+    let slack_turn = slack_in_turn && SLACK_NAMED.is_match(question);
     let mut claims = sentences(own).filter_map(|range| {
         let (words, names) = (own.get(range.clone())?, named.get(range)?);
         let count = SLACK_SEARCH.is_match(words);
@@ -412,13 +423,25 @@ pub(crate) fn checked<'a>(answer: &'a str, calls: &[ToolCallRecord]) -> Cow<'a, 
 }
 
 /// [`qualified`]'s answer alone, for the tests that check the text.
+/// #13526: as in a turn that offered a Slack tool.
 #[cfg(test)] // #13309: the asks call `qualified`, which also reports the Slack line.
 pub(crate) fn checked_for<'a>(
     answer: &'a str,
     question: &str,
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
-    qualified(answer, question, calls).0
+    qualified(answer, question, calls, true).0
+}
+
+/// Whether `registry` offers a `slack-mcp` tool (#13526).
+/// Test: `super::tests::final_message_tests::a_registry_offers_slack_only_with_a_slack_mcp_tool`.
+pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
+    let prefix = composed_name(SLACK_SERVER, "");
+    registry
+        .schemas()
+        .iter()
+        .filter_map(|s| s["function"]["name"].as_str())
+        .any(|name| name.starts_with(&prefix))
 }
 
 /// `answer`, with [`NOT_SAVED`] or [`NOT_REMEMBERED`] appended when it
@@ -492,13 +515,17 @@ pub(crate) fn checked_for<'a>(
 /// The second value is true when the guard added [`NO_SLACK_CALL`] or
 /// [`NO_SLACK_SEARCH`]: #13309 — a plain-ask turn the guard gave its
 /// no-Slack line stays out of the turn log, read from the guard's own
-/// decision, never from the text.
+/// decision, never from the text. #13526: `slack_offered` is whether the
+/// turn's registry held a `slack-mcp` tool ([`unbacked_slack_result`]).
 /// Test: `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`,
-/// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`.
+/// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+/// `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
+/// `super::tests::final_message_tests::a_slack_turn_count_gets_the_no_slack_line_before_the_name_line`.
 pub(crate) fn qualified<'a>(
     answer: &'a str,
     question: &str,
     calls: &[ToolCallRecord],
+    slack_offered: bool,
 ) -> (Cow<'a, str>, bool) {
     // #13237: the checks and the line go before a closing thread-name line.
     // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
@@ -539,7 +566,7 @@ pub(crate) fn qualified<'a>(
     let slack = if kept.contains(NO_SLACK_CALL) || kept.contains(NO_SLACK_SEARCH) {
         None
     } else {
-        unbacked_slack_result(answer, &own, question, calls)
+        unbacked_slack_result(answer, &own, question, calls, slack_offered)
     };
     if line.is_none() && slack.is_none() {
         return (Cow::Borrowed(answer), false);
