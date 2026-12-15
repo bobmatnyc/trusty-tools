@@ -206,3 +206,56 @@ pub fn run(
     };
     emit(&o, out, err)
 }
+
+/// Why: the shipped binary's whole process wiring, with the clock and the
+/// nonce passed in, so a replay entry can fix both while the shipped binary
+/// itself never reads a clock or nonce setting (#12028, D6a).
+/// What: argv from the process; the checkout from `ARCHITECT_PROJECT_DIR`,
+/// else the nearest `ARCHITECT.md` at or above the working directory; the
+/// status commands from [`super::live_status`] beside the running binary;
+/// the default verifier; then [`run`] on the process's own stdin, stdout and
+/// stderr. A status variable that does not split prints its error and
+/// returns 1.
+/// Test: `architect_mcp_recordings_replay_clean_against_the_shipped_wiring`.
+// #13503: moved out of `src/bin/trusty-architect-mcp.rs` so the replay entry
+// shares it; the binary passes the system clock and `random_nonce`.
+pub fn run_process(clock: &dyn crate::Clock, nonce: &dyn Fn() -> std::io::Result<String>) -> i32 {
+    use std::path::{Path, PathBuf};
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let env = |k: &str| std::env::var(k).ok();
+    // #12300: the stub passes the script's ROOT; a direct run looks above the cwd.
+    let checkout = env("ARCHITECT_PROJECT_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .and_then(|d| crate::writers::find_checkout(&d))
+        });
+    let bin_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
+    let status = match super::live_status(&env, bin_dir.as_deref()) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::io::stderr().write_all(e.as_bytes());
+            return 1;
+        }
+    };
+    let deps = Deps {
+        env: &env,
+        checkout,
+        status,
+        clock,
+        nonce,
+        // #13006: `~/.cargo/bin/ta`, by absolute path.
+        verifier: super::default_verifier(),
+    };
+    let mut input = std::io::stdin().lock();
+    let mut out = std::io::stdout().lock();
+    let mut err = std::io::stderr();
+    run(&args, &mut input, &mut out, &mut err, &deps)
+}
