@@ -736,6 +736,73 @@ mod tests {
         }
         assert!(validate_excludes(&names(&["node_modules", "*.lock"])).is_ok());
     }
+
+    /// The single item a one-file scan of `files` yields for `rel`.
+    fn only_item(files: &[(&str, &[u8])], rel: &str) -> SourceItem {
+        let tmp = seed(files);
+        let out = scan(tmp.path(), &[], true, DEFAULT_CHUNK_CHARS, &policy(&tmp)).unwrap();
+        out.items
+            .into_iter()
+            .find(|i| i.item_id == rel)
+            .unwrap_or_else(|| panic!("no item for {rel}"))
+    }
+
+    /// Why (#12832): a manuscript titled only in its own front matter was
+    /// stored under its file stem, with that front matter nested in the body.
+    /// What: `lantern.md` with `title: Noon Lantern` scans to an item titled
+    /// "Noon Lantern", named by its stem, whose front matter holds the file's
+    /// other keys and whose body holds no front-matter block.
+    /// Test: self-contained.
+    #[test]
+    fn a_front_matter_title_becomes_the_item_title() {
+        let text = b"---\ntitle: Noon Lantern\ngenre: fiction\n---\nThe lantern burned at noon.\n";
+        let item = only_item(&[("lantern.md", text)], "lantern.md");
+        assert_eq!(item.title, "Noon Lantern");
+        assert_eq!(item.name, "lantern", "the concept path is unchanged");
+        assert_eq!(
+            item.frontmatter.get("genre"),
+            Some(&serde_yaml::Value::String("fiction".into()))
+        );
+        assert!(item.frontmatter.get("title").is_none(), "{item:?}");
+        assert!(
+            !item.body.contains("title:"),
+            "nested front matter: {item:?}"
+        );
+        assert_eq!(item.body, "The lantern burned at noon.\n");
+    }
+
+    /// Why (#12832): a file without front matter must keep the title it had.
+    /// What: a heading-only Markdown file and a `.txt` file that opens with a
+    /// `---` block keep their stem as title, their whole text as body and an
+    /// empty front matter.
+    /// Test: self-contained.
+    #[test]
+    fn a_file_without_front_matter_keeps_its_stem_title() {
+        let heading: &[u8] = b"# The Blue Shelf\n\nBooks on a blue shelf.\n";
+        let txt: &[u8] = b"---\ntitle: Not A Title\n---\nplain text\n";
+        let files = [("shelf.md", heading), ("notes.txt", txt)];
+        for (rel, stem, bytes) in [("shelf.md", "shelf", heading), ("notes.txt", "notes", txt)] {
+            let item = only_item(&files, rel);
+            assert_eq!(item.title, stem, "{rel}");
+            assert_eq!(item.body.as_bytes(), bytes, "{rel}");
+            assert!(item.frontmatter.is_empty(), "{rel}");
+        }
+    }
+
+    /// Why (#12832): only the front matter may change; the document's own
+    /// text must reach the store unaltered.
+    /// What: a CRLF front matter followed by a blank line, indentation, a
+    /// later `---` line and a tab leaves the body equal to every byte after
+    /// the closing fence.
+    /// Test: self-contained.
+    #[test]
+    fn front_matter_handling_leaves_the_body_unchanged() {
+        let body = "\r\n  indented line\r\n---\r\nnot a fence\n\ttab end";
+        let text = format!("---\r\ntitle: Noon Lantern\r\n---\r\n{body}");
+        let item = only_item(&[("lantern.md", text.as_bytes())], "lantern.md");
+        assert_eq!(item.body, body);
+        assert_eq!(item.title, "Noon Lantern");
+    }
 }
 
 #[cfg(test)]
