@@ -1,0 +1,7 @@
+crate   trusty-review
+version 0.42.4
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field MapContext.reviewer_max_tokens
+accept  constructible_struct_adds_field field RepoSkillsRecord.none_configured
+accept  constructible_struct_adds_field field RoleModels.reviewer_max_tokens_configured
+accept  constructible_struct_adds_field field WarmBootSummary.indexes_skipped_external
