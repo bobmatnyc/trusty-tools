@@ -11,9 +11,10 @@
 //! [`ViewError::Failed`] (the route's 500), never a partial body.
 //! PR3a-1 serves `key_names` ([`keynames`]), `cli_profiles` ([`cliprof`]) and
 //! `features` (the page's tab flags), and keeps `doc_sync` read-only.
+//! PR3a-2 serves `build` and `build_items` ([`build_inputs`]) and
+//! `media_rows` and `brief_rows` ([`brief_list`]).
 //! Deferred to PR3 (cutover), each marked `// #12717: deferred to PR3
-//! (cutover)`: `build`, `build_items`,
-//! `media_rows`, `brief_rows`, `archive_media`, `check_updates` (the route
+//! (cutover)`: `archive_media`, `check_updates` (the route
 //! table's 404 `no such path`), `doc_sync`'s refresh (`{"share": false}`, the server's
 //! answer without the share sidecar), `write_refusal` (refuses every guarded
 //! write: the CSRF guard is not ported), and the `Secrets`, `Lifecycle`,
@@ -26,9 +27,12 @@
 //! `live_views_tasks_without_sqlite3_is_a_500`
 //! (tests/dashboard_live_views_no_sqlite.rs),
 //! `dashboard_serve_fd_count_stays_flat` (tests/dashboard_serve_fd_flat.rs),
-//! and the unit tests in `tests.rs`.
+//! `build_view_matches_the_python_golden`, `brief_rows_match_the_python_golden`
+//! (tests/dashboard_live_views_pr3a2.rs), and the unit tests in `tests.rs`.
 // #12717: PR1, production `Views` and a `Dashboard` builder.
 
+mod brief_list; // #12717: PR3a-2, `list_briefs` and the brief and media rows
+mod build_inputs; // #12717: PR3a-2, the Build view's reads
 mod checkout;
 mod cliprof;
 mod keynames;
@@ -62,6 +66,7 @@ use crate::lifecycle::Row;
 use crate::tasks::track::annotate::{Movement, MovementInputs};
 use crate::tasks::track::event_store::{EventStore, Ledgers};
 
+pub use build_inputs::{BuildInputError, BuildSources, RunFn};
 pub use checkout::{StoreDocs, load_projects};
 pub use cliprof::{CHECK_TTL_S, CliProfiles, CliSources};
 pub use keynames::{KeyNames, KeyRunner, system_runner as key_runner};
@@ -139,6 +144,8 @@ pub struct LiveSources {
     pub key_runner: KeyRunner,
     /// The CLI Profiles view's inputs.
     pub cli: CliSources,
+    /// The Build view's rig and runners.
+    pub build: BuildSources,
 }
 
 /// Why: the production [`Views`] the console mount serves (#12717 PR1).
@@ -160,6 +167,8 @@ pub struct LiveViews {
     projects_view: ProjectsView,
     key_names: KeyNames,
     cli_profiles: CliProfiles,
+    build_view: build_inputs::BuildView,
+    briefs: brief_list::BriefView,
 }
 
 impl LiveViews {
@@ -172,6 +181,9 @@ impl LiveViews {
         let projects_view = ProjectsView::new(projects_sources(&src, &opts.projects));
         let key_names = KeyNames::new(Arc::clone(&src.key_runner), Arc::clone(&src.clock));
         let cli_profiles = CliProfiles::new(src.cli.clone(), Arc::clone(&src.clock));
+        let build_view =
+            build_inputs::BuildView::new(src.build.clone(), opts, Arc::clone(&src.clock))?;
+        let briefs = brief_list::BriefView::new(opts)?;
         Ok(Self {
             projects: Arc::clone(&opts.projects),
             inbox: opts.inbox.clone(),
@@ -182,6 +194,8 @@ impl LiveViews {
             projects_view,
             key_names,
             cli_profiles,
+            build_view,
+            briefs,
             src,
         })
     }
@@ -290,14 +304,17 @@ impl Views for LiveViews {
             ("project_lifecycle", false),
         ]
     }
-    fn build(&self, _days: i64) -> Result<String, ViewError> {
-        // #12717: deferred to PR3 (cutover): `dashboard_build.build`'s log,
-        // worktree and IL-action reads that feed `build_json` are not ported.
-        Err(deferred())
+    fn build(&self, days: i64) -> Result<String, ViewError> {
+        // #12717: PR3a-2, `dashboard_build.build` with `build_context.read`.
+        self.build_view
+            .build(self, days)
+            .map_err(|e| ViewError::Failed(e.to_string()))
     }
     fn build_items(&self) -> Result<String, ViewError> {
-        // #12717: deferred to PR3 (cutover): the Build view above.
-        Err(deferred())
+        // #12717: PR3a-2, the cancel lookup `build(now, 7)["items"]`.
+        self.build_view
+            .items(self)
+            .map_err(|e| ViewError::Failed(e.to_string()))
     }
     fn cancel_run(&self, repo: &str, run_id: &str) -> (bool, String) {
         crate::build::gh_cancel(repo, run_id, &self.src.gh_dirs)
@@ -324,14 +341,13 @@ impl Views for LiveViews {
         let listed = viz::tm_session_projects(&self.src.mpm_root);
         viz::with_projects(&docs, &listed).map_err(|e| failed(&e))
     }
-    fn media_rows(&self, _want: &[String]) -> Result<String, ViewError> {
-        // #12717: deferred to PR3 (cutover): `list_briefs` is not ported, and
-        // the media id sync must see the brief keys.
-        Err(deferred())
+    fn media_rows(&self, want: &[String]) -> Result<String, ViewError> {
+        // #12717: PR3a-2, over `list_briefs` so the id sync sees the brief keys.
+        self.briefs.media_rows(self, want).map_err(|e| failed(&e))
     }
     fn brief_rows(&self) -> Result<String, ViewError> {
-        // #12717: deferred to PR3 (cutover): `list_briefs` is not ported.
-        Err(deferred())
+        // #12717: PR3a-2, `_brief_rows` over `list_briefs`.
+        self.briefs.brief_rows(self).map_err(|e| failed(&e))
     }
     fn resolve_media(&self, project: &str, segs: &[String]) -> Option<(PathBuf, String)> {
         reads::resolve_media(self, project, segs)

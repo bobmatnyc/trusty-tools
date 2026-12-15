@@ -19,9 +19,9 @@
 //! production [`Views`] with the store-backed readers.
 //! Known gaps: the SSE stream `GET /api/events` is not served (it answers
 //! 404 `no such path`; the [`Broker`] stays for the slice that serves it),
-//! and the brief listing (`list_briefs`), the project allowlist reader
-//! (`load_projects`), tailscale lookup, the discovery file and the command
-//! line are not ported in this slice.
+//! and the tailscale lookup, the discovery file and the command line are
+//! not ported in this slice (the brief listing and the project allowlist
+//! reader are in `live_views`, #12717).
 //! Test: `tests/dashboard_serve_parity.rs` (goldens from the frozen Python),
 //! `src/dashboard/serve/tests.rs`.
 

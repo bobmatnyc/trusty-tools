@@ -158,6 +158,30 @@ fn from_checkout_fills_the_architect_paths() {
 }
 
 #[test]
+fn from_checkout_reads_the_build_rig() {
+    // #12717: PR3a-2, the Build view's rig names come from `local/rig.json`.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (co, store) = checkout(dir.path());
+    let rig = r#"{"runner_name": "GATE", "runner_jobs_log": "~/jobs.log", "priority_repos": ["org-a/alpha"]}"#;
+    std::fs::write(co.join("local/rig.json"), rig).expect("rig");
+    let env = env_for(dir.path());
+    let opts = ServeOptions::from_checkout(&co, &store, 7891, &*env).expect("options");
+    let src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    assert_eq!(src.build.rig.runner_host, "GATE");
+    assert_eq!(src.build.rig.runner_match, "gate");
+    assert_eq!(src.build.refresh.priority, vec!["org-a/alpha".to_owned()]);
+    assert_eq!(src.build.jobs_log, Some(dir.path().join("jobs.log")));
+    let (co2, store2) = checkout(&dir.path().join("bare"));
+    let opts =
+        ServeOptions::from_checkout(&co2, &store2, 7891, &*env_for(dir.path())).expect("options");
+    let src = LiveSources::from_checkout(&opts, &co2, env_for(dir.path())).expect("sources");
+    assert_eq!(
+        src.build.jobs_log, None,
+        "an unset job log reads no job lines"
+    );
+}
+
+#[test]
 fn live_views_refuse_every_guarded_write() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (_, views) = live(dir.path());
@@ -213,8 +237,8 @@ fn live_views_alerts_answer_and_deferred_routes_404() {
         code: "not_found".into(),
         message: "no such path".into(),
     };
-    assert_eq!(views.build(7), Err(not_found.clone()));
-    assert_eq!(views.brief_rows(), Err(not_found.clone()));
+    // #12717: PR3a-2 serves the brief list; a checkout with no briefs lists none.
+    assert_eq!(views.brief_rows(), Ok("[]".to_owned()));
     assert_eq!(views.check_updates("T01"), Err(not_found));
     assert_eq!(views.doc_sync(dir.path(), false), Ok(None));
 }

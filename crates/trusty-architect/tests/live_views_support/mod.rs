@@ -9,8 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use trusty_architect::build::BuildRig;
+use trusty_architect::build::refresh::{GhCall, GhOutcome, GhRunner, RefreshRig};
 use trusty_architect::dashboard::serve::ServeOptions;
-use trusty_architect::dashboard::serve::live_views::{CliSources, EnvFn, LiveSources, LiveViews};
+use trusty_architect::dashboard::serve::live_views::{
+    BuildSources, CliSources, EnvFn, LiveSources, LiveViews,
+};
 use trusty_architect::dashboard::views::{ViewsError, il, pane, projects, viz};
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
@@ -310,6 +314,36 @@ pub fn sources(root: &Path) -> LiveSources {
             runner: Arc::new(trusty_architect::profiles::SystemRunner),
             ttl: 60,
         },
+        build: build_sources(),
+    }
+}
+
+/// gh that is never reached: a case with no live repos makes no call.
+pub struct NoGh;
+
+impl GhRunner for NoGh {
+    fn run(&self, _: &GhCall) -> GhOutcome {
+        GhOutcome::Os("FileNotFoundError('no gh in tests')".into())
+    }
+}
+
+/// The Build view's sources with the goldens' rig names (`Owner`, `GATE`),
+/// no job log, and a runner that fails (no live repos, no git branch).
+// #12717: PR3a-2.
+pub fn build_sources() -> BuildSources {
+    BuildSources {
+        rig: BuildRig {
+            owner_label: "Owner".into(),
+            runner_host: "GATE".into(),
+            runner_match: "evo".into(),
+        },
+        refresh: RefreshRig {
+            priority: Vec::new(),
+            gh_dirs: Default::default(),
+        },
+        jobs_log: None,
+        gh: Arc::new(NoGh),
+        run: Arc::new(|_: &[String]| Err("FileNotFoundError('no runner in tests')".to_owned())),
     }
 }
 
