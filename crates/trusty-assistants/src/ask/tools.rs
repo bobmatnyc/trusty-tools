@@ -198,7 +198,7 @@ pub const THINGS_READ_TOOLS: &[&str] = &[
     "routines_list",
 ];
 
-/// The ask path's one write tool, admitted by [`read_only_view`] by this exact
+/// The ask path's one write tool, admitted by [`read_only_view_with_slack`] by this exact
 /// name (#12832). An MCP tool is composed `mcp__<server>__<tool>`, so no
 /// server's tool can take it.
 /// Test: `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
@@ -365,7 +365,7 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], then #12832's
 /// [`SaveMarkdownTool`] for `<home>/attachments/<session>`; keeps the
-/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view`], then
+/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view_with_slack`], then
 /// registers [`OkgSearchTool`] rooted at the home's OKG, [`ProposeHandoffTool`]
 /// bound to the home and [`WebSearchTool`] (#12453).
 /// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
@@ -689,8 +689,9 @@ pub(crate) fn read_only_view(
     )
 }
 
-/// [`read_only_view`] with the Slack reads held to `slack`, the instance's
-/// `[slack_read]` channel allowlist (#13538).
+/// The allowlisted subset of `scratch`, with the Slack reads held to `slack`,
+/// the instance's `[slack_read]` channel allowlist (#13538). The test-only
+/// `read_only_view` calls it with every channel admitted.
 /// Test: `super::tests::slack_allowlist_tests::a_channel_off_the_list_is_refused_before_any_slack_call`,
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
 pub(crate) fn read_only_view_with_slack(
