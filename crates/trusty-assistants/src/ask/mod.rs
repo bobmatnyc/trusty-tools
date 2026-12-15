@@ -188,12 +188,10 @@ use std::sync::atomic::AtomicBool;
 
 use trusty_code::agent_loop::{AgentLoop, AgentLoopConfig, AgentLoopError, CompactionConfig};
 use trusty_code::llm::InferenceAdapter;
-use trusty_code::mcp::McpToolSet;
 use trusty_code::provider::resolve_context_window;
 
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
-use crate::assistants::read_overrides;
 
 pub use about_me::{ABOUT_ME_TOOL_NAME, ClientSurface};
 pub use config::{
@@ -790,69 +788,6 @@ impl AskEngine {
     fn project_root(&self) -> Result<PathBuf, AskError> {
         let config = read_home_config(&self.home).map_err(AskError::Config)?;
         Ok(project_root_of(&self.home, config.as_ref()))
-    }
-
-    /// The shared MCP set, loaded by [`AskEngine::load_mcp`] on first use.
-    ///
-    /// What: #12655 — the first caller loads; a caller arriving meanwhile
-    /// waits for that load. The instance's `[mcp]` table and project root are
-    /// read at that load, so a change to either reaches the next daemon.
-    /// #12453 M39: a failed load leaves the cell empty, so the next ask retries.
-    async fn mcp_tools(&self, project_root: &Path) -> Result<Arc<McpToolSet>, AskError> {
-        // #12453: the cell is taken once, so a reset cannot swap it mid-load.
-        let cell = self.mcp_set.cell();
-        let set = cell
-            .get_or_try_init(|| async { self.load_mcp(project_root).await.map(Arc::new) })
-            .await?;
-        Ok(Arc::clone(set))
-    }
-
-    /// Load the MCP tool set from this engine's source.
-    ///
-    /// What: #11650 — spawns only the servers with at least one allowlisted
-    /// tool ([`serves_read_only_tools`]); the others are never started.
-    /// #12453 — honours the instance's `[mcp]` table through
-    /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
-    /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
-    /// #12453 M39 (fail closed): with a table, a malformed table, no shared
-    /// file path, a global file that does not parse, or a scoped file that
-    /// cannot be written is [`AskError::McpScope`]; the ask never falls back
-    /// to the global servers and never runs with none. Every server gets the
-    /// full handshake bound (#12655); callers go through
-    /// [`AskEngine::mcp_tools`].
-    /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
-    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`,
-    /// `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
-    /// `tests::connector_scope_tests::an_unresolvable_scope_refuses_the_ask`,
-    /// `tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
-    /// `tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
-    async fn load_mcp(&self, project_root: &Path) -> Result<McpToolSet, AskError> {
-        let read = read_overrides(&self.home);
-        if read.error.is_some() {
-            // #12453 M39: was a warning and the global servers. The detail is
-            // left out: a schema error's first line can quote a value.
-            return Err(AskError::McpScope(format!(
-                "the `[mcp]` table in `{}` does not parse or does not match its schema",
-                read.path.display()
-            )));
-        }
-        let overrides = read.overrides;
-        let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
-        let global = match &self.mcp {
-            McpSource::Live if overrides.is_empty() => {
-                return Ok(McpToolSet::load_only(project_root, &wanted).await);
-            }
-            // #12453: as `load_only`, never the operator's file under a test.
-            McpSource::Live if trusty_common::running_under_test_harness() => {
-                return Ok(McpToolSet::default());
-            }
-            McpSource::Live => crate::mcp::shared::shared_path().map_err(|e| {
-                AskError::McpScope(format!("no shared MCP server file path resolves: {e}"))
-            })?,
-            McpSource::At(path) => path.clone(),
-        };
-        let scoped = mcp_scope::scoped_servers(&global, &overrides).map_err(AskError::McpScope)?;
-        Ok(McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await)
     }
 }
 
