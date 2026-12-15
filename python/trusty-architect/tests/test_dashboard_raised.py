@@ -37,8 +37,9 @@ def run(js, tz="America/New_York"):
 
 def meta_lines(items):
     src = open(PAGE, encoding="utf-8").read()
-    js = fn(src, "shortDate") + fn(src, "metaRow") + DOM + "console.log(JSON.stringify(%s.map(line)));" % json.dumps(items)
-    return run(js)
+    local = re.search(r"/\* BEGIN localTime \*/(.*?)/\* END localTime \*/", src, re.S).group(1)   # the page's other time helpers
+    js = local + fn(src, "utc") + fn(src, "shortDate") + fn(src, "metaRow") + DOM
+    return run(js + "console.log(JSON.stringify(%s.map(line)));" % json.dumps(items))
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
