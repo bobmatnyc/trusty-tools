@@ -103,6 +103,7 @@ memory import-auto-memory	SKIP	-	-	-	-	-	reads Claude's auto-memory store, write
 memory recall-deep	SKIP	-	-	-	-	-	needs a trusty-memory daemon; same as memory recall
 memory recall-all	SKIP	-	-	-	-	-	needs a trusty-memory daemon; same
 memory list	SKIP	-	-	-	-	-	needs a trusty-memory daemon; same
+memory get	SKIP	-	-	-	-	-	needs a trusty-memory daemon; same
 memory prompt-context	SKIP	-	-	-	-	-	needs a trusty-memory daemon; same
 memory task add	SKIP	-	-	-	-	-	writes a palace; same
 memory task list	SKIP	-	-	-	-	-	needs a trusty-memory daemon; same
