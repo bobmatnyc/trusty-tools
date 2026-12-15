@@ -72,6 +72,7 @@ use super::propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 use super::read_saved::ReadSavedMarkdownTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
+use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
@@ -674,8 +675,30 @@ pub(crate) fn read_only_view(
     assistant: &str,
     own: Result<String, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
+    read_only_view_with_slack(
+        scratch,
+        loaded,
+        binding,
+        assistant,
+        own,
+        SlackReadScope::Unrestricted,
+    )
+}
+
+/// [`read_only_view`] with the Slack reads held to `slack`, the instance's
+/// `[slack_read]` channel allowlist (#13538).
+/// Test: `super::tests::slack_allowlist_tests::a_channel_off_the_list_is_refused_before_any_slack_call`,
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+pub(crate) fn read_only_view_with_slack(
+    scratch: &ToolRegistry,
+    loaded: &[String],
+    binding: &SharedBinding,
+    assistant: &str,
+    own: Result<String, String>,
+    slack: SlackReadScope,
+) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    let (kept, slack) = slack_read::wrap(scratch, kept);
+    let (kept, slack) = slack_read::wrap(scratch, kept, slack);
     // See #12453: every gworkspace read runs as the bound account.
     let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
     let (plain, memory) = memory_read::wrap(scratch, kept, own);

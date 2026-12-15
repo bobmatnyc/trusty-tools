@@ -35,6 +35,8 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::slack_channels::SlackReadScope;
+
 /// The `servers.toml` / `[mcp]` name of the Slack MCP server.
 pub const SLACK_SERVER: &str = "slack-mcp";
 
@@ -48,6 +50,9 @@ pub const SLACK_READ_TOOLS: &[&str] = &[
     "slack_search_users",
     "slack_get_user",
 ];
+
+/// The two reads an instance with a `[slack_read]` table is offered (#13538).
+pub const ALLOWLIST_TOOLS: &[&str] = &[READ_CHANNEL, READ_THREAD];
 
 /// The message search; only its success backs a Slack search count (#13309).
 pub(crate) const SEARCH_MESSAGES: &str = "slack_search_messages";
@@ -273,6 +278,7 @@ impl ToolExecutor for SlackReadTool {
 pub(crate) fn wrap(
     scratch: &ToolRegistry,
     kept: Vec<String>,
+    _scope: SlackReadScope,
 ) -> (Vec<String>, Vec<Arc<dyn ToolExecutor>>) {
     let slack: Vec<(String, &'static str)> = SLACK_READ_TOOLS
         .iter()
