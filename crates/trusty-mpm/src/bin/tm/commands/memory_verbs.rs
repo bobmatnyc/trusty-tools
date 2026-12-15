@@ -1,4 +1,4 @@
-//! `tm memory recall|remember|note|forget` — the no-MCP palace verbs (#8352).
+//! `tm memory recall|remember|note|forget|get` — the no-MCP palace verbs (#8352).
 //!
 //! Why: a thin translation layer, the same shape `commands::memory` uses for
 //! `import` — clap args in, one library call out, one report rendered. The verbs
@@ -11,7 +11,9 @@
 //! [`EXIT_SLOT_REFUSED`] (3) when a write was stored but its `--fact-key` slot
 //! was refused (#9142). A forget the daemon did not report `deleted` is an
 //! `Err` too (#9340), and so is a `--fact-key` that does not resolve to
-//! exactly one live drawer.
+//! exactly one live drawer. A get (#13438) prints the drawer, exits
+//! [`EXIT_DRAWER_NOT_FOUND`] (4) on `found: false`, and is an `Err` on an
+//! answer without a boolean `found`.
 //! Test: `cli_parses_memory_recall`, `cli_parses_memory_remember_with_tags`,
 //! `cli_parses_memory_note`, `cli_parses_memory_forget` in `tests.rs`; the
 //! socket behaviour is covered by
@@ -24,6 +26,7 @@ use std::io::Write as _;
 use anyhow::Context as _;
 use serde_json::Value;
 use trusty_mpm::core::memory_forget::{forget_failure, resolve_fact_key};
+use trusty_mpm::core::memory_get::{EXIT_DRAWER_NOT_FOUND, drawer_found};
 use trusty_mpm::core::memory_verbs::{
     EXIT_SLOT_REFUSED, MemoryVerb, MemoryVerbOptions, MemoryVerbOutcome, run_verb, slot_refusal,
 };
@@ -55,6 +58,9 @@ pub(crate) async fn run(
         cwd: None,
     };
     let outcome = run_verb(&verb, &opts).await?;
+    if let MemoryVerb::Get { drawer_id } = &verb {
+        return finish_get(drawer_id, &outcome, json);
+    }
     // #9340: `not_found` is a successful daemon answer; it must not exit 0.
     if let MemoryVerb::Forget { drawer_id } = &verb
         && let Some(reason) = forget_failure(drawer_id, outcome.palace.as_deref(), &outcome.result)
@@ -85,6 +91,64 @@ pub(crate) async fn run(
         std::process::exit(EXIT_SLOT_REFUSED);
     }
     Ok(())
+}
+
+/// Report a `tm memory get` the daemon answered (#13438).
+///
+/// Why: only `found: false` may exit [`EXIT_DRAWER_NOT_FOUND`]; an answer with
+/// no boolean `found` is an error, so a caller never reads "gone" off a reply
+/// it could not understand.
+/// What: under `--json` prints the envelope for a found drawer and a miss
+/// alike. A miss then prints `drawer <id> not found in palace <p>` to stderr
+/// and exits 4; a found drawer without `--json` prints [`print_drawer`].
+/// Test: `get_prints_the_drawer_content_and_fields`,
+/// `get_of_a_missing_drawer_exits_with_the_not_found_code`,
+/// `get_with_an_unreadable_answer_is_an_error`.
+fn finish_get(drawer_id: &str, outcome: &MemoryVerbOutcome, json: bool) -> anyhow::Result<()> {
+    let found = drawer_found(&outcome.result).map_err(anyhow::Error::msg)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(outcome).context("serialise the memory envelope")?
+        );
+    }
+    if !found {
+        let palace = outcome.palace.as_deref().unwrap_or("(none resolved)");
+        eprintln!("drawer {} not found in palace {palace}", drawer_id.trim());
+        std::io::stdout().flush().ok();
+        std::process::exit(EXIT_DRAWER_NOT_FOUND);
+    }
+    if !json {
+        print_drawer(outcome);
+    }
+    Ok(())
+}
+
+/// Print one drawer's fields, then its full content (#13438).
+///
+/// Nothing parses this; `--json` is the machine surface.
+fn print_drawer(outcome: &MemoryVerbOutcome) {
+    let palace = outcome.palace.as_deref().unwrap_or("(none resolved)");
+    let drawer = &outcome.result["drawer"];
+    let field = |key: &str| match &drawer[key] {
+        Value::Null => "-".to_string(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let tags: Vec<&str> = drawer["tags"]
+        .as_array()
+        .map(|t| t.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    println!("drawer      {} → palace {palace}", field("drawer_id"));
+    println!("type        {}", field("drawer_type"));
+    println!("importance  {}", field("importance"));
+    println!("created_at  {}", field("created_at"));
+    println!("expires_at  {}", field("expires_at"));
+    println!("fact_key    {}", field("fact_key"));
+    println!("tags        {}", tags.join(", "));
+    println!("accessed    {} time(s)", field("access_count"));
+    println!();
+    println!("{}", drawer["content"].as_str().unwrap_or(""));
 }
 
 /// Run `tm memory forget --fact-key <key>`.

@@ -31,3 +31,14 @@ fn drawer_found_reads_only_a_boolean_found() {
         assert!(drawer_found(&body).is_err(), "{body} must be an error");
     }
 }
+
+/// Why (#13438): a get can meet the daemon's cold palace open (#10648) like
+/// any read, so it must be on the retry-once allowlist; leaving it off makes
+/// the first get after an idle evict a timeout error.
+/// Test: itself.
+#[test]
+fn get_is_a_retryable_read() {
+    assert!(crate::core::memory_first_call::is_retryable_read(
+        super::GET_METHOD
+    ));
+}
