@@ -16,9 +16,9 @@
 //! written as one line. Optional `transport.max_concurrency` is honored
 //! via a permit semaphore; `transport.timeout_ms` bounds each request.
 //! Test: `extract_result_*` cover envelope parsing; `new_*` cover
-//! spawn-time validation; the ignored unix tests round-trip a real
-//! sh-script "echo server" through stdin/stdout to verify the full wire
-//! flow without depending on a real OpenRPC server binary.
+//! spawn-time validation; the `#[cfg(unix)]` `*_round_trips_*` tests drive a
+//! POSIX sh "echo server" over stdin/stdout to verify the full wire flow
+//! without depending on a real OpenRPC server binary.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -381,6 +381,23 @@ mod tests {
         server
     }
 
+    /// #13353: a dead stub fails in seconds, not the 30 s production default.
+    const STUB_TIMEOUT_MS: u64 = 5_000;
+
+    /// A `sh -c <script>` endpoint with the short test-only request timeout.
+    fn stub_cfg(script: &str) -> McpServerConfig {
+        let mut server = cfg("ep", Some("sh"), vec!["-c", script]);
+        extensions::set(
+            &mut server.extensions,
+            extensions::TRANSPORT_LIMITS,
+            &extensions::TransportLimits {
+                timeout_ms: Some(STUB_TIMEOUT_MS),
+                ..Default::default()
+            },
+        );
+        server
+    }
+
     #[test]
     fn extract_result_success() {
         let env = json!({"jsonrpc": "2.0", "id": "1", "result": {"ok": true}});
@@ -433,25 +450,27 @@ mod tests {
     }
 
     /// Why: Verify the full stdin → stdout JSON-RPC round-trip without a
-    /// real server. An awk program reads the inbound JSON line, extracts
-    /// the `"id":"..."` field verbatim, and emits a canned `result`
-    /// envelope with that same id. Confirms `send` correctly writes one
-    /// NDJSON line, matches responses by `id`, and that `rpc_call`
-    /// unwraps `result`.
+    /// real server. A POSIX sh loop reads the inbound JSON line, extracts
+    /// the `"id":"..."` value, and emits a canned `result` envelope with
+    /// that same id (an error envelope when no id is found). Confirms
+    /// `send` correctly writes one NDJSON line, matches responses by `id`,
+    /// and that `rpc_call` unwraps `result`.
     #[tokio::test]
     #[cfg(unix)]
     async fn rpc_call_round_trips_against_echo_server() {
+        // #13353: sh `read` takes one line from a pipe; mawk buffered stdin and hung.
         let script = r#"
-awk '
-{
-  match($0, /"id":"[^"]*"/);
-  id = substr($0, RSTART, RLENGTH);
-  printf("{\"jsonrpc\":\"2.0\",%s,\"result\":{\"echoed\":true}}\n", id);
-  fflush();
-}
-'
+while IFS= read -r line; do
+  case $line in
+    *'"id":"'*) ;;
+    *) printf '%s\n' '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"stub: no id"}}'; continue ;;
+  esac
+  rest=${line#*'"id":"'}
+  id=${rest%%'"'*}
+  printf '{"jsonrpc":"2.0","id":"%s","result":{"echoed":true}}\n' "$id"
+done
 "#;
-        let c = cfg("ep", Some("sh"), vec!["-c", script]);
+        let c = stub_cfg(script);
         let driver = DirectDriver::new(&c).expect("spawn echo server");
         let v = driver
             .rpc_call("tools/call", json!({"name": "x", "arguments": {}}))
@@ -462,25 +481,26 @@ awk '
 
     /// Why: Batch calls write one JSON array line; the response is
     /// expected as an array of envelopes correlated by `id`. This test
-    /// confirms the wire shape end-to-end against a minimal awk-based
+    /// confirms the wire shape end-to-end against a minimal POSIX sh
     /// server that echoes the two inbound ids back with canned results.
     #[tokio::test]
     #[cfg(unix)]
     async fn call_tool_batch_round_trips_against_batch_server() {
+        // #13353: sh `read` takes one line from a pipe; mawk buffered stdin and hung.
         let script = r#"
-awk '
-{
-  s = $0; n = 0;
-  while (match(s, /"id":"[^"]*"/) > 0 && n < 2) {
-    ids[n++] = substr(s, RSTART, RLENGTH);
-    s = substr(s, RSTART + RLENGTH);
-  }
-  printf("[{\"jsonrpc\":\"2.0\",%s,\"result\":{\"i\":0}},{\"jsonrpc\":\"2.0\",%s,\"result\":{\"i\":1}}]\n", ids[0], ids[1]);
-  fflush();
-}
-'
+while IFS= read -r line; do
+  case $line in
+    *'"id":"'*'"id":"'*) ;;
+    *) printf '%s\n' '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"stub: need two ids"}}'; continue ;;
+  esac
+  rest=${line#*'"id":"'}
+  id0=${rest%%'"'*}
+  rest=${rest#*'"id":"'}
+  id1=${rest%%'"'*}
+  printf '[{"jsonrpc":"2.0","id":"%s","result":{"i":0}},{"jsonrpc":"2.0","id":"%s","result":{"i":1}}]\n' "$id0" "$id1"
+done
 "#;
-        let c = cfg("ep", Some("sh"), vec!["-c", script]);
+        let c = stub_cfg(script);
         let driver = DirectDriver::new(&c).expect("spawn batch server");
         let calls = vec![
             BatchCall {
