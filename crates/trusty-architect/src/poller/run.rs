@@ -25,8 +25,11 @@
 //! A dry run also prints the shadow keys marker, a `would alert key:` JSON line
 //! after each `would alert:` and a `would wake key:` line per woken alert,
 //! so the shadow record never rebuilds keys from display text (MB1595).
+//! #12301: when `rc-restore.sh` typed into the Architect's box, the wake and
+//! the self-refresh wait a cycle ([`ARCH_RAN_WAKE`]).
 //! Test: `tests/cycle_loop.rs`, `tests/state_session.rs`, `tests/verbs_poll.rs`,
-//! `dry_run_prints_structured_alert_and_wake_keys`.
+//! `dry_run_prints_structured_alert_and_wake_keys`,
+//! `live_cycle_runs_architect_rc_and_raises_rc_restored`.
 
 use std::fs;
 use std::io;
@@ -51,13 +54,17 @@ use super::steps::notify_macos::{Notifier, notifies, notify_watchdog_alerts};
 use super::steps::scripts::ScriptSteps;
 use super::steps::usage::ProbeLauncher;
 use super::triage::Triage;
-use super::wake::{WakeContext, Waker};
+use super::wake::{WakeContext, Waker, dispatch_wake_with};
 use super::watchdog::Relauncher;
 use crate::classify::Alert;
 use crate::classify::alerts::iso;
 use crate::clock::Clock;
 use crate::error::{ConfigError, RunError};
 use crate::tmux::Tmux;
+
+/// The wake phrase of a cycle in which `rc-restore.sh` typed into the
+/// Architect's box (#12301).
+pub const ARCH_RAN_WAKE: &str = "deferred: architect rc-restore typed this cycle";
 
 /// A point in [`Runner::run_once_with`] where a test can stop the run, as a
 /// kill would.
@@ -308,17 +315,34 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             suppress: Some(&self.config.wake_suppress),
             wake_alert: Some(&self.config.wake_alert),
         };
-        let wake = waker.dispatch_as(
-            &self.config.supervisor,
-            &mut next,
-            &found.panes,
-            woken.len() as u64,
-            Some(logged),
-            &ctx,
-        );
+        let wake = if found.arch_ran {
+            // #12301: rc-restore.sh typed into the box this cycle; the wake is
+            // owed and waits for the next one (fleet-poll.py's arch_ran).
+            let n = woken.len() as u64;
+            let hands_off = self.hands_off();
+            dispatch_wake_with(
+                &mut next,
+                n,
+                Some(logged),
+                hands_off,
+                self.clock,
+                &ctx,
+                |_, _, _| Ok(ARCH_RAN_WAKE.to_owned()),
+            )
+        } else {
+            waker.dispatch_as(
+                &self.config.supervisor,
+                &mut next,
+                &found.panes,
+                woken.len() as u64,
+                Some(logged),
+                &ctx,
+            )
+        };
         // df-T7i P1b (D22): never type into the box twice in a cycle.
         let mut watch_phrase = found.watch_phrase;
-        if let Some(steps) = self.steps.filter(|_| !wake.starts_with("sent")) {
+        let typed = wake.starts_with("sent") || found.arch_ran;
+        if let Some(steps) = self.steps.filter(|_| !typed) {
             let phrase = self_refresh_step(
                 &mut next.other,
                 self.config,

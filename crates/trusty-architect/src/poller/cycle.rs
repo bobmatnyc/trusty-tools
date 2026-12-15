@@ -21,12 +21,16 @@
 //! MB1595 adds the PM-message intake (`pm_message`); PR-B2 the tm health
 //! `dep_degraded` step; the MB1595 fix round the `token` watcher.
 //! #11881 adds the six other owner kinds the script raises (`owner_kinds`).
+//! #12301 wire-1 adds the ported host steps in the script's order (see
+//! `cycle_host`): the Architect's rc and name before the pane loop,
+//! account_change after usage, gh_limit, svc_probe and id_headroom after the
+//! ctx-cycle queue, and tailscale after the host alerts.
 //! Steps owned elsewhere are left out: dashboard, the owner_* steps not
 //! ported yet, auto_sleep and triage rules (#9801); the watchdog and Remote
 //! Control (#9779).
 //! Test: `tests/cycle_ported.rs` (the prototype's cycle tests, by name),
 //! `cycle_falls_back_to_transcript_when_status_ctx_is_none`,
-//! `failed_cycle_commits_nothing`.
+//! `failed_cycle_commits_nothing`, `tests/cycle_host_steps.rs`.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +38,9 @@ use super::architect::is_shell;
 use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
+use super::cycle_host::{
+    ArchitectPane, account_step, architect_steps, host_off_alert, quota_steps, tailscale_step,
+};
 use super::dep_health::{dep_health_step, read_tm_health};
 use super::dry_keys::{pm_intake_line, wall_ms};
 use super::effort_step::effort_alerts;
@@ -66,7 +73,6 @@ use crate::classify::{Alert, PaneInfo, alert, dedup, evaluate, fleet_plan_alerts
 use crate::error::{CycleError, TmuxError};
 use crate::inbox::cursor::Inbox;
 use crate::quiet::{is_test_fixture_session, read_quiet_sessions};
-use crate::self_ctx::self_ctx_tokens;
 use crate::serve::serve_fault_alerts;
 use crate::tmux::Tmux;
 
@@ -87,6 +93,9 @@ pub struct Collected {
     pub watch_phrase: String,
     /// The laps so far; the run adds triage and wake (#13397).
     pub laps: Laps,
+    /// `rc-restore.sh` typed into the Architect's box this cycle: the run
+    /// defers the wake (#12301, the prototype's `arch_ran`).
+    pub arch_ran: bool,
 }
 
 /// Why [`collect`] did not finish, with the log lines written so far.
@@ -185,16 +194,15 @@ pub fn collect<T: Tmux + ?Sized>(
         (watch_found, watch_phrase) = (found, phrase);
         log.extend(lines);
     }
-    // df-T7i P1b: the Architect's own task-complete refresh (the prototype's
-    // architect_rc tail; its Remote Control half is not ported).
-    let mut candidates = Vec::new();
-    let mut sup_faults = Vec::new();
-    if !s.dry_run {
-        let (found, faults, lines) = supervisor_completion(&s, &listing.panes, state, now);
-        candidates.extend(found);
-        sup_faults = faults;
-        log.extend(lines);
-    }
+    // #12301: fleet-poll.py's architect_rc: rc, the name, then the completion alert.
+    let ArchitectPane {
+        found: mut candidates,
+        faults: sup_faults,
+        failing: rc_failing,
+        lines,
+        ran: arch_ran,
+    } = architect_steps(&s, &listing.panes, state, now);
+    log.extend(lines);
     laps.lap("panes");
     let watched: Vec<&Pane> = listing
         .panes
@@ -286,6 +294,8 @@ pub fn collect<T: Tmux + ?Sized>(
     );
     candidates.extend(found);
     log.extend(lines);
+    // #12301: fleet-poll.py's account_change_alerts, after usage; never in a dry run.
+    candidates.extend(account_step(&s, state, now));
     // #11826: fleet-poll.py's effort_alerts(list(current), ...), dry run too.
     let watched_now: Vec<String> = state.sessions.keys().cloned().collect();
     let (found, lines) = effort_alerts(s.config, &watched_now, now);
@@ -300,6 +310,9 @@ pub fn collect<T: Tmux + ?Sized>(
     // df-T7i P1b: queued ctx-cycle failures; the run_* scripts; selftest.
     let queue = &s.config.ctx_cycle_alerts;
     candidates.extend(ctx_cycle_alerts(&mut state.other, queue, now, s.dry_run));
+    // #12301: gh_limit, svc_probe and id_headroom, before the run_* scripts.
+    let (found, host_failing) = quota_steps(&s, now, &mut log);
+    candidates.extend(found);
     if let Some(steps) = s.steps.filter(|_| !s.dry_run) {
         log.extend(steps.run(now));
     }
@@ -355,6 +368,8 @@ pub fn collect<T: Tmux + ?Sized>(
         Ok(found) => candidates.extend(found),
         Err(e) => return Err(failed(CycleError::Host(e), log)),
     }
+    // #12301: fleet-poll.py's tailscale_alerts, after host_alerts.
+    candidates.extend(tailscale_step(&s, state, now));
     if let Some(steps) = s.steps.filter(|_| !s.dry_run) {
         let read = || read_zone(steps.runner);
         let (found, lines) = zone_alerts(&mut state.other, now, read, &s.config.zone_log);
@@ -383,6 +398,12 @@ pub fn collect<T: Tmux + ?Sized>(
     // #9779 D5r: routines ran; an overdue failure is due a push (never sent).
     let mut failing = watch_found.clone();
     failing.extend(shim_failing);
+    // #12301: a corrupt rc or architect_name book (#13553), a rig that does
+    // not load or lists no gh accounts, an unresolved gh log dir, and host
+    // steps off for want of a home directory.
+    failing.extend(rc_failing);
+    failing.extend(host_failing);
+    failing.extend(host_off_alert(&s, now, &mut log));
     // #11541: self-refresh faults (last run's record, this cycle's reads).
     let sup = &s.config.supervisor;
     for a in self_refresh_fault_alerts(&state.other, sup, now)
@@ -450,52 +471,6 @@ pub fn collect<T: Tmux + ?Sized>(
         log,
         watch_phrase,
         laps,
+        arch_ran,
     })
-}
-
-/// The Architect pane's completion alert: its status line has no `ctx N%`,
-/// so its own transcript gives the percent (`None` when unreadable). A failed
-/// capture or self-ctx read is also a `self_refresh` fault alert (#11541).
-fn supervisor_completion<T: Tmux + ?Sized>(
-    s: &Sensors<'_, T>,
-    panes: &[Pane],
-    state: &mut PollState,
-    now: f64,
-) -> (Vec<Alert>, Vec<Alert>, Vec<String>) {
-    let mut sup: Vec<&Pane> = panes
-        .iter()
-        .filter(|p| p.session == s.config.supervisor && !is_shell(&p.cmd))
-        .collect();
-    sup.sort_by_key(|p| p.active != "11");
-    let Some(p) = sup.first() else {
-        return (Vec::new(), Vec::new(), Vec::new());
-    };
-    let sess = s.config.supervisor.clone();
-    let fault = |fp: &str, e: &dyn std::fmt::Display| {
-        let detail = format!("self-refresh {fp}: {e}");
-        alert("self_refresh", fp, &detail, &sess, "", now)
-    };
-    let mut info = match capture(s.tmux, &p.pane) {
-        Ok(raw) => parse_pane(&raw),
-        Err(e) => {
-            let line = format!("architect rc capture ERROR {e}");
-            return (Vec::new(), vec![fault("architect-capture", &e)], vec![line]);
-        }
-    };
-    let (mut faults, mut lines) = (Vec::new(), Vec::new());
-    let tokens = match self_ctx_tokens(&s.config.self_ctx_dir) {
-        Ok(t) => t,
-        Err(e) => {
-            lines.push(format!("architect rc self_ctx ERROR {e}"));
-            faults.push(fault("tokens", &e));
-            None
-        }
-    };
-    info.ctx = match (tokens, s.config.self_ctx_window) {
-        (Some(t), Some(w)) if w > 0 => u64::try_from(100 * i128::from(t) / i128::from(w)).ok(),
-        _ => None,
-    };
-    let il = |name: &str| il_task_complete_for(&s.config.il_schedule, name);
-    let found = completion_alerts(&mut state.other, &sess, p.pane.as_target(), &info, now, &il);
-    (found, faults, lines)
 }

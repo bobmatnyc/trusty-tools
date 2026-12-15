@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use crate::classify::Alert;
 use crate::poller::Config;
+use crate::poller::host_steps::HostSteps;
 use crate::process::{RunFailure, run_bounded};
 
 /// A finished child's output.
@@ -174,6 +175,10 @@ pub struct ScriptSteps<'a> {
     last: Mutex<BTreeMap<&'static str, f64>>,
     /// The ledger shim's last failures, carried over the cycles it skips.
     shim_failing: Mutex<Vec<Alert>>,
+    /// #12301: the host steps' seams; `None` (the default) keeps them off.
+    host: Option<HostSteps<'a>>,
+    /// #12301: why the live poller could not turn the host steps on.
+    host_off: Option<String>,
 }
 
 /// The variables that turn a script step off when set to `off`.
@@ -197,7 +202,34 @@ impl<'a> ScriptSteps<'a> {
             off: cfg.scripts_off.clone(),
             last: Mutex::new(BTreeMap::new()),
             shim_failing: Mutex::new(Vec::new()),
+            host: None,
+            host_off: None,
         }
+    }
+
+    /// These steps with the host steps on, through `host` (#12301).
+    #[must_use]
+    pub fn with_host(mut self, host: HostSteps<'a>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// The host steps' seams, when on (#12301).
+    pub fn host(&self) -> Option<&HostSteps<'a>> {
+        self.host.as_ref()
+    }
+
+    /// These steps with the host steps off for `reason`; every cycle then
+    /// raises one `host_steps` alert in its failing set (#12301).
+    #[must_use]
+    pub fn with_host_off(mut self, reason: String) -> Self {
+        self.host_off = Some(reason);
+        self
+    }
+
+    /// Why the host steps are off, when [`Self::with_host_off`] said (#12301).
+    pub fn host_off(&self) -> Option<&str> {
+        self.host_off.as_deref()
     }
 
     /// True when step `name` never ran or last ran `every` seconds or more
