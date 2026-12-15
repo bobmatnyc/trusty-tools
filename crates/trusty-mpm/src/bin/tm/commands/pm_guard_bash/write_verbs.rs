@@ -241,3 +241,8 @@ fn landing_paths(
     let base = dest.trim_end_matches('/');
     names.iter().map(|name| format!("{base}/{name}")).collect()
 }
+
+// #13078: the touch, tar, curl, find -exec and case-arm rows.
+#[cfg(test)]
+#[path = "write_verbs_tests.rs"]
+mod tests;

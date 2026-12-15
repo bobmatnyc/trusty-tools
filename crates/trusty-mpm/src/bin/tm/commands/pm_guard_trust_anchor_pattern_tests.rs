@@ -145,3 +145,20 @@ fn a_bare_variable_in_an_anchor_working_directory_is_denied_12419() {
         );
     }
 }
+
+/// #13078: a copy inside a `case` arm is read like any other segment's, so a
+/// write onto a trust anchor there is refused.
+#[test]
+fn a_case_arm_write_onto_an_anchor_is_denied_13078() {
+    let fx = fixture();
+    for command in [
+        "case x in x) cp a.txt ~/.trusty-mpm/config.toml ;; esac", // path-literal: allow (guard input)
+        "case x in a) : ;; x) cp a.txt ~/.trusty-mpm/config.toml ;; esac", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
