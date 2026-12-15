@@ -13,13 +13,16 @@
 //! right before the runner. The runner, `rc-restore.sh`, is injected through
 //! [`ArchitectIo::runner`]; [`rc_restore_argv`] and [`rc_restore_result`] are
 //! the pure halves of `run_rc_restore`. State lives in the caller's
-//! `poll-state.json` map. Unwired until the poller cutover (#12301).
+//! `poll-state.json` map; a stored value of the wrong type is an
+//! [`RcStateError`] and the step writes nothing. Unwired until the poller
+//! cutover (#12301).
 //! Test: `architect_rc_matches_the_freeze_goldens`,
 //! `rc_restore_result_reports_timeout_and_spawn_failure`,
 //! `rc_step_runner_failure_alerts_rc_failed`,
 //! `architect_rc_capture_error_is_a_skip_and_types_nothing`,
 //! `architect_name_capture_error_logs_and_types_nothing`,
-//! `state_of_the_wrong_type_reads_as_the_seed`.
+//! `corrupt_rc_state_is_an_error_and_writes_nothing`,
+//! `corrupt_architect_name_state_is_an_error_and_types_nothing`.
 
 use serde_json::{Map, Value, json};
 
@@ -28,7 +31,7 @@ use super::listing::capture;
 use super::pyfmt::py_float_repr;
 use crate::classify::alerts::fingerprint;
 use crate::classify::{Alert, PaneInfo, alert, parse_pane};
-use crate::error::TmuxError;
+use crate::error::{RcStateError, TmuxError};
 use crate::pystr::{py_repr, splitlines, strip};
 use crate::self_ctx::truthy;
 use crate::tmux::{PaneId, Tmux};
@@ -201,21 +204,31 @@ pub struct NameStep {
     pub log: Vec<String>,
 }
 
-/// `state.setdefault(key, seed())` as an object.
-// #12294: a stored value that is not an object is replaced by the seed; Python raises.
+/// [`RcStateError::WrongType`] for `book[key]` holding `v`.
+fn wrong(book: &str, key: &str, v: &Value, want: &'static str) -> RcStateError {
+    RcStateError::WrongType {
+        book: book.to_owned(),
+        key: key.to_owned(),
+        value: v.to_string(),
+        want,
+    }
+}
+
+/// `m.setdefault(key, seed())` as an object; a stored non-object is an error.
+// #12294: fail closed like Python's raise; never replace a corrupt book with the seed.
 fn object_at<'m>(
     m: &'m mut Map<String, Value>,
+    book: &str,
     key: &str,
     seed: fn() -> Map<String, Value>,
-) -> &'m mut Map<String, Value> {
-    let slot = m
+) -> Result<&'m mut Map<String, Value>, RcStateError> {
+    match m
         .entry(key.to_owned())
-        .or_insert_with(|| Value::Object(seed()));
-    if !slot.is_object() {
-        *slot = Value::Object(seed());
+        .or_insert_with(|| Value::Object(seed()))
+    {
+        Value::Object(o) => Ok(o),
+        other => Err(wrong(book, key, other, "an object")),
     }
-    slot.as_object_mut()
-        .expect("the slot was made an object just above")
 }
 
 fn seed_rc() -> Map<String, Value> {
@@ -231,13 +244,44 @@ fn seed_name() -> Map<String, Value> {
     m
 }
 
-// #12294: a missing or non-numeric stored time or count reads as 0; Python raises.
-fn time_of(m: &Map<String, Value>, key: &str) -> f64 {
-    m.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+/// `book[key]` (`default` None) or `book.get(key, default)`, read by `get`.
+// #12294: a present value of the wrong type is an error, never 0; an absent
+// required key is Python's KeyError.
+fn field<N>(
+    m: &Map<String, Value>,
+    book: &str,
+    key: &str,
+    default: Option<N>,
+    get: fn(&Value) -> Option<N>,
+    want: &'static str,
+) -> Result<N, RcStateError> {
+    match m.get(key) {
+        Some(v) => get(v).ok_or_else(|| wrong(book, key, v, want)),
+        None => default.ok_or_else(|| RcStateError::Missing {
+            book: book.to_owned(),
+            key: key.to_owned(),
+        }),
+    }
 }
 
-fn count_of(m: &Map<String, Value>, key: &str) -> i64 {
-    m.get(key).and_then(Value::as_i64).unwrap_or(0)
+/// A stored time: any JSON number.
+fn time_of(
+    m: &Map<String, Value>,
+    book: &str,
+    key: &str,
+    default: Option<f64>,
+) -> Result<f64, RcStateError> {
+    field(m, book, key, default, Value::as_f64, "a number")
+}
+
+/// A stored count: a JSON integer.
+fn count_of(
+    m: &Map<String, Value>,
+    book: &str,
+    key: &str,
+    default: Option<i64>,
+) -> Result<i64, RcStateError> {
+    field(m, book, key, default, Value::as_i64, "an integer")
 }
 
 /// `pane_owner(pane)`: the session that owns `pane` (read-only).
@@ -261,8 +305,12 @@ fn pane_owner<T: Tmux + ?Sized>(tmux: &T, pane: &PaneId) -> Result<String, TmuxE
 /// `idle_boxes` is a skip, not a failure: it retries next poll and alerts
 /// `rc_failed` (fingerprint `skips`) from [`RC_SKIPS_ALERT`] consecutive
 /// skips. A run that is not a skip alerts `rc_restored` or `rc_failed`.
+/// A stored book, `last` or `skips` that is absent from an existing entry or
+/// of the wrong type is an [`RcStateError`]; the runner is not called and
+/// `state` is unchanged.
 /// Test: `architect_rc_matches_the_freeze_goldens`,
-/// `rc_step_runner_failure_alerts_rc_failed`.
+/// `rc_step_runner_failure_alerts_rc_failed`,
+/// `corrupt_rc_state_is_an_error_and_writes_nothing`.
 pub fn rc_step(
     state: &mut Map<String, Value>,
     session: &str,
@@ -271,16 +319,19 @@ pub fn rc_step(
     now: f64,
     runner: &mut dyn FnMut(&str) -> RcRun,
     idle_boxes: &[&str],
-) -> Vec<Alert> {
-    let book = object_at(state, "rc", Map::new);
+) -> Result<Vec<Alert>, RcStateError> {
+    let book = object_at(state, "state", "rc", Map::new)?;
     if !info.rc_failed {
         book.remove(session);
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let e = object_at(book, session, seed_rc);
-    if now - time_of(e, "last") < RC_DEBOUNCE {
-        return Vec::new();
+    let e = object_at(book, "rc", session, seed_rc)?;
+    let path = format!("rc.{session}");
+    if now - time_of(e, &path, "last", None)? < RC_DEBOUNCE {
+        return Ok(Vec::new());
     }
+    // #12294: read before the runner so a corrupt count never follows typed keys.
+    let skips = count_of(e, &path, "skips", None)?;
     let box_now = info.box_reading.as_str();
     let run = if info.busy || !idle_boxes.contains(&box_now) {
         let detail = if info.busy {
@@ -293,13 +344,20 @@ pub fn rc_step(
         runner(session)
     };
     if run.status == RcStatus::Skipped {
-        let skips = count_of(e, "skips") + 1;
+        let skips = skips + 1;
         e.insert("skips".to_owned(), json!(skips));
         if skips >= RC_SKIPS_ALERT {
             let detail = format!("rc restore skipped {skips} polls: {}", run.detail);
-            return vec![alert("rc_failed", "skips", &detail, session, pane, now)];
+            return Ok(vec![alert(
+                "rc_failed",
+                "skips",
+                &detail,
+                session,
+                pane,
+                now,
+            )]);
         }
-        return Vec::new();
+        return Ok(Vec::new());
     }
     e.insert("last".to_owned(), json!(now));
     e.insert("skips".to_owned(), json!(0));
@@ -309,7 +367,14 @@ pub fn rc_step(
         "rc_failed"
     };
     let f = fingerprint(&format!("{kind}{}", py_float_repr(now)));
-    vec![alert(kind, &f, run.detail_or_status(), session, pane, now)]
+    Ok(vec![alert(
+        kind,
+        &f,
+        run.detail_or_status(),
+        session,
+        pane,
+        now,
+    )])
 }
 
 /// True when a re-read pane is not strictly idle (`empty` box, no turn, no dialog).
@@ -328,26 +393,27 @@ fn not_idle(p: &PaneInfo) -> bool {
 /// owner (with `check_owner`) and the pane right before the runner, so a turn
 /// started since the cycle's capture is never typed over. ar-T75: an account
 /// change while the status line shows a connected `/rc` only moves the
-/// record and types nothing.
+/// record and types nothing. A corrupt rc book is [`rc_step`]'s
+/// [`RcStateError`], returned with `state` unchanged.
 /// Test: `architect_rc_matches_the_freeze_goldens`,
-/// `architect_rc_capture_error_is_a_skip_and_types_nothing`.
+/// `architect_rc_capture_error_is_a_skip_and_types_nothing`,
+/// `corrupt_rc_state_is_an_error_and_writes_nothing`.
 pub fn architect_rc_step<T: Tmux + ?Sized>(
     state: &mut Map<String, Value>,
     pane: &PaneId,
     info: &PaneInfo,
     now: f64,
     io: &mut ArchitectIo<'_, T>,
-) -> ArchitectRc {
+) -> Result<ArchitectRc, RcStateError> {
     let acct = info.account.as_deref().filter(|a| !a.is_empty());
     let mut rec = state
         .get("architect_account")
         .filter(|v| !v.is_null())
         .cloned();
-    if let Some(a) = acct
-        && rec.is_none()
-    {
-        state.insert("architect_account".to_owned(), json!(a));
-        rec = Some(json!(a));
+    // #12294: the first-sight record is written only after rc_step reads its book.
+    let first_sight = acct.is_some() && rec.is_none();
+    if first_sight {
+        rec = acct.map(|a| json!(a));
     }
     let changed = acct.is_some_and(|a| {
         rec.as_ref()
@@ -359,7 +425,7 @@ pub fn architect_rc_step<T: Tmux + ?Sized>(
         && !info.rc_failed
     {
         state.insert("architect_account".to_owned(), json!(a));
-        return ArchitectRc::default();
+        return Ok(ArchitectRc::default());
     }
     let pid = pane.as_target();
     let mut ran = false;
@@ -401,18 +467,18 @@ pub fn architect_rc_step<T: Tmux + ?Sized>(
         now,
         &mut guarded,
         &["empty"],
-    );
+    )?;
     let restored = alerts.iter().any(|a| a.kind == "rc_restored");
     if let Some(a) = acct
-        && restored
+        && (first_sight || restored)
     {
         state.insert("architect_account".to_owned(), json!(a));
     }
-    ArchitectRc {
+    Ok(ArchitectRc {
         alerts,
         ran,
         fanout: restored && changed,
-    }
+    })
 }
 
 /// `(alerts, ran)` for the Architect's session name, whatever event unset it.
@@ -427,9 +493,13 @@ pub fn architect_rc_step<T: Tmux + ?Sized>(
 /// connected). A skip waits [`RC_NAME_SKIP_DEBOUNCE`] s; at most one run per
 /// [`RC_DEBOUNCE`] s; a failure alerts `rc_failed` under a fixed fingerprint,
 /// and from [`RC_NAME_FAILS_BACKOFF`] failures in a row the gap is
-/// [`RC_NAME_BACKOFF`] s. State: `state["architect_name"]`.
+/// [`RC_NAME_BACKOFF`] s. State: `state["architect_name"]`. A stored book
+/// that is not an object, or a `last` (required), `fails` or `skip` of the
+/// wrong type, is an [`RcStateError`]: nothing is read from tmux, typed or
+/// written.
 /// Test: `architect_rc_matches_the_freeze_goldens`,
-/// `architect_name_capture_error_logs_and_types_nothing`.
+/// `architect_name_capture_error_logs_and_types_nothing`,
+/// `corrupt_architect_name_state_is_an_error_and_types_nothing`.
 pub fn architect_name_step<T: Tmux + ?Sized>(
     state: &mut Map<String, Value>,
     pane: &PaneId,
@@ -437,26 +507,31 @@ pub fn architect_name_step<T: Tmux + ?Sized>(
     now: f64,
     io: &mut ArchitectIo<'_, T>,
     reconnect: bool,
-) -> NameStep {
+) -> Result<NameStep, RcStateError> {
+    const BOOK: &str = "architect_name";
     let mut out = NameStep::default();
-    let book = object_at(state, "architect_name", seed_name);
+    let book = object_at(state, "state", BOOK, seed_name)?;
     if !info.has_box {
-        return out;
+        return Ok(out);
     }
     if info.session_name == SUPERVISOR {
         book.insert("fails".to_owned(), json!(0));
-        return out;
+        return Ok(out);
     }
-    let gap = if count_of(book, "fails") >= RC_NAME_FAILS_BACKOFF {
+    // #12294: every gate value is read before any tmux read or run; none reads as 0.
+    let fails = count_of(book, BOOK, "fails", Some(0))?;
+    let last = time_of(book, BOOK, "last", None)?;
+    let skip = time_of(book, BOOK, "skip", Some(0.0))?;
+    let gap = if fails >= RC_NAME_FAILS_BACKOFF {
         RC_NAME_BACKOFF
     } else {
         RC_DEBOUNCE
     };
-    if now - time_of(book, "last") < gap || now - time_of(book, "skip") < RC_NAME_SKIP_DEBOUNCE {
-        return out;
+    if now - last < gap || now - skip < RC_NAME_SKIP_DEBOUNCE {
+        return Ok(out);
     }
     if not_idle(info) {
-        return out;
+        return Ok(out);
     }
     let full = reconnect && !info.rc_active;
     let checked = if io.check_owner {
@@ -466,21 +541,21 @@ pub fn architect_name_step<T: Tmux + ?Sized>(
     };
     let fresh = match checked.and_then(|ok| ok.then(|| capture(io.tmux, pane)).transpose()) {
         Ok(Some(raw)) => parse_pane(&raw),
-        Ok(None) => return out,
+        Ok(None) => return Ok(out),
         Err(e) => {
             out.log
                 .push(format!("architect name re-check capture ERROR {e}"));
-            return out;
+            return Ok(out);
         }
     };
     if not_idle(&fresh) || fresh.session_name == SUPERVISOR {
-        return out;
+        return Ok(out);
     }
     let run = (io.runner)(SUPERVISOR, !full);
     out.ran = true;
     if run.status == RcStatus::Skipped {
         book.insert("skip".to_owned(), json!(now));
-        return out;
+        return Ok(out);
     }
     book.insert("last".to_owned(), json!(now));
     if run.status == RcStatus::Restored {
@@ -493,11 +568,10 @@ pub fn architect_name_step<T: Tmux + ?Sized>(
             "architect name set to {SUPERVISOR} (was {})",
             py_repr(was)
         ));
-        return out;
+        return Ok(out);
     }
     // A fixed fingerprint dedups the alert across retries.
-    let fails = count_of(book, "fails") + 1;
-    book.insert("fails".to_owned(), json!(fails));
+    book.insert("fails".to_owned(), json!(fails + 1));
     let detail = format!("session name not set: {}", run.detail_or_status());
     out.alerts.push(alert(
         "rc_failed",
@@ -507,5 +581,5 @@ pub fn architect_name_step<T: Tmux + ?Sized>(
         pane.as_target(),
         now,
     ));
-    out
+    Ok(out)
 }

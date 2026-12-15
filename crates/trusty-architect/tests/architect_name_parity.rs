@@ -16,7 +16,7 @@ use trusty_architect::poller::architect_rc::{
     ArchitectIo, PM_IDLE_BOXES, RC_SCRIPT, RC_TIMEOUT, RcExit, RcRun, RcStatus,
     architect_name_step, architect_rc_step, rc_restore_argv, rc_restore_result, rc_step,
 };
-use trusty_architect::{InputState, PaneId};
+use trusty_architect::{InputState, PaneId, RcStateError};
 
 mod golden_source;
 
@@ -171,7 +171,8 @@ fn run_steps(case: &Value) -> Vec<Value> {
                 now,
                 &mut runner,
                 &boxes,
-            );
+            )
+            .expect("golden rc state reads");
             rec.insert("alerts".into(), serde_json::to_value(alerts).unwrap());
         } else {
             let mut runner = |s: &str, rename_only: bool| -> RcRun {
@@ -184,13 +185,15 @@ fn run_steps(case: &Value) -> Vec<Value> {
                 runner: &mut runner,
             };
             if fun == "architect_rc" {
-                let r = architect_rc_step(&mut state, &pane, &info, now, &mut io);
+                let r = architect_rc_step(&mut state, &pane, &info, now, &mut io)
+                    .expect("golden rc state reads");
                 rec.insert("alerts".into(), serde_json::to_value(r.alerts).unwrap());
                 rec.insert("ran".into(), json!(r.ran));
                 rec.insert("fanout".into(), json!(r.fanout));
             } else {
                 let reconnect = case["reconnect"] == json!(true);
-                let r = architect_name_step(&mut state, &pane, &info, now, &mut io, reconnect);
+                let r = architect_name_step(&mut state, &pane, &info, now, &mut io, reconnect)
+                    .expect("golden name state reads");
                 rec.insert("alerts".into(), serde_json::to_value(r.alerts).unwrap());
                 rec.insert("ran".into(), json!(r.ran));
                 rec.insert("log".into(), json!(r.log));
@@ -303,7 +306,8 @@ fn rc_step_runner_failure_alerts_rc_failed() {
         NOW,
         &mut runner,
         &PM_IDLE_BOXES,
-    );
+    )
+    .expect("rc state reads");
     assert_eq!(a.len(), 1);
     assert_eq!(
         (a[0].kind.as_str(), a[0].detail.as_str()),
@@ -319,7 +323,8 @@ fn rc_step_runner_failure_alerts_rc_failed() {
         NOW + 1.0,
         &mut panics,
         &PM_IDLE_BOXES,
-    );
+    )
+    .expect("rc state reads");
     assert!(a.is_empty());
 }
 
@@ -341,9 +346,10 @@ fn architect_rc_capture_error_is_a_skip_and_types_nothing() {
         runner: &mut runner,
     };
     let mut state = Map::new();
-    let r = architect_rc_step(&mut state, &pane, &info, NOW, &mut io);
+    let r = architect_rc_step(&mut state, &pane, &info, NOW, &mut io).expect("rc state reads");
     assert!(!r.ran && !r.fanout && r.alerts.is_empty(), "{r:?}");
-    let r = architect_rc_step(&mut state, &pane, &info, NOW + 30.0, &mut io);
+    let r =
+        architect_rc_step(&mut state, &pane, &info, NOW + 30.0, &mut io).expect("rc state reads");
     assert!(!r.ran && r.alerts.is_empty(), "{r:?}");
     assert_eq!(state["rc"]["tm-architect"]["skips"], json!(2));
     assert!(tmux.sends().is_empty());
@@ -366,7 +372,8 @@ fn architect_name_capture_error_logs_and_types_nothing() {
         runner: &mut runner,
     };
     let mut state = Map::new();
-    let r = architect_name_step(&mut state, &pane, &info, NOW, &mut io, false);
+    let r = architect_name_step(&mut state, &pane, &info, NOW, &mut io, false)
+        .expect("name state reads");
     assert!(!r.ran && r.alerts.is_empty());
     assert_eq!(
         r.log,
@@ -375,42 +382,126 @@ fn architect_name_capture_error_logs_and_types_nothing() {
     assert_eq!(state["architect_name"], json!({"last": 0}));
 }
 
-/// Why: the prototype raises on a stored book of the wrong type; the port
-/// reads it as the seed instead (#12294), so one bad key never stops a cycle.
-/// What: a non-numeric `last` and an `architect_name` stored as a string read
-/// as fresh books and are rewritten by the next run.
-/// Test: `state_of_the_wrong_type_reads_as_the_seed`.
+/// Why: a stored time or count read as 0 bypasses the debounce and types
+/// into a pane (#12294 critic finding); the prototype raises instead.
+/// What: each corrupt or incomplete rc book is an `RcStateError` from
+/// `rc_step` and `architect_rc_step`: the runner is not called, tmux is not
+/// read, no alert is returned and `state` (the first-sight account record
+/// included) is unchanged.
+/// Test: `corrupt_rc_state_is_an_error_and_writes_nothing`.
 #[test]
-fn state_of_the_wrong_type_reads_as_the_seed() {
+fn corrupt_rc_state_is_an_error_and_writes_nothing() {
+    let cases = [
+        json!({"rc": "x"}),
+        json!({"rc": {"tm-a": 7, "tm-architect": 7}}),
+        json!({"rc": {"tm-a": {"last": "soon", "skips": 0}, "tm-architect": {"last": "soon", "skips": 0}}}),
+        json!({"rc": {"tm-a": {"last": null, "skips": 0}, "tm-architect": {"last": null, "skips": 0}}}),
+        json!({"rc": {"tm-a": {"last": 0, "skips": "many"}, "tm-architect": {"last": 0, "skips": "many"}}}),
+        json!({"rc": {"tm-a": {"skips": 0}, "tm-architect": {"skips": 0}}}),
+    ];
+    let pm = parse_pane(&screen("tm-a", " /rc failed"));
+    let sup = parse_pane(&screen("tm-architect", " /rc failed"));
+    assert!(pm.rc_failed && sup.rc_failed && sup.account.as_deref() == Some("work"));
     let pane = PaneId::parse("%5").unwrap();
-    let mut state: Map<String, Value> =
-        serde_json::from_value(json!({"rc": {"tm-a": {"last": "soon"}}, "architect_name": "x"}))
-            .unwrap();
-    let info = parse_pane(&screen("tm-a", " /rc failed"));
-    let mut ok = |_: &str| RcRun::new(RcStatus::Restored, "u");
-    let a = rc_step(
-        &mut state,
-        "tm-a",
-        "%1",
-        &info,
-        NOW,
-        &mut ok,
-        &PM_IDLE_BOXES,
-    );
-    assert_eq!(a.len(), 1);
-    assert_eq!(state["rc"], json!({"tm-a": {"last": NOW, "skips": 0}}));
-    let tmux = ScriptedTmux::new().script("capture-pane", &screen("", ""));
-    let mut named = |_: &str, rename_only: bool| {
-        assert!(rename_only);
-        RcRun::new(RcStatus::Restored, "tm-architect")
-    };
-    let mut io = ArchitectIo {
-        tmux: &tmux,
-        check_owner: false,
-        runner: &mut named,
-    };
+    for case in cases {
+        let before: Map<String, Value> = serde_json::from_value(case.clone()).unwrap();
+        let mut state = before.clone();
+        let mut runs = 0;
+        let mut runner = |_: &str| -> RcRun {
+            runs += 1;
+            RcRun::new(RcStatus::Restored, "u")
+        };
+        let got = rc_step(
+            &mut state,
+            "tm-a",
+            "%1",
+            &pm,
+            NOW,
+            &mut runner,
+            &PM_IDLE_BOXES,
+        );
+        let Err(err) = got else {
+            panic!("rc_step must refuse {case}")
+        };
+        assert!(
+            matches!(
+                err,
+                RcStateError::WrongType { .. } | RcStateError::Missing { .. }
+            ),
+            "{err}"
+        );
+        assert_eq!((runs, &state), (0, &before), "rc_step wrote on {case}");
+
+        let tmux = ScriptedTmux::new().script("capture-pane", &screen("tm-architect", ""));
+        let mut sup_runs = 0;
+        let mut sup_runner = |_: &str, _: bool| -> RcRun {
+            sup_runs += 1;
+            RcRun::new(RcStatus::Restored, "u")
+        };
+        let mut io = ArchitectIo {
+            tmux: &tmux,
+            check_owner: false,
+            runner: &mut sup_runner,
+        };
+        let got = architect_rc_step(&mut state, &pane, &sup, NOW, &mut io);
+        assert!(got.is_err(), "architect_rc_step must refuse {case}");
+        assert!(tmux.calls().is_empty(), "tmux read on {case}");
+        assert_eq!(
+            (sup_runs, &state),
+            (0, &before),
+            "architect_rc wrote on {case}"
+        );
+    }
+}
+
+/// Why: a corrupt `architect_name` book read as 0 skips the 3600 s backoff
+/// and the debounce and runs the rename (#12294 critic finding).
+/// What: a book that is not an object, a missing `last`, and a `last`,
+/// `fails` or `skip` of the wrong type are each an `RcStateError`: no owner
+/// read, no capture, no run, no alert, `state` unchanged.
+/// Test: `corrupt_architect_name_state_is_an_error_and_types_nothing`.
+#[test]
+fn corrupt_architect_name_state_is_an_error_and_types_nothing() {
+    let cases = [
+        json!({"architect_name": "x"}),
+        json!({"architect_name": {}}),
+        json!({"architect_name": {"last": "soon"}}),
+        json!({"architect_name": {"last": 0, "fails": "2"}}),
+        json!({"architect_name": {"last": 0, "fails": 2.5}}),
+        json!({"architect_name": {"last": 0, "skip": null}}),
+    ];
+    let pane = PaneId::parse("%5").unwrap();
     let unnamed = parse_pane(&screen("", ""));
-    let r = architect_name_step(&mut state, &pane, &unnamed, NOW, &mut io, false);
-    assert!(r.ran);
-    assert_eq!(state["architect_name"], json!({"last": NOW}));
+    assert!(unnamed.has_box && unnamed.session_name.is_empty());
+    for case in cases {
+        let before: Map<String, Value> = serde_json::from_value(case.clone()).unwrap();
+        let mut state = before.clone();
+        let tmux = ScriptedTmux::new()
+            .script("display-message", "tm-architect\n")
+            .script("capture-pane", &screen("", ""));
+        let mut runs = 0;
+        let mut runner = |_: &str, _: bool| -> RcRun {
+            runs += 1;
+            RcRun::new(RcStatus::Failed, "boom")
+        };
+        let mut io = ArchitectIo {
+            tmux: &tmux,
+            check_owner: true,
+            runner: &mut runner,
+        };
+        let got = architect_name_step(&mut state, &pane, &unnamed, NOW, &mut io, false);
+        let Err(err) = got else {
+            panic!("architect_name_step must refuse {case}")
+        };
+        assert!(
+            err.to_string().starts_with("TypeError: ") || err.to_string().starts_with("KeyError: "),
+            "{err}"
+        );
+        assert!(tmux.calls().is_empty(), "tmux read on {case}");
+        assert_eq!(
+            (runs, &state),
+            (0, &before),
+            "architect_name wrote on {case}"
+        );
+    }
 }
