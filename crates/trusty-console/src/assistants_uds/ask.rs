@@ -22,9 +22,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
+use super::owner_origin::AskIdentity;
 use super::{
-    AskKind, AskOrigin, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind,
-    ReplyOutcome, request_protocol, sent_protocol,
+    AskKind, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind, ReplyOutcome,
+    request_protocol, sent_protocol,
 };
 
 /// Bound on dialling the socket.
@@ -167,7 +168,7 @@ pub async fn ask_socket(
         thread_key,
         None,
         None,
-        None,
+        AskIdentity::UNNAMED,
         limits,
     )
     .await
@@ -176,8 +177,9 @@ pub async fn ask_socket(
 /// [`ask_socket`] with the client's reported surface (#12945), sent as the
 /// request's `client_surface`; the caller has checked it. #13525: `kind`
 /// goes as the request's `kind`, at protocol 2 or above, so a daemon that
-/// cannot honour it refuses the ask. `origin` (#12453)
-/// goes as the request's `origin`; only `owner_origin::ask_origin` sets it.
+/// cannot honour it refuses the ask. `identity` (#12453) goes as the
+/// request's `origin` and, #12975, `owner_channel` at protocol 5 or above;
+/// only `owner_origin::ask_origin` picks it.
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
 /// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
 /// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
@@ -189,7 +191,7 @@ pub(crate) async fn ask_socket_with_surface(
     thread_key: Option<&str>,
     client_surface: Option<&str>,
     kind: Option<AskKind>,
-    origin: Option<AskOrigin>,
+    identity: AskIdentity,
     limits: AskLimits,
 ) -> Result<Answered, AskFailure> {
     let run = async {
@@ -205,7 +207,7 @@ pub(crate) async fn ask_socket_with_surface(
             thread_key,
             client_surface,
             kind,
-            origin,
+            identity,
             max_reply,
         )
         .await
@@ -257,14 +259,17 @@ async fn exchange(
     thread_key: Option<&str>,
     client_surface: Option<&str>,
     kind: Option<AskKind>,
-    origin: Option<AskOrigin>,
+    identity: AskIdentity,
     max_reply: usize,
 ) -> Result<Answered, AskFailure> {
     let (read, mut write) = stream.into_split();
     // #12453: no kind is version 1, which every daemon build accepts;
     // #12832 Dc4: version 4 with a files session.
     // #13525: a kind goes at protocol 2 or above; an older daemon refuses it.
-    let sent = sent_protocol(files_session).max(request_protocol(kind));
+    // #12975: the owner goes at protocol 5; an older daemon refuses it.
+    let sent = sent_protocol(files_session)
+        .max(request_protocol(kind))
+        .max(identity.protocol_floor());
     let request = AskRequest {
         protocol: sent,
         question: question.to_owned(),
@@ -276,7 +281,9 @@ async fn exchange(
         // #12945: display only; absent keeps the old bytes.
         client_surface: client_surface.map(str::to_owned),
         // #12453: the route's decision, never a client value; absent keeps the old bytes.
-        origin,
+        origin: identity.origin,
+        // #12975: only the verified owner's; absent keeps the old bytes.
+        owner_channel: identity.wire_owner_channel(),
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

@@ -241,13 +241,13 @@ pub(crate) async fn ask_handler(
         outcome: "unknown",
     };
     // #12453, #13070: the listener mark, the whois login and the owner token header.
-    let (origin, owner_token) = super::owner_origin::ask_origin(
+    let (identity, owner_token) = super::owner_origin::ask_origin(
         admitted.as_ref().map(|e| &e.0),
         state.assistants_owner(),
         &headers,
     );
     let response = if admitted.is_some() {
-        ask(&state, &raw_id, body, origin, &mut log).await
+        ask(&state, &raw_id, body, identity, &mut log).await
     } else {
         // #11748 review: fail closed even if the route layer is ever lost.
         log.outcome = "ungated";
@@ -265,8 +265,8 @@ pub(crate) async fn ask_handler(
         peer_login = %login,
         peer_node = %node,
         // #12453: whether this ask went to the daemon as the owner's.
-        // #13140: `chat` is an origin too, so only `cli` counts.
-        owner = super::owner_origin::is_owner(origin),
+        // #12975: only `chat` plus the owner flag counts.
+        owner = super::owner_origin::is_owner(identity),
         owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
@@ -280,8 +280,9 @@ pub(crate) async fn ask_handler(
 /// The ask itself; records its outcome in `log`.
 ///
 /// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
-/// is `true` only when `origin` is `cli`, i.e. the daemon ran the ask as the
-/// owner's, with its write tools (#13193); a `chat` ask is `false` (#13140).
+/// is `true` only when `identity` is `chat` plus the owner flag (#12975),
+/// i.e. the daemon ran the ask as the owner's, with its write tools behind a
+/// presence check (#13193); a plain `chat` ask is `false` (#13140).
 /// #13525: plus `drafts`, the engine's reply drafts unchanged, only when it
 /// sent some.
 /// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
@@ -292,7 +293,7 @@ async fn ask(
     state: &AppState,
     raw_id: &str,
     body: Body,
-    origin: Option<super::AskOrigin>,
+    identity: super::owner_origin::AskIdentity,
     log: &mut AskLog,
 ) -> Response {
     // #11748: validate before any filesystem or socket access.
@@ -369,9 +370,8 @@ async fn ask(
     };
     let socket = socket_path_in(&data_dir, &id);
     let limits = state.assistants_ask_limits;
-    // #13193: read before `origin` moves into the dial; the reply names it.
-    // #13140: `chat` is an origin too, so only `cli` counts.
-    let owner = super::owner_origin::is_owner(origin);
+    // #13193: the reply names it. #12975: only `chat` plus the flag counts.
+    let owner = super::owner_origin::is_owner(identity);
     let pending = ask_socket_with_surface(
         &socket,
         &parsed.question,
@@ -380,7 +380,7 @@ async fn ask(
         parsed.client_surface.as_deref(),
         // #13525: checked by `parse_question`; only `digest` gets this far.
         parsed.kind.as_ref().map(|_| super::AskKind::Digest),
-        origin,
+        identity,
         limits,
     );
     match pending.await {
