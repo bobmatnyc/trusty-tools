@@ -406,13 +406,17 @@ pub(super) fn segment_write_targets(segment: &str) -> Result<Vec<String>, Unplac
 fn tee_targets(segment: &str) -> Result<Vec<String>, UnplaceableWrite> {
     let argv = match tokenize(&split_heredoc_bodies(segment).0) {
         Ok(argv) => argv,
-        Err(_) if first_command_token(segment).as_deref() == Some("tee") => {
+        Err(_) if write_verbs::lead_program_word(segment).as_deref() == Some("tee") => {
             return Err(UNLEXABLE_TEE);
         }
         Err(_) => return Ok(Vec::new()),
     };
     let is_tee = |word: &String| basename(word) == "tee";
-    let program = strip_wrapper_prefix(&argv).or_else(|| argv.iter().position(is_tee));
+    // #13078: past a `case` arm's `pattern)` and a `then`/`else`/`do` head.
+    let lead = write_verbs::program_lead(&argv);
+    let program = strip_wrapper_prefix(&argv[lead..])
+        .map(|at| at + lead)
+        .or_else(|| argv.iter().position(is_tee));
     let Some(program) = program.filter(|&at| argv.get(at).is_some_and(is_tee)) else {
         return Ok(Vec::new());
     };
