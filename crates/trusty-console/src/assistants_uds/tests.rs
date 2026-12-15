@@ -206,6 +206,9 @@ fn the_wire_structs_match_the_source() {
             "files_session: Option<FilesSession>",
             "thread_key: Option<String>",
             "origin: Option<AskOrigin>",
+            // #12975: the verified owner's flag, read at protocol 5; the
+            // console sends none until slice B.
+            "owner_channel: Option<bool>",
             // #12945: display only; the console checks it before forwarding.
             "client_surface: Option<ClientSurface>"
         ]
@@ -403,7 +406,11 @@ fn the_wire_shapes_are_pinned() {
         "#[serde(rename_all = \"snake_case\")]\npub enum AskOrigin {\n    /// `ta ask` at the owner's terminal: the owner channel.\n    Cli,",
     );
     declares(OWNER_TURNS, "    Chat,\n");
-    declares(OWNER_TURNS, "matches!(origin, Some(Self::Cli))");
+    // #12975: the daemon's owner channels are `cli` and its own `chat_owner`.
+    declares(
+        OWNER_TURNS,
+        "matches!(origin, Some(Self::Cli | Self::ChatOwner))",
+    );
     let answer = AskReply {
         protocol: 1,
         daemon_pid: 7,

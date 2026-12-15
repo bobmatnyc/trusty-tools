@@ -21,7 +21,7 @@ use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 use super::turn_timing::{TurnOutcome, TurnTiming};
 use super::{
     AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION, MAX_LINE_BYTES,
-    MIN_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
+    MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
 };
 use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
@@ -536,15 +536,15 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
         serde_json::from_str(line).map_err(|e| bad(format!("not JSON: {e}")))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
     // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted;
-    // #12832 Dc4: 4 (files_session) too.
-    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(FILES_PROTOCOL_VERSION);
+    // #12832 Dc4: 4 (files_session) too; #12975: 5 (owner_channel).
+    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(OWNER_PROTOCOL_VERSION);
     if !theirs.is_some_and(|v| spoken.contains(&v)) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
-                 {MIN_PROTOCOL_VERSION} to {FILES_PROTOCOL_VERSION}"
+                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION}"
             ),
         ));
     }
@@ -563,6 +563,8 @@ async fn run_ask(
 ) -> Result<AskOutcome, AskError> {
     // #13419: a turn queued behind another ask waits here.
     let _turn = step_timing::timed("ask_lock_wait", shared.ask_lock.lock()).await;
+    // #12975: read before the fields move; `chat` plus the flag at 5 only.
+    let origin = request.channel_origin();
     began.store(true, Ordering::SeqCst);
     // #13441: the handler starts once the ask holds the lock.
     timing.handler_started();
@@ -582,7 +584,7 @@ async fn run_ask(
         .with_files_session(request.files_session)
         .with_thread_key(request.thread_key)
         // #12453: the request's origin decides whether its turn is the owner's.
-        .with_origin(request.origin)
+        .with_origin(origin)
         // #12945: display only; `about_me` prints it, no gate reads it.
         .with_client_surface(request.client_surface)
         .under_ask_lock();

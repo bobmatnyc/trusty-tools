@@ -398,6 +398,8 @@ pub(super) fn thread_request_line(
         files_session: None,
         thread_key: None,
         origin,
+        // #12975: `ta ask` is the owner's terminal; it never sends the flag.
+        owner_channel: None,
         // #12945: `ta ask` reports no surface.
         client_surface: None,
     };

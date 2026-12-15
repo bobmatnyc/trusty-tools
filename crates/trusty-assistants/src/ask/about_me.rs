@@ -550,6 +550,8 @@ pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Event) => "event",
         // #13140: a non-owner trusty-console ask.
         Some(AskOrigin::Chat) => "chat",
+        // #12975: the console's verified owner.
+        Some(AskOrigin::ChatOwner) => "chat_owner",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }
