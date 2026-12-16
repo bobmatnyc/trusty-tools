@@ -9,12 +9,13 @@
 //! exit code (1 when any write failed).
 //! Test: `ilsync_goldens_replay_against_the_port`, `tests/ilsync_ported.rs`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use super::docs::{dumps, head, new_decision, new_task};
 use super::plan::{Parking, il_outcome, park_body, plan, plan_il_closes, plan_items};
 use super::plan::{plan_parking, plan_priority, plan_reminders};
+use super::prior::{find_prior, prior_cards};
 use super::run::Cx;
 use super::{Crash, acquire, cut, real_error, sv};
 use crate::il::Json;
@@ -155,8 +156,22 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
     };
     let (creates, closes) = plan(&il, &items, &mut |id: &str| look(true, id), cx.prefix)?;
     let now = cx.clock.now_unix();
-    let (dcreates, dcloses) =
-        plan_items(&il, &items, &mut |id: &str| look(false, id), cx.prefix, now)?;
+    // See 7f06bcbfe9: cards answered since pruned are not asked again; their text is reused.
+    let ids: BTreeSet<String> = il
+        .arr("items")
+        .iter()
+        .filter(|i| sv(i, "status") == Some("open"))
+        .filter_map(|i| sv(i, "id").map(str::to_owned))
+        .collect();
+    let cards = prior_cards(&a.lock_root, &ids)?;
+    let (dcreates, dcloses) = plan_items(
+        &il,
+        &items,
+        &mut |id: &str| look(false, id),
+        cx.prefix,
+        now,
+        &cards,
+    )?;
     if let Some(e) = failed.into_inner() {
         return Err(e);
     }
@@ -180,17 +195,39 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
         line(out, &format!("close IL {iid}: {}", status(&p)));
     }
     for i in &dcreates {
-        let body = new_decision(i, cx.prefix, Some(&il), err)?;
+        let prior = find_prior(i, &cards);
+        let body = new_decision(i, cx.prefix, Some(&il), prior, &cx.now(), err)?;
         let pre = if sv(&body, "kind") == Some("decision") {
             "D"
         } else {
             "B"
         };
         let iid = i.get("id").map_or_else(String::new, Json::py_str);
+        // 05bfbca1fc: the plan's snapshot is stale; a twin made and linked since is not duplicated.
+        let twin = if dry {
+            None
+        } else {
+            cx.open_item_for(&iid)?.filter(|t| !t.is_empty())
+        };
+        if let Some(twin) = twin {
+            line(
+                out,
+                &format!("skip create {iid}: open dashboard item {twin} already carries it"),
+            );
+            continue;
+        }
         if body.get("task").is_none() {
             line(
                 out,
                 &format!("note {iid}: no task to link (goal has no single open task)"),
+            );
+        }
+        if sv(&body, "status") == Some("brief_pending") {
+            line(
+                out,
+                &format!(
+                    "note {iid}: no explanation on record; card made brief_pending, the Architect writes the brief"
+                ),
             );
         }
         let title = head(body.get("title").unwrap_or(&Json::Null), 80);

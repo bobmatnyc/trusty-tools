@@ -39,6 +39,7 @@ mod mirror; // #12294: run_mirror and --only, out of sync.rs
 mod owner_uncut; // #12294: owner_item_check.uncut and the PM-doc alerts (2b2096bf06)
 pub mod plan;
 pub mod pm;
+pub mod prior; // See 7f06bcbfe9: the pruned-archive card of the same question
 // #12294: pm_held and its two readers moved to `tasks::track::pm_event` (task_progress reads them too).
 pub use crate::tasks::track::pm_event::{iso_epoch, py_int};
 pub mod run;

@@ -177,19 +177,64 @@ pub fn task_for(i: &Json, il: Option<&Json>) -> Result<Option<Json>, Crash> {
     })
 }
 
-/// Why: a D item must carry at least 120 characters of `detail`, never invented context.
-/// What: `with_detail(doc, text, source)`: the stripped text, plus one
-/// provenance sentence naming `source` when it is shorter than 120 characters.
-/// Test: `test_new_decision_shape`.
-pub fn with_detail(doc: &mut Json, text: &str, source: &str) {
-    let mut text = strip(text).to_owned();
-    if text.chars().count() < 120 {
-        text.push_str(&format!(
-            "\n\nThis decision was mirrored from {source}. The ledger recorded no longer explanation; \
-             ask the owner of that item for more context if it is unclear."
-        ));
-    }
+/// Why: a card is never published without an explanation, and no placeholder stands in for one.
+/// What: `with_detail(doc, text)` at 7f06bcbfe9: `detail` is the stripped
+/// text; under 120 characters the card is `brief_pending` with a
+/// `brief_request` `{at: now, by: "il-sync"}`, so the Architect writes the brief
+/// before the owner sees it.
+/// Test: `test_no_text_goes_to_the_architect_not_to_the_owner`, `test_new_decision_shape`.
+pub fn with_detail(doc: &mut Json, text: &str, now: &str) {
+    let text = strip(text).to_owned();
+    let short = text.chars().count() < 120;
     doc.set("detail", text);
+    if short {
+        doc.set("status", "brief_pending");
+        doc.set(
+            "brief_request",
+            obj([("at", now.into()), ("by", "il-sync".into())]),
+        );
+    }
+}
+
+/// Why: an unanswered earlier card of the same question already holds the explanation and the
+/// option descriptions; a new card reuses them rather than starting from the bare title.
+/// What: the `prior` block of `new_decision` at 7f06bcbfe9: a non-empty `options` list becomes
+/// the doc's options (each object cut to `label`, `desc`, `recommended`, `markers`), a non-blank
+/// `summary` the summary; returns the prior's stripped `detail` (empty when it has none).
+/// Test: `test_unanswered_prior_text_and_options_carry_over`.
+fn carry_prior(doc: &mut Json, prior: Option<&Json>) -> String {
+    let Some(p) = prior else {
+        return String::new();
+    };
+    if let Some(Json::Arr(opts)) = p.get("options")
+        && !opts.is_empty()
+    {
+        let keep = ["label", "desc", "recommended", "markers"];
+        let kept: Vec<Json> = opts
+            .iter()
+            .filter(|o| matches!(o, Json::Obj(_)))
+            .map(|o| {
+                let mut c = Json::Obj(Vec::new());
+                for k in keep {
+                    if let Some(v) = o.get(k) {
+                        c.set(k, v.clone());
+                    }
+                }
+                c
+            })
+            .collect();
+        doc.set("options", Json::Arr(kept));
+    }
+    let text = |k: &str| {
+        p.get(k)
+            .filter(|v| v.truthy())
+            .map_or_else(String::new, |v| strip(&v.py_str()).to_owned())
+    };
+    let summary = text("summary");
+    if !summary.is_empty() {
+        doc.set("summary", summary);
+    }
+    text("detail")
 }
 
 /// The script's literal default goal of an IL D/A (`"<PREFIX>G01"`), which no `goal_prefix` changes.
@@ -203,8 +248,11 @@ pub fn default_goal() -> String {
 /// What: `new_decision(i, il=il)`: kind decision (D) or action, the goal
 /// mapped through `datg.dash_goal` (with the state) or with the prefix
 /// stripped, projects and session of the Architect, the linked task, the
-/// options recommended first, and the `detail` of a D.
-/// Test: `test_new_decision_shape`, `test_task_link`, `test_options_split_and_always_one_recommended`.
+/// options recommended first, and a `detail` ([`with_detail`], stamped `now`);
+/// `prior` ([`super::prior::find_prior`]) supplies detail, summary and options.
+/// Test: `test_new_decision_shape`, `test_task_link`,
+/// `test_options_split_and_always_one_recommended`,
+/// `test_unanswered_prior_text_and_options_carry_over`.
 ///
 /// # Errors
 /// A value the script cannot handle.
@@ -212,6 +260,8 @@ pub fn new_decision(
     i: &Json,
     prefix: &str,
     il: Option<&Json>,
+    prior: Option<&Json>,
+    now: &str,
     warn: &mut String,
 ) -> Result<Json, Crash> {
     let id = i.get("id").cloned().unwrap_or(Json::Null);
@@ -271,34 +321,42 @@ pub fn new_decision(
     if !opts.is_empty() {
         doc.set("options", options(&opts));
     }
-    if is_d {
-        with_detail(
-            &mut doc,
-            title_text,
-            &format!("the Architect's Intent Ledger item {id_text}"),
-        );
-    }
+    // See 7f06bcbfe9: every D and A carries a detail, the prior card's when there is one.
+    let detail = carry_prior(&mut doc, prior);
+    let text = if detail.is_empty() {
+        title_text.to_owned()
+    } else {
+        detail
+    };
+    with_detail(&mut doc, &text, now);
     Ok(doc)
 }
 
 /// Why: an open PM question or action the Architect must see becomes a dashboard D or B.
 /// What: `new_pm_decision(i, session, project)`: `None` for a question with
 /// no real options (the PM is asked for a proposal, never one invented); the
-/// title carries the session, the summary the item's text fields.
-/// Test: `test_shapes`.
+/// title carries the session, the summary the item's text fields; a short D
+/// is `brief_pending` ([`with_detail`], stamped `now`).
+/// Test: `test_shapes`, `test_pm_decision_with_no_text_goes_to_the_architect`.
 ///
 /// # Errors
 /// An option the script cannot read.
-pub fn new_pm_decision(i: &Json, session: &str, project: &str) -> Result<Option<Json>, Crash> {
-    new_pm_decision_with_alerts(i, session, project, &mut Vec::new())
+pub fn new_pm_decision(
+    i: &Json,
+    session: &str,
+    project: &str,
+    now: &str,
+) -> Result<Option<Json>, Crash> {
+    new_pm_decision_with_alerts(i, session, project, now, &mut Vec::new())
 }
 
 /// Why: a PM item reaches the owner whole, and the sweep says when it was not (#12294).
-/// What: `new_pm_decision(i, session, project, alerts)` at 2b2096bf06: the
+/// What: `new_pm_decision(i, session, project, alerts)` at 7f06bcbfe9: the
 /// title without a cut tail (`uncut`) and a cut-note in the summary; a field
 /// holding a command outside a copy block is replaced by a pointer; each case
-/// adds a line to `alerts`.
-/// Test: `ilsync_goldens_replay_against_the_port` (`pm-sweep-cut-title`, `pm-sweep-inline-command`).
+/// adds a line to `alerts`. No text tells the reader to ask a session.
+/// Test: `ilsync_goldens_replay_against_the_port` (`pm-sweep-cut-title`,
+/// `pm-sweep-inline-command`), `test_pm_card_text_never_sends_the_reader_to_ask`.
 ///
 /// # Errors
 /// An option the script cannot read.
@@ -306,6 +364,7 @@ pub fn new_pm_decision_with_alerts(
     i: &Json,
     session: &str,
     project: &str,
+    now: &str,
     alerts: &mut Vec<String>,
 ) -> Result<Option<Json>, Crash> {
     let is_d = sv(i, "kind") == Some("question");
@@ -317,17 +376,18 @@ pub fn new_pm_decision_with_alerts(
     let raw = i.get("title").filter(|v| v.truthy()).map(Json::py_str);
     // #12294: `oic.uncut(i.get("title") or i["id"])`: the cut tail goes, and the summary says so.
     let (head, cut) = super::owner_uncut::uncut(raw.as_deref().unwrap_or(&id));
+    // See 7f06bcbfe9: the card states the cut; the alert names the PM, never "ask <session>".
     let note = if cut {
-        format!("\nThe PM ledger cut this title at its source; ask {session} for the rest.")
+        "\nThe PM ledger cut this title at its source."
     } else {
-        String::new()
+        ""
     };
     if cut {
         let raw = raw.unwrap_or_default();
         let chars: Vec<char> = raw.chars().collect();
         let tail: String = chars[chars.len().saturating_sub(40)..].iter().collect();
         alerts.push(format!(
-            "{id}: title was cut at the PM ledger ({}); written without the cut tail, ask {session} to refile it whole",
+            "{id}: title was cut at the PM ledger ({}); written without the cut tail, the PM must refile it whole ({session})",
             crate::pystr::py_repr(&tail)
         ));
     }
@@ -359,11 +419,7 @@ pub fn new_pm_decision_with_alerts(
     }
     if is_d {
         doc.set("options", options(&opts));
-        with_detail(
-            &mut doc,
-            &joined,
-            &format!("PM ledger item {id} in session {session} ({project})"),
-        );
+        with_detail(&mut doc, &joined, now);
     }
     super::owner_uncut::guard_fields(&mut doc, &id, session, alerts);
     Ok(Some(doc))

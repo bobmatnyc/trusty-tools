@@ -312,6 +312,25 @@ CMD_ALPHA = pm_state("al", [
     dict(q("al-A01", "Rotate: run tm --help first", esc="architect"), kind="action"),
 ])
 
+# 7f06bcbfe9: the pruned archive beside the store (<W>/oq): an answered card blocks its question (zq-D01), an
+# unanswered one lends its detail, summary and options (zq-A01), a canary blocks nothing (zq-D05); junk is skipped.
+PRUNED = "".join(json.dumps(r) + "\n" for r in [
+    {"id": "D30", "collection": "items", "data": {"il": "zq-D01", "kind": "decision", "status": "answered",
+                                                  "answer": "blue", "title": "Pick the widget colour",
+                                                  "created": "2026-10-01T00:00:00Z"}},
+    {"id": "B31", "collection": "items", "data": {
+        "il": "zq-A01", "kind": "action", "status": "done", "title": "Rotate the test key now",
+        "summary": " Rotate the staging key before the audit ", "created": "2026-10-02T00:00:00Z",
+        "detail": "The test key leaked into a build log on Monday. " * 3,
+        "options": [{"label": "Rotate today (Recommended)", "desc": "One restart.", "recommended": True,
+                     "markers": ["fast"], "extra": 1}, "not an option"]}},
+    {"id": "D32", "collection": "items", "data": {"il": "zq-D05", "kind": "decision", "status": "answered",
+                                                  "answer": "only", "selftest": True,
+                                                  "title": "Selftest canary probe"}},
+    {"id": "T33", "collection": "items", "data": {"il": "zq-D01", "kind": "task", "answer": "x",
+                                                  "title": "Pick a widget colour"}},
+]) + "not json zq-D01\n"
+
 CASES = [
     ("full-sync", {}, {}, [IL_ARGS]),
     ("full-sync-dry-run", {}, {}, [IL_ARGS + ["--dry-run"]]),
@@ -349,6 +368,7 @@ CASES = [
      [IL_ARGS + PM]),
     ("pm-sweep-inline-command", dict(PM_FILES, **{"pms/acme/alpha/.trusty-mpm/datg/state.json": dumps(CMD_ALPHA)}), {},
      [IL_ARGS + PM]),
+    ("prior-card", {"owner-queue-archive/pruned.jsonl": PRUNED}, {}, [IL_ARGS, IL_ARGS + ["--dry-run"]]),
 ]
 
 CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"], ["--only"]]

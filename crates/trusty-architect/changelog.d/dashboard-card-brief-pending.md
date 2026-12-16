@@ -1,0 +1,5 @@
+Fixed
+- `il-dashboard-sync` no longer pads a short ledger decision with a placeholder sentence. A decision or action card with under 120 characters of explanation is created `brief_pending` with a `brief_request` (`by: il-sync`), so the Architect writes the brief before the owner sees it; the run prints one `note` line per such card. `dashboard-db create` accepts a `brief_pending` D without the 120-character `detail`.
+- A ledger question the owner already answered on a card since pruned (read from `owner-queue-archive/pruned.jsonl` beside the store, matched by ledger id and at least half the title words) is not created again; an unanswered earlier card lends its detail, summary and option descriptions to the new card.
+- PM-sweep card text and alerts no longer tell the reader to ask a session or to read a PM ledger; the alert says the PM must refile.
+- A real run re-reads the item list before each card create and skips the create when an open card already carries that ledger id, as the script does.

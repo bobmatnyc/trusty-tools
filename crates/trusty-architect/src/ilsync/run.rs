@@ -207,6 +207,32 @@ impl Cx<'_> {
         }
     }
 
+    /// Why: the plan reads a snapshot; another writer may have made and linked the card since.
+    /// What: `open_item_for(ilid, env)` (05bfbca1fc): the id of a fresh-read open non-task item
+    /// whose `il` is `ilid`; `None` when there is none or the list fails or is not JSON.
+    /// Test: `ilsync_goldens_replay_against_the_port` (every real-run create reads the list first).
+    ///
+    /// # Errors
+    /// The list command cannot be started, or prints JSON that is not a list.
+    pub fn open_item_for(&self, ilid: &str) -> Result<Option<String>, Crash> {
+        // `except (RuntimeError, ValueError): pass`.
+        const QUIET: [&str; 2] = ["RuntimeError", "json.decoder.JSONDecodeError"];
+        let items = match self.dash_items() {
+            Ok(v) => v,
+            Err(e) if QUIET.contains(&e.class.as_str()) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(items
+            .iter()
+            .find(|it| {
+                let d = super::data(it);
+                super::sv(d, "il") == Some(ilid)
+                    && super::sv(d, "kind") != Some("task")
+                    && super::is_in(d, "status", &super::OPEN)
+            })
+            .map(id_of))
+    }
+
     /// `archived_task` (`task_kind`) / `archived_item`: the archived entry for `id`, or `None`.
     ///
     /// # Errors

@@ -46,14 +46,17 @@ pub fn uncut(text: &str) -> (String, bool) {
     )
 }
 
-/// Why: the owner runs no command written inline, and the ask is never dropped.
-/// What: the `new_pm_decision` loop at 052219389e: per field of `title`,
+/// Why: the owner runs no command written inline, the ask is never dropped,
+/// and no card text sends the owner to a PM ledger or a session.
+/// What: the `new_pm_decision` loop at 7f06bcbfe9: per field of `title`,
 /// `summary`, `detail` present in `doc`, a refusal replaces it with a pointer
-/// to PM item `id` (the title keeps `<session>: `) and adds an alert.
+/// to PM item `id` (the title keeps `<session>: `) and adds an alert that
+/// names the PM as the one to refile.
 /// Test: `guard_fields_replaces_a_command_with_a_pointer`.
 pub fn guard_fields(doc: &mut Json, id: &str, session: &str, alerts: &mut Vec<String>) {
+    // See 7f06bcbfe9: the pointer no longer ends "Read it in that PM ledger.".
     let pointer = format!(
-        "PM item {id} ({session}): its text holds a command outside a copy block, so it is not copied here. Read it in that PM ledger."
+        "PM item {id} ({session}): its text holds a command outside a copy block, so it is not copied here."
     );
     for field in ["title", "summary", "detail"] {
         let Some(text) = doc.get(field).and_then(Json::as_str).map(str::to_owned) else {
@@ -61,7 +64,7 @@ pub fn guard_fields(doc: &mut Json, id: &str, session: &str, alerts: &mut Vec<St
         };
         if let Some(why) = refusal(&[(field, text.as_str())]) {
             alerts.push(format!(
-                "{id}: {why}; the {field} is replaced by a pointer, ask {session} to refile with the command in a fenced block"
+                "{id}: {why}; the {field} is replaced by a pointer, the PM must refile it with the command in a fenced block ({session})"
             ));
             let new = if field == "title" {
                 format!("{session}: {pointer}")
@@ -118,11 +121,52 @@ mod tests {
             .get("summary")
             .and_then(Json::as_str)
             .unwrap_or_default();
-        assert!(
-            summary.starts_with("PM item al-D01 (pm-a): its text holds a command"),
-            "{summary}"
+        assert_eq!(
+            summary,
+            "PM item al-D01 (pm-a): its text holds a command outside a copy block, so it is not copied here."
         );
         assert_eq!(alerts.len(), 1, "{alerts:?}");
         assert!(alerts[0].starts_with("al-D01: summary holds a command outside a copy block"));
+        // See 7f06bcbfe9: no text sends the reader to ask a session or to read a ledger.
+        assert!(
+            alerts[0].ends_with("the PM must refile it with the command in a fenced block (pm-a)")
+        );
+        for text in [summary, alerts[0].as_str()] {
+            assert!(!text.contains("ask pm-a"), "{text}");
+            assert!(!text.contains("Read it in that PM ledger"), "{text}");
+        }
+    }
+
+    /// See 7f06bcbfe9: a cut title is stated on the card, the alert names the PM, nothing says "ask".
+    #[test]
+    fn test_pm_card_text_never_sends_the_reader_to_ask() -> Result<(), crate::ilcron::Crash> {
+        let pm = Json::parse(
+            r#"{"id": "zq-D67", "kind": "question", "status": "open", "title": "Pick the parser for the wid…",
+            "opts": [{"l": "a"}, {"l": "b"}]}"#,
+        )
+        .map_err(|e| crate::ilcron::Crash::new("ValueError", e))?;
+        let mut alerts = Vec::new();
+        let stamp = "2026-10-17T06:00:00Z";
+        let d = super::super::docs::new_pm_decision_with_alerts(
+            &pm,
+            "tm-x",
+            "x/y",
+            stamp,
+            &mut alerts,
+        )?
+        .ok_or_else(|| crate::ilcron::Crash::new("AssertionError", "no doc"))?;
+        assert_eq!(
+            d.s("summary"),
+            "Pick the parser for the\nThe PM ledger cut this title at its source. (PM ledger zq-D67, tm-x)"
+        );
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+        assert!(
+            alerts[0].ends_with("the PM must refile it whole (tm-x)"),
+            "{alerts:?}"
+        );
+        let text = format!("{} {}", d.dump(), alerts[0]).to_lowercase();
+        assert!(!text.contains("ask tm-x"), "{text}");
+        assert!(!text.contains("for the rest"), "{text}");
+        Ok(())
     }
 }

@@ -244,6 +244,44 @@ fn every_write_refusal_leaves_the_store_unchanged() -> R {
     Ok(())
 }
 
+/// See 7f06bcbfe9: a `brief_pending` D is created without 120 characters of
+/// `detail` (the Architect's brief is its explanation); any other status is still refused.
+#[test]
+fn a_brief_pending_d_needs_no_detail_at_create() -> R {
+    let tmp = checkout()?;
+    let root = tmp.path();
+    let datg = root.join("no-datg");
+    let create = |status: &str| {
+        let body = format!(
+            r#"{{"title": "Pick a parser", "status": "{status}", "detail": "short", "brief_request": {{"at": "2026-10-17T06:00:00Z", "by": "il-sync"}}}}"#
+        );
+        let args = [
+            "--root",
+            "local/owner-queue",
+            "create",
+            "items",
+            "D",
+            "--json",
+            body.as_str(),
+        ];
+        go(root, &args, &[], &datg, no_kick())
+    };
+    let before = snapshot(root);
+    let open = create("open");
+    assert_eq!(open.code, 2, "{}", open.stderr);
+    assert!(
+        open.stderr.contains("a D item needs `detail`"),
+        "{}",
+        open.stderr
+    );
+    assert_eq!(snapshot(root), before, "a refused create writes nothing");
+    let pending = create("brief_pending");
+    assert_eq!(pending.code, 0, "{}", pending.stderr);
+    assert!(pending.stdout.contains("\"id\""), "{}", pending.stdout);
+    assert_ne!(snapshot(root), before, "the brief_pending card is stored");
+    Ok(())
+}
+
 /// A delete whose prune-log line cannot be written is refused and keeps the document.
 #[test]
 fn a_delete_whose_prune_log_cannot_be_written_is_refused() -> R {
