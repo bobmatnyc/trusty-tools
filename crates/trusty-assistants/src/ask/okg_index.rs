@@ -9,7 +9,9 @@
 //! path ([`crate::knowledge::protected_index_id`]). Before each call it asks
 //! the daemon for that index's root and refuses ([`Refused`], which reads
 //! [`NOT_SEARCHED`]) unless the root is this home's OKG and the index serves;
-//! no other index is ever tried. A search is scoped by `path_prefix`, and a
+//! no other index is ever tried. A search whose status the daemon refused
+//! (a cold-parked index, which only a search reloads) runs anyway, and its
+//! hits are kept only when a second status confirms the binding. A search is scoped by `path_prefix`, and a
 //! hit outside the OKG, under `_sources/` or `_state/`, or whose file is gone
 //! from disk is dropped (one exists check per file). [`OkgIndex::documents`]
 //! reads one head per hit file. [`OkgIndex::put`], [`OkgIndex::remove`] and
@@ -140,19 +142,41 @@ impl OkgIndex {
     /// foreign index under this id must not be read (#13620).
     /// What: `search.index.status` for [`Self::index_id`]; its `root_path`
     /// must resolve to the OKG (`indexing::matches`) and its status be one of
-    /// [`SERVING`]. Every other answer, and no answer, is [`Refused`].
+    /// [`SERVING`] ([`Self::bound`]). Every other answer, and no answer, is
+    /// [`Refused`].
     /// Test: `super::tests::okg_index_tests::a_parent_folder_index_is_refused`,
     /// `super::tests::okg_index_tests::a_wrong_state_file_index_id_is_refused`.
     async fn root(&self) -> Result<PathBuf, Refused> {
+        let status = self.status().await.map_err(|(e, _)| e)?;
+        self.bound(&status)?;
+        std::fs::canonicalize(&self.okg).map_err(refused)
+    }
+
+    /// The daemon's `search.index.status` reply for the bound id; on failure
+    /// the refusal, and `true` when the daemon answered with an error.
+    // #13620 H1: a cold-parked index answers its status with an error that
+    // only a search clears, which is not the same as no daemon at all.
+    async fn status(&self) -> Result<Value, (Refused, bool)> {
         let id = &self.index_id;
-        let status = dial(
+        dial(
             &self.okg,
             search_rpc::METHOD_INDEX_STATUS,
             json!({ "index_id": id }),
         )
         .await
-        .map_err(|e| refused(format!("the index `{id}` did not answer: {e:#}")))?;
-        if !indexing::matches(&self.okg, &status) {
+        .map_err(|e| {
+            let answered = e.downcast_ref::<search_rpc::SearchRpcError>().is_some();
+            (
+                refused(format!("the index `{id}` gave no status: {e:#}")),
+                answered,
+            )
+        })
+    }
+
+    /// `Ok` when `status` says the index is this OKG's and serves.
+    fn bound(&self, status: &Value) -> Result<(), Refused> {
+        let id = &self.index_id;
+        if !indexing::matches(&self.okg, status) {
             return Err(refused(format!(
                 "the index `{id}` is not rooted at this assistant's OKG"
             )));
@@ -165,26 +189,37 @@ impl OkgIndex {
         if !SERVING.iter().any(|s| s.eq_ignore_ascii_case(state)) {
             return Err(refused(format!("the index `{id}` is {state}")));
         }
-        std::fs::canonicalize(&self.okg).map_err(refused)
+        Ok(())
     }
 
     /// Up to `top_k` hits for `query` from this assistant's own index.
     ///
     /// Why: #13620 — documents come from Trusty Search, bound to this home.
     /// What: an empty query, or a home with no OKG folder, is no hits and
-    /// dials nothing. Otherwise [`Self::root`], then `search.query` with the
-    /// bound id and `path_prefix` set to the OKG root. Each hit is kept only
+    /// dials nothing. Otherwise the index status, then `search.query` with the
+    /// bound id and `path_prefix` set to the OKG root. No daemon, a foreign
+    /// root or a state outside [`SERVING`] is [`Refused`] before the search; a
+    /// status the daemon refused is checked again after it. Each hit is kept only
     /// when its path lies under the OKG, outside `_sources/` and `_state/`,
     /// and its file exists (one check per file): an index whose watcher is
     /// idle never returns a deleted document.
     /// Test: `super::tests::okg_index_tests::a_deleted_file_still_in_the_index_is_dropped`,
-    /// `super::tests::okg_index_tests::a_hit_from_another_folder_is_dropped`.
+    /// `super::tests::okg_index_tests::a_hit_from_another_folder_is_dropped`,
+    /// `super::tests::okg_index_tests::a_parked_index_is_searched_and_reloaded_on_an_ask`.
     pub async fn search(&self, query: &str, top_k: usize) -> Result<Vec<Hit>, Refused> {
         let query = query.trim();
         if query.is_empty() || matches!(self.okg.try_exists(), Ok(false)) {
             return Ok(Vec::new());
         }
-        let root = self.root().await?;
+        // #13620 H1: a status refusal from a daemon that answered (a parked
+        // index) still runs the search, which reloads the index; its hits
+        // are kept only once a second status confirms the binding.
+        let checked = match self.status().await {
+            Ok(status) => self.bound(&status).map(|()| true)?,
+            Err((_, true)) => false,
+            Err((e, false)) => return Err(e),
+        };
+        let root = std::fs::canonicalize(&self.okg).map_err(refused)?;
         let params = json!({
             "index_id": self.index_id,
             "body": {
@@ -198,6 +233,10 @@ impl OkgIndex {
         let body = dial(&self.okg, METHOD_QUERY, params)
             .await
             .map_err(|e| refused(format!("the search did not finish: {e:#}")))?;
+        if !checked {
+            let status = self.status().await.map_err(|(e, _)| e)?;
+            self.bound(&status)?;
+        }
         Ok(self.kept(&root, &body))
     }
 
