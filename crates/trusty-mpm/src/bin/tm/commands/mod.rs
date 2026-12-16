@@ -385,6 +385,8 @@ pub(crate) mod repair;
 pub(crate) mod repair_savings_ledger;
 // #11033: `tm savings status`.
 pub(crate) mod savings_status;
+// #13629: `tm savings record`, the summarizer reader's writer.
+pub(crate) mod savings_record;
 // #5007: `tm repair session-store` — back up and truncate a corrupt
 // `sessions.json` so a wedged store no longer needs a human editing JSON.
 pub(crate) mod repair_session_store;

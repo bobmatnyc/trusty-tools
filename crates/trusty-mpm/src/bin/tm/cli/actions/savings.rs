@@ -2,8 +2,10 @@
 //!
 //! Why: `compress` and opportunity rows were written but never shown, so the
 //! owner could not see how much tool output was compressed.
-//! What: [`SavingsAction`] — currently just `status`.
-//! Test: `cli_parses_savings_status` in `divert_cli_tests.rs`.
+//! What: [`SavingsAction`] — `status`, and `record` for the summarizer
+//! reader's rows (#13629).
+//! Test: `cli_parses_savings_status`, `cli_parses_savings_record_read_and_build`
+//! in `divert_cli_tests.rs`.
 
 use clap::{Subcommand, ValueEnum};
 
@@ -39,5 +41,78 @@ pub(crate) enum SavingsAction {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Record one Trusty Summarizer measurement on the savings ledger.
+    ///
+    /// The document reader runs this once per read and once per summary
+    /// build; nothing else should. A read is written once per `--read-id` and
+    /// a build once per `--doc-version`; a repeat writes nothing. Ids are
+    /// opaque (1-128 of `A-Za-z0-9-_.:`), never a path, title or text.
+    Record {
+        /// Which measurement to record.
+        #[command(subcommand)]
+        kind: SavingsRecordKind,
+    },
+}
+
+/// The two summarizer row kinds `tm savings record` takes (#13629).
+#[derive(Debug, Subcommand)]
+pub(crate) enum SavingsRecordKind {
+    /// One read: the whole document against what the reader returned.
+    ///
+    /// `--read-id` must be unique across sessions: a second read with the
+    /// same id, from any session, is taken as a retry and not written.
+    Read {
+        /// The session the read ran in.
+        #[arg(long)]
+        session_id: String,
+        /// Opaque id of this read, unique across sessions.
+        #[arg(long)]
+        read_id: String,
+        /// Opaque version id of the document (a content hash).
+        #[arg(long)]
+        doc_version: String,
+        /// The form returned: full, summary, outline, not_ready or passage.
+        #[arg(long)]
+        form: String,
+        /// Tokens of the whole document.
+        #[arg(long)]
+        full_tokens: u64,
+        /// Tokens the reader returned.
+        #[arg(long)]
+        returned_tokens: u64,
+        /// Input price of the session's model, USD per million tokens.
+        #[arg(long)]
+        input_per_million: f64,
+        /// Which source named that model.
+        #[arg(long, default_value = "")]
+        model_source: String,
+        /// The token counts are estimates, not tokenizer counts.
+        #[arg(long)]
+        estimated: bool,
+    },
+    /// One summary build: the model tokens and cost it took.
+    Build {
+        /// The session the build ran in.
+        #[arg(long)]
+        session_id: String,
+        /// Opaque version id of the document the summary is for.
+        #[arg(long)]
+        doc_version: String,
+        /// Model input tokens the build used.
+        #[arg(long)]
+        input_tokens: u64,
+        /// Model output tokens the build produced.
+        #[arg(long)]
+        output_tokens: u64,
+        /// What the build cost, USD.
+        #[arg(long)]
+        cost_usd: f64,
+        /// Which source named the model.
+        #[arg(long, default_value = "")]
+        model_source: String,
+        /// The token counts are estimates, not tokenizer counts.
+        #[arg(long)]
+        estimated: bool,
     },
 }

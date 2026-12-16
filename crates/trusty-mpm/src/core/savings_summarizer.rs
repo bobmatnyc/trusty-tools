@@ -544,14 +544,16 @@ impl SummarizerReport {
 /// first in `tm savings status`), and sums the same accepted rows into the
 /// total. A row with an unknown form or signs that contradict its kind is
 /// skipped with a `warn!`. Each `read_id` and each build `doc_version` counts
-/// once, the first row in file order, whatever its day; a later row with the
-/// same key is a retry after a crash between row and key (see
+/// once, the first foldable row in file order, whatever its day; an invalid
+/// row claims no key. A later row with the same key is a retry after a
+/// crash between row and key (see
 /// [`record_once`]). Every line in the window it does not count lands in
 /// `skipped` with its reason (see [`SummarizerSkips`]); a malformed line with
 /// no readable day counts as in the window.
 /// Test: `fixture_net_is_signed_in_total_and_per_day`,
 /// `a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged`,
-/// `fold_counts_each_skipped_summarizer_line_by_reason`.
+/// `fold_counts_each_skipped_summarizer_line_by_reason`,
+/// `an_invalid_row_does_not_claim_the_once_key_of_a_later_valid_row`.
 pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
     let mut by_day: BTreeMap<String, SummarizerNet> = BTreeMap::new();
     let mut total = SummarizerNet::default();
@@ -570,21 +572,29 @@ pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
             }
         };
         let day = row.row.ts.get(..10).filter(|d| in_window(d));
+        let key = keys::key_of(&row).ok();
         // #13629: a duplicate row from a crash before its key counts once.
-        if keys::key_of(&row).is_ok_and(|key| !seen.insert(key)) {
+        if key.as_ref().is_some_and(|key| seen.contains(key)) {
             if day.is_some() {
                 skipped.duplicate += 1;
             }
             continue;
         }
+        if !foldable(&row) {
+            if day.is_some() {
+                skipped.invalid += 1; // #13629
+                tracing::warn!(kind = ?row.kind, "skipping a summarizer row with an unknown form or signs that contradict its kind");
+            }
+            continue;
+        }
+        // #13629: only a foldable row claims its once-key, so an invalid row
+        // never turns a later valid row with the same key into a duplicate.
+        if let Some(key) = key {
+            seen.insert(key);
+        }
         let Some(day) = day else {
             continue;
         };
-        if !foldable(&row) {
-            skipped.invalid += 1; // #13629
-            tracing::warn!(kind = ?row.kind, "skipping a summarizer row with an unknown form or signs that contradict its kind");
-            continue;
-        }
         by_day.entry(day.to_string()).or_default().add(&row);
         total.add(&row);
     }
