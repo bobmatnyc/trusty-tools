@@ -151,7 +151,7 @@ impl Reader {
 /// Total: 5100 - 300 - 3750 = +1050 tok, $0.0014.
 #[test]
 fn reader_fixture_counts_each_read_and_build_once() {
-    use AppendOnce::{AlreadyPresent, Appended};
+    use crate::core::savings::AppendOnce::{AlreadyPresent, Appended};
     let dir = tempfile::tempdir().expect("temp dir");
     let mut r = Reader::new(dir.path());
 
