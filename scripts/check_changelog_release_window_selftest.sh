@@ -53,6 +53,9 @@
 #     backport-reworded-fails    the assembled bullet then hand-edited.
 #     backport-no-fragment-fails a hand-written section, no fragment at all.
 #     backport-mixed-fails       one assembled bullet plus one hand-written.
+#     backport-{star,plus,numbered,prose}-line-fails
+#                                the same with a `*`, `+`, `1.` or prose line.
+#     backport-merge-head-passes the good shape with HEAD = a PR merge commit.
 #     backport-tagged-fails      crate-a-v0.1.2 already exists.
 #     backport-shallow-refused   a shallow repository: history unreadable.
 #
@@ -352,7 +355,7 @@ g tag -d crate-a-v0.1.2 >/dev/null
 replace_in "$CRATE/CHANGELOG.md" "- a fix backported onto the 0.1 line" \
   "- a fix backported onto the 0.1 line, reworded by hand"
 g commit -qam "BP: hand-edit the assembled bullet"
-assert_gate backport-reworded-fails 1 'carries a bullet no fragment consumed'
+assert_gate backport-reworded-fails 1 'carries a line no fragment consumed'
 
 backport_branch
 replace_in "$CRATE/CHANGELOG.md" "- a fix backported onto the 0.1 line" \
@@ -360,6 +363,30 @@ replace_in "$CRATE/CHANGELOG.md" "- a fix backported onto the 0.1 line" \
 - a bullet typed in by hand"
 g commit -qam "BP: add a hand-written bullet beside the assembled one"
 assert_gate backport-mixed-fails 1 'held: - a bullet typed in by hand'
+
+# A hand-written line beside the assembled bullet fails whatever its list
+# marker, and so does bare prose: every non-heading line must be proven.
+for row in 'star|* a star item typed in by hand' \
+  'plus|+ a plus item typed in by hand' \
+  'numbered|1. a numbered item typed in by hand' \
+  'prose|a prose line typed in by hand'; do
+  backport_branch
+  replace_in "$CRATE/CHANGELOG.md" "- a fix backported onto the 0.1 line" \
+    "- a fix backported onto the 0.1 line
+${row#*|}"
+  g commit -qam "BP: hand-written ${row%%|*} line beside the assembled bullet"
+  assert_gate "backport-${row%%|*}-line-fails" 1 "held: .*a ${row%%|*} "
+done
+
+# A PR run checks out GitHub's merge commit: first parent main, second parent
+# the branch, tree the branch's. A path-limited log simplifies that merge to its
+# TREESAME main side unless it runs with --full-history.
+backport_branch
+PR_MERGE="$(g commit-tree "bp^{tree}" -p main -p bp -m "Merge bp into main")"
+g checkout -q --detach "$PR_MERGE"
+assert_gate backport-merge-head-passes 0 \
+  "OK   crate-a: bullet folded into the cut '## \[0\.1\.2\]' section"
+g checkout -q bp
 
 g checkout -q main
 g branch -q -D bp
