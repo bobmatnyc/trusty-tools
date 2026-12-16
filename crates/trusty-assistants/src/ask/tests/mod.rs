@@ -77,6 +77,8 @@ pub(crate) mod chat_owner_presence_tests;
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.
 mod approved_save_tests;
+// #12795: an approved media file is read back in a later turn.
+mod media_reread_tests;
 // #13321: the approved-write wrapper and its `ta approve` step.
 mod approved_write_tests;
 // #13369: declining a pending write action (`pa-` id).

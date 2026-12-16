@@ -31,7 +31,7 @@ use crate::handoff::architect::ask_thread_id;
 
 /// The conversation store the tool is bound to.
 const SESSION: &str = "thr_00000000000012e5";
-const BRIEF: &str = "# Q4 brief\n\nRevenue grew 12%.\n";
+pub(super) const BRIEF: &str = "# Q4 brief\n\nRevenue grew 12%.\n";
 const DRAFT_ASK: &str = "save the Q4 brief into briefs";
 const NOT_SAVED: &str = "No file was saved this turn.";
 
@@ -45,7 +45,7 @@ fn labelled(content: &str) -> String {
 }
 
 /// Every file under `dir`, recursively, with its bytes.
-fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
     let Ok(read) = std::fs::read_dir(dir) else {
         return out;
@@ -66,7 +66,7 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// A home whose `project_dir` is `<tmp>/project`; returns both.
-fn project_home(tmp: &tempfile::TempDir) -> (AssistantHome, PathBuf) {
+pub(super) fn project_home(tmp: &tempfile::TempDir) -> (AssistantHome, PathBuf) {
     let home = instance(tmp);
     let project = tmp.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -112,18 +112,18 @@ fn with_id(args: &Value, id: &str) -> Value {
     args
 }
 
-fn brief_args() -> Value {
+pub(super) fn brief_args() -> Value {
     json!({ "category": "briefs", "title": "Q4 brief", "content": BRIEF })
 }
 
 /// The doc id `brief_args` saves under: title slug plus the first 8 hex of
 /// the saved bytes' SHA-256 (#12795).
-fn brief_id() -> String {
+pub(super) fn brief_id() -> String {
     format!("q4-brief-{}", &sha(labelled(BRIEF).as_bytes())[..8])
 }
 
 /// `<root>/media/<kind>/<brief_id>.md`.
-fn brief_path(root: &Path, kind: &str) -> PathBuf {
+pub(super) fn brief_path(root: &Path, kind: &str) -> PathBuf {
     root.join("media")
         .join(kind)
         .join(format!("{}.md", brief_id()))
@@ -367,7 +367,7 @@ async fn a_restore_after_a_newer_revise_is_refused() {
 }
 
 /// Approve and save `args` in `home`; the saved reply.
-async fn approved(home: &AssistantHome, args: Value) -> Value {
+pub(super) async fn approved(home: &AssistantHome, args: Value) -> Value {
     let id = proposed(home, args.clone()).await;
     let result = call(home, "yes", with_id(&args, &id)).await;
     let out = body(&result);
