@@ -9,7 +9,8 @@
 //! `act_records_without_bumping_the_version`, `notify_failure_is_logged_and_not_fatal`,
 //! `notify_is_skipped_loudly_without_a_command`, `frozen_clock_variable_warns_on_stderr`, `usage_errors_exit_two_and_write_nothing`,
 //! `unported_verbs_are_refused`, `binary_round_trip`, `batch_input_must_be_a_list`,
-//! `update_dash_relinks_a_d_or_a_item`.
+//! `update_dash_relinks_a_d_or_a_item`, `stored_opts_drop_desc_and_rec_false`,
+//! `readers_take_a_missing_rec_as_false`.
 
 mod il_support;
 
@@ -586,4 +587,89 @@ fn binary_round_trip() {
         read(&datg_dir(&project), "log.jsonl"),
         read(&datg_dir(&p2), "log.jsonl")
     );
+}
+
+/// `datg batch` adding one D on a copy of `base_datg`; the project dir and the item written.
+fn add_d_with_opts(tmp: &std::path::Path, opts: &str) -> (std::path::PathBuf, Json) {
+    let project = project_with(tmp, &fixture("base_datg"));
+    let env = Env::bare(tmp);
+    let ops = format!(
+        r#"[{{"op": "add", "kind": "D", "title": "Pick a path", "goal": "fx-G01", "opts": {opts}}}]"#
+    );
+    let out = run_at(
+        &["datg", "--project", project.to_str().unwrap(), "batch"],
+        &ops,
+        &env,
+        NOW,
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let st = Json::parse(&read(&datg_dir(&project), "state.json")).unwrap();
+    let item = st
+        .arr("items")
+        .iter()
+        .find(|i| i.s("title") == "Pick a path")
+        .cloned()
+        .unwrap();
+    (project, item)
+}
+
+/// Why: #12294: ledger size; a stored option is `{l}` or `{l, rec: true}` (Architect `06fd9c9f8e`).
+/// What: a batch add whose options carry `desc` and `rec: false` stores neither, as
+/// `datg.py` at that freeze does; options already in the ledger keep both, because
+/// only `_check_opts` (a new item) slims them. Fails on the pre-change port, which
+/// stored the options as given.
+/// Test: this test.
+#[test]
+fn stored_opts_drop_desc_and_rec_false() {
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = r#"[{"l": "A", "desc": "Do it now and watch CI.", "rec": true},
+        {"l": "B", "desc": "Wait for the gate.", "rec": false}]"#;
+    let (project, item) = add_d_with_opts(tmp.path(), opts);
+    let want = Json::parse(r#"[{"l":"A","rec":true},{"l":"B"}]"#).unwrap();
+    assert_eq!(item.get("opts"), Some(&want));
+    let text = read(&datg_dir(&project), "state.json");
+    assert!(!text.contains("\"desc\""), "{text}");
+    let base = Json::parse(&read(&fixture("base_datg"), "state.json")).unwrap();
+    let st = Json::parse(&text).unwrap();
+    let mut old_rec_false = 0;
+    for b in base.arr("items") {
+        let Some(now) = st.arr("items").iter().find(|i| i.s("id") == b.s("id")) else {
+            continue;
+        };
+        assert_eq!(now.get("opts"), b.get("opts"), "{}", b.s("id"));
+        old_rec_false += b
+            .arr("opts")
+            .iter()
+            .filter(|o| o.get("rec") == Some(&Json::Bool(false)))
+            .count();
+    }
+    assert!(
+        old_rec_false > 0,
+        "no old-format option was kept to compare"
+    );
+}
+
+/// Why: #12294: a slimmed option has no `rec`, which every reader takes as false.
+/// What: `datg digest` names the one `rec: true` option of an item whose other
+/// option has no `rec`, as `test_readers_take_a_missing_rec_as_false` pins for the Python.
+/// Test: this test.
+#[test]
+fn readers_take_a_missing_rec_as_false() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (project, item) = add_d_with_opts(tmp.path(), r#"[{"l": "A"}, {"l": "B", "rec": true}]"#);
+    let env = Env::bare(tmp.path());
+    let p = project.to_str().unwrap();
+    let args = [
+        "datg",
+        "--project",
+        p,
+        "digest",
+        "--no-log",
+        "--max-tokens",
+        "3000",
+    ];
+    let out = run_at(&args, "", &env, NOW + 60);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let line = format!("  {} [open] Pick a path | rec: B", item.s("id"));
+    assert!(out.stdout.lines().any(|l| l == line), "{}", out.stdout);
 }

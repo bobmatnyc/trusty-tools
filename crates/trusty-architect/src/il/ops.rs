@@ -171,7 +171,8 @@ const OPT_LABEL_MAX: usize = 160;
 /// What: `_check_opts`: more than 4 options refuses `opts: N options > 4 allowed`,
 /// then the first label over [`OPT_LABEL_MAX`] refuses
 /// `opts: label '<first 30 chars>' is N chars > 160 allowed`, then a label holding
-/// `;` and then exactly one option are refused (none is an open question).
+/// `;` and then exactly one option are refused (none is an open question); the list kept
+/// is the stored shape, [`store_opts`].
 /// Test: `golden_steps_match_python_byte_for_byte`, `a_block_option_with_a_semicolon_or_alone_is_refused`.
 fn check_opts(opts: Option<&Json>) -> IlResult<Json> {
     let opts = opts
@@ -205,7 +206,28 @@ fn check_opts(opts: Option<&Json>) -> IlResult<Json> {
             "opts: a D or A item needs at least 2 options, comma-separated (--opts \"A*,B,C\"); got 1",
         );
     }
-    Ok(opts)
+    // #12294: freeze 06fd9c9f8e `_check_opts` returns `store_opts(opts)`.
+    Ok(store_opts(opts))
+}
+
+/// Why: ledger size. `desc` is a write-only copy (the dashboard item takes it from the
+/// in-flight op) and `rec: false` repeats the default, so neither is stored.
+/// What: `datg_store.store_opts` (06fd9c9f8e): each option object drops `desc`, and `rec`
+/// unless it is `true`; the other keys keep their order. A missing `rec` reads as false.
+/// Test: `stored_opts_drop_desc_and_rec_false`, `new_d_ledger_opts_keep_label_and_rec_true_only`.
+fn store_opts(opts: Json) -> Json {
+    let Json::Arr(list) = opts else {
+        return opts;
+    };
+    let slim = |o: Json| match o {
+        Json::Obj(m) => Json::Obj(
+            m.into_iter()
+                .filter(|(k, v)| k != "desc" && (k != "rec" || *v == Json::Bool(true)))
+                .collect(),
+        ),
+        other => other,
+    };
+    Json::Arr(list.into_iter().map(slim).collect())
 }
 
 fn one_shot_check(title: &str, a: &Json) -> IlResult<()> {
