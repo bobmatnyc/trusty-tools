@@ -6,7 +6,8 @@
 //! shadow cycle reads both once, right after its Python remainder, and logs
 //! them as one `ledger-live:` line.
 //! What: [`live_trace`] reads the three `SHIM_STATE_KEYS` of
-//! `<read inbox>/poll-state.json` (the live inbox in a shadow run) and
+//! `<read inbox>/poll-state.json` (the live inbox in a shadow run) with
+//! the file's mtime, which the parity uses to drop a stale state, and
 //! `ts` and `overdue` of `<shadow dir>/factory-check.json` (where the
 //! remainder's `--shadow` writes it). Each read only; a file that is
 //! missing, unreadable, not JSON or of the wrong shape is an error string
@@ -49,6 +50,13 @@ fn read_object(path: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
+/// The file's mtime in Unix milliseconds; `None` when it cannot be read.
+fn mtime_ms(path: &Path) -> Option<i64> {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
 /// The `SHIM_STATE_KEYS` `full` has, in that order.
 pub fn shim_keys(full: &Map<String, Value>) -> Map<String, Value> {
     SHIM_STATE_KEYS
@@ -84,13 +92,15 @@ fn factory(path: &Path, doc: &Map<String, Value>) -> Result<PyFactory, String> {
 /// Test: `live_trace_reads_the_live_state_and_the_factory_check`,
 /// `live_trace_missing_files_are_errors`, `live_trace_bad_shapes_are_errors`.
 pub fn live_trace(read_inbox: &Path, shadow_dir: &Path, now: f64) -> LiveTrace {
-    let state = read_object(&read_inbox.join(LIVE_STATE)).map(|m| shim_keys(&m));
+    let state_path = read_inbox.join(LIVE_STATE);
+    let state = read_object(&state_path).map(|m| shim_keys(&m));
     let path = shadow_dir.join(FACTORY_CHECK);
     let check = read_object(&path).and_then(|m| factory(&path, &m));
     LiveTrace {
         now_ms: millis(now),
         state_error: state.as_ref().err().cloned(),
         state: state.ok(),
+        state_mtime_ms: mtime_ms(&state_path),
         factory_error: check.as_ref().err().cloned(),
         factory: check.ok(),
     }

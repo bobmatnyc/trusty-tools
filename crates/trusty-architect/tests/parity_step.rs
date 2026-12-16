@@ -30,14 +30,25 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const T: i64 = 1_796_025_600;
 
 fn live(ts: i64, kind: &str) -> LiveAlert {
+    live_in(ts, "", kind)
+}
+
+/// A live row of `session`.
+fn live_in(ts: i64, session: &str, kind: &str) -> LiveAlert {
     LiveAlert {
         ts,
         key: ShadowAlert {
-            session: String::new(),
+            session: session.to_owned(),
             kind: kind.to_owned(),
         },
         fingerprint: Some("f".to_owned()),
     }
+}
+
+/// `r` with an empty ledger trace: the cycle ran the Rust ledger steps.
+fn traced(mut r: ShadowRecord) -> ShadowRecord {
+    r.ledger = Some(LedgerTrace::default());
+    r
 }
 
 fn map(v: Value) -> Map<String, Value> {
@@ -64,6 +75,7 @@ fn reads(state: Value, overdue: &[&str]) -> LiveTrace {
         now_ms: T * 1000,
         state: Some(map(state)),
         state_error: None,
+        state_mtime_ms: Some(T * 1000 - 1000),
         factory: Some(PyFactory {
             ts_ms: T * 1000,
             overdue: overdue.iter().map(|s| (*s).to_owned()).collect(),
@@ -183,6 +195,8 @@ fn shared_kinds_are_unattributed() {
     );
     assert_eq!(attribute("dream"), Attribution::Step("dream"));
     assert_eq!(attribute("band"), Attribution::Other);
+    // #12301: the Python remainder raises it in a shadow cycle; C covers it.
+    assert_eq!(attribute("factory_overdue"), Attribution::Other);
 }
 
 /// By kind, inside each record's window, order and fingerprint ignored;
@@ -195,15 +209,17 @@ fn step_parity_counts_alerts_per_step_by_kind_and_window() {
         key("", "dream", "dream|2026-11-30"),
         key("", "band", "b"),
         key("", "reminder", "r"),
+        key("", "factory_overdue", "fo"),
     ];
-    let mut no_keys = record(T + 120, Vec::new(), Vec::new());
+    let mut no_keys = traced(record(T + 120, Vec::new(), Vec::new()));
     no_keys.alert_keys = None;
     let records = [
-        record(T, rust0, Vec::new()),
-        record(T + 60, Vec::new(), Vec::new()),
+        traced(record(T, rust0, Vec::new())),
+        traced(record(T + 60, Vec::new(), Vec::new())),
         no_keys,
     ];
     let rows = [
+        live(T + 2, "factory_overdue"),
         live(T + 5, "dream"),
         live(T + 10, "session_exited"),
         live(T + 20, "reminder"),
@@ -216,9 +232,118 @@ fn step_parity_counts_alerts_per_step_by_kind_and_window() {
     assert_eq!(rep.alerts["stale_tasks"], row(1, 1, 2));
     assert_eq!(rep.alerts["il_cron"], row(0, 0, 3));
     assert!(!rep.alerts.contains_key("reminder"), "unattributed");
+    assert!(
+        !rep.alerts.contains_key("factory_overdue"),
+        "not attributed"
+    );
     let d = rep.alert_rows["dream"];
     assert_eq!((d.matched, d.rust_only, d.python_only), (1, 0, 1));
     assert_eq!(rep.unattributed["reminder"], (1, 1));
+}
+
+/// #12301: rows match by (session, kind), never by count: Rust `S1` and
+/// live `S2` of one kind in one window differ.
+#[test]
+fn step_parity_alerts_match_by_session_and_kind() {
+    let records = [
+        traced(record(T, vec![key("S1", "dream", "a")], Vec::new())),
+        traced(record(T + 60, vec![key("S1", "dream", "b")], Vec::new())),
+    ];
+    let rows = [
+        live_in(T + 5, "S2", "dream"),
+        live_in(T + 65, "S1", "dream"),
+    ];
+    let rep = run(&records, &rows);
+    assert_eq!(rep.alerts["dream"], row(2, 1, 0));
+    let d = rep.alert_rows["dream"];
+    assert_eq!((d.matched, d.rust_only, d.python_only), (1, 1, 1));
+}
+
+/// #12301: a record with no ledger trace compares no step, even with
+/// matching rows on both sides.
+#[test]
+fn step_parity_cycle_without_a_ledger_trace_compares_no_step() {
+    let records = [record(T, vec![key("S1", "dream", "a")], Vec::new())];
+    let rep = run(&records, &[live_in(T + 5, "S1", "dream")]);
+    assert_eq!(rep.alerts["dream"], row(0, 0, 1));
+    assert_eq!(rep.alerts["exited_step"], row(0, 0, 1));
+    assert!(
+        !rep.alert_rows.contains_key("dream"),
+        "{:?}",
+        rep.alert_rows
+    );
+}
+
+/// #12301: a live `poll-state.json` older than two poll intervals (120 s
+/// with no interval), or with no mtime, is another cycle's: not compared.
+/// A fresh one is still compared.
+#[test]
+fn step_parity_stale_live_state_is_not_compared() {
+    let state = json!({"dream": {"last": "2026-11-30"}});
+    let at = |mtime: Option<i64>, interval_s: u64| {
+        let live = LiveTrace {
+            state_mtime_ms: mtime.map(|s| s * 1000),
+            ..reads(state.clone(), &[])
+        };
+        let mut r = with(trace(Some(state.clone()), Some(live), Vec::new()));
+        r.interval_s = interval_s;
+        r
+    };
+    let records = [
+        at(Some(T - 119), 60),
+        at(Some(T - 121), 60),
+        at(None, 60),
+        at(Some(T - 100), 0),
+        at(Some(T - 121), 0),
+    ];
+    let rep = run(&records, &[]);
+    assert_eq!(rep.state["dream"], row(2, 0, 3));
+}
+
+/// A traced record whose Rust and live states hold only these `exited` values.
+fn exited_case(rust: Value, live: Value) -> ShadowRecord {
+    let side = |e: Value| json!({ "exited": e });
+    with(trace(
+        Some(side(rust)),
+        Some(reads(side(live), &[])),
+        Vec::new(),
+    ))
+}
+
+/// #12301 (Architect 20:47Z): `exited` compares the session set and each
+/// entry without `at`; the detection time alone never differs.
+#[test]
+fn step_parity_exited_ignores_the_detection_time() {
+    let records = [
+        exited_case(
+            json!({"tm-a": {"at": "2026-11-30T08:00:00Z"}}),
+            json!({"tm-a": {"at": "2026-11-30T08:00:30Z"}}),
+        ),
+        exited_case(
+            json!({"tm-a": {"at": "x", "state": "exited", "status": "Exited: gone"}}),
+            json!({"tm-a": {"at": "x", "state": "exited", "status": "Exited: shell"}}),
+        ),
+    ];
+    let rep = run(&records, &[]);
+    assert_eq!(rep.state["exited"], row(2, 1, 0));
+}
+
+/// A session on one side only differs; a malformed `exited` differs even
+/// when both sides hold the same bytes.
+#[test]
+fn step_parity_exited_session_on_one_side_differs() {
+    let one = json!({"tm-a": {"at": "x"}});
+    let records = [
+        exited_case(
+            one.clone(),
+            json!({"tm-a": {"at": "x"}, "tm-b": {"at": "x"}}),
+        ),
+        exited_case(one, json!({})),
+        exited_case(json!({"tm-a": "x"}), json!({"tm-a": "x"})),
+        exited_case(json!([]), json!([])),
+    ];
+    let rep = run(&records, &[]);
+    assert_eq!(rep.state["exited"], row(4, 4, 0));
 }
 
 /// #12301 (Architect 20:23Z): a cycle with no live row is "not compared",

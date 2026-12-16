@@ -385,6 +385,7 @@ fn ledger_trace_lines_round_trip() -> TestResult {
         now_ms: 1_796_025_600_000,
         state: Some(state.clone()),
         state_error: None,
+        state_mtime_ms: Some(1_796_025_599_000),
         factory: Some(PyFactory {
             ts_ms: 1_796_025_600_000,
             overdue: vec!["pm-beta".to_owned()],

@@ -7,15 +7,20 @@
 //! What: [`tally`] walks the ok shadow records once. Each record gives one
 //! [`Outcome`] per row: (A) per ledger step, the record's `alert_keys`
 //! against the live `alerts.jsonl` rows in the record's window
-//! `[slot, slot + interval_s)`, by kind, order ignored, a kind attributed
-//! to its step by `parity_step_kinds::attribute`; (B) per state key, the
-//! Rust value (`LedgerTrace::state`) against the live `poll-state.json`
-//! value read in the same cycle (`LiveTrace::state`); (C) the tap's alert
-//! presence (Python's non-empty `overdue` means exactly one alert) and its
-//! overdue session set against Python's shadow `factory-check.json`; cue
-//! text is never compared. A row with no live side for the cycle (no
-//! trace or live line; for A, no alert on either side; for C, a stamp
-//! older than the cycle) is not compared, never a match. A read error, an
+//! `[slot, slot + interval_s)`, as `(session, kind)` multisets, order and
+//! fingerprint ignored, a kind attributed to its step by
+//! `parity_step_kinds::attribute`; any row left on either side differs;
+//! (B) per state key, the Rust value (`LedgerTrace::state`) against the
+//! live `poll-state.json` value read in the same cycle
+//! (`LiveTrace::state`), `exited` by session set and each entry without
+//! its detection time `at`, a malformed `exited` never equal; (C) the
+//! tap's alert presence (Python's non-empty `overdue` means exactly one
+//! alert) and its overdue session set against Python's shadow
+//! `factory-check.json`; cue text is never compared. A row with no
+//! evidence for the cycle (no ledger trace; no live line; for A, no Rust
+//! keys or no alert on either side; for B, a live state whose mtime is
+//! more than [`STALE_INTERVALS`] intervals old; for C, a stamp older than
+//! the cycle) is not compared, never a match. A read error, an
 //! unreadable ledger line, a missing Rust side, a tap error or an alert row
 //! that did not parse is a difference, never a match. [`render`] prints
 //! compared, differed and not compared per row, the match rate over
@@ -25,18 +30,25 @@
 //! `step_parity_cycle_without_a_live_row_is_not_compared`,
 //! `step_parity_compares_state_by_value`,
 //! `step_parity_state_read_error_is_a_difference`,
+//! `step_parity_stale_live_state_is_not_compared`,
+//! `step_parity_alerts_match_by_session_and_kind`,
+//! `step_parity_cycle_without_a_ledger_trace_compares_no_step`,
+//! `step_parity_exited_ignores_the_detection_time`,
+//! `step_parity_exited_session_on_one_side_differs`,
 //! `step_parity_compares_the_tap_with_the_factory_check`,
 //! `step_parity_tap_errors_are_differences`,
 //! `step_parity_section_renders_rates_and_flags`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde_json::{Map, Value};
+
 use super::cutover::Thresholds;
 use super::parity::LiveAlert;
 use super::parity_step_kinds::{Attribution, STEP_KINDS, UNATTRIBUTED, attribute};
 use super::shadow::ShadowRecord;
 use crate::poller::steps::ledger_shim::SHIM_STATE_KEYS;
-use crate::poller::steps::ledger_trace::{LedgerTrace, PyFactory};
+use crate::poller::steps::ledger_trace::{LedgerTrace, LiveTrace, PyFactory};
 
 /// The tap step compared in C.
 pub const TAP_STEP: &str = "factory_overdue";
@@ -161,53 +173,124 @@ fn bump(c: &mut (u64, u64), rust: bool) {
     }
 }
 
+/// Rust and live row counts per `(session, kind)` of one step.
+type Rows<'a> = BTreeMap<(&'a str, &'a str), (u64, u64)>;
+
 /// A: one record's alerts against the live rows in its window.
 fn alerts(rep: &mut StepReport, r: &ShadowRecord, live: &[LiveAlert]) {
-    let Some(keys) = &r.alert_keys else {
-        // No Rust keys: nothing to compare.
-        for (step, _) in attributed() {
-            rep.alerts
-                .entry(step.to_owned())
-                .or_default()
-                .add(Outcome::NotCompared);
+    // #12301: no ledger trace or no Rust keys is no Rust evidence: not compared.
+    let keys = match (&r.ledger, &r.alert_keys) {
+        (Some(_), Some(keys)) => keys,
+        _ => {
+            for (step, _) in attributed() {
+                rep.alerts
+                    .entry(step.to_owned())
+                    .or_default()
+                    .add(Outcome::NotCompared);
+            }
+            return;
         }
-        return;
     };
     let (lo, hi) = (r.slot, r.slot + r.interval_s as i64);
-    let mut counts: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
-    let shadow = keys.iter().map(|k| (k.kind.as_str(), true));
-    let in_window = live.iter().filter(|a| (lo..hi).contains(&a.ts));
-    for (kind, rust) in shadow.chain(in_window.map(|a| (a.key.kind.as_str(), false))) {
-        let slot = match attribute(kind) {
-            Attribution::Step(s) => counts.entry(s).or_default(),
+    let mut by_step: BTreeMap<&str, Rows<'_>> = BTreeMap::new();
+    let shadow = keys
+        .iter()
+        .map(|k| (k.session.as_str(), k.kind.as_str(), true));
+    let in_window = live
+        .iter()
+        .filter(|a| (lo..hi).contains(&a.ts))
+        .map(|a| (a.key.session.as_str(), a.key.kind.as_str(), false));
+    for (session, kind, rust) in shadow.chain(in_window) {
+        match attribute(kind) {
+            Attribution::Step(s) => {
+                let rows = by_step.entry(s).or_default();
+                bump(rows.entry((session, kind)).or_default(), rust);
+            }
             Attribution::Unattributed => {
                 bump(rep.unattributed.entry(kind.to_owned()).or_default(), rust);
-                continue;
             }
-            Attribution::Other => continue,
-        };
-        bump(slot, rust);
+            Attribution::Other => {}
+        }
     }
     for (step, _) in attributed() {
-        let (rc, lc) = counts.get(step).copied().unwrap_or_default();
-        let o = match (rc, lc) {
-            (0, 0) => Outcome::NotCompared,
-            _ if rc == lc => Outcome::Same,
-            _ => Outcome::Differs,
+        // #12301: rows match by (session, kind) multiset, never by count.
+        let mut a = AlertRows::default();
+        for (rc, lc) in by_step.get(step).into_iter().flat_map(|m| m.values()) {
+            let m = (*rc).min(*lc);
+            a.matched += m;
+            a.rust_only += rc - m;
+            a.python_only += lc - m;
+        }
+        let o = if a == AlertRows::default() {
+            Outcome::NotCompared
+        } else if a.rust_only == 0 && a.python_only == 0 {
+            Outcome::Same
+        } else {
+            Outcome::Differs
         };
         rep.alerts.entry(step.to_owned()).or_default().add(o);
         if o != Outcome::NotCompared {
-            let m = rc.min(lc);
             let rows = rep.alert_rows.entry(step.to_owned()).or_default();
-            rows.matched += m;
-            rows.rust_only += rc - m;
-            rows.python_only += lc - m;
+            rows.matched += a.matched;
+            rows.rust_only += a.rust_only;
+            rows.python_only += a.python_only;
         }
     }
 }
 
-/// B: one state key of one record.
-pub fn state_outcome(t: Option<&LedgerTrace>, key: &str) -> Outcome {
+/// The state key whose entries carry a detection time B ignores.
+pub const EXITED_KEY: &str = "exited";
+/// How many poll intervals old the live `poll-state.json` may be.
+pub const STALE_INTERVALS: i64 = 2;
+/// The staleness bound when a record has no interval (`interval_s` 0).
+pub const STALE_FALLBACK_MS: i64 = 120_000;
+
+/// The live state's mtime is within `STALE_INTERVALS` poll intervals of the
+/// cycle's `now` (`STALE_FALLBACK_MS` with no interval); no mtime is stale.
+fn fresh(live: &LiveTrace, interval_s: u64) -> bool {
+    let bound = match i64::try_from(interval_s) {
+        Ok(0) | Err(_) => STALE_FALLBACK_MS,
+        Ok(s) => s.saturating_mul(1000).saturating_mul(STALE_INTERVALS),
+    };
+    live.state_mtime_ms
+        .is_some_and(|m| live.now_ms.saturating_sub(m) <= bound)
+}
+
+/// Session name to its `exited` entry without `at`.
+type Exited<'a> = BTreeMap<&'a str, Map<String, Value>>;
+
+/// `exited` as an [`Exited`]; `None` when absent, `Err` when it or an
+/// entry is not a JSON object.
+fn exited_view(v: Option<&Value>) -> Result<Option<Exited<'_>>, ()> {
+    let Some(v) = v else {
+        return Ok(None);
+    };
+    let entries = v.as_object().ok_or(())?;
+    let mut out = Exited::new();
+    for (name, e) in entries {
+        let mut e = e.as_object().ok_or(())?.clone();
+        e.remove("at");
+        out.insert(name.as_str(), e);
+    }
+    Ok(Some(out))
+}
+
+/// One key of both states equal: `exited` by session set and each entry
+/// without `at`, a malformed side never equal; any other key by value.
+fn same_key(l: &Map<String, Value>, r: &Map<String, Value>, key: &str) -> bool {
+    if key != EXITED_KEY {
+        return l.get(key) == r.get(key);
+    }
+    match (exited_view(l.get(key)), exited_view(r.get(key))) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// B: one state key of one record; `interval_s` is the record's.
+/// Test: `step_parity_stale_live_state_is_not_compared`,
+/// `step_parity_exited_ignores_the_detection_time`.
+pub fn state_outcome(t: Option<&LedgerTrace>, key: &str, interval_s: u64) -> Outcome {
     let Some(t) = t else {
         return Outcome::NotCompared;
     };
@@ -217,10 +300,18 @@ pub fn state_outcome(t: Option<&LedgerTrace>, key: &str) -> Outcome {
     let Some(live) = &t.live else {
         return Outcome::NotCompared;
     };
-    match (&live.state_error, &live.state, &t.state) {
-        (None, Some(l), Some(r)) if l.get(key) == r.get(key) => Outcome::Same,
+    let (None, Some(l), Some(r)) = (&live.state_error, &live.state, &t.state) else {
         // A read error, or a side missing: never a match.
-        _ => Outcome::Differs,
+        return Outcome::Differs;
+    };
+    // #12301: a live state the poller did not rewrite lately is another cycle's.
+    if !fresh(live, interval_s) {
+        return Outcome::NotCompared;
+    }
+    if same_key(l, r, key) {
+        Outcome::Same
+    } else {
+        Outcome::Differs
     }
 }
 
@@ -275,7 +366,7 @@ pub fn tally(records: &[&ShadowRecord], live: &[LiveAlert]) -> StepReport {
             rep.state
                 .entry(k.to_owned())
                 .or_default()
-                .add(state_outcome(t, k));
+                .add(state_outcome(t, k, r.interval_s));
         }
         let (a, s) = tap_outcomes(t);
         rep.tap_alert.add(a);

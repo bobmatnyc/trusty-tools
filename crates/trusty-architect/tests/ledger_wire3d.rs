@@ -31,6 +31,9 @@ use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subproc
 /// 2026-11-30T08:00:00Z.
 const NOW: f64 = 1_796_025_600.0;
 
+/// 2020-01-01T00:00:00Z in milliseconds.
+const T_2020_MS: i64 = 1_577_836_800_000;
+
 /// A live poll state with the three keys and one the parity ignores.
 const LIVE: &str = r#"{"band": "open", "dream": {"last": "2026-11-30"}, "exited": {}, "morning_brief": {"last": "2026-11-29"}}"#;
 
@@ -45,6 +48,12 @@ fn live_trace_reads_the_live_state_and_the_factory_check() -> TestResult {
     fs::write(shadow.join(FACTORY_CHECK), stamp.to_string())?;
     let t = live_trace(&inbox, &shadow, NOW);
     assert_eq!(t.state_error, None);
+    // #12301: the file was just written, so its mtime is a real recent time.
+    assert!(
+        t.state_mtime_ms.is_some_and(|m| m > T_2020_MS),
+        "{:?}",
+        t.state_mtime_ms
+    );
     let state = t.state.ok_or("no state")?;
     let keys: Vec<&str> = state.keys().map(String::as_str).collect();
     assert_eq!(keys.len(), 3, "band is not a ledger key: {keys:?}");
@@ -62,6 +71,7 @@ fn live_trace_missing_files_are_errors() -> TestResult {
     let dir = tempfile::tempdir()?;
     let t = live_trace(&dir.path().join("inbox"), &dir.path().join("shadow"), NOW);
     assert_eq!(t.state, None);
+    assert_eq!(t.state_mtime_ms, None, "no file, no mtime");
     assert!(
         t.state_error
             .as_deref()

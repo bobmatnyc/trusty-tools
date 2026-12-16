@@ -84,6 +84,11 @@ pub struct LiveTrace {
     pub state: Option<Map<String, Value>>,
     /// Why the live poll state could not be read.
     pub state_error: Option<String>,
+    /// The live `poll-state.json` mtime, in milliseconds; `None` when it
+    /// could not be read or the line predates it. The parity does not
+    /// compare a state with no fresh mtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_mtime_ms: Option<i64>,
     /// Python's shadow `factory-check.json`.
     pub factory: Option<PyFactory>,
     /// Why `factory-check.json` could not be read.
