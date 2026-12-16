@@ -101,7 +101,11 @@ impl UsageEntry {
     /// The entry for one `size` result.
     pub fn for_size(cwd: &Path, path: &Path, size: &std::result::Result<TextSize, String>) -> Self {
         let mut e = UsageEntry::new("size", cwd, path);
-        e.hash = trial::hash_file(Path::new(&e.path)).ok().map(|(h, _)| h);
+        // #13630: the read hook sizes every routed Read; a file refused as
+        // too large is never read whole just to hash it.
+        if !matches!(size, Err(kind) if kind == "too_large") {
+            e.hash = trial::hash_file(Path::new(&e.path)).ok().map(|(h, _)| h);
+        }
         match size {
             Ok(s) => {
                 e.format = Some(s.format.clone());
@@ -170,7 +174,7 @@ pub fn fill_from_text(
         entry.format = Some(format);
     }
     match text {
-        Ok(t) => entry.tokens_est = Some(estimate_tokens(t.chars().count())),
+        Ok(t) => entry.tokens_est = Some(estimate_tokens(t)),
         Err(e) => entry.outcome = e.kind().to_string(),
     }
 }

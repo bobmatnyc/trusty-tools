@@ -1,0 +1,346 @@
+//! `open`, the one document read call (#13630): each acceptance criterion
+//! of the issue, through the library and through the CLI.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
+
+use serde_json::Value;
+use trusty_summarizer::open::{Form, OpenOptions, ReadResult, Reader, check_roots};
+use trusty_summarizer::{
+    BackendRegistry, Config, Converters, InferenceBackend, InferenceRequest, InferenceResponse,
+    Result, Usage,
+};
+
+/// A model stand-in that counts its calls and takes `delay` per call.
+struct SlowCounter {
+    calls: Arc<AtomicUsize>,
+    delay: Duration,
+}
+
+impl InferenceBackend for SlowCounter {
+    fn complete(&self, request: &InferenceRequest) -> Result<InferenceResponse> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.delay);
+        Ok(InferenceResponse {
+            text: format!("MODEL summary of {} chars", request.input.chars().count()),
+            usage: Usage::default(),
+            latency: self.delay,
+        })
+    }
+}
+
+/// A reader whose summary backend is `SlowCounter`, cache under `dir`,
+/// limit `limit` tokens.
+fn reader(dir: &Path, calls: &Arc<AtomicUsize>, delay: Duration, limit: usize) -> Reader {
+    let mut registry = BackendRegistry::with_builtins();
+    let counter = Arc::clone(calls);
+    registry
+        .register_inference("test-slow", move |_| {
+            Ok(Arc::new(SlowCounter {
+                calls: Arc::clone(&counter),
+                delay,
+            }) as Arc<dyn InferenceBackend>)
+        })
+        .unwrap();
+    let mut config = Config::default();
+    config.summary.backend = "test-slow".into();
+    config.cache.dir = Some(dir.join("cache"));
+    config.read.full_max_tokens = limit;
+    Reader::new(config, registry, Converters::with_builtins()).unwrap()
+}
+
+/// A Markdown document of `sections` headed sections.
+fn document(dir: &Path, name: &str, sections: usize) -> PathBuf {
+    let mut text = String::new();
+    for i in 1..=sections {
+        text += &format!(
+            "# Section {i}\n\nThe protocol sends frame {i} to the server, which answers it.\n\n"
+        );
+    }
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn no_queue(_: &Path) -> std::io::Result<()> {
+    panic!("no build may be queued here")
+}
+
+#[test]
+fn small_document_is_full_text_with_no_model_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 15_000);
+    let doc = document(tmp.path(), "small.md", 3);
+    let got = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_eq!(got.form, Form::Full);
+    assert_eq!(
+        got.text.as_deref(),
+        Some(std::fs::read_to_string(&doc).unwrap().as_str())
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a small read called a model"
+    );
+    // Every result carries path, title, content hash and token count.
+    assert_eq!(got.path, doc.canonicalize().unwrap().display().to_string());
+    assert_eq!(got.title.as_deref(), Some("Section 1"));
+    assert!(got.hash.as_deref().unwrap().starts_with("sha256:"));
+    assert!(got.tokens_est.unwrap() > 0);
+    assert_eq!(got.full_max_tokens, 15_000);
+    assert!(got.summary.is_none() && got.outline.is_none());
+}
+
+#[test]
+fn large_document_returns_summary_and_outline_then_hits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 50);
+    let doc = document(tmp.path(), "large.md", 12);
+    let first = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_eq!(first.form, Form::Summary);
+    assert!(
+        first
+            .summary
+            .as_deref()
+            .unwrap()
+            .starts_with("MODEL summary")
+    );
+    let outline = first.outline.as_ref().unwrap();
+    assert_eq!(outline.len(), 12);
+    assert!(outline.iter().all(|e| e.lines.is_some()), "{outline:?}");
+    assert!(first.text.is_none());
+    let again = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_eq!(again.summary, first.summary);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the second read missed the cache"
+    );
+}
+
+/// Why: two agents opening one large document at once paid for two summaries.
+/// What: two reads released together make exactly one model call, and both
+/// get its summary.
+/// Test: This is the test.
+#[test]
+fn simultaneous_reads_make_one_model_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let doc = document(tmp.path(), "large.md", 12);
+    // Each reader is its own instance, as two processes would be.
+    let readers: Vec<Reader> = (0..2)
+        .map(|_| reader(tmp.path(), &calls, Duration::from_millis(400), 50))
+        .collect();
+    let barrier = Arc::new(Barrier::new(2));
+    let results: Vec<ReadResult> = std::thread::scope(|s| {
+        let handles: Vec<_> = readers
+            .iter()
+            .map(|r| {
+                let (barrier, doc) = (Arc::clone(&barrier), doc.clone());
+                s.spawn(move || {
+                    barrier.wait();
+                    r.open(&doc, &OpenOptions::default(), &no_queue).unwrap()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "two reads, two model calls"
+    );
+    assert!(results.iter().all(|r| r.form == Form::Summary));
+    assert_eq!(results[0].summary, results[1].summary);
+}
+
+#[test]
+fn not_ready_returns_the_outline_and_queues_one_build() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 50);
+    let doc = document(tmp.path(), "large.md", 12);
+    let queued = AtomicUsize::new(0);
+    let queue = |p: &Path| {
+        assert_eq!(p, doc.canonicalize().unwrap());
+        queued.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    let chat = OpenOptions {
+        cached_only: true,
+        ..OpenOptions::default()
+    };
+    let first = r.open(&doc, &chat, &queue).unwrap();
+    assert_eq!(first.form, Form::NotReady);
+    assert_eq!(first.build_queued, Some(true));
+    assert_eq!(first.outline.as_ref().unwrap().len(), 12);
+    assert!(first.summary.is_none() && first.text.is_none());
+    let second = r.open(&doc, &chat, &queue).unwrap();
+    assert_eq!(second.form, Form::NotReady);
+    assert_eq!(second.build_queued, Some(false));
+    assert_eq!(queued.load(Ordering::SeqCst), 1, "a build per read");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "not_ready called a model");
+    // The queued build (a plain read) fills the cache; chat then hits it.
+    r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    let ready = r.open(&doc, &chat, &queue).unwrap();
+    assert_eq!(ready.form, Form::Summary);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(queued.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_edit_makes_one_new_summary_and_the_old_is_not_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 50);
+    let doc = document(tmp.path(), "large.md", 12);
+    let before = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    let mut text = std::fs::read_to_string(&doc).unwrap();
+    text += "# Section 13\n\nAn added frame, with a longer answer than the others.\n";
+    std::fs::write(&doc, text).unwrap();
+    let after = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_ne!(after.hash, before.hash);
+    assert_ne!(after.summary, before.summary, "the old summary was served");
+    assert_eq!(after.outline.as_ref().unwrap().len(), 13);
+    let repeat = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_eq!(repeat.summary, after.summary);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "one new summary per edit");
+}
+
+/// Fail-open check: a summary that cannot be built (no API key) degrades to
+/// the outline, and says so; it never reads as a summary.
+#[test]
+fn no_key_gives_the_outline_alone_and_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toml = format!(
+        "[summary]\nbackend = \"remote\"\n[cache]\ndir = \"{}\"\n[read]\nfull_max_tokens = 50\n\
+         [backends.remote]\ntype = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+         model = \"m\"\napi_key_env = \"TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY\"\n",
+        tmp.path().join("cache").display()
+    );
+    let path = tmp.path().join("config.toml");
+    std::fs::write(&path, toml).unwrap();
+    let (config, _) = Config::load(Some(&path)).unwrap();
+    let r = Reader::new(
+        config,
+        BackendRegistry::with_builtins(),
+        Converters::with_builtins(),
+    )
+    .unwrap();
+    let doc = document(tmp.path(), "large.md", 12);
+    let got = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_eq!(got.form, Form::Outline);
+    assert!(got.summary.is_none());
+    assert_eq!(got.outline.as_ref().unwrap().len(), 12);
+    let reason = got.reason.unwrap();
+    assert_eq!(reason.kind, "backend_failed");
+    assert!(
+        reason.message.contains("missing API key"),
+        "{}",
+        reason.message
+    );
+}
+
+#[test]
+fn paths_outside_the_roots_are_refused_symlinks_included() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("index");
+    std::fs::create_dir(&root).unwrap();
+    let inside = document(&root, "in.md", 1);
+    let outside = document(tmp.path(), "out.md", 1);
+    let link = root.join("link.md");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let roots = vec![root.clone()];
+    assert!(check_roots(&inside, &roots).is_ok());
+    for path in [outside.clone(), link, root.join("../out.md")] {
+        let e = check_roots(&path, &roots).unwrap_err();
+        assert_eq!(e.kind(), "outside_root", "{}", path.display());
+    }
+    // A sibling directory sharing the root's name prefix is outside too.
+    let sibling = tmp.path().join("index-other");
+    std::fs::create_dir(&sibling).unwrap();
+    let e = check_roots(&document(&sibling, "x.md", 1), &roots).unwrap_err();
+    assert_eq!(e.kind(), "outside_root");
+    // The reader refuses before it reads anything.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 15_000);
+    let opts = OpenOptions {
+        roots,
+        cached_only: false,
+    };
+    assert_eq!(
+        r.open(&outside, &opts, &no_queue).unwrap_err().kind(),
+        "outside_root"
+    );
+}
+
+#[test]
+fn reader_unavailable_is_its_own_form() {
+    let r = ReadResult::reader_unavailable("/a/b.pdf", "reader_missing", "not on PATH");
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["form"], "reader_unavailable");
+    for key in ["path", "title", "hash", "tokens_est"] {
+        assert!(v.get(key).is_some(), "{key} missing: {v}");
+    }
+    assert_eq!(v["reason"]["kind"], "reader_missing");
+}
+
+/// The CLI: one JSON object, refusals exit 2, and a small read starts no
+/// warm server.
+#[test]
+fn cli_open_serves_small_text_without_a_warm_server_and_refuses_outside_roots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runtime = tmp.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::write(tmp.path().join("config.toml"), "").unwrap();
+    let doc = document(tmp.path(), "small.md", 2);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_trusty-summarizer"))
+            .args(args)
+            .env("TRUSTY_SUMMARIZER_CONFIG", tmp.path().join("config.toml"))
+            .env("TRUSTY_SUMMARIZER_CACHE_DIR", tmp.path().join("cache"))
+            .env("TRUSTY_SUMMARIZER_RUNTIME_DIR", &runtime)
+            .env(
+                "TRUSTY_SUMMARIZER_USAGE_LOG",
+                tmp.path().join("usage.jsonl"),
+            )
+            .output()
+            .unwrap()
+    };
+    let out = run(&["open", doc.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["form"], "full");
+    assert_eq!(v["full_max_tokens"], 15_000);
+    assert!(v["elapsed_ms"].is_u64());
+    assert_eq!(
+        std::fs::read_dir(&runtime).unwrap().count(),
+        0,
+        "open started the warm server"
+    );
+    let other = tmp.path().join("elsewhere");
+    std::fs::create_dir(&other).unwrap();
+    let out = run(&[
+        "open",
+        "--root",
+        other.to_str().unwrap(),
+        doc.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["error"]["kind"], "outside_root");
+    // `size` names the same limit.
+    let out = run(&["size", doc.to_str().unwrap()]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["full_max_tokens"], 15_000);
+    assert_eq!(v["fits"], true);
+}

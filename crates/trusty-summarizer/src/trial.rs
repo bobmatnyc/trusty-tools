@@ -73,7 +73,7 @@ pub struct TextSize {
     pub lines: usize,
     /// Characters of the converted text.
     pub text_chars: usize,
-    /// `ceil(text_chars / 4)`; see [`estimate_tokens`].
+    /// Estimated model tokens; see [`estimate_tokens`].
     pub tokens_est: usize,
 }
 
@@ -86,7 +86,8 @@ impl TextSize {
             bytes,
             lines: LineIndex::new(text).line_count(),
             text_chars,
-            tokens_est: estimate_tokens(text_chars),
+            // #13630: the piece estimate, from the text itself.
+            tokens_est: estimate_tokens(text),
         }
     }
 }
