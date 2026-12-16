@@ -163,7 +163,8 @@ pub struct MissEntry {
     /// Characters of the converted text; null when not known without
     /// converting (a converted format not yet in the cache).
     pub text_chars: Option<usize>,
-    /// `ceil(text_chars / 4)`; null with `text_chars`.
+    /// The piece estimate of the converted text (#13630: no longer
+    /// `ceil(text_chars / 4)`); null with `text_chars`.
     pub tokens_est: Option<usize>,
     /// What was asked.
     pub question: String,

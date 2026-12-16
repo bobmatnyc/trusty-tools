@@ -22,9 +22,12 @@ async fn answering_daemon() -> (MockDaemon, Calls) {
     recording_daemon(|method, _| {
         Ok(match method {
             "search.call_chain" => Value::String("main\n  calls: helper".into()),
-            "search.index.status" => {
-                json!({ "search_capabilities": ["vector", "kg"], "chunk_count": 1 })
-            }
+            // #13630: `root_path` gives `document_read` an index root to scope to.
+            "search.index.status" => json!({
+                "search_capabilities": ["vector", "kg"],
+                "chunk_count": 1,
+                "root_path": env!("CARGO_MANIFEST_DIR"),
+            }),
             "search.health" => json!({ "status": "ok", "version": "9.9.9", "indexes": 1 }),
             _ => json!({ "results": [], "matches": [], "indexes": [], "total": 0 }),
         })
@@ -157,6 +160,13 @@ fn tool_table() -> Vec<(&'static str, Value, Vec<&'static str>)> {
             json!({ "index_id": "demo", "query": "ma" }),
             vec!["search.typeahead"],
         ),
+        // #13630: the scope check reads the pinned index's roots; the read
+        // itself runs the summarizer as a child, not a socket method.
+        (
+            "document_read",
+            json!({ "index_id": "demo", "path": "Cargo.toml" }),
+            vec!["search.index.status"],
+        ),
     ]
 }
 
@@ -182,13 +192,21 @@ async fn every_tool_reaches_its_socket_method() {
     }
     assert_eq!(
         advertised.len(),
-        24,
+        25,
         "the tool count is part of the contract"
     );
 
     for (tool, args, expected) in table {
         let (daemon, calls) = answering_daemon().await;
-        let resp = daemon.server().dispatch(req(tool, args.clone())).await;
+        let mut server = daemon.server();
+        if tool == "document_read" {
+            // #13630: the read is scoped to the session pin only, and a reader
+            // that cannot start answers `reader_unavailable`, a success.
+            server = server
+                .with_pinned_index("demo")
+                .with_summarizer_bin("/nonexistent/trusty-summarizer");
+        }
+        let resp = server.dispatch(req(tool, args.clone())).await;
         assert!(resp.error.is_none(), "{tool} {args}: {:?}", resp.error);
         assert_eq!(methods(&calls), expected, "{tool} {args}");
     }

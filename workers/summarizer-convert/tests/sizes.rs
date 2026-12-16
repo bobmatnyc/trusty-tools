@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
+use trusty_summarizer::tokens::estimate_tokens;
 use trusty_summarizer::{Config, ConvertConfig, Converters};
 
 const REAL: &str = env!("CARGO_BIN_EXE_trusty-summarizer-convert");
@@ -90,6 +91,9 @@ fn size_fields_match_warm_and_no_warm_on_converted_documents() {
         .load_text(&doc, 1 << 20)
         .unwrap();
         let chars = text.chars().count() as u64;
+        // #13630: `tokens_est` is the piece estimate on every path, no longer
+        // chars / 4; every command below must agree with it on the same text.
+        let tokens = estimate_tokens(&text) as u64;
         let bytes = std::fs::metadata(&doc).unwrap().len();
         assert_ne!(chars, bytes, "{name}: text size differs from file size");
 
@@ -106,14 +110,14 @@ fn size_fields_match_warm_and_no_warm_on_converted_documents() {
             let r = lines(&run(args)).remove(0);
             assert_eq!(r["status"], "ok", "{name} {args:?}: {r}");
             assert_eq!(r["text_chars"], chars, "{name} {args:?}");
-            assert_eq!(r["tokens_est"], chars.div_ceil(4), "{name} {args:?}");
+            assert_eq!(r["tokens_est"], tokens, "{name} {args:?}");
             caches.push(r["cache"].as_str().unwrap().to_string());
         }
         assert_eq!(caches, ["miss", "hit", "hit", "disabled"], "{name}");
 
         let s = lines(&run(&["size", doc_s])).remove(0);
         assert_eq!(s["text_chars"], chars, "{name}");
-        assert_eq!(s["tokens_est"], chars.div_ceil(4), "{name}");
+        assert_eq!(s["tokens_est"], tokens, "{name}");
         assert_eq!(s["format"], name.rsplit('.').next().unwrap());
 
         // After a summarize, the cached text gives the miss its size.
@@ -126,7 +130,7 @@ fn size_fields_match_warm_and_no_warm_on_converted_documents() {
         let (before, after) = (&entries[entries.len() - 2], &entries[entries.len() - 1]);
         assert_eq!(before["text_chars"], Value::Null, "{name}");
         assert_eq!(after["text_chars"], chars, "{name}");
-        assert_eq!(after["tokens_est"], chars.div_ceil(4), "{name}");
+        assert_eq!(after["tokens_est"], tokens, "{name}");
         assert_eq!(after["format"], s["format"]);
         assert_eq!(after["converter"], s["converter"]);
     }

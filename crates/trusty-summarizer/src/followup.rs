@@ -146,8 +146,10 @@ pub fn follow_up(text: &str, question: &str, cited: &[Span], opts: FollowUpOptio
         .collect();
     let mut covered = vec![false; n + 1];
     for s in cited {
-        for line in s.start.max(1)..=s.end.min(n) {
-            covered[line] = true;
+        // #13630: fill the cited range as a slice (clippy::needless_range_loop);
+        // `get_mut` yields `None` for an empty or reversed span instead of panicking.
+        if let Some(lines) = covered.get_mut(s.start.max(1)..=s.end.min(n)) {
+            lines.fill(true);
         }
     }
     let mut scored: Vec<(f64, usize, usize)> = Vec::new();

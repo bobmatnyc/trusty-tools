@@ -54,7 +54,8 @@ pub struct UsageEntry {
     pub hash: Option<String>,
     /// Detected format; null when unknown.
     pub format: Option<String>,
-    /// `ceil(text_chars / 4)`; null when the text was not obtained.
+    /// The piece estimate of the converted text (#13630: no longer
+    /// `ceil(text_chars / 4)`); null when the text was not obtained.
     pub tokens_est: Option<usize>,
     /// `read` only: lines printed.
     pub lines_served: Option<usize>,
