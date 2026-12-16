@@ -469,7 +469,6 @@ crates/trusty-mpm/CHANGELOG.md	HOSTNAME	13
 crates/trusty-mpm/CHANGELOG.md	OPERATOR_PATH	1
 crates/trusty-mpm/CHANGELOG.md	ORG_ALIAS	2
 crates/trusty-mpm/CHANGELOG.md	RULING_DATED	16
-crates/trusty-mpm/CHANGELOG.md	SLACK_ID	1
 crates/trusty-mpm/Cargo.toml	RULING_DATED	1
 crates/trusty-mpm/deploy/supervisor/com.trusty.mpm.supervisor.plist	OPERATOR_PATH	1
 crates/trusty-mpm/examples/issue-state/status-lifecycle.yaml	RULING_DATED	1
