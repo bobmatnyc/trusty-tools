@@ -207,6 +207,46 @@ impl Cx<'_> {
         }
     }
 
+    /// Why: the plan's item snapshot is stale by the time a D/A is created; ilio
+    /// may have made and linked that item since (#12294, Architect `05bfbca1fc`).
+    /// What: `open_item_for(ilid, env)`: a fresh [`Cx::dash_items`]; the id of the
+    /// first non-task item whose `il` is `ilid` and whose status is open, else
+    /// `None`. A failed list or undecodable text is `None`, as the script catches
+    /// `RuntimeError` and `ValueError`.
+    /// Test: `ilsync_goldens_replay_against_the_port` (`create-skips-open-twin`).
+    ///
+    /// # Errors
+    /// What the script does not catch: a list that is not a list, an item with no `id`.
+    pub fn open_item_for(&self, ilid: &str) -> Result<Option<Json>, Crash> {
+        let items = match self.dash_items() {
+            Ok(v) => v,
+            // #12294: `except (RuntimeError, ValueError)`; a JSONDecodeError is a ValueError.
+            Err(e)
+                if matches!(
+                    e.class.as_str(),
+                    "RuntimeError" | "json.decoder.JSONDecodeError"
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        for it in &items {
+            let d = super::data(it);
+            if super::sv(d, "il") == Some(ilid)
+                && super::sv(d, "kind") != Some("task")
+                && super::is_in(d, "status", &super::OPEN)
+            {
+                return it
+                    .get("id")
+                    .cloned()
+                    .map(Some)
+                    .ok_or_else(|| Crash::new("KeyError", "'id'"));
+            }
+        }
+        Ok(None)
+    }
+
     /// `archived_task` (`task_kind`) / `archived_item`: the archived entry for `id`, or `None`.
     ///
     /// # Errors

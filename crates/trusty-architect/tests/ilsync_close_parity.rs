@@ -4,7 +4,7 @@
 //! that answers differently from the script leaves a dashboard item open with
 //! the wrong line, or none.
 //! What: `fixtures/ilsync_close/gen.py` ran the frozen `close_task` (freeze
-//! `052219389e`) with `datetime.now` pinned and a scripted dashboard-db. Each
+//! `8f07e79e0f`, #12294) with `datetime.now` pinned and a scripted dashboard-db. Each
 //! case here replays the same answers through a [`DashDb`] fake at the same
 //! time, and must match every call (its arguments and timeout) and the
 //! returned `[(ok, line)]`. A recorded `TimeoutExpired` is replayed with the

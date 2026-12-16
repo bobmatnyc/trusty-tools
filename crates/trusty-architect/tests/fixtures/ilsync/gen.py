@@ -8,7 +8,8 @@ runner on synthetic worlds under one temp dir written as <W>. The runner:
 - swaps the two child scripts for shell stand-ins: `datg.py` -> <W>/datg.sh, `dashboard-db.py` -> <W>/db.sh. Each
   logs its argv (one line per argument) and DASHBOARD_ROOT to <W>/calls.log, then answers from the world's files
   (`show` cats the ledger file, `archive-show` greps archive.jsonl, `list items` cats <DASHBOARD_ROOT>/items.json,
-  `create` numbers its items N1, N2, ...). A `<proj>/<verb>.fail` or `<W>/db-<verb>.fail` file fails that call;
+  `create` numbers its items N1, N2, ...; with <W>/db.list2 present, every `list items` after the first cats it,
+  the store as another writer left it). A `<proj>/<verb>.fail` or `<W>/db-<verb>.fail` file fails that call;
   <W>/db.conflicts holds how many updates answer a version conflict (exit 3) first;
 - passes the made-up ledger code PREFIX as the default of every `prefix` / `goal_prefix` parameter (PREFIXED), so
   `main` runs on it as the port runs with `Deps::prefix`; new_decision's literal default goal is written <DEFAULT_GOAL>;
@@ -120,7 +121,9 @@ verb=
 for a in "$@"; do case "$a" in list|create|update) verb=$a; break ;; esac; done
 if [ -f "$W/db-$verb.fail" ]; then echo "warning: item has no task" >&2; echo "dashboard-db: invalid_argument: refused é" >&2; exit 1; fi
 case "$verb" in
-list) cat "$DASHBOARD_ROOT/items.json" ;;
+list)
+  if [ -f "$W/db.list2" ]; then if [ -f "$W/db.listed" ]; then cat "$W/db.list2"; exit 0; fi; : > "$W/db.listed"; fi
+  cat "$DASHBOARD_ROOT/items.json" ;;
 create) n=$(cat "$W/db.n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$W/db.n"; echo "{\"id\": \"N$n\", \"version\": 1}" ;;
 update)
   if [ -f "$W/db.conflicts" ]; then c=$(cat "$W/db.conflicts"); if [ "$c" -gt 0 ]; then echo $((c - 1)) > "$W/db.conflicts"; echo "dashboard-db: conflict: if_version is stale" >&2; exit 3; fi; fi
@@ -343,6 +346,9 @@ CASES = [
      [IL_ARGS + ["--override-pm"]]),
     ("only-one-task", {}, {}, [IL_ARGS + ["--only", "zq-T01"], IL_ARGS + ["--only", "zq-T01", "--dry-run"]]),
     ("only-write-fails", {"db-update.fail": ""}, {}, [IL_ARGS + ["--only", "zq-T01"]]),
+    # #12294 (Architect 05bfbca1fc): another writer opened an item for zq-D01 after the plan's read; the create is skipped.
+    ("create-skips-open-twin", {"db.list2": dumps(DASH + [it("D90", kind="decision", il="zq-D01", status="open",
+                                                             title="Pick a widget colour")])}, {}, [IL_ARGS]),
     ("pm-sweep-schedule", dict(PM_FILES, **{"local/il-schedule.json": json.dumps(SCHEDULE)}), {},
      [IL_ARGS + PM + ["--dry-run"]]),
     ("pm-sweep-cut-title", dict(PM_FILES, **{"pms/acme/alpha/.trusty-mpm/datg/state.json": dumps(CUT_ALPHA)}), {},
