@@ -24,7 +24,6 @@ use super::super::graceful_bootstrap::{
 use super::super::python_rearm::drive_python_lifecycle;
 use super::super::swap_back_watchdog::SwapBackOps;
 use super::*;
-use crate::core::Embedder as _;
 use crate::service::embedder_supervisor::{LazyEmbedderHandle, SupervisorConfig};
 
 /// The watchdog poll interval the tests drive.
