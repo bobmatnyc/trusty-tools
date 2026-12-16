@@ -181,7 +181,7 @@ fn replay_13005(gap: i64, metrics: bool) -> Vec<String> {
 
 /// Why: #13005 gap 1: `ilio.py` prints every grammar reject and then the planning
 /// lines (`check_all`), not only the first grammar reject.
-/// What: the gap-1 cases of `reject_parity_13005.json` (`generate_13005.py`, freeze `2b2096bf06`).
+/// What: the gap-1 cases of `reject_parity_13005.json` (`generate_13005.py`, freeze `8f07e79e0f`).
 /// Test: this test.
 #[test]
 fn check_prints_every_grammar_reject_and_the_planning_lines() {
