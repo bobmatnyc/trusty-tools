@@ -75,8 +75,11 @@ fn decision(i: &Json, il: Option<&Json>) -> Json {
 
 fn decision_with(i: &Json, prefix: &str, il: Option<&Json>) -> Json {
     let mut warn = String::new();
-    new_decision(i, prefix, il, &mut warn).expect("new_decision")
+    new_decision(i, prefix, il, None, STAMP, &mut warn).expect("new_decision")
 }
+
+/// The `now_utc()` every doc built here is stamped with.
+const STAMP: &str = "2026-10-17T06:00:00Z";
 
 // ---- class Plan ----
 
@@ -278,7 +281,7 @@ fn test_creates_skip_linked_titled_and_closed() {
         dash("D8", Some("zq-D04"), "finished", "open"),
     ];
     let (creates, closes) =
-        plan_items(&dec_il(), &items, &mut none, PREFIX, NOW).expect("plan_items");
+        plan_items(&dec_il(), &items, &mut none, PREFIX, NOW, &[]).expect("plan_items");
     assert_eq!(sorted_ids(&creates), ["zq-A01", "zq-D01"]);
     let got: Vec<(String, String)> = closes
         .iter()
@@ -293,7 +296,8 @@ fn test_existing_il_link_is_not_recreated() {
         dash("D7", Some("zq-D01"), "pick", "open"),
         dash("D6", None, "hand made", "open"),
     ];
-    let (creates, _) = plan_items(&dec_il(), &items, &mut none, PREFIX, NOW).expect("plan_items");
+    let (creates, _) =
+        plan_items(&dec_il(), &items, &mut none, PREFIX, NOW, &[]).expect("plan_items");
     assert_eq!(sorted_ids(&creates), ["zq-A01"]);
 }
 
@@ -397,6 +401,160 @@ fn test_warning_is_not_an_error() {
     assert_eq!(real_error("warning: only a warning"), "");
 }
 
+// ---- class Prior (7f06bcbfe9: every card explained, no answered question asked again) ----
+
+const ASKED_TITLE: &str = "Backup: delete the superseded and partial objects it left behind?";
+
+fn asked() -> Json {
+    j(&format!(
+        r#"{{"id": "zq-Djc", "kind": "question", "status": "open", "goal": "zq-G05", "title": "{ASKED_TITLE}",
+        "opts": [{{"l": "Delete all listed", "rec": true}}, {{"l": "Keep everything"}}]}}"#
+    ))
+}
+
+fn full_text() -> String {
+    "The list comes from the worker's receipt. ".repeat(6)
+}
+
+/// The owner's answered card of [`asked`], as the pruned archive keeps it.
+fn prior_card() -> Json {
+    j(&format!(
+        r#"{{"il": "zq-Djc", "kind": "decision", "status": "answered", "answer": "Delete all listed (Recommended)",
+        "detail": "{}", "title": "{ASKED_TITLE}", "summary": "s", "created": "2026-12-11T15:10:43Z",
+        "options": [{{"label": "Delete all listed (Recommended)", "desc": "I check each replacement first.", "recommended": true}},
+                    {{"label": "Keep everything", "desc": "Nothing is deleted.", "recommended": false}}]}}"#,
+        full_text()
+    ))
+}
+
+fn with(mut v: Json, pairs: &[(&str, Json)]) -> Json {
+    for (k, x) in pairs {
+        v.set(k, x.clone());
+    }
+    v
+}
+
+/// Error arm of the skip branch: without the card the item is created; with it, it is not.
+#[test]
+fn test_answered_prior_card_blocks_the_create() {
+    let il = j(&format!(r#"{{"items": [{}]}}"#, asked().dump()));
+    let (creates, _) = plan_items(&il, &[], &mut none, PREFIX, NOW, &[]).expect("plan_items");
+    assert_eq!(ids(&creates), ["zq-Djc"]);
+    let cards = [prior_card()];
+    let (creates, _) = plan_items(&il, &[], &mut none, PREFIX, NOW, &cards).expect("plan_items");
+    assert!(creates.is_empty(), "an answered question was asked again");
+}
+
+#[test]
+fn test_same_id_is_not_the_same_question() {
+    let il = j(&format!(r#"{{"items": [{}]}}"#, asked().dump()));
+    let cards = [
+        with(
+            prior_card(),
+            &[
+                ("selftest", true.into()),
+                ("title", "selftest canary 1795168504".into()),
+            ],
+        ),
+        with(
+            prior_card(),
+            &[(
+                "title",
+                "Port: read time zones with our own small reader, or add a library?".into(),
+            )],
+        ),
+        with(
+            prior_card(),
+            &[("answer", "".into()), ("status", "done".into())],
+        ),
+    ];
+    let (creates, _) = plan_items(&il, &[], &mut none, PREFIX, NOW, &cards).expect("plan_items");
+    assert_eq!(ids(&creates), ["zq-Djc"]);
+    let reworded = [with(
+        prior_card(),
+        &[(
+            "title",
+            "Backup: delete the superseded and the partial objects it left behind on the host?"
+                .into(),
+        )],
+    )];
+    let (creates, _) = plan_items(&il, &[], &mut none, PREFIX, NOW, &reworded).expect("plan_items");
+    assert!(creates.is_empty());
+}
+
+#[test]
+fn test_unanswered_prior_text_and_options_carry_over() {
+    let prior = with(
+        prior_card(),
+        &[("answer", "".into()), ("status", "done".into())],
+    );
+    let mut warn = String::new();
+    let d = new_decision(&asked(), PREFIX, None, Some(&prior), STAMP, &mut warn).expect("doc");
+    assert_eq!(d.s("detail"), full_text().trim());
+    let got: Vec<(&str, &str)> = d
+        .arr("options")
+        .iter()
+        .map(|o| (o.s("label"), o.s("desc")))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "Delete all listed (Recommended)",
+                "I check each replacement first."
+            ),
+            ("Keep everything", "Nothing is deleted.")
+        ]
+    );
+    assert_eq!((d.s("summary"), d.s("status")), ("s", "open"));
+    assert!(d.get("brief_request").is_none());
+}
+
+/// Error arm of the downgrade branch: a card with no explanation never reaches the owner's open
+/// list, and no text on it sends the owner anywhere.
+#[test]
+fn test_no_text_goes_to_the_architect_not_to_the_owner() {
+    let action = with(
+        asked(),
+        &[
+            ("id", "zq-A09".into()),
+            ("kind", "action".into()),
+            ("opts", Json::Arr(Vec::new())),
+        ],
+    );
+    for ask in [asked(), action] {
+        let d = decision(&ask, None);
+        assert_eq!(d.s("status"), "brief_pending", "{}", d.dump());
+        let req = d.get("brief_request").expect("brief_request");
+        assert_eq!((req.s("at"), req.s("by")), (STAMP, "il-sync"));
+        let mut shown = d.clone();
+        shown.remove("il");
+        let blob = shown.dump().to_lowercase();
+        for bad in [
+            "ask the owner",
+            "mirrored from",
+            "no longer explanation",
+            "intent ledger",
+            "ledger item",
+        ] {
+            assert!(!blob.contains(bad), "{bad}: {blob}");
+        }
+    }
+}
+
+#[test]
+fn test_pm_decision_with_no_text_goes_to_the_architect() {
+    let pm = j(
+        r#"{"id": "zq-D66", "kind": "question", "status": "open", "title": "prune cadence",
+        "opts": [{"l": "a"}, {"l": "b"}]}"#,
+    );
+    let d = new_pm_decision(&pm, "tm-x", "x/y", STAMP)
+        .expect("ok")
+        .expect("doc");
+    assert_eq!(d.s("status"), "brief_pending");
+    assert!(!d.dump().to_lowercase().contains("ask the owner"));
+}
+
 // ---- class PmSweep (the planner half; the sweeps are in ilsync_e2e.rs) ----
 
 const PM_NOW: f64 = 1_800_000_000.0;
@@ -456,7 +614,7 @@ fn test_cited_id_match_is_exact() {
 #[test]
 fn test_shapes() {
     let pm = pm();
-    let d = new_pm_decision(&pm.arr("items")[0], "tm-widget-01", "acme/widgets")
+    let d = new_pm_decision(&pm.arr("items")[0], "tm-widget-01", "acme/widgets", STAMP)
         .expect("ok")
         .expect("doc");
     assert_eq!(
@@ -472,7 +630,7 @@ fn test_shapes() {
     let want =
         [("b (Recommended)", true), ("a", false), ("c", false)].map(|(l, r)| (l.to_owned(), r));
     assert_eq!(options(&d), want);
-    let b = new_pm_decision(&pm.arr("items")[7], "tm-x", "x/y")
+    let b = new_pm_decision(&pm.arr("items")[7], "tm-x", "x/y", STAMP)
         .expect("ok")
         .expect("doc");
     assert_eq!(
@@ -480,13 +638,13 @@ fn test_shapes() {
         ("blocker", false)
     );
     assert!(
-        new_pm_decision(&pm.arr("items")[1], "tm-x", "x")
+        new_pm_decision(&pm.arr("items")[1], "tm-x", "x", STAMP)
             .expect("ok")
             .is_none()
     );
     let mut full = pm.arr("items")[0].clone();
     full.set("text", "the full proposal");
-    let doc = new_pm_decision(&full, "tm-x", "x")
+    let doc = new_pm_decision(&full, "tm-x", "x", STAMP)
         .expect("ok")
         .expect("doc");
     assert!(

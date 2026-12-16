@@ -93,10 +93,13 @@ pub fn recent_close(d: &Json, now: f64) -> bool {
         .any(|t| (now - t).abs() <= TITLE_WINDOW_S)
 }
 
-/// Why: an open IL question or action gets one dashboard item, unless one exists by link or title.
-/// What: `plan_items(il, items, il_project, now)`: `(creates, closes)`; a
-/// closed item still counts by its `il`, and a recently closed one by its title.
-/// Test: `test_creates_skip_linked_titled_and_closed`, `test_existing_il_link_is_not_recreated`.
+/// Why: an open IL question or action gets one dashboard item, unless one exists by link or
+/// title, or the owner already answered the same question on a card since pruned.
+/// What: `plan_items(il, items, il_project, now, cards)`: `(creates, closes)`; a
+/// closed item still counts by its `il`, and a recently closed one by its title;
+/// an item whose [`super::prior::find_prior`] card in `cards` has an answer is not created.
+/// Test: `test_creates_skip_linked_titled_and_closed`, `test_existing_il_link_is_not_recreated`,
+/// `test_answered_prior_card_blocks_the_create`, `test_same_id_is_not_the_same_question`.
 ///
 /// # Errors
 /// An item without a usable version.
@@ -106,6 +109,7 @@ pub fn plan_items(
     archived: &mut Archived<'_>,
     prefix: &str,
     now: f64,
+    cards: &[Json],
 ) -> Result<(Vec<Json>, Vec<Close>), Crash> {
     let (pd, pa) = (format!("{prefix}D"), format!("{prefix}A"));
     let live = Live::new(il.arr("items"), &[pd.clone(), pa.clone()]);
@@ -166,6 +170,8 @@ pub fn plan_items(
                 && !truthy(i, "dash")
                 && !by_il.contains(sv(i, "id").unwrap_or(""))
                 && !titles.contains(&title_of(i))
+                // See 7f06bcbfe9: a question answered on a pruned card is not asked again.
+                && !super::prior::answered(i, cards)
         })
         .cloned()
         .collect();

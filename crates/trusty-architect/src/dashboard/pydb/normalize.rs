@@ -48,8 +48,9 @@ fn setdefault(p: &mut Vec<(String, PyValue)>, k: &str, v: PyValue) {
 /// What: `default_item_fields(prefix, data)`: `context` stored as `detail`,
 /// `kind` from the prefix, `status` open, `created` now; a T task needs
 /// `instruction` and `done_when`, a D item a `detail` of [`DETAIL_MIN`]
-/// characters. A non-dict passes unchanged.
-/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-items`).
+/// characters unless its status is `brief_pending`. A non-dict passes unchanged.
+/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-items`),
+/// `a_brief_pending_d_needs_no_detail_at_create`.
 pub(crate) fn default_item_fields(ctx: &Ctx, prefix: &str, data: PyValue) -> R<PyValue> {
     let PyValue::Dict(_) = data else {
         return Ok(data);
@@ -82,7 +83,10 @@ pub(crate) fn default_item_fields(ctx: &Ctx, prefix: &str, data: PyValue) -> R<P
             ));
         }
     }
-    if prefix == "D" && strip(&super::text_or(get(&data, "detail"))).chars().count() < DETAIL_MIN {
+    // See 7f06bcbfe9: a `brief_pending` D waits for the Architect's brief, its explanation.
+    let pending = crate::pyval::is_str(get(&data, "status"), "brief_pending");
+    let detail = strip(&super::text_or(get(&data, "detail"))).chars().count();
+    if prefix == "D" && !pending && detail < DETAIL_MIN {
         return refuse(format!(
             "a D item needs `detail` (alias `context`) of at least {DETAIL_MIN} characters: a few plain-language sentences on the decision context"
         ));

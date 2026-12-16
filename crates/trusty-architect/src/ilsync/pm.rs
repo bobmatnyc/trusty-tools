@@ -431,7 +431,7 @@ pub fn pm_sweep(
         for (i, why) in pm_candidates(&pm, items, now, &times, Some(&s.rel)) {
             let id = i.get("id").map_or_else(String::new, Json::py_str);
             let mut alerts = Vec::new();
-            let body = new_pm_decision_with_alerts(&i, &session, &s.rel, &mut alerts)?;
+            let body = new_pm_decision_with_alerts(&i, &session, &s.rel, &cx.now(), &mut alerts)?;
             // #12294: a cut title or a refused field is reported, as at 2b2096bf06.
             for a in &alerts {
                 out.push_str(&format!("pm-sweep ALERT {} {a}\n", s.rel));
