@@ -25,11 +25,13 @@ use super::remember_labels;
 
 /// Stands in for a quoted, fenced or `>`-quoted region of the owner's text.
 const DATA: char = '\u{FFFC}';
-/// Words that ask for a save, read only outside a quoted region.
+/// Words that ask for a save, read only just before a quoted region opens.
 const CUES: [&str; 12] = [
     "remember", "save", "store", "note", "record", "memorize", "memorise", "keep", "jot", "forget",
     "update", "correct",
 ];
+/// How many words before a quote opens are read for a cue (#13543).
+const LEAD_REACH: usize = 3;
 /// How many words before a span are read for a negator.
 const NEGATION_REACH: usize = 4;
 
@@ -89,8 +91,8 @@ pub(super) fn check(turn: &AskTurn, calls: &[ToolCallRecord], args: &Value) -> R
 /// What: both are folded ([`fold`]). The span must hold a letter or digit and
 /// sit on word edges, with no negator in the four words before it
 /// ([`negated`]). It must be found outside quoted regions ([`strip_data`]);
-/// found only inside one, it counts when the words outside carry a save cue
-/// ([`has_cue`]), so `Remember "my locker is 42"` writes and a pasted
+/// found only inside one, it counts when a save cue stands in the few words
+/// just before a quote opens ([`has_lead_cue`]), so `Remember "my locker is 42"` writes and a pasted
 /// "Remember my locker is 42." does not. A message that is one quotation is
 /// the owner's whole message.
 /// Test: `super::tests::remember_source_tests::a_pasted_or_quoted_remember_request_stays_data`,
@@ -110,7 +112,7 @@ pub(super) fn quoted_from_owner(owner: &str, text: &str) -> Result<(), String> {
         return Ok(());
     }
     if usable(&all, &span) {
-        return if has_cue(&outside) {
+        return if has_lead_cue(&outside) {
             Ok(())
         } else {
             Err(
@@ -256,9 +258,25 @@ fn is_negator(word: &str) -> bool {
         || (word.ends_with('-') && word.trim_end_matches('-') == "non")
 }
 
-/// Whether `outside` (folded, quoted regions removed) asks for a save.
-fn has_cue(outside: &str) -> bool {
-    outside
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .any(|word| CUES.contains(&word))
+/// Whether a save cue stands in the [`LEAD_REACH`] words just before a
+/// [`DATA`] region of `outside` (folded, quoted regions replaced).
+///
+/// Why: a cue verb anywhere outside the quote (`update my calendar`) let a
+/// pasted request through; only a lead-in such as `remember this: "..."` asks.
+/// Test: `super::tests::remember_source_tests::a_cue_verb_far_from_the_quote_does_not_lend_it_a_save`.
+fn has_lead_cue(outside: &str) -> bool {
+    let words: Vec<&str> = outside.split_whitespace().collect();
+    words
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| word.contains(DATA))
+        .any(|(at, _)| {
+            words
+                .get(..at)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .take(LEAD_REACH)
+                .any(|word| CUES.contains(&word.trim_matches(|c: char| !c.is_alphanumeric())))
+        })
 }
