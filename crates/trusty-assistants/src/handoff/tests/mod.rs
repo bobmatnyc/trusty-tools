@@ -331,7 +331,12 @@ impl TcClient for FakeTc {
         }
     }
 
-    async fn session_exists(&self, id: &str) -> Result<bool, CallError> {
+    async fn session_exists(
+        &self,
+        id: &str,
+        _project: Option<&Path>,
+        _task: &str,
+    ) -> Result<bool, CallError> {
         self.log.lock().expect("log").push(format!("lookup:{id}"));
         if let Some(e) = self.lookup_fail.lock().expect("fail").pop_front() {
             return Err(e);

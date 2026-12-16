@@ -22,7 +22,8 @@
 //!   before the dispatch and sends it as `managed_session_id`; tcode echoes
 //!   it as the handle and keeps the session, result included, across a
 //!   restart. A replay of a key that is not dispatched reads tcode by that
-//!   id first and runs only when tcode holds no such session.
+//!   id first (`session.status`, then `session.create` in the handoff's
+//!   project) and runs only when tcode holds no run under it.
 //! - `ledger` — the jsonl ledger; `clients` — the client boundary.
 //! - `approvals` — pending proposals and `ta approve` (#12453).
 //! - `architect` — the Architect target, reached only through `ta approve`
@@ -317,14 +318,19 @@ pub enum HandoffError {
         source: std::io::Error,
     },
     /// Nothing was dispatched; a retry with the same key may dispatch.
+    /// #13648: for a key with a stored managed session id, the retry reads
+    /// tcode by that id first and runs only when tcode holds no run.
     #[error("handoff `{key}` to {} failed: {detail}", target.as_str())]
     Failed {
         key: String,
         target: Target,
         detail: String,
     },
-    /// The work may or may not have been dispatched. Never success; the key
-    /// will not dispatch again.
+    /// The work may or may not have been dispatched. Never success. A key
+    /// with no stored managed session id will not dispatch again. #13648: a
+    /// tc key with one is read at tcode by that id on a retry with the same
+    /// key: a run there is recorded as dispatched, and only an id with no
+    /// run is run, under the same id.
     #[error(
         "handoff `{key}` to {}: outcome_unknown — {detail}; check the target before retrying with a new key",
         target.as_str()
@@ -445,16 +451,22 @@ pub async fn handoff_with_proof(
         // before #13648) keeps the unmanaged path.
         managed = entry.managed_session_id;
         if let Some(id) = &managed {
-            // #13648: read first. tcode adopts a known managed id and would
-            // start a second run on it.
-            adopted = clients.tc.session_exists(id).await.map_err(|e| {
-                let (CallError::NotSent(detail) | CallError::Unknown(detail)) = e;
-                HandoffError::Failed {
-                    key: key.clone(),
-                    target,
-                    detail,
-                }
-            })?;
+            // #13648: read first, and it must stay: tcode's `task.run` on a
+            // Finished managed session adopts it and starts a SECOND run.
+            let failed = |detail| HandoffError::Failed {
+                key: key.clone(),
+                target,
+                detail,
+            };
+            let project = project_dir(home).map_err(|e| failed(e.to_string()))?;
+            adopted = clients
+                .tc
+                .session_exists(id, project.as_deref(), &args.task)
+                .await
+                .map_err(|e| {
+                    let (CallError::NotSent(detail) | CallError::Unknown(detail)) = e;
+                    failed(detail)
+                })?;
         }
     } else if target == Target::Tc {
         // #13648: minted once per key, before the intent is written.
@@ -475,6 +487,17 @@ pub async fn handoff_with_proof(
             dispatch(home, &ledger, &clients, args, proof, managed.as_deref()).await
         }
     };
+    // #13648: tcode answered under another id; keep it as the handle.
+    if let (Ok((handle, _)), Some(id), false) = (&result, &managed, adopted)
+        && handle != id
+    {
+        tracing::warn!(
+            key = %key,
+            handle = %handle,
+            "tcode answered task.run under another session id than managed session `{id}`; \
+             this tcode is too old to honour managed_session_id (#13648)"
+        );
+    }
     let outcome = match result {
         Ok((handle, tm_session)) => Outcome::Dispatched { handle, tm_session },
         Err(CallError::NotSent(error)) => Outcome::Failed { error },

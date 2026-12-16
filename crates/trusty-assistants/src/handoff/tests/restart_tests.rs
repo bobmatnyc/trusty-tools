@@ -24,7 +24,8 @@ use super::super::status::{
     LiveTargets, StatusQuery, has_no_result, is_state_unavailable, render_result, status,
 };
 use super::super::{
-    Clients, HandoffArgs, HandoffError, HandoffReport, StdioTm, Target, UdsTc, handoff,
+    CallError, Clients, HandoffArgs, HandoffError, HandoffReport, StdioTm, Target, TcClient, UdsTc,
+    handoff,
 };
 use super::{FakeArchitect, FakeTm, home};
 use crate::ask::threads::ThreadRef;
@@ -341,4 +342,10 @@ async fn another_status_error_is_not_sent_and_runs_nothing() {
     let err = run(&home, &tcode.client()).await.expect_err("refused");
     assert!(matches!(err, HandoffError::Failed { .. }), "{err}");
     assert_eq!(tcode.log(), vec![format!("session.status:{MANAGED}")]);
+    let direct = tcode
+        .client()
+        .session_exists(MANAGED, None, TASK)
+        .await
+        .expect_err("not sent");
+    assert!(matches!(direct, CallError::NotSent(_)), "{direct:?}");
 }

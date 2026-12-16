@@ -171,12 +171,20 @@ async fn uds_tc_failures_are_never_a_handle() {
 async fn uds_tc_reads_a_managed_session_and_names_a_memory_refusal() {
     let found = uds_mock::spawn(uds_mock::always(json!({"status": "finished"}))).await;
     let tc = UdsTc::new(found.socket());
-    assert_eq!(tc.session_exists(MANAGED).await, Ok(true));
-    let missing =
-        uds_mock::spawn(|_, _| Box::pin(async { Err(RpcError::new(-32007, "session_not_found")) }))
-            .await;
+    assert_eq!(tc.session_exists(MANAGED, None, "x").await, Ok(true));
+    // #13648: `-32007` is followed by `session.create`; `created` is no run.
+    let missing = uds_mock::spawn(|method, _| {
+        let answer = match method {
+            "session.create" => Ok(json!({"id": MANAGED, "status": "created"})),
+            _ => Err(RpcError::new(-32007, "session_not_found")),
+        };
+        Box::pin(async move { answer })
+    })
+    .await;
     assert_eq!(
-        UdsTc::new(missing.socket()).session_exists(MANAGED).await,
+        UdsTc::new(missing.socket())
+            .session_exists(MANAGED, None, "x")
+            .await,
         Ok(false)
     );
     let down = uds_mock::spawn(|_, _| {
@@ -185,7 +193,9 @@ async fn uds_tc_reads_a_managed_session_and_names_a_memory_refusal() {
     .await;
     let tc = UdsTc::new(down.socket());
     for err in [
-        tc.session_exists(MANAGED).await.expect_err("read refused"),
+        tc.session_exists(MANAGED, None, "x")
+            .await
+            .expect_err("read refused"),
         tc.task_run("x", None, Some(MANAGED))
             .await
             .expect_err("run refused"),
