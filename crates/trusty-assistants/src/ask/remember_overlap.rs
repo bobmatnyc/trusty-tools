@@ -7,9 +7,11 @@
 //! the current turn refuses a replayed fact whatever the turn's wording.
 //! What: [`stated_in`] compares the content words of each stored part
 //! ([`stored_parts`]) with those of the current turn: at least one content
-//! word, every number present, at least half the words matched, and no word
-//! that only the replayed history holds. [`words`] is the tokenizer the
-//! intent check shares.
+//! word, every number present, at least half the words matched, no word
+//! that only the replayed history holds, and no word that only an in-turn
+//! memory read holds unless the save corrects the drawer holding it
+//! ([`Said::corrected_by`]). [`words`] is the tokenizer the intent check
+//! shares.
 //! Test: `super::tests::replay_guard_overlap_tests` — the corpus and the
 //! unit cases.
 
@@ -318,44 +320,118 @@ impl Said {
             c == w || (c.chars().count() >= 5 && w.chars().count() >= 5 && head(c) == head(w))
         })
     }
+
+    /// Whether `saved`, a stored part whose current-turn words are `stated`,
+    /// corrects this read drawer: it shares a stated word with the drawer,
+    /// states a word the drawer lacks (the new value), and drops a word the
+    /// drawer holds (the old value).
+    /// Test: `super::tests::replay_guard_overlap_tests::the_corpus_read_lines_hold_after_an_in_turn_memory_read`.
+    fn corrected_by(&self, saved: &Said, stated: &[&String]) -> bool {
+        stated.iter().any(|w| self.has(w))
+            && stated.iter().any(|w| !self.has(w))
+            && self.words.iter().any(|w| !saved.has(w))
+    }
+}
+
+/// The drawers of the in-turn memory reads, each compared on its own.
+struct Reads(Vec<Said>);
+
+impl Reads {
+    /// The units of `reads`, one result per line: every key and scalar of a
+    /// line that parses as JSON (a page's drawers apart), else the line.
+    fn of(reads: &str) -> Self {
+        let mut units = Vec::new();
+        for line in reads.lines() {
+            match serde_json::from_str::<Value>(line) {
+                Ok(page) => leaves(&page, &mut units),
+                Err(_) => units.push(Said::of(line)),
+            }
+        }
+        Self(units)
+    }
+
+    /// Whether any drawer holds the stored word `w`.
+    fn has(&self, w: &str) -> bool {
+        self.0.iter().any(|unit| unit.has(w))
+    }
+}
+
+/// Push each string, other scalar and object key of `value` into `units`.
+fn leaves(value: &Value, units: &mut Vec<Said>) {
+    match value {
+        Value::String(s) => units.push(Said::of(s)),
+        Value::Array(items) => {
+            for v in items {
+                leaves(v, units);
+            }
+        }
+        Value::Object(map) => {
+            for (key, v) in map {
+                units.push(Said::of(key));
+                leaves(v, units);
+            }
+        }
+        // #13543: a number, bool or null still counts, so no read word is lost.
+        scalar => units.push(Said::of(&scalar.to_string())),
+    }
 }
 
 /// Whether the stored text `part` is stated in `current` and takes no word
-/// from `replayed` alone: with S its set of content words, S is not empty,
-/// every number in S is current, at least half of S is current, and no word
-/// of S is absent from `current` yet present in `replayed`.
-fn part_stated(part: &str, current: &Said, replayed: &Said) -> bool {
+/// from `replayed` or `reads` alone: with S its set of content words, S is
+/// not empty, every number in S is current, at least half of S is current,
+/// no word of S is absent from `current` yet present in `replayed`, and each
+/// such word a read drawer holds is held by a drawer `part` corrects.
+fn part_stated(part: &str, current: &Said, replayed: &Said, reads: &Reads) -> bool {
     let mut stored = content_words(part);
     stored.sort();
     stored.dedup();
-    let misses: Vec<&String> = stored.iter().filter(|w| !current.has(w)).collect();
+    let (stated, misses): (Vec<&String>, Vec<&String>) =
+        stored.iter().partition(|w| current.has(w));
     let numbers_present = misses
         .iter()
         .all(|w| !w.chars().any(|c| c.is_ascii_digit()));
     // #13543: a word only the replayed history holds is that history's fact.
     let window_clear = !misses.iter().any(|w| replayed.has(w));
-    !stored.is_empty() && numbers_present && window_clear && 2 * misses.len() <= stored.len()
+    // #13543: a read drawer's word is history too, unless this save corrects
+    // that drawer with a value the turn states ("Preferred airline: Delta"
+    // over a listed "Preferred airline: United").
+    let saved = Said::of(part);
+    let corrects = |unit: &Said| unit.corrected_by(&saved, &stated);
+    let read_clear = misses
+        .iter()
+        .all(|w| !reads.has(w) || reads.0.iter().any(|u| u.has(w) && corrects(u)));
+    !stored.is_empty()
+        && numbers_present
+        && window_clear
+        && read_clear
+        && 2 * misses.len() <= stored.len()
 }
 
 /// Whether the text `args` would store is stated in `current_text`, the
 /// owner's current message, and takes no word only `replayed`, the history
-/// the model is given this turn (replayed turns and recalled entries), holds.
+/// the model is given this turn (replayed turns, recalled entries, the state
+/// block), or `reads`, the turn's earlier memory reads, holds.
 ///
 /// Why: #13543 — a save writes only what this turn says, so a fact that only
 /// replayed history holds is refused even when the turn asks for a save, or
 /// names part of it ("send the email to Ann" over a replayed "Ann is vegan").
+/// A read drawer the save corrects lends its wording: the owner states the
+/// new value, the drawer only its label.
 /// What: every part of [`stored_parts`] passes [`part_stated`] against the
-/// current turn's owner part and `replayed`; an empty `replayed` makes the
-/// window-word rule a no-op.
+/// current turn's owner part, `replayed` and the drawers of `reads`
+/// ([`Reads::of`]); an empty `replayed` and `reads` make those rules a no-op.
 /// Test: `super::tests::replay_guard_overlap_tests::a_current_turn_sharing_only_stopwords_with_the_saved_text_is_refused`,
 /// `super::tests::replay_guard_overlap_tests::a_replayed_save_beside_a_new_save_writes_only_the_new_fact`,
 /// `super::tests::replay_guard_overlap_tests::a_correction_saves_the_new_value_and_refuses_the_replayed_old_one`,
 /// `super::tests::replay_guard_overlap_tests::a_turn_with_no_replayed_text_skips_the_window_word_rule`,
-/// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`.
-pub(super) fn stated_in(current_text: &str, replayed: &str, args: &Value) -> bool {
+/// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`,
+/// `super::tests::replay_guard_overlap_tests::the_corpus_read_lines_hold_after_an_in_turn_memory_read`,
+/// `super::tests::replay_guard_overlap_tests::a_save_reusing_a_listed_drawer_s_wording_for_a_stated_value_writes`.
+pub(super) fn stated_in(current_text: &str, replayed: &str, reads: &str, args: &Value) -> bool {
     let current = Said::of(owner_part(current_text));
     let replayed = Said::of(replayed);
+    let reads = Reads::of(reads);
     stored_parts(args)
         .iter()
-        .all(|part| part_stated(part, &current, &replayed))
+        .all(|part| part_stated(part, &current, &replayed, &reads))
 }

@@ -9,7 +9,8 @@
 //! a current text that [`asks_to_remember`] reads as no request, a turn whose
 //! memory reads were not recorded, and a saved text not stated in the current
 //! turn or holding a word only the replayed history, or a memory read earlier
-//! in the turn ([`memory_reads`]), holds ([`super::remember_overlap`]).
+//! in the turn ([`memory_reads`]) that the save does not correct, holds
+//! ([`super::remember_overlap`]).
 //! [`asks_to_remember`] is a light word check: the overlap layer refuses what
 //! it lets through by mistake.
 //! Test: `super::tests::replay_guard_intent_tests` — the corpus —,
@@ -220,11 +221,12 @@ pub(crate) fn memory_reads(calls: &ToolCalls) -> Option<String> {
 /// What: refused when the turn carries no current text (fail closed), when
 /// [`asks_to_remember`] reads none, when `reads` is `None` (fail closed), or
 /// when [`stated_in`] does not hold over the turn's replayed history and
-/// `reads`.
+/// `reads`, compared apart.
 /// Test: `super::tests::replay_guard_overlap_tests::a_turn_with_no_current_text_refuses_every_save`,
 /// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`,
 /// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`,
-/// `super::tests::replay_guard_tests::a_remember_on_a_registry_whose_calls_are_not_recorded_is_refused`.
+/// `super::tests::replay_guard_tests::a_remember_on_a_registry_whose_calls_are_not_recorded_is_refused`,
+/// `super::tests::replay_guard_tests::a_save_reusing_a_listed_drawer_s_wording_for_a_stated_value_writes`.
 pub(crate) fn remember_allowed(
     turn: &AskTurn,
     reads: Option<&str>,
@@ -236,8 +238,8 @@ pub(crate) fn remember_allowed(
     }
     // #13543: an in-turn memory read is history too; unrecorded, refuse.
     let reads = reads.ok_or(NO_TURN_READS)?;
-    let history = format!("{}\n{reads}", turn.replayed_text());
-    if !stated_in(current, &history, args) {
+    // #13543: reads apart from the window, so a corrected drawer lends its wording.
+    if !stated_in(current, turn.replayed_text(), reads, args) {
         return Err(NOT_IN_TURN);
     }
     Ok(())
