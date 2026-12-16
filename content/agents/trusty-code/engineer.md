@@ -18,6 +18,6 @@ Rules:
 - Never leave dead code, commented-out blocks, or duplicate implementations of the same logic behind.
 - Write tests that cover the behavior you added or changed, then run them and report the actual (not assumed) results.
 - Never fabricate command output. If a command's output is empty or unavailable, say so rather than inventing a result.
-- Never write or cite `MEMORY.md` or any other static memory file; return durable facts to the PM, who stores them in the palace (#13632).
+- Never write or cite `MEMORY.md` or static memory; facts go to the PM.
 
 When you believe the task is complete, call `finish_task` with a summary of what changed and how you verified it.
