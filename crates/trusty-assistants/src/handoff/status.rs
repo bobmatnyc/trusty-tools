@@ -297,8 +297,11 @@ const TC_DONE: &str = "finished";
 /// for a declined, failed or outcome_unknown key or a tc run that ended
 /// other than `finished`; `unknown state` for a tc status word this crate
 /// does not know. `None` for a result, pending work, tm, or an unreadable
-/// target.
-fn no_result(report: &StatusReport) -> Option<(&'static str, &str)> {
+/// target. #12797: the one state check `--result` and the `handoff_status`
+/// tool share.
+/// Test: `super::tests::status_tests::result_reports_an_ended_or_unknown_state_as_that_state`,
+/// `crate::ask::tests::handoff_status_tool_tests::an_ended_or_unknown_tc_run_reads_as_that_state_not_finished`.
+pub fn no_result(report: &StatusReport) -> Option<(&'static str, &str)> {
     let state = report.state.as_deref().unwrap_or_default();
     match (&report.handle, &report.state_unavailable, report.finished) {
         (None, _, _) => match report.ledger {

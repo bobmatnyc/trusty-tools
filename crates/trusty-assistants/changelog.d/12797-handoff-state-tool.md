@@ -8,4 +8,9 @@ Added
   once finished, `not finished` while pending, or `no handoff with that key`.
   No session id, socket path or token is shown. It proposes, dispatches and
   writes nothing, so asking twice changes nothing. Only full-scope (owner)
-  turns are offered it; chat, event and unknown-origin turns are not.
+  turns are offered it; chat, event and unknown-origin turns are not. It
+  reports state with the same check as `ta handoff --result`: a declined,
+  failed or `outcome_unknown` key, or a tc run that ended `failed`,
+  `cancelled`, `deadline_exceeded` or `turn_cap_exceeded`, reads `no result`
+  with that state, and a tc status word it does not know reads
+  `unknown state` with the word; never `finished` or `not finished`.

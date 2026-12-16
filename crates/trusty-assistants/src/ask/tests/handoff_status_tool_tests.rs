@@ -281,9 +281,14 @@ fn the_reply_holds_only_plain_words_and_the_result() {
         assert!(!shown.contains("tc-secret-9"), "{shown}");
         assert!(!shown.contains("tcode.sock"), "{shown}");
     }
-    let tm = reply(&report(Dispatched, Some("active"), None, None, None));
+    // #12797: a tm report, not a tc one; an unknown tc word is `unknown state`.
+    let tm = reply(&StatusReport {
+        target: Target::Tm,
+        ..report(Dispatched, Some("active"), None, None, None)
+    });
     assert_eq!(tm["state"], "active");
     assert_ne!(tm["result"], NOT_FINISHED, "tm reports no per-task end");
+    assert_ne!(tm["result"], "unknown state", "{tm}");
     assert_eq!(plain_word("idle"), "idle");
     assert_eq!(plain_word("sess-ID-42"), "unknown");
     assert_eq!(plain_word(""), "unknown");
