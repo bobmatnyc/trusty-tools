@@ -510,3 +510,77 @@ async fn a_parked_index_is_searched_and_reloaded_on_an_ask() {
     assert!(refused.to_string().starts_with(NOT_SEARCHED), "{refused}");
     drop(daemon);
 }
+
+/// An ask that needs documents: a by-title lookup.
+const LOOKUP: &str = "Find my draft by title: Noon Lantern";
+
+/// #13620 H2: a search reply with no `results` list (missing, or not a list)
+/// is a failed search, not zero hits: the search is refused and a by-title
+/// lookup gets the "could not be searched" note, never "not found". An
+/// empty list is still zero hits.
+#[tokio::test]
+async fn a_reply_with_no_results_list_is_a_search_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    let bind_reply = |reply: Value| {
+        let root = okg.clone();
+        let answer: seam::Answer =
+            Arc::new(move |method: &str, _: &Value| -> Result<Value, String> {
+                Ok(if method == "search.index.status" {
+                    json!({ "root_path": &root, "status": "ready" })
+                } else {
+                    reply.clone()
+                })
+            });
+        seam::bind(&okg, Backend::Custom(answer));
+    };
+
+    for reply in [
+        json!({}),
+        json!({ "hits": [] }),
+        json!({ "results": "none" }),
+    ] {
+        bind_reply(reply.clone());
+        let searched = OkgIndex::for_home(&home).search("lantern", TOP_K).await;
+        let refused = searched.expect_err(&format!("{reply} is a failed search"));
+        assert!(refused.to_string().starts_with(NOT_SEARCHED), "{refused}");
+        let (out, _) = after_model(&home, LOOKUP, "I could not open it.", &[]).await;
+        assert_eq!(out.matches(NOT_SEARCHED_NOTE).count(), 1, "{reply}: {out}");
+        assert!(!out.contains("was not found"), "{reply}: {out}");
+    }
+
+    bind_reply(json!({ "results": [] }));
+    let hits = OkgIndex::for_home(&home).search("lantern", TOP_K).await;
+    assert_eq!(hits, Ok(Vec::new()));
+}
+
+/// #13620 M: a search the daemon does not finish within the call timeout is
+/// refused; a by-title lookup gets the note, never "not found", and no hit
+/// file is read.
+#[tokio::test]
+async fn a_search_that_times_out_is_refused_with_the_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    let root = okg.clone();
+    let daemon = crate::uds_mock::spawn(move |method, _| {
+        let status = method == "search.index.status";
+        let root = root.clone();
+        Box::pin(async move {
+            if status {
+                return Ok(json!({ "root_path": root, "status": "ready" }));
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(json!({ "results": [{ "file": "notes/lantern.md" }] }))
+        })
+    })
+    .await;
+    seam::bind(&okg, Backend::Socket(daemon.socket().to_path_buf()));
+
+    let (out, counts) = after_model(&home, LOOKUP, "I could not open it.", &[]).await;
+    assert_eq!(out.matches(NOT_SEARCHED_NOTE).count(), 1, "{out}");
+    assert!(!out.contains("was not found"), "{out}");
+    assert_eq!((counts.stats, counts.head_reads), (0, 0), "{counts:?}");
+    drop(daemon);
+}
