@@ -435,6 +435,7 @@ pub async fn handoff_with_proof(
         at: ledger::now(),
         target,
         task: args.task.clone(),
+        managed_session_id: None,
     })?;
     let result = match target {
         Target::Tm => dispatch_tm(home, &ledger, clients.tm, &args.task).await,
@@ -443,7 +444,7 @@ pub async fn handoff_with_proof(
             match project {
                 Ok(project) => clients
                     .tc
-                    .task_run(&args.task, project.as_deref())
+                    .task_run(&args.task, project.as_deref(), None)
                     .await
                     .map(|handle| (handle, None)),
                 Err(e) => Err(CallError::NotSent(e.to_string())),

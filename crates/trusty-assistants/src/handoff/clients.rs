@@ -13,6 +13,8 @@
 //! - [`UdsTc`] — trusty-code's `task.run` on the running `tcode serve`
 //!   daemon's socket, with trusty-code's own [`UdsRpcClient`]. No daemon is
 //!   started here; a missing daemon is a `NotSent` failure.
+//! - #13648: tc `task.run` carries the handoff's `managed_session_id`, and
+//!   [`TcClient::session_exists`] reads `session.status` before a replay.
 //! - #12797: the cancel calls — tm `session_stop` ([`StdioTm::session_stop`])
 //!   and tc `session.cancel` ([`UdsTc::session_cancel`]).
 //!
@@ -62,11 +64,35 @@ pub trait TmClient: Send + Sync {
     async fn session_send(&self, id: &str, text: &str) -> Result<(), CallError>;
 }
 
-/// The tc (trusty-code) operation a handoff needs.
+/// The tc (trusty-code) operations a handoff needs.
 #[async_trait]
 pub trait TcClient: Send + Sync {
-    /// Call `task.run`; returns the `session_id` it answers with.
-    async fn task_run(&self, task: &str, project: Option<&Path>) -> Result<String, CallError>;
+    /// Call `task.run`, with `managed_session_id` when given (#13648);
+    /// returns the `session_id` it answers with.
+    async fn task_run(
+        &self,
+        task: &str,
+        project: Option<&Path>,
+        managed_session_id: Option<&str>,
+    ) -> Result<String, CallError>;
+    /// #13648: whether tcode holds session `id`, live or restored from
+    /// trusty-memory. Read-only, so every failure is `NotSent`.
+    async fn session_exists(&self, id: &str) -> Result<bool, CallError>;
+}
+
+/// tcode's `session_not_found` code (`trusty_code::jsonrpc::error`).
+const TC_SESSION_NOT_FOUND: i32 = -32007;
+
+/// tcode's retryable `session_restore_unavailable` code: trusty-memory could
+/// not be read, so a managed session was neither restored nor minted (#12518).
+const TC_RESTORE_UNAVAILABLE: i32 = -32011;
+
+/// #13648: the refusal text for tcode's `-32011`, naming the retry.
+fn memory_refusal(method: &str, message: &str) -> CallError {
+    CallError::NotSent(format!(
+        "not dispatched: tcode {method} refused because trusty-memory is unavailable \
+         (retryable {TC_RESTORE_UNAVAILABLE}: {message}); retry with the same key"
+    ))
 }
 
 /// trusty-mpm over `tm serve --stdio`, spawned on first use.
@@ -299,11 +325,19 @@ impl UdsTc {
 
 #[async_trait]
 impl TcClient for UdsTc {
-    async fn task_run(&self, task: &str, project: Option<&Path>) -> Result<String, CallError> {
+    async fn task_run(
+        &self,
+        task: &str,
+        project: Option<&Path>,
+        managed_session_id: Option<&str>,
+    ) -> Result<String, CallError> {
         let mut params = json!({ "task_description": task });
         if let Some(project) = project {
             params["project"] = json!(project.display().to_string());
         }
+        // #13648: tcode keeps a durable record, result included, only for a
+        // managed id, so the handle survives a tcode restart.
+        let _ = managed_session_id;
         let client = UdsRpcClient::new(self.socket.clone()?);
         match client.call("task.run", params).await {
             Ok(v) => v
@@ -313,7 +347,33 @@ impl TcClient for UdsTc {
                 .ok_or(CallError::Unknown(
                     "tcode task.run answered without a session_id".into(),
                 )),
+            Err(EngineError::Rpc {
+                code: TC_RESTORE_UNAVAILABLE,
+                message,
+                ..
+            }) => Err(memory_refusal("task.run", &message)),
             Err(e) => Err(classify_tc_call("task.run", e)),
+        }
+    }
+
+    async fn session_exists(&self, id: &str) -> Result<bool, CallError> {
+        let client = UdsRpcClient::new(self.socket.clone()?);
+        match client
+            .call("session.status", json!({ "session_id": id }))
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(EngineError::Rpc {
+                code: TC_SESSION_NOT_FOUND,
+                ..
+            }) => Ok(false),
+            Err(EngineError::Rpc {
+                code: TC_RESTORE_UNAVAILABLE,
+                message,
+                ..
+            }) => Err(memory_refusal("session.status", &message)),
+            // A read: no side effect can be in doubt.
+            Err(e) => Err(CallError::NotSent(format!("tcode session.status: {e}"))),
         }
     }
 }

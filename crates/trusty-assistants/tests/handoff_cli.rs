@@ -214,10 +214,12 @@ async fn handoff_to_tc_prints_the_handle_once_per_key() {
     );
     let again = tokio::task::block_in_place(|| report(&run(&env)));
     assert_eq!(again["replayed"], true);
-    assert_eq!(
-        *seen.lock().expect("seen"),
-        vec![json!({"task_description": "build it"})]
-    );
+    // #13648: the one `task.run` carries the handoff's managed session id.
+    let seen = seen.lock().expect("seen").clone();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["task_description"], "build it");
+    let managed = seen[0]["managed_session_id"].as_str().unwrap_or_default();
+    assert!(uuid::Uuid::parse_str(managed).is_ok(), "{seen:?}");
     let _ = stop.send(());
     server.await.expect("server");
 }
@@ -649,4 +651,37 @@ async fn handoff_result_exits_3_for_no_result_and_0_for_a_finished_key() {
     assert_eq!(String::from_utf8_lossy(&done.stdout), "changed 2 files\n");
     let _ = stop.send(());
     server.await.expect("server");
+}
+
+/// Why: #13648 — `--result` for a known key whose target cannot be read
+/// printed `state unavailable: …` and exited 0, so a script read it as a
+/// result. It keeps the text and exits 4; `--status` still exits 0.
+/// Test: itself.
+#[test]
+fn handoff_result_exits_nonzero_when_the_state_is_unavailable() {
+    let env = Env::new();
+    let stores = env.home.path().join("trusty-agents/e2e/stores");
+    std::fs::create_dir_all(&stores).expect("stores");
+    let rows = [
+        r#"{"kind":"intent","v":1,"key":"k1","at":"2026-12-01T00:00:00Z","target":"tc","task":"build it"}"#,
+        r#"{"kind":"done","v":1,"key":"k1","at":"2026-12-01T00:00:01Z","result":{"outcome":"dispatched","handle":"tc-sess-7"}}"#,
+    ];
+    std::fs::write(
+        stores.join("handoffs.jsonl"),
+        format!("{}\n", rows.join("\n")),
+    )
+    .expect("ledger");
+
+    // No tcode answers on the socket.
+    let out = env.handoff(&["e2e", "--result", "k1"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with("state unavailable: "), "{text}");
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let status = env.handoff(&["e2e", "--status", "k1"]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
 }
