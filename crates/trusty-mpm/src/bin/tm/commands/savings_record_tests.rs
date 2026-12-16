@@ -85,6 +85,6 @@ fn record_refuses_a_row_it_cannot_write() {
     let dir = tempfile::tempdir().expect("temp dir");
     let ledger = trusty_mpm::core::savings::savings_log_in(dir.path());
     assert!(record(&ledger, &read("r-1", "sideways")).is_err());
-    assert!(record(&ledger, &read("/home/u/notes.md", "summary")).is_err());
+    assert!(record(&ledger, &read("/srv/notes.md", "summary")).is_err());
     assert!(!ledger.exists(), "a refused row writes nothing");
 }
