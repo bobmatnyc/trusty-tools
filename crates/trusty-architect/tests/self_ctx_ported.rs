@@ -208,7 +208,7 @@ fn test_self_ctx_tokens_none_when_only_sdk_cli_transcripts_exist() -> TestResult
 /// the root and the home directory as arguments, so that half is the caller's.
 #[test]
 fn test_default_dir_derives_from_repo_root() {
-    let home = Path::new("/home/u");
+    let home = Path::new("/home/user");
     let root = "/Users/x/trusty-mpm-projects/architect";
     let dir = default_dir(home, root);
     assert_eq!(dir, transcript_dir_for(&projects_dir(home), root));

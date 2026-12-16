@@ -1,0 +1,201 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "c9f26e526474bd815a6c9763f14bb4eb58c06a96",
+  "scripts_tree": "0650c647afb5929966f3ac12b0cd23ad35538e77",
+  "scripts": {
+   "dashboard_store.py": "5a66f48c80f38aa7b325c297b41469e2e20668ac",
+   "dashboard-serve.py": "f1b902f7627c58cd7b1bc139f3b9b0dc493a4f5c",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22"
+  }
+ },
+ "cases": [
+  {
+   "name": "same-key-twice-replays",
+   "steps": [
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z1",
+      "version": 1
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z1",
+      "version": 2,
+      "answer_key": "k-click-1",
+      "answer": "A: Approve"
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z1",
+      "version": 2,
+      "answer_key": "k-click-1",
+      "answer": "A: Approve",
+      "replayed": true
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z1",
+      "version": 2,
+      "answer_key": "k-click-1",
+      "answer": "A: Approve",
+      "replayed": true
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "id": "Z1",
+      "version": 2,
+      "data": {
+       "answer": "A: Approve",
+       "answer_key": "k-click-1",
+       "answered_at": "2026-12-14T15:20:00.000Z",
+       "relayed": false,
+       "relayed_at": "",
+       "status": "answered",
+       "title": "Q"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "different-key-on-a-closed-item-is-409",
+   "steps": [
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z2",
+      "version": 1,
+      "answer_key": "k-other-device",
+      "answer": "B: Reject"
+     }
+    },
+    {
+     "status": 409,
+     "body": {
+      "error": "items/Z2: already answered with answer 'B: Reject'; answer_key k-click-1 not applied",
+      "code": "conflict"
+     }
+    },
+    {
+     "status": 409,
+     "body": {
+      "error": "items/Z2: already answered with answer 'B: Reject'; answer_key k-click-1 not applied",
+      "code": "conflict"
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "id": "Z2",
+      "version": 1,
+      "data": {
+       "answer": "B: Reject",
+       "answer_key": "k-other-device",
+       "status": "answered",
+       "title": "Q"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "different-key-on-an-open-item-is-applied",
+   "steps": [
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z3",
+      "version": 1,
+      "answer_key": "k-old",
+      "answer": null
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z3",
+      "version": 2,
+      "answer_key": "k-new",
+      "answer": "A: Approve"
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "id": "Z3",
+      "version": 2,
+      "data": {
+       "answer": "A: Approve",
+       "answer_key": "k-new",
+       "status": "answered",
+       "title": "Q"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a-bad-key-is-400",
+   "steps": [
+    {
+     "status": 200,
+     "body": {
+      "collection": "items",
+      "id": "Z4",
+      "version": 1
+     }
+    },
+    {
+     "status": 400,
+     "body": {
+      "error": "items/Z4: answer_key must be a non-empty string",
+      "code": "invalid_argument"
+     }
+    },
+    {
+     "status": 400,
+     "body": {
+      "error": "items/Z4: answer_key must be a non-empty string",
+      "code": "invalid_argument"
+     }
+    },
+    {
+     "status": 400,
+     "body": {
+      "error": "items/Z4: answer_key must be a non-empty string",
+      "code": "invalid_argument"
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "id": "Z4",
+      "version": 1,
+      "data": {
+       "status": "open",
+       "title": "Q"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

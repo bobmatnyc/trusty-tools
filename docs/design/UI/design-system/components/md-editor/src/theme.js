@@ -55,5 +55,8 @@ export const readViewCss = [
   '.md-read th, .md-read td { border: 1px solid var(--trusty-border); padding: 2px var(--trusty-space-2); text-align: left; }',
   '.md-read th { font-weight: 600; background: var(--trusty-surface-raised); }',
   '.md-read li.md-task { list-style: none; } .md-read li > p { margin: 0; }',
+  // TeX math (math.js): display math scrolls instead of widening the page; a bad formula shows its source.
+  '.md-read .md-math-block { margin: var(--trusty-space-2) 0; overflow-x: auto; }',
+  '.md-read .md-math-error { font-family: var(--trusty-mono); color: var(--trusty-danger); background: var(--trusty-danger-soft); white-space: pre-wrap; }',
   '.md-read blockquote { margin-left: 0; padding-left: var(--trusty-space-2); border-left: 3px solid var(--trusty-border); color: var(--trusty-text-muted); }',
 ].join('\n');

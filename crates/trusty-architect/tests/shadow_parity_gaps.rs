@@ -126,7 +126,8 @@ fn shadow_reads_selftest_and_pm_messages_from_the_live_inbox() -> TestResult {
         .filter(|(k, _, _)| *k == "pm_message")
         .collect();
     assert_eq!(pm.len(), 1, "the held ack never wakes: {kinds:?}");
-    assert_eq!((pm[0].1, pm[0].2), ("tm-b", "done PR#7: merged"));
+    // #13300: the [pm] origin tag comes first, as pm_intake.py renders it.
+    assert_eq!((pm[0].1, pm[0].2), ("tm-b", "[pm] done PR#7: merged"));
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 //! Error types for tmux access and the guarded send path.
 
-use crate::input::InputState;
+use crate::input::{InputState, Recheck};
 
 /// A tmux call that could not run, or ran and failed.
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +66,16 @@ pub enum SendError {
         pane: String,
         /// The input-box state that blocked the send.
         state: InputState,
+    },
+    /// #12301: the caller's reading accepted input, but the re-read just
+    /// before the first key did not (`rc_send_cmd`'s return 2); nothing was
+    /// sent.
+    #[error("skipped the send to {pane}: {reason}")]
+    Changed {
+        /// The pane the keys were meant for.
+        pane: String,
+        /// What the re-read found.
+        reason: Recheck,
     },
     /// The box accepted input, but the tmux call failed.
     #[error(transparent)]

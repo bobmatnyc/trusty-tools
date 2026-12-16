@@ -33,6 +33,8 @@ mod event_turn_tools_tests;
 mod google_writes_tests;
 // #12453: every gworkspace tool runs as the bound account.
 mod gw_scope_tests;
+// #12797: an owner turn reads a keyed handoff's state without dispatching.
+mod handoff_status_tool_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
 mod lemonade_tests;
 // #12830: live-state answers after replayed turns.

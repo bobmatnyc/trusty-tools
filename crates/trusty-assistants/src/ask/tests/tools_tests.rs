@@ -190,6 +190,8 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
     FIND_TOOL_NAME,
+    // #12797: the owner's read of a keyed handoff's state.
+    crate::ask::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.

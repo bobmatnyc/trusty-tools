@@ -308,7 +308,7 @@ pub struct WakeContext<'a> {
     pub messages: Option<&'a Path>,
     /// `alerts.jsonl`, named by the digest's `+N more -> path`.
     pub alerts: Option<&'a Path>,
-    /// The self-clear marker: while it is fresh, no wake is typed (ar-T0c).
+    /// The self-clear marker: while it is fresh, no wake is typed.
     pub suppress: Option<&'a Path>,
     /// `pm-wake-alert.json`: failed wakes counted, a sent one clears it (D39).
     pub wake_alert: Option<&'a Path>,
@@ -421,7 +421,7 @@ pub fn dispatch_wake_with<C: Clock + ?Sized>(
         return "none".to_owned();
     }
     let now = clock.now_unix();
-    // ar-T0c: alerts stay pending; the first wake after the marker carries them.
+    // Alerts stay pending; the first wake after the marker carries them.
     if ctx.suppress.is_some_and(|m| wake_suppressed(m, now)) {
         return "suppressed: self-clear waiting for idle".to_owned();
     }

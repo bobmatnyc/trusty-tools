@@ -5,11 +5,16 @@
 // What: parses with the editor's own GFM parser (`mdParser`) and builds DOM
 // with createElement and textContent only. No HTML string is ever parsed, so
 // raw HTML in the text shows as text. Links and images show their label text;
-// no href or src is set.
+// no href or src is set. TeX math (`$...$`, `$$...$$`, `\(...\)`,
+// `\[...\]`) renders as MathML through the shared `math.js`.
 // Test: `render.test.js`.
 
 import { mdParser } from './markdown.js';
+import { mathSyntax, renderMath } from './math.js';
 import { readViewCss } from './theme.js';
+
+// The read view's parser: the editor's GFM set plus math. The editor keeps `mdParser`.
+const readParser = mdParser.configure(mathSyntax);
 
 const SKIP = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'LinkMark', 'QuoteMark', 'ListMark',
   'TaskMarker', 'StrikethroughMark', 'TableDelimiter', 'CodeInfo', 'LinkReference']);
@@ -49,6 +54,9 @@ function inlineNode(cx, out, n) {
     const span = out.appendChild(cx.doc.createElement('span'));
     span.className = name === 'Link' ? 'md-link' : 'md-image';
     return inline(cx, span, n, open ? open.to : n.from, close ? close.from : n.to);
+  }
+  if (name === 'InlineMath' || name === 'DisplayMath') {
+    return out.append(renderMath(cx.doc, cx.src.slice(n.from, n.to), { display: name === 'DisplayMath' }));
   }
   if (name === 'Autolink') return out.append(cx.src.slice(n.from + 1, n.to - 1));
   if (name === 'Escape') return out.append(cx.src.slice(n.from + 1, n.to));
@@ -119,6 +127,7 @@ function block(cx, out, n) {
   if (heading) return inline(cx, out.appendChild(cx.doc.createElement('h' + heading[1])), n);
   if (name === 'FencedCode' || name === 'CodeBlock') return codeBlock(cx, out, codeText(cx, n));
   if (name === 'Table') return table(cx, out, n);
+  if (name === 'BlockMath') return out.append(renderMath(cx.doc, cx.src.slice(n.from, n.to), { display: true }));
   if (name === 'ListItem') return listItem(cx, out, n);
   if (name === 'HorizontalRule') return out.append(cx.doc.createElement('hr'));
   if (RAW_BLOCKS.has(name)) return codeBlock(cx, out, cx.src.slice(n.from, n.to).replace(/\n$/, ''));
@@ -156,7 +165,7 @@ export function renderMarkdown(out, text) {
     src = src.slice(fm[0].length);
   }
   const cx = { doc, src };
-  for (let c = mdParser.parse(src).topNode.firstChild; c; c = c.nextSibling) block(cx, out, c);
+  for (let c = readParser.parse(src).topNode.firstChild; c; c = c.nextSibling) block(cx, out, c);
 }
 
 function injectStyle(doc) {

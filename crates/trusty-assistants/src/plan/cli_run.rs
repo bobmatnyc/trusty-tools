@@ -38,6 +38,13 @@ fn print_report(report: &TickReport) {
     for error in &report.errors {
         eprintln!("plan store: {error}");
     }
+    // #12797: the finished-handoff turns.
+    for line in &report.handoffs {
+        println!("{line}");
+    }
+    for error in &report.handoff_errors {
+        eprintln!("handoff notify: {error}");
+    }
 }
 
 /// `ta plan tick`. A store that cannot be used is exit 1 after the others ran.
@@ -147,11 +154,16 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
         || "the platform default (TRUSTY_DATA_DIR_OVERRIDE unset)".to_string(),
         |d| d.display().to_string(),
     );
+    // #12797: the tm socket the installer names reaches the runner too.
+    let tm_socket = std::env::var_os(trusty_common::mpm_rpc::TRUSTY_MPM_SOCKET_ENV)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
     let spec = AgentSpec {
         ta,
         assistants_root: agreed_root(&home)?,
         home,
         data_dir,
+        tm_socket,
     };
     let load = flags.has("--load");
     let restart = flags.has("--restart");

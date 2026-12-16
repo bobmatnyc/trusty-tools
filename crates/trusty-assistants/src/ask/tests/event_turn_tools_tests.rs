@@ -30,6 +30,7 @@ use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
 use crate::ask::tasks::TASKS_TOOL_NAME;
+use crate::ask::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use crate::ask::tools::{ToolScope, build_registry_bound, reads_only, scope_for, scope_for_turn};
 use crate::ask::{
     ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin,
@@ -46,6 +47,8 @@ const UNGRANTED: &[&str] = &[
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
     FIND_TOOL_NAME,
+    // #12797: the owner's read of a keyed handoff's state.
+    HANDOFF_STATUS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
@@ -68,6 +71,8 @@ const NEVER_ON_EVENT: &[&str] = &[
     SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    // #12797: an owner-only read of the owner's handoffs.
+    HANDOFF_STATUS_TOOL_NAME,
 ];
 
 /// The read tools a granted `Cli` registry holds over an empty tool set.
@@ -711,7 +716,8 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 /// tools are read-only" line is now "You cannot run commands.", #12795's:
 /// "you cannot edit an existing file" became the `replace` revise sentence,
 /// and #13439's: the memory-wording rule follows the Primary OKG line and
-/// `about_me` is for "memory settings", not "palace";
+/// `about_me` is for "memory settings", not "palace", and #12797's
+/// `handoff_status` passage after the proposal passage;
 /// the pin for `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
@@ -743,6 +749,9 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          the call, tell the user the request is proposed and awaiting their approval, give the \
          `approve_command` it returned, and say you did not do the work yourself. Never say it \
          was handed off.\n\
+         When asked how a proposed or handed-off task stands, call `{HANDOFF_STATUS_TOOL_NAME}` \
+         with its key and give the state and result it returns. It only reads: never propose \
+         the task again to check on it, and never suggest a command for it.\n\
          Earlier turns are a record of what was said then, not current state. To report anything \
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n\

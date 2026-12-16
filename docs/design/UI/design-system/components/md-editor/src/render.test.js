@@ -107,3 +107,39 @@ describe('createMdReadView', () => {
     expect(() => createMdReadView(document.createElement('div'), { value: 1 })).toThrow(TypeError);
   });
 });
+
+describe('createMdReadView math', () => {
+  const MATHML = 'http://www.w3.org/1998/Math/MathML';
+
+  it('renders inline and block TeX as MathML and keeps the surrounding text', () => {
+    const { host } = read(lines(LF, 'Energy $E = mc^2$ holds.', '', '$$', '\\int_0^1 x\\,dx', '$$', '', '| f | g |', '|---|---|', '| $a_1$ | b |', ''));
+    const p = host.querySelector('.md-read > p');
+    expect(p.textContent.startsWith('Energy ')).toBe(true);
+    expect(p.querySelector('span.md-math > math').namespaceURI).toBe(MATHML);
+    expect(p.textContent).not.toContain('$');
+    const block = host.querySelector('.md-read > div.md-math-block > math');
+    expect(block.getAttribute('display')).toBe('block');
+    expect(block.querySelector('msubsup, munderover')).not.toBeNull();
+    expect(host.querySelector('td span.md-math > math')).not.toBeNull();
+    expect(host.querySelector('.md-math-error')).toBeNull();
+    const css = document.head.querySelector('style[data-md-read]').textContent;
+    expect(css).toMatch(/\.md-read \.md-math-error \{[^}]*var\(--trusty-danger\)/);
+  });
+
+  it('keeps an escaped dollar, a code span and a fence as text, not math', () => {
+    const { host } = read(lines(LF, 'Costs \\$5 and `$x$` here.', '', '```', '$$y$$', '```', ''));
+    expect(host.querySelector('math, .md-math')).toBeNull();
+    expect(host.querySelector('p').textContent).toBe('Costs $5 and $x$ here.');
+    expect(host.querySelector('p > code').textContent).toBe('$x$');
+    expect(host.querySelector('pre > code').textContent).toBe('$$y$$');
+  });
+
+  it('shows invalid TeX as source with the error style and renders the rest of the document', () => {
+    const { host, view } = read(lines(LF, 'Bad $\\frac{a$ then good $b$.', '', 'Last paragraph.', ''));
+    const bad = host.querySelector('.md-math-error');
+    expect(bad.textContent).toBe('$\\frac{a$');
+    expect(host.querySelectorAll('math').length).toBe(1);
+    expect(host.querySelectorAll('p')[1].textContent).toBe('Last paragraph.');
+    expect(view.getValue()).toBe(lines(LF, 'Bad $\\frac{a$ then good $b$.', '', 'Last paragraph.', ''));
+  });
+});
