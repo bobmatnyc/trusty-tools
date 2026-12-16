@@ -37,6 +37,7 @@
 //! Test: `super::tests::live_state_tests`, `super::tests::live_state_unit_tests`.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use async_trait::async_trait;
@@ -91,10 +92,18 @@ pub struct ToolCallRecord {
 }
 
 /// The tool calls of one ask turn, in call order; shared with the wrappers.
+/// #13543: the flag says [`logged_into`] records into it ([`ToolCalls::is_logged`]).
 #[derive(Debug, Clone, Default)]
-pub struct ToolCalls(Arc<Mutex<Vec<ToolCallRecord>>>);
+pub struct ToolCalls(Arc<Mutex<Vec<ToolCallRecord>>>, Arc<AtomicBool>);
 
 impl ToolCalls {
+    /// Whether a [`logged_into`] registry records its calls here; false, the
+    /// record stays empty whatever the turn calls (#13543).
+    /// Test: `super::tests::replay_guard_tests::a_remember_on_a_registry_whose_calls_are_not_recorded_is_refused`.
+    pub fn is_logged(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+
     /// Every call recorded so far.
     pub fn snapshot(&self) -> Vec<ToolCallRecord> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -216,6 +225,8 @@ pub fn logged(registry: ToolRegistry) -> (ToolRegistry, ToolCalls) {
 /// holds (#12832 crit 7: `save_markdown` checks what this ask read).
 /// Test: `super::tests::save_markdown_tests::inline_content_for_a_known_document_is_refused`.
 pub fn logged_into(registry: ToolRegistry, calls: ToolCalls) -> ToolRegistry {
+    // #13543: the save guard refuses unless the turn's calls are recorded.
+    calls.1.store(true, Ordering::SeqCst);
     let inner = Arc::new(registry);
     let mut out = ToolRegistry::new();
     for schema in inner.schemas() {

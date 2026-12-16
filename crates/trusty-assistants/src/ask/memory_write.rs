@@ -26,6 +26,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::about_me::AboutTurn;
 use super::config::AskKind;
+use super::live_state::ToolCalls;
 use super::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, plain_error};
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::tools::{ToolScope, scope_for_turn};
@@ -189,13 +190,15 @@ pub(crate) fn write_palace_in(
 }
 
 /// Register `tools`, a subset of [`MEMORY_WRITE_TOOLS`] chosen by
-/// [`tools_for`], for `assistant`, held to `own`.
+/// [`tools_for`], for `assistant`, held to `own`; `calls` is the turn's call
+/// record, which the remember guard reads (#13543).
 /// Test: `super::tests::memory_write_tests::an_owner_channel_turn_remembers_corrects_and_lists_the_new_value`.
 pub(crate) fn register(
     registry: &mut ToolRegistry,
     home: &AssistantHome,
     own: Result<String, String>,
     tools: &[&str],
+    calls: &ToolCalls,
 ) {
     let own = Arc::new(own);
     for name in tools {
@@ -203,6 +206,7 @@ pub(crate) fn register(
             name: (*name).to_string(),
             home: home.clone(),
             own: Arc::clone(&own),
+            calls: calls.clone(),
         }));
     }
 }
@@ -214,6 +218,8 @@ pub struct OwnMemoryTool {
     home: AssistantHome,
     /// The own palace, or why it could not be resolved.
     own: Arc<Result<String, String>>,
+    /// The turn's call record; #13543: the remember guard reads its memory reads.
+    calls: ToolCalls,
 }
 
 #[async_trait]
@@ -243,7 +249,8 @@ impl ToolExecutor for OwnMemoryTool {
     /// `super::tests::replay_guard_tests::a_thread_ask_over_a_past_remember_writes_nothing`,
     /// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`,
     /// `super::tests::replay_guard_tests::an_owner_ask_saving_a_new_fact_writes_it_and_not_the_replayed_one`,
-    /// `super::tests::replay_guard_tests::an_owner_ask_whose_task_uses_a_store_verb_writes_nothing`.
+    /// `super::tests::replay_guard_tests::an_owner_ask_whose_task_uses_a_store_verb_writes_nothing`,
+    /// `super::tests::replay_guard_tests::a_plain_ask_refuses_a_save_of_a_word_only_its_memory_list_result_holds`.
     async fn execute(&self, args: Value) -> ToolResult {
         let turn = AskTurn::current_or(String::new());
         // #12453 M47: checked per call too, as `approval::propose` does.
@@ -252,11 +259,14 @@ impl ToolExecutor for OwnMemoryTool {
             return plain_error(&self.name, NOT_OWNER, detail);
         }
         // #13543: replayed history is no request; only this turn's own text
-        // is, and a save writes only what that text states.
-        if self.name == MEMORY_REMEMBER_TOOL_NAME
-            && let Err(detail) = super::remember_intent::remember_allowed(&turn, &args)
-        {
-            return plain_error(&self.name, REMEMBER_NOT_ASKED, detail);
+        // is, and a save writes only what that text states. A memory read
+        // earlier in the turn is history too; unrecorded, the save is refused.
+        if self.name == MEMORY_REMEMBER_TOOL_NAME {
+            let reads = super::remember_intent::memory_reads(&self.calls);
+            let allowed = super::remember_intent::remember_allowed(&turn, reads.as_deref(), &args);
+            if let Err(detail) = allowed {
+                return plain_error(&self.name, REMEMBER_NOT_ASKED, detail);
+            }
         }
         let own = match self.own.as_ref() {
             Ok(own) => own,

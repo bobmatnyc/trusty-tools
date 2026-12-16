@@ -16,7 +16,7 @@ use super::replay_guard_intent_tests::{Label, both_forms, corpus};
 use crate::ask::owner_turns::AskTurn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::remember_intent::{
-    NO_CURRENT_TEXT, NO_SAVE_ASKED, NOT_IN_TURN, asks_to_remember, remember_allowed,
+    NO_CURRENT_TEXT, NO_SAVE_ASKED, NO_TURN_READS, NOT_IN_TURN, asks_to_remember, remember_allowed,
 };
 use crate::ask::remember_overlap::{content_words, digit_runs, words};
 
@@ -43,7 +43,7 @@ fn allowed(current: &str, text: &str) -> Result<(), &'static str> {
 /// model was replayed `replayed`.
 fn allowed_over(current: &str, replayed: &str, text: &str) -> Result<(), &'static str> {
     let turn = turn(current).with_replayed_text(replayed.to_string());
-    remember_allowed(&turn, &json!({ "text": text }))
+    remember_allowed(&turn, Some(""), &json!({ "text": text }))
 }
 
 /// #13543 criteria 1 and 3: every corpus line holds its labelled layer, with
@@ -133,7 +133,7 @@ fn a_turn_with_no_replayed_text_skips_the_window_word_rule() {
     let bare = turn(current);
     assert_eq!(bare.replayed_text(), "");
     assert_eq!(
-        remember_allowed(&bare, &json!({"text": "Ann is vegan"})),
+        remember_allowed(&bare, Some(""), &json!({"text": "Ann is vegan"})),
         Ok(())
     );
     assert_eq!(
@@ -239,7 +239,30 @@ fn a_greeting_or_connector_before_a_polite_opening_is_not_a_subject() {
 fn a_turn_with_no_current_text_refuses_every_save() {
     let turn = engine_turn("ta-ask:test", Some("Remember my locker is 42."));
     let args = json!({"text": "Locker is 42"});
-    assert_eq!(remember_allowed(&turn, &args), Err(NO_CURRENT_TEXT));
+    assert_eq!(
+        remember_allowed(&turn, Some(""), &args),
+        Err(NO_CURRENT_TEXT)
+    );
+}
+
+/// #13543 fail closed: a turn whose memory reads were not recorded refuses
+/// even a save its current text states; a word only an in-turn read holds is
+/// refused like a replayed one.
+#[test]
+fn unrecorded_or_in_turn_memory_reads_refuse_the_save() {
+    let stated = turn("Remember my locker is 42.");
+    let args = json!({"text": "Locker is 42"});
+    assert_eq!(remember_allowed(&stated, None, &args), Err(NO_TURN_READS));
+    assert_eq!(remember_allowed(&stated, Some(""), &args), Ok(()));
+
+    let task = turn("Forget it, just send the email to Ann.");
+    let vegan = json!({"text": "Ann is vegan"});
+    assert_eq!(remember_allowed(&task, Some(""), &vegan), Ok(()));
+    let read = r#"{"results":[{"drawer_id":"d-1","content":"Ann is vegan"}]}"#;
+    assert_eq!(
+        remember_allowed(&task, Some(read), &vegan),
+        Err(NOT_IN_TURN)
+    );
 }
 
 /// #13543: numbers keep their digits, possessives and plurals fold, and a
@@ -267,7 +290,7 @@ fn the_tokenizer_keeps_numbers_and_folds_possessives() {
 #[test]
 fn text_is_read_before_content_and_context_counts() {
     let t = turn("Remember my locker is 42");
-    let check = |args: Value| remember_allowed(&t, &args);
+    let check = |args: Value| remember_allowed(&t, Some(""), &args);
     assert_eq!(
         check(json!({"text": "Locker is 42", "content": "Ann is vegan"})),
         Ok(())

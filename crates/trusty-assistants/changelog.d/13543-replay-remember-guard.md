@@ -9,8 +9,12 @@ Security
   refused when the turn carries no current text, when its text asks for no
   save, correction or forget, when the saved text's words, and every number
   in it, are not in the message, or when it holds a word that the replayed
-  history or a recalled older turn holds and the message does not ("send the
-  email to Ann" no longer saves a replayed or recalled "Ann is vegan"). The saved text and its context are each
+  history, a recalled older turn, the saved goals and commitments shown to
+  the model, or a memory read earlier in the same turn holds and the message
+  does not ("send the email to Ann" no longer saves a replayed or recalled
+  "Ann is vegan", nor one an open commitment or a `memory_list` or
+  `memory_recall` result holds). A save is also refused when the turn's memory
+  reads cannot be gathered. The saved text and its context are each
   checked on their own. The reply tells the owner to say "remember ..." in
   the message. Text with multibyte punctuation no longer stops the check, and
   a sentence also ends at "…" and at full-width "？", "！", "。" and "；". `memory_forget`, `memory_list` and the tool set a turn is

@@ -27,12 +27,14 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
+use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::digest_kind_tests::{PAST_REMEMBER, saved, seed_past_remember};
 use super::memory_read_tests::assert_plain_error;
 use super::memory_write_tests::{home as memory_home, rows};
 use super::{Scripted, empty_servers, text, tool_call, unbound};
 use crate::ask::about_me::AboutTurn;
+use crate::ask::live_state::logged_into;
 use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::{
     MEMORY_FORGET_TOOL_NAME, MEMORY_LIST_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, MEMORY_WRITE_TOOLS,
@@ -42,7 +44,7 @@ use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::threads::thread_id;
 use crate::ask::tool_fence::fenced_body;
-use crate::ask::tools::build_registry_bound;
+use crate::ask::tools::{AskTools, build_registry_bound};
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
 use crate::lifecycle::agenda;
@@ -468,6 +470,51 @@ async fn a_turn_with_no_current_text_cannot_remember() {
         .await;
     let body = fenced_body(forget.content()).to_lowercase();
     assert!(!body.contains("in this message"), "{}", forget.content());
+}
+
+/// A remember of "Son is Ben" dispatched on `registry` inside an owner
+/// engine turn whose current text is [`CURRENT_REMEMBER`].
+async fn remember_on(registry: &ToolRegistry, socket: &Path) -> ToolResult {
+    let turn = engine_turn("ta-ask:test", None).with_current_text(CURRENT_REMEMBER);
+    let args = json!({"text": "Son is Ben"});
+    let call = in_turn(turn, registry.dispatch(MEMORY_REMEMBER_TOOL_NAME, args));
+    TEST_SOCKET.scope(socket.to_path_buf(), call).await
+}
+
+/// The ask registry of an owner (`cli`) turn of `home`.
+fn owner_tools(home: &AssistantHome) -> AskTools {
+    let owner = AboutTurn {
+        origin: Some(AskOrigin::Cli),
+        ..AboutTurn::default()
+    };
+    build_registry_bound(
+        home,
+        &McpToolSet::default(),
+        unbound(),
+        owner,
+        "ta-ask:test",
+    )
+}
+
+/// #13543 fail closed: a stated remember on a registry whose calls are not
+/// recorded is refused, since its in-turn memory reads cannot be gathered;
+/// the same registry logged into its call record saves it.
+#[tokio::test]
+async fn a_remember_on_a_registry_whose_calls_are_not_recorded_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+
+    let refused = remember_on(&owner_tools(&home).registry, daemon.socket()).await;
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    assert_refused_plainly(refused.content());
+
+    let tools = owner_tools(&home);
+    let logged = logged_into(tools.registry, tools.calls.clone());
+    let written = remember_on(&logged, daemon.socket()).await;
+    assert!(saved(written.content()), "{}", written.content());
+    assert_eq!(texts(&drawers), ["Son is Ben"], "{:?}", rows(&drawers));
 }
 
 /// #13543 criterion 4: a refused remember deletes no drawer and changes no

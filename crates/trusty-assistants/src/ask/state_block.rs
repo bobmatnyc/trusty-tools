@@ -63,6 +63,24 @@ pub fn render(agenda: &Agenda, delegations: &[OpenDelegation]) -> Option<String>
     Some(out)
 }
 
+/// `history`, the save guard's history, followed by the items of `block`,
+/// the turn's state block when it has one.
+///
+/// Why: #13543 — the state block reaches the model in the system message, so
+/// the save guard must treat a word only the state holds as history.
+/// What: appends `block` without [`STATE_HEADER`] and its newline, whose
+/// framing words state no fact, then a newline; `None` returns `history`
+/// unchanged. An unreadable state never gets here: [`for_home`] fails the ask.
+/// Test: `super::tests::replay_guard_tests::a_plain_ask_refuses_a_save_of_a_word_only_its_state_block_holds`.
+pub(crate) fn with_state(mut history: String, block: Option<&str>) -> String {
+    if let Some(block) = block {
+        let items = block.strip_prefix(STATE_HEADER).unwrap_or(block);
+        history.push_str(items.strip_prefix('\n').unwrap_or(items));
+        history.push('\n');
+    }
+    history
+}
+
 fn delegation(d: &OpenDelegation) -> String {
     let status = match &d.status {
         DelegationStatus::Dispatched { handle } => format!("dispatched as {}", quote(handle)),

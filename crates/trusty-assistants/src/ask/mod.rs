@@ -586,9 +586,9 @@ impl AskEngine {
             self.kind,
             &loaded,
         );
-        if let Some(state) = state {
+        if let Some(state) = state.as_deref() {
             system.push_str("\n---\n");
-            system.push_str(&state);
+            system.push_str(state);
         }
         // #12453: the model gets the date and time every turn, after the state
         // block and before recall. #13138: in the profile zone, else host-local.
@@ -625,6 +625,8 @@ impl AskEngine {
         // See #13543: the save guard also reads what the window replays and
         // what the recall block quotes.
         let history = recall::with_recalled(turn_log::replayed_text(window), recalled.as_deref());
+        // #13543: and the state block; an unreadable state failed the ask above.
+        let history = state_block::with_state(history, state.as_deref());
         let ask_turn =
             turn_for(self.home.id(), None, key, question, self.origin).with_replayed_text(history);
         let pending_turn = ask_turn.clone();

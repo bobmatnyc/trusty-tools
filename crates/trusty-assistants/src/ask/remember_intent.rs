@@ -6,9 +6,10 @@
 //! this turn. The engine knows which text is the current turn's own, so a
 //! save runs only when that text asks for one and states what is saved.
 //! What: [`remember_allowed`] refuses, in order, a turn with no current text,
-//! a current text that [`asks_to_remember`] reads as no request, and a saved
-//! text not stated in the current turn or holding a word only the replayed
-//! history holds ([`super::remember_overlap`]).
+//! a current text that [`asks_to_remember`] reads as no request, a turn whose
+//! memory reads were not recorded, and a saved text not stated in the current
+//! turn or holding a word only the replayed history, or a memory read earlier
+//! in the turn ([`memory_reads`]), holds ([`super::remember_overlap`]).
 //! [`asks_to_remember`] is a light word check: the overlap layer refuses what
 //! it lets through by mistake.
 //! Test: `super::tests::replay_guard_intent_tests` — the corpus —,
@@ -19,7 +20,11 @@
 #![deny(clippy::string_slice)]
 
 use serde_json::Value;
+use trusty_code::mcp::composed_name;
 
+use super::live_state::ToolCalls;
+use super::memory_read::{MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_write::MEMORY_LIST_TOOL_NAME;
 use super::owner_turns::{AskTurn, owner_part};
 use super::remember_overlap::{stated_in, words};
 
@@ -68,6 +73,8 @@ pub(super) const NO_CURRENT_TEXT: &str = "refused: the turn carries no current t
 pub(super) const NO_SAVE_ASKED: &str = "refused: the current turn asks for no save";
 /// Detail of a refusal: the saved text is not in the current turn.
 pub(super) const NOT_IN_TURN: &str = "refused: the saved text is not in the current turn";
+/// Detail of a refusal: the turn's memory reads were not recorded (#13543).
+pub(super) const NO_TURN_READS: &str = "refused: the turn's memory reads were not recorded";
 
 /// Whether `word` negates the verb after it: "not", "never", "cannot", or an
 /// "n't" form ("can't", "don't", "won't").
@@ -174,23 +181,63 @@ pub(crate) fn asks_to_remember(text: &str) -> bool {
         })
 }
 
-/// Whether `turn` may run a `memory_remember` call with `args`; the `Err` is
+/// The text every trusty-memory read and own `memory_list` returned earlier
+/// in the turn `calls` records, one result per line; `None` when `calls` is
+/// not recorded ([`ToolCalls::is_logged`]), so the caller refuses.
+///
+/// Why: #13543 — a memory read's result reaches the model as a tool message,
+/// so a fact it returns is history, not the owner's words this turn.
+/// What: the `text` of each record, failed ones too, whose name is
+/// [`MEMORY_LIST_TOOL_NAME`] or a [`MEMORY_READ_TOOLS`] read composed with
+/// [`MEMORY_SERVER`]. Any other tool's result is the turn's own material.
+/// Test: `super::tests::replay_guard_tests::a_plain_ask_refuses_a_save_of_a_word_only_its_memory_list_result_holds`,
+/// `super::tests::replay_guard_tests::a_plain_ask_refuses_a_save_of_a_word_only_its_memory_recall_result_holds`,
+/// `super::tests::replay_guard_tests::a_remember_on_a_registry_whose_calls_are_not_recorded_is_refused`.
+pub(crate) fn memory_reads(calls: &ToolCalls) -> Option<String> {
+    if !calls.is_logged() {
+        return None;
+    }
+    let is_read = |name: &str| {
+        name == MEMORY_LIST_TOOL_NAME
+            || MEMORY_READ_TOOLS
+                .iter()
+                .any(|tool| composed_name(MEMORY_SERVER, tool) == name)
+    };
+    let mut text = String::new();
+    for record in calls.snapshot().iter().filter(|r| is_read(r.name.as_str())) {
+        text.push_str(&record.text);
+        text.push('\n');
+    }
+    Some(text)
+}
+
+/// Whether `turn` may run a `memory_remember` call with `args`, given
+/// `reads`, the turn's earlier memory reads ([`memory_reads`]); the `Err` is
 /// the refusal detail to log.
 ///
 /// Why: #13543 — replayed history is no request; only this turn's own text
 /// is, and a save writes only what that text states.
 /// What: refused when the turn carries no current text (fail closed), when
-/// [`asks_to_remember`] reads none, or when [`stated_in`] does not hold over
-/// the turn's replayed history.
+/// [`asks_to_remember`] reads none, when `reads` is `None` (fail closed), or
+/// when [`stated_in`] does not hold over the turn's replayed history and
+/// `reads`.
 /// Test: `super::tests::replay_guard_overlap_tests::a_turn_with_no_current_text_refuses_every_save`,
 /// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`,
-/// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`.
-pub(crate) fn remember_allowed(turn: &AskTurn, args: &Value) -> Result<(), &'static str> {
+/// `super::tests::replay_guard_tests::a_turn_with_no_current_text_cannot_remember`,
+/// `super::tests::replay_guard_tests::a_remember_on_a_registry_whose_calls_are_not_recorded_is_refused`.
+pub(crate) fn remember_allowed(
+    turn: &AskTurn,
+    reads: Option<&str>,
+    args: &Value,
+) -> Result<(), &'static str> {
     let current = turn.current_text().ok_or(NO_CURRENT_TEXT)?;
     if !asks_to_remember(current) {
         return Err(NO_SAVE_ASKED);
     }
-    if !stated_in(current, turn.replayed_text(), args) {
+    // #13543: an in-turn memory read is history too; unrecorded, refuse.
+    let reads = reads.ok_or(NO_TURN_READS)?;
+    let history = format!("{}\n{reads}", turn.replayed_text());
+    if !stated_in(current, &history, args) {
         return Err(NOT_IN_TURN);
     }
     Ok(())
