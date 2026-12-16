@@ -13,7 +13,8 @@
 //! - the checkout is the one at or above the working directory (the scripts
 //!   use their own location);
 //! - a named verb writes only to [`shadow_dir`] (ilio-stop's files, the
-//!   dedupe state, the live sources' overlay and escalation state); its
+//!   dedupe state, the live sources' overlay and escalation state, the
+//!   footer-cycle counter); its
 //!   ledger apply, model-case tick and dashboard sync do nothing. The router
 //!   passes [`Writes::Live`] (#12599 PR 5, `live_writes`): the files the
 //!   Python writes, at its paths, and the Python children it starts, through
@@ -39,7 +40,9 @@ use crate::hooks::live_sources::{KNOB, LiveDeps, LiveSources, Target};
 use crate::hooks::live_writes::{Effects, Writes};
 use crate::hooks::pending_output::{self, Sources};
 use crate::hooks::py::PyErr;
-use crate::hooks::{HookError, Outcome, dash_footer_stop, ilio_start, ilio_stop, turn_record};
+use crate::hooks::{
+    HookError, Outcome, dash_footer_stop, footer_cycle, ilio_start, ilio_stop, turn_record,
+};
 
 /// The hook names the binary takes, one per ported script.
 pub const HOOKS: [&str; 4] = [
@@ -164,7 +167,7 @@ pub(crate) fn owner(
     }
 }
 
-fn footer(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
+fn footer(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
     let (name, warn) = owner(checkout, deps.env);
     // The footer reads the store only; no kick, no datg runs.
     let kick: Kick = Arc::new(|| Err("the Stop hook never kicks".to_owned()));
@@ -178,11 +181,14 @@ fn footer(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
         kick_timeout: Duration::from_secs(1),
     };
     let line = || footer_line(&o);
+    // The footer-cycle counter, where `writes` says.
+    let cycle = footer_cycle::state_path(checkout, writes);
     let ctx = dash_footer_stop::Context {
         env: deps.env,
         cwd: deps.cwd,
         owner_name: &name,
         footer: &line,
+        cycle: Some(&cycle),
     };
     let mut out = dash_footer_stop::run(stdin, &ctx);
     out.warning = join(warn, out.warning);
@@ -326,7 +332,7 @@ pub(crate) fn outcome(name: &str, stdin: &[u8], deps: &Deps, writes: Writes) -> 
         ("", _) => refused(HookError::Usage(USAGE.to_owned())),
         (_, None) => refused(HookError::NoCheckout(deps.cwd.to_path_buf())),
         ("ilio-start", Some(c)) => ilio_start::run(stdin, deps.env, c),
-        ("dash-footer-stop", Some(c)) => footer(stdin, c, deps),
+        ("dash-footer-stop", Some(c)) => footer(stdin, c, deps, writes),
         ("ilio-stop", Some(c)) => stop(stdin, c, deps, writes),
         (_, Some(c)) => pending(stdin, c, deps, writes),
     }

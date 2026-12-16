@@ -10,6 +10,9 @@
 //! ends in a closed ` ```il ` block, and a reply to a dashboard chat post.
 //! [`run`] is the script's `main`: stdin in, `{"decision": "block",
 //! "reason": ...}` out, and any error prints nothing (fail open).
+//! With [`Context::cycle`] set, a non-owner turn that ends in an il block
+//! is counted ([`footer_cycle`]); every tenth prints `{"systemMessage":
+//! <footer line>}`, which Claude Code shows the user without a second turn.
 //!
 //! Departures from the script, each marked `// #12291:` at its site:
 //! - the chat prefix is `[<owner> chat ` built from [`Context::owner_name`]
@@ -23,12 +26,14 @@
 //!   skips the reminders read the script's `footer(store)` also makes.
 //!
 //! Test: `dash_footer_stop_matches_python_goldens` (tests/hooks_parity.rs),
-//! `tests/hooks_fail_open.rs`.
+//! `tests/hooks_fail_open.rs`, `tests/hooks_footer_cycle.rs`.
 
 use std::path::Path;
 
 use crate::dashboard::pydb::FooterLineError;
+use crate::hooks::footer_cycle::{self, Step};
 use crate::hooks::transcript::{last_assistant_text, last_prompt};
+use crate::hooks::turn_record::owner_prompt;
 use crate::hooks::{HookError, Outcome, hook_object, stdin_text};
 use crate::pyjson_load::PyValue;
 use crate::pystr::{splitlines, strip};
@@ -53,6 +58,8 @@ pub(crate) enum Decision {
     Block(String),
     /// #12291: no owner name configured; pass, and warn once.
     OwnerUnset,
+    /// A counted non-owner il-block turn ([`footer_cycle::advance`]).
+    Cycle(Step),
 }
 
 /// What [`decide`] reads besides the hook payload.
@@ -65,6 +72,9 @@ pub struct Context<'a> {
     pub owner_name: &'a str,
     /// The footer line (`footer_line()`), normally [`crate::dashboard::pydb::footer_line`].
     pub footer: &'a dyn Fn() -> Result<String, FooterLineError>,
+    /// The footer-cycle counter file ([`footer_cycle::state_path`]); `None`
+    /// leaves every il-block turn silent, as the script does.
+    pub cycle: Option<&'a Path>,
 }
 
 impl Context<'_> {
@@ -136,10 +146,14 @@ fn transcript_path(hook: &PyValue, cwd: &Path) -> Result<std::path::PathBuf, Hoo
 /// What: `decide(hook)`: the block reason, or a pass, in the script's order
 /// (flags, headless, empty reply, marker present, trailing il block, chat
 /// post, missing footer). No owner name configured is
-/// [`Decision::OwnerUnset`], tested after the headless check.
+/// [`Decision::OwnerUnset`], tested after the headless check. With
+/// [`Context::cycle`] set, a trailing il block on a non-owner turn
+/// ([`owner_prompt`] false) is [`Decision::Cycle`].
 /// Test: `dash_footer_stop_matches_python_goldens`,
 /// `chat_exemption_needs_an_owner_name`,
-/// `owner_unset_fails_permissive_with_one_warning`.
+/// `owner_unset_fails_permissive_with_one_warning`,
+/// `the_footer_is_delivered_on_every_tenth_non_owner_il_turn`,
+/// `owner_replies_are_unchanged_by_the_cycle`.
 ///
 /// # Errors
 /// Every raise of the script: a payload that is not an object, no string
@@ -172,7 +186,14 @@ pub(crate) fn decide(hook: &PyValue, ctx: &Context) -> Result<Decision, HookErro
         return Ok(stale_footer_reason(&text, ctx)?.map_or(Decision::Pass, Decision::Block));
     }
     if ends_in_il_block(&text) {
-        return Ok(Decision::Pass);
+        let Some(state) = ctx.cycle else {
+            return Ok(Decision::Pass);
+        };
+        // An owner turn stays exempt; only non-owner il-block turns count.
+        if owner_prompt(&last_prompt(&path)?) {
+            return Ok(Decision::Pass);
+        }
+        return footer_cycle::advance(state, || ctx.footer_line()).map(Decision::Cycle);
     }
     // The script reads the prompt before it tests the prefix; its raise counts.
     let prompt = last_prompt(&path)?;
@@ -186,30 +207,45 @@ pub(crate) fn decide(hook: &PyValue, ctx: &Context) -> Result<Decision, HookErro
 /// Why: the hook's whole contract is stdout and exit code.
 /// What: `main()`: parses stdin, [`decide`]s, and prints
 /// `json.dumps({"decision": "block", "reason": reason})` for a reason; any
-/// error prints nothing. Exit is always 0. Nothing is written or sent. No
-/// owner name configured prints nothing and sets [`Outcome::warning`].
+/// error prints nothing. Exit is always 0. Nothing is sent; only the
+/// footer-cycle counter is written. No owner name configured prints nothing
+/// and sets [`Outcome::warning`]. A delivered cycle prints
+/// `{"systemMessage": <footer line>}`; a counter warning rides in
+/// [`Outcome::warning`].
 /// Test: `dash_footer_stop_matches_python_goldens`,
 /// `every_error_arm_prints_nothing_and_exits_zero`,
-/// `owner_unset_fails_permissive_with_one_warning`.
+/// `owner_unset_fails_permissive_with_one_warning`,
+/// `the_footer_is_delivered_on_every_tenth_non_owner_il_turn`,
+/// `a_corrupt_counter_resets_to_zero_and_never_blocks`.
 pub fn run(stdin: &[u8], ctx: &Context) -> Outcome {
     let r = stdin_text(stdin)
         .and_then(hook_object)
         .and_then(|hook| decide(&hook, ctx));
-    let unset = matches!(r, Ok(Decision::OwnerUnset));
+    let mut warning = None;
     let mut out = Outcome::from_result(r.map(|d| match d {
-        Decision::Block(reason) => Some(dumps(
-            &PyValue::Dict(vec![
-                ("decision".into(), PyValue::Str("block".into())),
-                ("reason".into(), PyValue::Str(reason)),
-            ]),
-            None,
-            true,
-        )),
-        Decision::Pass | Decision::OwnerUnset => None,
+        Decision::Block(reason) => Some(object("decision", "block", Some(reason))),
+        Decision::Cycle(Step::Deliver(line, warn)) => {
+            warning = warn;
+            Some(object("systemMessage", &line, None))
+        }
+        Decision::Cycle(Step::Quiet(warn)) => {
+            warning = warn;
+            None
+        }
+        Decision::OwnerUnset => {
+            warning = Some(OWNER_UNSET.to_owned());
+            None
+        }
+        Decision::Pass => None,
     }));
     // #12291: the warning rides beside stdout, never in it.
-    if unset {
-        out.warning = Some(OWNER_UNSET.to_owned());
-    }
+    out.warning = warning;
     out
+}
+
+/// `json.dumps({key: value})`, plus `"reason"` when given, ASCII-escaped.
+fn object(key: &str, value: &str, reason: Option<String>) -> String {
+    let mut pairs = vec![(key.to_owned(), PyValue::Str(value.to_owned()))];
+    pairs.extend(reason.map(|r| ("reason".to_owned(), PyValue::Str(r))));
+    dumps(&PyValue::Dict(pairs), None, true)
 }

@@ -223,6 +223,20 @@ pub fn il_task(text: &str) -> Option<String> {
         .flatten()
 }
 
+/// `owner_turn` of the record: a non-empty prompt that is no automated
+/// bracket or channel line, no `<` or `/` command, no self-clear resume and
+/// no daily reconcile. The footer cycle counts the turns this rejects.
+/// Test: `an_owner_turn_records_only_its_own_tasks`,
+/// `owner_replies_are_unchanged_by_the_cycle`.
+pub(crate) fn owner_prompt(prompt: &str) -> bool {
+    let p = lstrip(prompt);
+    !p.is_empty()
+        && !non_owner(p)
+        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
+            .iter()
+            .any(|s| p.starts_with(s))
+}
+
 /// `summarize(prompt, recs)`: the record fields after `transcript`, in the
 /// script's order; `None` for a turn with no assistant record.
 fn summarize(prompt: &str, recs: &[Value]) -> Result<Option<Vec<(String, Json)>>, String> {
@@ -304,12 +318,7 @@ fn summarize(prompt: &str, recs: &[Value]) -> Result<Option<Vec<(String, Json)>>
             *slot += u.get(name).and_then(Value::as_i64).unwrap_or(0);
         }
     }
-    let p = lstrip(prompt);
-    let owner = !p.is_empty()
-        && !non_owner(p)
-        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
-            .iter()
-            .any(|s| p.starts_with(s));
+    let owner = owner_prompt(prompt);
     let primary = il.or_else(|| tasks.first().cloned());
     let tokens = ["input", "output", "cache_read", "cache_create"]
         .iter()

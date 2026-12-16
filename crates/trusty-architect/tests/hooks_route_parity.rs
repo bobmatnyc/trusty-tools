@@ -15,9 +15,11 @@
 //! the datg spill), writes the files the entry wrote with the same bytes,
 //! and starts the same children (`spawned`, `applied`); with every embedded
 //! rule, the event prints its entries' outputs as one document
-//! (`route::merge`) and writes the union of their files. The one named
-//! difference: the Rust store's writer-class claim lines in
-//! `owner-queue/.lock` (#12029 AC2), which the Python never writes or reads.
+//! (`route::merge`) and writes the union of their files. Two named
+//! differences: the Rust store's writer-class claim lines in
+//! `owner-queue/.lock` (#12029 AC2), which the Python never writes or reads,
+//! and the footer-cycle counter (`footer_cycle::STATE_REL`), which the
+//! Python never keeps; the per-entry test pins the counter on its own.
 //! Test: `every_hook_entry_keeps_its_output_through_its_rule`,
 //! `every_event_prints_its_entries_as_one_document`,
 //! `route_golden_records_its_source`, `route_golden_holds_every_settings_entry`.
@@ -28,6 +30,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use trusty_architect::hooks::footer_cycle::STATE_REL;
 use trusty_architect::hooks::rules::load;
 
 use hooks_support::{entries, fill, golden, routed, text, world};
@@ -106,6 +109,15 @@ fn every_hook_entry_keeps_its_output_through_its_rule() {
                 let want = spill.as_str().map(|s| fill(s, &w));
                 if got != want {
                     misses.push(format!("{name} {id}: spill\n got: {got:?}\nwant: {want:?}"));
+                }
+            }
+            // The footer-cycle counter, the second named difference: only the
+            // non-owner il-block turn is counted.
+            if id == "dash-footer-stop" {
+                let got = std::fs::read_to_string(w.join(STATE_REL)).ok();
+                let want = (name == "stop-poll-valid-block").then(|| "{\"n\": 1}\n".to_owned());
+                if got != want {
+                    misses.push(format!("{name} {id}: counter {got:?}, want {want:?}"));
                 }
             }
             let want = golden_writes(e, &w);

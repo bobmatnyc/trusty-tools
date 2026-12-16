@@ -94,6 +94,7 @@ fn dash_footer_stop_matches_python_goldens() {
             cwd: dir.path(),
             owner_name: OWNER,
             footer: &footer,
+            cycle: None,
         };
         let stdin = case["stdin"].as_str().expect("stdin").replace("<W>", &w);
         let out = dash_footer_stop::run(stdin.as_bytes(), &ctx);
