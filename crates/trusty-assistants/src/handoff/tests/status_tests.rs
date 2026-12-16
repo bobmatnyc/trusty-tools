@@ -194,7 +194,11 @@ async fn a_session_id_is_read_without_any_ledger() {
     };
     let report = status(&home, &query, &reader).await.expect("session");
     assert_eq!(
-        (report.key.as_ref(), report.ledger.as_ref(), report.handle.as_deref()),
+        (
+            report.key.as_ref(),
+            report.ledger.as_ref(),
+            report.handle.as_deref()
+        ),
         (None, None, Some("tm-9"))
     );
     assert_eq!(reader.reads(), vec![(Target::Tm, "tm-9".to_string())]);
