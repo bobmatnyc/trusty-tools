@@ -37,7 +37,7 @@ Ask it for the outline of a 60-page PDF. Run `find` for a term. Then run `read -
 
 In one internal test of 63 questions, it matched full-document accuracy at roughly a quarter of the tokens on long non-Markdown files. That was an early, small internal test, so treat the numbers as indicative.
 
-The rule of thumb: under about 15,000 tokens, just read the file. The outline earns its keep on long documents.
+The rule of thumb: under about 8,000 tokens, just read the file. The outline earns its keep on long documents.
 
 ## How to Try It
 

@@ -46,8 +46,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    // #13630: single 8,000 limit (D7s)
     /// Read one document: the full text when its `tokens_est` is at or under
-    /// `[read] full_max_tokens` (default 15,000), else the cached summary
+    /// `[read] full_max_tokens` (default 8,000), else the cached summary
     /// and an outline with line ranges. One JSON object:
     /// `{"form","path","title","hash","tokens_est","full_max_tokens",...}`,
     /// `form` one of `full`, `summary`, `outline` (no summary could be

@@ -531,9 +531,10 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&fp).unwrap();
         assert!(v.get("version").is_none(), "{fp}");
         assert_eq!(v["schema"], CACHE_SCHEMA);
+        // #13630: single 8,000 limit (D7s)
         // `[read]` picks the form; it never changes a cached result.
         let mut other = Config::default();
-        other.read.full_max_tokens = 8_000;
+        other.read.full_max_tokens = 4_000;
         assert_eq!(settings_fingerprint(&other).unwrap(), fp);
     }
 

@@ -35,7 +35,7 @@ Owner ruling Dnb (2026-11-15), carried out in this build:
   (`deepseek-ai/deepseek-v4.1-flash`, `thinking = { type = "disabled" }`)
   is the option for documents beyond GLM's context.
 - One read call, one limit (#13630): `trusty-summarizer open FILE`. At or
-  under `[read] full_max_tokens` (15,000 document tokens, `tokens_est`, for
+  under `[read] full_max_tokens` (8,000 document tokens, `tokens_est`, for
   every format) it returns the full text; over it, the summary and the
   outline, then `find` and `read` for the parts needed. The read hook, the
   agent prompts and Search's `document_read` tool all use this command and
@@ -55,7 +55,7 @@ noise. The measurement report stayed with the original repository.
 # Read one document: the full text at or under [read] full_max_tokens,
 # else the cached summary plus the outline. One JSON object (#13630).
 trusty-summarizer open docs/report.pdf
-# {"form":"summary","path":"/abs/docs/report.pdf","title":"..","hash":"sha256:..","tokens_est":41210,"full_max_tokens":15000,"lines":2210,"format":"pdf","summary":"..","outline":[{"title":"..","lines":[1,40]},..],"elapsed_ms":38}
+# {"form":"summary","path":"/abs/docs/report.pdf","title":"..","hash":"sha256:..","tokens_est":41210,"full_max_tokens":8000,"lines":2210,"format":"pdf","summary":"..","outline":[{"title":"..","lines":[1,40]},..],"elapsed_ms":38}
 # form: full (with "text"), summary, outline (a summary build failed, for
 # example the backend is down; "reason" says why), not_ready (no summary yet
 # and none built in this call; "reason.kind" says why: with --cached-only,
@@ -159,7 +159,7 @@ least one error record, 1 on a fatal error.
 ## Trial
 
 For one week, agents on this Mac call the tool first on non-Markdown
-documents over 15,000 tokens (`tokens_est`) and report each question it
+documents over 8,000 tokens (`tokens_est`) and report each question it
 failed on. Two commands, from any working directory:
 
 ```sh
@@ -317,7 +317,7 @@ enabled = true             # false = always --no-warm
 idle_timeout_secs = 600
 
 [read]
-full_max_tokens = 15000    # open: full text at or under, summary above (#13630)
+full_max_tokens = 8000    # open: full text at or under, summary above (#13630)
 ```
 
 ## Warm process

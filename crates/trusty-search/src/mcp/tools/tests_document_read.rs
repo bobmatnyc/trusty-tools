@@ -39,7 +39,7 @@ impl Fixture {
                 "printf '%s\\n' \"$@\" > '{}'\n\
                  for a; do last=$a; done\n\
                  printf '{{\"form\":\"full\",\"path\":\"%s\",\"title\":\"Doc\",\"hash\":\"sha256:0\",\
-                 \"tokens_est\":3,\"full_max_tokens\":15000,\"text\":\"text\",\"elapsed_ms\":1}}\\n' \"$last\"\n",
+                 \"tokens_est\":3,\"full_max_tokens\":8000,\"text\":\"text\",\"elapsed_ms\":1}}\\n' \"$last\"\n",
                 tmp.path().join("args").display()
             ),
         );

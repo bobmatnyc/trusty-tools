@@ -160,7 +160,7 @@ fn chat() -> OpenOptions {
 fn small_document_is_full_text_with_no_model_call() {
     let tmp = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
-    let r = reader(tmp.path(), &calls, Duration::ZERO, 15_000);
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 8_000);
     let doc = document(tmp.path(), "small.md", 3);
     let got = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
     assert_eq!(got.form, Form::Full);
@@ -178,7 +178,8 @@ fn small_document_is_full_text_with_no_model_call() {
     assert_eq!(got.title.as_deref(), Some("Section 1"));
     assert!(got.hash.as_deref().unwrap().starts_with("sha256:"));
     assert!(got.tokens_est.unwrap() > 0);
-    assert_eq!(got.full_max_tokens, 15_000);
+    // #13630: single 8,000 limit (D7s)
+    assert_eq!(got.full_max_tokens, 8_000);
     assert!(got.summary.is_none() && got.outline.is_none());
 }
 
@@ -489,7 +490,7 @@ fn symlinks_are_served_only_into_the_same_index_root() {
     let real = check_roots(&to_in_root, &roots).unwrap();
     assert_eq!(real, in_root.canonicalize().unwrap());
     let calls = Arc::new(AtomicUsize::new(0));
-    let r = reader(tmp.path(), &calls, Duration::ZERO, 15_000);
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 8_000);
     let opts = OpenOptions {
         roots,
         cached_only: false,
@@ -527,7 +528,7 @@ fn paths_outside_the_roots_are_refused_symlinks_included() {
     assert_eq!(e.kind(), "outside_root");
     // The reader refuses before it reads anything.
     let calls = Arc::new(AtomicUsize::new(0));
-    let r = reader(tmp.path(), &calls, Duration::ZERO, 15_000);
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 8_000);
     let opts = OpenOptions {
         roots,
         cached_only: false,
@@ -579,7 +580,7 @@ fn cli_open_serves_small_text_without_a_warm_server_and_refuses_outside_roots() 
     );
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["form"], "full");
-    assert_eq!(v["full_max_tokens"], 15_000);
+    assert_eq!(v["full_max_tokens"], 8_000);
     assert!(v["elapsed_ms"].is_u64());
     assert_eq!(
         std::fs::read_dir(&runtime).unwrap().count(),
@@ -600,6 +601,73 @@ fn cli_open_serves_small_text_without_a_warm_server_and_refuses_outside_roots() 
     // `size` names the same limit.
     let out = run(&["size", doc.to_str().unwrap()]);
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["full_max_tokens"], 15_000);
+    assert_eq!(v["full_max_tokens"], 8_000);
     assert_eq!(v["fits"], true);
+}
+
+/// A converter that returns fixed text for the `pdf` format.
+struct FakePdf(String);
+
+impl trusty_summarizer::Converter for FakePdf {
+    fn name(&self) -> &str {
+        "fake-pdf"
+    }
+    fn convert(&self, _: &trusty_summarizer::ConvertInput<'_>) -> Result<String> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Text of at least `target` estimated tokens, and the smallest such text.
+fn text_of_tokens(target: usize) -> String {
+    let mut text = String::new();
+    let mut i = 0;
+    while trusty_summarizer::tokens::estimate_tokens(&text) < target {
+        i += 1;
+        text += &format!("# Part {i}\n\nThe server answers frame {i} of the protocol.\n\n");
+    }
+    text
+}
+
+// #13630: single 8,000 limit (D7s): a PDF has no limit of its own.
+#[test]
+fn a_pdf_between_4000_and_8000_tokens_is_full_and_just_over_8000_is_not() {
+    assert_eq!(Config::default().read.full_max_tokens, 8_000);
+    let tmp = tempfile::tempdir().unwrap();
+    let pdf = tmp.path().join("report.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7 stand-in").unwrap();
+    let run = |text: String, cached_only: bool| {
+        let mut registry = BackendRegistry::with_builtins();
+        registry
+            .register_inference("test-slow", |_| {
+                Ok(Arc::new(SlowCounter {
+                    calls: Arc::new(AtomicUsize::new(0)),
+                    delay: Duration::ZERO,
+                }) as Arc<dyn InferenceBackend>)
+            })
+            .unwrap();
+        let mut config = Config::default();
+        config.summary.backend = "test-slow".into();
+        config.cache.dir = Some(tmp.path().join(format!("cache-{}", text.len())));
+        let mut converters = Converters::with_builtins();
+        converters.register("pdf", Arc::new(FakePdf(text)));
+        let r = Reader::new(config, registry, converters).unwrap();
+        let opts = OpenOptions {
+            cached_only,
+            ..OpenOptions::default()
+        };
+        r.open(&pdf, &opts, &|_: &Path| Ok(())).unwrap()
+    };
+    // Between the old 4,000 PDF limit and the single 8,000 limit: full text.
+    let mid = text_of_tokens(6_000);
+    let got = run(mid.clone(), false);
+    let est = got.tokens_est.unwrap();
+    assert!((4_000..=8_000).contains(&est), "{est}");
+    assert_eq!(got.form, Form::Full);
+    assert_eq!(got.text.as_deref(), Some(mid.as_str()));
+    // Just over 8,000, nothing cached, chat read: not_ready, no full text.
+    let over = text_of_tokens(8_001);
+    let got = run(over, true);
+    assert!(got.tokens_est.unwrap() > 8_000);
+    assert_eq!(got.form, Form::NotReady);
+    assert!(got.text.is_none());
 }

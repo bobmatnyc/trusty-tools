@@ -152,7 +152,7 @@ idle_timeout_secs = 600         # the server exits after this long unused
 # `open` (#13630): a document whose tokens_est is at or under this is returned
 # whole, with no model; above it, the cached summary and the outline. One
 # setting for every format; the read hook and Search's document_read use it.
-full_max_tokens = 15000
+full_max_tokens = 8000
 
 [convert]
 workers = 2

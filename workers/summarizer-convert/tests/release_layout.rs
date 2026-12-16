@@ -130,8 +130,8 @@ fn release_layout_converts_pdf_and_docx_with_no_setup() {
         assert!(size["tokens_est"].as_u64().unwrap() > 0, "{size}");
     }
 
-    // D5x: a PDF under about 4,000 tokens is read whole.
-    assert!(sizes[0]["tokens_est"].as_u64().unwrap() < 4000);
+    // #13630: single 8,000 limit (D7s): a PDF under 8,000 tokens is read whole.
+    assert!(sizes[0]["tokens_est"].as_u64().unwrap() < 8000);
     let lines = sizes[0]["lines"].as_u64().unwrap();
     let out = run(&[
         "read",

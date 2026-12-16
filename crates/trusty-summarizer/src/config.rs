@@ -250,8 +250,8 @@ pub struct ReadConfig {
 }
 
 /// The default [`ReadConfig::full_max_tokens`].
-// #13630: today's value; 8,000 waits for the owner's ruling.
-pub const DEFAULT_FULL_MAX_TOKENS: usize = 15_000;
+// #13630: single 8,000 limit (D7s)
+pub const DEFAULT_FULL_MAX_TOKENS: usize = 8_000;
 
 impl Default for ReadConfig {
     fn default() -> Self {
