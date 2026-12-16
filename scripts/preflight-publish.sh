@@ -479,8 +479,14 @@ fi
 
 # The version `cargo publish` ships and check_semver.sh compares. Read even
 # when a version argument is given, so full mode can refuse a mismatch.
-MANIFEST_VERSION="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "$MANIFEST" \
-  | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/' || true)"
+# read_manifest_version <manifest> — the first `version = "X.Y.Z[-pre]"` line,
+# or empty. #13578: a prerelease (`2.0.0-rc.1`) is a publishable version; build
+# metadata is not matched. Test: preflight-check5-selftest.sh case (v).
+read_manifest_version() {
+  grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?"' "$1" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)".*/\1/' || true
+}
+MANIFEST_VERSION="$(read_manifest_version "$MANIFEST")"
 if [ -n "$VERSION_ARG" ]; then
   VERSION="$VERSION_ARG"
 else
