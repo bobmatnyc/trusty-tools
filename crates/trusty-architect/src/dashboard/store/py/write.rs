@@ -249,6 +249,9 @@ impl PyStore {
         makedirs(&self.root)?;
         let _lock =
             lock::acquire(Path::new(&self.root), self.lock_wait).map_err(|e| self.lock_error(e))?;
+        // #13585: dropped before `_lock`, so any batch that took the lock
+        // (committed, refused or rolled back) drops the memoised lists first.
+        let _invalidate = Invalidate(self);
         let mut st = Staged::default();
         let mut results = Vec::with_capacity(ops.len());
         for op in ops {
@@ -436,5 +439,14 @@ impl PyStore {
             Err(PyStoreError::Conflict(_)) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+}
+
+/// Calls [`PyStore::invalidate`] when dropped: `_lock`'s `finally` (#13585).
+struct Invalidate<'a>(&'a PyStore);
+
+impl Drop for Invalidate<'_> {
+    fn drop(&mut self) {
+        self.0.invalidate();
     }
 }
