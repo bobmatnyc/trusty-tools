@@ -39,6 +39,8 @@ mod gzip;
 mod harness_cache;
 mod http;
 mod items;
+#[cfg(test)]
+mod list_memo_tests; // #13585: the shared items list read
 mod live;
 pub mod live_views; // #12717: PR1, the production `Views` and `production()`
 pub(crate) mod page;

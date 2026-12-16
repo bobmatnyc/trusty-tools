@@ -311,6 +311,57 @@ fn a_failed_add_still_invalidates_the_caches() {
     assert!(after.to_string().contains("fresh-note.md"), "{after}");
 }
 
+/// The `.json` names under `dir`.
+fn json_names(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .expect("read_dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// #13585: an add writes through the live views' own store, not the one
+/// `GET /api/items` reads; the dispatch still drops that store's list memo,
+/// so the next list shows the new item (it did not on 1fed4e4323).
+#[test]
+fn an_add_is_in_the_next_items_list() {
+    let r = rig();
+    let t = token(&r.dash);
+    let items = r.store.join("items");
+    std::fs::create_dir_all(&items).expect("items");
+    // A minute-old directory: the first list is settled and memoised.
+    let past = std::time::SystemTime::now() - Duration::from_secs(60);
+    std::fs::File::open(&items)
+        .and_then(|f| f.set_modified(past))
+        .expect("backdate items");
+    let (status, before) = get(&r.dash, "/api/items");
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(get(&r.dash, "/api/items").1, before, "the memo answers");
+    let names = json_names(&items);
+    let body =
+        r#"{"kind": "task", "title": "Write docs", "done_when": "README updated", "by": "page"}"#;
+    let (status, got) = post(&r.dash, "/api/add", body, Some(&t));
+    assert_eq!(status, 201, "{got}");
+    let added: Vec<String> = json_names(&items)
+        .into_iter()
+        .filter(|n| !names.contains(n))
+        .map(|n| n.trim_end_matches(".json").to_owned())
+        .collect();
+    assert!(!added.is_empty(), "the add wrote an item");
+    let (_, after) = get(&r.dash, "/api/items");
+    let ids: Vec<&str> = after["docs"]
+        .as_array()
+        .expect("docs")
+        .iter()
+        .filter_map(|d| d["id"].as_str())
+        .collect();
+    for id in &added {
+        assert!(ids.contains(&id.as_str()), "{id} missing from {ids:?}");
+    }
+}
+
 /// AC3, ruling: `Reply::Uncaught` (here a `by` over 80 characters) is an
 /// explicit 500 with a JSON body, and nothing is written.
 #[test]

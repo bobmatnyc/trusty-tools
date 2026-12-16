@@ -143,7 +143,8 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
     let order_by = first(&q, "order_by");
     let desc = first(&q, "dir").unwrap_or("asc") == "desc";
     let status = first(&q, "status").map(s);
-    let mut docs = cx.st.store.list_docs(
+    // #13585: the shared read (`list_docs(..., shared=True)`), as the prototype's handler.
+    let mut docs = cx.st.store.list_docs_shared(
         &s(coll),
         status.as_ref(),
         order_by,
@@ -181,7 +182,7 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
         });
     }
     let mut rev = rev_of(docs.iter().map(|d| (d.id.as_str(), int_text(&d.version))));
-    let mut list = PyValue::List(docs.iter().map(doc_value).collect());
+    let mut list = PyValue::List(docs.iter().map(|d| doc_value(d)).collect());
     if items {
         let text = cx.st.views.annotate_items(dumps(&list, None, true))?;
         list = crate::pyjson_load::loads(&text).map_err(|e| RouteError::Internal(e.py_str()))?;
