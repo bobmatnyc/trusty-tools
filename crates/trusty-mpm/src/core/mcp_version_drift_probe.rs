@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::bounded_proc::{BoundedError, run_bounded};
+use crate::core::bounded_proc::{BoundedError, BoundedOutput, run_bounded};
 use crate::core::mcp_version_drift::{
     ClaudeIdentity, Drift, LaunchRecord, LaunchedServer, install_time, parse_version_output,
 };
@@ -137,13 +137,23 @@ pub fn probe_installed_version(binary: &Path) -> Probe {
 
 /// Run `<binary> --version`, bounded by `budget`, and parse it.
 ///
-/// What: [`Probe::TimedOut`] when the budget ran out; [`Probe::Unreadable`]
-/// on a spawn failure, a non-zero exit or output with no version.
-/// Test: `a_probe_timeout_is_a_timeout_not_an_unreadable_version`.
+/// Test: `a_probe_timeout_is_a_timeout_not_an_unreadable_version`,
+/// `a_pipe_held_open_probe_is_reported_in_the_doctor_row`.
 pub fn probe_with_budget(binary: &Path, budget: Duration) -> Probe {
     let mut cmd = Command::new(binary);
     cmd.arg("--version");
-    match run_bounded(cmd, budget) {
+    probe_outcome(run_bounded(cmd, budget), budget)
+}
+
+/// What one bounded `--version` run under `budget` read.
+///
+/// What: [`Probe::TimedOut`] when the budget ran out; [`Probe::Unreadable`]
+/// on any other error, a non-zero exit or output with no version.
+/// Test: `a_probe_wait_error_is_reported_in_the_hook_notice`,
+/// `a_pipe_held_open_probe_is_reported_in_the_doctor_row`.
+// #13377: the seam that feeds a `Wait` error, which no real child can provoke.
+pub(crate) fn probe_outcome(run: Result<BoundedOutput, BoundedError>, budget: Duration) -> Probe {
+    match run {
         // #13370: a timeout is "could not verify", never "no version".
         Err(BoundedError::TimedOut) => Probe::TimedOut(budget),
         Err(_) => Probe::Unreadable,
