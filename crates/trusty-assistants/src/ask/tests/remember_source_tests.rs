@@ -173,20 +173,45 @@ async fn a_cue_verb_far_from_the_quote_does_not_lend_it_a_save() {
     assert!(saved(&results[0]), "{results:?}");
 }
 
-/// #13543 round 2: a bare "yes" to a save offer is not a silent loss; the
-/// refusal tells the model to ask the owner to restate the fact.
+/// #13543 round 2: a bare "yes" with no save pending saves nothing, whether
+/// the thread is empty or its last reply offered no save; the refusal tells
+/// the model to ask the owner to restate the fact.
 #[tokio::test]
 async fn a_bare_yes_refusal_asks_the_owner_to_restate() {
     let call = [remember(json!({"text": "my daughter is Ann"}))];
-    for question in ["yes", "yes 2"] {
-        let (fixture, results) = run(question, &call, &[]).await;
-        assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
-        assert!(!saved(&results[0]), "{question}: {results:?}");
-        assert!(
-            results[0].contains("ask the owner to restate"),
-            "{question}: {results:?}"
-        );
+    let no_offer: &[(&str, &str)] = &[("My daughter is Ann.", "Noted.")];
+    for past in [&[][..], no_offer] {
+        for question in ["yes", "yes 2"] {
+            let (fixture, results) = run(question, &call, past).await;
+            assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+            assert!(!saved(&results[0]), "{question}: {results:?}");
+            assert!(
+                results[0].contains("ask the owner to restate"),
+                "{question}: {results:?}"
+            );
+        }
     }
+}
+
+/// #13543 owner ruling (soften the yes rule): a bare "yes" to the reply's
+/// offer to save confirms that pending save. The saved text is the owner's
+/// words the offer was about, never the word "yes".
+#[tokio::test]
+async fn a_bare_yes_confirms_the_pending_save_with_its_text() {
+    let offer: &[(&str, &str)] = &[(
+        "My daughter is Ann.",
+        "Nice to know. Shall I remember that your daughter is Ann?",
+    )];
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    for question in ["yes", "Yes.", "yes 2"] {
+        let (fixture, results) = run(question, &call, offer).await;
+        assert_eq!(fixture.texts(), ["my daughter is Ann"], "{question}");
+        assert!(saved(&results[0]), "{question}: {results:?}");
+    }
+    // The yes itself is never the saved text.
+    let (fixture, results) = run("yes", &[remember(json!({"text": "yes"}))], offer).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!saved(&results[0]), "{results:?}");
 }
 
 /// #13543 (c): `fact_key`, `tags` and `room` are bounded labels. A label that
