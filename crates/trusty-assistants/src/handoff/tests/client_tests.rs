@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use trusty_code::tui_client::EngineError;
 use trusty_common::uds::rpc::UdsRpcError;
 
-use super::super::clients::{ToolAnswer, classify_tc_error, decode_session_state};
+use super::super::clients::{ToolAnswer, classify_tc_call, decode_session_state};
 use super::super::{CallError, TcClient, TmSessionState, UdsTc};
 use crate::uds_mock::{self, RpcError, tools_call_envelope};
 
@@ -75,7 +75,10 @@ fn tc_errors_classify() {
         message: "task_description must not be empty".into(),
         data: None,
     };
-    assert!(matches!(classify_tc_error(rpc), CallError::NotSent(_)));
+    assert!(matches!(
+        classify_tc_call("task.run", rpc),
+        CallError::NotSent(_)
+    ));
     let read = EngineError::Transport {
         socket: "/s".into(),
         source: Box::new(UdsRpcError::Read {
@@ -83,7 +86,10 @@ fn tc_errors_classify() {
             source: std::io::Error::other("reset"),
         }),
     };
-    assert!(matches!(classify_tc_error(read), CallError::Unknown(_)));
+    assert!(matches!(
+        classify_tc_call("task.run", read),
+        CallError::Unknown(_)
+    ));
 }
 
 /// Why: item 3 — the real tc client calls `task.run` with the task and the

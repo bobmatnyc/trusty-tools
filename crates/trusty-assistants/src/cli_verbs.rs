@@ -54,6 +54,10 @@ record and, once dispatched, the target's live state\n  \
 else `not finished` and the state. Neither sends anything or\n               \
 writes a ledger. `--session <id> --to tm|tc` in place of <key>\n               \
 reads an existing tm or tc session\n  \
+--cancel <key>  Instead of a handoff: stop the key's dispatched work at its\n               \
+target once (tm `session_stop`, which leaves the session\n               \
+resumable; tc `session.cancel`) and record it. A cancelled key\n               \
+never dispatches again\n  \
 --           End of options; every later word is task text\n  \
 -h, --help   Print this help\n",
 );

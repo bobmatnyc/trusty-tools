@@ -447,7 +447,8 @@ pub async fn propose(
 /// `super::tests::proof_v2_tests::the_seal_covers_the_envelope_handed_to_the_client`,
 /// `super::tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`,
 /// `super::tests::proof_v2_tests::every_refusal_sends_nothing_and_records_nothing`,
-/// `super::tests::proof_tests::a_stopped_instance_refuses_approve_before_any_prompt_or_write`.
+/// `super::tests::proof_tests::a_stopped_instance_refuses_approve_before_any_prompt_or_write`,
+/// `super::tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
 pub async fn approve(
     home: &AssistantHome,
     key: &str,
@@ -489,6 +490,8 @@ pub async fn approve(
             proposal.task
         }
     };
+    // #12797: a cancelled key neither replays nor dispatches; no prompt follows.
+    super::cancel::refuse_cancelled(home, &key)?;
     match proposal.decision {
         // #12453 AC2: a dispatched key replays its first result; no second dispatch.
         Some(Decision::Dispatched { handle, .. }) => {

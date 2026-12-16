@@ -415,6 +415,12 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
     {
         return crate::handoff::status::run(rest).await;
     }
+    // #12797: `--cancel <key>` stops a dispatched handoff at its target once.
+    if let [_, flag, ..] = rest
+        && flag == "--cancel"
+    {
+        return crate::handoff::cancel::run(rest).await;
+    }
     let args = parse_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let tm = StdioTm::new("tm");

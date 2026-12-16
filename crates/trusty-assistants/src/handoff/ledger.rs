@@ -62,6 +62,13 @@ pub enum LedgerRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// #12797: written and synced BEFORE the target is asked to stop the
+    /// key's work. One with no `Cancelled` after it means the stop may or
+    /// may not have reached the target.
+    CancelIntent { v: u32, key: String, at: String },
+    /// #12797: written after the target stopped the work. Terminal: the key
+    /// never dispatches or replays again.
+    Cancelled { v: u32, key: String, at: String },
 }
 
 /// What one handoff attempt produced.
@@ -104,6 +111,21 @@ pub struct LedgerEntry {
     pub outcome: Outcome,
     /// #12453: when the key was last marked resolved; a later intent clears it.
     pub resolved: Option<String>,
+    /// #12797: when a cancel was first requested; no later record clears it.
+    pub cancel_requested: Option<String>,
+    /// #12797: when the target stopped the work; terminal.
+    pub cancelled: Option<String>,
+}
+
+impl LedgerEntry {
+    /// Whether a cancel is recorded for the key, requested or done.
+    ///
+    /// Why: #12797 — a key with either cancel record never dispatches or
+    /// replays; a requested cancel may already have stopped the work.
+    /// Test: `super::tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
+    pub fn cancel_recorded(&self) -> bool {
+        self.cancel_requested.is_some() || self.cancelled.is_some()
+    }
 }
 
 /// One record type a [`LockedJsonl`] file holds.
@@ -136,7 +158,11 @@ impl JsonlRecord for LedgerRecord {
     const VERSION: u32 = LEDGER_RECORD_VERSION;
     fn version(&self) -> u32 {
         match self {
-            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,
+            Self::Intent { v, .. }
+            | Self::Done { v, .. }
+            | Self::Resolved { v, .. }
+            | Self::CancelIntent { v, .. }
+            | Self::Cancelled { v, .. } => *v,
         }
     }
 }
@@ -368,7 +394,10 @@ impl Ledger {
                 } if targets.get(key.as_str()) == Some(&Target::Tm) => {
                     current = Some(handle.clone());
                 }
-                LedgerRecord::Done { .. } | LedgerRecord::Resolved { .. } => {}
+                LedgerRecord::Done { .. }
+                | LedgerRecord::Resolved { .. }
+                | LedgerRecord::CancelIntent { .. }
+                | LedgerRecord::Cancelled { .. } => {}
             }
         }
         current
@@ -389,7 +418,7 @@ impl LedgerSnapshot {
 
     /// The delegations still open, oldest first: each key once.
     ///
-    /// What: a key is open when it is not resolved and its outcome is
+    /// What: a key is open when it is not resolved or cancelled and its outcome is
     /// dispatched (the target holds the work) or unknown (an intent with no
     /// completion, or an unknown result). A failed key is not open: nothing
     /// was sent. Order is each key's first intent.
@@ -408,6 +437,10 @@ impl LedgerSnapshot {
             let Some(entry) = entries.get(key) else {
                 continue;
             };
+            // #12797: a cancelled key's work is stopped; it is not open.
+            if entry.cancelled.is_some() {
+                continue;
+            }
             let status = match (&entry.resolved, &entry.outcome) {
                 (Some(_), _) | (None, Outcome::Failed { .. }) => continue,
                 (None, Outcome::Dispatched { handle, .. }) => DelegationStatus::Dispatched {
@@ -491,10 +524,13 @@ fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<
 /// What: a key's target and task come from its first intent; its outcome is
 /// its latest completion, or [`Outcome::OutcomeUnknown`] with
 /// [`NO_COMPLETION`] when an intent is the last completion-bearing record
-/// for it. A `Resolved` record sets `resolved`; a later intent clears it. A
-/// completion or resolution with no intent before it is ignored.
+/// for it. A `Resolved` record sets `resolved`; a later intent clears it.
+/// #12797: `CancelIntent` sets `cancel_requested` (the first one wins) and
+/// `Cancelled` sets `cancelled`; neither is cleared. A completion,
+/// resolution or cancel record with no intent before it is ignored.
 /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`,
-/// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`.
+/// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`,
+/// `super::tests::cancel_tests::cancel_records_fold_into_the_entry`.
 fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
     let mut out: HashMap<String, LedgerEntry> = HashMap::new();
     for record in records {
@@ -515,6 +551,8 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
                         task: task.clone(),
                         outcome: open,
                         resolved: None,
+                        cancel_requested: None,
+                        cancelled: None,
                     });
             }
             LedgerRecord::Done { key, result, .. } => {
@@ -525,6 +563,16 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
             LedgerRecord::Resolved { key, at, .. } => {
                 if let Some(entry) = out.get_mut(key) {
                     entry.resolved = Some(at.clone());
+                }
+            }
+            LedgerRecord::CancelIntent { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.cancel_requested.get_or_insert_with(|| at.clone());
+                }
+            }
+            LedgerRecord::Cancelled { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.cancelled = Some(at.clone());
                 }
             }
         }

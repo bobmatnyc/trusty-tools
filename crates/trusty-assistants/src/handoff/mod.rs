@@ -26,8 +26,11 @@
 //!   `ta approve --yes` needs before it dispatches (#13004).
 //! - `status` — `--status` / `--result`: the ledgers and the target's live
 //!   state, read without dispatching or writing (#12797).
+//! - `cancel` — `--cancel <key>`: stop a dispatched key's work at its target
+//!   once, recorded before and after the call (#12797).
 //!
-//! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`.
+//! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`,
+//! `cancel_tests`.
 
 // #13004: the presence check and Keychain key in front of `ta approve --yes`.
 pub mod approval_gate;
@@ -35,6 +38,8 @@ pub mod approval_gate;
 pub mod approvals;
 // #12453 M22: the Architect as a proposal-only handoff target.
 pub mod architect;
+// #12797: `ta handoff <instance> --cancel <key>`.
+pub mod cancel;
 pub mod clients;
 // #13350: the owner's decline of a pending proposal.
 pub mod decline;
@@ -203,7 +208,8 @@ pub enum HandoffError {
         "usage: ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n   \
          or: ta handoff <instance> --resolve <key> [--note <text>]\n   \
          or: ta handoff <instance> --status|--result <key>\n   \
-         or: ta handoff <instance> --status|--result --session <id> --to tm|tc"
+         or: ta handoff <instance> --status|--result --session <id> --to tm|tc\n   \
+         or: ta handoff <instance> --cancel <key>"
     )]
     Usage,
     /// #12453: the instance is stopped; nothing was read, written or sent.
@@ -232,6 +238,28 @@ pub enum HandoffError {
     /// The key is empty, too long or holds a control character.
     #[error("invalid idempotency key: {0}")]
     InvalidKey(String),
+    /// #12797: a cancel is recorded for the key; it never dispatches or
+    /// replays again.
+    #[error("handoff `{key}` was cancelled; it is not dispatched or replayed")]
+    Cancelled { key: String },
+    /// #12797: the target's state could not be read, so the cancel sent
+    /// nothing and wrote nothing.
+    #[error(
+        "cannot read the state of handoff `{key}` at its target: {detail}; nothing was sent or written"
+    )]
+    CancelUnverified { key: String, detail: String },
+    /// #12797: the target's cancel call failed. The cancel request stays in
+    /// the ledger and no `cancelled` row is written; `--cancel` again reads
+    /// the target before it calls.
+    #[error(
+        "cancel of handoff `{key}` at {} failed: {detail}; the request stays recorded, and `--cancel` again reads the target before it retries",
+        target.as_str()
+    )]
+    CancelFailed {
+        key: String,
+        target: Target,
+        detail: String,
+    },
     /// The key was used before for a different target or task.
     #[error("idempotency key `{key}` was already used for a different target or task")]
     KeyConflict { key: String },
@@ -298,13 +326,15 @@ pub struct Clients<'a> {
 ///
 /// What, in order: refuse a stopped instance (#12453) before touching the
 /// ledger; then, under the ledger lock: refuse an empty task or bad key;
-/// if the key is known, refuse a different target or task, return a
+/// if the key is known, refuse a different target or task, refuse a key
+/// with a cancel recorded (#12797), return a
 /// dispatched key's handle without dispatching (`replayed`), refuse an open
 /// or unknown key as [`HandoffError::OutcomeUnknown`], and retry a failed
 /// one; append and sync the intent (no dispatch if that fails); dispatch;
 /// append the completion. Only a recorded [`Outcome::Dispatched`] returns
 /// `Ok`.
-/// Test: `tests::flow_tests` — the whole module.
+/// Test: `tests::flow_tests` — the whole module;
+/// `tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
 pub async fn handoff(
     home: &AssistantHome,
     args: &HandoffArgs,
@@ -344,6 +374,10 @@ pub async fn handoff_with_proof(
     if let Some(entry) = ledger.entries().remove(&key) {
         if entry.target != target || entry.task != args.task {
             return Err(HandoffError::KeyConflict { key });
+        }
+        // #12797: a cancel is terminal; no dispatch and no replay after it.
+        if entry.cancel_recorded() {
+            return Err(HandoffError::Cancelled { key });
         }
         match entry.outcome {
             Outcome::Dispatched { handle, tm_session } => {

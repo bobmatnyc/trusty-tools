@@ -13,6 +13,8 @@
 //! - [`UdsTc`] — trusty-code's `task.run` on the running `tcode serve`
 //!   daemon's socket, with trusty-code's own [`UdsRpcClient`]. No daemon is
 //!   started here; a missing daemon is a `NotSent` failure.
+//! - #12797: the cancel calls — tm `session_stop` ([`StdioTm::session_stop`])
+//!   and tc `session.cancel` ([`UdsTc::session_cancel`]).
 //!
 //! Test: `super::tests::client_tests` for the result decoding; the flow
 //! through fakes in `super::tests::flow_tests`.
@@ -102,6 +104,24 @@ impl StdioTm {
                 Err(CallError::NotSent(format!("tm {tool}: {e:#}")))
             }
             Err(e) => Err(CallError::Unknown(format!("tm {tool}: {e:#}"))),
+        }
+    }
+}
+
+impl StdioTm {
+    /// Stop tm session `id` with `session_stop`.
+    ///
+    /// Why: #12797 — the cancel of a tm handoff. tm keeps the session's
+    /// record and workspace, so it stays resumable with `tm session resume`.
+    /// What: a tool error answer is `NotSent`; any JSON answer is a stop.
+    /// Test: `handoff_cancel_stops_a_tm_session_once` (`tests/handoff_cli.rs`).
+    pub(crate) async fn session_stop(&self, id: &str) -> Result<(), CallError> {
+        match self
+            .call("session_stop", json!({ "session_id": id }))
+            .await?
+        {
+            ToolAnswer::Error(text) => Err(CallError::NotSent(format!("tm session_stop: {text}"))),
+            ToolAnswer::Json(_) => Ok(()),
         }
     }
 }
@@ -260,6 +280,21 @@ impl UdsTc {
     pub(super) fn socket(&self) -> Result<std::path::PathBuf, CallError> {
         self.socket.clone()
     }
+
+    /// Cancel tc session `id` with `session.cancel`.
+    ///
+    /// Why: #12797 — the cancel of a tc handoff.
+    /// What: tcode answers once the run has stopped; errors classify as
+    /// [`classify_tc_call`] does.
+    /// Test: `handoff_cancel_stops_a_tc_handoff_once_and_reconciles` (`tests/handoff_cli.rs`).
+    pub(crate) async fn session_cancel(&self, id: &str) -> Result<(), CallError> {
+        let client = UdsRpcClient::new(self.socket.clone()?);
+        client
+            .call("session.cancel", json!({ "session_id": id }))
+            .await
+            .map(|_| ())
+            .map_err(|e| classify_tc_call("session.cancel", e))
+    }
 }
 
 #[async_trait]
@@ -278,26 +313,27 @@ impl TcClient for UdsTc {
                 .ok_or(CallError::Unknown(
                     "tcode task.run answered without a session_id".into(),
                 )),
-            Err(e) => Err(classify_tc_error(e)),
+            Err(e) => Err(classify_tc_call("task.run", e)),
         }
     }
 }
 
 /// `NotSent` for a dial or encode failure and for the daemon's own error
 /// answer; `Unknown` for a failure after the request may have been written.
+/// #12797: `method` names the call in the text, so `session.cancel` shares it.
 /// Test: `super::tests::client_tests::tc_errors_classify`.
-pub(crate) fn classify_tc_error(e: EngineError) -> CallError {
+pub(crate) fn classify_tc_call(method: &str, e: EngineError) -> CallError {
     let text = e.to_string();
     match e {
-        EngineError::Rpc { .. } => CallError::NotSent(format!("tcode task.run: {text}")),
+        EngineError::Rpc { .. } => CallError::NotSent(format!("tcode {method}: {text}")),
         EngineError::Transport { source, .. }
             if matches!(
                 *source,
                 UdsRpcError::Dial { .. } | UdsRpcError::Encode { .. }
             ) =>
         {
-            CallError::NotSent(format!("tcode task.run: {text}"))
+            CallError::NotSent(format!("tcode {method}: {text}"))
         }
-        _ => CallError::Unknown(format!("tcode task.run: {text}")),
+        _ => CallError::Unknown(format!("tcode {method}: {text}")),
     }
 }

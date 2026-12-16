@@ -116,6 +116,8 @@ pub enum LedgerState {
     Failed,
     /// It may or may not have reached the target.
     OutcomeUnknown,
+    /// #12797: the owner cancelled it and the target stopped it. Terminal.
+    Cancelled,
 }
 
 impl LedgerState {
@@ -127,6 +129,7 @@ impl LedgerState {
             Self::Dispatched => "dispatched",
             Self::Failed => "failed",
             Self::OutcomeUnknown => "outcome_unknown",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -234,8 +237,14 @@ pub async fn status(
     Ok(report)
 }
 
-/// `key`'s record in the handoff ledger, else in the approvals ledger.
-fn from_ledgers(home: &AssistantHome, key: &str) -> Result<StatusReport, HandoffError> {
+/// `key`'s record in the handoff ledger, else in the approvals ledger, read
+/// without either lock; no live state.
+///
+/// What: #12797 — a handoff entry with a `cancelled` row reads
+/// [`LedgerState::Cancelled`] and keeps its handle, so the target is still
+/// read. Crate-visible so `--cancel` classifies a key the same way.
+/// Test: `super::tests::cancel_tests::status_shows_a_cancelled_key_as_cancelled`.
+pub(super) fn from_ledgers(home: &AssistantHome, key: &str) -> Result<StatusReport, HandoffError> {
     let entry = Ledger::snapshot(&Ledger::path_for(home))?
         .entries()
         .remove(key);
@@ -247,6 +256,11 @@ fn from_ledgers(home: &AssistantHome, key: &str) -> Result<StatusReport, Handoff
                 Outcome::Dispatched { handle, .. } => (LedgerState::Dispatched, Some(handle)),
                 Outcome::Failed { .. } => (LedgerState::Failed, None),
                 Outcome::OutcomeUnknown { .. } => (LedgerState::OutcomeUnknown, None),
+            };
+            // #12797: a recorded cancel is terminal, whatever the outcome.
+            let ledger = match entry.cancelled {
+                Some(_) => LedgerState::Cancelled,
+                None => ledger,
             };
             (entry.target, ledger, handle, entry.resolved)
         }

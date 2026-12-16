@@ -146,7 +146,7 @@ impl ToolExecutor for HandoffStatusTool {
 ///
 /// What: `ledger` is the ledger word. `state` is one plain word: the
 /// ledger's for work never dispatched (`proposed`, `declined`, `failed`,
-/// `uncertain`); for dispatched work `finished`, `unavailable` when the
+/// `uncertain`) or cancelled (`cancelled`, #12797); for dispatched work `finished`, `unavailable` when the
 /// target could not be read, else the target's own word when it is a plain
 /// word ([`plain_word`]). `result` is the target's output once finished, and
 /// [`NOT_FINISHED`] while proposed or running. The handle and the failure
@@ -166,6 +166,11 @@ pub fn reply(report: &StatusReport) -> Value {
         Some(LedgerState::OutcomeUnknown) => (
             "uncertain".to_string(),
             format!("{NOT_FINISHED}; it is not known whether the target took it"),
+        ),
+        // #12797: the owner stopped it; it does not run again.
+        Some(LedgerState::Cancelled) => (
+            "cancelled".to_string(),
+            "cancelled; the owner stopped it".to_string(),
         ),
         Some(LedgerState::Dispatched) | None => live(report),
     };
