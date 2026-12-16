@@ -138,3 +138,68 @@ fn owner_relay_race_keeps_the_row_when_the_item_is_unreadable() -> TestResult {
     }
     Ok(())
 }
+
+/// Rewrites the shadow lap log with `lines` (none: removes it) and reloads.
+fn relog(dir: &Path, lines: Option<&[String]>) -> TestResult<parity::Report> {
+    let l = layout(dir);
+    match lines {
+        Some(lines) => {
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            write_shadow_laps(dir, &refs)?;
+        }
+        None => fs::remove_file(l.shadow_dir().join("poll-phases.jsonl"))?,
+    }
+    Ok(parity::load(&l, T0)?)
+}
+
+/// Asserts the row stays counted, unproven, and listed with `why`.
+fn assert_kept(rep: &parity::Report, why: &str) {
+    assert_eq!(rep.alerts.poller_only, 1, "{why}: {rep:?}");
+    assert!(rep.owner_races.is_empty(), "{why}: {:?}", rep.owner_races);
+    let line = listed(rep).unwrap_or_default();
+    assert!(
+        line.starts_with("  possible race: alerts ") && line.contains(why),
+        "{why}: {line:?}"
+    );
+}
+
+/// #11826: `relayed_at` kept to the second (00:02:02) may be as late as
+/// 00:02:02.999, after the next shadow read's earliest bound (00:02:02.490),
+/// so the read may have seen the item unrelayed: counted, listed.
+/// Red on 4a936773ae: the row was proven against 00:02:02.000.
+#[test]
+fn owner_relay_race_keeps_a_same_second_relay_counted() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), Some(&item("2023-11-15T00:02:02Z")))?;
+    assert_kept(
+        &rep,
+        "the next shadow owner read 2023-11-15T00:02:02.490Z-2023-11-15T00:02:08.010Z does not lie after both",
+    );
+    Ok(())
+}
+
+/// #11826: with no shadow lap log no owner read is bounded: counted.
+#[test]
+fn owner_relay_race_keeps_the_row_without_a_lap_log() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), Some(&item("2023-11-15T00:01:40Z")))?;
+    let rep = relog(dir.path(), None)?;
+    assert_kept(&rep, "no logged shadow owner read before the answer");
+    Ok(())
+}
+
+/// #11826: the 00:01:00 cycle logged no `owner_alerts` lap, so its read may
+/// have come after the answer: it is the next read, unbounded: counted.
+#[test]
+fn owner_relay_race_keeps_the_row_when_the_last_read_is_unbounded() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), Some(&item("2023-11-15T00:01:40Z")))?;
+    let no_owner = laps(1).replace("\"owner_alerts\": 0.5, ", "");
+    assert!(!no_owner.contains("owner_alerts"), "{no_owner}");
+    let rep = relog(dir.path(), Some(&[laps(0), no_owner, laps(2)]))?;
+    assert_kept(
+        &rep,
+        "the shadow cycle starting 2023-11-15T00:01:00Z logged no owner read",
+    );
+    Ok(())
+}

@@ -10,9 +10,9 @@
 //! What: [`lap_bounds`] reads one lap record into [`ShadowLaps`]: the
 //! `events_pm_intake` and `owner_alerts` laps as Unix ms (lo, hi) bounds.
 //! The cycle started no earlier than the record's second minus `total`; a
-//! lap began no earlier than that plus the laps run before it
-//! ([`BEFORE_INTAKE`], [`BEFORE_OWNER`]) and ended no later than the
-//! record's second + 1 s minus the laps run after it. A lap name missing
+//! lap began no earlier than that plus the laps run before it in
+//! [`LAP_ORDER`] and ended no later than the record's second + 1 s minus
+//! the laps run after it, each lap counted once. A lap name missing
 //! from a record counts 0 s, which only widens the bounds. [`fill`] keys
 //! each record to the ok shadow cycle (by slot) whose run holds the
 //! record's second: from its start to its `runs.jsonl` end, else to its
@@ -32,17 +32,27 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::parity_race::{AFTER_OWNER_LAPS, ShadowCycle, Timeline, parse_ms};
+use super::parity_race::{ShadowCycle, Timeline, parse_ms};
 
-/// The laps the shadow cycle runs before `events_pm_intake`
-/// (`poller/cycle.rs`, in lap order).
-pub const BEFORE_INTAKE: [&str; 6] = [
+/// Every lap of a shadow cycle, in the order it runs (`poller/cycle.rs`
+/// lines 210-475, then `poller/run.rs` `triage` and `wake`). #11826: the
+/// Rust cycle runs `host` before `owner_alerts`, unlike `fleet-poll.py`, so
+/// [`super::parity_race::AFTER_OWNER_LAPS`] does not apply here.
+pub const LAP_ORDER: [&str; 14] = [
     "panes",
     "pane_scan",
     "usage",
     "scripts",
     "ledger_shim",
     "runtime_selftest",
+    "events_pm_intake",
+    "host",
+    "owner_alerts",
+    "deps",
+    "fleet_alerts",
+    "dedup_write",
+    "triage",
+    "wake",
 ];
 
 /// The PM-intake lap: the events read, then `pm_intake_step`.
@@ -50,9 +60,6 @@ pub const INTAKE_LAP: &str = "events_pm_intake";
 
 /// The owner lap: `self_ctx`, then the owner answer and owner kinds reads.
 pub const OWNER_LAP: &str = "owner_alerts";
-
-/// The laps between `events_pm_intake` and `owner_alerts`.
-pub const BEFORE_OWNER: [&str; 1] = ["host"];
 
 /// Slack for the laps' 1 ms rounding, in ms.
 const LAP_SLACK_MS: i64 = 10;
@@ -88,22 +95,18 @@ pub fn lap_bounds(line: &str) -> Option<ShadowLaps> {
     let sum = |names: &[&str]| -> i64 { names.iter().filter_map(|n| laps.get(n)).sum() };
     let start_lo = end * 1000 - ms(total);
     let end_hi = end * 1000 + 1000;
-    let after_owner = sum(&AFTER_OWNER_LAPS[..]);
-    let bounds = |lap: &str, before: i64, after: i64| {
+    // #11826: each lap counts once, on its own side of `lap` in LAP_ORDER.
+    let bounds = |lap: &str| {
         laps.get(lap)?;
+        let i = LAP_ORDER.iter().position(|n| *n == lap)?;
+        let (before, after) = (sum(&LAP_ORDER[..i]), sum(&LAP_ORDER[i + 1..]));
         let (lo, hi) = (
             start_lo + before - LAP_SLACK_MS,
             end_hi - after + LAP_SLACK_MS,
         );
         (lo <= hi).then_some((lo, hi))
     };
-    let before_intake = sum(&BEFORE_INTAKE[..]);
-    let after_intake =
-        sum(&BEFORE_OWNER[..]) + laps.get(OWNER_LAP).copied().unwrap_or(0) + after_owner;
-    let intake = bounds(INTAKE_LAP, before_intake, after_intake);
-    let before_owner =
-        before_intake + laps.get(INTAKE_LAP).copied().unwrap_or(0) + sum(&BEFORE_OWNER[..]);
-    let owner = bounds(OWNER_LAP, before_owner, after_owner);
+    let (intake, owner) = (bounds(INTAKE_LAP), bounds(OWNER_LAP));
     Some(ShadowLaps { end, intake, owner })
 }
 
