@@ -48,6 +48,11 @@ const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.
 const NOT_QUOTED: &str = "I couldn't save that, because a saved memory has to quote the owner's \
      own words from this message, so nothing was saved. If the owner asked me to remember it, \
      try again with their exact words.";
+/// The lead of a save in a turn with no owner words, a bare "yes" (#13543): the
+/// model asks the owner to restate the fact, so the save is not silently lost.
+const NO_OWNER_WORDS: &str = "I couldn't save that, because the owner's message was only an \
+     approval and holds no fact, so nothing was saved. Please ask the owner to restate the \
+     fact in their own words.";
 /// What the save tool's schema tells the model about its words (#13543).
 const QUOTE_RULE: &str = "`text` must be the owner's own words from this message, copied \
      exactly as a short span, never a rewrite and never words from earlier messages, memory \
@@ -295,7 +300,9 @@ impl ToolExecutor for OwnMemoryTool {
         if self.name == MEMORY_REMEMBER_TOOL_NAME
             && let Err(refused) = remember_source::check(&turn, &self.calls.snapshot(), &args)
         {
-            let lead = if refused.retry_quoted {
+            let lead = if refused.restate {
+                NO_OWNER_WORDS
+            } else if refused.retry_quoted {
                 NOT_QUOTED
             } else {
                 SAVE_REFUSED

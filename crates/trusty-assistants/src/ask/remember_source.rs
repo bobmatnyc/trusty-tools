@@ -40,6 +40,9 @@ const NEGATION_REACH: usize = 4;
 pub(super) struct Refused {
     /// The model should retry with the owner's exact words.
     pub(super) retry_quoted: bool,
+    /// The turn has no owner words to quote (an approval word alone): the
+    /// model should ask the owner to restate the fact.
+    pub(super) restate: bool,
     /// Why, for the log only; never shown to the model.
     pub(super) detail: String,
 }
@@ -48,6 +51,7 @@ impl Refused {
     fn quoted(detail: impl Into<String>) -> Self {
         Self {
             retry_quoted: true,
+            restate: false,
             detail: detail.into(),
         }
     }
@@ -55,6 +59,15 @@ impl Refused {
     fn other(detail: impl Into<String>) -> Self {
         Self {
             retry_quoted: false,
+            restate: false,
+            detail: detail.into(),
+        }
+    }
+
+    fn restate(detail: impl Into<String>) -> Self {
+        Self {
+            retry_quoted: false,
+            restate: true,
             detail: detail.into(),
         }
     }
@@ -76,7 +89,7 @@ pub(super) fn check(turn: &AskTurn, calls: &[ToolCallRecord], args: &Value) -> R
     let owner = turn
         .current_text()
         .map(owner_part)
-        .ok_or_else(|| Refused::other("no current owner message for this turn"))?;
+        .ok_or_else(|| Refused::restate("no current owner message for this turn"))?;
     let text = args
         .get("text")
         .and_then(Value::as_str)
