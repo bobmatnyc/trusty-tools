@@ -137,32 +137,57 @@ impl PyStore {
     /// prototype's handler reads `list_docs(..., shared=True)`.
     /// What: [`Self::list_docs`] with the dir read through the store's
     /// `ListMemo`: the same docs in the same order, shared and read-only, up
-    /// to one background scan old for a write this store did not make. The
-    /// jsonl format reads plainly (out of scope for #13585).
+    /// to one background scan old for a write this store did not make, plus
+    /// the memo generation they came from (the list route memoises its
+    /// response per generation). The jsonl format reads plainly, generation
+    /// `None` (out of scope for #13585).
     /// Test: `repeated_decisions_poll_parses_no_item_file`,
-    /// `a_settled_memo_answers_without_a_load`.
+    /// `a_settled_memo_answers_without_a_load`, `a_generation_moves_with_the_memo`.
     ///
     /// # Errors
     /// As [`Self::list_docs`].
-    pub(crate) fn list_docs_shared(
+    pub(crate) fn list_docs_shared_gen(
         &self,
         coll: &PyValue,
         status: Option<&PyValue>,
         order_by: Option<&str>,
         desc: bool,
         limit: Option<i64>,
-    ) -> Result<Vec<SharedDoc>, PyStoreError> {
-        let docs = match self.fmt {
+    ) -> Result<(Vec<SharedDoc>, Option<u64>), PyStoreError> {
+        let (docs, generation) = match self.fmt {
             Fmt::Jsonl => {
                 let plain = self.list_docs(coll, None, None, false, None)?;
-                plain.into_iter().map(Arc::new).collect()
+                (plain.into_iter().map(Arc::new).collect(), None)
             }
             Fmt::Dir => {
                 let name = self.guard(coll)?;
-                self.lists.docs(&self.root, name, self.lock_wait)?
+                self.lists.docs_gen(&self.root, name, self.lock_wait)?
             }
         };
-        Ok(select(docs, status, order_by, desc, limit))
+        Ok((select(docs, status, order_by, desc, limit), generation))
+    }
+
+    /// Why: the early ETag check of `GET /api/<coll>` (#13585).
+    /// What: the generation of `coll`'s memoised list without reading a
+    /// document ([`super::memo::ListMemo::generation`]); `None` when no list
+    /// is memoised, and always for jsonl.
+    /// Test: `a_generation_moves_with_the_memo`.
+    ///
+    /// # Errors
+    /// A bad name; the directory cannot be stat'ed.
+    pub(crate) fn list_generation(&self, coll: &PyValue) -> Result<Option<u64>, PyStoreError> {
+        match self.fmt {
+            Fmt::Jsonl => Ok(None),
+            Fmt::Dir => {
+                let name = self.guard(coll)?;
+                self.lists.generation(&self.root, name, self.lock_wait)
+            }
+        }
+    }
+
+    /// The list memo's clock, in nanoseconds since the epoch.
+    pub(crate) fn memo_now_ns(&self) -> i128 {
+        self.lists.now_ns()
     }
 
     /// Why: a write this process made outside this store must not meet an

@@ -52,6 +52,7 @@ mod swr;
 #[cfg(test)]
 mod tests;
 mod url;
+mod view_memo; // #13585: the early ETag check and the view body memo
 mod views;
 
 use std::path::PathBuf;
@@ -182,6 +183,8 @@ pub(crate) struct State {
     pub(crate) harness_state: Arc<crate::dashboard::harness::HarnessState>,
     pub(crate) hbody: Mutex<Option<HarnessBody>>,
     pub(crate) doc_put: Mutex<()>,
+    /// #13585: `GET /api/<coll>` bodies per list generation.
+    pub(crate) view_memo: view_memo::ViewMemo,
 }
 
 impl State {

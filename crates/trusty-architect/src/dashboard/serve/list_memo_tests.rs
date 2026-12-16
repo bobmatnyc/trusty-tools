@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
@@ -17,8 +18,13 @@ use crate::{FakeClock, SystemClock};
 /// The origin port the handler is told it is served on.
 const PORT: u16 = 7890;
 
-/// Views for the items route: `annotate_items` hands the list back unchanged.
-struct ListViews;
+/// Views for the items route: `annotate_items` hands the list back unchanged,
+/// counts its calls (#13585: one call per body built) and fails on demand.
+#[derive(Default)]
+struct ListViews {
+    annotated: AtomicUsize,
+    fail: AtomicBool,
+}
 
 fn unused<T>() -> Result<T, ViewError> {
     Err(ViewError::Failed("not used by the list memo test".into()))
@@ -73,6 +79,10 @@ impl Views for ListViews {
         unused()
     }
     fn annotate_items(&self, docs: String) -> Result<String, ViewError> {
+        self.annotated.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(ViewError::Failed("annotate failed".into()));
+        }
         Ok(docs)
     }
     fn media_rows(&self, _: &[String]) -> Result<String, ViewError> {
@@ -188,11 +198,230 @@ fn repeated_decisions_poll_parses_no_item_file() {
     // from the memo (pre-fix it parsed all 510 files again).
     let tmp = tempfile::tempdir().expect("tmp");
     items(tmp.path(), 10, 500);
-    let dash = Dashboard::new(options(tmp.path()), Arc::new(ListViews)).expect("handler builds");
+    let dash = Dashboard::new(options(tmp.path()), Arc::new(ListViews::default()))
+        .expect("handler builds");
     let (first, loads) = get(&dash, "/api/items?view=decisions");
     assert_eq!(first.len(), 10, "the open decisions");
     assert_eq!(loads, 510, "the first poll parses every file");
     let (second, loads) = get(&dash, "/api/items?view=decisions");
     assert_eq!(second, first, "same docs");
     assert_eq!(loads, 0, "the second poll parses no file");
+}
+
+/// #13585: one request through the handler: status, ETag, body.
+fn send(dash: &Dashboard, method: &str, target: &str, inm: Option<&str>, body: &str) -> Reply {
+    let mut headers = vec![
+        ("Host".to_owned(), format!("127.0.0.1:{PORT}")),
+        ("Origin".to_owned(), format!("http://127.0.0.1:{PORT}")),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        ("Content-Length".to_owned(), body.len().to_string()),
+    ];
+    if let Some(tag) = inm {
+        headers.push(("If-None-Match".into(), tag.into()));
+    }
+    let req = DashRequest {
+        method: method.into(),
+        target: target.into(),
+        headers,
+    };
+    LOADS.with(|c| c.set(0));
+    let resp = dash.handle(req, body.as_bytes().to_vec());
+    let etag = resp
+        .headers
+        .iter()
+        .find(|(k, _)| k == "ETag")
+        .map(|(_, v)| v.clone());
+    Reply {
+        status: resp.status,
+        etag,
+        body: resp.body,
+        loads: LOADS.with(std::cell::Cell::get),
+    }
+}
+
+struct Reply {
+    status: u16,
+    etag: Option<String>,
+    body: Vec<u8>,
+    loads: usize,
+}
+
+/// A handler over `items(tree, 10, 500)` and its views.
+fn rig(tree: &Path) -> (Dashboard, Arc<ListViews>) {
+    items(tree, 10, 500);
+    let views = Arc::new(ListViews::default());
+    let dash = Dashboard::new(options(tree), views.clone()).expect("handler builds");
+    (dash, views)
+}
+
+fn annotated(views: &ListViews) -> usize {
+    views.annotated.load(Ordering::SeqCst)
+}
+
+/// Sets `<tree>/store/items`'s mtime a minute back: a scan of it is settled.
+fn backdate_items(tree: &Path) {
+    let past = SystemTime::now() - Duration::from_secs(60);
+    std::fs::File::open(tree.join("store/items"))
+        .and_then(|f| f.set_modified(past))
+        .expect("backdate dir");
+}
+
+const DECISIONS: &str = "/api/items?view=decisions";
+
+#[test]
+fn a_matching_etag_is_a_304_without_building_the_body() {
+    // #13585: pre-fix the 304 came after the docs were copied, annotated,
+    // serialised and hashed.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, views) = rig(tmp.path());
+    let first = send(&dash, "GET", DECISIONS, None, "");
+    assert_eq!(first.status, 200);
+    let tag = first.etag.expect("an ETag");
+    assert_eq!(annotated(&views), 1);
+    let again = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(again.status, 304);
+    assert_eq!(again.etag.as_deref(), Some(tag.as_str()));
+    assert_eq!(again.loads, 0, "no item file read");
+    assert_eq!(annotated(&views), 1, "no body built for the 304");
+}
+
+#[test]
+fn repeated_history_polls_build_the_body_once() {
+    // #13585: the history body covers every closed item; pre-fix each poll
+    // rebuilt it.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, views) = rig(tmp.path());
+    let first = send(&dash, "GET", "/api/items?view=history", None, "");
+    assert_eq!(first.status, 200);
+    let docs: Value = serde_json::from_slice(&first.body).expect("JSON");
+    assert_eq!(docs["docs"].as_array().map(Vec::len), Some(500));
+    let second = send(&dash, "GET", "/api/items?view=history", None, "");
+    assert_eq!(second.status, 200);
+    assert_eq!(second.body, first.body, "the memoised body");
+    assert_eq!(second.etag, first.etag);
+    assert_eq!((second.loads, annotated(&views)), (0, 1), "built once");
+    // Another query is another body.
+    send(&dash, "GET", "/api/items?view=history&limit=5", None, "");
+    assert_eq!(annotated(&views), 2);
+}
+
+#[test]
+fn a_dispatch_write_yields_a_fresh_etag() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, _) = rig(tmp.path());
+    let tag = send(&dash, "GET", DECISIONS, None, "").etag.expect("ETag");
+    let add = r#"{"data": {"kind": "question", "status": "open", "title": "new"}}"#;
+    let added = send(&dash, "POST", "/api/items", None, add);
+    assert_eq!(
+        added.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&added.body)
+    );
+    let after = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(after.status, 200, "the write moved the list");
+    assert_ne!(after.etag.as_deref(), Some(tag.as_str()));
+    let docs: Value = serde_json::from_slice(&after.body).expect("JSON");
+    assert_eq!(docs["docs"].as_array().map(Vec::len), Some(11));
+}
+
+#[test]
+fn a_changed_store_yields_a_fresh_etag() {
+    // A hand edit this server did not make: the memo answers once (the
+    // list memo's contract), its background re-scan moves the generation.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, views) = rig(tmp.path());
+    let tag = send(&dash, "GET", DECISIONS, None, "").etag.expect("ETag");
+    let doc = json!({"version": 1, "kind": "question", "status": "open", "title": "hand"});
+    std::fs::write(tmp.path().join("store/items/d9999.json"), doc.to_string()).expect("write");
+    let stale = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(stale.status, 304, "the memo answers until its re-scan ends");
+    dash.state.store.memo().wait_idle();
+    let after = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(after.status, 200);
+    assert_ne!(after.etag.as_deref(), Some(tag.as_str()));
+    assert_eq!(annotated(&views), 2, "rebuilt once for the new generation");
+}
+
+#[test]
+fn a_failed_rebuild_never_answers_from_the_old_entry() {
+    // Fail-open check (#13585): an annotate failure on a moved list keeps
+    // no entry, so the old ETag never earns a 304.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, views) = rig(tmp.path());
+    let tag = send(&dash, "GET", DECISIONS, None, "").etag.expect("ETag");
+    let add = r#"{"data": {"kind": "question", "status": "open", "title": "new"}}"#;
+    assert_eq!(send(&dash, "POST", "/api/items", None, add).status, 201);
+    // Settled: the next scan keeps its list under a new generation, so the
+    // old entry is reachable only by its generation check.
+    backdate_items(tmp.path());
+    views.fail.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        let failed = send(&dash, "GET", DECISIONS, Some(&tag), "");
+        assert_eq!(failed.status, 500, "an error, never the old 304");
+    }
+    views.fail.store(false, Ordering::SeqCst);
+    let after = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(after.status, 200);
+    assert_ne!(after.etag.as_deref(), Some(tag.as_str()));
+}
+
+#[test]
+fn an_unreadable_doc_never_answers_from_the_old_entry() {
+    // Fail-open check (#13585): a request-path scan that cannot parse a doc
+    // draws no generation, so the old entry cannot answer.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, _) = rig(tmp.path());
+    let tag = send(&dash, "GET", DECISIONS, None, "").etag.expect("ETag");
+    std::fs::write(tmp.path().join("store/items/d0000.json"), "{not json").expect("corrupt");
+    // A refused write still invalidates (dispatch's `finally`).
+    let refused = send(&dash, "DELETE", "/api/items/nosuch", None, "");
+    assert_ne!(refused.status, 200);
+    backdate_items(tmp.path());
+    for _ in 0..2 {
+        let failed = send(&dash, "GET", DECISIONS, Some(&tag), "");
+        assert_ne!(failed.status, 304, "never the old 304");
+        assert_ne!(failed.status, 200, "never the old body");
+    }
+}
+
+#[test]
+fn an_open_task_view_is_not_memoised() {
+    // An open task's body carries clock-driven movement: built every time.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, views) = rig(tmp.path());
+    let task = json!({"version": 1, "kind": "task", "status": "open", "title": "t"});
+    let dir = tmp.path().join("store/items");
+    std::fs::write(dir.join("T0001.json"), task.to_string()).expect("write task");
+    backdate_items(tmp.path());
+    let first = send(&dash, "GET", "/api/items?view=tasks", None, "");
+    assert_eq!(first.status, 200);
+    send(
+        &dash,
+        "GET",
+        "/api/items?view=tasks",
+        first.etag.as_deref(),
+        "",
+    );
+    assert_eq!(annotated(&views), 2, "no memo for a view with an open task");
+}
+
+#[test]
+fn an_aged_entry_is_rebuilt() {
+    use super::view_memo::{Entry, ViewMemo};
+    use crate::dashboard::store::py::LIST_MAX_AGE_NS;
+    let memo = ViewMemo::default();
+    let entry = Entry {
+        generation: 7,
+        built: 1_000,
+        etag: "\"e\"".into(),
+        body: Arc::from(&b"{}"[..]),
+    };
+    memo.put("items?view=history".into(), entry);
+    let at = |g, now| memo.get("items?view=history", g, now).is_some();
+    assert!(at(7, 1_000 + LIST_MAX_AGE_NS - 1), "inside the age bound");
+    assert!(!at(7, 1_000 + LIST_MAX_AGE_NS), "aged out");
+    assert!(!at(8, 1_000), "another generation");
+    memo.invalidate();
+    assert!(!at(7, 1_000), "dropped by a write");
 }
