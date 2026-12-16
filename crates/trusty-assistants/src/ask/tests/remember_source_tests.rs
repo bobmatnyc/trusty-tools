@@ -214,6 +214,25 @@ async fn a_bare_yes_confirms_the_pending_save_with_its_text() {
     assert!(!saved(&results[0]), "{results:?}");
 }
 
+/// #13543: an offer to save something that is not a memory, such as a draft,
+/// leaves no save pending, so the owner's "yes" stores no memory. An offer to
+/// save to memory still does.
+#[tokio::test]
+async fn a_save_the_draft_offer_and_yes_stores_no_memory() {
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    for offer in ["Should I save the draft?", "Want me to save the draft?"] {
+        let past: &[(&str, &str)] = &[("My daughter is Ann.", offer)];
+        let (fixture, results) = run("yes", &call, past).await;
+        assert!(fixture.texts().is_empty(), "{offer}: {:?}", fixture.texts());
+        assert!(!saved(&results[0]), "{offer}: {results:?}");
+    }
+    // Control: a save offer that names memory is pending.
+    let past: &[(&str, &str)] = &[("My daughter is Ann.", "Should I save that to my memory?")];
+    let (fixture, results) = run("yes", &call, past).await;
+    assert_eq!(fixture.texts(), ["my daughter is Ann"]);
+    assert!(saved(&results[0]), "{results:?}");
+}
+
 /// #13543 (c): `fact_key`, `tags` and `room` are bounded labels. A label that
 /// holds a sentence about someone, such as a replayed fact, is refused; short
 /// labels write.
