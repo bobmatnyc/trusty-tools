@@ -180,7 +180,7 @@ fn push_data(out: &mut String) {
 /// One line of [`strip_data`]: the text outside its quotes into `out`.
 fn strip_quotes(line: &str, out: &mut String) {
     // A lone straight quote is an inch mark or a typo, not a pair.
-    let paired = line.matches('"').count() % 2 == 0;
+    let paired = line.matches('"').count().is_multiple_of(2);
     let mut closing: Option<char> = None;
     for c in line.chars() {
         match closing {

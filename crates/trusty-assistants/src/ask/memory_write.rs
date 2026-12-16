@@ -292,15 +292,15 @@ impl ToolExecutor for OwnMemoryTool {
         };
         // #13543: a save quotes the owner's words of this turn; a refusal runs
         // before the palace is touched, so it is a plain error and nothing is saved.
-        if self.name == MEMORY_REMEMBER_TOOL_NAME {
-            if let Err(refused) = remember_source::check(&turn, &self.calls.snapshot(), &args) {
-                let lead = if refused.retry_quoted {
-                    NOT_QUOTED
-                } else {
-                    SAVE_REFUSED
-                };
-                return plain_error(&self.name, lead, &refused.detail);
-            }
+        if self.name == MEMORY_REMEMBER_TOOL_NAME
+            && let Err(refused) = remember_source::check(&turn, &self.calls.snapshot(), &args)
+        {
+            let lead = if refused.retry_quoted {
+                NOT_QUOTED
+            } else {
+                SAVE_REFUSED
+            };
+            return plain_error(&self.name, lead, &refused.detail);
         }
         let assistant = self.home.id().as_str();
         // #13152: a forget is queued; the turn's end decides what is deleted.

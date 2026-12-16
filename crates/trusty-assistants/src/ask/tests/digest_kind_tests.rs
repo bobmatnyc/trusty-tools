@@ -243,12 +243,12 @@ async fn remember_as(
     home: &AssistantHome,
     kind: AskKind,
     socket: &Path,
-    (question, text): (&str, &str),
+    (question, remembered): (&str, &str),
 ) -> (Vec<String>, Vec<String>) {
     let llm = Arc::new(Scripted::new(vec![
         tool_call(
             MEMORY_REMEMBER_TOOL_NAME,
-            json!({"text": text, "fact_key": "person:daughter/name"}),
+            json!({"text": remembered, "fact_key": "person:daughter/name"}),
         ),
         text("done"),
     ]));
