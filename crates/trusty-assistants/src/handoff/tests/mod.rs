@@ -19,6 +19,8 @@ mod client_tests;
 mod decline_tests;
 mod flow_tests;
 mod ledger_tests;
+// #12797: the finished-handoff turn, once, recorded before and after the post.
+mod notify_tests;
 // #13004: the approval proof and the presence gate.
 mod proof_tests;
 // #13006: proof v2 — the binding, the transport and the published vectors.
