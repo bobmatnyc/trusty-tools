@@ -103,6 +103,88 @@ fn cli_parses_savings_status() {
     }
 }
 
+/// #13629: `tm savings record` takes the two summarizer row kinds and no
+/// third, and help names the cross-session `read_id` rule.
+#[test]
+fn cli_parses_savings_record_read_and_build() {
+    let read = Cli::try_parse_from([
+        "trusty-mpm",
+        "savings",
+        "record",
+        "read",
+        "--session-id",
+        "s1",
+        "--read-id",
+        "r1",
+        "--doc-version",
+        "sha256-a",
+        "--form",
+        "summary",
+        "--full-tokens",
+        "1000",
+        "--returned-tokens",
+        "200",
+        "--input-per-million",
+        "3",
+        "--estimated",
+    ])
+    .expect("read parses");
+    match read.command.expect("command") {
+        Command::Savings {
+            action:
+                crate::cli::SavingsAction::Record {
+                    kind:
+                        crate::cli::SavingsRecordKind::Read {
+                            read_id,
+                            full_tokens,
+                            model_source,
+                            estimated,
+                            ..
+                        },
+                },
+        } => {
+            assert_eq!(read_id, "r1");
+            assert_eq!(full_tokens, 1000);
+            assert_eq!(model_source, "");
+            assert!(estimated);
+        }
+        other => panic!("expected savings record read, got {other:?}"),
+    }
+    let build = Cli::try_parse_from([
+        "trusty-mpm",
+        "savings",
+        "record",
+        "build",
+        "--session-id",
+        "s1",
+        "--doc-version",
+        "sha256-a",
+        "--input-tokens",
+        "300",
+        "--output-tokens",
+        "100",
+        "--cost-usd",
+        "0.0012",
+    ])
+    .expect("build parses");
+    assert!(matches!(
+        build.command,
+        Some(Command::Savings {
+            action: crate::cli::SavingsAction::Record {
+                kind: crate::cli::SavingsRecordKind::Build { .. }
+            }
+        })
+    ));
+    assert!(
+        Cli::try_parse_from(["trusty-mpm", "savings", "record", "divert"]).is_err(),
+        "only read and build are row kinds"
+    );
+    let help = Cli::try_parse_from(["trusty-mpm", "savings", "record", "read", "--help"])
+        .expect_err("help exits")
+        .to_string();
+    assert!(help.contains("unique across sessions"), "{help}");
+}
+
 /// #12897: `tm turns` parses its three flags and defaults.
 #[test]
 fn cli_parses_turns() {

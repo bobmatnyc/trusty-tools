@@ -186,6 +186,35 @@ fn fold_counts_each_skipped_summarizer_line_by_reason() {
     assert_eq!(report.total.rows(), 4);
 }
 
+/// #13629: an invalid row does not claim its once-key, so a later valid row
+/// with the same `read_id` (or build `doc_version`) counts once, not as a
+/// duplicate.
+#[test]
+fn an_invalid_row_does_not_claim_the_once_key_of_a_later_valid_row() {
+    let mut bad_read = read("r-same", "summary", 1_000, 200, DAY_1);
+    bad_read.form = "sideways".to_string();
+    let mut bad_build = build("sha256-same", SESSION, 300, 100, 0.0012);
+    bad_build.form = FORM_FULL.to_string();
+    let lines = [
+        line(&bad_read),
+        line(&read("r-same", "summary", 1_000, 200, DAY_2)),
+        line(&bad_build),
+        line(&build("sha256-same", SESSION, 300, 100, 0.0012)),
+    ];
+    let report = fold_summarizer(&lines.join("\n"), &window());
+    assert_eq!(
+        report.skipped,
+        SummarizerSkips {
+            malformed: 0,
+            invalid: 2,
+            duplicate: 0
+        }
+    );
+    assert_eq!(report.total.reads, 1, "the valid read counts once");
+    assert_eq!(report.total.builds, 1, "the valid build counts once");
+    assert_eq!(report.total.net_tokens, 800 - 400);
+}
+
 /// AC1, text: the total line and a day whose net is a loss.
 #[test]
 fn status_text_shows_the_summarizer_line_and_a_daily_loss() {
