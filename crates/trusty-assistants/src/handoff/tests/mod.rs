@@ -21,6 +21,8 @@ mod ledger_tests;
 mod proof_tests;
 // #13006: proof v2 — the binding, the transport and the published vectors.
 mod proof_v2_tests;
+// #12797: `--status` / `--result`, read-only.
+mod status_tests;
 // #13006: `ta handoff verify` and its nonce store.
 mod verify_cmd_tests;
 

@@ -246,3 +246,153 @@ fn handoff_verify_refuses_bad_stdin_with_exit_2_and_one_line() {
         assert!(!env.data.path().join("approval-proof-nonces.v1").exists());
     }
 }
+
+/// Answers `task.run` with `tc-sess-7` and `session.status` with `status`;
+/// records every method called (#12797).
+struct StatusTcode {
+    methods: Arc<Mutex<Vec<String>>>,
+    status: Arc<Mutex<Value>>,
+}
+
+#[async_trait]
+impl RpcFallback for StatusTcode {
+    async fn call(&self, method: &str, _params: Value) -> Result<Value, RpcError> {
+        self.methods
+            .lock()
+            .expect("methods")
+            .push(method.to_string());
+        match method {
+            "task.run" => Ok(json!({"session_id": "tc-sess-7", "status": "running"})),
+            "session.status" => Ok(self.status.lock().expect("status").clone()),
+            _ => Err(RpcError::new(-32601, "method not found")),
+        }
+    }
+}
+
+fn stdout(out: &Output) -> String {
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Why: #12797 AC1 to AC4 through the real tc client — `--status` and
+/// `--result` read `session.status` and never call `task.run`; the ledger
+/// bytes do not change; a session is read by id; the same key in a fresh
+/// process replays without a second dispatch.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_and_result_read_tc_without_dispatching() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    let methods = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(Mutex::new(json!({"id": "tc-sess-7", "status": "running"})));
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let mock = StatusTcode {
+        methods: Arc::clone(&methods),
+        status: Arc::clone(&status),
+    };
+    let router = Arc::new(RpcRouter::new().fallback(mock));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+
+    let first = report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+    assert_eq!(first["handle"], "tc-sess-7");
+    let ledger = env.ledger();
+
+    let shown = report(&run(&["e2e", "--status", "k1"]));
+    assert_eq!(
+        shown,
+        json!({"key": "k1", "target": "tc", "ledger": "dispatched",
+               "handle": "tc-sess-7", "state": "running", "finished": false})
+    );
+    assert_eq!(
+        stdout(&run(&["e2e", "--result", "k1"])),
+        "not finished\nstate: running\n"
+    );
+    *status.lock().expect("status") = json!({"id": "tc-sess-7", "status": "finished",
+        "result": {"status": "passed", "summary": "changed 2 files"}});
+    assert_eq!(
+        stdout(&run(&["e2e", "--result", "k1"])),
+        "changed 2 files\n"
+    );
+    let by_id = ["e2e", "--result", "--session", "tc-sess-7", "--to", "tc"];
+    assert_eq!(stdout(&run(&by_id[..])), "changed 2 files\n");
+
+    let again = report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+    assert_eq!(again["replayed"], true);
+    let seen = methods.lock().expect("methods").clone();
+    assert_eq!(
+        seen.iter().filter(|m| *m == "task.run").count(),
+        1,
+        "{seen:?}"
+    );
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    let approvals = env
+        .home
+        .path()
+        .join("trusty-agents/e2e/stores/approvals.jsonl");
+    assert!(!approvals.exists());
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #12797 AC2 — an unknown key exits non-zero with a plain message and
+/// creates no ledger.
+/// Test: itself.
+#[test]
+fn handoff_status_of_an_unknown_key_exits_nonzero() {
+    let env = Env::new();
+    for flag in ["--status", "--result"] {
+        let out = env.handoff(&["e2e", flag, "nope"]);
+        assert!(!out.status.success(), "{flag}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("no handoff with key `nope`"),
+            "{flag}: {stderr}"
+        );
+        assert!(out.stdout.is_empty(), "{flag}");
+    }
+    assert!(!env.home.path().join("trusty-agents/e2e/stores").exists());
+}
+
+/// Why: #12797 — tm's live state comes from `session_activity` alone; a tm
+/// session has no per-task end, so `--result` says so instead of guessing.
+/// Test: itself.
+#[test]
+fn handoff_status_reads_the_tm_session_state_only() {
+    let env = Env::new();
+    report(&env.handoff(&["e2e", "--to", "tm", "--key", "t1", "plan", "it"]));
+    let shown = report(&env.handoff(&["e2e", "--status", "t1"]));
+    assert_eq!(
+        (&shown["ledger"], &shown["handle"], &shown["state"]),
+        (&json!("dispatched"), &json!("tm-fake-1"), &json!("active"))
+    );
+    assert_eq!(
+        stdout(&env.handoff(&["e2e", "--result", "t1"])),
+        "result unavailable: tm reports no per-task output\nstate: active\n"
+    );
+    let log = std::fs::read_to_string(env.tm_log()).expect("tm log");
+    let calls: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["method"] == "tools/call")
+        .map(|v| v["params"].clone())
+        .collect();
+    assert_eq!(calls.len(), 3, "{log}");
+    assert_eq!(calls[0]["name"], "session_new");
+    for call in &calls[1..] {
+        assert_eq!(call["name"], "session_activity", "{log}");
+        assert_eq!(call["arguments"]["lines"], 1, "{log}");
+    }
+}
