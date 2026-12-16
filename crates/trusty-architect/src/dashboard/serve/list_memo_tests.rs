@@ -446,6 +446,60 @@ fn an_aged_entry_is_rebuilt() {
     assert!(!at(7, 1_000), "dropped by a write");
 }
 
+/// A fresh memo entry for generation 7 with a `len`-byte body.
+fn sized(len: usize) -> super::view_memo::Entry {
+    super::view_memo::Entry {
+        generation: 7,
+        built: 1_000,
+        inputs: vec![None],
+        etag: "\"e\"".into(),
+        body: vec![0u8; len].into(),
+    }
+}
+
+/// Whether `key` answers from `memo` for [`sized`]'s generation and inputs.
+fn hit(memo: &super::view_memo::ViewMemo, key: &str) -> bool {
+    memo.get(key, 7, &[None], 1_000).is_some()
+}
+
+#[test]
+fn the_view_memo_never_holds_more_than_its_byte_cap() {
+    // #13585: c58a66d33c capped entries only, so 64 bodies all stayed.
+    let memo = super::view_memo::ViewMemo::with_max_bytes(100);
+    for i in 0..40 {
+        memo.put(format!("items?view=history&x={i}"), sized(30));
+        assert!(memo.bytes() <= 100, "over the cap after insert {i}");
+        assert!(
+            hit(&memo, &format!("items?view=history&x={i}")),
+            "insert {i} not kept"
+        );
+    }
+}
+
+#[test]
+fn a_body_over_the_byte_cap_is_not_memoised() {
+    let memo = super::view_memo::ViewMemo::with_max_bytes(100);
+    memo.put("items?view=tasks".into(), sized(10));
+    memo.put("items?view=history".into(), sized(101));
+    // `api::list` sends the body it built whatever `put` keeps.
+    assert!(
+        !hit(&memo, "items?view=history"),
+        "an oversize body is kept"
+    );
+    assert!(
+        hit(&memo, "items?view=tasks"),
+        "a refused insert evicts nothing"
+    );
+    assert_eq!(memo.bytes(), 10);
+    // #13585: a refused insert is a miss, never the old body under the key.
+    memo.put("items?view=tasks".into(), sized(101));
+    assert!(
+        !hit(&memo, "items?view=tasks"),
+        "the old entry still answers"
+    );
+    assert_eq!(memo.bytes(), 0);
+}
+
 /// The decisions view's `data.project` values.
 fn projects(reply: &Reply) -> Vec<Value> {
     let body: Value = serde_json::from_slice(&reply.body).expect("JSON");

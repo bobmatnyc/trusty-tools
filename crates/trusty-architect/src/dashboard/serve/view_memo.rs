@@ -15,6 +15,8 @@
 //! response that annotates an open task (movement, the messages scan) is
 //! time-dependent and never memoised ([`memoisable`]). [`query_basis`] is
 //! the unambiguous query text the ETag hashes; the key is the raw query.
+//! The memo holds at most [`MAX_BYTES`] of body; an insert that would pass
+//! it starts the memo over, and a larger body is never memoised.
 //! Test: `a_matching_etag_is_a_304_without_building_the_body`,
 //! `repeated_history_polls_build_the_body_once`,
 //! `a_dispatch_write_yields_a_fresh_etag`, `a_changed_store_yields_a_fresh_etag`,
@@ -22,7 +24,9 @@
 //! `an_aged_entry_is_rebuilt`, `an_open_task_view_is_not_memoised`,
 //! `a_project_mapping_change_is_seen_on_the_next_get`,
 //! `a_missing_mapping_file_is_a_stable_key`, `colliding_queries_get_their_own_bodies`,
-//! `repeated_keys_in_another_order_get_their_own_bodies`.
+//! `repeated_keys_in_another_order_get_their_own_bodies`,
+//! `the_view_memo_never_holds_more_than_its_byte_cap`,
+//! `a_body_over_the_byte_cap_is_not_memoised`.
 
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
@@ -34,9 +38,13 @@ use crate::pyjson_load::PyValue;
 use crate::pyval::{get, truthy};
 use crate::tasks::track::annotate::CLOSED_STATUSES;
 
-/// Distinct queries kept before the memo starts over (a client can vary the
-/// query freely; the page sends a handful).
+/// Distinct queries kept, a secondary bound behind [`MAX_BYTES`] (a client
+/// can vary the query freely; the page sends a handful).
 const MAX_ENTRIES: usize = 64;
+
+/// Why: 64 history bodies at ~22 MB each would hold ~1.4 GB of memory.
+// #13585: total body bytes held, past which an insert starts the memo over.
+const MAX_BYTES: usize = 100 * 1024 * 1024;
 
 /// A file's `(mtime_ns, size, inode)`; `None` when it cannot be stat'ed.
 pub(crate) type Stamp = Option<(i128, u64, u64)>;
@@ -109,13 +117,43 @@ pub(crate) struct Entry {
     pub(crate) body: Arc<[u8]>,
 }
 
-/// The memoised `GET /api/<coll>` responses of one server.
+/// The entries and their total body bytes, under one lock.
 #[derive(Default)]
+struct Inner {
+    entries: HashMap<String, Entry>,
+    /// Running sum of every entry's `body.len()`; never above the byte cap.
+    bytes: usize,
+}
+
+/// The memoised `GET /api/<coll>` responses of one server.
 pub(crate) struct ViewMemo {
-    entries: Mutex<HashMap<String, Entry>>,
+    inner: Mutex<Inner>,
+    /// The byte cap: [`MAX_BYTES`], smaller only under test.
+    max_bytes: usize,
+}
+
+impl Default for ViewMemo {
+    fn default() -> Self {
+        Self::with_max_bytes(MAX_BYTES)
+    }
 }
 
 impl ViewMemo {
+    /// A memo holding at most `max_bytes` of body (the test seam for the cap).
+    pub(crate) fn with_max_bytes(max_bytes: usize) -> Self {
+        Self {
+            inner: Mutex::default(),
+            max_bytes,
+        }
+    }
+
+    /// The total body bytes held, summed over the entries.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        let m = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        m.entries.values().map(|e| e.body.len()).sum()
+    }
+
     /// Why: the early ETag check answers before any doc is read (#13585).
     /// What: the entry under `key` when it was built from `generation` and
     /// `inputs`, less than [`LIST_MAX_AGE_NS`] before `now`.
@@ -128,8 +166,8 @@ impl ViewMemo {
         inputs: &[Stamp],
         now: i128,
     ) -> Option<Entry> {
-        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries
+        let m = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        m.entries
             .get(key)
             .filter(|e| {
                 e.generation == generation && e.inputs == inputs && now - e.built < LIST_MAX_AGE_NS
@@ -137,22 +175,38 @@ impl ViewMemo {
             .cloned()
     }
 
-    /// Keeps `entry` under `key`; call only after the body was built whole.
+    /// Why: a client can fill the memo with junk-query variants of a ~22 MB
+    /// history body (#13585).
+    /// What: drops any entry under `key`; a body over the byte cap is then
+    /// not kept, so a refused insert is a miss. Otherwise clears the memo
+    /// when [`MAX_ENTRIES`] is reached or the body would pass the byte cap,
+    /// then inserts. Call only after the body was built whole.
+    /// Test: `the_view_memo_never_holds_more_than_its_byte_cap`,
+    /// `a_body_over_the_byte_cap_is_not_memoised`.
     pub(crate) fn put(&self, key: String, entry: Entry) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if entries.len() >= MAX_ENTRIES && !entries.contains_key(&key) {
-            entries.clear();
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let m = &mut *guard;
+        if let Some(old) = m.entries.remove(&key) {
+            m.bytes -= old.body.len();
         }
-        entries.insert(key, entry);
+        let size = entry.body.len();
+        if size > self.max_bytes {
+            return;
+        }
+        if m.entries.len() >= MAX_ENTRIES || m.bytes + size > self.max_bytes {
+            m.entries.clear();
+            m.bytes = 0;
+        }
+        m.bytes += size;
+        m.entries.insert(key, entry);
     }
 
     /// Drops every entry (a write through dispatch; the generations already
     /// moved, this frees the bodies).
     pub(crate) fn invalidate(&self) {
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        let mut m = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        m.entries.clear();
+        m.bytes = 0;
     }
 }
 
