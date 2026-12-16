@@ -1,0 +1,274 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "dashboard_updates.py": "26176897943dfc88dcfd1b223aaa070162ddb478",
+   "fleet-poll-ledger.py": "cee7efdabf50051bfadad8c2c7468b63f2a39067",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a"
+  }
+ },
+ "path": "/usr/bin:/bin",
+ "cases": [
+  {
+   "name": "updates-adds-entries",
+   "step": "run_dashboard_updates",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}",
+    "inbox/task-notes.jsonl": "{\"ts\": \"2026-12-01T11:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Cut the release branch.\\n\\nMore.\"}\n{\"ts\": \"2026-11-20T00:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Too old for the window.\"}\n{\"ts\": \"2026-12-01T11:05:00Z\", \"task\": \"ar-T99\", \"by\": \"architect\", \"text\": \"No item names this task.\"}\nnot json\n",
+    "inbox/relays.jsonl": "{\"ts\": \"2026-12-01T11:30:00Z\", \"session\": \"tm-a\", \"kind\": \"relay\", \"text\": \"Finish the notes. Task: ar-T24@1201\"}\n{\"ts\": \"2026-12-01T11:31:00Z\", \"session\": \"tm-a\", \"kind\": \"relay\", \"text\": \"Untagged relay.\"}\n"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [
+    "dashboard updates: added {'T01': 2} errors []"
+   ],
+   "after": {
+    "local/owner-queue/items/T01.json": "{\n  \"created\": \"2026-11-20T10:00:00Z\",\n  \"goal\": \"G1\",\n  \"kind\": \"task\",\n  \"session\": \"tm-a\",\n  \"status\": \"open\",\n  \"task\": \"ar-T24\",\n  \"title\": \"Ship the thing\",\n  \"updates\": [\n    {\n      \"at\": \"2026-12-01T11:30:00Z\",\n      \"by\": \"architect relay to tm-a\",\n      \"text\": \"Finish the notes. Task: ar-T24@1201\"\n    },\n    {\n      \"at\": \"2026-12-01T11:00:00Z\",\n      \"by\": \"architect\",\n      \"text\": \"Cut the release branch.\"\n    }\n  ],\n  \"version\": 4\n}\n"
+   }
+  },
+  {
+   "name": "updates-nothing-new",
+   "step": "run_dashboard_updates",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}"
+   }
+  },
+  {
+   "name": "updates-store-unreadable",
+   "step": "run_dashboard_updates",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "not json",
+    "inbox/task-notes.jsonl": "{\"ts\": \"2026-12-01T11:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Cut the release branch.\\n\\nMore.\"}\n{\"ts\": \"2026-11-20T00:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Too old for the window.\"}\n{\"ts\": \"2026-12-01T11:05:00Z\", \"task\": \"ar-T99\", \"by\": \"architect\", \"text\": \"No item names this task.\"}\nnot json\n"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [
+    "dashboard updates: added {} errors ['unreadable document {tmp}/local/owner-queue/items/T01.json: Expecting value: line 1 column 1 (char 0)']"
+   ],
+   "after": {
+    "local/owner-queue/items/T01.json": "not json"
+   }
+  },
+  {
+   "name": "updates-dashboard-root-env",
+   "step": "run_dashboard_updates",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/other-store"
+   },
+   "files": {
+    "other-store/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}",
+    "inbox/task-notes.jsonl": "{\"ts\": \"2026-12-01T11:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Cut the release branch.\\n\\nMore.\"}\n{\"ts\": \"2026-11-20T00:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Too old for the window.\"}\n{\"ts\": \"2026-12-01T11:05:00Z\", \"task\": \"ar-T99\", \"by\": \"architect\", \"text\": \"No item names this task.\"}\nnot json\n"
+   },
+   "watch": [
+    "other-store/items/T01.json",
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [
+    "dashboard updates: added {'T01': 1} errors []"
+   ],
+   "after": {
+    "other-store/items/T01.json": "{\n  \"created\": \"2026-11-20T10:00:00Z\",\n  \"goal\": \"G1\",\n  \"kind\": \"task\",\n  \"session\": \"tm-a\",\n  \"status\": \"open\",\n  \"task\": \"ar-T24\",\n  \"title\": \"Ship the thing\",\n  \"updates\": [\n    {\n      \"at\": \"2026-12-01T11:00:00Z\",\n      \"by\": \"architect\",\n      \"text\": \"Cut the release branch.\"\n    }\n  ],\n  \"version\": 4\n}\n",
+    "local/owner-queue/items/T01.json": null
+   }
+  },
+  {
+   "name": "updates-unknown-format",
+   "step": "run_dashboard_updates",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "DASHBOARD_FORMAT": "bogus"
+   },
+   "files": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}",
+    "inbox/task-notes.jsonl": "{\"ts\": \"2026-12-01T11:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Cut the release branch.\\n\\nMore.\"}\n{\"ts\": \"2026-11-20T00:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Too old for the window.\"}\n{\"ts\": \"2026-12-01T11:05:00Z\", \"task\": \"ar-T99\", \"by\": \"architect\", \"text\": \"No item names this task.\"}\nnot json\n"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [
+    "dashboard updates ERROR StoreError: DASHBOARD_FORMAT='bogus': use dir or jsonl"
+   ],
+   "after": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}"
+   }
+  },
+  {
+   "name": "updates-dry-run-writes-nothing",
+   "step": "run_dashboard_updates",
+   "dry": true,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}",
+    "inbox/task-notes.jsonl": "{\"ts\": \"2026-12-01T11:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Cut the release branch.\\n\\nMore.\"}\n{\"ts\": \"2026-11-20T00:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Too old for the window.\"}\n{\"ts\": \"2026-12-01T11:05:00Z\", \"task\": \"ar-T99\", \"by\": \"architect\", \"text\": \"No item names this task.\"}\nnot json\n",
+    "inbox/relays.jsonl": "{\"ts\": \"2026-12-01T11:30:00Z\", \"session\": \"tm-a\", \"kind\": \"relay\", \"text\": \"Finish the notes. Task: ar-T24@1201\"}\n{\"ts\": \"2026-12-01T11:31:00Z\", \"session\": \"tm-a\", \"kind\": \"relay\", \"text\": \"Untagged relay.\"}\n"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}"
+   }
+  },
+  {
+   "name": "stale-no-store",
+   "step": "stale_tasks",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {},
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "local/owner-queue/items/T01.json": null
+   }
+  },
+  {
+   "name": "stale-batched-alert",
+   "step": "stale_tasks",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}",
+    "local/owner-queue/items/T02.json": "{\n \"kind\": \"task\",\n \"session\": \"\",\n \"status\": \"open\",\n \"title\": \"Never touched\",\n \"version\": 1\n}",
+    "local/owner-queue/items/T03.json": "{\n \"created\": \"2026-11-01T00:00:00Z\",\n \"kind\": \"task\",\n \"progress_at\": \"2026-12-01T10:00:00Z\",\n \"session\": \"tm-b\",\n \"status\": \"open\",\n \"title\": \"Moving\",\n \"version\": 1\n}",
+    "local/owner-queue/items/T04.json": "{\n \"created\": \"2026-10-01T00:00:00Z\",\n \"kind\": \"task\",\n \"status\": \"done\",\n \"title\": \"Done long ago\",\n \"version\": 1\n}",
+    "local/owner-queue/goals/G1.json": "{\n \"kind\": \"goal\",\n \"rank\": 2,\n \"title\": \"Goal one\",\n \"version\": 1\n}"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "stale_tasks",
+     "fingerprint": "bucket-249462",
+     "detail": "2 tasks >24h; oldest T02 never touched; top-rank T01",
+     "display": "[dashboard]: stale tasks: 2 tasks >24h; oldest T02 never touched; top-rank T01"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}"
+   }
+  },
+  {
+   "name": "stale-shadow-reads-only",
+   "step": "stale_tasks",
+   "dry": true,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}",
+    "local/owner-queue/items/T02.json": "{\n \"kind\": \"task\",\n \"session\": \"\",\n \"status\": \"open\",\n \"title\": \"Never touched\",\n \"version\": 1\n}",
+    "local/owner-queue/items/T03.json": "{\n \"created\": \"2026-11-01T00:00:00Z\",\n \"kind\": \"task\",\n \"progress_at\": \"2026-12-01T10:00:00Z\",\n \"session\": \"tm-b\",\n \"status\": \"open\",\n \"title\": \"Moving\",\n \"version\": 1\n}",
+    "local/owner-queue/items/T04.json": "{\n \"created\": \"2026-10-01T00:00:00Z\",\n \"kind\": \"task\",\n \"status\": \"done\",\n \"title\": \"Done long ago\",\n \"version\": 1\n}",
+    "local/owner-queue/goals/G1.json": "{\n \"kind\": \"goal\",\n \"rank\": 2,\n \"title\": \"Goal one\",\n \"version\": 1\n}"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "stale_tasks",
+     "fingerprint": "bucket-249462",
+     "detail": "2 tasks >24h; oldest T02 never touched; top-rank T01",
+     "display": "[dashboard]: stale tasks: 2 tasks >24h; oldest T02 never touched; top-rank T01"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "local/owner-queue/items/T01.json": "{\n \"created\": \"2026-11-20T10:00:00Z\",\n \"goal\": \"G1\",\n \"kind\": \"task\",\n \"session\": \"tm-a\",\n \"status\": \"open\",\n \"task\": \"ar-T24\",\n \"title\": \"Ship the thing\",\n \"version\": 3\n}"
+   }
+  },
+  {
+   "name": "stale-dashboard-root-env",
+   "step": "stale_tasks",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/other-store"
+   },
+   "files": {
+    "other-store/items/T02.json": "{\n \"kind\": \"task\",\n \"session\": \"\",\n \"status\": \"open\",\n \"title\": \"Never touched\",\n \"version\": 1\n}"
+   },
+   "watch": [],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "stale_tasks",
+     "fingerprint": "bucket-249462",
+     "detail": "1 tasks >24h; oldest T02 never touched; top-rank T02",
+     "display": "[dashboard]: stale tasks: 1 tasks >24h; oldest T02 never touched; top-rank T02"
+    }
+   ],
+   "logged": [],
+   "after": {}
+  },
+  {
+   "name": "stale-unreadable-doc",
+   "step": "stale_tasks",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/owner-queue/items/T01.json": "not json"
+   },
+   "watch": [
+    "local/owner-queue/items/T01.json"
+   ],
+   "alerts": [],
+   "logged": [
+    "stale tasks ERROR StoreError: unreadable document {tmp}/local/owner-queue/items/T01.json: Expecting value: line 1 column 1 (char 0)"
+   ],
+   "after": {
+    "local/owner-queue/items/T01.json": "not json"
+   }
+  }
+ ]
+}
