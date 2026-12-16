@@ -491,6 +491,47 @@ async fn a_projectless_call_leaves_no_record_and_a_read_finds_none() {
     assert!(!render_result(&report).contains("done:"), "{report:?}");
 }
 
+/// Why: #13648 — a run started in the handoff's project, its reply was lost,
+/// and tcode restarted before it finished, so that project's store holds it
+/// `running`. The replay's `session.create` restores it as `failed`, which
+/// is not a mint: the handoff adopts it and sends no `task.run`, which tcode
+/// would refuse with `-32003`.
+/// Test: itself.
+#[tokio::test]
+async fn a_replay_adopts_a_session_restored_as_failed_and_sends_no_run() {
+    let (_root, project, home) = project_home();
+    seed_unknown(&home).await;
+    let tcode = FakeTcode::spawn().await;
+    let started = json!({"id": MANAGED, "status": "running", "no_delegate": false});
+    tcode.with(|s| s.persist(Some(project.path()), &started));
+    tcode.restart();
+
+    let replay = run(&home, &tcode.client()).await.expect("adopted");
+    assert_eq!((replay.handle.as_str(), replay.replayed), (MANAGED, true));
+    let (st, cr) = (
+        format!("session.status:{MANAGED}"),
+        format!("session.create:{MANAGED}"),
+    );
+    assert_eq!(tcode.log(), vec![st.clone(), cr.clone()], "no task.run");
+    let restored = tcode.with(|s| s.live.get(MANAGED).cloned());
+    let restored = restored.expect("restored");
+    assert_eq!(restored["status"], json!("failed"), "{restored}");
+    let again = run(&home, &tcode.client()).await.expect("replayed");
+    assert_eq!((again.handle.as_str(), again.replayed), (MANAGED, true));
+    assert_eq!(tcode.log(), vec![st, cr], "a dispatched key sends nothing");
+
+    // The run the handoff did not send: tcode refuses it on a failed session.
+    let refused = tcode
+        .client()
+        .task_run(TASK, Some(project.path()), Some(MANAGED))
+        .await
+        .expect_err("refused");
+    assert!(
+        matches!(&refused, CallError::NotSent(d) if d.contains("-32003")),
+        "{refused:?}"
+    );
+}
+
 /// The two ledger shapes a read meets a missing managed session in, with the
 /// exit status `--result` maps each to: a dispatched key has a handle, so its
 /// unread state exits [`EXIT_STATE_UNAVAILABLE`]; an `outcome_unknown` key

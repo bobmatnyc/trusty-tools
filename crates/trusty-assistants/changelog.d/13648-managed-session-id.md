@@ -10,7 +10,7 @@ Fixed
   `-32007` for reads as state unavailable, unknown to tcode. A replay of a
   key that is not dispatched reads tcode by the stored id first and calls
   `task.run` only when tcode holds no run under it, so a run whose reply was
-  lost runs once. The replay's read is `session.status`, then, when tcode
+  lost runs once; that needs the instance's `project_dir`. The replay's read is `session.status`, then, when tcode
   answers `-32007`, `session.create` with the stored id and the instance's
   `project_dir`: tcode restores a `session.*` id from its boot project only,
   and finds the handoff's session in its own project this way. A session it
