@@ -104,6 +104,13 @@ pub(super) struct IndexDetailEntry {
     /// `list_indexes_details_reports_zero_vectors` (`list_vector_health_tests.rs`).
     #[serde(flatten)]
     pub vector_health: super::vector_health::VectorLaneHealth,
+    /// #10534: `fresh`, `behind`, `never_indexed`, `root_missing` or `unknown`.
+    /// Test: `freshness_and_duplicate_class_reproduce_the_live_table_10534`.
+    pub freshness: super::index_hygiene::Freshness,
+    /// #10534: `worktree`, `orphan`, `same_root`, `nested_root`,
+    /// `content_twin`, or `null` for the f7 winner (always serialized).
+    /// Test: `freshness_and_duplicate_class_reproduce_the_live_table_10534`.
+    pub duplicate_class: Option<super::index_hygiene::DuplicateClass>,
 }
 
 #[derive(Deserialize)]

@@ -468,12 +468,7 @@ fn pick(
         group
             .iter()
             .filter(eligible)
-            .min_by(|a, b| {
-                a.kind
-                    .cmp(&b.kind)
-                    .then(recency(b).cmp(&recency(a)))
-                    .then(a.index_id.cmp(&b.index_id))
-            })
+            .min_by(|a, b| f7_order(a, b))
             .cloned()
     });
     let Some(index) = winner else {
@@ -514,6 +509,21 @@ pub fn group_winners(candidates: &[Candidate], disk: &impl Disk) -> Vec<(String,
                 .map(|r| (key, r.index))
         })
         .collect()
+}
+
+/// Ruling f7's order between two candidates that can win: the better first.
+///
+/// Why: #10534's duplicate classifier must pick the same winner a resolve
+/// picks, so both read this one comparator rather than a copy.
+/// What: root kind (a main checkout first), then [`recency`] newest first,
+/// then the lowest id. Callers filter out kinds that cannot win.
+/// Test: `the_main_checkout_beats_a_newer_indeterminate_root`,
+/// `same_root_pair_keeps_the_f7_winner_10534`.
+pub fn f7_order(a: &Candidate, b: &Candidate) -> std::cmp::Ordering {
+    a.kind
+        .cmp(&b.kind)
+        .then(recency(b).cmp(&recency(a)))
+        .then(a.index_id.cmp(&b.index_id))
 }
 
 /// Ruling f7's recency key, compared newest first (#9169).

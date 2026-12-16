@@ -256,6 +256,11 @@ pub(crate) async fn index_status_report(
             return Err((status, body.0));
         }
     };
+    // #10534: freshness and duplicate class, as `GET /indexes?details=true`;
+    // probed before the indexer lock so git never runs under it.
+    let hygiene = super::index_hygiene::report(state, Some(&index_id.0)).await;
+    let hygiene = hygiene.get(&index_id.0).copied();
+    let hygiene = hygiene.unwrap_or(super::index_hygiene::Hygiene::UNKNOWN);
     let indexer = handle.indexer.read().await;
     // Issue #111: surface `path_filter` so callers can see which glob filter
     // (if any) is active for the index. Returns `null` when no filter is set.
@@ -546,6 +551,8 @@ pub(crate) async fn index_status_report(
     let (vector_lane, vector_lane_block) = indexer.vector_gate.status_json();
     body["vector_lane"] = vector_lane.into();
     body["vector_lane_block"] = vector_lane_block;
+    body["freshness"] = serde_json::json!(hygiene.freshness);
+    body["duplicate_class"] = serde_json::json!(hygiene.duplicate_class);
     // #10738: `identity {instance_id, generation}`, or null plus `identity_error`.
     if let Some(obj) = body.as_object_mut() {
         crate::service::index_identity::insert_into(&index_id.0, obj);
