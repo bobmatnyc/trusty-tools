@@ -20,6 +20,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -27,11 +28,14 @@ use serde::{Deserialize, Serialize};
 use crate::backend::BackendRegistry;
 use crate::cache::{Cache, content_hash};
 use crate::config::Config;
-use crate::convert::{ConvertInput, Converters, convert_cached, detect_format, read_limited};
+use crate::convert::{
+    ConvertInput, Converter, Converters, convert_cached, detect_format, read_limited,
+};
 use crate::error::{Error, Result};
+use crate::followup::{FollowUp, FollowUpOptions, follow_up};
 use crate::pipeline::{Summarizer, outline_of, settings_fingerprint};
 use crate::record::{ErrorInfo, FileRecord, OutlineEntry};
-use crate::text::LineIndex;
+use crate::text::{LineIndex, Span};
 use crate::tokens::estimate_tokens;
 
 /// A queued build older than this is taken to have died, and is queued again.
@@ -172,22 +176,15 @@ impl Reader {
     ) -> Result<ReadResult> {
         let start = Instant::now();
         let config = &self.config;
-        let real = check_roots(path, &opts.roots)?;
-        let cache = if config.cache.enabled {
-            Some(Cache::open(&config.cache_dir()?)?)
-        } else {
-            None
-        };
-        let bytes = read_limited(&real, config.max_file_bytes)?;
-        let hash = content_hash(&bytes);
-        let format = detect_format(&real, &bytes);
-        let converter = self.converters.get(&format)?;
-        let input = ConvertInput {
-            path: &real,
-            bytes: &bytes,
-            format: &format,
-        };
-        let text = convert_cached(converter.as_ref(), &input, cache.as_ref())?;
+        // #13630: `follow_up` reads the same converted text, so the load is shared.
+        let Loaded {
+            real,
+            cache,
+            hash,
+            format,
+            converter,
+            text,
+        } = self.load(path, &opts.roots)?;
         let tokens = estimate_tokens(&text);
         let (_, outline) = outline_of(config, &text, &format);
         let title = outline
@@ -256,12 +253,75 @@ impl Reader {
         Ok(result)
     }
 
+    /// The second evidence lookup for `question` in `path`, avoiding the
+    /// `cited` lines; see [`crate::followup`].
+    ///
+    /// Why: when the passage a reader first cited lacks the answer, one more
+    /// lookup chosen by a fixed rule, with its token cost counted for the
+    /// savings rows (#13629), recovered three of the benchmark's four misses
+    /// (#13630).
+    /// What: the same root check and cached conversion as [`Reader::open`],
+    /// then [`follow_up`]; no model call. `tokens_est` on the answer is the
+    /// retry's cost.
+    /// Errors: those of [`Reader::open`]'s load.
+    /// Test: `reader_follow_up_counts_the_retry_tokens`.
+    pub fn follow_up(
+        &self,
+        path: &Path,
+        question: &str,
+        cited: &[Span],
+        roots: &[PathBuf],
+        opts: FollowUpOptions,
+    ) -> Result<FollowUp> {
+        let loaded = self.load(path, roots)?;
+        Ok(follow_up(&loaded.text, question, cited, opts))
+    }
+
+    /// Checks the roots, reads and converts `path` (conversion cached).
+    fn load(&self, path: &Path, roots: &[PathBuf]) -> Result<Loaded> {
+        let config = &self.config;
+        let real = check_roots(path, roots)?;
+        let cache = if config.cache.enabled {
+            Some(Cache::open(&config.cache_dir()?)?)
+        } else {
+            None
+        };
+        let bytes = read_limited(&real, config.max_file_bytes)?;
+        let hash = content_hash(&bytes);
+        let format = detect_format(&real, &bytes);
+        let converter = Arc::clone(self.converters.get(&format)?);
+        let input = ConvertInput {
+            path: &real,
+            bytes: &bytes,
+            format: &format,
+        };
+        let text = convert_cached(converter.as_ref(), &input, cache.as_ref())?;
+        Ok(Loaded {
+            real,
+            cache,
+            hash,
+            format,
+            converter,
+            text,
+        })
+    }
+
     /// Builds (or, after waiting on another builder, reads) the summary.
     fn build(&self, real: &Path) -> Result<FileRecord> {
         let summarizer =
             Summarizer::new(self.config.clone(), &self.backends, self.converters.clone())?;
         Ok(summarizer.summarize_file(real))
     }
+}
+
+/// A document read and converted for one call.
+struct Loaded {
+    real: PathBuf,
+    cache: Option<Cache>,
+    hash: String,
+    format: String,
+    converter: Arc<dyn Converter>,
+    text: String,
 }
 
 /// Queues one background build of `key`; `true` when this call queued it.

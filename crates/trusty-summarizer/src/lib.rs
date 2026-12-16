@@ -35,6 +35,8 @@ pub mod error;
 pub mod excerpt;
 pub mod extractive;
 pub mod find;
+// #13630: the second evidence lookup when the first cited passage lacks the answer.
+pub mod followup;
 pub mod labeler;
 pub mod logfile;
 pub mod open;
