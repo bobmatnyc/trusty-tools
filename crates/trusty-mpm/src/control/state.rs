@@ -30,7 +30,7 @@ pub enum SessionState {
     /// Backend is alive and accepting input.
     Running,
     /// Auth prompt detected (tmux backend only); operator must resolve via
-    /// `tmux attach -t tm:<project>:<n>`.
+    /// `tmux attach -t tm_<project>_<n>` (#13643).
     AwaitingAuth,
     /// A critical observer lagged; manual SM-agent re-attach required (§6.1).
     AwaitingIntervention,
