@@ -3,12 +3,16 @@
 //! Why: the ask engine's registry holds MCP tools plus a search over the
 //! instance's own OKG tree, and nothing else. trusty-code's `search_code`
 //! picks an ancestor index when the OKG has none, so it is not rooted.
-//! What: [`OkgSearchTool`] walks `<home>/okg` without following symlinks and
-//! returns `path:line: text` for each line containing the query,
-//! case-insensitively. It reads at most [`MAX_FILES_SCANNED`] files and says
-//! when it stopped early; a path it could not walk or read is reported, and
-//! with no hits that is an error, not "no matches" (#11650). It reads only;
-//! it never writes, spawns or connects.
+//! What: [`OkgSearchTool`] asks this assistant's own trusty-search index
+//! ([`OkgIndex`], #13620) for the files matching the query, then reads those
+//! files, in path order, and returns `path:line: text` for each line
+//! containing the query, case-insensitively. It never walks a folder; a
+//! refused search is an error naming [`okg_index::NOT_SEARCHED`], and no
+//! other index is tried. The model passes a query only, never an index id.
+//! It reads at most [`MAX_FILES_SCANNED`] files and says when it stopped
+//! early; a hit file it could not read is reported, and with no hits that is
+//! an error, not "no matches" (#11650); a hit file gone from disk is dropped.
+//! It reads only; it never writes or spawns.
 //! #12832: a query of several words matches a file holding all of them and,
 //! with none, retries with fewer terms (`search`); a matched document's
 //! title line names its source file and editor link, and a search with no
@@ -30,6 +34,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::okg_docs;
+use super::okg_index::{self, OkgIndex};
 
 /// The tool's registered name.
 pub const OKG_SEARCH_TOOL_NAME: &str = "okg_search";
@@ -62,7 +67,7 @@ pub const CLOSEST_TITLES: &str = "closest document titles:";
 /// #12832: most lines one file gives a query of several words.
 const MAX_LINES_PER_FILE: usize = 3;
 
-/// Most files one search reads (#11650). The walk stops here and says so.
+/// Most files one search reads (#11650). The read stops here and says so.
 /// Test: `super::tests::tools_tests::okg_search_stops_at_the_scan_budget`.
 pub const MAX_FILES_SCANNED: usize = 2_000;
 
@@ -83,13 +88,18 @@ const EXTENSIONS: &[&str] = &["md", "markdown", "txt"];
 /// Test: `super::tests::tools_tests::okg_search_finds_lines_under_the_okg_only`.
 pub struct OkgSearchTool {
     root: PathBuf,
+    /// #13620: the one index this tool searches.
+    index: OkgIndex,
 }
 
 impl OkgSearchTool {
-    /// A tool rooted at `okg_dir`. Touches no filesystem.
+    /// A tool rooted at `okg_dir`, searching that OKG's own index. Touches
+    /// no filesystem and dials nothing.
     pub fn new(okg_dir: impl Into<PathBuf>) -> Self {
+        let root = okg_dir.into();
         Self {
-            root: okg_dir.into(),
+            index: OkgIndex::new(root.clone()),
+            root,
         }
     }
 }
@@ -163,9 +173,17 @@ impl OkgSearchTool {
                 self.root.display()
             )));
         }
+        // #13620: the files come from this assistant's own index, never a walk;
+        // `index_id` or any other argument the model sends is not read.
+        let hits = self
+            .index
+            .search(query, okg_index::TOP_K)
+            .await
+            .map_err(|e| ToolResult::err(format!("okg_search: {e}")))?;
+        let files = okg_index::files(&hits);
         let root = self.root.clone();
         let query = query.to_string();
-        tokio::task::spawn_blocking(move || search(&root, &query, limit, MAX_FILES_SCANNED))
+        tokio::task::spawn_blocking(move || search(&root, &files, &query, limit, MAX_FILES_SCANNED))
             .await
             .map_err(|e| ToolResult::err(format!("okg_search failed: {e}")))
     }
@@ -186,7 +204,7 @@ struct Scan {
     budget_hit: bool,
     /// Files skipped for being over [`MAX_FILE_BYTES`].
     oversize: usize,
-    /// How many paths could not be walked, statted or read as UTF-8.
+    /// How many hit files could not be read as UTF-8.
     unreadable: usize,
     /// The first few of those, as `path: error`.
     unreadable_shown: Vec<String>,
@@ -198,6 +216,8 @@ struct Scan {
     closest: Vec<String>,
     /// #12869: the first [`MAX_OTHER_SOURCES`] files read, as list lines.
     others: Vec<String>,
+    /// #13620: the documents among the files read, for the closest titles.
+    docs: Vec<okg_docs::Document>,
 }
 
 impl Scan {
@@ -262,8 +282,8 @@ impl Scan {
     }
 }
 
-/// Up to `limit` hits for `query` (already lowercased), reading at most
-/// `budget` files.
+/// Up to `limit` hits for `query` (already lowercased) over `files`, the
+/// search hits `(rel, path)` in path order, reading at most `budget` files.
 ///
 /// Why: #12869, a catch-up query dropped the one file holding a deadline
 /// because it held fewer of the query's words than the calendar files.
@@ -278,12 +298,25 @@ impl Scan {
 /// `super::tests::catch_up_retrieval_tests::a_catch_up_query_keeps_a_file_holding_fewer_terms`,
 /// `super::tests::catch_up_retrieval_tests::a_lower_tier_cut_by_the_limit_is_stated`,
 /// `super::tests::catch_up_retrieval_tests::a_query_every_file_holds_whole_is_unchanged`.
-fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
+fn search(
+    root: &Path,
+    files: &[(String, PathBuf)],
+    query: &str,
+    limit: usize,
+    budget: usize,
+) -> Scan {
     let words = okg_docs::terms(query);
     let mut scan = Scan::default();
     let mut retried = false;
+    let sources = okg_docs::Sources::load(root);
+    let read = Read {
+        root,
+        files,
+        budget,
+        sources: &sources,
+    };
     if words.len() < 2 {
-        walk(root, budget, &mut scan, |scan, rel, text| {
+        read.each(&mut scan, |scan, rel, text| {
             for (n, line) in text.lines().enumerate() {
                 if line.to_lowercase().contains(query) {
                     if scan.paths.last().map(String::as_str) != Some(rel) {
@@ -298,10 +331,11 @@ fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
             false
         });
     } else {
-        retried = search_terms(root, &words, limit, budget, &mut scan);
+        retried = search_terms(&read, &words, limit, &mut scan);
     }
     if scan.hits.is_empty() || retried {
-        scan.closest = okg_docs::closest_titles(query, &okg_docs::documents(root, budget));
+        // #13620: titles of the files read, not of a walk over the OKG.
+        scan.closest = okg_docs::closest_titles(query, &scan.docs);
     }
     scan
 }
@@ -310,22 +344,15 @@ fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
 /// every word (the fewer-terms retry).
 ///
 /// What: every file holding at least one word is kept, ordered by how many
-/// it holds, most first, then in walk (file-name) order, up to `limit`
+/// it holds, most first, then in path order, up to `limit`
 /// files and `limit` hits. A lead names the tiers when not every file shown
 /// holds every word ([`FEWER_TERMS`] when none does, else [`MIXED_TERMS`]).
 /// Files holding fewer words than the best file, cut by the limit, are
-/// counted in a closing note. The walk stops once `limit` files hold every
+/// counted in a closing note. The read stops once `limit` files hold every
 /// word, as before #12869; files after that are not read.
 /// Test: `super::tests::catch_up_retrieval_tests::a_catch_up_query_keeps_a_file_holding_fewer_terms`,
 /// `super::tests::catch_up_retrieval_tests::a_lower_tier_cut_by_the_limit_is_stated`.
-fn search_terms(
-    root: &Path,
-    words: &[String],
-    limit: usize,
-    budget: usize,
-    scan: &mut Scan,
-) -> bool {
-    let sources = okg_docs::Sources::load(root);
+fn search_terms(read: &Read<'_>, words: &[String], limit: usize, scan: &mut Scan) -> bool {
     let all = words.len();
     // #12869: a file holding fewer terms than the best is kept, not cleared;
     // `found` stays sorted by terms held and holds at most `limit` files,
@@ -333,7 +360,7 @@ fn search_terms(
     let mut found: Vec<(usize, String, Vec<String>)> = Vec::new();
     // Terms held by each matching file the limit left out.
     let mut dropped: Vec<usize> = Vec::new();
-    walk(root, budget, scan, |_, rel, text| {
+    read.each(scan, |_, rel, text| {
         let lower = text.to_lowercase();
         let held: Vec<String> = words
             .iter()
@@ -348,7 +375,7 @@ fn search_terms(
             dropped.push(count);
             return false;
         }
-        let lines = file_hits(root, rel, text, &held, &sources);
+        let lines = file_hits(read.root, rel, text, &held, read.sources);
         if lines.is_empty() {
             return false;
         }
@@ -511,70 +538,78 @@ fn file_hits(
     out
 }
 
-/// Walk the searched files under `root`, reading at most `budget`, and call
-/// `each(scan, relpath, text)` per file until it returns true. Walk, stat and
-/// read errors, oversize files and the budget are recorded in `scan`.
-fn walk(
-    root: &Path,
+/// The hit files one search reads.
+struct Read<'a> {
+    root: &'a Path,
+    /// `(rel, path)`, in path order.
+    files: &'a [(String, PathBuf)],
     budget: usize,
-    scan: &mut Scan,
-    mut each: impl FnMut(&mut Scan, &str, &str) -> bool,
-) {
-    let rel = |path: &Path| okg_docs::rel_path(root, path);
-    for entry in walkdir::WalkDir::new(root)
-        .follow_links(false)
-        .sort_by_file_name()
-    {
-        // #11650: a walk error is reported, not read as "no matches".
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                let path = e.path().map_or_else(|| "?".to_string(), rel);
-                scan.unreadable(format!("{path}: {e}"));
-                continue;
-            }
-        };
-        let searched = entry.file_type().is_file()
-            && entry
-                .path()
+    sources: &'a okg_docs::Sources,
+}
+
+impl Read<'_> {
+    /// Read the hit files, at most `budget`, and call `each(scan, relpath,
+    /// text)` per file until it returns true. Read errors, oversize files and
+    /// the budget are recorded in `scan`; a file gone from disk is dropped
+    /// (#13620 condition A). One open per file, no other stat.
+    fn each(&self, scan: &mut Scan, mut each: impl FnMut(&mut Scan, &str, &str) -> bool) {
+        for (rel, path) in self.files {
+            let searched = Path::new(rel)
                 .extension()
                 .and_then(|x| x.to_str())
                 .is_some_and(|x| EXTENSIONS.contains(&x));
-        if !searched {
-            continue;
-        }
-        let path = entry.path();
-        match entry.metadata() {
-            Ok(m) if m.len() > MAX_FILE_BYTES => {
-                scan.oversize += 1;
+            if !searched {
                 continue;
             }
-            Ok(_) => {}
-            Err(e) => {
-                scan.unreadable(format!("{}: {e}", rel(path)));
-                continue;
+            // #11650: bound the files read, not only their size and the hits.
+            if scan.scanned == self.budget {
+                scan.budget_hit = true;
+                break;
             }
-        }
-        // #11650: bound the files read, not only their size and the hits.
-        if scan.scanned == budget {
-            scan.budget_hit = true;
-            break;
-        }
-        scan.scanned += 1;
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) => {
-                scan.unreadable(format!("{}: {e}", rel(path)));
-                continue;
+            let text = match read_text(path) {
+                Ok(Some(text)) => text,
+                Ok(None) => {
+                    scan.oversize += 1;
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    scan.scanned += 1;
+                    scan.unreadable(format!("{rel}: {e}"));
+                    continue;
+                }
+            };
+            scan.scanned += 1;
+            if scan.others.len() < MAX_OTHER_SOURCES {
+                scan.others
+                    .push(format!("- {rel}, first line: {}", first_line(&text)));
             }
-        };
-        let relpath = rel(path);
-        if scan.others.len() < MAX_OTHER_SOURCES {
-            scan.others
-                .push(format!("- {relpath}, first line: {}", first_line(&text)));
-        }
-        if each(scan, &relpath, &text) {
-            return;
+            if let Some(head) = okg_docs::parse_head(&text).filter(|h| !h.titles.is_empty()) {
+                scan.docs.push(okg_docs::Document {
+                    rel: rel.clone(),
+                    source: self.sources.source_of(&head, path),
+                    titles: head.titles,
+                });
+            }
+            if each(scan, rel, &text) {
+                return;
+            }
         }
     }
+}
+
+/// `path` as UTF-8 text; `None` when it is over [`MAX_FILE_BYTES`]. One
+/// open, no separate stat.
+fn read_text(path: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Ok(None);
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }

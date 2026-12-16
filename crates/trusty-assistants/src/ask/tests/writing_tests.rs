@@ -969,7 +969,7 @@ async fn a_found_title_keeps_an_answer_that_holds_the_link() {
 /// #12832 item 11: a by-title lookup finds a draft whose OKG file is read
 /// after the [`MAX_FILES_SCANNED`] budget (a live OKG `sources/` held 2726
 /// files); the reply gives its source path and editor link, never "not
-/// found".
+/// found". #13620: the index returns it among its hits; nothing is walked.
 ///
 /// [`MAX_FILES_SCANNED`]: crate::ask::okg_search::MAX_FILES_SCANNED
 #[tokio::test]

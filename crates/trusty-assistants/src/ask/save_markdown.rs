@@ -9,7 +9,8 @@
 //! name and its bytes are copied, never retyped.
 //! What: [`SaveMarkdownTool`] takes exactly one of `content` (the model's own
 //! text) or `source` (a document title or OKG path, matched only against
-//! [`okg_docs::documents`], whose source file's bytes are copied unchanged),
+//! the assistant's own index (#13620, [`found`]), whose source file's bytes
+//! are copied unchanged),
 //! and an optional `title`; any other argument (`path`, `file_name`, …) is
 //! ignored, never used (Dc4 UAT at 553b75d7e3). It calls [`AttachmentStore::save_markdown`] for the
 //! session the engine bound it to, logs the stored file name, and returns the
@@ -36,7 +37,7 @@ pub mod gated;
 pub mod revise;
 mod source;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -46,11 +47,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
-pub use source::{Exported, provenance, read_source};
+use source::found;
+pub use source::{Exported, Found, provenance, read_source, retyped_document};
 
 use super::live_state::{ToolCallRecord, ToolCalls};
-use super::okg_docs::{self, Document, normalize};
-use super::okg_search::{MAX_FILES_SCANNED, OKG_SEARCH_TOOL_NAME};
+use super::okg_index::OkgIndex;
 use super::save_claims::unsaved_artifacts;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
@@ -174,7 +175,8 @@ impl From<FilesSession> for String {
 /// `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`.
 pub struct SaveMarkdownTool {
     root: PathBuf,
-    okg: PathBuf,
+    /// #13620: the assistant's own document index.
+    index: OkgIndex,
     session: String,
     writes: AtomicUsize,
     /// This ask's tool calls so far, for [`retyped_document`].
@@ -192,7 +194,7 @@ impl SaveMarkdownTool {
     pub fn new(home: &AssistantHome, session: impl Into<String>) -> Self {
         Self {
             root: home.attachments_dir(),
-            okg: home.okg_dir(),
+            index: OkgIndex::for_home(home),
             session: session.into(),
             writes: AtomicUsize::new(0),
             calls: ToolCalls::default(),
@@ -291,68 +293,6 @@ fn labelled(content: &str) -> String {
     format!("{ASSISTANT_WRITTEN}\n\n{}", written_body(content))
 }
 
-/// The first `#` heading of `content`, without its `#`s.
-fn first_heading(content: &str) -> Option<&str> {
-    content
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with('#'))
-        .map(|l| l.trim_start_matches('#').trim())
-}
-
-/// The title of the existing document a `content` save with `title` retypes.
-///
-/// Why: #12832 crit 7 (owner UAT at 6c575d4cf9) — on the natural prompt the
-/// model passed invented `content` for an existing document, so the saved
-/// file held neither its text nor its source.
-/// What: the `title` and the first heading of `content`, each [`normalize`]d,
-/// name a document when one equals any title in [`okg_docs::documents`], or
-/// holds, as whole words, a title of two or more words of a document a
-/// successful `okg_search` (or other `okg` tool) call of this ask returned a
-/// `rel:` line for. Returns that document's first title; `None` otherwise.
-/// Test: `super::tests::save_markdown_tests::inline_content_for_a_known_document_is_refused`.
-pub fn retyped_document(
-    okg: &Path,
-    title: Option<&str>,
-    content: &str,
-    calls: &[ToolCallRecord],
-) -> Option<String> {
-    let names: Vec<String> = [title, first_heading(content)]
-        .into_iter()
-        .flatten()
-        .map(normalize)
-        .filter(|n| !n.is_empty())
-        .collect();
-    if names.is_empty() {
-        return None;
-    }
-    let docs = okg_docs::documents(okg, MAX_FILES_SCANNED);
-    let first = |d: &Document| d.titles.first().cloned();
-    if let Some(doc) = docs
-        .iter()
-        .find(|d| d.titles.iter().any(|t| names.contains(&normalize(t))))
-    {
-        return first(doc);
-    }
-    let read = |d: &Document| {
-        let line = format!("{}:", d.rel);
-        calls.iter().any(|c| {
-            c.ok && (c.name == OKG_SEARCH_TOOL_NAME || c.name.contains("okg"))
-                && c.text.contains(&line)
-        })
-    };
-    let holds = |t: &String| {
-        let t = normalize(t);
-        t.contains(' ')
-            && names
-                .iter()
-                .any(|n| format!(" {n} ").contains(&format!(" {t} ")))
-    };
-    docs.iter()
-        .find(|d| read(d) && d.titles.iter().any(holds))
-        .and_then(first)
-}
-
 #[async_trait]
 impl ToolExecutor for SaveMarkdownTool {
     fn name(&self) -> &str {
@@ -429,6 +369,12 @@ impl ToolExecutor for SaveMarkdownTool {
             Ok(parsed) => parsed,
             Err(why) => return fail(&why),
         };
+        // #13620: the documents are read from the index before the write.
+        let found = if replace.is_none() {
+            found(&self.index, &body, title.as_deref()).await
+        } else {
+            Found::default()
+        };
         // #12832: a slot is reserved before the write and given back on failure.
         // #12795: a revise takes a slot too.
         if self.writes.fetch_add(1, Ordering::SeqCst) >= MAX_ATTACHMENTS_PER_TURN {
@@ -437,7 +383,7 @@ impl ToolExecutor for SaveMarkdownTool {
                 "at most {MAX_ATTACHMENTS_PER_TURN} files per ask; this one was not saved"
             ));
         }
-        let (root, okg, session) = (self.root.clone(), self.okg.clone(), self.session.clone());
+        let (root, index, session) = (self.root.clone(), self.index.clone(), self.session.clone());
         let calls = self.calls.snapshot();
         let saved = tokio::task::spawn_blocking(move || {
             if let Some(name) = replace {
@@ -451,7 +397,9 @@ impl ToolExecutor for SaveMarkdownTool {
             let (title, content) = match body {
                 Body::Content(content) => {
                     // #12832 crit 7: an existing document is exported, never retyped.
-                    if let Some(doc) = retyped_document(&okg, title.as_deref(), &content, &calls) {
+                    if let Some(doc) =
+                        retyped_document(&found.docs, title.as_deref(), &content, &calls)
+                    {
                         return Err(format!(
                             "existing document: pass source=\"{doc}\" to export it unchanged. \
                              Never retype a document into `content`; `content` is only for new \
@@ -471,7 +419,7 @@ impl ToolExecutor for SaveMarkdownTool {
                     (title, labelled(&content))
                 }
                 Body::Source(source) => {
-                    let exported = read_source(&okg, &source)?;
+                    let exported = read_source(&index, &found, &source)?;
                     (title.or(exported.heading.clone()), provenance(&exported))
                 }
             };
@@ -489,6 +437,9 @@ impl ToolExecutor for SaveMarkdownTool {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 tracing::info!(session = %row.session_id, %file, bytes = row.size, %status, "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote a file");
+                // #13620 step 5: a write under the OKG is searchable at once;
+                // the attachment store lies outside it, so this dials nothing today.
+                self.index.wrote(&row.stored_path).await;
                 // #12795: the kept revisions `restore` can name.
                 let revisions: Vec<&str> =
                     row.revisions.iter().map(|r| r.stored.as_str()).collect();

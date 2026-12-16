@@ -109,6 +109,8 @@ pub mod invite;
 pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
 pub mod okg_docs;
+// #13620: documents come from the assistant's own trusty-search index.
+pub mod okg_index;
 pub mod okg_search;
 // #12453: gated owner-event reschedule; unwired until the owner names the scope.
 pub mod owner_event;
