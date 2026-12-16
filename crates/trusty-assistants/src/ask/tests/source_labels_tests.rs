@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::live_state::ToolCallRecord;
-use crate::ask::okg_index::seam;
+use crate::ask::okg_index::{TOP_K, seam};
 use crate::ask::source_labels::{Knowledge, UserFigures, check, checked, conversation_note};
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, Origin, ThreadRef, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
@@ -438,5 +438,36 @@ fn the_system_prompt_credits_a_correction_to_the_conversation() {
     assert!(
         prompt.contains("Name as a source only a document, file or URL a tool returned"),
         "{prompt}"
+    );
+}
+
+/// #13620 H3: a label naming a real document of the index is kept when the
+/// document ranks below the search's top hits: 60 files that hold the same
+/// words rank above the titled memo, and the label still names it. An
+/// invented label in the same OKG is still replaced.
+#[tokio::test]
+async fn a_label_naming_a_lower_ranked_document_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let okg = home.okg_dir();
+    for i in 0..TOP_K + 10 {
+        std::fs::write(
+            okg.join(format!("aa-{i:02}.md")),
+            format!("---\ntitle: Filler {i}\n---\nNotes on the Q3 budget memo and its 12 units.\n"),
+        )
+        .expect("write filler");
+    }
+    let reply = "Spend 12 units.\n\nSource: Q3 Budget Memo";
+
+    let answer = checked(reply, &home, "What does the memo say?", &[], &[]).await;
+    assert_eq!(answer, reply);
+    let invented = invented_reply();
+    let replaced = checked(&invented, &home, CORRECTION, &[], &[]).await;
+    assert_eq!(
+        replaced,
+        format!(
+            "44 test credits per site (1056 / 24).\n\nSource: {}",
+            credited_note()
+        )
     );
 }

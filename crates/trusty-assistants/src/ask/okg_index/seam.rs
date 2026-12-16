@@ -8,7 +8,9 @@
 //! What: [`bind`] a [`Backend`]; [`call`] answers [`super::dial`]; [`note`]
 //! and the daemon calls feed [`counts`]. The fake indexes `md`, `markdown`
 //! and `txt` files outside `_sources/` and `_state/`, ranks files holding
-//! more query terms first, then by path, and gives one chunk per file.
+//! more query terms first, then by path, and gives one chunk per file. Its
+//! `search.grep` (#13620 H3) answers each file with a matching line once,
+//! filtered by a `glob` that names a basename, up to `max_results`.
 //! Test: `crate::ask::tests::okg_index_tests`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -55,6 +57,8 @@ pub(crate) struct Counts {
     pub puts: usize,
     /// `search.index.file.remove` calls.
     pub removes: usize,
+    /// `search.grep` calls.
+    pub greps: usize,
 }
 
 static BACKENDS: LazyLock<Mutex<HashMap<PathBuf, Backend>>> = LazyLock::new(Mutex::default);
@@ -115,6 +119,7 @@ pub(crate) async fn call(okg: &Path, method: &str, params: Value) -> anyhow::Res
         "search.index.status" => c.statuses += 1,
         "search.index.file.put" => c.puts += 1,
         "search.index.file.remove" => c.removes += 1,
+        "search.grep" => c.greps += 1,
         _ => {}
     });
     let backend = BACKENDS
@@ -161,6 +166,10 @@ fn fake(
             let files = snapshot.map_or_else(|| indexed(okg), held);
             Ok(json!({ "results": ranked(okg, &files, text, top_k) }))
         }
+        "search.grep" => {
+            let files = snapshot.map_or_else(|| indexed(okg), held);
+            grep(okg, &files, body)
+        }
         "search.index.file.put" | "search.index.file.remove" => {
             let rel = body["path"].as_str().unwrap_or_default().to_string();
             if let Some(set) = snapshot {
@@ -175,6 +184,35 @@ fn fake(
         }
         other => bail!("the fake index has no method {other}"),
     }
+}
+
+/// The fake `search.grep`: one match per file of `files` with a line that
+/// `pattern` matches, in path order, up to `max_results`.
+fn grep(okg: &Path, files: &[String], body: &Value) -> anyhow::Result<Value> {
+    let pattern = body["pattern"].as_str().unwrap_or_default();
+    let re = regex::RegexBuilder::new(pattern)
+        .case_insensitive(body["case_insensitive"].as_bool().unwrap_or(false))
+        .build()?;
+    let glob = body["glob"].as_str();
+    let max = body["max_results"].as_u64().map_or(100, |m| m as usize);
+    let mut matches = Vec::new();
+    for rel in files {
+        let name = Path::new(rel).file_name().and_then(|n| n.to_str());
+        if glob.is_some_and(|g| Some(g) != name) {
+            continue;
+        }
+        let text = std::fs::read(okg.join(rel))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        if let Some(at) = text.lines().position(|l| re.is_match(l)) {
+            matches.push(json!({ "file": rel, "line": at + 1, "column": 1, "text": "" }));
+        }
+        if matches.len() >= max {
+            break;
+        }
+    }
+    let truncated = matches.len() >= max;
+    Ok(json!({ "total": matches.len(), "truncated": truncated, "matches": matches }))
 }
 
 /// Up to `top_k` chunks over `files`: those holding more of `text`'s terms
