@@ -337,7 +337,11 @@ impl TcClient for UdsTc {
         }
         // #13648: tcode keeps a durable record, result included, only for a
         // managed id, so the handle survives a tcode restart.
-        let _ = managed_session_id;
+        // #13648: tcode keeps a durable record, result included, only for a
+        // managed id, so the handle survives a tcode restart.
+        if let Some(id) = managed_session_id {
+            params["managed_session_id"] = json!(id);
+        }
         let client = UdsRpcClient::new(self.socket.clone()?);
         match client.call("task.run", params).await {
             Ok(v) => v

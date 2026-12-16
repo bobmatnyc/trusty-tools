@@ -614,7 +614,8 @@ pub fn replayed_notice(key: &str) -> String {
 /// (`tests/handoff_cli.rs`).
 pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
     // #12797: keep the type the binary maps to exit 3; its text is fixed ASCII.
-    if error.is::<super::status::NoResult>() {
+    // #13648: the same for the type it maps to exit 4.
+    if error.is::<super::status::NoResult>() || error.is::<super::status::StateUnavailable>() {
         return error;
     }
     let mut messages: Vec<String> = error.chain().map(|e| shown_lines(&e.to_string())).collect();

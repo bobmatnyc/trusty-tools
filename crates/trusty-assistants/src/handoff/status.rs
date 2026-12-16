@@ -304,6 +304,23 @@ pub const EXIT_NO_RESULT: u8 = 3;
 #[error("no result: the handoff's state is printed above")]
 pub struct NoResult;
 
+/// The process exit status of a `--result` that printed `state unavailable`
+/// (#13648).
+pub const EXIT_STATE_UNAVAILABLE: u8 = 4;
+
+/// `--result` printed `state unavailable: …`: the target could not be read,
+/// so no result can be claimed (#13648).
+#[derive(Debug, thiserror::Error)]
+#[error("state unavailable: the handoff's target could not be read")]
+pub struct StateUnavailable;
+
+/// Whether `--result` for `report` printed `state unavailable` and so exits
+/// [`EXIT_STATE_UNAVAILABLE`] (#13648).
+/// Test: `handoff_result_exits_nonzero_when_the_state_is_unavailable` (`tests/handoff_cli.rs`).
+pub fn is_state_unavailable(report: &StatusReport) -> bool {
+    no_result(report).is_none() && report.handle.is_some() && report.state_unavailable.is_some()
+}
+
 /// tcode's status word for a run that ended with its result.
 const TC_DONE: &str = "finished";
 
@@ -480,8 +497,11 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// unknown instance is an error), runs [`status`] over [`LiveTargets`], and
 /// prints one JSON line (`--status`) or [`render_result`] (`--result`).
 /// #12797: a `--result` that printed no result returns [`NoResult`], which
-/// the binary maps to exit status [`EXIT_NO_RESULT`]; `--status` exits 0.
+/// the binary maps to exit status [`EXIT_NO_RESULT`]; #13648: one that
+/// printed `state unavailable` returns [`StateUnavailable`], mapped to
+/// [`EXIT_STATE_UNAVAILABLE`]; `--status` exits 0.
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
+/// `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
 /// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     let args = parse_status_args(rest)?;
@@ -498,6 +518,10 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
             std::io::Write::flush(&mut std::io::stdout())?;
             if has_no_result(&report) {
                 return Err(NoResult.into());
+            }
+            // #13648: an unreadable target is not a result; it exited 0.
+            if is_state_unavailable(&report) {
+                return Err(StateUnavailable.into());
             }
         }
     }

@@ -331,7 +331,9 @@ async fn an_unknown_dispatch_is_recorded_as_outcome_unknown() {
             error: "read timed out".into()
         }
     );
-    run(&home, &tm, &tc, &a).await.expect_err("still unknown");
+    // #13648: the replay reads tcode by the managed id and finds the run.
+    let replay = run(&home, &tm, &tc, &a).await.expect("found at tcode");
+    assert!(replay.replayed);
     assert_eq!(tc.seen().len(), 1);
 
     // tm: a send the target did not confirm is unknown too.
