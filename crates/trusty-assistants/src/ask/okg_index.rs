@@ -237,15 +237,19 @@ impl OkgIndex {
             let status = self.status().await.map_err(|(e, _)| e)?;
             self.bound(&status)?;
         }
-        Ok(self.kept(&root, &body))
+        self.kept(&root, &body)
     }
 
-    /// The hits of a `search.query` reply that lie under the OKG and exist.
-    fn kept(&self, root: &Path, body: &Value) -> Vec<Hit> {
+    /// The hits of a `search.query` reply that lie under the OKG and exist;
+    /// [`Refused`] when the reply has no `results` list.
+    /// Test: `super::tests::okg_index_tests::a_reply_with_no_results_list_is_a_search_failure`.
+    fn kept(&self, root: &Path, body: &Value) -> Result<Vec<Hit>, Refused> {
+        // #13620 H2: a reply without a results list is a failed search; read
+        // as zero hits it made a by-title lookup say "not found".
         let items = body
             .get("results")
             .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
+            .ok_or_else(|| refused("the search reply had no results list"))?;
         let mut exists: HashMap<String, bool> = HashMap::new();
         let mut out = Vec::new();
         let mut dropped = 0usize;
@@ -288,7 +292,7 @@ impl OkgIndex {
         if dropped > 0 {
             tracing::debug!(dropped, index_id = %self.index_id, "ask: search hits outside the OKG or gone from disk dropped");
         }
-        out
+        Ok(out)
     }
 
     /// The documents among `hits`, in path order: one head read per file.
