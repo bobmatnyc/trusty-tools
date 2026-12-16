@@ -257,10 +257,50 @@ fn evict(state: Dict) -> Result<Dict, PyErr> {
         .collect())
 }
 
+/// Why: an interactive item already queued for a running questions session has
+/// its dialog waiting; telling the Architect to start it again is noise (#12294).
+/// What: `decide`'s filter at Architect `46b4c60a96`: when any item is
+/// `interactive`, `queued()` (`queued_in_questions`) names the parked ids, an
+/// error naming none (the script's `except Exception`); each interactive item
+/// whose `id` is one of them is dropped. Other items pass untouched.
+/// Test: `pending_dedupe_matches_python_goldens` (`interactive-*` cases).
+///
+/// # Errors
+/// An interactive item with no `id` (`KeyError`) or a list or dict `id` (`TypeError`).
+fn drop_queued<'a>(
+    kept: Vec<&'a PyValue>,
+    queued: &dyn Fn() -> Result<Vec<String>, PyErr>,
+) -> Result<Vec<&'a PyValue>, PyErr> {
+    let interactive = |i: &PyValue| is_str(get(i, "kind"), "interactive");
+    if !kept.iter().any(|i| interactive(i)) {
+        return Ok(kept);
+    }
+    // #12294: a tmux or file error means "say it": nothing is parked.
+    let parked = queued().unwrap_or_default();
+    let mut out = Vec::with_capacity(kept.len());
+    for i in kept {
+        if interactive(i) {
+            match req(i, "id")? {
+                PyValue::Str(id) if parked.contains(id) => continue,
+                v @ (PyValue::List(_) | PyValue::Dict(_)) => {
+                    return Err(PyErr::new(
+                        "TypeError",
+                        format!("unhashable type: '{}'", crate::pyval::type_name(v)),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        out.push(i);
+    }
+    Ok(out)
+}
+
 /// Why: the pending line and the user state repeat only on change or every
 /// [`REMIND_SECS`], per session.
 /// What: `decide(items, state_path, session, now, user_state, state_reason)`:
-/// `owner_unpark_due` items dropped; the `USER STATE:` line when `user_state`
+/// `owner_unpark_due` items dropped, then (#12294) an interactive item already
+/// in the running questions session's queue ([`drop_queued`]); the `USER STATE:` line when `user_state`
 /// is non-empty and changed or due; the `OWNER ANSWERS PENDING` line when the
 /// `(id, kind, at)` set changed or is due; the session entry saved only when
 /// it changed, the oldest entries evicted past [`MAX_SESSIONS`].
@@ -277,6 +317,7 @@ pub(crate) fn decide(
     now: f64,
     user_state: &str,
     state_reason: &str,
+    queued: &dyn Fn() -> Result<Vec<String>, PyErr>,
 ) -> Result<Option<String>, PyErr> {
     let mut kept = Vec::new();
     for i in items {
@@ -287,6 +328,7 @@ pub(crate) fn decide(
             kept.push(i);
         }
     }
+    let kept = drop_queued(kept, queued)?;
     let mut state = load(state_path);
     let prev = entry(&state, session)?;
     let ifp = fingerprint(&kept)?;
@@ -428,7 +470,8 @@ pub(crate) fn owner_prompt(d: &PyValue) -> bool {
             .any(|s| p.starts_with(s))
 }
 
-/// [`decide`] over the items as JSON text (a list), for callers outside the crate.
+/// [`decide`] over the items as JSON text (a list), for callers outside the crate;
+/// `queued` names the ids parked in a running questions session (#12294).
 /// Test: `pending_dedupe_matches_python_goldens`.
 ///
 /// # Errors
@@ -440,11 +483,18 @@ pub fn decide_json(
     now: f64,
     user_state: &str,
     state_reason: &str,
+    queued: &dyn Fn() -> Result<Vec<String>, PyErr>,
 ) -> Result<Option<String>, PyErr> {
     match loads(items) {
-        Ok(PyValue::List(items)) => {
-            decide(&items, state_path, session, now, user_state, state_reason)
-        }
+        Ok(PyValue::List(items)) => decide(
+            &items,
+            state_path,
+            session,
+            now,
+            user_state,
+            state_reason,
+            queued,
+        ),
         _ => Err(PyErr::new("ValueError", "items are not a JSON list")),
     }
 }

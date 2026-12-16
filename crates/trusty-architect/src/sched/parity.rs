@@ -57,6 +57,7 @@ use serde_json::Value;
 
 use super::cutover::Thresholds;
 use super::parity_ack::{self, AckRace};
+use super::parity_intake;
 use super::parity_join::{
     CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join,
 };
@@ -112,7 +113,13 @@ pub struct Report {
     pub idle_relaxed: (u64, u64),
     /// [`UNRAISED`] alerts and wakes on either side, per kind, left out
     /// (#11826).
-    pub unraised_excluded: [u64; 3],
+    pub unraised_excluded: [u64; 4],
+    /// One proof line per [`UNRAISED`] row left out:
+    /// `<kind> <side> <id>@<at> <session>` (#11826).
+    pub unraised_rows: Vec<String>,
+    /// Shadow lap-log lines (and files) that did not parse; their cycles
+    /// prove no read ([`super::parity_intake`], #11826).
+    pub shadow_laps_unreadable: u64,
     /// `idle` events folded into their episode's previous event (a transient
     /// screen within two polls), alerts plus wakes: (shadow, live) (#11826).
     pub idle_folded: (u64, u64),
@@ -142,8 +149,15 @@ pub struct Report {
 /// Kinds a dry-run poll never raises, left out of parity (#11826):
 /// `meta_due` and `meta_miss` are appended by `scripts/meta_due.py:41,55,222`,
 /// not a poll step; `factory_send_maxed` comes only from a live auto-send
-/// (`fleet-poll.py:967-981`), which a dry run skips.
-pub const UNRAISED: [&str; 3] = ["meta_due", "meta_miss", "factory_send_maxed"];
+/// (`fleet-poll.py:967-981`), which a dry run skips; `account_change` only
+/// outside a dry run (`fleet-poll.py:2908`, `cycle_host::account_step`).
+/// Test: `window6_excludes_kinds_a_dry_run_poll_never_raises`.
+pub const UNRAISED: [&str; 4] = [
+    "meta_due",
+    "meta_miss",
+    "factory_send_maxed",
+    "account_change",
+];
 
 /// One live `alerts.jsonl` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,6 +203,23 @@ pub fn compute_with(
         })
         .collect();
     compute_full(records, live, &wakes, live_haiku)
+}
+
+/// `<kind> <side> <id>@<at> <session>`, `-` for a missing id or session.
+fn unraised_row(kind: &str, e: &Event, live_side: bool) -> String {
+    let side = if live_side {
+        "poller-only"
+    } else {
+        "scheduler-only"
+    };
+    let id = e.key.as_ref().map_or("-", |k| k.fingerprint.as_str());
+    let session = match (&e.key, &e.sk) {
+        (Some(k), _) if !k.session.is_empty() => k.session.as_str(),
+        (_, Some((s, _))) if !s.is_empty() => s.as_str(),
+        _ => "-",
+    };
+    let at = crate::classify::alerts::iso(e.ts as f64);
+    format!("{kind} {side} {id}@{at} {session}")
 }
 
 fn key_event(ts: i64, interval: i64, key: EventKey) -> Event {
@@ -284,7 +315,8 @@ pub fn compute_full(
     // MB1595 window 4: ctxwatch shares live debounce state (C4), likewise out.
     // #11826: and the kinds a dry-run poll never raises (UNRAISED).
     // #11881: the window-8 owner kinds are raised now, so they join.
-    let mut excluded = [0u64; 5];
+    let mut excluded = [0u64; 6];
+    let mut unraised_rows = Vec::new();
     let mut drop_il = |v: Vec<Event>, live_side: bool| -> Vec<Event> {
         let mut rest = Vec::with_capacity(v.len());
         for e in v {
@@ -299,14 +331,20 @@ pub fn compute_full(
                     continue;
                 }
             };
-            excluded[slot] += u64::from(!live_side || in_scope(e.ts));
+            let counted = !live_side || in_scope(e.ts);
+            excluded[slot] += u64::from(counted);
+            // #11826: each never-raised row left out keeps a proof line.
+            if let (true, Some(i)) = (counted, unraised) {
+                unraised_rows.push(unraised_row(UNRAISED[i], &e, live_side));
+            }
         }
         rest
     };
     let (sa, la) = (drop_il(sa, false), drop_il(la, true));
     let (sw, lw) = (drop_il(sw, false), drop_il(lw, true));
     [rep.il_cron_excluded, rep.ctxwatch_excluded] = [excluded[0], excluded[1]];
-    rep.unraised_excluded = [excluded[2], excluded[3], excluded[4]];
+    rep.unraised_excluded = [excluded[2], excluded[3], excluded[4], excluded[5]];
+    rep.unraised_rows = unraised_rows;
     let both = |s: &[Event], l: &[Event]| -> (Joined, Joined) {
         (join(s, l, &in_scope, false), join(s, l, &in_scope, true))
     };
@@ -461,6 +499,16 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     ];
     let mut t = parity_race::timeline(&records, &layout.runs(), &phases);
     t.live_idle = parity_live::idle_epochs(&live);
+    // #11826: the shadow's own lap log bounds each cycle's PM-intake and
+    // owner reads; the owner items carry `relayed_at`.
+    let shadow = layout.shadow_dir();
+    let laps = [
+        shadow.join("poll-phases.jsonl.1"),
+        shadow.join("poll-phases.jsonl"),
+    ];
+    parity_intake::fill(&mut t, &laps);
+    t.items_dir = layout.root.join("local/owner-queue/items");
+    rep.shadow_laps_unreadable = t.shadow_laps_unreadable;
     // #11826: Dfp ruling: ack-raced rows leave the comparison, with proof.
     parity_ack::apply(&mut rep, &answered, &acked, &arrived, &t);
     // #11826: listed, never silently dropped.
@@ -535,16 +583,24 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "ctxwatch excluded: {} (shared debounce state: the first poller to run raises it)\n",
         r.ctxwatch_excluded
     );
-    let [due, miss, maxed] = r.unraised_excluded;
+    let [due, miss, maxed, account] = r.unraised_excluded;
     s += &format!(
-        "never raised by a dry-run poll, excluded: {} ({} {due}, {} {miss}, {} {maxed}: meta_due.py writes them; a dry run skips auto-send)\n",
-        due + miss + maxed,
+        "never raised by a dry-run poll, excluded: {} ({} {due}, {} {miss}, {} {maxed}, {} {account}: meta_due.py writes them; a dry run skips auto-send and the account check)\n",
+        due + miss + maxed + account,
         UNRAISED[0],
         UNRAISED[1],
         UNRAISED[2],
+        UNRAISED[3],
     );
+    for row in &r.unraised_rows {
+        s += &format!("  never raised: {row}\n");
+    }
     // #11826: Dfp ruling: the excluded count, always printed.
     s += &parity_ack::summary(&r.ack_races);
+    s += &format!(
+        "shadow lap-log lines unreadable (#11826): {} (a cycle they cover proves no read)\n",
+        r.shadow_laps_unreadable
+    );
     // #11826: owner_answer exclusions, listed counts.
     s += &parity_race::summary(&r.owner_races, &r.listed, r.proof_unreadable);
     s += &parity_live::summary(&r.state_races);

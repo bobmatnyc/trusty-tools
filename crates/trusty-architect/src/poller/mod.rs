@@ -67,6 +67,8 @@ pub mod push;
 // See #12028: `architect_config` reads numbers through it too.
 pub(crate) mod pyfmt;
 pub mod routines;
+// #13300: architect_panel.row_text/line_text for the digest, wake and MCP paths.
+pub(crate) mod row_text;
 mod run;
 mod self_ctx_alerts;
 pub mod self_refresh;
@@ -85,6 +87,8 @@ mod triage;
 pub mod triage_rules;
 pub mod user_state;
 mod wake;
+// #13300: architect_panel.py's shared-render rules; inbox/cursor.rs renders with them too.
+pub(crate) mod wake_render;
 pub mod watchdog;
 mod windows;
 pub mod zone;

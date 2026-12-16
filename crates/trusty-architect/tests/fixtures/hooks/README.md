@@ -54,6 +54,19 @@ output of `ilio.py check` at `57cb71a473` (`OK`, `IL-WARN LONG done: 306 > 240`)
 `generate.py` no longer runs at that commit (its base ledger step is refused),
 so only that step was re-recorded.
 
+## #12294: `golden_w3c2.json` at the T20 freeze `8f07e79e0f`
+
+`golden_w3c2.json` is re-recorded at `8f07e79e0f` (in `FREEZES`).
+`ilio.py` `d6e298de5f` writes one `warn` row per block (`field` is the first
+long line, `lines` all of them, `block` a hash of the parsed block) and none for
+a block another verb already warned; `pending_hook_dedupe.py` `46b4c60a96`
+drops an interactive item already queued while the questions session runs.
+`gen_w3c2.py` fakes `questions_rc` per `decide` case (`q`) and adds the
+`interactive-*` cases, plus `long-warned-before` and `long-warned-other-block`
+(a seeded `metrics.jsonl`). `golden.json` stays at `57cb71a473`.
+
+Regenerate: `python3 -I gen_w3c2.py <architect checkout> 8f07e79e0f > golden_w3c2.json`.
+
 ## W3c-4 (#12291): hook latency, AC3 of #12034
 
 AC3: "Hook latency stays under today's shell start time, measured and recorded;

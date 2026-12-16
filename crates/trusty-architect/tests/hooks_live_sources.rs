@@ -141,8 +141,31 @@ fn ascii_escaped(text: &str) -> String {
     out
 }
 
+/// #13300: the frozen `pm_cursor._line` had no origin tag; the port starts
+/// each PM line with `[pm]`. A PM line is a JSON-escaped line that opens with
+/// a 12-hex message id and a space; every one in these cases is a plain PM
+/// row (no MCP or owner-panel row), whose other fields render unchanged.
+fn tag_pm_lines(t: &str) -> String {
+    t.split("\\n")
+        .map(|l| {
+            let b = l.as_bytes();
+            let id = b.len() > 12
+                && b[..12]
+                    .iter()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
+                && b[12] == b' ';
+            if id {
+                format!("[pm] {l}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\\n")
+}
+
 fn expected_stdout(wd: &World, step: &Value) -> String {
-    let out = ascii_escaped(&wd.sub(&s(&step["stdout"])));
+    let out = ascii_escaped(&tag_pm_lines(&wd.sub(&s(&step["stdout"]))));
     if out.is_empty() { out } else { out + "\n" }
 }
 

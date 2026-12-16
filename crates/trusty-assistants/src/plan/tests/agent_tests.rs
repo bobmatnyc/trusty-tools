@@ -53,6 +53,7 @@ fn spec(home: &Path) -> AgentSpec {
         home: home.to_path_buf(),
         assistants_root: home.join("trusty-agents"),
         data_dir: Some(home.join("data")),
+        tm_socket: None,
     }
 }
 
@@ -78,6 +79,25 @@ fn the_plist_runs_ta_plan_run_and_restarts_on_failure() {
         ..spec(home)
     };
     assert!(!render_plist(&without).contains("TRUSTY_DATA_DIR_OVERRIDE"));
+}
+
+/// #12797: the installer's `TRUSTY_MPM_SOCKET` is written, escaped, only
+/// when set; the tc socket has no variable and follows the data dir.
+#[test]
+fn the_plist_carries_the_tm_socket_only_when_set() {
+    let home = Path::new("/Users/someone");
+    let with = AgentSpec {
+        tm_socket: Some(PathBuf::from("/tmp/a&b/trusty-mpm.sock")),
+        ..spec(home)
+    };
+    let plist = render_plist(&with);
+    let want = "<key>TRUSTY_MPM_SOCKET</key><string>/tmp/a&amp;b/trusty-mpm.sock</string>";
+    assert!(plist.contains(want), "missing {want:?} in\n{plist}");
+    assert!(
+        plist.contains("<key>TRUSTY_DATA_DIR_OVERRIDE</key><string>/Users/someone/data</string>"),
+        "{plist}"
+    );
+    assert!(!render_plist(&spec(home)).contains("TRUSTY_MPM_SOCKET"));
 }
 
 /// #12951 support op 8: the Runner's plist keeps the plan plist's restart

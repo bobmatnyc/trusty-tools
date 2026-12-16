@@ -1,5 +1,8 @@
 # Public-content leak baseline: path<TAB>pattern-id<TAB>hit-count. Shrink-only.
 # Regenerate: python3 scripts/check_content.py public-leaks --update-baseline
+# ARCH_ID rows for tests/fixtures/ledger_steps_dash/{gen.py,golden.json} and tests/ledger_dash_cycle.rs
+# (trusty-architect, #12301): the ar-T24 and ar-T99 ids are synthetic test task ids. The pinned
+# task regex needs the ar- prefix, and that prefixed path is the behaviour under test.
 .claude/skills/cargo-publish/SKILL.md	OPERATOR_PATH	1
 .claude/skills/cargo-publish/SKILL.md	RULING_DATED	3
 .github/workflows/capabilities-drift.yml	RULING_DATED	1
@@ -94,22 +97,10 @@ crates/trusty-analyze/src/service/lsp_events_tests.rs	OPERATOR_PATH	7
 crates/trusty-analyze/tests/lsp_rpc.rs	EMAIL	1
 crates/trusty-analyze/tests/on_demand.rs	EMAIL	1
 crates/trusty-analyze/tests/scoped_p95_bench.rs	OPERATOR_PATH	2
-crates/trusty-architect/src/classify/alerts.rs	ARCH_ID	1
-crates/trusty-architect/src/classify/matchers.rs	ARCH_ID	1
-crates/trusty-architect/src/dashboard/pyupdates/tests.rs	ARCH_ID	5
-crates/trusty-architect/src/dashboard/schema_check/pattern.rs	BRIEF_PATH	3
-crates/trusty-architect/src/dashboard/schema_check/tests.rs	BRIEF_PATH	5
+crates/trusty-architect/src/dashboard/schema_check/tests.rs	BRIEF_PATH	4
 crates/trusty-architect/src/dashboard/tally.rs	HOSTNAME	1
-crates/trusty-architect/src/ledger/model.rs	RULING_DATED	1
 crates/trusty-architect/src/lifecycle/ghurl.rs	EMAIL	1
-crates/trusty-architect/src/poller/config.rs	ARCH_ID	1
-crates/trusty-architect/src/poller/config.rs	OPERATOR_PATH	3
 crates/trusty-architect/src/poller/digest.rs	BRIEF_PATH	2
-crates/trusty-architect/src/poller/inbox_alerts.rs	ARCH_ID	1
-crates/trusty-architect/src/poller/routines.rs	RULING_DATED	1
-crates/trusty-architect/src/poller/steps/ledger_shim.rs	RULING_DATED	1
-crates/trusty-architect/src/poller/wake.rs	ARCH_ID	2
-crates/trusty-architect/tests/classify_ported.rs	EMAIL	3
 crates/trusty-architect/tests/dashboard_golden.rs	HOSTNAME	1
 crates/trusty-architect/tests/fixtures/a3/corpus_a3.json	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/a3/regen_a3.py	BRIEF_PATH	1
@@ -119,6 +110,8 @@ crates/trusty-architect/tests/fixtures/dashboard/corpus.json	HOSTNAME	3
 crates/trusty-architect/tests/fixtures/dashboard/pending/cases.json	BRIEF_PATH	2
 crates/trusty-architect/tests/fixtures/dashboard/pending/isotime.json	SLACK_ID	22
 crates/trusty-architect/tests/fixtures/dashboard/regen_dashboard.py	HOSTNAME	1
+crates/trusty-architect/tests/fixtures/ledger_steps_dash/gen.py	ARCH_ID	5
+crates/trusty-architect/tests/fixtures/ledger_steps_dash/golden.json	ARCH_ID	32
 crates/trusty-architect/tests/fixtures/lifecycle/gen.py	EMAIL	2
 crates/trusty-architect/tests/fixtures/lifecycle/golden.json	EMAIL	2
 crates/trusty-architect/tests/fixtures/parity/corpus.json	EMAIL	3
@@ -137,7 +130,7 @@ crates/trusty-architect/tests/fixtures/serve/tree/archive/architect/local/briefs
 crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/2026-01-01-b.md	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/secret-review.md	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/serve/views.json	BRIEF_PATH	1
-crates/trusty-architect/tests/self_ctx_ported.rs	OPERATOR_PATH	1
+crates/trusty-architect/tests/ledger_dash_cycle.rs	ARCH_ID	3
 crates/trusty-assistants/.trusty-agents/skills/frameworks/pytest.md	EMAIL	2
 crates/trusty-assistants/changelog.d/10120-slack-token-store.md	HOSTNAME	1
 crates/trusty-assistants/changelog.d/4054-4520-agent-tool-authz.md	RULING_DATED	1
@@ -347,13 +340,6 @@ crates/trusty-common/tests/sandbox_env_local_9178.rs	HOSTNAME	3
 crates/trusty-console/CHANGELOG.md	EMAIL	2
 crates/trusty-console/CHANGELOG.md	RULING_DATED	1
 crates/trusty-console/macos/saver/README.md	EMAIL	1
-crates/trusty-console/src/assets/architect-dashboard/index.html	ARCH_ID	11
-crates/trusty-console/src/assets/architect-dashboard/index.html	BRIEF_PATH	6
-crates/trusty-console/src/assets/architect-dashboard/index.html	RULING_DATED	114
-crates/trusty-console/src/assets/architect-dashboard/live.html	ARCH_ID	9
-crates/trusty-console/src/assets/architect-dashboard/live.html	BRIEF_PATH	3
-crates/trusty-console/src/assets/architect-dashboard/live.html	RULING_DATED	22
-crates/trusty-console/src/assets/architect-dashboard/tokens.css	RULING_DATED	1
 crates/trusty-console/src/bind.rs	TAILNET_IP	1
 crates/trusty-console/src/proxy/routes.rs	EMAIL	4
 crates/trusty-console/src/routes/architect_tests.rs	EMAIL	1
@@ -481,13 +467,6 @@ crates/trusty-mpm/deploy/supervisor/com.trusty.mpm.supervisor.plist	OPERATOR_PAT
 crates/trusty-mpm/examples/issue-state/status-lifecycle.yaml	RULING_DATED	1
 crates/trusty-mpm/src/activity/classifier.rs	HOSTNAME	1
 crates/trusty-mpm/src/activity/monitor.rs	HOSTNAME	1
-crates/trusty-mpm/src/assets/architect/dashboard/index.html	ARCH_ID	11
-crates/trusty-mpm/src/assets/architect/dashboard/index.html	BRIEF_PATH	6
-crates/trusty-mpm/src/assets/architect/dashboard/index.html	RULING_DATED	114
-crates/trusty-mpm/src/assets/architect/dashboard/live.html	ARCH_ID	10
-crates/trusty-mpm/src/assets/architect/dashboard/live.html	BRIEF_PATH	3
-crates/trusty-mpm/src/assets/architect/dashboard/live.html	RULING_DATED	22
-crates/trusty-mpm/src/assets/architect/dashboard/tokens.css	RULING_DATED	1
 crates/trusty-mpm/src/assets/architect/schemas/dashboard/briefs.schema.json	BRIEF_PATH	1
 crates/trusty-mpm/src/assets/architect/schemas/dashboard/goals.schema.json	BRIEF_PATH	1
 crates/trusty-mpm/src/assets/architect/schemas/dashboard/items.schema.json	BRIEF_PATH	2
@@ -1625,13 +1604,6 @@ python/trusty-architect/scripts/task_tag.py	RULING_DATED	2
 python/trusty-architect/skills/architect-dashboard.md	BRIEF_PATH	1
 python/trusty-architect/skills/architect-strategy.md	RULING_DATED	1
 python/trusty-architect/skills/tm-context-refresh.md	BRIEF_PATH	4
-python/trusty-architect/templates/dashboard/index.html	ARCH_ID	11
-python/trusty-architect/templates/dashboard/index.html	BRIEF_PATH	6
-python/trusty-architect/templates/dashboard/index.html	RULING_DATED	114
-python/trusty-architect/templates/dashboard/live.html	ARCH_ID	10
-python/trusty-architect/templates/dashboard/live.html	BRIEF_PATH	3
-python/trusty-architect/templates/dashboard/live.html	RULING_DATED	22
-python/trusty-architect/templates/dashboard/tokens.css	RULING_DATED	1
 python/trusty-architect/tests/fixtures/il_block/legacy_only.md	ARCH_ID	1
 python/trusty-architect/tests/fixtures/owner_pane_repro.txt	BRIEF_PATH	5
 python/trusty-architect/tests/fixtures/turn_active/architect-pane-10579.txt	BRIEF_PATH	5
@@ -1652,7 +1624,6 @@ python/trusty-architect/tests/test_dashboard_doc_links.py	ARCH_ID	2
 python/trusty-architect/tests/test_dashboard_doc_links.py	BRIEF_PATH	1
 python/trusty-architect/tests/test_dashboard_doc_links.py	RULING_DATED	3
 python/trusty-architect/tests/test_dashboard_factory_goal.py	RULING_DATED	1
-python/trusty-architect/tests/test_dashboard_files.py	BRIEF_PATH	2
 python/trusty-architect/tests/test_dashboard_goal_done.py	RULING_DATED	1
 python/trusty-architect/tests/test_dashboard_goal_park.py	RULING_DATED	1
 python/trusty-architect/tests/test_dashboard_goalprogress.py	RULING_DATED	2

@@ -15,6 +15,8 @@
 //! and the ack files key MCP message ids, which only `pm_message` carries.
 //! #11826: a poller-only row is excluded only when the
 //! times prove it; an ack inside the shadow cycle is listed, still counted.
+//! #11826: only a recorded intake read proves it,
+//! the record's or its lap-log bounds ([`super::parity_intake`]).
 //! #13397: when the shadow cycle logged its PM-intake read, that read decides
 //! the row: proven, [`NOT_A_RACE`] (listed, counted), or in its second.
 //! [`apply`] also takes out the `owner_answer` races of
@@ -37,6 +39,7 @@ use serde_json::Value;
 use super::parity::{Counts, Report};
 use super::parity_kind::{ByKind, Unmatched};
 use super::parity_live;
+use super::parity_owner;
 use super::parity_race::{self, Listed, LiveRead, NOT_A_RACE, POSSIBLE, ShadowCycle, head, iso_ms};
 use super::slot::parse_iso;
 use crate::classify::alerts::iso;
@@ -65,21 +68,11 @@ pub enum Evidence {
         /// The earliest ack or reply.
         ack: i64,
     },
-    /// Poller-only (#13234; #11826): the row's session is
-    /// `mcp:*` and the earliest ack or reply came before `next_shadow`, the
-    /// start of the first ok shadow cycle that started after the message
-    /// `arrived`, so that cycle's intake held it as answered.
-    ShadowRead {
-        /// The earliest ack or reply.
-        ack: i64,
-        /// The message's `pm-messages.jsonl` `ts`.
-        arrived: i64,
-        /// The first ok shadow cycle start after `arrived`.
-        next_shadow: i64,
-    },
     /// Poller-only (#13397): the earliest ack or reply came whole seconds
     /// before the logged PM-intake read of the first shadow cycle to read
-    /// the queue after the message `arrived`, so that read held it.
+    /// the queue after the message `arrived`, so that read held it. The read
+    /// is the record's `pm_intake`, else the bounds of the cycle's
+    /// `events_pm_intake` lap ([`super::parity_intake`], #11826).
     IntakeRead {
         /// The earliest ack or reply.
         ack: i64,
@@ -99,6 +92,19 @@ pub enum Evidence {
         live: LiveRead,
         /// The shadow cycle's start.
         shadow_start: i64,
+    },
+    /// Poller-only `owner_answer` ([`super::parity_owner`], #11826): the
+    /// shadow read the owner queue before `answered_ms`, and its next read
+    /// came after the item's `relayed_ms`, so it never saw it unrelayed.
+    OwnerRelayed {
+        /// `answered_at`, Unix ms.
+        answered_ms: i64,
+        /// The item's `relayed_at`, Unix ms.
+        relayed_ms: i64,
+        /// The last read before: its cycle start (s), latest bound (ms).
+        before: (i64, i64),
+        /// The next read: its cycle start (s), earliest bound (ms).
+        after: (i64, i64),
     },
     /// Scheduler-only `idle` ([`super::parity_live`]): the shadow cycle
     /// started inside the `live` cycle, and the pane's next live
@@ -164,16 +170,6 @@ impl AckRace {
                     ack - u.ts
                 )
             }
-            Evidence::ShadowRead {
-                ack,
-                arrived,
-                next_shadow,
-            } => format!(
-                "message arrived {}; earliest ack or reply {}, before the start {} of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered",
-                iso(*arrived as f64),
-                iso(*ack as f64),
-                iso(*next_shadow as f64)
-            ),
             Evidence::IntakeRead {
                 ack,
                 arrived,
@@ -199,6 +195,20 @@ impl AckRace {
                 live.after_ms / 1000,
                 live.after_ms % 1000,
                 iso(*shadow_start as f64)
+            ),
+            Evidence::OwnerRelayed {
+                answered_ms,
+                relayed_ms,
+                before,
+                after,
+            } => format!(
+                "answered {}, relayed {}; the shadow cycle starting {} read the owner queue no later than {}, before the answer, and the next ok shadow cycle, starting {}, no earlier than {}, after the relay, so no shadow read saw it unrelayed",
+                iso_ms(*answered_ms),
+                iso_ms(*relayed_ms),
+                iso(before.0 as f64),
+                iso_ms(before.1),
+                iso(after.0 as f64),
+                iso_ms(after.1)
             ),
             Evidence::IdleAdopt {
                 shadow_start,
@@ -377,12 +387,21 @@ fn poller_verdict(
             )
         };
     }
+    // #11826: the row leaves the count only on a recorded intake read; the
+    // cycle start alone keeps it in.
     if ack < c.start {
-        return Verdict::Raced(Evidence::ShadowRead {
-            ack,
-            arrived: t_msg,
-            next_shadow: c.start,
-        });
+        let gap = if c.intake.is_none() {
+            "its PM-intake read is not logged"
+        } else {
+            "the cycle before it logged no PM-intake read and may have read the message"
+        };
+        return Verdict::Listed(
+            POSSIBLE,
+            format!(
+                "message arrived {arr}; earliest ack or reply {acked}, before the start {} of the first ok shadow cycle after the arrival, but {gap}",
+                iso(c.start as f64)
+            ),
+        );
     }
     // #11826: inside the cycle, the intake second is not logged.
     match c.end.filter(|e| ack <= *e) {
@@ -467,8 +486,10 @@ fn scheduler_verdict(
 /// seconds before the read is proven ([`Evidence::IntakeRead`]), after the
 /// read [`NOT_A_RACE`], in its second [`POSSIBLE`]. Without it (or when the
 /// cycle before, unlogged, may have read the message): an ack before its
-/// start is proven ([`Evidence::ShadowRead`]); from its start to its
-/// `runs.jsonl` end, [`POSSIBLE`]. Anything else stays in, unlisted.
+/// start or up to its `runs.jsonl` end is [`POSSIBLE`] (#11826: no row
+/// leaves the count without a recorded read). Anything else stays in,
+/// unlisted. A cycle's read is its record's `pm_intake`, else its lap-log
+/// bounds ([`super::parity_intake`]).
 /// Test: `dfp_excludes_ack_raced_rows_with_evidence`,
 /// `dfp_excludes_nothing_without_evidence`,
 /// `poller_only_ack_race_reads_the_shadow_side`,
@@ -477,6 +498,8 @@ fn scheduler_verdict(
 /// `race_rules_exclude_a_pm_message_the_ack_beat_to_the_shadow_read`,
 /// `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`,
 /// `race_rules_keep_a_pm_message_acked_before_it_arrived`,
+/// `shadow_laps_prove_a_pm_message_the_ack_beat_to_the_intake`,
+/// `shadow_laps_missing_keep_the_pm_message_counted`,
 /// `intake_record_proves_an_ack_before_the_shadow_read`,
 /// `intake_record_rules_out_an_ack_after_the_shadow_read`,
 /// `intake_record_rules_out_a_scheduler_only_row_acked_before_the_read`.
@@ -572,8 +595,12 @@ pub fn apply(
         let (acks, mut possible) =
             classify(section, &by_kind.unmatched, held, acked, arrived, &t.cycles);
         // #11826: the 2026-11-28 owner_answer ruling, proven by the live read.
-        let (owner, unproven_owner) = parity_race::owner_races(section, &by_kind.unmatched, t);
+        let (mut owner, unproven_owner) = parity_race::owner_races(section, &by_kind.unmatched, t);
         possible.extend(unproven_owner);
+        // #11826: poller-only owner_answer, proven by the shadow read and relayed_at.
+        let (relayed, unproven_relay) = parity_owner::poller_races(section, &by_kind.unmatched, t);
+        owner.extend(relayed);
+        possible.extend(unproven_relay);
         // #11826 follow-up B: idle adopt and dialog overrun.
         let (state, unproven) = parity_live::live_races(section, &by_kind.unmatched, t);
         possible.extend(unproven);
@@ -614,7 +641,7 @@ pub fn summary(races: &[AckRace]) -> String {
     let (a, ap) = (count("alerts", false), count("alerts", true));
     let (w, wp) = (count("wakes", false), count("wakes", true));
     format!(
-        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (proven) with an `mcp:*` session and the earliest ack or reply, at or after the arrival, before the start of the first ok shadow cycle that started after the message arrived; an ack from that start to the cycle's end is a possible race, listed and counted; with the cycle's PM-intake read logged (#13397) the read replaces the start: an ack whole seconds before it is proven, after it not a race, in its second a possible race, and a scheduler-only row acked before the read that raised it, or never held live, is not a race\n",
+        "pm_message ack-raced rows excluded (#11826 Dfp): alerts {} (scheduler-only {a}, poller-only {ap}), wakes {} (scheduler-only {w}, poller-only {wp})\nack-race rule: scheduler-only (observed) held by the live triage as `{ANSWERED}` with the earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only (proven) with an `mcp:*` session and the earliest ack or reply, at or after the arrival, whole seconds before the recorded PM-intake read (the record's, else its shadow lap-log bounds) of the first ok shadow cycle to read the queue after the message arrived; after that read not a race, in its second a possible race; with no recorded read, an ack before that cycle's end is a possible race, listed and counted; a scheduler-only row acked before the read that raised it, or never held live, is not a race\n",
         a + ap,
         w + wp,
     )

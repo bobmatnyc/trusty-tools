@@ -250,49 +250,58 @@ impl Approvals {
     /// latest `decided` line after it. A decision with no proposal is ignored.
     /// Test: `super::tests::approval_tests::a_lost_decision_replays_without_a_second_dispatch`.
     pub fn proposals(&self) -> HashMap<String, Proposal> {
-        let mut out: HashMap<String, Proposal> = HashMap::new();
-        for record in self.log.records() {
-            match record {
-                ApprovalRecord::Proposed {
-                    key,
-                    target,
-                    project_dir,
-                    task,
-                    task_sha256,
-                    architect,
-                    ..
-                } => {
-                    out.entry(key.clone()).or_insert_with(|| Proposal {
-                        target: *target,
-                        project_dir: project_dir.clone(),
-                        task: task.clone(),
-                        task_sha256: task_sha256.clone(),
-                        architect: architect.clone(),
-                        decision: None,
-                        declined_at: None,
-                    });
-                }
-                ApprovalRecord::Decided {
-                    key,
-                    at,
-                    result,
-                    declined,
-                    ..
-                } => {
-                    if let Some(p) = out.get_mut(key) {
-                        p.decision = Some(result.clone());
-                        // #13350: the latest decided line says whether it is declined.
-                        p.declined_at = declined.as_ref().map(|_| at.clone());
-                    }
-                }
-            }
-        }
-        out
+        fold_proposals(self.log.records())
     }
 
     pub(crate) fn append(&mut self, record: ApprovalRecord) -> Result<(), HandoffError> {
         self.log.append(record)
     }
+}
+
+/// Every key's proposal in `records`, folded as [`Approvals::proposals`].
+///
+/// Why: #12797 — `ta handoff --status` folds the file read without its lock,
+/// so asking never creates, locks or writes the approvals ledger.
+/// Test: `super::tests::status_tests::status_reads_both_ledgers_and_changes_no_byte`.
+pub(crate) fn fold_proposals(records: &[ApprovalRecord]) -> HashMap<String, Proposal> {
+    let mut out: HashMap<String, Proposal> = HashMap::new();
+    for record in records {
+        match record {
+            ApprovalRecord::Proposed {
+                key,
+                target,
+                project_dir,
+                task,
+                task_sha256,
+                architect,
+                ..
+            } => {
+                out.entry(key.clone()).or_insert_with(|| Proposal {
+                    target: *target,
+                    project_dir: project_dir.clone(),
+                    task: task.clone(),
+                    task_sha256: task_sha256.clone(),
+                    architect: architect.clone(),
+                    decision: None,
+                    declined_at: None,
+                });
+            }
+            ApprovalRecord::Decided {
+                key,
+                at,
+                result,
+                declined,
+                ..
+            } => {
+                if let Some(p) = out.get_mut(key) {
+                    p.decision = Some(result.clone());
+                    // #13350: the latest decided line says whether it is declined.
+                    p.declined_at = declined.as_ref().map(|_| at.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Lower-case hex SHA-256 of `task`.
@@ -438,7 +447,8 @@ pub async fn propose(
 /// `super::tests::proof_v2_tests::the_seal_covers_the_envelope_handed_to_the_client`,
 /// `super::tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`,
 /// `super::tests::proof_v2_tests::every_refusal_sends_nothing_and_records_nothing`,
-/// `super::tests::proof_tests::a_stopped_instance_refuses_approve_before_any_prompt_or_write`.
+/// `super::tests::proof_tests::a_stopped_instance_refuses_approve_before_any_prompt_or_write`,
+/// `super::tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
 pub async fn approve(
     home: &AssistantHome,
     key: &str,
@@ -480,6 +490,8 @@ pub async fn approve(
             proposal.task
         }
     };
+    // #12797: a cancelled key neither replays nor dispatches; no prompt follows.
+    super::cancel::refuse_cancelled(home, &key)?;
     match proposal.decision {
         // #12453 AC2: a dispatched key replays its first result; no second dispatch.
         Some(Decision::Dispatched { handle, .. }) => {
@@ -595,9 +607,16 @@ pub fn replayed_notice(key: &str) -> String {
 /// Why: #13006 — an error message can hold a proposal key or task.
 /// What: rebuilds the error chain with each message escaped line by line by
 /// [`shown`], so the `Caused by:` layout is kept; the original error values,
-/// their `Display` text and every stored string are not changed.
-/// Test: `super::tests::approval_tests::an_error_line_escapes_a_bidi_key`.
+/// their `Display` text and every stored string are not changed. A
+/// [`NoResult`](super::status::NoResult) is returned unchanged.
+/// Test: `super::tests::approval_tests::an_error_line_escapes_a_bidi_key`,
+/// `handoff_result_exits_3_for_no_result_and_0_for_a_finished_key`
+/// (`tests/handoff_cli.rs`).
 pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
+    // #12797: keep the type the binary maps to exit 3; its text is fixed ASCII.
+    if error.is::<super::status::NoResult>() {
+        return error;
+    }
     let mut messages: Vec<String> = error.chain().map(|e| shown_lines(&e.to_string())).collect();
     let mut out = anyhow::Error::msg(messages.pop().unwrap_or_default());
     while let Some(outer) = messages.pop() {
@@ -646,7 +665,8 @@ pub fn shown_result<T>(result: anyhow::Result<T>) -> anyhow::Result<T> {
 }
 
 /// `text` escaped by [`shown`] one line at a time, line breaks kept.
-fn shown_lines(text: &str) -> String {
+// #12797: crate-visible so `--result` escapes output the same way.
+pub(crate) fn shown_lines(text: &str) -> String {
     text.split('\n').map(shown).collect::<Vec<_>>().join("\n")
 }
 

@@ -28,6 +28,7 @@
 mod checks;
 pub mod cli;
 mod help;
+mod item_text; // #12294: Architect b06f75973c, a D/B/A row needs a title and a description
 mod normalize;
 mod reminders;
 mod replay;

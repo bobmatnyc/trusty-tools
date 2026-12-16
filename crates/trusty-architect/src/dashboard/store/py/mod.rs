@@ -17,9 +17,9 @@
 //! Known gaps: the lock wait is bounded ([`super::LOCK_WAIT`]; the prototype
 //! waits forever, #9758) and ends in [`PyStoreError::Unavailable`]; the
 //! jsonl parse cache is not kept (it only skips re-reading an unchanged
-//! file); #12294 C3: likewise the dir per-file parse cache behind
-//! `list_docs(shared=True)` (freeze 2b2096bf06): every read parses, so the
-//! docs equal the shared read's; a big integer or a non-finite float reaches the schema check as a
+//! file); the dir per-file parse cache and list memo behind
+//! `list_docs(shared=True)` are ported in `memo` (#13585) and read by
+//! `GET /api/<coll>` only; a big integer or a non-finite float reaches the schema check as a
 //! float or `null`; the pytest live-store refusal has no Rust twin.
 //! Test: `dashboard_store_recordings_replay_clean_against_the_port`,
 //! `a_second_writer_class_on_one_collection_is_refused`, and the error-arm
@@ -28,6 +28,10 @@
 mod cases;
 mod fsio;
 mod jsonl;
+mod list; // #13585: the list reads, plain and shared
+mod memo; // #13585: the port of `dashboard_list_memo.py`
+#[cfg(test)]
+mod memo_tests;
 #[cfg(test)]
 mod tests;
 mod value;
@@ -43,17 +47,17 @@ pub(crate) use cases::{error_line, file_op};
 pub(crate) use fsio::makedirs;
 // #12029 P2g: `dashboard-db` checks documents against the schemas and reports write results.
 pub(crate) use jsonl::to_json;
+#[cfg(test)]
+pub(crate) use list::LOADS;
 pub(crate) use value::{normalize_timestamps, sorted, with_key};
 pub(crate) use write::OpOut;
 
 use super::writer::WriterClass;
 use crate::clock::Clock;
 use crate::dashboard::pyjsonl::{self, JsonlError, join};
-use crate::pyjson_file::{LoadError, read_text};
-use crate::pyjson_load::{PyInt, PyValue, loads};
+use crate::pyjson_load::{PyInt, PyValue};
 use crate::pystr::py_repr;
-use crate::pyval::get;
-use value::{check_id, cmp_keys, sort_key};
+use value::check_id;
 
 /// An exception the prototype raises, by class.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -285,6 +289,8 @@ pub(crate) struct PyStore {
     lock_wait: Duration,
     /// What the prototype writes to stderr (schema and change-log warnings).
     diag: std::sync::Mutex<String>,
+    /// #13585: the shared list reads (`self._lists`).
+    lists: memo::ListMemo,
 }
 
 #[cfg(test)]
@@ -378,6 +384,7 @@ impl PyStore {
             clock,
             lock_wait: test_lock_wait().unwrap_or(super::LOCK_WAIT),
             diag: std::sync::Mutex::default(),
+            lists: memo::ListMemo::system(),
         })
     }
 
@@ -390,6 +397,20 @@ impl PyStore {
     pub(crate) fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.lock_wait = wait;
         self
+    }
+
+    /// #13585: the shared list reads on `now` instead of the system clock.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_memo_clock(mut self, now: memo::NowNs) -> Self {
+        self.lists = memo::ListMemo::new(now);
+        self
+    }
+
+    /// The shared list reads, for the memo tests.
+    #[cfg(test)]
+    pub(crate) fn memo(&self) -> &memo::ListMemo {
+        &self.lists
     }
 
     /// `prune_log_path()`: `<root>/../owner-queue-archive/pruned.jsonl` unless given.
@@ -439,32 +460,6 @@ impl PyStore {
             }
             _ => Ok(coll),
         }
-    }
-
-    /// `_load(path)`: `(version, data)`, `None` when absent.
-    fn load(&self, path: &str) -> Result<Option<Found>, PyStoreError> {
-        let unreadable =
-            |e: String| PyStoreError::Store(format!("unreadable document {path}: {e}"));
-        let text = match read_text(Path::new(path)) {
-            Ok(t) => t,
-            Err(LoadError::NotFound(_)) => return Ok(None),
-            Err(LoadError::Other(e)) => return Err(unreadable(e)),
-        };
-        let raw = loads(&text).map_err(|e| unreadable(e.py_str()))?;
-        let PyValue::Dict(mut pairs) = raw else {
-            return Err(PyStoreError::Store(format!(
-                "document {path} is not a JSON object"
-            )));
-        };
-        let version = match pairs.iter().position(|(k, _)| k == "version") {
-            Some(i) => pairs.remove(i).1,
-            None => PyValue::Int(PyInt::Small(1)),
-        };
-        let version = match version {
-            PyValue::Int(v) if crate::pyval::cmp_int(&v, &PyInt::Small(1)).is_ge() => v,
-            _ => PyInt::Small(1),
-        };
-        Ok(Some((version, pairs)))
     }
 
     /// `read_coll` for this store, a `JsonlError` re-raised as a `StoreError`.
@@ -541,74 +536,6 @@ impl PyStore {
             }
         }
         Ok(out)
-    }
-
-    /// `_dir_docs(coll)`.
-    fn dir_docs(&self, coll: &str) -> Result<Vec<PyDocOut>, PyStoreError> {
-        let cdir = join(&self.root, coll);
-        let mut names: Vec<String> = match std::fs::read_dir(&cdir) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            _ => listdir(&cdir)?,
-        };
-        names.retain(|n| n.ends_with(".json") && !n.starts_with('.'));
-        names.sort();
-        let mut out = Vec::new();
-        for n in names {
-            if let Some((version, data)) = self.load(&join(&cdir, &n))? {
-                let id = n.strip_suffix(".json").unwrap_or(&n).to_owned();
-                out.push(PyDocOut {
-                    id,
-                    version,
-                    data: PyValue::Dict(data),
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    /// `list_docs(coll, status, order_by, desc, limit)`.
-    ///
-    /// # Errors
-    /// A bad name, the other format, an unreadable file.
-    pub(crate) fn list_docs(
-        &self,
-        coll: &PyValue,
-        status: Option<&PyValue>,
-        order_by: Option<&str>,
-        desc: bool,
-        limit: Option<i64>,
-    ) -> Result<Vec<PyDocOut>, PyStoreError> {
-        let name = self.guard(coll)?;
-        let mut docs = match self.fmt {
-            Fmt::Jsonl => {
-                let mut lines = self.jcoll(coll)?;
-                lines.sort_by(|a, b| a.0.cmp(&b.0));
-                lines
-                    .into_iter()
-                    .map(|(id, version, data)| PyDocOut { id, version, data })
-                    .collect()
-            }
-            Fmt::Dir => self.dir_docs(name)?,
-        };
-        if let Some(status) = status {
-            docs.retain(|d| {
-                crate::dashboard::pyderive::py_eq(get(&d.data, "status"), Some(status))
-            });
-        }
-        if let Some(key) = order_by.filter(|k| !k.is_empty()) {
-            let (mut present, absent): (Vec<PyDocOut>, Vec<PyDocOut>) =
-                docs.into_iter().partition(|d| get(&d.data, key).is_some());
-            let key_of = |d: &PyDocOut| sort_key(get(&d.data, key).unwrap_or(&PyValue::Null));
-            present.sort_by(|a, b| {
-                let ord = cmp_keys(&key_of(a), &key_of(b));
-                if desc { ord.reverse() } else { ord }
-            });
-            docs = present.into_iter().chain(absent).collect();
-        }
-        if let Some(limit) = limit {
-            docs.truncate(usize::try_from(limit.max(0)).unwrap_or(0));
-        }
-        Ok(docs)
     }
 }
 

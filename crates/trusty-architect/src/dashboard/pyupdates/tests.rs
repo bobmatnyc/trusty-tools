@@ -32,12 +32,12 @@ fn tag_bare_and_handback_follow_python_re() {
     // The optional `@dddd` backs off when its lookahead fails.
     assert_eq!(g(&t, "Task: Tqa@11271"), Some("Tqa".into()));
     assert_eq!(g(&t, "Task: Tqal"), None);
-    assert_eq!(g(&t, "Task: ar-T01_"), Some("ar-T01".into()));
+    assert_eq!(g(&t, "Task: ar-T0123_"), Some("ar-T0123".into()));
     assert_eq!(g(&t, "Task: ar-x Task: Tqh"), Some("Tqh".into()));
-    assert_eq!(g(&b, "(ar-T01)"), Some("T01".into()));
+    assert_eq!(g(&b, "(ar-T0123)"), Some("T0123".into()));
     assert_eq!(g(&b, "xar-Tqa ar-T01@1127"), Some("T01".into()));
     assert_eq!(g(&b, "-ar-Tqa"), None);
-    assert_eq!(g(&b, "ar-T01A"), None);
+    assert_eq!(g(&b, "ar-T0123A"), None);
     assert_eq!(g(&b, "ar-T01\u{e9}"), Some("T01".into()));
     let h = handback();
     let m = |s: &str| full_match(&h, s);
@@ -55,8 +55,8 @@ fn tag_bare_and_handback_follow_python_re() {
 fn unicode_digits_and_spaces_follow_python_re() {
     let t = tag();
     assert_eq!(
-        g(&t, "Task:\u{3000}\u{2003}\tar-T01"),
-        Some("ar-T01".into())
+        g(&t, "Task:\u{3000}\u{2003}\tar-T0123"),
+        Some("ar-T0123".into())
     );
     // `@` and four Arabic-Indic digits are consumed, then the lookahead
     // fails on `x`, so the engine backs off to the match without them.

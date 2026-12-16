@@ -15,7 +15,8 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@lezer/highlight": "1.2.5",
-    "@lezer/markdown": "1.8.3"
+    "@lezer/markdown": "1.8.3",
+    "temml": "0.14.1"
   },
   "devDependencies": {
     "jsdom": "25.0.1",

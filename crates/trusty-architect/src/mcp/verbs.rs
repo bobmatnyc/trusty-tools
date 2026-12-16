@@ -23,7 +23,8 @@ use super::tools::append;
 use super::{Deps, MIN_REPLY, id_ok};
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, Message, text_lines};
-use crate::profiles::odict::{dict, text};
+use crate::poller::row_text::{line_text, render_kind_py, render_ts, row_text_py};
+use crate::profiles::odict::{as_str, dict, text};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::{collapse_space, strip};
 use crate::pyval::{get, py_str, truthy};
@@ -142,8 +143,12 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
 
 /// Why: `show_cmd(mid)`; the full body the queue line may have cut.
 /// What: the first line of `mcp-messages.jsonl`, then of `pm-messages.jsonl`,
-/// whose `id` (or, with no `id` key, `sha1(line)[:12]`) is `mid`.
-/// Test: `show-body-store`, `show-queue-fallback`, `show-unknown`.
+/// whose `id` (or, with no `id` key, `sha1(line)[:12]`) is `mid`. Every
+/// field renders through the #13300 rules (`poller::row_text`).
+/// Test: `show-body-store`, `show-queue-fallback`, `show-unknown`,
+/// `show_and_list_render_forged_panel_text_safely`,
+/// `show_keeps_newlines_but_drops_other_control_characters`,
+/// `show_and_list_render_ts_kind_and_sender`.
 pub fn show(mid: &str, inbox: &Inbox) -> Outcome {
     for name in ["mcp-messages.jsonl", "pm-messages.jsonl"] {
         let Ok(bytes) = std::fs::read(inbox.path(name)) else {
@@ -158,12 +163,15 @@ pub fn show(mid: &str, inbox: &Inbox) -> Outcome {
                 None => crate::sha1::sha1_hex(line.as_bytes()).get(..12) == Some(mid),
             };
             if hit {
+                // #13300: ISO ts or `?`, a one-line sender, `kind?` for an
+                // odd kind; the body keeps `\n` and `\t`, drops other
+                // controls, and an owner-panel row shows its tag line.
                 return printed(format!(
                     "id={mid} ts={} sender={} kind={}\n{}",
-                    field(&m, "ts"),
-                    field(&m, "sender"),
-                    field(&m, "kind"),
-                    field(&m, "text")
+                    render_ts(as_str(get(&m, "ts"))),
+                    line_text(&field(&m, "sender")),
+                    render_kind_py(get(&m, "kind")),
+                    row_text_py(&m, true)
                 ));
             }
         }
@@ -206,7 +214,9 @@ fn age(m: &Message, now: f64) -> f64 {
 /// Why: `list_cmd(unread, kind, older_than)`; the Architect's view of the MCP channel.
 /// What: `id ts sender kind text80` per MCP message in queue order; nothing
 /// printed for an empty list.
-/// Test: `list-all`, `list-unread`, `list-kind`, `list-older-than`.
+/// Test: `list-all`, `list-unread`, `list-kind`, `list-older-than`,
+/// `show_and_list_render_forged_panel_text_safely`,
+/// `show_and_list_render_ts_kind_and_sender`.
 pub fn list(
     unread: bool,
     kind: Option<&str>,
@@ -237,18 +247,21 @@ pub fn list(
         if older_than.is_some_and(|o| age(&m, now) / 60.0 <= o) {
             continue;
         }
-        let raw = m
-            .field("text")
-            .filter(|t| truthy(t))
-            .map_or_else(String::new, py_str);
-        let t: String = collapse_space(&raw).chars().take(80).collect();
+        // #13300: the text is `row_text` (an owner-panel row shows its tag
+        // line), the sender one line, the kind `kind?` and the ts `?` when
+        // they do not match their pattern.
+        let t: String = collapse_space(&row_text_py(&m.msg, false))
+            .chars()
+            .take(80)
+            .collect();
         let who = m
             .field("sender")
             .filter(|s| truthy(s))
             .or_else(|| m.field("session"))
             .map_or_else(|| "None".to_owned(), py_str);
-        let kind_orig = k.map_or_else(|| "None".to_owned(), py_str);
-        let ts = m.field("ts").map_or_else(|| "None".to_owned(), py_str);
+        let who = line_text(&who);
+        let kind_orig = render_kind_py(k);
+        let ts = render_ts(as_str(m.field("ts")));
         lines.push(format!("{} {ts} {who} {kind_orig} {t}", m.id));
     }
     if lines.is_empty() {

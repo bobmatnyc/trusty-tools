@@ -2546,3 +2546,9 @@ fn lock_holder_is_stale_only_when_the_image_postdates_its_start() {
 // child of this module so it reuses the private fakes above.
 #[path = "tests_12582.rs"]
 mod tests_12582;
+
+// #13576: a clean python sidecar exit restarts it or, once restarts run out,
+// falls back to ort; `/health` reports each state. Real child processes.
+#[cfg(unix)]
+#[path = "tests_13576.rs"]
+mod tests_13576;

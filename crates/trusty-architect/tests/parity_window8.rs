@@ -209,6 +209,8 @@ fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Re
     fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
     // #13234: the poller-only arm joins `c` to its message's arrival.
     fs::write(dir.join("inbox/pm-messages.jsonl"), format!("{C_MSG}\n"))?;
+    // #11826: the shadow's recorded PM-intake reads (lap log).
+    common::write_shadow_laps(dir, &common::SHADOW_LAPS_60_120)?;
     let inbox = Inbox {
         dir: dir.join("inbox"),
     };
@@ -271,7 +273,7 @@ fn window8_ack_raced_pm_messages_are_excluded_with_a_proof_record() -> TestResul
         "{full}"
     );
     // #11826 Architect ruling (b), and 2026-12-12: sched-only observed,
-    // poller-only proven by the ack and shadow cycle start times.
+    // poller-only proven by the ack and the shadow's recorded intake read.
     let label = |id: &str| full.lines().find(|l| l.contains(id)).map(str::to_owned);
     let b = label("bbbbbbbbbbbb@").unwrap_or_default();
     let c = label(&format!("{C}@")).unwrap_or_default();

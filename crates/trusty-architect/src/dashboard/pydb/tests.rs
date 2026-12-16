@@ -272,7 +272,7 @@ fn a_create_whose_counter_cannot_be_written_exits_1_after_the_write() -> R {
     let tmp = checkout()?;
     let root = tmp.path();
     std::fs::create_dir(root.join("local/owner-queue/.id-counters.json"))?;
-    let body = r#"{"title": "x", "task": "T01"}"#;
+    let body = r#"{"title": "x", "summary": "x", "task": "T01"}"#;
     let out = go(
         root,
         &[
@@ -699,7 +699,8 @@ fn a_level_read_failure_is_a_warning_and_the_write_lands() -> R {
     let meta = root.join("local/owner-queue/meta");
     std::fs::create_dir_all(&meta)?;
     std::fs::write(meta.join("settings.json"), "{broken")?;
-    let body = r#"{"kind": "decision", "status": "open", "title": "t", "task": "T01"}"#;
+    let body =
+        r#"{"kind": "decision", "status": "open", "title": "t", "summary": "s", "task": "T01"}"#;
     let out = go(
         root,
         &[

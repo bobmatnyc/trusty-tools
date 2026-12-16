@@ -117,6 +117,8 @@ fn origin_label(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Chat) => "chat",
         // #12975: the console's verified owner.
         Some(AskOrigin::ChatOwner) => "chat_owner",
+        // #12797: the plan runner's finished-handoff turn.
+        Some(AskOrigin::HandoffFinished) => "handoff_finished",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }

@@ -13,6 +13,9 @@
 //! alerts, as the wrapper's `except` does. Every other [`FleetPoll`] method
 //! raises `NotImplementedError`: those steps still run in
 //! `fleet-poll-ledger.py` ([`super::ledger_cycle`] keeps them there).
+//! #12301 wire-3b: `run_dashboard_updates` and `stale_task_alerts` run in
+//! Rust too ([`super::ledger_dash`]), over the [`DashDeps`] that
+//! [`RustFleetPoll::with_dashboard`] gives; without them each raises.
 //! A dry run (shadow) writes no file and starts no job.
 //! Departures, each marked `// #12301: departure` at its site: the step log
 //! lines join the cycle's log (`poll.log`, or the shadow inbox's), never a
@@ -22,10 +25,12 @@
 //! logged ERROR, so the step fails loud (the module already refuses to
 //! write it, #12294).
 //! Test: `ledger_steps_replay_the_frozen_wrappers`,
-//! `rust_fleet_poll_raises_for_the_python_steps`.
+//! `rust_fleet_poll_raises_for_the_python_steps`,
+//! `dashboard_steps_replay_the_frozen_wrappers`.
 
 use std::path::{Path, PathBuf};
 
+use super::ledger_dash::{DashDeps, dashboard_updates, stale_alerts};
 use super::ledger_run::{Alerts, Factory, FleetPoll, Raised};
 use crate::Clock;
 use crate::classify::{Alert, alert};
@@ -65,6 +70,8 @@ pub struct RustFleetPoll<'a> {
     logged: Vec<String>,
     /// Lines written through `log`, in order: the cycle's log lines.
     written: Vec<String>,
+    // #12301 wire-3b: the dashboard steps' store seam; `None` makes them raise.
+    dash: Option<DashDeps<'a>>,
 }
 
 impl<'a> RustFleetPoll<'a> {
@@ -74,7 +81,15 @@ impl<'a> RustFleetPoll<'a> {
             deps,
             logged: Vec::new(),
             written: Vec::new(),
+            dash: None,
         }
+    }
+
+    /// These steps with the dashboard steps on, over `dash` (#12301 wire-3b).
+    #[must_use]
+    pub fn with_dashboard(mut self, dash: DashDeps<'a>) -> Self {
+        self.dash = Some(dash);
+        self
     }
 
     /// The lines written through `log` so far, emptied.
@@ -351,6 +366,11 @@ pub fn to_json(a: &Alert) -> Json {
     ])
 }
 
+/// The error a dashboard step raises when no store seam was given (#12301 wire-3b).
+fn no_dashboard() -> Raised {
+    raised("RuntimeError", "no dashboard store seam (#12301 wire-3b)")
+}
+
 /// The error a step still in Python raises if the Rust side is asked for it.
 fn in_python(name: &str) -> Raised {
     raised(
@@ -372,11 +392,18 @@ impl FleetPoll for RustFleetPoll<'_> {
     fn ctx_watch_alerts(&mut self, now: f64, dry_run: bool) -> Alerts {
         self.ctx_watch(now, dry_run)
     }
+    // #12301 wire-3b: the ingest at the wall clock (the script's `datetime.now`).
     fn run_dashboard_updates(&mut self) -> Result<(), Raised> {
-        Err(in_python("run_dashboard_updates"))
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let wall = self.deps.clock.now_unix();
+        dashboard_updates(d, self.deps.root, wall, &mut self.logged);
+        Ok(())
     }
-    fn stale_task_alerts(&mut self, _now: f64) -> Alerts {
-        Err(in_python("stale_tasks"))
+    // #12301 wire-3b: reads only, so a shadow run calls it too.
+    fn stale_task_alerts(&mut self, now: f64) -> Alerts {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let found = stale_alerts(d, self.deps.root, now, &mut self.logged);
+        Ok(found.iter().map(to_json).collect())
     }
     fn factory_overdue_alerts(&mut self, _now: f64, _dry_run: bool) -> Result<Factory, Raised> {
         Err(in_python("factory_overdue"))

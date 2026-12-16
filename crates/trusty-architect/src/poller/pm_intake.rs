@@ -5,11 +5,14 @@
 //! cycle; the Rust poller had no step, so the shadow never raised one (MB1595).
 //! What: [`pm_intake_alerts`] reads the lines added since `state["pm_offset"]`
 //! (a smaller file restarts at 0; a partial last line waits), marks a repeat of
-//! `(session, kind, pr, head, text)` inside [`DEDUP_SECONDS`] as held, and
+//! `(session, kind, pr, head, text)` (an `owner-panel` row: its `row_id`,
+//! #13300) inside [`DEDUP_SECONDS`] as held, and
 //! returns one `pm_message` alert, fingerprint `sha1(line)[:12]`, per message
 //! [`pm_message_wakes`] wakes and no ack or reply already answers (an MCP
 //! message whose id is in the inbox's `pm-acks.jsonl` or `mcp-replies.jsonl`
-//! is held as [`ANSWERED`], #11826). A missing file is no alerts.
+//! is held as [`ANSWERED`], #11826). A missing file is no alerts. The alert's
+//! detail and session follow `architect_panel.py`'s shared-render rules
+//! (`super::wake_render`, #13300).
 //! [`pm_intake_step`] is the cycle's call (#12301 wire-2): outside a dry run
 //! it appends one [`HeldRecord`] per held message to `triage.jsonl`, as the
 //! prototype's `poll_step` does; a failed append keeps the offset and dedup
@@ -27,6 +30,10 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::digest::pm_message_wakes;
+// #13300: the shared-render rules of `architect_panel.py`.
+use super::wake_render::{
+    field_or, is_panel, panel_line, render, render_kind, render_session, take,
+};
 use crate::classify::alerts::iso;
 use crate::classify::{Alert, alert};
 use crate::error::TriageWriteError;
@@ -279,9 +286,15 @@ fn read_step(
             let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            let key = ["session", "kind", "pr", "head", "text"]
-                .map(|k| field(&msg, k))
-                .join("|");
+            // #13300: an owner-panel row is keyed by its row_id, so a repeated
+            // owner text with a new row_id wakes and is never held.
+            let key = if is_panel(&msg) {
+                format!("owner-panel|{}", field_or(&msg, "row_id", line))
+            } else {
+                ["session", "kind", "pr", "head", "text"]
+                    .map(|k| field(&msg, k))
+                    .join("|")
+            };
             let last = seen.get(&key).and_then(Value::as_f64).unwrap_or(0.0);
             let dup = now - last < DEDUP_SECONDS;
             if !dup {
@@ -317,8 +330,11 @@ fn read_step(
                 });
                 continue;
             }
+            // #13300: the alert's session is `render_session`, the held
+            // record's stays the raw value, as `pm_intake.step` does.
             let detail = wake_detail(&msg, &mid);
-            out.push(alert("pm_message", &mid, &detail, &session, "", now));
+            let shown = render_session(&session);
+            out.push(alert("pm_message", &mid, &detail, &shown, "", now));
         }
         seen.retain(|_, t| t.as_f64().is_some_and(|t| now - t < DEDUP_SECONDS));
         state.insert("pm_seen".to_owned(), Value::Object(seen));
@@ -327,35 +343,45 @@ fn read_step(
     (out, held)
 }
 
-/// A wake alert's detail: the MCP origin tag, then `kind PR#n head: text`.
+/// A wake alert's detail, as `pm_intake.step` renders it at Architect pin
+/// `3422ecff`.
+///
+/// Why: a shared render must never carry text that imitates the owner
+/// marker (#13300), and the Rust alert must match the prototype's bytes.
+/// What: an owner-panel row is [`panel_line`] (the fixed tag and the task
+/// id). Every other row is its origin tag (`[pm]`, or `[OUTSIDE MCP ...]`
+/// for `source: mcp`), then `kind PR#n head: text`, every row-derived field
+/// through [`render`] and the kind through [`render_kind`]. The panel row's
+/// check status is the broker verifier's output, which this port does not
+/// run, so the Rust line carries no status.
+/// Test: `wake_alerts_match_python_render_goldens` (tests/pm_intake_wire2.rs),
+/// `pm_intake_holds_repeats_and_waits_for_a_whole_line`.
 fn wake_detail(msg: &Map<String, Value>, mid: &str) -> String {
-    let kind = field(msg, "kind");
-    let mut bits = vec![if kind.is_empty() {
-        "?".to_owned()
-    } else {
-        kind
-    }];
+    // #13300: the owner-panel row shows the fixed tag, never its text.
+    if is_panel(msg) {
+        return panel_line(msg, None);
+    }
+    // #13300: kind outside [a-z_-]{1,20} is `kind?`; [ and ] map to ( and ).
+    let mut bits = vec![render_kind(msg.get("kind"))];
     let pr = field(msg, "pr");
     if !pr.is_empty() {
-        bits.push(format!("PR#{pr}"));
+        bits.push(render(&format!("PR#{pr}")));
     }
     let head = field(msg, "head");
     if !head.is_empty() {
-        bits.push(head.chars().take(10).collect());
+        bits.push(take(&render(&head), 10));
     }
-    let origin = if msg.get("source").and_then(Value::as_str) == Some("mcp") {
-        let sender = field(msg, "sender");
-        let sender = if sender.is_empty() {
-            "?".to_owned()
-        } else {
-            sender
-        };
-        let sender: String = sender.chars().take(64).collect();
-        format!("[OUTSIDE MCP sender={sender}, not the owner; id {mid}] ")
+    let text = render(&field(msg, "text"));
+    if msg.get("source").and_then(Value::as_str) == Some("mcp") {
+        let sender = take(&render(&field_or(msg, "sender", "?")), 64);
+        format!(
+            "[OUTSIDE MCP sender={sender}, not the owner; id {mid}] {}: {text}",
+            bits.join(" ")
+        )
     } else {
-        String::new()
-    };
-    format!("{origin}{}: {}", bits.join(" "), field(msg, "text"))
+        // #13300: every non-MCP, non-panel wake starts with the [pm] tag.
+        format!("[pm] {}: {text}", bits.join(" "))
+    }
 }
 
 #[cfg(test)]
@@ -374,7 +400,8 @@ mod tests {
         };
         let got = pm_intake_alerts(&mut st, &path, &inbox, 1.0e9, true, &mut log);
         assert_eq!(got.len(), 1, "the repeat is held");
-        assert_eq!(got[0].detail, "done: x");
+        // #13300: the [pm] origin tag comes first.
+        assert_eq!(got[0].detail, "[pm] done: x");
         assert_eq!(log, ["  pm-message held (tm-a): duplicate within 30 min"]);
         assert_eq!(st["pm_offset"], Value::from(2 * (done.len() as u64 + 1)));
         assert!(pm_intake_alerts(&mut st, &path, &inbox, 1.0e9 + 100.0, true, &mut log).is_empty());
