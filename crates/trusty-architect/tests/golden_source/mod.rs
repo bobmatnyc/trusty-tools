@@ -40,6 +40,19 @@ pub const BUNDLED: [&str; 2] = [
     "30bd7c3ca7b8e81c6be7c7c86585f66e15fd05f8",
 ];
 
+/// #13516: the Architect commit the answer-replay golden (`fixtures/serve_answer`) is recorded from;
+/// the answer rule landed in it (#13515), after the W5b freeze in [`FREEZES`].
+#[allow(dead_code)] // #13516: read by `answer_source_problems` only.
+pub const ANSWER_FREEZE: [&str; 1] = ["c9f26e526474bd815a6c9763f14bb4eb58c06a96"];
+
+/// Why: the answer-replay golden must name the scripts it came from (#13516).
+/// What: [`record_problems`] over `golden["source"]` with [`ANSWER_FREEZE`] as the allowed commit.
+/// Test: `the_answer_replay_cases_match_the_python_golden`.
+#[allow(dead_code)] // #13516: only `dashboard_answer_once` reads it.
+pub fn answer_source_problems(golden: &Value) -> Vec<String> {
+    record_problems(&golden["source"], &ANSWER_FREEZE)
+}
+
 /// Why: a golden recorded from the bundled copy must name it, as a freeze golden names its freeze (#12433).
 /// What: [`record_problems`] over `golden["bundled_source"]`, with [`BUNDLED`] as the allowed commits.
 /// Test: `bootstrap_golden_records_its_source`.

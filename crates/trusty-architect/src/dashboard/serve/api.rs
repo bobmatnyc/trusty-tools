@@ -129,6 +129,7 @@ fn op_value(o: &crate::dashboard::store::py::OpOut) -> PyValue {
         Some(n) => v.push(("version".into(), PyValue::Int(n.clone()))),
         None => v.push(("deleted".into(), PyValue::Bool(true))),
     }
+    v.extend(o.extra.iter().cloned()); // #13516
     PyValue::Dict(v)
 }
 

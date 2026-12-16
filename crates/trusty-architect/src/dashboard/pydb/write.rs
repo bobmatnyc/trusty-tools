@@ -137,11 +137,13 @@ pub(crate) fn op_value(r: &OpOut) -> PyValue {
         Some(v) => ("version", PyValue::Int(v.clone())),
         None => ("deleted", PyValue::Bool(true)),
     };
-    dict(vec![
-        ("collection", s(&r.collection)),
-        ("id", s(&r.id)),
-        tail,
-    ])
+    let mut pairs = vec![
+        ("collection".to_owned(), s(&r.collection)),
+        ("id".to_owned(), s(&r.id)),
+        (tail.0.to_owned(), tail.1),
+    ];
+    pairs.extend(r.extra.iter().cloned()); // #13516
+    PyValue::Dict(pairs)
 }
 
 /// Why: `set` replaces a document and `update` merges into one, after the

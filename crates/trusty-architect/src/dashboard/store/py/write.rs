@@ -19,8 +19,8 @@ use std::path::Path;
 
 use super::fsio::{apply, makedirs, random_hex};
 use super::value::{
-    check_body, check_id, next_version, normalize_timestamps, refuse_duplicate_request, render,
-    restore_on_brief, sorted,
+    answer_replay, check_body, check_id, next_version, normalize_timestamps,
+    refuse_duplicate_request, render, restore_on_brief, sorted,
 };
 use super::{Fmt, Found, PyStore, PyStoreError, dirname};
 use crate::dashboard::pyjsonl;
@@ -47,6 +47,9 @@ pub(crate) struct OpOut {
     pub(crate) id: String,
     /// `None` for a delete.
     pub(crate) version: Option<PyInt>,
+    /// #13516: the reply fields after `version` of an answer write
+    /// (`answer_key`, `answer`, and `replayed` for a replay); empty otherwise.
+    pub(crate) extra: Vec<(String, PyValue)>,
 }
 
 /// The staged documents in insertion order, and the jsonl lines read once per collection.
@@ -130,6 +133,18 @@ impl PyStore {
         };
         st.op_of.insert(key, kind.clone());
         let cur = &mut st.slots[at];
+        // #13516: a replayed answer writes nothing and skips the version check.
+        if kind != "delete" {
+            let have = cur.exists.then(|| PyValue::Dict(cur.data.clone()));
+            if let Some(extra) = answer_replay(&coll, &id, have.as_ref(), get(op, "data"))? {
+                return Ok(OpOut {
+                    collection: coll,
+                    id,
+                    version: Some(cur.version.clone()),
+                    extra,
+                });
+            }
+        }
         match get(op, "if_version") {
             None | Some(PyValue::Null) => {}
             Some(PyValue::Int(want)) => {
@@ -157,6 +172,7 @@ impl PyStore {
                 collection: coll,
                 id,
                 version: None,
+                extra: Vec::new(),
             });
         }
         let body = check_body(get(op, "data"))?;
@@ -186,11 +202,24 @@ impl PyStore {
             data = restore_on_brief(data);
         }
         cur.version = next_version(&cur.version);
+        // #13516: the acknowledgment names the stored choice, so the page can match it.
+        let field = |k: &str| data.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let extra = match field("answer_key") {
+            Some(key) if coll == "items" => vec![
+                ("answer_key".to_owned(), key),
+                (
+                    "answer".to_owned(),
+                    field("answer").unwrap_or(PyValue::Null),
+                ),
+            ],
+            _ => Vec::new(),
+        };
         (cur.exists, cur.data, cur.dirty) = (true, data, true);
         Ok(OpOut {
             collection: coll,
             id,
             version: Some(cur.version.clone()),
+            extra,
         })
     }
 

@@ -248,6 +248,73 @@ pub(crate) fn refuse_duplicate_request(
     Ok(())
 }
 
+/// `ANSWER_CLOSED`: an owner answer is never written over these (the page's `ITEM_CLOSED`).
+const ANSWER_CLOSED: [&str; 5] = ["answered", "relayed", "done", "cancelled", "wont_do"];
+
+/// `_answer_replay(coll, doc_id, cur, data)`: the page's answer write is
+/// idempotent by its `answer_key`, one key per owner click.
+///
+/// Why: the page resends a stored answer until the server acknowledges it;
+/// a resend after a lost acknowledgment must not answer the item twice (a
+/// second write clears `relayed_at`, so the Architect would relay it twice).
+/// What: `Some(ack)` when `data` carries the key the stored item already
+/// holds: a replay, nothing is written, and `ack` is the extra reply fields
+/// (`answer_key`, `answer`, `replayed`). `None` when the normal write path
+/// runs. `have` is the stored data, `None` for a document not yet written.
+/// Test: `a_repeated_answer_key_leaves_one_answer_and_one_version`,
+/// `a_conflicting_answer_is_409_with_the_stored_answer_and_overwrites_nothing`,
+/// `an_answer_key_that_is_not_a_non_empty_string_is_refused`.
+///
+/// # Errors
+/// [`PyStoreError::Store`] for a key that is not a non-empty string;
+/// [`PyStoreError::Conflict`] over an item already closed with another key.
+// #13516: the Rust store matches the Python one (Architect c9f26e5264, #13515).
+pub(crate) fn answer_replay(
+    coll: &str,
+    id: &str,
+    have: Option<&PyValue>,
+    data: Option<&PyValue>,
+) -> Result<Option<Vec<(String, PyValue)>>, PyStoreError> {
+    let (true, Some(data)) = (coll == "items", data) else {
+        return Ok(None);
+    };
+    let Some(key) = get(data, "answer_key") else {
+        return Ok(None);
+    };
+    let PyValue::Str(key_text) = key else {
+        return Err(bad_answer_key(coll, id));
+    };
+    if key_text.is_empty() {
+        return Err(bad_answer_key(coll, id));
+    }
+    let Some(have) = have else {
+        return Ok(None);
+    };
+    let answer = get(have, "answer").cloned().unwrap_or(PyValue::Null);
+    if get(have, "answer_key") == Some(key) {
+        return Ok(Some(vec![
+            ("answer_key".into(), key.clone()),
+            ("answer".into(), answer),
+            ("replayed".into(), PyValue::Bool(true)),
+        ]));
+    }
+    if let Some(PyValue::Str(st)) = get(have, "status")
+        && ANSWER_CLOSED.contains(&st.as_str())
+    {
+        return Err(PyStoreError::Conflict(format!(
+            "{coll}/{id}: already {st} with answer {}; answer_key {key_text} not applied",
+            repr(&answer)
+        )));
+    }
+    Ok(None)
+}
+
+fn bad_answer_key(coll: &str, id: &str) -> PyStoreError {
+    PyStoreError::Store(format!(
+        "{coll}/{id}: answer_key must be a non-empty string"
+    ))
+}
+
 /// `_restore_on_brief(data)`: a `brief_pending` item whose `brief` names a
 /// `.md` path returns to `open`.
 pub(crate) fn restore_on_brief(data: Vec<(String, PyValue)>) -> Vec<(String, PyValue)> {
