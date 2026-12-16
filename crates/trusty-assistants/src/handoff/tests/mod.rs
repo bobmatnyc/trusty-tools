@@ -31,6 +31,8 @@ mod status_tests;
 mod verify_cmd_tests;
 // #13648: the tc managed session id, stored before dispatch.
 mod managed_tests;
+// #13648: a tc handoff across a tcode restart with another boot project.
+mod restart_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
