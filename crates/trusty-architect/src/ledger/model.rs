@@ -496,7 +496,7 @@ impl State {
     /// Takes the next free id of `prefix` and advances `next` (LDG-2.2.3):
     /// the first number at or after `next` that is not live, wrapping to the
     /// lowest such number. Ids are ephemeral, so an archived id is free again
-    /// and is reissued (#10235, Bob ruling 2026-10-24).
+    /// and is reissued (#10235).
     ///
     /// Why: `datg_ops.py` `_next_id` reads and writes `next` in base 34
     /// (#11135), so a store it advanced must allocate the same here (#12622).
