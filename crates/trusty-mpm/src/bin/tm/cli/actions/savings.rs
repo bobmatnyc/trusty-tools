@@ -25,7 +25,8 @@ pub(crate) enum SavingsAction {
     /// Reads `usage/savings.jsonl` (`compress` rows) and
     /// `usage/opportunity/<day>.jsonl`. Tokens are bytes/4. The would-save
     /// column is an upper bound: opportunity rows are a dry run. A day whose
-    /// `<day>.dropped` marker exists is flagged UNDERCOUNTED. `--by subagent`
+    /// `<day>.dropped` marker exists gets its own line naming the dry-run
+    /// opportunity rows dropped; savings totals are not affected. `--by subagent`
     /// groups by event (SubagentStop, Agent PostToolUse) and counts sessions
     /// per group, because rows carry no subagent type today.
     Status {
