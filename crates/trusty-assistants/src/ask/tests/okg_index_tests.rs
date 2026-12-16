@@ -1,0 +1,436 @@
+//! The bound document search (#13620): documents come from the assistant's
+//! own trusty-search index, never from a walk, and never from another
+//! assistant's folder.
+//!
+//! Why: an ordinary ask spent 27-111 s walking the OKG before and after the
+//! model; the owner ruled that documents come from Trusty Search.
+//! What: each test binds a fake index for its temp OKG through
+//! `okg_index::seam` and reads the seam's counts per step: before the model
+//! (`writing::read_titled`) and after it (`writing::settle`). A walk is
+//! caught by a decoy: a titled file on disk that the index does not hold.
+//! Test: this module IS the test surface.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use trusty_code::agent_loop::Transcript;
+use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+
+use super::instance;
+use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
+use crate::ask::okg_index::seam::{self, Backend};
+use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
+use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
+use crate::assistants::{AssistantHome, AssistantInstanceId};
+
+/// A document the index holds.
+const LANTERN: &str = "---\ntitle: lantern\n---\n\n# Noon Lantern\n\nA fictional draft.\n";
+/// A second document the index holds.
+const HARBOR: &str = "---\ntitle: harbor\n---\n\n# Harbor Light Ledger\n\nA ledger.\n";
+/// A titled file on disk that the index does not hold: only a walk finds it.
+const DECOY: &str = "---\ntitle: decoy\n---\n\n# Quiet Orchard Plan\n\nNot indexed.\n";
+
+/// An ordinary ask.
+const ORDINARY: &str = "Reply with the single word OK.";
+/// An ask naming an indexed document's title.
+const TITLED: &str = "Open the Noon Lantern draft for me.";
+/// An ask naming only the decoy's title.
+const DECOY_ASK: &str = "Open the Quiet Orchard Plan draft for me.";
+
+/// A home whose index holds `lantern.md` and `harbor.md`; the decoy and 30
+/// filler files are written after the snapshot, so only a walk sees them.
+fn indexed_home(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = instance(tmp);
+    let notes = home.okg_dir().join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("lantern.md"), LANTERN).unwrap();
+    std::fs::write(notes.join("harbor.md"), HARBOR).unwrap();
+    seam::bind_snapshot(&home.okg_dir());
+    std::fs::write(notes.join("decoy.md"), DECOY).unwrap();
+    for i in 0..30 {
+        std::fs::write(
+            notes.join(format!("filler-{i:02}.md")),
+            "---\ntitle: f\n---\n",
+        )
+        .unwrap();
+    }
+    seam::reset(&home.okg_dir());
+    home
+}
+
+/// The ask's own registry: the bound `okg_search` only.
+fn registry(home: &AssistantHome) -> ToolRegistry {
+    let mut registry = ToolRegistry::new();
+    registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
+    registry
+}
+
+/// The text of a successful tool result.
+fn ok_text(result: ToolResult) -> String {
+    match result {
+        ToolResult::Success { text, .. } => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// One `okg_search` call record.
+fn searched(text: &str) -> ToolCallRecord {
+    ToolCallRecord {
+        name: OKG_SEARCH_TOOL_NAME.into(),
+        server: BUILTIN_SERVER.into(),
+        ok: true,
+        text: text.into(),
+    }
+}
+
+/// The step before the model, then its counts.
+async fn before_model(home: &AssistantHome, question: &str) -> (Option<String>, seam::Counts) {
+    let okg = home.okg_dir();
+    seam::reset(&okg);
+    let mut transcript = Transcript::default();
+    let titled = writing::read_titled(
+        question,
+        home,
+        &registry(home),
+        &mut transcript,
+        Duration::from_secs(5),
+    )
+    .await;
+    (titled, seam::counts(&okg))
+}
+
+/// The settle step, then its counts.
+async fn after_model(
+    home: &AssistantHome,
+    question: &str,
+    answer: &str,
+    calls: &[ToolCallRecord],
+) -> (String, seam::Counts) {
+    let okg = home.okg_dir();
+    seam::reset(&okg);
+    let out = writing::settle(answer, question, calls, home).await;
+    (out, seam::counts(&okg))
+}
+
+/// #13620 criteria 1 and 4: an ordinary ask and a title ask each make one
+/// bounded search per step, with one exists check and at most one head read
+/// per indexed hit file (two here), and no walk: the decoy title, on disk
+/// but not indexed, is never found, and the 30 filler files are never read.
+#[tokio::test]
+async fn an_ordinary_ask_and_a_title_ask_walk_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+
+    // Ordinary ask: one search before the model, one after, two files each.
+    let (titled, before) = before_model(&home, ORDINARY).await;
+    assert_eq!(titled, None);
+    assert_eq!(
+        (before.queries, before.stats, before.head_reads),
+        (1, 2, 2),
+        "{before:?}"
+    );
+    let (out, after) = after_model(&home, ORDINARY, "OK", &[]).await;
+    assert_eq!(out, "OK");
+    assert_eq!(
+        (after.queries, after.stats, after.head_reads),
+        (1, 2, 2),
+        "{after:?}"
+    );
+
+    // Title ask: the title search, then the engine's `okg_search` read.
+    let (titled, before) = before_model(&home, TITLED).await;
+    assert_eq!(titled.as_deref(), Some("Noon Lantern"));
+    assert_eq!(
+        (before.queries, before.stats, before.head_reads),
+        (2, 4, 2),
+        "{before:?}"
+    );
+    let (out, after) = after_model(&home, TITLED, "Here it is.", &[]).await;
+    assert!(out.contains("notes/lantern.md"), "{out}");
+    assert_eq!(
+        (after.queries, after.stats, after.head_reads),
+        (1, 2, 2),
+        "{after:?}"
+    );
+
+    // A walk would find the decoy's title; the index does not hold it.
+    let (titled, _) = before_model(&home, DECOY_ASK).await;
+    assert_eq!(titled, None);
+    let (out, _) = after_model(&home, DECOY_ASK, "I found nothing.", &[]).await;
+    assert!(!out.contains("decoy.md"), "{out}");
+}
+
+/// #13620 step 6: with the daemon unreachable, no step reads a file; a turn
+/// that needed documents gets one note, an ordinary answer is unchanged, and
+/// `okg_search` says documents could not be searched.
+#[tokio::test]
+async fn an_unreachable_daemon_is_refused_with_no_walk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    seam::bind(&okg, Backend::Unreachable);
+
+    let lookup = "Find my draft by title: Noon Lantern";
+    let (titled, before) = before_model(&home, lookup).await;
+    assert_eq!(titled, None);
+    // One status call is all the step makes; it fails, so nothing is read.
+    assert_eq!(before.statuses, 1, "{before:?}");
+    let (out, after) = after_model(&home, lookup, "I could not open it.", &[]).await;
+    assert_eq!(out.matches(NOT_SEARCHED_NOTE).count(), 1, "{out}");
+    assert!(!out.contains("was not found"), "{out}");
+    let (plain, _) = after_model(&home, ORDINARY, "OK", &[]).await;
+    assert_eq!(plain, "OK");
+    for counts in [before, after] {
+        assert_eq!(
+            (counts.queries, counts.stats, counts.head_reads),
+            (0, 0, 0),
+            "{counts:?}"
+        );
+    }
+
+    let result = OkgSearchTool::new(&okg)
+        .execute(json!({ "query": "lantern" }))
+        .await;
+    assert!(result.is_error(), "{result:?}");
+    assert!(format!("{result:?}").contains(NOT_SEARCHED), "{result:?}");
+    assert_eq!(seam::counts(&okg).head_reads, 0);
+}
+
+/// Two homes side by side, `a` and `b`, under one parent folder; `b`'s OKG
+/// holds a secret.
+fn two_homes(tmp: &tempfile::TempDir) -> (AssistantHome, AssistantHome, PathBuf) {
+    let a = instance(tmp);
+    let parent = tmp.path().join("trusty-agents");
+    let b = AssistantHome::under(&parent, AssistantInstanceId::new("bravo").unwrap());
+    b.ensure().unwrap();
+    std::fs::create_dir_all(a.okg_dir().join("notes")).unwrap();
+    std::fs::write(a.okg_dir().join("notes/own.md"), "Own secret-free note.\n").unwrap();
+    std::fs::create_dir_all(b.okg_dir().join("notes")).unwrap();
+    std::fs::write(
+        b.okg_dir().join("notes/secret.md"),
+        "BRAVO-SECRET payroll\n",
+    )
+    .unwrap();
+    (a, b, parent)
+}
+
+/// A daemon holding `a`'s index and `b`'s index, whose `a` index answers
+/// with hits from `b`'s folder too; every call is recorded.
+fn leaky_daemon(a: &AssistantHome, b: &AssistantHome) -> (seam::Answer, Arc<Mutex<Vec<String>>>) {
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = calls.clone();
+    let (a_id, a_root) = (OkgIndex::for_home(a).index_id().to_string(), a.okg_dir());
+    let (b_id, b_root) = (OkgIndex::for_home(b).index_id().to_string(), b.okg_dir());
+    let secret = b_root.join("notes/secret.md");
+    let answer: seam::Answer = Arc::new(
+        move |method: &str, params: &Value| -> Result<Value, String> {
+            let id = params["index_id"].as_str().unwrap_or_default().to_string();
+            seen.lock().unwrap().push(format!("{method} {id}"));
+            let root = if id == a_id {
+                &a_root
+            } else if id == b_id {
+                &b_root
+            } else {
+                return Err(format!("index not found: {id}"));
+            };
+            Ok(match method {
+                "search.index.status" => json!({ "root_path": root, "status": "ready" }),
+                _ if id == b_id => json!({ "results": [{ "file": "notes/secret.md" }] }),
+                _ => json!({ "results": [
+                { "file": secret },
+                { "file": "../../bravo/okg/notes/secret.md" },
+                { "file": "_state/secret.md" },
+                { "file": "notes/own.md" },
+            ] }),
+            })
+        },
+    );
+    (answer, calls)
+}
+
+/// #13620 cross-assistant: `a`'s search never returns a file from `b`'s
+/// folder, even when the index answers with one, and an `index_id` the
+/// model passes is never read: only `a`'s own id is dialled.
+#[tokio::test]
+async fn a_hit_from_another_folder_is_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, _) = two_homes(&tmp);
+    let (answer, calls) = leaky_daemon(&a, &b);
+    seam::bind(&a.okg_dir(), Backend::Custom(answer));
+
+    let hits = OkgIndex::for_home(&a)
+        .search("secret", TOP_K)
+        .await
+        .unwrap();
+    let rels: Vec<&str> = hits.iter().map(|h| h.rel.as_str()).collect();
+    assert_eq!(rels, ["notes/own.md"]);
+
+    let b_id = OkgIndex::for_home(&b).index_id().to_string();
+    let text = ok_text(
+        OkgSearchTool::new(a.okg_dir())
+            .execute(json!({ "query": "secret", "index_id": b_id }))
+            .await,
+    );
+    assert!(!text.contains("BRAVO-SECRET"), "{text}");
+    assert!(!text.contains("secret.md"), "{text}");
+    let a_id = OkgIndex::for_home(&a).index_id().to_string();
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
+}
+
+/// #13620 cross-assistant: an index registered under `a`'s id but rooted at
+/// the folder holding every home (a parent-folder index) is refused before
+/// any query, over a real socket.
+#[tokio::test]
+async fn a_parent_folder_index_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, _, parent) = two_homes(&tmp);
+    let queried = Arc::new(Mutex::new(0usize));
+    let seen = queried.clone();
+    let daemon = crate::uds_mock::spawn(move |method, _| {
+        let reply = if method == "search.index.status" {
+            json!({ "root_path": parent, "status": "ready" })
+        } else {
+            *seen.lock().unwrap() += 1;
+            json!({ "results": [{ "file": "bravo/okg/notes/secret.md" }] })
+        };
+        Box::pin(async move { Ok(reply) })
+    })
+    .await;
+    seam::bind(&a.okg_dir(), Backend::Socket(daemon.socket().to_path_buf()));
+
+    let refused = OkgIndex::for_home(&a).search("secret", TOP_K).await;
+    let refused = refused.expect_err("a parent-folder index must be refused");
+    assert!(refused.to_string().starts_with(NOT_SEARCHED), "{refused}");
+    assert_eq!(*queried.lock().unwrap(), 0);
+}
+
+/// #13620: a state file naming another index (a researcher's) is never read
+/// for the id; the bound id comes from the home path, and with no index
+/// under it the search is refused, with no fallback to the named index.
+#[tokio::test]
+async fn a_wrong_state_file_index_id_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, _, _) = two_homes(&tmp);
+    let state = a.path().join("stores/knowledge-pipeline/state.json");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::write(&state, r#"{"store":{"index_id":"researcher-okg"}}"#).unwrap();
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = calls.clone();
+    let root = a.okg_dir();
+    let answer: seam::Answer = Arc::new(
+        move |method: &str, params: &Value| -> Result<Value, String> {
+            let id = params["index_id"].as_str().unwrap_or_default().to_string();
+            seen.lock().unwrap().push(format!("{method} {id}"));
+            if id != "researcher-okg" {
+                return Err(format!("index not found: {id}"));
+            }
+            Ok(
+                json!({ "root_path": &root, "status": "ready", "results": [{ "file": "notes/own.md" }] }),
+            )
+        },
+    );
+    seam::bind(&a.okg_dir(), Backend::Custom(answer));
+
+    let index = OkgIndex::for_home(&a);
+    assert_eq!(
+        index.index_id(),
+        crate::knowledge::protected_index_id(a.path())
+    );
+    assert!(index.index_id().starts_with("assistant-okg-"));
+    assert!(index.search("own", TOP_K).await.is_err());
+    let calls = calls.lock().unwrap();
+    assert!(
+        !calls.iter().any(|c| c.contains("researcher-okg")),
+        "{calls:?}"
+    );
+}
+
+/// #13620 condition A: an index whose watcher is idle still holds a deleted
+/// file; the search drops it with one exists check, so no step names it.
+#[tokio::test]
+async fn a_deleted_file_still_in_the_index_is_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    std::fs::remove_file(okg.join("notes/lantern.md")).unwrap();
+
+    let hits = OkgIndex::for_home(&home)
+        .search("lantern", TOP_K)
+        .await
+        .unwrap();
+    assert!(hits.iter().all(|h| h.rel != "notes/lantern.md"), "{hits:?}");
+    let (titled, _) = before_model(&home, TITLED).await;
+    assert_eq!(titled, None);
+    let text = ok_text(
+        registry(&home)
+            .dispatch(OKG_SEARCH_TOOL_NAME, json!({ "query": "lantern" }))
+            .await,
+    );
+    assert!(!text.contains("lantern.md"), "{text}");
+}
+
+/// #13620 step 5: a document the assistant writes or renames under its OKG
+/// is searchable at once through `file.put` / `file.remove`, while the
+/// watcher is idle; a path outside the OKG dials nothing.
+#[tokio::test]
+async fn a_new_and_a_renamed_document_are_searchable_at_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    let index = OkgIndex::for_home(&home);
+    let rels = |hits: Vec<crate::ask::okg_index::Hit>| -> Vec<String> {
+        hits.into_iter().map(|h| h.rel).collect()
+    };
+
+    let fresh = okg.join("notes/fresh.md");
+    let text = "---\ntitle: fresh\n---\n\n# Amber Signal Notes\n";
+    std::fs::write(&fresh, text).unwrap();
+    assert!(
+        !rels(index.search("amber", TOP_K).await.unwrap()).contains(&"notes/fresh.md".to_string())
+    );
+    assert!(index.put(&fresh, text).await.unwrap());
+    assert!(
+        rels(index.search("amber", TOP_K).await.unwrap()).contains(&"notes/fresh.md".to_string())
+    );
+
+    let moved = okg.join("notes/moved.md");
+    std::fs::rename(&fresh, &moved).unwrap();
+    assert!(index.rename(&fresh, &moved, text).await.unwrap());
+    let after = rels(index.search("amber", TOP_K).await.unwrap());
+    assert!(after.contains(&"notes/moved.md".to_string()), "{after:?}");
+    assert!(!after.contains(&"notes/fresh.md".to_string()), "{after:?}");
+    let counts = seam::counts(&okg);
+    assert_eq!((counts.puts, counts.removes), (2, 1), "{counts:?}");
+}
+
+/// #13620 step 5: `save_markdown` writes into the attachment store, outside
+/// the OKG, so telling the index dials and reads nothing.
+#[tokio::test]
+async fn a_save_outside_the_okg_dials_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let saved: &Path = &home.attachments_dir().join("thr_00000000000000aa/note.md");
+    let index = OkgIndex::for_home(&home);
+
+    index.wrote(saved).await;
+    assert!(!index.put(saved, "x").await.unwrap());
+    assert!(!index.remove(saved).await.unwrap());
+    assert_eq!(seam::counts(&home.okg_dir()), seam::Counts::default());
+}
+
+/// #13620: the reply notes a refusal once even when the model also called
+/// `okg_search`, and a path the answer names is not checked against a walk.
+#[tokio::test]
+async fn a_refused_settle_notes_once_after_a_search_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    seam::bind(&home.okg_dir(), Backend::Unreachable);
+    let call = searched("okg_search: documents could not be searched: test");
+    let (out, counts) = after_model(&home, ORDINARY, "See notes/lantern.md.", &[call]).await;
+    assert_eq!(out.matches(NOT_SEARCHED_NOTE).count(), 1, "{out}");
+    assert_eq!((counts.stats, counts.head_reads), (0, 0), "{counts:?}");
+}

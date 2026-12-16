@@ -525,10 +525,12 @@ async fn okg_search_reports_unreadable_paths() {
     }
 }
 
-/// #11650 item 5: the walk reads at most `MAX_FILES_SCANNED` files and says
-/// it stopped.
+/// #11650 item 5: the search reads at most `MAX_FILES_SCANNED` files and
+/// says it stopped. #13620: the files are the index's hits, here an index
+/// that returns every file whatever `top_k` asks.
 #[tokio::test]
 async fn okg_search_stops_at_the_scan_budget() {
+    use crate::ask::okg_index::seam;
     use crate::ask::okg_search::MAX_FILES_SCANNED;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -537,8 +539,20 @@ async fn okg_search_stops_at_the_scan_budget() {
     for i in 0..MAX_FILES_SCANNED {
         std::fs::write(okg.join(format!("a{i:05}.md")), "filler\n").unwrap();
     }
-    // Sorted last, so only a walk past the budget would find it.
+    // Sorted last, so only a read past the budget would find it.
     std::fs::write(okg.join("z-last.md"), "CFO is Jane.\n").unwrap();
+    let all: Vec<Value> = seam::indexed(&okg)
+        .into_iter()
+        .map(|rel| json!({ "file": rel }))
+        .collect();
+    let root = okg.clone();
+    let answer: seam::Answer = Arc::new(move |method: &str, _: &Value| -> Result<Value, String> {
+        match method {
+            "search.index.status" => Ok(json!({ "root_path": &root, "status": "ready" })),
+            _ => Ok(json!({ "results": &all })),
+        }
+    });
+    seam::bind(&okg, seam::Backend::Custom(answer));
 
     match OkgSearchTool::new(&okg)
         .execute(json!({ "query": "cfo" }))

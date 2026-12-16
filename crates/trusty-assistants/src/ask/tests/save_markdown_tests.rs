@@ -12,6 +12,8 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::writing_unit_tests::registry;
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
+use crate::ask::okg_docs::documents_of;
+use crate::ask::okg_index::seam;
 use crate::ask::okg_search::OKG_SEARCH_TOOL_NAME;
 use crate::ask::save_markdown::{
     ASSISTANT_WRITTEN, SAVED_FILES_HEAD, retyped_document, settle_files,
@@ -532,15 +534,17 @@ async fn inline_content_for_a_known_document_is_refused() {
     // The teaser was refused for naming the document this ask read; with no
     // such read it is new writing, saved and labelled.
     let okg = home.okg_dir();
+    // #13620: the documents a search returning every OKG file would give.
+    let (docs, _) = documents_of(&okg, &seam::okg_files(&okg));
     let title = Some("The Blue Shelf: teaser");
-    assert_eq!(retyped_document(&okg, title, teaser, &[]), None);
+    assert_eq!(retyped_document(&docs, title, teaser, &[]), None);
     let read = ToolCallRecord {
         name: OKG_SEARCH_TOOL_NAME.into(),
         server: BUILTIN_SERVER.into(),
         ok: true,
         text: "sources/draft.md:6: # The Blue Shelf".into(),
     };
-    let named = retyped_document(&okg, title, teaser, std::slice::from_ref(&read));
+    let named = retyped_document(&docs, title, teaser, std::slice::from_ref(&read));
     assert_eq!(named.as_deref(), Some("The Blue Shelf"));
     // Case, spacing and punctuation do not hide a title; another title is new text.
     for (title, body, want) in [
@@ -552,7 +556,7 @@ async fn inline_content_for_a_known_document_is_refused() {
         (None, "## The blue-shelf\n\nx\n", Some("The Blue Shelf")),
         (Some("Shelf notes"), "# Notes\n", None),
     ] {
-        let got = retyped_document(&okg, title, body, std::slice::from_ref(&read));
+        let got = retyped_document(&docs, title, body, std::slice::from_ref(&read));
         assert_eq!(got.as_deref(), want, "{title:?} {body:?}");
     }
 }
