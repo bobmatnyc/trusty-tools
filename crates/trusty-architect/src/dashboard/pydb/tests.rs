@@ -699,7 +699,8 @@ fn a_level_read_failure_is_a_warning_and_the_write_lands() -> R {
     let meta = root.join("local/owner-queue/meta");
     std::fs::create_dir_all(&meta)?;
     std::fs::write(meta.join("settings.json"), "{broken")?;
-    let body = r#"{"kind": "decision", "status": "open", "title": "t", "task": "T01"}"#;
+    let body =
+        r#"{"kind": "decision", "status": "open", "title": "t", "summary": "s", "task": "T01"}"#;
     let out = go(
         root,
         &[
