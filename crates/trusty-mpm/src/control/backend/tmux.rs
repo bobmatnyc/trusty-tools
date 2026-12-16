@@ -530,7 +530,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let log = dir.path().join("argv.log");
         let bin = dir.path().join("tmux");
-        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n", log.display());
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+            log.display()
+        );
         trusty_common::exec_stub::write_executable(&bin, script).expect("stub tmux");
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -549,7 +552,10 @@ mod tests {
         assert!(result.is_err(), "an over-length start line must be an Err");
 
         let argv = std::fs::read_to_string(&log).expect("argv log");
-        assert!(argv.contains("has-session -t =tm_proj_2"), "probe ran: {argv}");
+        assert!(
+            argv.contains("has-session -t =tm_proj_2"),
+            "probe ran: {argv}"
+        );
         assert!(argv.contains("new-session"), "create ran: {argv}");
         assert!(
             !argv.contains("kill-session"),
