@@ -48,6 +48,10 @@ mod memory_read_tests;
 mod memory_write_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
+// #13543: captured trusty-memory rows and a daemon that serves them.
+mod memory_fixture;
+// #13543: pins the memory_list and memory_recall fields the remember guard reads.
+mod memory_list_pin_tests;
 // #13178: no save claim stands without a successful write tool call.
 mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
