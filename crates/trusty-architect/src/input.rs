@@ -295,15 +295,84 @@ impl fmt::Display for SendReading {
     }
 }
 
+/// What the re-read before the first key found (#12301).
+///
+/// Why: the usage probe logs `rc_send_cmd`'s skip reason byte for byte.
+/// What: its text is that reason, the part after `SKIP send: `.
+/// Test: `send_guarded_rereads_the_box_before_the_first_key`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recheck {
+    /// The box no longer accepts input: `input=<state>`.
+    Input(InputState),
+    /// A capture failed, `input-state.py`'s `missing`: `input=missing`.
+    Missing,
+    /// `esc to interrupt` in the screen's last 15 lines: `turn running`.
+    TurnRunning,
+}
+
+impl fmt::Display for Recheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(state) => write!(f, "input={state}"),
+            Self::Missing => f.write_str("input=missing"),
+            Self::TurnRunning => f.write_str("turn running"),
+        }
+    }
+}
+
+/// Lines `rc_send_cmd` searches for a running turn (`tail -n 15`).
+const TURN_TAIL_LINES: usize = 15;
+
+/// `rc_send_cmd`'s re-read (#12301): `None` when the box still accepts
+/// input and no turn runs.
+///
+/// Why: #12301: a draft or a turn can appear between the caller's reading
+/// and the first key; the prototype reads again and types nothing.
+/// What: `_rc_box`: one `capture-pane -p -e`, read by [`classify_turn`]
+/// (`input-state.py`) and then by [`crate::input_state_for_send`], so the
+/// re-read is never looser than the caller's reading; then `_rc_cap`: one
+/// `capture-pane -p -J -S -200`, whose last [`TURN_TAIL_LINES`] lines must
+/// not hold `esc to interrupt`. A failed capture is [`Recheck::Missing`]
+/// (fail closed; the script's `_rc_cap` reads a failure as no turn).
+/// Test: `send_guarded_rereads_the_box_before_the_first_key`.
+fn recheck<T: Tmux + ?Sized>(tmux: &T, pane: &PaneId) -> Option<Recheck> {
+    let target = pane.as_target();
+    let Ok(boxed) = tmux.run(&["capture-pane", "-t", target, "-p", "-e"]) else {
+        return Some(Recheck::Missing);
+    };
+    let (state, _) = classify_turn(&boxed);
+    if !state.accepts_input() {
+        return Some(Recheck::Input(state));
+    }
+    let strict = crate::classify::input_state_for_send(&boxed);
+    if !strict.accepts_input() {
+        return Some(Recheck::Input(strict.state()));
+    }
+    let args = ["capture-pane", "-t", target, "-p", "-J", "-S", "-200"];
+    let Ok(screen) = tmux.run(&args) else {
+        return Some(Recheck::Missing);
+    };
+    let running = screen
+        .lines()
+        .rev()
+        .take(TURN_TAIL_LINES)
+        .any(|l| l.contains("esc to interrupt"));
+    running.then_some(Recheck::TurnRunning)
+}
+
 /// Sends `keys` to `pane` only if its input box accepts input.
 ///
 /// Why: a send into a box holding a draft submits or corrupts the draft. The
 /// check belongs on the one path that sends, so no caller can skip it.
 /// What: when `observed.accepts_input()` is false, returns
-/// [`SendError::Refused`] and makes no tmux call; otherwise runs one
-/// `send-keys` ([`Keys::Literal`] types text, [`Keys::Named`] presses keys).
-/// `observed` must be read from the pane just before the call.
-/// Test: `send_guarded_refuses_typed_and_sends_on_empty`; the doctests below
+/// [`SendError::Refused`] and makes no tmux call. Otherwise it re-reads the
+/// pane as `rc_send_cmd` does (`recheck`, #12301): a draft, a closed box
+/// or a running turn found there is [`SendError::Changed`] and no key.
+/// Else it runs one `send-keys` ([`Keys::Literal`] types text,
+/// [`Keys::Named`] presses keys). `observed` must be read from the pane just
+/// before the call.
+/// Test: `send_guarded_refuses_typed_and_sends_on_empty`,
+/// `send_guarded_rereads_the_box_before_the_first_key`; the doctests below
 /// prove the unguarded `send_keys` is not public and that `classify_input`'s
 /// reading is not accepted.
 ///
@@ -329,6 +398,13 @@ pub fn send_guarded<T: Tmux + ?Sized>(
         return Err(SendError::Refused {
             pane: pane.to_string(),
             state: observed.state(),
+        });
+    }
+    // #12301: port `rc_send_cmd`'s re-read; a change since `observed` types nothing.
+    if let Some(reason) = recheck(tmux, pane) {
+        return Err(SendError::Changed {
+            pane: pane.to_string(),
+            reason,
         });
     }
     send_keys(tmux, pane, keys)?;
@@ -378,7 +454,8 @@ pub fn box_holds_text(capture: &str, text: &str) -> bool {
 ///
 /// Why: `tm architect restart` types one resume line; after typing, the box
 /// holds that line, so a second [`send_guarded`] for Enter would refuse.
-/// What: [`send_guarded`] types `text`; `settle` runs (the caller's echo
+/// What: [`send_guarded`] types `text` (or returns [`SendError::Changed`]
+/// when its re-read finds the box changed, #12301); `settle` runs (the caller's echo
 /// delay); one `capture-pane` must then show the box starting with the first
 /// 60 characters of `text` or a paste placeholder ([`box_holds_text`]), else
 /// [`SendError::NotEchoed`] and no Enter. Then Enter.
@@ -411,15 +488,21 @@ mod tests {
         let pane = PaneId::parse("%7")?;
         let empty = input_state_for_send("out\n────────────\n❯ \n────────────\n");
         assert!(empty.accepts_input(), "fixture box must read empty");
-        let echoed = ScriptedTmux::new().fallback("send-keys", "").script(
-            "capture-pane",
-            "out\n────────────\n❯ hello there\n────────────\n",
-        );
+        // #12301: the first two captures are `send_guarded`'s re-read.
+        let idle = "out\n────────────\n❯ \n────────────\n";
+        let echoed = ScriptedTmux::new()
+            .fallback("send-keys", "")
+            .script("capture-pane", idle)
+            .script("capture-pane", idle)
+            .script(
+                "capture-pane",
+                "out\n────────────\n❯ hello there\n────────────\n",
+            );
         assert!(send_line_guarded(&echoed, &pane, empty, "hello there", || ()).is_ok());
         assert_eq!(echoed.sends().len(), 2, "{:?}", echoed.sends());
         let lost = ScriptedTmux::new()
             .fallback("send-keys", "")
-            .script("capture-pane", "out\n────────────\n❯ \n────────────\n");
+            .fallback("capture-pane", idle);
         let empty = input_state_for_send("out\n────────────\n❯ \n────────────\n");
         let r = send_line_guarded(&lost, &pane, empty, "hello there", || ());
         assert!(matches!(r, Err(SendError::NotEchoed { .. })), "{r:?}");
@@ -428,7 +511,82 @@ mod tests {
     }
 
     use super::*;
-    use crate::{FakeTmux, NamedKey};
+    use crate::{NamedKey, ScriptedTmux};
+
+    /// #12301: the caller read an empty box; the re-read before the first key
+    /// finds a draft, a running turn or no capture. Each is `rc_send_cmd`'s
+    /// return 2: [`SendError::Changed`] with its skip reason, and no key.
+    /// Fails against pre-fix main, which typed on the caller's reading.
+    #[test]
+    fn send_guarded_rereads_the_box_before_the_first_key() -> Result<(), crate::TmuxError> {
+        let pane = PaneId::parse("%1")?;
+        let rule = "────────────";
+        let idle = format!("out\n{rule}\n❯ \n{rule}\n");
+        let draft = format!("out\n{rule}\n❯ half a thought\n{rule}\n");
+        let spinner = format!("✶ Working… (3s)\n{rule}\n❯ \n{rule}\n");
+        let above = format!("out\n  esc to interrupt\n{rule}\n❯ \n{rule}\n");
+        let cases: [(&str, ScriptedTmux, Recheck); 4] = [
+            (
+                "draft",
+                ScriptedTmux::new().script("capture-pane", &draft),
+                Recheck::Input(InputState::Typed),
+            ),
+            (
+                "turn status above the box",
+                ScriptedTmux::new().script("capture-pane", &spinner),
+                Recheck::Input(InputState::Busy),
+            ),
+            (
+                "esc to interrupt in the tail",
+                ScriptedTmux::new()
+                    .script("capture-pane", &above)
+                    .script("capture-pane", &above),
+                Recheck::TurnRunning,
+            ),
+            (
+                "failed capture",
+                ScriptedTmux::new().fail("capture-pane", "can't find pane: %1"),
+                Recheck::Missing,
+            ),
+        ];
+        for (name, tmux, want) in cases {
+            let tmux = tmux.fallback("send-keys", "");
+            let r = send_guarded(
+                &tmux,
+                &pane,
+                SendReading::for_test(InputState::Empty),
+                Keys::Literal("/usage"),
+            );
+            assert!(
+                matches!(r, Err(SendError::Changed { ref pane, reason }) if pane == "%1" && reason == want),
+                "{name}: {r:?}"
+            );
+            assert!(tmux.sends().is_empty(), "{name}: {:?}", tmux.sends());
+        }
+        // Still idle at the re-read: the two captures, then the one key.
+        let tmux = ScriptedTmux::new()
+            .fallback("capture-pane", &idle)
+            .fallback("send-keys", "");
+        let r = send_guarded(
+            &tmux,
+            &pane,
+            SendReading::for_test(InputState::Empty),
+            Keys::Literal("/usage"),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        let calls = tmux.calls();
+        assert_eq!(
+            calls,
+            [
+                vec!["capture-pane", "-t", "%1", "-p", "-e"],
+                vec!["capture-pane", "-t", "%1", "-p", "-J", "-S", "-200"],
+                vec!["send-keys", "-t", "%1", "-l", "--", "/usage"],
+            ]
+        );
+        assert_eq!(Recheck::Input(InputState::Typed).to_string(), "input=typed");
+        assert_eq!(Recheck::TurnRunning.to_string(), "turn running");
+        Ok(())
+    }
 
     #[test]
     fn box_holds_text_accepts_echo_and_placeholder_and_rejects_a_tail() {
@@ -492,7 +650,11 @@ mod tests {
             (InputState::Suggestion, true),
         ];
         for (state, sends) in cases {
-            let fake = FakeTmux::new();
+            // #12301: the re-read before each send captures the pane, so the
+            // fake draws an empty box and the check counts `send-keys` only.
+            let fake = crate::ScriptedTmux::new()
+                .fallback("capture-pane", "out\n────────────\n❯ \n────────────\n")
+                .fallback("send-keys", "");
             // #9171 A3b-1: a reading is spent by its send, so each send gets
             // its own (the A3a version reused one Copy reading for both).
             let read = || SendReading::for_test(state);
@@ -503,7 +665,7 @@ mod tests {
                     typed.is_ok() && entered.is_ok(),
                     "{state}: {typed:?} {entered:?}"
                 );
-                assert_eq!(fake.calls(), sent, "{state} must send exactly once each");
+                assert_eq!(fake.sends(), sent, "{state} must send exactly once each");
             } else {
                 assert!(
                     matches!(
