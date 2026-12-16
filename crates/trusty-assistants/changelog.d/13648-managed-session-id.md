@@ -25,6 +25,11 @@ Fixed
   cannot be read; it printed `state unavailable: …` and exited 0. The text is
   unchanged. The four exit codes, also in `ta handoff` help: 0 the result was
   printed, 1 unknown key, 3 no result, 4 state unavailable.
+- `ta handoff <instance> --status --session <id>` exits 4 when the target's
+  state cannot be read, for example when tcode answers `-32007` after a
+  restart. It still prints its JSON line, with `state_unavailable` and no
+  state, and says `state unavailable` on stderr. `--status <key>` still
+  exits 0.
 - Note on trusty-code's released changelog: its `managed_session_id`
   durability entry says "Goals, todos and approvals are not yet restored
   (#12518)". That line is out of date; the S2b restore brings them back. The

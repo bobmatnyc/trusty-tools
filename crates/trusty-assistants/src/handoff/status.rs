@@ -617,9 +617,12 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// #12797: a `--result` that printed no result returns [`NoResult`], which
 /// the binary maps to exit status [`EXIT_NO_RESULT`]; #13648: one that
 /// printed `state unavailable` returns [`StateUnavailable`], mapped to
-/// [`EXIT_STATE_UNAVAILABLE`]; `--status` exits 0.
+/// [`EXIT_STATE_UNAVAILABLE`]. `--status <key>` exits 0; `--status
+/// --session <id>` whose state could not be read prints its JSON line and
+/// returns [`StateUnavailable`] too (#13648).
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
 /// `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
+/// `handoff_status_of_an_unreadable_session_exits_4`,
 /// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     let args = parse_status_args(rest)?;
@@ -630,7 +633,17 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     };
     let report = status(&home, &args.query, &reader).await?;
     match args.mode {
-        StatusMode::Status => println!("{}", escaped_json(&report)?),
+        StatusMode::Status => {
+            println!("{}", escaped_json(&report)?);
+            // #13648: a session id has no ledger state to fall back on, so an
+            // unreadable target claims nothing; `--status <key>` exits 0.
+            if matches!(args.query, StatusQuery::Session { .. })
+                && report.state_unavailable.is_some()
+            {
+                std::io::Write::flush(&mut std::io::stdout())?;
+                return Err(StateUnavailable.into());
+            }
+        }
         StatusMode::Result => {
             print!("{}", render_result(&report));
             std::io::Write::flush(&mut std::io::stdout())?;

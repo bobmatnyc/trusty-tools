@@ -685,3 +685,80 @@ fn handoff_result_exits_nonzero_when_the_state_is_unavailable() {
     let status = env.handoff(&["e2e", "--status", "k1"]);
     assert_eq!(status.status.code(), Some(0), "{status:?}");
 }
+
+/// Why: #13648 — after a tcode restart `session.status` answers `-32007`.
+/// `--status --session <id>` then prints its JSON line with no state, says
+/// so on stderr and exits 4, so a script never reads it as a live state.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_of_an_unreadable_session_exits_4() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    // No session is known, so `session.status` answers -32007.
+    let mock = CancelTcode::default();
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let router = Arc::new(RpcRouter::new().fallback(mock.clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let args = ["e2e", "--status", "--session", "tc-gone", "--to", "tc"];
+    let out = tokio::task::block_in_place(|| env.handoff(&args));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(4), "stderr: {stderr}");
+    assert!(stderr.contains("state unavailable"), "{stderr}");
+    let shown: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
+    assert_eq!(shown["handle"], "tc-gone", "{shown}");
+    assert!(shown["state_unavailable"].is_string(), "{shown}");
+    assert!(shown.get("state").is_none(), "no state claimed: {shown}");
+    assert!(shown.get("finished").is_none(), "{shown}");
+    assert_eq!(mock.count("session.status"), 1);
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #13648 — after a tcode restart the status read of a dispatched key
+/// answers `-32007`. `--cancel` exits non-zero, writes no `cancel_intent`
+/// or `cancelled` row and never sends `session.cancel`.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_cancel_of_an_unreadable_tc_key_sends_and_writes_nothing() {
+    let env = Env::new();
+    let stores = env.home.path().join("trusty-agents/e2e/stores");
+    std::fs::create_dir_all(&stores).expect("stores");
+    let rows = [
+        r#"{"kind":"intent","v":1,"key":"k1","at":"2026-12-01T00:00:00Z","target":"tc","task":"build it"}"#,
+        r#"{"kind":"done","v":1,"key":"k1","at":"2026-12-01T00:00:01Z","result":{"outcome":"dispatched","handle":"tc-sess-7"}}"#,
+    ];
+    std::fs::write(
+        stores.join("handoffs.jsonl"),
+        format!("{}\n", rows.join("\n")),
+    )
+    .expect("ledger");
+    let ledger = env.ledger();
+    let socket = env.tc_socket();
+    // The restarted tcode holds no `tc-sess-7`: `session.status` is -32007.
+    let mock = CancelTcode::default();
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let router = Arc::new(RpcRouter::new().fallback(mock.clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let out = tokio::task::block_in_place(|| env.handoff(&["e2e", "--cancel", "k1"]));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("nothing was sent or written"), "{stderr}");
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    assert_eq!(ledger_kinds(&env), ["intent", "done"]);
+    assert_eq!(mock.count("session.status"), 1);
+    assert_eq!(mock.count("session.cancel"), 0, "session.cancel never sent");
+    let _ = stop.send(());
+    server.await.expect("server");
+}
