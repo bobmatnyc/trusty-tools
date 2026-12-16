@@ -156,6 +156,23 @@ async fn no_pin_is_refused() {
     assert!(methods(&calls).is_empty());
 }
 
+/// #13630 (critic HIGH): a `cached_only` that is not a JSON bool was read as
+/// `false`, so `"true"` ran a model inside a chat turn. It is refused, and
+/// the reader never runs.
+#[tokio::test]
+async fn a_cached_only_that_is_not_a_bool_is_refused() {
+    let f = Fixture::new();
+    let (daemon, _calls) = f.daemon().await;
+    let server = f.server(&daemon, Some("a"), &f.reader);
+    for bad in [json!("true"), json!(1), Value::Null] {
+        let e = read(&server, json!({ "path": "doc.md", "cached_only": bad }))
+            .await
+            .expect_err("a non-bool cached_only was accepted");
+        assert!(e.contains("cached_only must be a boolean"), "{e}");
+    }
+    assert!(f.reader_args().is_none(), "the reader ran");
+}
+
 /// Owner acceptance note: a read from the other index is refused, even after
 /// that index's summary cache is warm. The refusal comes before the reader
 /// runs, so no cache state of index `b` can matter.

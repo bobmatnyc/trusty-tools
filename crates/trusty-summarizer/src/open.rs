@@ -10,7 +10,10 @@
 //! the answer is the full text, with no model call and no warm server.
 //! Above it: the cached summary and the outline with line ranges. With no
 //! cached summary, `cached_only` (a chat turn) answers `not_ready` with the
-//! outline and queues one background build; otherwise the summary is built
+//! outline and queues one background build (#13630: `reason` says whether
+//! it queued, was already queued, failed to queue, or is backing off after a
+//! failed build; a chat read whose backend key is unset queues nothing and
+//! answers the outline); otherwise the summary is built
 //! here, in this process, with the keys this process reads itself, one
 //! build per cache key at a time. A summary that cannot be built (no key,
 //! backend down) gives the outline alone. `reader_unavailable` is the form a
@@ -40,6 +43,11 @@ use crate::tokens::estimate_tokens;
 
 /// A queued build older than this is taken to have died, and is queued again.
 const QUEUED_STALE: Duration = Duration::from_secs(15 * 60);
+
+// #13630: at least 10 minutes, per the critic's resource-pileup finding.
+/// After a failed build, how long no background build of the same document
+/// version is started (#13630: a failing child was respawned on every read).
+pub const BUILD_BACKOFF: Duration = Duration::from_secs(10 * 60);
 
 /// Which answer a read gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,11 +97,15 @@ pub struct ReadResult {
     /// Every form but full: topics with line ranges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Vec<OutlineEntry>>,
-    /// [`Form::NotReady`]: whether this read queued the build (`false`
-    /// when one was already queued).
+    /// [`Form::NotReady`]: whether this read queued the build; `reason`
+    /// says why when it did not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_queued: Option<bool>,
-    /// [`Form::Outline`] and [`Form::ReaderUnavailable`]: why.
+    /// [`Form::Outline`] and [`Form::ReaderUnavailable`]: why. #13630:
+    /// [`Form::NotReady`] too, with kind `queued`, `already_queued`,
+    /// `queue_failed` (message: the failure) or `build_backoff` (message:
+    /// the last build's failure). [`Form::Outline`] with kind `no_api_key`
+    /// is a chat read whose backend's key is unset: nothing is queued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<ErrorInfo>,
     /// Wall time of this read, in milliseconds.
@@ -221,31 +233,50 @@ impl Reader {
                 result.form = Form::Summary;
                 result.summary = Some(hit.summary);
                 result.outline = Some(hit.outline);
+            } else if opts.cached_only
+                && let Some(var) = self.missing_key()
+            {
+                // #13630: with no key a background child can only fail, so
+                // none is spawned; the outline is the whole answer.
+                result.form = Form::Outline;
+                result.outline = Some(outline);
+                result.reason = Some(info(
+                    "no_api_key",
+                    format!("environment variable {var} is not set; no summary is built"),
+                ));
             } else if opts.cached_only {
                 result.form = Form::NotReady;
                 result.outline = Some(outline);
-                result.build_queued = Some(queue(cache.as_ref(), &key, &real, queue_build));
+                // #13630: the reason tells queued, already queued and a
+                // failed queue apart; `build_queued` alone did not.
+                let (queued, why) = queue(cache.as_ref(), &key, &real, queue_build);
+                result.build_queued = Some(queued);
+                result.reason = Some(why);
             } else {
                 let built = self.build(&real);
-                if let Some(c) = &cache {
-                    c.clear_queued(&key);
-                }
-                match built {
+                let failure = match built {
                     Ok(FileRecord::Ok(r)) => {
                         result.form = Form::Summary;
                         result.summary = Some(r.summary);
                         result.outline = Some(r.outline);
+                        None
                     }
-                    Ok(FileRecord::Error(r)) => {
-                        result.form = Form::Outline;
-                        result.outline = Some(outline);
-                        result.reason = Some(r.error);
+                    Ok(FileRecord::Error(r)) => Some(r.error),
+                    Err(e) => Some(ErrorInfo::from(&e)),
+                };
+                if let Some(c) = &cache {
+                    // #13630: a failed build starts the back-off before its
+                    // queued marker goes, so no read respawns it at once.
+                    match &failure {
+                        Some(e) => c.mark_failed(&key, &format!("{}: {}", e.kind, e.message)),
+                        None => c.clear_failed(&key),
                     }
-                    Err(e) => {
-                        result.form = Form::Outline;
-                        result.outline = Some(outline);
-                        result.reason = Some(ErrorInfo::from(&e));
-                    }
+                    c.clear_queued(&key);
+                }
+                if let Some(e) = failure {
+                    result.form = Form::Outline;
+                    result.outline = Some(outline);
+                    result.reason = Some(e);
                 }
             }
         }
@@ -306,6 +337,25 @@ impl Reader {
         })
     }
 
+    /// The `api_key_env` the summary backend names, when that variable is
+    /// unset or blank in this process (and so in a child it spawns).
+    ///
+    /// Why: #13630, a chat read with no key spawned a child that could only
+    /// fail. Test: `chat_reads_with_no_key_spawn_no_child`.
+    fn missing_key(&self) -> Option<String> {
+        let name = &self.config.summary.backend;
+        let var = self
+            .config
+            .backends
+            .get(name)?
+            .get("api_key_env")?
+            .as_str()?
+            .to_string();
+        // #13630: the same test the openai backend applies at call time.
+        let set = std::env::var(&var).is_ok_and(|k| !k.trim().is_empty());
+        (!set).then_some(var)
+    }
+
     /// Builds (or, after waiting on another builder, reads) the summary.
     fn build(&self, real: &Path) -> Result<FileRecord> {
         let summarizer =
@@ -324,29 +374,55 @@ struct Loaded {
     text: String,
 }
 
-/// Queues one background build of `key`; `true` when this call queued it.
+/// Queues one background build of `key`: whether this call queued it, and
+/// the not_ready reason.
+///
+/// Why: #13630, `build_queued: false` meant both "already queued" and "the
+/// queue failed", so a caller could not tell a coming summary from none.
+/// What: `build_backoff` while a failed build of `key` is younger than
+/// [`BUILD_BACKOFF`]; else the marker, then the spawn. A marker or spawn
+/// failure is `queue_failed` with its detail.
+/// Test: `a_failed_spawn_is_queue_failed_with_its_detail`,
+/// `a_failed_marker_is_queue_failed_with_its_detail`,
+/// `a_failed_build_is_not_respawned_inside_the_back_off`.
 fn queue(
     cache: Option<&Cache>,
     key: &str,
     real: &Path,
     queue_build: &dyn Fn(&Path) -> io::Result<()>,
-) -> bool {
+) -> (bool, ErrorInfo) {
     // With no cache there is nowhere to keep a summary, so nothing to queue.
-    let Some(cache) = cache else { return false };
+    let Some(cache) = cache else {
+        return (false, info("queue_failed", "the cache is disabled".into()));
+    };
+    // #13630: a build that failed is not respawned until the back-off ends.
+    if let Some(last) = cache.failed_recently(key, BUILD_BACKOFF) {
+        let why = format!("the last build failed ({last}); no retry for {BUILD_BACKOFF:?}");
+        return (false, info("build_backoff", why));
+    }
     match cache.mark_queued(key, QUEUED_STALE) {
         Ok(true) => match queue_build(real) {
-            Ok(()) => true,
+            Ok(()) => (true, info("queued", "one background build started".into())),
             Err(e) => {
-                eprintln!("trusty-summarizer: warning: background build not started: {e}");
                 cache.clear_queued(key);
-                false
+                let why = format!("background build not started: {e}");
+                (false, info("queue_failed", why))
             }
         },
-        Ok(false) => false,
-        Err(e) => {
-            eprintln!("trusty-summarizer: warning: background build not queued: {e}");
-            false
-        }
+        Ok(false) => (
+            false,
+            info("already_queued", "a build is already queued".into()),
+        ),
+        Err(e) => (false, info("queue_failed", format!("queued marker: {e}"))),
+    }
+}
+
+/// A `reason` with no format.
+fn info(kind: &str, message: String) -> ErrorInfo {
+    ErrorInfo {
+        kind: kind.to_string(),
+        message,
+        format: None,
     }
 }
 

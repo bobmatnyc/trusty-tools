@@ -40,7 +40,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(180);
 pub(super) fn descriptor() -> Value {
     serde_json::json!({
         "name": TOOL,
-        "description": "Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit ([read] full_max_tokens, default 15000), else a cached summary plus an outline with line ranges. Answers {form, path, title, hash, tokens_est, ...}; form is full, summary, outline (no summary could be built; reason says why), not_ready (cached_only and no summary yet; one background build queued) or reader_unavailable (trusty-summarizer could not be reached; read the file another way). Refused with no session pin, with an index_id other than the pin, and for a path whose real path (symlinks resolved) is outside the index's roots.",
+        // #13630: not_ready names why no summary came (reason.kind).
+        "description": "Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit ([read] full_max_tokens, default 15000), else a cached summary plus an outline with line ranges. Answers {form, path, title, hash, tokens_est, ...}; form is full, summary, outline (no summary could be built; reason says why), not_ready (cached_only and no summary yet; reason.kind is queued, already_queued, queue_failed or build_backoff) or reader_unavailable (trusty-summarizer could not be reached; read the file another way). Refused with no session pin, with an index_id other than the pin, and for a path whose real path (symlinks resolved) is outside the index's roots.",
         "inputSchema": {
             "type": "object",
             "required": ["path"],
@@ -65,10 +66,7 @@ pub(super) async fn dispatch(
 
 async fn read(server: &McpServer, args: &Value) -> Result<Value, DispatchError> {
     let path = super::types::require_str(args, "path")?;
-    let cached_only = args
-        .get("cached_only")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let cached_only = cached_only_arg(args)?;
     let index_id = pinned_scope(server.pinned_index.as_deref(), args)?;
     let status = server
         .call_scoped(
@@ -86,6 +84,22 @@ async fn read(server: &McpServer, args: &Value) -> Result<Value, DispatchError> 
         .or_else(|| std::env::var_os(SUMMARIZER_BIN_ENV).map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("trusty-summarizer"));
     run_reader(&bin, &roots, &real, cached_only, READ_TIMEOUT).await
+}
+
+/// `cached_only`: absent is `false`; any value but a JSON bool is refused.
+///
+/// Why: `cached_only` keeps a model call out of a chat turn. A value read
+/// leniently (`"true"`, `1`, `null` as `false`) would run that model call.
+/// Test: `a_cached_only_that_is_not_a_bool_is_refused`.
+fn cached_only_arg(args: &Value) -> Result<bool, DispatchError> {
+    // #13630: a present non-bool is InvalidParams, never a silent `false`.
+    match args.get("cached_only") {
+        None => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(other) => Err(DispatchError::InvalidParams(format!(
+            "{TOOL} refused: cached_only must be a boolean, got {other}"
+        ))),
+    }
 }
 
 /// The index a read is scoped to: the pin, and only the pin.

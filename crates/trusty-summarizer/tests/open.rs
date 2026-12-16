@@ -69,6 +69,51 @@ fn no_queue(_: &Path) -> std::io::Result<()> {
     panic!("no build may be queued here")
 }
 
+/// #13630: a spawn seam that fails, for the `queue()` error arm.
+fn failing_queue(_: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("spawn refused by the test"))
+}
+
+/// A model stand-in that always fails.
+struct Failing;
+
+impl InferenceBackend for Failing {
+    fn complete(&self, _: &InferenceRequest) -> Result<InferenceResponse> {
+        Err(trusty_summarizer::Error::Backend {
+            backend: "test-fail".into(),
+            message: "the test backend is down".into(),
+            usage: None,
+        })
+    }
+}
+
+/// A reader whose remote backend's key variable is unset, cache under `dir`,
+/// limit 50 tokens.
+fn no_key_reader(dir: &Path) -> Reader {
+    let toml = format!(
+        "[summary]\nbackend = \"remote\"\n[cache]\ndir = \"{}\"\n[read]\nfull_max_tokens = 50\n\
+         [backends.remote]\ntype = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+         model = \"m\"\napi_key_env = \"TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY\"\n",
+        dir.join("cache").display()
+    );
+    let path = dir.join("config.toml");
+    std::fs::write(&path, toml).unwrap();
+    let (config, _) = Config::load(Some(&path)).unwrap();
+    Reader::new(
+        config,
+        BackendRegistry::with_builtins(),
+        Converters::with_builtins(),
+    )
+    .unwrap()
+}
+
+fn chat() -> OpenOptions {
+    OpenOptions {
+        cached_only: true,
+        ..OpenOptions::default()
+    }
+}
+
 #[test]
 fn small_document_is_full_text_with_no_model_call() {
     let tmp = tempfile::tempdir().unwrap();
@@ -217,21 +262,7 @@ fn an_edit_makes_one_new_summary_and_the_old_is_not_served() {
 #[test]
 fn no_key_gives_the_outline_alone_and_says_why() {
     let tmp = tempfile::tempdir().unwrap();
-    let toml = format!(
-        "[summary]\nbackend = \"remote\"\n[cache]\ndir = \"{}\"\n[read]\nfull_max_tokens = 50\n\
-         [backends.remote]\ntype = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
-         model = \"m\"\napi_key_env = \"TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY\"\n",
-        tmp.path().join("cache").display()
-    );
-    let path = tmp.path().join("config.toml");
-    std::fs::write(&path, toml).unwrap();
-    let (config, _) = Config::load(Some(&path)).unwrap();
-    let r = Reader::new(
-        config,
-        BackendRegistry::with_builtins(),
-        Converters::with_builtins(),
-    )
-    .unwrap();
+    let r = no_key_reader(tmp.path());
     let doc = document(tmp.path(), "large.md", 12);
     let got = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
     assert_eq!(got.form, Form::Outline);
@@ -243,6 +274,134 @@ fn no_key_gives_the_outline_alone_and_says_why() {
         reason.message.contains("missing API key"),
         "{}",
         reason.message
+    );
+}
+
+/// #13630 (critic MEDIUM, resource pileup): with no key a background child
+/// can only fail, and its failure cleared the queued marker, so every chat
+/// read spawned another. N chat reads with no key spawn no child.
+#[test]
+fn chat_reads_with_no_key_spawn_no_child() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = no_key_reader(tmp.path());
+    let doc = document(tmp.path(), "large.md", 12);
+    let spawned = AtomicUsize::new(0);
+    let queue = |_: &Path| {
+        spawned.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    for _ in 0..5 {
+        let got = r.open(&doc, &chat(), &queue).unwrap();
+        assert_eq!(got.form, Form::Outline);
+        assert_eq!(got.outline.as_ref().unwrap().len(), 12);
+        let reason = got.reason.expect("a reason");
+        assert_eq!(reason.kind, "no_api_key", "{}", reason.message);
+        assert!(
+            reason
+                .message
+                .contains("TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY")
+        );
+    }
+    assert_eq!(spawned.load(Ordering::SeqCst), 0, "a child was spawned");
+}
+
+/// #13630 (critic MEDIUM, fail-open): a spawn that fails is `queue_failed`
+/// with its detail, never a bare `build_queued: false` that reads as
+/// "already queued". The marker is cleared, so the next read queues.
+#[test]
+fn a_failed_spawn_is_queue_failed_with_its_detail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 50);
+    let doc = document(tmp.path(), "large.md", 12);
+    let failed = r.open(&doc, &chat(), &failing_queue).unwrap();
+    assert_eq!(failed.form, Form::NotReady);
+    assert_eq!(failed.build_queued, Some(false));
+    let reason = failed.reason.expect("a reason");
+    assert_eq!(reason.kind, "queue_failed");
+    assert!(
+        reason.message.contains("spawn refused by the test"),
+        "{}",
+        reason.message
+    );
+    let ok = |_: &Path| Ok(());
+    let queued = r.open(&doc, &chat(), &ok).unwrap();
+    assert_eq!(queued.build_queued, Some(true));
+    assert_eq!(queued.reason.unwrap().kind, "queued");
+    let again = r.open(&doc, &chat(), &no_queue).unwrap();
+    assert_eq!(again.build_queued, Some(false));
+    assert_eq!(again.reason.unwrap().kind, "already_queued");
+}
+
+/// #13630 (critic MEDIUM, fail-open): a queued marker that cannot be written
+/// is `queue_failed` with its detail, and nothing is spawned.
+#[test]
+fn a_failed_marker_is_queue_failed_with_its_detail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 50);
+    let doc = document(tmp.path(), "large.md", 12);
+    // The seam: a file where the markers' directory must go.
+    let v1 = tmp.path().join("cache").join("v1");
+    std::fs::create_dir_all(&v1).unwrap();
+    std::fs::write(v1.join("locks"), "not a directory").unwrap();
+    let got = r.open(&doc, &chat(), &no_queue).unwrap();
+    assert_eq!(got.form, Form::NotReady);
+    assert_eq!(got.build_queued, Some(false));
+    let reason = got.reason.expect("a reason");
+    assert_eq!(reason.kind, "queue_failed");
+    assert!(
+        reason.message.contains("queued marker"),
+        "{}",
+        reason.message
+    );
+}
+
+/// #13630 (critic MEDIUM, resource pileup): a background build that failed
+/// for a reason other than a missing key starts a back-off; chat reads of the
+/// same document version spawn no new child inside it.
+#[test]
+fn a_failed_build_is_not_respawned_inside_the_back_off() {
+    assert!(trusty_summarizer::open::BUILD_BACKOFF >= Duration::from_secs(600));
+    let tmp = tempfile::tempdir().unwrap();
+    let mut registry = BackendRegistry::with_builtins();
+    registry
+        .register_inference("test-fail", |_| {
+            Ok(Arc::new(Failing) as Arc<dyn InferenceBackend>)
+        })
+        .unwrap();
+    let mut config = Config::default();
+    config.summary.backend = "test-fail".into();
+    config.cache.dir = Some(tmp.path().join("cache"));
+    config.read.full_max_tokens = 50;
+    let r = Reader::new(config, registry, Converters::with_builtins()).unwrap();
+    let doc = document(tmp.path(), "large.md", 12);
+    let spawned = AtomicUsize::new(0);
+    let queue = |_: &Path| {
+        spawned.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    let first = r.open(&doc, &chat(), &queue).unwrap();
+    assert_eq!(first.reason.unwrap().kind, "queued");
+    // The child: a plain read, whose build fails.
+    let child = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+    assert_eq!(child.form, Form::Outline);
+    for _ in 0..3 {
+        let got = r.open(&doc, &chat(), &queue).unwrap();
+        assert_eq!(got.form, Form::NotReady);
+        assert_eq!(got.build_queued, Some(false));
+        let reason = got.reason.expect("a reason");
+        assert_eq!(reason.kind, "build_backoff");
+        assert!(
+            reason.message.contains("test backend is down"),
+            "{}",
+            reason.message
+        );
+    }
+    assert_eq!(
+        spawned.load(Ordering::SeqCst),
+        1,
+        "a failed build respawned"
     );
 }
 

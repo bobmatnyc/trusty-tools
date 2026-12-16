@@ -11,7 +11,9 @@
 //! beside the results as `<dir>/v1/text/<first two hex>/<key>.txt`.
 //! #13630: `<dir>/v1/locks/<key>.lock` serializes the build of one key
 //! ([`Cache::lock_key`]), and `<key>.queued` marks one queued background
-//! build ([`Cache::mark_queued`]). Removing old entries is not done here.
+//! build ([`Cache::mark_queued`]); `<key>.failed` records a failed build so
+//! no new background build starts for a back-off ([`Cache::mark_failed`]).
+//! Removing old entries is not done here.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -194,6 +196,43 @@ impl Cache {
     /// Removes the queued-build marker of `key`, if any.
     pub fn clear_queued(&self, key: &str) {
         let _ = std::fs::remove_file(self.lock_path(key, "queued"));
+    }
+
+    /// Records that a build of `key` failed, with `why` (#13630).
+    ///
+    /// Why: a background build that fails cleared its queued marker, so every
+    /// later chat read spawned another child for the same document version.
+    /// What: writes `<dir>/locks/<key>.failed`; its mtime starts the back-off
+    /// that [`Cache::failed_recently`] reads. Best effort, like the marker.
+    /// Test: `a_failed_build_is_not_respawned_inside_the_back_off`.
+    pub fn mark_failed(&self, key: &str, why: &str) {
+        // #13630: the mtime is the back-off clock; the body is the last error.
+        let path = self.lock_path(key, "failed");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, why);
+    }
+
+    /// The recorded failure of `key` when it is younger than `backoff`; an
+    /// older record is removed (#13630).
+    pub fn failed_recently(&self, key: &str, backoff: std::time::Duration) -> Option<String> {
+        let path = self.lock_path(key, "failed");
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()?
+            .elapsed()
+            .unwrap_or_default();
+        if age < backoff {
+            return Some(std::fs::read_to_string(&path).unwrap_or_default());
+        }
+        let _ = std::fs::remove_file(&path);
+        None
+    }
+
+    /// Removes the failed-build record of `key`, if any (#13630).
+    pub fn clear_failed(&self, key: &str) {
+        let _ = std::fs::remove_file(self.lock_path(key, "failed"));
     }
 
     fn lock_path(&self, key: &str, ext: &str) -> PathBuf {
