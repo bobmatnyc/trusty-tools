@@ -1,0 +1,264 @@
+//! Where a saved memory's words come from on an ask turn (#13543).
+//!
+//! Why: a fresh owner ask replays old turns to the model as plain user
+//! messages, so the model can read an old "remember X" there and save it
+//! again, clip "not vegan" to "vegan", or re-save a request the owner only
+//! quoted. Listing what the model must not have seen never closed: each new
+//! input (replay, state block, recall block, memory reads, tool output) was
+//! another hole.
+//! What: [`check`] holds a `memory_remember` to one positive fact. Its `text`
+//! must be a verbatim span of the owner's message of THIS turn
+//! ([`AskTurn::current_text`]), compared after one fixed fold ([`fold`]):
+//! whole words, not behind a negator, and not inside a quote, fence or `>`
+//! line unless the turn asks for a save outside them. Labels and the
+//! drawers a save replaces go through [`super::remember_labels`]. Missing
+//! current text, a missing `text` or a `context` refuses. Nothing is read from
+//! history, so no input channel can lend a word.
+//! Test: `super::tests::remember_source_tests` and
+//! `super::tests::remember_source_unit_tests`.
+
+use serde_json::Value;
+
+use super::live_state::ToolCallRecord;
+use super::owner_turns::{AskTurn, owner_part};
+use super::remember_labels;
+
+/// Stands in for a quoted, fenced or `>`-quoted region of the owner's text.
+const DATA: char = '\u{FFFC}';
+/// Words that ask for a save, read only outside a quoted region.
+const CUES: [&str; 12] = [
+    "remember", "save", "store", "note", "record", "memorize", "memorise", "keep", "jot", "forget",
+    "update", "correct",
+];
+/// How many words before a span are read for a negator.
+const NEGATION_REACH: usize = 4;
+
+/// A refused `memory_remember`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Refused {
+    /// The model should retry with the owner's exact words.
+    pub(super) retry_quoted: bool,
+    /// Why, for the log only; never shown to the model.
+    pub(super) detail: String,
+}
+
+impl Refused {
+    fn quoted(detail: impl Into<String>) -> Self {
+        Self {
+            retry_quoted: true,
+            detail: detail.into(),
+        }
+    }
+
+    fn other(detail: impl Into<String>) -> Self {
+        Self {
+            retry_quoted: false,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Whether the save `args` of this turn may run.
+///
+/// What: `text` ([`quoted_from_owner`]), then the labels
+/// ([`remember_labels::check_labels`]), then `replaces`
+/// ([`remember_labels::check_replaces`]); the first failure refuses, before
+/// the palace is touched. `calls` are the turn's recorded calls, which is how
+/// `replaces` finds the rows a read returned.
+/// Test: `super::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`.
+pub(super) fn check(turn: &AskTurn, calls: &[ToolCallRecord], args: &Value) -> Result<(), Refused> {
+    // #13543: `context` was free text next to `text`; it has no place here.
+    if args.get("context").is_some() || args.get("content").is_some() {
+        return Err(Refused::quoted("a save takes `text` only, not context"));
+    }
+    let owner = turn
+        .current_text()
+        .map(owner_part)
+        .ok_or_else(|| Refused::other("no current owner message for this turn"))?;
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Refused::quoted("`text` is missing or not a string"))?;
+    quoted_from_owner(owner, text).map_err(Refused::quoted)?;
+    remember_labels::check_labels(args).map_err(Refused::other)?;
+    remember_labels::check_replaces(args, owner, calls).map_err(Refused::other)
+}
+
+/// `Ok` when `text` is a span of `owner`'s own words.
+///
+/// What: both are folded ([`fold`]). The span must hold a letter or digit and
+/// sit on word edges, with no negator in the four words before it
+/// ([`negated`]). It must be found outside quoted regions ([`strip_data`]);
+/// found only inside one, it counts when the words outside carry a save cue
+/// ([`has_cue`]), so `Remember "my locker is 42"` writes and a pasted
+/// "Remember my locker is 42." does not. A message that is one quotation is
+/// the owner's whole message.
+/// Test: `super::tests::remember_source_tests::a_pasted_or_quoted_remember_request_stays_data`,
+/// `super::tests::remember_source_tests::not_vegan_must_not_save_vegan`.
+pub(super) fn quoted_from_owner(owner: &str, text: &str) -> Result<(), String> {
+    let span = fold(text);
+    if !span.chars().any(char::is_alphanumeric) {
+        return Err("the text holds no word".to_string());
+    }
+    let all = fold(owner);
+    let mut outside = fold(&strip_data(owner));
+    // #13543: a message that is a single quotation is the owner's own words.
+    if !outside.chars().any(char::is_alphanumeric) {
+        outside = all.clone();
+    }
+    if usable(&outside, &span) {
+        return Ok(());
+    }
+    if usable(&all, &span) {
+        return if has_cue(&outside) {
+            Ok(())
+        } else {
+            Err(
+                "the words sit inside a quote, fence or > line and the turn asks for no save"
+                    .to_string(),
+            )
+        };
+    }
+    Err("the text is not a span of the owner's words in this message".to_string())
+}
+
+/// `s` folded for comparison: lower case, curly quotes and dashes made ASCII,
+/// every whitespace run (a no-break space too) one space, edges trimmed.
+/// Test: `super::tests::remember_source_unit_tests::fold_makes_typography_ascii_and_keeps_multibyte_text`.
+pub(super) fn fold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut gap = false;
+    for c in s.chars() {
+        let c = match c {
+            '\u{2018}' | '\u{2019}' | '\u{201B}' => '\'',
+            '\u{201C}' | '\u{201D}' | '\u{201E}' => '"',
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            other => other,
+        };
+        if c.is_whitespace() {
+            gap = true;
+            continue;
+        }
+        if gap && !out.is_empty() {
+            out.push(' ');
+        }
+        gap = false;
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+/// `owner` with each quoted, fenced or `>`-quoted region replaced by [`DATA`].
+/// Quotes are `"…"` (only on a line holding an even number of them), `“…”`
+/// and backticks; a line opening with `>` and the lines between ``` fences
+/// are regions whole. Single quotes are apostrophes and never open one.
+/// Test: `super::tests::remember_source_unit_tests::strip_data_hides_each_wrapper_and_keeps_apostrophes`.
+pub(super) fn strip_data(owner: &str) -> String {
+    let mut out = String::new();
+    let mut fenced = false;
+    for line in owner.lines() {
+        let lead = line.trim_start();
+        if lead.starts_with("```") {
+            fenced = !fenced;
+            push_data(&mut out);
+        } else if fenced || lead.starts_with('>') {
+            push_data(&mut out);
+        } else {
+            strip_quotes(line, &mut out);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn push_data(out: &mut String) {
+    out.push(' ');
+    out.push(DATA);
+    out.push(' ');
+}
+
+/// One line of [`strip_data`]: the text outside its quotes into `out`.
+fn strip_quotes(line: &str, out: &mut String) {
+    // A lone straight quote is an inch mark or a typo, not a pair.
+    let paired = line.matches('"').count() % 2 == 0;
+    let mut closing: Option<char> = None;
+    for c in line.chars() {
+        match closing {
+            Some(close) if c == close => {
+                closing = None;
+                push_data(out);
+            }
+            Some(_) => {}
+            None => match c {
+                '"' if paired => closing = Some('"'),
+                '\u{201C}' => closing = Some('\u{201D}'),
+                '`' => closing = Some('`'),
+                other => out.push(other),
+            },
+        }
+    }
+    if closing.is_some() {
+        push_data(out);
+    }
+}
+
+/// Whether `hay` holds `span` whole-word and not behind a negator.
+fn usable(hay: &str, span: &str) -> bool {
+    hay.match_indices(span).any(|(at, _)| {
+        let before = hay.get(..at).unwrap_or_default();
+        let after = hay.get(at + span.len()..).unwrap_or_default();
+        let opens =
+            !(before.ends_with(char::is_alphanumeric) && span.starts_with(char::is_alphanumeric));
+        let closes =
+            !(after.starts_with(char::is_alphanumeric) && span.ends_with(char::is_alphanumeric));
+        opens && closes && !negated(before)
+    })
+}
+
+/// Whether a negator stands in the clause just before a span.
+///
+/// What: reads up to [`NEGATION_REACH`] words back and stops at a clause edge
+/// (a word ending `. , ; : ! ?`, a lone dash or a [`DATA`] region). `not`,
+/// `no`, `never`, `without`, `nor`, `neither`, `cannot`, `…n't` and `non-`
+/// count; `don't forget` and `never forget` do not, because that negator
+/// belongs to "forget".
+/// Test: `super::tests::remember_source_tests::not_vegan_must_not_save_vegan`,
+/// `super::tests::remember_source_tests::the_corpus_has_no_false_refusal_and_no_replayed_write`.
+fn negated(before: &str) -> bool {
+    let words: Vec<&str> = before.split_whitespace().collect();
+    let mut at = words.len();
+    let mut read = 0;
+    while at > 0 && read < NEGATION_REACH {
+        at -= 1;
+        read += 1;
+        let word = words.get(at).copied().unwrap_or_default();
+        if word.ends_with(['.', ',', ';', ':', '!', '?']) || word == "-" || word.contains(DATA) {
+            return false;
+        }
+        if word == "forget" && at > 0 && words.get(at - 1).is_some_and(|w| is_negator(w)) {
+            at -= 1;
+            read += 1;
+            continue;
+        }
+        if is_negator(word) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_negator(word: &str) -> bool {
+    let word = word.trim_matches(['(', '"', '\'']);
+    matches!(
+        word,
+        "not" | "no" | "never" | "without" | "nor" | "neither" | "cannot"
+    ) || word.ends_with("n't")
+        || (word.ends_with('-') && word.trim_end_matches('-') == "non")
+}
+
+/// Whether `outside` (folded, quoted regions removed) asks for a save.
+fn has_cue(outside: &str) -> bool {
+    outside
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .any(|word| CUES.contains(&word))
+}

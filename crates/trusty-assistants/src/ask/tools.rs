@@ -519,7 +519,8 @@ fn build_registry_with(
     if !memory_tools.is_empty() {
         // #12453 M47: refused when another instance claims the palace.
         let own_for_writes = memory_write::write_palace(home, own_for_writes);
-        memory_write::register(&mut registry, home, own_for_writes, memory_tools);
+        // #13543: a save checks its `replaces` against this turn's reads.
+        memory_write::register(&mut registry, home, own_for_writes, memory_tools, &calls);
     }
     // #13317: the other Google writes, only where the class table names them.
     register_google_writes(&mut registry, home, &binding);

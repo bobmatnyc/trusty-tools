@@ -170,12 +170,15 @@ impl Drop for EndOnDrop {
 /// [`AskOrigin::ChatOwner`] grant also needs a presence proof. `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
-/// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
-/// private so no caller sets them by hand.
+/// ([`AskTurn::for_approved_run`]); such a turn never proposes. #13543:
+/// `current_text` is the owner's message of this turn, kept for a thread ask
+/// too ([`AskTurn::with_current_text`]); it is the one text a saved memory may
+/// quote. The fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
     owner_text: Option<String>,
+    current_text: Option<String>,
     from_engine: bool,
     owner_channel: bool,
     // #12453 control 5: read by `owner_audit`; #12975: and by the presence
@@ -192,6 +195,7 @@ impl AskTurn {
         Self {
             thread_id,
             owner_text,
+            current_text: None,
             from_engine: true,
             owner_channel: true,
             origin: None,
@@ -214,6 +218,26 @@ impl AskTurn {
         self.origin
     }
 
+    /// This turn, holding `text` as the owner's message of this turn.
+    ///
+    /// Why: #13543 — `owner_text` is `None` once a thread file holds the
+    /// message, and a model can re-save a replayed request, so the engine needs
+    /// one positive fact about what the owner typed now, for every kind of ask.
+    /// What: set by [`crate::ask::turn_for`] from the question (a plain ask)
+    /// or the open turn's text (a thread ask); never from history, a recall
+    /// block or a tool result. Any turn built another way holds none.
+    /// Test: `crate::ask::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`.
+    pub(in crate::ask) fn with_current_text(mut self, text: &str) -> Self {
+        self.current_text = Some(text.to_string());
+        self
+    }
+
+    /// The owner's message of this turn, with the window's naming request
+    /// still on it; `None` for a turn the engine did not give one (#13543).
+    pub(in crate::ask) fn current_text(&self) -> Option<&str> {
+        self.current_text.as_deref()
+    }
+
     /// This turn, marked as not from an owner channel (#12453).
     /// Test: `super::approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
     pub(in crate::ask) fn off_owner_channel(mut self) -> Self {
@@ -230,6 +254,7 @@ impl AskTurn {
         ASK_TURN.try_with(Clone::clone).unwrap_or(Self {
             thread_id: fallback_thread,
             owner_text: None,
+            current_text: None,
             from_engine: false,
             owner_channel: false,
             origin: None,

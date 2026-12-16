@@ -129,6 +129,9 @@ pub mod memory_read;
 mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
+// #13543: where a saved memory's words come from, and its labels.
+mod remember_labels;
+mod remember_source;
 // #13152: forget queued per turn; several drawers ask first.
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
@@ -835,6 +838,8 @@ pub(crate) fn turn_for(
             Some(question.to_string()),
         ),
     };
+    // #13543: the owner's words of this turn, a thread ask's included.
+    let turn = turn.with_current_text(question);
     // #12453 control 5: kept for the audit line only.
     let turn = turn.with_origin(origin);
     // #12453: an ask from the MCP surface, a non-owner console ask or an older client is not the owner's.

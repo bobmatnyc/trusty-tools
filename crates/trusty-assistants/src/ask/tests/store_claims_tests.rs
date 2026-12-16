@@ -137,8 +137,14 @@ async fn a_save_claim_with_no_write_call_gets_the_not_saved_line() {
 #[tokio::test]
 async fn a_save_claim_after_a_failed_write_gets_the_not_saved_line() {
     let reply = "I've saved that your meeting room is Room J2-A.";
-    let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[call], reply).await;
+    // #13543: the save quotes the owner, so it fails at the daemon, not the guard.
+    let call = (
+        "memory_remember",
+        json!({"text": "my meeting room is J2-A"}),
+    );
+    let question = "Remember that my meeting room is J2-A.";
+    let origin = Some(AskOrigin::Cli);
+    let (answer, _) = ask_to(question, origin, false, None, &[call], reply).await;
     assert!(answer.ends_with(NOT_SAVED), "{answer}");
 }
 
@@ -178,8 +184,14 @@ async fn a_save_claim_after_a_successful_memory_write_is_unchanged() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
     let reply = "Stored! I've saved that your meeting room is Room J2-A.";
-    let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(
+    // #13543: the save quotes the owner's words of this turn.
+    let call = (
+        "memory_remember",
+        json!({"text": "my meeting room is J2-A"}),
+    );
+    let question = "Remember that my meeting room is J2-A.";
+    let (answer, _) = ask_to(
+        question,
         Some(AskOrigin::Cli),
         false,
         Some(daemon.socket()),
@@ -362,7 +374,8 @@ async fn an_ordinary_question_is_not_flagged() {
 async fn a_remember_request_after_a_successful_memory_write_is_unchanged() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let call = ("memory_remember", json!({"text": "Locker code is 4417"}));
+    // #13543: the save quotes the owner's words of this turn.
+    let call = ("memory_remember", json!({"text": "my locker code is 4417"}));
     let question = "Remember that my locker code is 4417.";
     let origin = Some(AskOrigin::Cli);
     let socket = Some(daemon.socket());

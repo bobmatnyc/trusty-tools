@@ -234,19 +234,21 @@ async fn seed_past_remember(tmp: &tempfile::TempDir, home: &AssistantHome, socke
         .expect("the seed ask answers");
 }
 
-/// One owner `kind` ask of `home` whose model calls `memory_remember` once,
-/// against the daemon at `socket`. Returns the user messages the model was
-/// sent and the tool results, in call order.
+/// One owner `kind` ask of `home`, whose current message is `question`, whose
+/// model calls `memory_remember` once with `text`, against the daemon at
+/// `socket`. Returns the user messages the model was sent and the tool
+/// results, in call order.
 async fn remember_as(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
     kind: AskKind,
     socket: &Path,
+    (question, text): (&str, &str),
 ) -> (Vec<String>, Vec<String>) {
     let llm = Arc::new(Scripted::new(vec![
         tool_call(
             MEMORY_REMEMBER_TOOL_NAME,
-            json!({"text": "Daughter is Ann", "fact_key": "person:daughter/name"}),
+            json!({"text": text, "fact_key": "person:daughter/name"}),
         ),
         text("done"),
     ]));
@@ -255,10 +257,7 @@ async fn remember_as(
         .with_origin(Some(AskOrigin::Cli))
         .with_kind(kind);
     TEST_SOCKET
-        .scope(
-            socket.to_path_buf(),
-            engine.ask("Summarize my group threads."),
-        )
+        .scope(socket.to_path_buf(), engine.ask(question))
         .await
         .expect("the ask answers");
     let requests = llm.requests();
@@ -320,7 +319,8 @@ async fn a_digest_over_a_thread_with_a_past_remember_writes_nothing() {
     seed_past_remember(&tmp, &home, daemon.socket()).await;
     let before = rows(&drawers);
 
-    let (users, results) = remember_as(&tmp, &home, digest(), daemon.socket()).await;
+    let ask = ("Summarize my group threads.", "Daughter is Ann");
+    let (users, results) = remember_as(&tmp, &home, digest(), daemon.socket(), ask).await;
 
     // The past turn reached the digest's model as a replayed user message.
     assert!(users.iter().any(|u| u == PAST_REMEMBER), "{users:?}");
@@ -329,8 +329,10 @@ async fn a_digest_over_a_thread_with_a_past_remember_writes_nothing() {
     assert!(!saved(&results[0]), "{results:?}");
 }
 
-/// #13539 criterion 3 (control): the same call on an owner `ask` turn writes
-/// exactly one drawer.
+/// #13539 criterion 3 (control): a save on an owner `ask` turn writes exactly
+/// one drawer. #13543: the turn is the owner's own request and the text is a
+/// span of it; the same save under "Summarize my group threads." is refused
+/// (`remember_source_tests`).
 #[tokio::test]
 async fn an_owner_ask_with_the_same_remember_writes_one_drawer() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -340,7 +342,8 @@ async fn an_owner_ask_with_the_same_remember_writes_one_drawer() {
     seed_past_remember(&tmp, &home, daemon.socket()).await;
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 
-    let (_, results) = remember_as(&tmp, &home, AskKind::Ask, daemon.socket()).await;
+    let ask = (PAST_REMEMBER, "my daughter is Ann");
+    let (_, results) = remember_as(&tmp, &home, AskKind::Ask, daemon.socket(), ask).await;
 
     assert_eq!(rows(&drawers).len(), 1, "{:?}", rows(&drawers));
     assert_eq!(results.len(), 1, "{results:?}");

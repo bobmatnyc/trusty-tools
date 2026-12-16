@@ -54,6 +54,7 @@ mod memory_fixture;
 mod memory_list_pin_tests;
 // #13543: a remember writes only words the owner typed in the current turn.
 mod remember_source_tests;
+mod remember_source_unit_tests;
 // #13178: no save claim stands without a successful write tool call.
 mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
