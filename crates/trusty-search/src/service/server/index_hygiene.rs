@@ -13,8 +13,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
@@ -23,9 +21,14 @@ use crate::service::persistence::PersistedIndex;
 use crate::service::project_resolve::{
     classify_root_kind, f7_order, gather_candidates, Candidate, RootKind,
 };
-use crate::service::reconcile::{collect_stale_files_by_mtime, should_skip_for_reconcile};
 
 use super::state::SearchAppState;
+
+#[path = "index_hygiene_probe.rs"]
+mod probe;
+pub(super) use probe::freshness;
+#[cfg(test)]
+pub(super) use probe::{freshness_with, Bounds};
 
 /// How many threads probe freshness at once in one request.
 const PROBE_WORKERS: usize = 8;
@@ -118,10 +121,18 @@ pub(super) struct Member {
     pub unwatched: bool,
 }
 
+/// [`report_with`] with the production git: the entry point the
+/// `?details=true` list and `index_status` call.
+/// Test: `freshness_and_duplicate_class_reproduce_the_live_table_10534`.
+pub(super) async fn report(state: &SearchAppState, only: Option<&str>) -> HashMap<String, Hygiene> {
+    report_with(state, only, GIT).await
+}
+
 /// Freshness and duplicate class for every listed index, or only `only`.
 ///
-/// Why: the one entry point the `?details=true` list and `index_status` share,
-/// so both report the same values.
+/// Why: the one probe the `?details=true` list and `index_status` share, so
+/// both report the same values; the git program is injectable so a test can
+/// force git to fail.
 /// What: reads `indexes.toml` (a warn and the cold store alone when it cannot
 /// be read), the cold store and the resident handles, then classifies every
 /// row on the blocking pool. Freshness is probed, and an entry answered, for
@@ -129,11 +140,6 @@ pub(super) struct Member {
 /// lists. A failed task answers an empty map, which callers render as
 /// [`Hygiene::UNKNOWN`].
 /// Test: `freshness_and_duplicate_class_reproduce_the_live_table_10534`.
-pub(super) async fn report(state: &SearchAppState, only: Option<&str>) -> HashMap<String, Hygiene> {
-    report_with(state, only, GIT).await
-}
-
-/// [`report`] with an injectable git program, so a test can force git to fail.
 pub(super) async fn report_with(
     state: &SearchAppState,
     only: Option<&str>,
@@ -167,13 +173,16 @@ pub(super) async fn report_with(
         if only.is_none() {
             probe_ids.push(handle.id.0.clone());
         }
+        // #10534: each read guard drops at its own `;`, before the next await.
         let stamp = handle.last_indexed_at.read().await.clone();
+        let indexed_head_sha = handle.indexed_head_sha.read().await.clone();
+        let watching = state.watcher_manager.is_watching(&handle.id).await;
         resident.push(Resident {
             id: handle.id.0.clone(),
             root: handle.root_path.clone(),
-            indexed_head_sha: handle.indexed_head_sha.read().await.clone(),
+            indexed_head_sha,
             last_indexed_unix: stamp.as_deref().and_then(rfc3339_unix),
-            watching: state.watcher_manager.is_watching(&handle.id).await,
+            watching,
         });
     }
     let task = tokio::task::spawn_blocking(move || {
@@ -237,7 +246,10 @@ pub(super) fn classify_rows(
             Member {
                 presence: presence(&c.root_path),
                 last_indexed_unix: last,
-                indexed_head_sha: live.and_then(|r| r.indexed_head_sha.clone()),
+                // #10534: a parked row has no in-memory SHA; use the persisted one.
+                indexed_head_sha: live
+                    .and_then(|r| r.indexed_head_sha.clone())
+                    .or_else(|| row.and_then(|r| r.indexed_head_sha.clone())),
                 unwatched: live.is_some_and(|r| !r.watching),
                 candidate: c,
             }
@@ -380,179 +392,6 @@ fn freshness_all(members: &[&Member], git_bin: &str) -> Vec<Freshness> {
             })
             .collect()
     })
-}
-
-/// How current one index is. Blocking.
-///
-/// Why: design brief section 4 and the PM ruling on open question 5: head SHA
-/// plus newest mtime against `last_indexed`, no content digest. A failed
-/// probe is `unknown`, never `fresh`.
-/// What: missing root → `root_missing`; unjudged root → `unknown`; no stamp →
-/// `never_indexed`; unreadable root → `unknown`. A root at or under a `.git`
-/// entry: `behind` when the in-memory indexed HEAD differs from HEAD, HEAD's
-/// commit time is after the stamp, or a changed or untracked path under the
-/// root is newer than it; any git failure → `unknown`. Any other root:
-/// `behind` when the reconcile mtime walk finds a newer file. A `fresh`
-/// answer for a resident index with no active watcher reads `unwatched`
-/// (design brief section 4: `fresh` needs a live watcher or a parked index).
-/// Test: `freshness_is_fresh_when_nothing_changed_since_the_index`,
-/// `freshness_is_behind_when_a_file_is_newer_than_the_index`,
-/// `freshness_is_behind_when_head_moved_past_the_indexed_sha`,
-/// `freshness_is_never_indexed_without_a_stamp`,
-/// `freshness_is_root_missing_for_a_missing_root`,
-/// `freshness_is_unknown_for_an_unjudged_root`,
-/// `freshness_is_unknown_for_an_unreadable_root`,
-/// `freshness_is_unknown_when_git_errors`,
-/// `freshness_is_unwatched_for_a_resident_index_with_no_watcher`.
-pub(super) fn freshness(m: &Member, git_bin: &str) -> Freshness {
-    match probe_freshness(m, git_bin) {
-        Freshness::Fresh if m.unwatched => Freshness::Unwatched,
-        other => other,
-    }
-}
-
-/// [`freshness`] before the watcher rule.
-fn probe_freshness(m: &Member, git_bin: &str) -> Freshness {
-    match m.presence {
-        Presence::Missing => return Freshness::RootMissing,
-        Presence::Unknown => return Freshness::Unknown,
-        Presence::Present => {}
-    }
-    let Some(last) = m.last_indexed_unix.filter(|&t| t > 0) else {
-        return Freshness::NeverIndexed;
-    };
-    let root = &m.candidate.root_path;
-    if std::fs::read_dir(root).is_err() {
-        return Freshness::Unknown;
-    }
-    let top = root
-        .ancestors()
-        .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok());
-    match top {
-        Some(top) => git_freshness(root, top, last, m.indexed_head_sha.as_deref(), git_bin),
-        None if collect_stale_files_by_mtime(root, last).is_empty() => Freshness::Fresh,
-        None => Freshness::Behind,
-    }
-}
-
-/// [`freshness`] for a root inside a git work tree whose top is `top`.
-fn git_freshness(
-    root: &Path,
-    top: &Path,
-    last: u64,
-    indexed_head: Option<&str>,
-    git_bin: &str,
-) -> Freshness {
-    let Some((head, committed)) = head_commit(root, git_bin) else {
-        return Freshness::Unknown;
-    };
-    if indexed_head.is_some_and(|h| h != head) || committed > last {
-        return Freshness::Behind;
-    }
-    match dirty_since(root, top, last, git_bin) {
-        Some(true) => Freshness::Behind,
-        Some(false) => Freshness::Fresh,
-        None => Freshness::Unknown,
-    }
-}
-
-/// HEAD's sha and committer time, or `None` on any git failure.
-fn head_commit(root: &Path, git_bin: &str) -> Option<(String, u64)> {
-    let out = run_git(root, git_bin, &["log", "-1", "--format=%H %ct"])?;
-    let text = std::str::from_utf8(&out).ok()?.trim().to_string();
-    let (sha, time) = text.split_once(' ')?;
-    Some((sha.to_string(), time.parse().ok()?))
-}
-
-/// Is a changed or untracked path under `root` newer than `last`?
-///
-/// What: `git status --porcelain -z -- .` from `root`; paths are relative to
-/// `top`. A path the reconcile walk skips (`.trusty-search`, `target`, …) is
-/// ignored; an untracked directory is walked; a deleted path reads its nearest
-/// existing ancestor's mtime. `None` on a git failure or an unreadable path.
-fn dirty_since(root: &Path, top: &Path, last: u64, git_bin: &str) -> Option<bool> {
-    let out = run_git(
-        root,
-        git_bin,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain",
-            "-z",
-            "--untracked-files=normal",
-            "--",
-            ".",
-        ],
-    )?;
-    let mut entries = out.split(|b| *b == 0);
-    while let Some(entry) = entries.next() {
-        if entry.len() < 4 {
-            continue;
-        }
-        if matches!(entry[0], b'R' | b'C') {
-            entries.next();
-        }
-        let rel = String::from_utf8_lossy(&entry[3..]);
-        let path = top.join(rel.trim_end_matches('/'));
-        let Ok(under_root) = path.strip_prefix(root) else {
-            continue;
-        };
-        if should_skip_for_reconcile(under_root) {
-            continue;
-        }
-        if changed_since(&path, rel.ends_with('/'), last)? {
-            return Some(true);
-        }
-    }
-    Some(false)
-}
-
-/// Was `path` changed after `last`? `None` when it cannot be read.
-fn changed_since(path: &Path, is_dir: bool, last: u64) -> Option<bool> {
-    if is_dir {
-        return Some(!collect_stale_files_by_mtime(path, last).is_empty());
-    }
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => Some(mtime_unix(&meta)? > last),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let meta = path
-                .ancestors()
-                .skip(1)
-                .find_map(|a| std::fs::metadata(a).ok())?;
-            Some(mtime_unix(&meta)? > last)
-        }
-        Err(_) => None,
-    }
-}
-
-/// A file's mtime as unix seconds.
-fn mtime_unix(meta: &std::fs::Metadata) -> Option<u64> {
-    let modified = meta.modified().ok()?;
-    modified
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs())
-}
-
-/// Run `git_bin args` in `root`, bounded; stdout on success, else `None`.
-fn run_git(root: &Path, git_bin: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new(git_bin);
-    cmd.args(args).current_dir(root);
-    match trusty_common::git::output_bounded(cmd, trusty_common::git::PROBE_TIMEOUT) {
-        Ok(out) if out.status.success() => Some(out.stdout),
-        Ok(out) => {
-            tracing::debug!(
-                root = %root.display(),
-                "index hygiene: git {args:?} failed: {} (#10534)",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-            None
-        }
-        Err(e) => {
-            tracing::debug!(root = %root.display(), "index hygiene: git {args:?}: {e} (#10534)");
-            None
-        }
-    }
 }
 
 /// An RFC 3339 stamp as unix seconds; `None` when it does not parse.

@@ -513,8 +513,10 @@ pub fn group_winners(candidates: &[Candidate], disk: &impl Disk) -> Vec<(String,
 
 /// Ruling f7's order between two candidates that can win: the better first.
 ///
-/// Why: #10534's duplicate classifier must pick the same winner a resolve
-/// picks, so both read this one comparator rather than a copy.
+/// Why: #10534's duplicate classifier ranks by the same f7 order a resolve
+/// uses, so both read this one comparator rather than a copy. The classifier
+/// applies it over registry stamps only; project-map pins and parks are not
+/// applied there, so its winner can differ from a pinned resolve's answer.
 /// What: root kind (a main checkout first), then [`recency`] newest first,
 /// then the lowest id. Callers filter out kinds that cannot win.
 /// Test: `the_main_checkout_beats_a_newer_indeterminate_root`,

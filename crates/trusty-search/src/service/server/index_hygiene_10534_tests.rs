@@ -18,7 +18,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use super::index_hygiene::{
-    duplicate_classes, freshness, report_with, DuplicateClass, Freshness, Member, Presence,
+    classify_rows, duplicate_classes, freshness, freshness_with, report_with, Bounds,
+    DuplicateClass, Freshness, Member, Presence,
 };
 use super::indexes::{list_indexes_report, ListIndexesParams};
 use super::state::SearchAppState;
@@ -38,7 +39,8 @@ fn now_unix() -> u64 {
 }
 
 /// Run `git args` in `dir` with a throwaway identity; panic on failure.
-fn git(dir: &Path, args: &[&str], env: &[(&str, String)]) {
+/// Returns stdout, trimmed.
+fn git(dir: &Path, args: &[&str], env: &[(&str, String)]) -> String {
     let mut cmd = Command::new("git");
     cmd.args([
         "-c",
@@ -61,6 +63,7 @@ fn git(dir: &Path, args: &[&str], env: &[(&str, String)]) {
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 /// A repo at `dir` with one commit holding `files`.
@@ -409,4 +412,114 @@ fn freshness_is_unwatched_for_a_resident_index_with_no_watcher() {
     m.unwatched = true;
     m.last_indexed_unix = Some(1);
     assert_eq!(freshness(&m, "git"), Freshness::Behind, "a change wins");
+}
+
+/// Why: a parked index has no in-memory SHA; its persisted
+/// `indexed_head_sha` must still catch a HEAD that moved back (HIGH-1).
+/// What: indexed at the second commit, then `reset --hard` to the first, so
+/// neither the commit time nor the clean tree says anything changed.
+/// Test: this function.
+#[test]
+fn a_parked_repo_reset_to_an_older_commit_reads_behind() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    committed_repo(dir.path(), &["lib.rs"]);
+    let first = git(dir.path(), &["rev-parse", "HEAD"], &[]);
+    std::fs::write(dir.path().join("lib.rs"), "pub fn g() {}\n").expect("write");
+    git(dir.path(), &["commit", "-q", "-am", "second"], &[]);
+    let second = git(dir.path(), &["rev-parse", "HEAD"], &[]);
+    git(dir.path(), &["reset", "-q", "--hard", first.as_str()], &[]);
+    let mut parked = row("parked", dir.path(), Some(now_unix() + 3600), None);
+    parked.indexed_head_sha = Some(second);
+    let got = classify_rows(&[parked], &[], &["parked".to_string()], "git");
+    assert_eq!(got["parked"].freshness, Freshness::Behind, "{got:?}");
+}
+
+/// Why: a hung or huge root must not hold the probe; a bound hit is
+/// `unknown`, never `fresh` (HIGH-2).
+/// Test: this function.
+#[test]
+fn freshness_is_unknown_when_a_probe_bound_is_hit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    plain_dir(dir.path());
+    for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+        std::fs::write(dir.path().join(name), "pub fn f() {}\n").expect("write");
+    }
+    let m = member(
+        "bound",
+        dir.path(),
+        RootKind::Checkout,
+        Some(now_unix() + 3600),
+    );
+    assert_eq!(
+        freshness(&m, "git"),
+        Freshness::Fresh,
+        "control: within bounds"
+    );
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let few = Bounds {
+        deadline: later,
+        max_entries: 2,
+    };
+    assert_eq!(
+        freshness_with(&m, "git", few),
+        Freshness::Unknown,
+        "entry bound"
+    );
+    let expired = Bounds {
+        deadline: std::time::Instant::now(),
+        max_entries: 1_000,
+    };
+    assert_eq!(
+        freshness_with(&m, "git", expired),
+        Freshness::Unknown,
+        "deadline"
+    );
+}
+
+/// Why: the reconcile walk skips an unreadable subtree and would answer
+/// `fresh`; the probe's own walk must read `unknown` (fail-open MEDIUM).
+/// Test: this function.
+#[cfg(unix)]
+#[test]
+fn freshness_is_unknown_for_an_unreadable_subdirectory() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    plain_dir(dir.path());
+    let locked = dir.path().join("locked");
+    plain_dir(&locked);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let m = member(
+        "sub",
+        dir.path(),
+        RootKind::Checkout,
+        Some(now_unix() + 3600),
+    );
+    let got = freshness(&m, "git");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("restore");
+    assert_eq!(got, Freshness::Unknown);
+}
+
+/// Why: HEAD can be read while `git status` fails; the probe must not read
+/// that as a clean tree.
+/// What: a stub git refuses `status` and passes every other call to `git`.
+/// Test: this function.
+#[cfg(unix)]
+#[test]
+fn freshness_is_unknown_when_only_git_status_fails() {
+    let repo = tempfile::tempdir().expect("tempdir");
+    committed_repo(repo.path(), &["lib.rs"]);
+    let bin = tempfile::tempdir().expect("stub dir");
+    let stub = bin.path().join("git-status-fails");
+    let body =
+        "#!/bin/sh\nfor a in \"$@\"; do\n  [ \"$a\" = status ] && exit 1\ndone\nexec git \"$@\"\n";
+    trusty_common::exec_stub::write_executable(&stub, body).expect("write stub");
+    let m = member(
+        "st",
+        repo.path(),
+        RootKind::MainCheckout,
+        Some(now_unix() + 3600),
+    );
+    assert_eq!(freshness(&m, "git"), Freshness::Fresh, "control: real git");
+    let stub = stub.to_str().expect("utf8 stub path");
+    assert_eq!(freshness(&m, stub), Freshness::Unknown);
 }
