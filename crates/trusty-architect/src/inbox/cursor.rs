@@ -4,7 +4,8 @@
 //! the ack is a cursor beside the queue, so the queue itself is never edited.
 //! What: [`Inbox::messages`] reads `pm-messages.jsonl` in order, one entry
 //! per distinct line (id `sha1(line)[:12]`); [`Inbox::unread`] lists those
-//! with no row in `pm-acks.jsonl`. [`Inbox::ack`] and [`Inbox::ack_through`]
+//! with no row in `pm-acks.jsonl` (#13300: the wake-only list keeps every
+//! MCP-channel row, whatever its kind). [`Inbox::ack`] and [`Inbox::ack_through`]
 //! append ack rows; an MCP-channel message (source `mcp`, session `mcp:*`)
 //! with no row in `mcp-replies.jsonl` is refused by `ack` and skipped by
 //! `ack_through` unless `no_reply_needed`, which prefixes the outcome
@@ -203,12 +204,14 @@ impl Inbox {
         ids_in(&self.path("mcp-replies.jsonl"))
     }
 
-    /// `unread(wake_only)`: unacked messages in order.
+    /// `unread(wake_only)`: unacked messages in order; `wake_only` keeps `wake` rows and every MCP row.
+    /// Test: `unread_wake_only_keeps_an_mcp_hold_row` (tests/inbox_mcp_hold_13300.rs).
     pub fn unread(&self, wake_only: bool) -> Vec<Message> {
         let done = self.acked_ids();
         self.messages()
             .into_iter()
-            .filter(|m| !done.contains(&m.id) && (!wake_only || m.cls() == "wake"))
+            // #13300: an outside agent waits on an MCP reply whatever the kind (pin R9).
+            .filter(|m| !done.contains(&m.id) && (!wake_only || m.cls() == "wake" || m.is_mcp()))
             .collect()
     }
 

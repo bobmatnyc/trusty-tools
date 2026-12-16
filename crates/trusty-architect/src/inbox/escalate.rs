@@ -8,11 +8,13 @@
 //! 24 h old), updated in place through the [`SummarySync`] seam, and
 //! records push-due ids at 60+ minutes in `pm-escalation.json`; a failed
 //! sync retries after 5 minutes; it never pushes. [`inject_block`] is the
-//! hook text: the wake-failure line, unreplied MCP messages first, then PM
-//! messages (10 lines, `+N more`), and the PUSH DUE line. [`DbCommandSync`]
-//! is the script's `_dashboard_sync` over a dashboard-db command line.
+//! hook text: the wake-failure line, every unreplied MCP message first, then
+//! PM messages up to 10 lines in all (`+N more` counts the PM lines left
+//! out), and the PUSH DUE line. [`DbCommandSync`] is the script's
+//! `_dashboard_sync` over a dashboard-db command line.
 //! Test: `inbox_cursor_matches_python_goldens` (the `escalate-*` and
-//! `inject-*` cases), `summary_doc_matches_python_goldens`.
+//! `inject-*` cases), `summary_doc_matches_python_goldens`,
+//! `inject_shows_every_mcp_line_over_the_cap`.
 
 use super::cursor::{Inbox, Message, line, load_dict, save};
 use crate::classify::alerts::iso;
@@ -215,6 +217,7 @@ pub fn inject_block(
 }
 
 /// [`inject_block`] with the escalation state at `state` (#12291 W3c-5).
+/// Test: `hook_block_shows_an_mcp_hold_row`, `inject_counts_only_hidden_pm_lines_as_more`.
 ///
 /// # Errors
 /// An I/O error from [`escalate`].
@@ -238,14 +241,10 @@ pub fn inject_block_at(
     }
     let replied = inbox.replied_ids();
     let needs = |m: &Message| m.is_mcp() && !replied.contains(&m.id);
-    let ordered: Vec<&Message> = wake
-        .iter()
-        .filter(|m| needs(m))
-        .chain(wake.iter().filter(|m| !needs(m)))
-        .collect();
-    let shown = &ordered[..ordered.len().min(MAX_LINES)];
-    let shown_mcp: Vec<&&Message> = shown.iter().filter(|m| needs(m)).collect();
-    let shown_pm: Vec<&&Message> = shown.iter().filter(|m| !needs(m)).collect();
+    let shown_mcp: Vec<&Message> = wake.iter().filter(|m| needs(m)).collect();
+    let pm: Vec<&Message> = wake.iter().filter(|m| !needs(m)).collect();
+    // #13300: every MCP line shows; PM lines fill what is left of MAX_LINES.
+    let shown_pm = &pm[..pm.len().min(MAX_LINES.saturating_sub(shown_mcp.len()))];
     if !shown_mcp.is_empty() {
         // #13477: the Rust reply writer, then the no-reply ack (the "no seeded command" line was stale).
         lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; reply with: trusty-architect-mcp reply <id> \"<text>\"; a plain ack is refused, so ack without a reply with: trusty-architect-inbox ack <id> --outcome ... --no-reply-needed)".to_owned());
@@ -260,8 +259,8 @@ pub fn inject_block_at(
         );
         lines.extend(shown_pm.iter().map(|m| line(m)));
     }
-    if wake.len() > MAX_LINES {
-        lines.push(format!("+{} more", wake.len() - MAX_LINES));
+    if pm.len() > shown_pm.len() {
+        lines.push(format!("+{} more", pm.len() - shown_pm.len()));
     }
     let ids: Vec<String> = get(&esc, "push_due")
         .and_then(pairs)
