@@ -140,6 +140,52 @@ fn fixture_net_is_signed_in_total_and_per_day() {
     assert!(close(report.days[0].net.net_usd, -0.0018));
 }
 
+/// #13629 coverage: each summarizer line the fold does not count is skipped
+/// with one reason; a line of another technique and a row dated outside the
+/// window are neither counted nor skipped.
+#[test]
+fn fold_counts_each_skipped_summarizer_line_by_reason() {
+    let full = line(&read("r-cut", "summary", 1_000, 200, DAY_1));
+    let cut = full[..full.find("\"tokens_saved\"").expect("field")].to_string();
+    let mut bad_form = read("r-form", "summary", 1_000, 200, DAY_2);
+    bad_form.form = "sideways".to_string();
+    let mut no_kind = serde_json::to_value(read("r-nokind", "summary", 9, 1, DAY_2)).expect("v");
+    no_kind.as_object_mut().expect("object").remove("kind");
+    let mut old_no_kind = no_kind.clone();
+    old_no_kind["ts"] = serde_json::json!("2026-11-01T10:00:00Z");
+    let other = line(&SavingsRow {
+        ts: format!("{DAY_2}T09:00:00Z"),
+        session_id: SESSION.to_string(),
+        technique: TECHNIQUE_COMPRESS.to_string(),
+        tokens_saved: 10,
+        tokens_before: 20,
+        cost_saved_usd: 0.0,
+        basis: "not a summarizer row".to_string(),
+        model_source: String::new(),
+    });
+    let mut lines = fixture_lines();
+    lines.extend([
+        cut,                                                        // malformed
+        no_kind.to_string(),                                        // malformed
+        old_no_kind.to_string(),                                    // outside window
+        line(&bad_form),                                            // invalid form
+        line(&read("r-gain", "summary", 1_000, 200, DAY_2)),        // duplicate
+        line(&read("r-gain", "summary", 1_000, 200, "2026-11-01")), // outside window
+        other,                                                      // other technique
+    ]);
+    let report = fold_summarizer(&lines.join("\n"), &window());
+    assert_eq!(
+        report.skipped,
+        SummarizerSkips {
+            malformed: 2,
+            invalid: 1,
+            duplicate: 1
+        }
+    );
+    assert_eq!(report.total.net_tokens, 200, "the fixture net stands");
+    assert_eq!(report.total.rows(), 4);
+}
+
 /// AC1, text: the total line and a day whose net is a loss.
 #[test]
 fn status_text_shows_the_summarizer_line_and_a_daily_loss() {

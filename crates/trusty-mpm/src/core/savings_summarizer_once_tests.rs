@@ -203,6 +203,103 @@ fn reader_fixture_counts_each_read_and_build_once() {
         s["days"][1]["net"]["net_usd"].as_f64().expect("f64"),
         0.0027
     ));
+    // #13629 coverage: JSON always carries the skips; text only when any.
+    assert_eq!(
+        s["skipped"],
+        serde_json::json!({"malformed": 0, "invalid": 0, "duplicate": 0})
+    );
+    assert!(!rendered.contains("summarizer coverage"), "{rendered}");
+}
+
+/// #13629 coverage: the reader fixture plus one truncated summarizer line, one
+/// build row whose signs contradict its kind and one crash duplicate of a
+/// read. Every summarizer line on the ledger is either counted or skipped
+/// with its reason, the net stays +1050 tok / $0.0014, and the coverage line
+/// stays apart from the opportunity UNDERCOUNTED marker.
+#[test]
+fn reader_fixture_reports_each_skipped_summarizer_line() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let r = record_fixture(dir.path());
+    let text = std::fs::read_to_string(&r.ledger).expect("read");
+    let rows: Vec<SummarizerRow> = summarizer_rows(&text).collect();
+    let first = rows
+        .iter()
+        .find(|row| row.kind == SummarizerKind::Read && row.read_id == "rq-1")
+        .expect("the first read");
+
+    // A crash duplicate of rq-1, later the same day.
+    let mut duplicate = first.clone();
+    duplicate.row.ts = format!("{DAY_1}T23:59:00Z");
+    append_row(&r.ledger, &duplicate).expect("append the duplicate");
+    // A build that claims a gain: its signs contradict its kind.
+    let mut contradicting = rows
+        .iter()
+        .find(|row| row.kind == SummarizerKind::Build)
+        .expect("a build")
+        .clone();
+    contradicting.doc_version = "v-doc9-r1".to_string();
+    contradicting.row.tokens_saved = 900;
+    contradicting.row.cost_saved_usd = 0.0027;
+    append_row(&r.ledger, &contradicting).expect("append the contradicting row");
+    // A line cut short by a crash mid-write.
+    let full = serde_json::to_string(first).expect("serialise");
+    let cut = &full[..full.find("\"tokens_saved\"").expect("tokens_saved field")];
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&r.ledger)
+        .expect("open ledger");
+    writeln!(file, "{cut}").expect("append the malformed line");
+    drop(file);
+    // The opportunity cap marker for DAY_2: 4 opportunity rows dropped.
+    let opp = crate::core::savings_opportunity::opportunity_dir_in(dir.path());
+    std::fs::create_dir_all(&opp).expect("mkdir");
+    std::fs::write(opp.join(format!("{DAY_2}.dropped")), "....").expect("marker");
+
+    let text = std::fs::read_to_string(&r.ledger).expect("read");
+    let lines = text
+        .lines()
+        .filter(|l| l.contains("\"technique\":\"summarizer\""))
+        .count();
+    let today = chrono::NaiveDate::parse_from_str(DAY_2, "%Y-%m-%d").expect("date");
+    let report = fold_status(dir.path(), GroupBy::Tool, 2, today);
+    let s = &report.summarizer;
+    let skipped = s.skipped.malformed + s.skipped.invalid + s.skipped.duplicate;
+    assert_eq!(lines, 10, "{text}");
+    assert_eq!(s.total.rows() + skipped, lines as u64, "counted + skipped");
+    assert_eq!(
+        (s.skipped.malformed, s.skipped.invalid, s.skipped.duplicate),
+        (1, 1, 1)
+    );
+    assert_eq!((s.total.reads, s.total.builds), (5, 2));
+    assert_eq!(s.total.net_tokens, 1_050);
+    assert!(close(s.total.net_usd, 0.0014));
+
+    let rendered = status_text(&report);
+    let want =
+        "summarizer coverage: 7 rows counted, 3 skipped (malformed 1, invalid 1, duplicate 1)";
+    let coverage: Vec<&str> = rendered.lines().filter(|l| l.contains(want)).collect();
+    assert_eq!(coverage.len(), 1, "{rendered}");
+    assert!(!coverage[0].contains("UNDERCOUNTED"), "{rendered}");
+    // The opportunity marker renders as before, on its day line only.
+    let day_2 = report.days.first().expect("day 2");
+    assert_eq!((day_2.undercounted, day_2.dropped_rows), (true, 4));
+    assert!(
+        rendered.contains("UNDERCOUNTED (4 rows dropped)"),
+        "{rendered}"
+    );
+    assert_eq!(rendered.matches("UNDERCOUNTED").count(), 1, "{rendered}");
+
+    let json = serde_json::to_value(&report).expect("to json");
+    let j = &json["summarizer"]["skipped"];
+    assert_eq!(
+        (&j["malformed"], &j["invalid"], &j["duplicate"]),
+        (
+            &serde_json::json!(1),
+            &serde_json::json!(1),
+            &serde_json::json!(1)
+        )
+    );
 }
 
 /// The reader fixture's calls on a fresh ledger under `root`, each outcome
@@ -261,7 +358,9 @@ fn a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged() {
     }
 
     let after = fold_status(dir.path(), GroupBy::Tool, 2, today).summarizer;
-    assert_eq!(after, before);
+    // #13629: the figures stand; the two duplicates show as skipped.
+    assert_eq!((&after.total, &after.days), (&before.total, &before.days));
+    assert_eq!(after.skipped.duplicate, 2);
     assert_eq!((after.total.reads, after.total.builds), (5, 2));
     assert!(close(after.total.net_usd, 0.0014));
 }
