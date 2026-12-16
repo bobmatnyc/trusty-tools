@@ -155,9 +155,11 @@ const JSON: &str = "application/json; charset=utf-8";
 /// `a_failed_rebuild_never_answers_from_the_old_entry`.
 fn list(cx: &mut Ctx, coll: &str) -> Res {
     let q = cx.query.clone();
-    // #13585: one unambiguous query text for the memo key and the ETag.
+    // #13585: the ETag hashes the sorted pairs (the oracle's text, made
+    // unambiguous); the memo key is the raw query as received, since the
+    // value order within a key picks `first()`.
     let pairs = super::view_memo::query_basis(&q);
-    let key = format!("{coll}?{pairs}");
+    let key = format!("{coll}?{}", super::url::split_target(&cx.conn.req.target).1);
     // #13585: the items body reads the project mapping too; its stat is part
     // of the key, taken before the build. Unknown inputs: no memo.
     let inputs = match coll {

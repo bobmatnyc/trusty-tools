@@ -14,14 +14,15 @@
 //! settle, age, single-revalidate and invalidate-on-write contract. A
 //! response that annotates an open task (movement, the messages scan) is
 //! time-dependent and never memoised ([`memoisable`]). [`query_basis`] is
-//! the unambiguous query text both the key and the ETag hash.
+//! the unambiguous query text the ETag hashes; the key is the raw query.
 //! Test: `a_matching_etag_is_a_304_without_building_the_body`,
 //! `repeated_history_polls_build_the_body_once`,
 //! `a_dispatch_write_yields_a_fresh_etag`, `a_changed_store_yields_a_fresh_etag`,
 //! `a_failed_rebuild_never_answers_from_the_old_entry`,
 //! `an_aged_entry_is_rebuilt`, `an_open_task_view_is_not_memoised`,
 //! `a_project_mapping_change_is_seen_on_the_next_get`,
-//! `a_missing_mapping_file_is_a_stable_key`, `colliding_queries_get_their_own_bodies`.
+//! `a_missing_mapping_file_is_a_stable_key`, `colliding_queries_get_their_own_bodies`,
+//! `repeated_keys_in_another_order_get_their_own_bodies`.
 
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;

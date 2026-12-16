@@ -543,3 +543,42 @@ fn colliding_queries_get_their_own_bodies() {
     );
     assert_ne!(two.etag, one.etag);
 }
+
+#[test]
+fn repeated_keys_in_another_order_get_their_own_bodies() {
+    // #13585: `first(status)` reads the first value, so value order matters;
+    // the sorted pairs keyed both queries alike.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, _) = rig(tmp.path());
+    let statuses = |r: &Reply| -> Vec<Value> {
+        let body: Value = serde_json::from_slice(&r.body).expect("JSON");
+        let docs = body["docs"].as_array().cloned().expect("docs");
+        docs.iter().map(|d| d["data"]["status"].clone()).collect()
+    };
+    let open = send(&dash, "GET", "/api/items?status=open&status=done", None, "");
+    assert_eq!(open.status, 200);
+    assert_eq!(
+        statuses(&open),
+        vec![json!("open"); 10],
+        "first(status) is open"
+    );
+    let done = send(&dash, "GET", "/api/items?status=done&status=open", None, "");
+    assert_eq!(done.status, 200);
+    assert_eq!(
+        statuses(&done),
+        vec![json!("done"); 500],
+        "first(status) is done"
+    );
+    // Each query still revalidates against its own ETag.
+    for (target, r) in [
+        ("/api/items?status=open&status=done", &open),
+        ("/api/items?status=done&status=open", &done),
+    ] {
+        let again = send(&dash, "GET", target, r.etag.as_deref(), "");
+        assert_eq!(
+            (again.status, again.etag.as_deref()),
+            (304, r.etag.as_deref()),
+            "{target}"
+        );
+    }
+}
