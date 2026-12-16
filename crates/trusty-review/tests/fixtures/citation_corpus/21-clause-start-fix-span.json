@@ -1,0 +1,29 @@
+{
+  "leak": "-",
+  "about": "Control (#13652): a true finding whose body ends with a clause-opening fix verb and backticked fix code the file lacks survives on its placed quote.",
+  "diff": [
+    "diff --git a/tests/admin.spec.ts b/tests/admin.spec.ts",
+    "--- /dev/null",
+    "+++ b/tests/admin.spec.ts",
+    "@@ -0,0 +1,6 @@",
+    "+import { test, expect } from '@playwright/test';",
+    "+",
+    "+test('lists users', async ({ page }) => {",
+    "+  await page.goto('/admin/users');",
+    "+  expect(await page.locator('tr.user').count()).toBe(3);",
+    "+});"
+  ],
+  "reviewer": {
+    "prose": "A racy row count at tests/admin.spec.ts:5.",
+    "verdict": "REQUEST_CHANGES",
+    "grade": "C",
+    "findings": [
+      {"title": "racy-count", "body": "`expect(await page.locator('tr.user').count()).toBe(3)` reads the row count once, before the table renders; use `toHaveCount(n)`.", "quoted_snippet": "expect(await page.locator('tr.user').count()).toBe(3);", "severity": "medium", "confidence": 0.9, "code_provable": true, "file": "tests/admin.spec.ts", "line": 5}
+    ]
+  },
+  "verifier": "CONFIRMED",
+  "hallucinated": [],
+  "forbidden_in_body": [],
+  "expect_survivors": 1,
+  "expect_verdict": "REQUEST_CHANGES"
+}

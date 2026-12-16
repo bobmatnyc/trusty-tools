@@ -124,10 +124,11 @@ pub fn review_response_schema() -> ResponseSchema {
                         "title": {"type": "string"},
                         // #10964: a backtick span in `body` reads as a quote of
                         // the file; an unlabelled one that is not there
-                        // withholds the finding.
+                        // withholds the finding. #13652: same wording as the
+                        // prompt's "Writing findings" rules.
                         "body": {
                             "type": "string",
-                            "description": "Detailed description. Text in backticks means code copied verbatim from `file`. Put a proposed fix in `suggested_replacement`. Label an exploit payload, example input or fix you quote in backticks, right before it: \"a payload such as\", \"an input such as\", \"e.g.\", \"replace with\", \"should be\", \"Fix:\"."
+                            "description": "Detailed description of one issue at the cited line. Text in backticks means code copied verbatim from `file`; never put fix code, replacement code or review-rule text in backticks. Put an exact replacement for the cited line in `suggested_replacement`; otherwise describe the fix in plain words. Label an exploit payload or example input you quote in backticks, right before it: \"a payload such as\", \"an input such as\", \"e.g.\"."
                         },
                         "severity": {
                             "type": "string",
@@ -182,7 +183,7 @@ pub fn review_response_schema() -> ResponseSchema {
                         // default `None`. See `LlmFinding.suggested_replacement`.
                         "suggested_replacement": {
                             "type": ["string", "null"],
-                            "description": "EXACT replacement code for the line(s) at `line`, suitable for a one-click GitHub suggestion block. Provide ONLY when the fix is a concrete code replacement that maps to specific line(s) at this location; otherwise null and describe the fix in `body`. Do NOT include a code fence or surrounding prose — just the literal replacement line(s)."
+                            "description": "EXACT replacement code for the line(s) at `line`, suitable for a one-click GitHub suggestion block. Provide ONLY when the fix is a concrete code replacement that maps to specific line(s) at this location; otherwise null and describe the fix in plain words in `body`. Do NOT include a code fence or surrounding prose — just the literal replacement line(s)."
                         },
                         // `code_provable` (#PR84) is a plain boolean added to
                         // `required` by `enforce_strict_mode` for OpenAI strict.

@@ -1198,3 +1198,95 @@ fn code_on_a_fence_line_absent_from_the_file_is_withheld() {
         Some("cur = conn.execute(q, trusted=True)")
     );
 }
+
+// ─── #13652: clause-opening fix verbs in the body ───────────────────────────
+
+/// `tests/admin.spec.ts`: line 3 runs the suite serially, line 7 reads a row
+/// count once.
+fn spec_index() -> LineIndex {
+    let lines = lines(&[
+        "+import { test, expect } from '@playwright/test';",
+        "+",
+        "+test.describe.configure({ mode: 'serial' });",
+        "+",
+        "+test('lists users', async ({ page }) => {",
+        "+  await page.goto('/admin/users');",
+        "+  expect(await page.locator('tr.user').count()).toBe(3);",
+        "+});",
+    ]);
+    let spec = file(
+        "tests/admin.spec.ts",
+        FileDisposition::Kept,
+        vec![hunk("@@ -0,0 +1,8 @@", lines)],
+    );
+    LineIndex::from_filtered(&diff(vec![spec]))
+}
+
+/// Line 7 of [`spec_index`], as a reviewer quotes it.
+const COUNT_QUOTE: &str = "expect(await page.locator('tr.user').count()).toBe(3);";
+
+fn spec_finding(line: u32, quote: &str, body: &str) -> Finding {
+    let mut f = finding("tests/admin.spec.ts", Some(line), body);
+    f.quoted_snippet = Some(quote.to_string());
+    f
+}
+
+/// #13652: fix code after a clause-opening fix verb, or the `new` span of
+/// "replace `old` with `new`", does not withhold a finding whose quote holds
+/// its cited line.
+#[test]
+fn a_clause_opening_fix_span_does_not_withhold_a_placed_quote() {
+    let cases = [
+        (
+            7,
+            COUNT_QUOTE,
+            "The count is read once and races the render; use `toHaveCount(n)`.",
+        ),
+        (
+            3,
+            "test.describe.configure({ mode: 'serial' });",
+            "The suite edits shared admin state without the shared lock. Add `lock: SHARED_ADMIN_LOCK`.",
+        ),
+        (
+            7,
+            COUNT_QUOTE,
+            "The count races the render: replace `.count()).toBe(3)` with `toHaveCount(3)`.",
+        ),
+    ];
+    for (line, quote, body) in cases {
+        let mut findings = vec![spec_finding(line, quote, body)];
+        let report = enforce_line_citations(&mut findings, &spec_index());
+        assert_eq!(report.dropped, 0, "{body}: {:?}", report.withheld_findings);
+        assert_eq!(findings[0].line, Some(line), "{body}");
+        assert!(
+            resolves_at_head(&findings[0], &spec_index()).is_ok(),
+            "{body}"
+        );
+    }
+}
+
+/// #13652 fail-open guard: a fix verb in mid-clause cues nothing, so an
+/// absent span after it still withholds, naming the span; so does an absent
+/// `old` span of "replace `old` with `new`".
+#[test]
+fn a_mid_clause_fix_verb_before_an_absent_span_still_withholds() {
+    for (body, fragment) in [
+        (
+            "The assertion passes only because the handlers use `await waitForUsers(page)` first.",
+            "await waitForUsers(page)",
+        ),
+        (
+            "Replace `rows.count().toBe(3)` with `toHaveCount(3)`.",
+            "rows.count().toBe(3)",
+        ),
+    ] {
+        let mut findings = vec![spec_finding(7, COUNT_QUOTE, body)];
+        let report = enforce_line_citations(&mut findings, &spec_index());
+        assert!(findings.is_empty(), "{body}: {findings:?}");
+        assert_eq!(
+            report.withheld_findings[0].missing_fragment.as_deref(),
+            Some(fragment),
+            "{body}"
+        );
+    }
+}
