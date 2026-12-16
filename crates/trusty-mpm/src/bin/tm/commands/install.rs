@@ -275,7 +275,9 @@ pub(crate) async fn install(
 
     // See G0b auto-setup: a server failure prints and never aborts the install.
     // #11587: a failed trusty-browser sign does fail it, after the hooks verdict.
-    let signing = crate::commands::auto_setup::run_and_print();
+    let signing = crate::commands::auto_setup::run_and_print(
+        crate::commands::auto_setup::CargoInstall::Allowed,
+    );
 
     let done = finish_install(hooks, signing)?;
     println!("{done}");

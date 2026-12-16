@@ -69,6 +69,28 @@ pub(crate) const SERVERS: [Server; 2] = [
     },
 ];
 
+/// #13504: whether a run may `cargo install` a missing published server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CargoInstall {
+    /// Install it (`tm install`, a launching `tm fleet init`).
+    Allowed,
+    /// Never spawn cargo; holds the flag that asked, named in the report line.
+    Skipped(&'static str),
+}
+
+impl CargoInstall {
+    /// `tm fleet init`'s choice: `--no-launch` (`launch` false) only lays out
+    /// the fleet, so it builds nothing.
+    /// Test: `fleet_init_runs_cargo_install_only_when_it_launches_13504`.
+    pub(crate) fn for_fleet_init(launch: bool) -> Self {
+        if launch {
+            Self::Allowed
+        } else {
+            Self::Skipped("--no-launch")
+        }
+    }
+}
+
 /// The paths and tools one run uses; tests point every field at a temp dir.
 #[derive(Debug, Clone)]
 pub(crate) struct Env {
@@ -87,6 +109,8 @@ pub(crate) struct Env {
     pub install_cwd: PathBuf,
     /// #11587: the `tctl` that signs trusty-browser, or `None` when none is found.
     pub tctl: Option<PathBuf>,
+    /// #13504: whether a missing published server may be `cargo install`ed.
+    pub cargo_install: CargoInstall,
 }
 
 impl Env {
@@ -116,6 +140,7 @@ impl Env {
             config_dir: trusty_mpm::core::trusty_tools_config::managed_claude_config_dir()?,
             install_cwd: std::env::temp_dir(),
             cargo_bin,
+            cargo_install: CargoInstall::Allowed,
         })
     }
 }
@@ -340,17 +365,19 @@ pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
 ///
 /// Why: G0b; a server failure is printed, never returned, so it aborts
 /// nothing. #11587: a failed trusty-browser sign is returned, so the command
-/// exits non-zero (code-critic on PR #12137: it exited 0).
+/// exits non-zero (code-critic on PR #12137: it exited 0). #13504:
+/// `cargo_install` is the caller's [`CargoInstall`] choice.
 /// Test: [`run_with`].
-pub(crate) fn run_and_print() -> anyhow::Result<()> {
+pub(crate) fn run_and_print(cargo_install: CargoInstall) -> anyhow::Result<()> {
     if std::env::var_os(SKIP_ENV).is_some() {
         return Ok(());
     }
     println!("Setting up trusty-browser and trusty-computer MCP servers");
-    let Some(env) = Env::live() else {
+    let Some(mut env) = Env::live() else {
         println!("  skipped: no home directory");
         return Ok(());
     };
+    env.cargo_install = cargo_install;
     // #11587: codesign and the Keychain are macOS-only.
     run_with(&env, cfg!(target_os = "macos"))
 }
