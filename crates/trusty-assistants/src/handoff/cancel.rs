@@ -17,6 +17,8 @@
 //! - [`LiveTargets`] cancels with tm `session_stop` (the session stays
 //!   resumable) and tc `session.cancel`. A tm handle is the instance's one
 //!   durable session, so stopping it stops every handoff sent into it.
+//! - [`CancelReport::ends_cancelled`] — the exit-status rule: zero only for a
+//!   key that ends cancelled; every other refusal and error exits non-zero.
 //! - [`refuse_cancelled`] — the check `ta approve` makes before a replay.
 //!
 //! Test: `super::tests::cancel_tests` — the whole module;
@@ -115,6 +117,18 @@ impl CancelReport {
             handle: None,
             reason: Some(reason.into()),
         }
+    }
+
+    /// Whether the key ends cancelled: cancelled or reconciled by this call,
+    /// or already cancelled before it. Every other refusal is `false`.
+    ///
+    /// Why: the exit status of `--cancel` must tell a caller whether the work
+    /// was stopped, not only whether the command ran.
+    /// What: `true` unless the outcome is [`CancelOutcome::Refused`] for any
+    /// reason but [`ALREADY_CANCELLED`].
+    /// Test: `super::tests::cancel_tests::only_a_key_that_ends_cancelled_exits_zero`.
+    pub fn ends_cancelled(&self) -> bool {
+        self.outcome != CancelOutcome::Refused || self.reason.as_deref() == Some(ALREADY_CANCELLED)
     }
 
     fn stopped(key: String, target: Target, handle: String, outcome: CancelOutcome) -> Self {
@@ -295,11 +309,15 @@ pub(crate) fn refuse_cancelled(home: &AssistantHome, key: &str) -> Result<(), Ha
 ///
 /// What: parses with [`parse_cancel_args`], resolves the instance home (an
 /// unknown instance is an error), runs [`cancel`] over [`LiveTargets`], and
-/// prints the [`CancelReport`] as one JSON line. A refusal exits zero; an
-/// unknown key and every error exit non-zero.
+/// prints the [`CancelReport`] as one JSON line. Exit zero only when the key
+/// ends cancelled ([`CancelReport::ends_cancelled`]): cancelled now, or
+/// already cancelled. Every other refusal (proposed, declined, failed,
+/// finished, no handle), an unknown key and every error exit non-zero, the
+/// reason on stderr.
 /// Test: `handoff_cancel_stops_a_tc_handoff_once_and_reconciles`,
 /// `handoff_cancel_of_an_unknown_key_exits_nonzero_and_writes_nothing`,
-/// `handoff_cancel_stops_a_tm_session_once` (`tests/handoff_cli.rs`).
+/// `handoff_cancel_stops_a_tm_session_once`,
+/// `handoff_cancel_of_a_finished_key_exits_nonzero_and_calls_nothing` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     let args = parse_cancel_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
@@ -309,5 +327,10 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     };
     let report = cancel(&home, &args.key, &targets, &targets).await?;
     println!("{}", escaped_json(&report)?);
+    // #12797: nonzero when nothing was cancelled, so a caller can tell.
+    if !report.ends_cancelled() {
+        let reason = report.reason.as_deref().unwrap_or_default();
+        anyhow::bail!("`{}` was not cancelled: {reason}", report.key);
+    }
     Ok(())
 }

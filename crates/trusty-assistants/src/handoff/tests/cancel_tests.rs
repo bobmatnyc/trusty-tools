@@ -390,6 +390,64 @@ async fn every_refusal_calls_nothing_and_writes_nothing() {
     assert_eq!(tree(home.path()), before, "no byte changed");
 }
 
+/// Why: the exit status of `--cancel` must say whether the work was
+/// stopped. `run` exits zero exactly when `ends_cancelled` holds and an
+/// error (an unknown key) exits non-zero, so each class is checked here:
+/// cancelled now and already cancelled end cancelled; proposed, declined,
+/// failed, finished and unknown do not, and call and write nothing.
+/// Test: itself.
+#[tokio::test]
+async fn only_a_key_that_ends_cancelled_exits_zero() {
+    let (_root, home) = home();
+    let _project = with_project(&home);
+    let target = FakeTarget::running(&Ledger::path_for(&home));
+    propose(&home, Target::Tc, Some("proposed"), "plan it")
+        .await
+        .expect("propose");
+    propose(&home, Target::Tc, Some("declined"), "plan it")
+        .await
+        .expect("propose");
+    decline(&home, "declined", DeclineVia::Cli)
+        .await
+        .expect("decline");
+    let tc = FakeTc::default();
+    tc.fail_next(CallError::NotSent("refused".into()));
+    assert!(dispatch(&home, &tc, "failed").await.is_err());
+    dispatch(&home, &tc, "now").await.expect("dispatch now");
+    dispatch(&home, &tc, "finished").await.expect("dispatch");
+
+    let now = cancel(&home, "now", &target, &target).await.expect("now");
+    assert_eq!(now.outcome, CancelOutcome::Cancelled);
+    assert!(now.ends_cancelled(), "cancelled now exits zero");
+    assert_eq!(target.cancels().len(), 1);
+
+    let before = tree(home.path());
+    let again = cancel(&home, "now", &target, &target).await.expect("again");
+    assert!(again.ends_cancelled(), "already cancelled exits zero");
+    assert_eq!(
+        again.reason.as_deref(),
+        Some("it is already cancelled; nothing was sent")
+    );
+    assert_eq!(target.cancels().len(), 1, "no second call");
+
+    for key in ["proposed", "declined", "failed"] {
+        let report = cancel(&home, key, &target, &target).await.expect(key);
+        assert!(!report.ends_cancelled(), "{key} exits non-zero");
+    }
+    *target.running.lock().expect("running") = false;
+    let finished = cancel(&home, "finished", &target, &target)
+        .await
+        .expect("finished");
+    assert!(!finished.ends_cancelled(), "finished exits non-zero");
+    let unknown = cancel(&home, "nope", &target, &target).await;
+    assert!(
+        matches!(unknown, Err(HandoffError::UnknownKey { .. })),
+        "an unknown key is an error, so non-zero"
+    );
+    assert_eq!(target.cancels().len(), 1, "no call for any refusal");
+    assert_eq!(tree(home.path()), before, "no byte changed");
+}
+
 /// Why: AC3 — a crash after the target stopped the work but before
 /// `cancelled` was written leaves `cancel_intent` alone; the rerun reads the
 /// target, finds it stopped, writes `cancelled` and calls nothing.

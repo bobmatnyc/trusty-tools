@@ -7,6 +7,8 @@ Added
   `session.cancel`. A `cancel_intent` row is written before the call and a
   `cancelled` row after it. A cancelled key reads `cancelled` in `--status`
   and is never dispatched or replayed again, by `ta handoff` or `ta approve`.
-  A proposed, declined, failed or finished key is refused with a reason and
-  nothing is sent or written; an unknown key exits non-zero. A re-run after a
+  The command exits zero only when the key ends cancelled: cancelled now, or
+  already cancelled. A proposed, declined, failed or finished key is refused
+  with a reason and nothing is sent or written; it and an unknown key exit
+  non-zero, so a caller can tell nothing was cancelled. A re-run after a
   crash reads the target first and never cancels twice.

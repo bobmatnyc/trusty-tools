@@ -495,8 +495,10 @@ async fn handoff_cancel_stops_a_tc_handoff_once_and_reconciles() {
     assert_eq!(shown["ledger"], "cancelled");
 
     let ledger = env.ledger();
+    // Already cancelled: the same reason line, exit zero, no second call.
     let again = report(&run(&["e2e", "--cancel", "k1"]));
     assert_eq!(again["outcome"], "refused", "{again}");
+    assert_eq!(again["reason"], "it is already cancelled; nothing was sent");
     let redispatch = run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]);
     assert!(!redispatch.status.success());
     assert!(
@@ -582,4 +584,25 @@ fn handoff_cancel_stops_a_tm_session_once() {
         ledger_kinds(&env),
         ["intent", "done", "cancel_intent", "cancelled"]
     );
+}
+
+/// Why: #12797 — a finished handoff ends not cancelled, so `--cancel` exits
+/// non-zero with the plain reason, calls no `session_stop` and changes no
+/// ledger byte. The proposed, declined and failed classes are covered where
+/// the ledger states are built (`cancel_tests.rs`).
+/// Test: itself.
+#[test]
+fn handoff_cancel_of_a_finished_key_exits_nonzero_and_calls_nothing() {
+    let env = Env::new();
+    report(&env.handoff(&["e2e", "--to", "tm", "--key", "f1", "plan", "it"]));
+    // The fake tm reads a session as stopped once this marker exists.
+    std::fs::write(format!("{}.stopped", env.tm_log().display()), "").expect("mark stopped");
+    let ledger = env.ledger();
+    let out = env.handoff(&["e2e", "--cancel", "f1"]);
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("already finished"), "{stderr}");
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    let log = std::fs::read_to_string(env.tm_log()).expect("tm log");
+    assert!(!log.contains("session_stop"), "{log}");
 }
