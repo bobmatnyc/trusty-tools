@@ -39,6 +39,8 @@ const GIT: &str = "git";
 pub(crate) enum Freshness {
     /// Nothing under the root changed after the last index.
     Fresh,
+    /// Resident, root present, no active watcher, and nothing changed yet.
+    Unwatched,
     /// HEAD moved, a commit or a working-tree file is newer than the index.
     Behind,
     /// The index was never built (no `last_indexed` stamp).
@@ -98,6 +100,8 @@ pub(super) struct Resident {
     pub indexed_head_sha: Option<String>,
     /// The handle's in-memory `last_indexed_at`, as unix seconds.
     pub last_indexed_unix: Option<u64>,
+    /// A live file watcher runs for the index.
+    pub watching: bool,
 }
 
 /// The facts one index is judged on.
@@ -110,6 +114,8 @@ pub(super) struct Member {
     /// The later of the persisted and in-memory stamps; `None` when unset or 0.
     pub last_indexed_unix: Option<u64>,
     pub indexed_head_sha: Option<String>,
+    /// Resident with no active watcher (#10534 `unwatched`).
+    pub unwatched: bool,
 }
 
 /// Freshness and duplicate class for every listed index, or only `only`.
@@ -167,6 +173,7 @@ pub(super) async fn report_with(
             root: handle.root_path.clone(),
             indexed_head_sha: handle.indexed_head_sha.read().await.clone(),
             last_indexed_unix: stamp.as_deref().and_then(rfc3339_unix),
+            watching: state.watcher_manager.is_watching(&handle.id).await,
         });
     }
     let task = tokio::task::spawn_blocking(move || {
@@ -231,6 +238,7 @@ pub(super) fn classify_rows(
                 presence: presence(&c.root_path),
                 last_indexed_unix: last,
                 indexed_head_sha: live.and_then(|r| r.indexed_head_sha.clone()),
+                unwatched: live.is_some_and(|r| !r.watching),
                 candidate: c,
             }
         })
@@ -384,7 +392,9 @@ fn freshness_all(members: &[&Member], git_bin: &str) -> Vec<Freshness> {
 /// entry: `behind` when the in-memory indexed HEAD differs from HEAD, HEAD's
 /// commit time is after the stamp, or a changed or untracked path under the
 /// root is newer than it; any git failure → `unknown`. Any other root:
-/// `behind` when the reconcile mtime walk finds a newer file.
+/// `behind` when the reconcile mtime walk finds a newer file. A `fresh`
+/// answer for a resident index with no active watcher reads `unwatched`
+/// (design brief section 4: `fresh` needs a live watcher or a parked index).
 /// Test: `freshness_is_fresh_when_nothing_changed_since_the_index`,
 /// `freshness_is_behind_when_a_file_is_newer_than_the_index`,
 /// `freshness_is_behind_when_head_moved_past_the_indexed_sha`,
@@ -392,8 +402,17 @@ fn freshness_all(members: &[&Member], git_bin: &str) -> Vec<Freshness> {
 /// `freshness_is_root_missing_for_a_missing_root`,
 /// `freshness_is_unknown_for_an_unjudged_root`,
 /// `freshness_is_unknown_for_an_unreadable_root`,
-/// `freshness_is_unknown_when_git_errors`.
+/// `freshness_is_unknown_when_git_errors`,
+/// `freshness_is_unwatched_for_a_resident_index_with_no_watcher`.
 pub(super) fn freshness(m: &Member, git_bin: &str) -> Freshness {
+    match probe_freshness(m, git_bin) {
+        Freshness::Fresh if m.unwatched => Freshness::Unwatched,
+        other => other,
+    }
+}
+
+/// [`freshness`] before the watcher rule.
+fn probe_freshness(m: &Member, git_bin: &str) -> Freshness {
     match m.presence {
         Presence::Missing => return Freshness::RootMissing,
         Presence::Unknown => return Freshness::Unknown,

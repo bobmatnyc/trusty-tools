@@ -40,10 +40,18 @@ fn now_unix() -> u64 {
 /// Run `git args` in `dir` with a throwaway identity; panic on failure.
 fn git(dir: &Path, args: &[&str], env: &[(&str, String)]) {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "user.email=t@t.test", "-c", "user.name=T"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .current_dir(dir);
+    cmd.args([
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ])
+    .args(args)
+    .current_dir(dir);
     for (key, value) in env {
         cmd.env(key, value);
     }
@@ -83,12 +91,13 @@ fn row(id: &str, root: &Path, last: Option<u64>, identity: Option<&str>) -> Pers
     }
 }
 
-/// A state with `rows` in a sandboxed `indexes.toml`, each one resident.
-fn state_over(rows: &[PersistedIndex], data: &Path) -> Arc<SearchAppState> {
+/// A state with `rows` in a sandboxed `indexes.toml`; the `parked` ids sit in
+/// the cold store, every other row is resident (with no watcher).
+fn state_over(rows: &[PersistedIndex], parked: &[&str], data: &Path) -> Arc<SearchAppState> {
     let toml = data.join("indexes.toml");
     save_index_registry_at(&toml, rows).expect("seed indexes.toml");
     let registry = IndexRegistry::new();
-    for r in rows {
+    for r in rows.iter().filter(|r| !parked.contains(&r.id.as_str())) {
         let indexer = CodeIndexer::new(r.id.as_str(), r.root_path.clone());
         registry.register(IndexHandle::bare(
             IndexId::new(r.id.clone()),
@@ -96,17 +105,28 @@ fn state_over(rows: &[PersistedIndex], data: &Path) -> Arc<SearchAppState> {
             r.root_path.clone(),
         ));
     }
-    Arc::new(SearchAppState::new(registry).with_registry_path(toml))
+    let state = Arc::new(SearchAppState::new(registry).with_registry_path(toml));
+    let cold: Vec<PersistedIndex> = rows
+        .iter()
+        .filter(|r| parked.contains(&r.id.as_str()))
+        .cloned()
+        .collect();
+    state.cold_store.register_cold_entries(cold);
+    state
 }
 
-/// `id -> (freshness, duplicate_class)` from `GET /indexes?details=true`.
+/// `id -> (freshness, duplicate_class)` from `GET /indexes?details=true`,
+/// resident (`indexes`) and parked (`parked`) rows alike.
 async fn listed(state: &Arc<SearchAppState>) -> HashMap<String, (String, Option<String>)> {
     let params = ListIndexesParams {
         details: true,
         ..Default::default()
     };
     let body = list_indexes_report(state, &params).await;
-    let rows = body["indexes"].as_array().expect("indexes array").clone();
+    let mut rows = body["indexes"].as_array().expect("indexes array").clone();
+    if let Some(parked) = body["parked"].as_array() {
+        rows.extend(parked.iter().cloned());
+    }
     rows.iter()
         .map(|e| {
             let id = e["id"].as_str().expect("id").to_string();
@@ -131,6 +151,8 @@ async fn listed(state: &Arc<SearchAppState>) -> HashMap<String, (String, Option<
 /// Why: on `origin/main` the rows carry neither key, so this fails there.
 /// What: `main` (a main checkout) is the winner; its worktree, a missing root,
 /// a root nested in `main` and the older of a `content:` pair are classified.
+/// Resident rows have no watcher here, so an unchanged one reads `unwatched`;
+/// the parked `twin-a` reads `fresh`.
 /// Then a commit past `main`'s stamp reads `behind` (also in the one-index
 /// report `index_status` uses), and a git that cannot start reads `unknown`
 /// for every git root.
@@ -167,7 +189,7 @@ async fn freshness_and_duplicate_class_reproduce_the_live_table_10534() {
         row("twin-a", &twin_a, Some(now + 3600), Some("content:10534")),
         row("twin-b", &twin_b, Some(now - 3600), Some("content:10534")),
     ];
-    let state = state_over(&rows, data.path());
+    let state = state_over(&rows, &["twin-a"], data.path());
 
     let got = listed(&state).await;
     let expect = |id: &str, fresh: &str, class: Option<&str>| {
@@ -177,8 +199,8 @@ async fn freshness_and_duplicate_class_reproduce_the_live_table_10534() {
         assert_eq!(f, fresh, "{id} freshness: {got:?}");
         assert_eq!(c.as_deref(), class, "{id} duplicate_class: {got:?}");
     };
-    expect("main", "fresh", None);
-    expect("wt", "fresh", Some("worktree"));
+    expect("main", "unwatched", None);
+    expect("wt", "unwatched", Some("worktree"));
     expect("gone", "root_missing", Some("orphan"));
     expect("nested", "never_indexed", Some("nested_root"));
     expect("twin-a", "fresh", None);
@@ -230,6 +252,7 @@ fn member(id: &str, root: &Path, kind: RootKind, last: Option<u64>) -> Member {
         presence: Presence::Present,
         last_indexed_unix: last,
         indexed_head_sha: None,
+        unwatched: false,
     }
 }
 
@@ -368,4 +391,22 @@ fn freshness_is_unknown_when_git_errors() {
         Freshness::Unknown,
         "git cannot start"
     );
+}
+
+/// Why: design brief section 4 — `unwatched` is "Resident, root present, no
+/// active watcher"; `fresh` needs a live watcher or a parked index. A change
+/// still reads `behind`.
+/// Test: this function.
+#[test]
+fn freshness_is_unwatched_for_a_resident_index_with_no_watcher() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    plain_dir(dir.path());
+    let mut m = member("w", dir.path(), RootKind::Checkout, Some(now_unix() + 3600));
+    m.unwatched = true;
+    assert_eq!(freshness(&m, "git"), Freshness::Unwatched);
+    m.unwatched = false;
+    assert_eq!(freshness(&m, "git"), Freshness::Fresh, "watched or parked");
+    m.unwatched = true;
+    m.last_indexed_unix = Some(1);
+    assert_eq!(freshness(&m, "git"), Freshness::Behind, "a change wins");
 }

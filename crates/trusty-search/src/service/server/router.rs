@@ -104,7 +104,8 @@ pub(super) struct IndexDetailEntry {
     /// `list_indexes_details_reports_zero_vectors` (`list_vector_health_tests.rs`).
     #[serde(flatten)]
     pub vector_health: super::vector_health::VectorLaneHealth,
-    /// #10534: `fresh`, `behind`, `never_indexed`, `root_missing` or `unknown`.
+    /// #10534: `fresh`, `unwatched`, `behind`, `never_indexed`, `root_missing`
+    /// or `unknown`.
     /// Test: `freshness_and_duplicate_class_reproduce_the_live_table_10534`.
     pub freshness: super::index_hygiene::Freshness,
     /// #10534: `worktree`, `orphan`, `same_root`, `nested_root`,
