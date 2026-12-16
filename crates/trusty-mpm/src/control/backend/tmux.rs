@@ -173,9 +173,11 @@ impl TmuxBackend {
     /// detached tmux session named [`tmux_session_name`] in `workdir`; sends
     /// the line. Returns `Err` if `tmux` is unavailable, the line cannot be
     /// built, or session creation or the send fails. A failed send kills the
-    /// session it created (#13643).
+    /// session only when `has-session` said it was absent before the create
+    /// (#13643).
     /// Test: `tmux_backend_constructs_without_spawning`,
-    /// `a_failed_spawn_leaves_no_session_13643` (both need tmux, `#[ignore]`).
+    /// `a_failed_spawn_leaves_no_session_13643` (both need tmux, `#[ignore]`),
+    /// `a_failed_start_keeps_a_session_that_was_there_13643` (stub tmux).
     pub fn new(
         session_id: ControlSessionId,
         workdir: impl Into<std::path::PathBuf>,
@@ -202,6 +204,11 @@ impl TmuxBackend {
         )
         .with_context(|| format!("building claude command for session {session_id}"))?;
 
+        // #13643: `create_session` renders `-A`, so it adopts a live session of
+        // this name; one that was there before is never ours to kill. "Cannot
+        // answer" counts as there. Two ids can share a name (`a.b`, `a_b`).
+        let absent_before = driver.session_absent(&tmux_name);
+
         // Create a new detached tmux session in the project directory.
         let workdir_str = workdir.to_string_lossy().to_string();
         driver
@@ -219,6 +226,7 @@ impl TmuxBackend {
         let started = driver.send_command_line(&target, &cmd_str);
         // #13643: no `Self` exists yet, so `Drop` cannot reap a failed start.
         if started.is_err()
+            && absent_before
             && let Err(e) = driver.kill_session(&tmux_name)
         {
             warn!(
@@ -506,6 +514,47 @@ mod tests {
         }));
         let live = server.query(&["has-session", "-t", "=tm_proj_1"]).is_some();
         assert!(!live, "a failed spawn must leave no session behind");
+    }
+
+    /// #13643: `-A` adopts a session that already has this name, so a failed
+    /// start must not kill it. A stub `tmux` answers `has-session` with exit 0
+    /// (the session is there) and logs every argv; an over-length `claude_cmd`
+    /// makes the start line fail after `new-session`. No real tmux runs.
+    // #10748: the spawn guard reads process-global `$HOME`; serial with the
+    // tests that redirect it.
+    #[serial_test::serial]
+    #[test]
+    fn a_failed_start_keeps_a_session_that_was_there_13643() {
+        use crate::core::tmux::with_tmux_binary;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("argv.log");
+        let bin = dir.path().join("tmux");
+        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n", log.display());
+        trusty_common::exec_stub::write_executable(&bin, script).expect("stub tmux");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let oversized = "x".repeat(crate::core::tmux::MAX_PANE_COMMAND_BYTES + 1);
+        let result = rt.block_on(with_tmux_binary(bin, async {
+            TmuxBackend::new(
+                ControlSessionId::new("proj", 2),
+                "/tmp",
+                None,
+                None,
+                oversized,
+                100,
+            )
+        }));
+        assert!(result.is_err(), "an over-length start line must be an Err");
+
+        let argv = std::fs::read_to_string(&log).expect("argv log");
+        assert!(argv.contains("has-session -t =tm_proj_2"), "probe ran: {argv}");
+        assert!(argv.contains("new-session"), "create ran: {argv}");
+        assert!(
+            !argv.contains("kill-session"),
+            "a session that was there must survive a failed start: {argv}"
+        );
     }
 
     /// A `prompt_file` with shell metacharacters is rendered inert (quoted) at

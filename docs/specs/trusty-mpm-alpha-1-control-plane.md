@@ -143,8 +143,8 @@ TUI when a TTY is attached.
 **Key properties:**
 
 - **tmux session per session.** A dedicated tmux session is created with the naming
-  convention `tm:<project-id>:<sessionNo>` (§5.2), so operators can `tmux attach -t
-  tm:foo:0` directly.
+  convention `tm_<project-id>_<sessionNo>` (§5.2), so operators can `tmux attach -t
+  tm_foo_0` directly.
 - **send-keys input injection.** The daemon drives the Claude Code TUI by piping
   send-keys via `tmux send-keys` — NOT via subprocess stdin/stdout. This preserves the
   interactive readline UI that Claude Code provides when it detects a tty.
@@ -286,9 +286,9 @@ automatically).
 
 **Behavior (tmux backend only, alpha-1):**
 
-1. The auth prompt is visible in the tmux pane named `tm:<project-id>:<sessionNo>`.
+1. The auth prompt is visible in the tmux pane named `tm_<project-id>_<sessionNo>`.
    No daemon action is needed — the operator attaches via `tmux attach -t
-   tm:<project-id>:<sessionNo>` and completes Max OAuth login interactively.
+   tm_<project-id>_<sessionNo>` and completes Max OAuth login interactively.
 2. Once auth is detected as complete (tmux pane output resumes normal patterns), the
    actor transitions from `AwaitingAuth` to `Running`. Detection uses the same
    §8.2 regex layer applied to pane-capture output.
@@ -374,8 +374,11 @@ per project and per daemon lifetime. Examples: `trusty-tools-0`, `trusty-tools-1
 For sessions using the tmux backend, the tmux session is named:
 
 ```
-tm:<project-id>:<sessionNo>
+tm_<project-id>_<sessionNo>
 ```
+
+Any `:` or `.` in the name is mapped to `_`: tmux 3.7 splits a `-t` target at
+the first `:`. See #13643.
 
 This ensures:
 - `tmux attach -t tm:trusty-tools:0` works directly from any terminal.
