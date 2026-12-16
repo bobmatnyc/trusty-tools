@@ -1,7 +1,7 @@
 //! `dashboard-db.py`'s title and description rule for owner rows (#12294, Architect `b06f75973c`).
 //!
 //! Why: a decision, blocker or action with no title or no description renders a
-//! blank dashboard row (owner ruling 2026-12-10).
+//! blank dashboard row.
 //! What: [`check_item_text`] refuses such a write; [`untitled_open_items`] lists
 //! the open ones `validate` warns about.
 //! Test: `dashboard_db_inline_command_matches_the_freeze_goldens` (`item-text-*`),
