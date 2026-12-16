@@ -53,6 +53,9 @@ pub mod google_create;
 // #12797: the owner's read of a keyed handoff's state; same reason.
 #[path = "handoff_status_tool.rs"]
 pub mod handoff_status_tool;
+// #13633: trusty-search reads held to the pinned index; same reason.
+#[path = "search_scope.rs"]
+pub mod search_scope;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
@@ -121,7 +124,11 @@ use crate::channels::accounts::ConfigAccountBinding;
 /// #12981 (Architect option A): `metro-north` contributes its two named
 /// reads; the server is Izzie-owned and outside this repo, bound per
 /// instance by its `[mcp]` table and instance-scoped (`mcp_scope`).
+/// #13633: `trusty-search` keeps only reads that target one index, each
+/// wrapped by [`search_scope`]; `search_all`, `list_indexes`,
+/// `search_health` and `index_status` list, report on or search every index.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
+/// `super::tests::search_scope_tests::no_tool_that_lists_or_crosses_indexes_is_offered`,
 /// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
 /// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`,
 /// `super::tests::metro_north_scope_tests::an_instance_defining_metro_north_is_offered_its_two_reads`,
@@ -131,8 +138,8 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
         &[
+            // #13633: single-index reads only; wrapped by `search_scope`.
             "search",
-            "search_all",
             "search_lexical",
             "search_semantic",
             "search_kg",
@@ -140,9 +147,6 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
             "typeahead",
             "get_call_chain",
             "list_chunks",
-            "list_indexes",
-            "index_status",
-            "search_health",
         ],
     ),
     // #12453 M42: palace-taking reads only; wrapped by `memory_read`.
@@ -698,8 +702,11 @@ pub(crate) fn reads_only(registry: &ToolRegistry) -> ToolRegistry {
 /// [`gw_scope::GwScopedTool`] bound through `binding` for `assistant`; never
 /// bare. #12453 M42: the trusty-memory reads are registered wrapped in
 /// [`memory_read::MemoryReadTool`], held to `own` (the instance's own palace,
-/// or why it cannot be resolved).
+/// or why it cannot be resolved). #13633: the trusty-search reads are
+/// registered wrapped in [`search_scope::SearchScopeTool`], held to the
+/// server's pinned index.
 /// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
+/// `super::tests::search_scope_tests::another_assistants_index_is_refused_and_nothing_is_forwarded`,
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
 /// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`,
 /// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
@@ -738,9 +745,16 @@ pub(crate) fn read_only_view_with_slack(
     let (kept, slack) = slack_read::wrap(scratch, kept, slack);
     // See #12453: every gworkspace read runs as the bound account.
     let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
-    let (plain, memory) = memory_read::wrap(scratch, kept, own);
+    let (kept, memory) = memory_read::wrap(scratch, kept, own);
+    // #13633: no trusty-search read names another assistant's index.
+    let (plain, search) = search_scope::wrap(scratch, kept);
     let mut registry = scratch.gated(&plain);
-    for tool in slack.into_iter().chain(gworkspace).chain(memory) {
+    for tool in slack
+        .into_iter()
+        .chain(gworkspace)
+        .chain(memory)
+        .chain(search)
+    {
         registry.register(tool);
     }
     (registry, excluded)
