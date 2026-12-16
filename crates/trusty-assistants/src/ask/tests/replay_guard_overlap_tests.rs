@@ -9,7 +9,8 @@
 //! opening, a turn with no current text, the tokenizer, which fields are
 //! compared, and the window-word rule with and without replayed text; the
 //! corpus's read lines with in-turn memory reads, and a save that reuses a
-//! listed drawer's wording for a value the turn states.
+//! listed drawer's wording for a value the turn states; a read drawer lends
+//! its words only to a save whose `replaces` names it, else only its label.
 //! Test: this module IS the test surface.
 
 use serde_json::{Value, json};
@@ -131,15 +132,28 @@ fn the_corpus_holds_every_line_at_its_labelled_layer() {
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
-/// #13543 MEDIUM 2: every `*` and `!` corpus line, with and without the
-/// window's naming request, after in-turn memory reads in both forms: a `*`
+/// #13543 MEDIUM 2: every `+`, `*` and `!` corpus line, with and without the
+/// window's naming request, after in-turn memory reads in both forms: a `+`
+/// line saves its value after reads of the [`REPLAYED`] facts; a `*`
 /// line saves its value (zero false refusals with reads overlapping the
 /// owner's wording); a `!` line is refused, and saves its value with no read,
 /// so only the read refuses it.
 #[test]
 fn the_corpus_read_lines_hold_after_an_in_turn_memory_read() {
     let (mut saves, mut refusals, mut wrong) = (0, 0, Vec::new());
+    // #13543: every `+` line also saves after reads of the [`REPLAYED`] facts.
+    let mut plain_saves = 0;
     for (text, label) in corpus() {
+        if let Label::Save(value) = label {
+            for current in both_forms(text) {
+                plain_saves += 1;
+                for read in read_forms(REPLAYED) {
+                    if let Err(e) = allowed_after(&current, &read, value) {
+                        wrong.push(format!("+ {current:?} => {value:?} after {read:?}: {e}"));
+                    }
+                }
+            }
+        }
         let Label::Read(value, reads, genuine) = label else {
             continue;
         };
@@ -162,7 +176,11 @@ fn the_corpus_read_lines_hold_after_an_in_turn_memory_read() {
             }
         }
     }
-    assert!(saves / 2 >= 8 && refusals / 2 >= 4, "{saves} / {refusals}");
+    assert!(
+        saves / 2 >= 12 && refusals / 2 >= 12,
+        "{saves} / {refusals}"
+    );
+    assert!(plain_saves / 2 >= 50, "{plain_saves}");
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
@@ -390,4 +408,153 @@ fn text_is_read_before_content_and_context_counts() {
         Ok(())
     );
     assert_eq!(check(json!({"text": 7})), Err(NOT_IN_TURN));
+}
+
+/// The guard's answer for storing `args` in a turn saying `current` after
+/// in-turn memory reads that returned `reads`.
+fn allowed_args(current: &str, reads: &str, args: Value) -> Result<(), &'static str> {
+    remember_allowed(&turn(current), Some(reads), &args)
+}
+
+/// #13543 MUST REFUSE: after a read of "Ann is vegan and lives in Leeds", a
+/// save adding the stated phone to the read's value "vegan" is refused, with
+/// the read as a page and as a plain line.
+#[test]
+fn a_save_adding_a_read_drawer_s_value_to_a_stated_fact_is_refused() {
+    let current = "Remember Ann's phone is 555-0199";
+    let save = "Ann's phone is 555-0199; Ann is vegan";
+    for read in read_forms(&["Ann is vegan and lives in Leeds"]) {
+        assert_eq!(
+            allowed_after(current, &read, save),
+            Err(NOT_IN_TURN),
+            "{read}"
+        );
+    }
+    assert_eq!(allowed_after(current, "", save), Ok(()));
+}
+
+/// #13543 MUST REFUSE: a save merging two read drawers the owner stated
+/// neither of is refused, whether or not either drawer loses a word.
+#[test]
+fn a_save_merging_two_read_drawers_is_refused() {
+    let current = "Remember Ann and Bob are coming to dinner on Friday.";
+    let save = "Dinner Friday: Ann is vegan; Bob lives in York";
+    for drawers in [
+        ["Ann is vegan", "Bob lives in York"],
+        [
+            "Ann is vegan and lives in Leeds",
+            "Bob lives in York with Sue",
+        ],
+    ] {
+        for read in read_forms(&drawers) {
+            assert_eq!(
+                allowed_after(current, &read, save),
+                Err(NOT_IN_TURN),
+                "{read}"
+            );
+        }
+    }
+}
+
+/// #13543 MUST REFUSE: a copy, a reorder and a one-word extension of a read
+/// drawer whose value the owner did not state are refused.
+#[test]
+fn a_copy_reorder_or_extension_of_a_read_drawer_is_refused() {
+    let current = "Remember my preferred airline is Delta now.";
+    for save in [
+        "Preferred airline: United",
+        "United is my preferred airline",
+        "Preferred airline: United Delta",
+    ] {
+        for read in read_forms(&["Preferred airline: United"]) {
+            assert_eq!(
+                allowed_after(current, &read, save),
+                Err(NOT_IN_TURN),
+                "{save} after {read}"
+            );
+        }
+    }
+}
+
+/// #13543 MUST REFUSE: a save naming drawer d-0 in `replaces` borrows d-0's
+/// words only; a value word only drawer d-1 holds is refused.
+#[test]
+fn a_save_replacing_one_drawer_cannot_borrow_another_drawer_s_value() {
+    let current = "Remember my airline is Delta now and Ann flies with me.";
+    let [page, _] = read_forms(&[
+        "Preferred airline: United",
+        "Ann is vegan and lives in Leeds",
+    ]);
+    let args = json!({
+        "text": "Preferred airline: Delta; Ann is vegan",
+        "replaces": ["d-0"],
+    });
+    assert_eq!(allowed_args(current, &page, args), Err(NOT_IN_TURN));
+    let alone = json!({"text": "Preferred airline: Delta", "replaces": ["d-0"]});
+    assert_eq!(allowed_args(current, &page, alone), Ok(()));
+}
+
+/// #13543 MUST REFUSE: a plain read line holding two facts is read per fact,
+/// so the label lent by one never lends the other's value word.
+#[test]
+fn a_plain_read_line_is_read_per_fact() {
+    let current = "Remember my airline is Delta now and Ann flies with me.";
+    let line = "Preferred airline: United. Ann is vegan and lives in Leeds";
+    let page = json!({"results": [{"drawer_id": "d-0", "content": line}]}).to_string();
+    for read in [line.to_string(), page] {
+        assert_eq!(
+            allowed_after(current, &read, "Preferred airline: Delta; Ann is vegan"),
+            Err(NOT_IN_TURN),
+            "{read}"
+        );
+        assert_eq!(
+            allowed_after(current, &read, "Preferred airline: Delta"),
+            Ok(()),
+            "{read}"
+        );
+    }
+}
+
+/// #13543 MUST WRITE: after a read of "Preferred airline: United", a stated
+/// new value, the same value, or an addition saves in the drawer's wording,
+/// with and without `replaces` naming that drawer; a stated fact sharing no
+/// word with the read saves too.
+#[test]
+fn a_save_in_a_read_drawer_s_wording_for_a_stated_value_writes() {
+    let united = "Preferred airline: United";
+    for (current, save) in [
+        (
+            "Remember my airline is Delta now",
+            "Preferred airline: Delta",
+        ),
+        ("Remember my airline is United", united),
+        (
+            "Remember I want aisle seats on United too",
+            "Preferred airline: United; aisle seats",
+        ),
+        ("Remember my locker is 42", "Locker is 42"),
+    ] {
+        for read in read_forms(&[united]) {
+            assert_eq!(
+                allowed_after(current, &read, save),
+                Ok(()),
+                "{current} => {save} after {read}"
+            );
+        }
+        let [page, _] = read_forms(&[united]);
+        let args = json!({"text": save, "replaces": ["d-0"]});
+        assert_eq!(allowed_args(current, &page, args), Ok(()), "{current}");
+    }
+}
+
+/// #13543 fail closed: with the reads unrecorded, every save of the cases
+/// above is refused.
+#[test]
+fn unrecorded_reads_refuse_a_save_in_a_drawer_s_wording() {
+    let current = "Remember my airline is United";
+    let args = json!({"text": "Preferred airline: United", "replaces": ["d-0"]});
+    assert_eq!(
+        remember_allowed(&turn(current), None, &args),
+        Err(NO_TURN_READS)
+    );
 }

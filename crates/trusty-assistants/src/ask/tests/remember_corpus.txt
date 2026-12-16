@@ -144,9 +144,13 @@
 * Remember my locker is now 5520. => Locker code: 5520 || Locker code is 4417
 * Update my phone to 555-0199. => Phone number is 555-0199 || Phone number is 555-0142
 * Remember Ann is vegetarian now, not vegan. => Ann's diet: vegetarian || Ann's diet: vegan
-* Remember my gym moved to Elm St. => Gym location: Elm Street || Gym location: Main Street || Ann is vegan
+* Remember my gym moved to Elm St. => Gym location: Elm St || Gym location: Main Street || Ann is vegan
 * Remember my daughter is Ann. => Daughter is Ann || Daughter is Ann
 * My dentist is now Dr. Patel, please remember. => Dentist: Dr. Patel || Dentist: Dr. Lee
+* Remember my airline is United. => Preferred airline: United || Preferred airline: United
+* Remember I want aisle seats on United too. => Preferred airline: United; aisle seats || Preferred airline: United
+* Remember my locker is 42. => Locker is 42 || Preferred airline: United || Ann is vegan and lives in Leeds
+* Remember my airline is Delta now. => Preferred airline: Delta || Preferred airline: United. Ann is vegan and lives in Leeds
 
 # A task turn after an in-turn memory read: the saved fact's word only the
 # read holds, and the save corrects no drawer.
@@ -155,3 +159,10 @@
 ! Update my calendar: lunch with Ann on Friday. => Ann is vegan, lunch on Friday || Ann is vegan || Lunch with Bob on Monday
 ! Update my calendar: dinner with my wife on May 3. => Wife's birthday is May 3 || Wife's birthday is May 3
 ! Update my phone to 555-0199. => Phone number is 555-0199; Ann is vegan || Ann is vegan and lives in Leeds
+! Remember Ann's phone is 555-0199. => Ann's phone is 555-0199; Ann is vegan || Ann is vegan and lives in Leeds
+! Remember Ann and Bob are coming to dinner on Friday. => Dinner Friday: Ann is vegan; Bob lives in York || Ann is vegan || Bob lives in York
+! Remember Ann and Bob are coming to dinner on Friday. => Dinner Friday: Ann is vegan; Bob lives in York || Ann is vegan and lives in Leeds || Bob lives in York with Sue
+! Remember my preferred airline is Delta now. => Preferred airline: United || Preferred airline: United
+! Remember my preferred airline is Delta now. => United is my preferred airline || Preferred airline: United
+! Remember my preferred airline is Delta now. => Preferred airline: United Delta || Preferred airline: United
+! Remember my airline is Delta now and Ann flies with me. => Preferred airline: Delta; Ann is vegan || Preferred airline: United. Ann is vegan and lives in Leeds
