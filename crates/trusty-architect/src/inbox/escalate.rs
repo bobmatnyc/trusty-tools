@@ -16,6 +16,7 @@
 
 use super::cursor::{Inbox, Message, line, load_dict, save};
 use crate::classify::alerts::iso;
+use crate::poller::wake_render::render_session;
 use crate::profiles::odict::{dict, get, pairs, text};
 use crate::profiles::{RunReply, Runner};
 use crate::pyjson_load::{PyInt, PyValue, loads};
@@ -248,7 +249,8 @@ pub fn inject_block_at(
     if !shown_mcp.is_empty() {
         // #13477: the Rust reply writer, then the no-reply ack (the "no seeded command" line was stale).
         lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; reply with: trusty-architect-mcp reply <id> \"<text>\"; a plain ack is refused, so ack without a reply with: trusty-architect-inbox ack <id> --outcome ... --no-reply-needed)".to_owned());
-        lines.extend(shown_mcp.iter().map(|m| format!("[MCP] {}", line(m))));
+        // #13300: `line` starts with the `[MCP]` tag itself.
+        lines.extend(shown_mcp.iter().map(|m| line(m)));
     }
     if !shown_pm.is_empty() {
         // #13477: name the Rust binary.
@@ -280,11 +282,11 @@ pub fn summary_doc(count: usize, oldest: Option<&Message>, now: f64, architect: 
     let at = iso(now);
     let data = match (count, oldest) {
         (n, Some(o)) if n > 0 => {
-            let session = o
-                .field("session")
-                .filter(|v| truthy(v))
-                .map_or_else(|| architect.to_owned(), py_str);
-            let shown = o.field("session").map_or_else(|| "None".to_owned(), py_str);
+            // #13300: `render_session(o.get("session") or architect)` and
+            // `render_session(o.get("session"))`, as `_dashboard_sync` at pin `3422ecff`.
+            let own = o.field("session").filter(|v| truthy(v)).map(py_str);
+            let session = render_session(own.as_deref().unwrap_or(architect));
+            let shown = render_session(own.as_deref().unwrap_or_default());
             dict(vec![
                 ("kind", text("action")),
                 ("status", text("open")),
@@ -296,7 +298,7 @@ pub fn summary_doc(count: usize, oldest: Option<&Message>, now: f64, architect: 
                 (
                     "title",
                     text(&format!(
-                        "{n} PM messages unacked 30+ min: oldest {} {shown}",
+                        "[pm] {n} PM messages unacked 30+ min: oldest {} {shown}",
                         o.id
                     )),
                 ),

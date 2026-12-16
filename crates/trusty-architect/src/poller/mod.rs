@@ -85,7 +85,8 @@ mod triage;
 pub mod triage_rules;
 pub mod user_state;
 mod wake;
-mod wake_render; // #13300: architect_panel.py's shared-render rules.
+// #13300: architect_panel.py's shared-render rules; inbox/cursor.rs renders with them too.
+pub(crate) mod wake_render;
 pub mod watchdog;
 mod windows;
 pub mod zone;
