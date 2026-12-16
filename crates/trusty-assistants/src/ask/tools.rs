@@ -422,7 +422,7 @@ pub fn build_registry_bound(
     turn: AboutTurn,
     session: &str,
 ) -> AskTools {
-    build_registry_with(home, set, binding, turn, session, true)
+    build_registry_with(home, set, binding, turn, session, true, None)
 }
 
 /// [`build_registry_bound`] with no approved-write wrapper: each write tool
@@ -438,18 +438,23 @@ pub(crate) fn build_registry_direct(
     turn: AboutTurn,
     session: &str,
 ) -> AskTools {
-    build_registry_with(home, set, binding, turn, session, false)
+    build_registry_with(home, set, binding, turn, session, false, None)
 }
 
 /// The builder behind [`build_registry_bound`] and [`build_registry_direct`];
 /// `gate_writes` puts the outside writes behind [`approved_write::wrap`].
-fn build_registry_with(
+/// #13633: `search_pin` is the `--index` the loaded set spawned trusty-search
+/// with ([`search_scope::pin_from_servers`]); the two builders above pass
+/// `None`, so their trusty-search reads refuse every call.
+/// Test: `super::tests::search_scope_tests::engine::an_ask_spawned_with_an_index_flag_reaches_only_that_index`.
+pub(crate) fn build_registry_with(
     home: &AssistantHome,
     set: &McpToolSet,
     binding: SharedBinding,
     turn: AboutTurn,
     session: &str,
     gate_writes: bool,
+    search_pin: Option<String>,
 ) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
@@ -475,8 +480,9 @@ fn build_registry_with(
     let own_for_writes = own.clone();
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
-    let (mut registry, excluded) =
-        read_only_view_with_slack(&scratch, &loaded, &binding, assistant, own, slack);
+    let (mut registry, excluded) = read_only_view_with_slack(
+        &scratch, &loaded, &binding, assistant, own, slack, search_pin,
+    );
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #13437: read-only native task lists; the viewer is fixed here, never by the
     // model, and a turn off the owner channel has none, so every call is refused.
@@ -725,12 +731,15 @@ pub(crate) fn read_only_view(
         assistant,
         own,
         SlackReadScope::Unrestricted,
+        None,
     )
 }
 
 /// The allowlisted subset of `scratch`, with the Slack reads held to `slack`,
 /// the instance's `[slack_read]` channel allowlist (#13538). The test-only
-/// `read_only_view` calls it with every channel admitted.
+/// `read_only_view` calls it with every channel admitted and no search pin.
+/// #13633: the trusty-search reads are held to `search_pin`; `None` refuses
+/// every one.
 /// Test: `super::tests::slack_allowlist_tests::a_channel_off_the_list_is_refused_before_any_slack_call`,
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
 pub(crate) fn read_only_view_with_slack(
@@ -740,6 +749,7 @@ pub(crate) fn read_only_view_with_slack(
     assistant: &str,
     own: Result<String, String>,
     slack: SlackReadScope,
+    search_pin: Option<String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
     let (kept, slack) = slack_read::wrap(scratch, kept, slack);
@@ -747,7 +757,7 @@ pub(crate) fn read_only_view_with_slack(
     let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
     let (kept, memory) = memory_read::wrap(scratch, kept, own);
     // #13633: no trusty-search read names another assistant's index.
-    let (plain, search) = search_scope::wrap(scratch, kept);
+    let (plain, search) = search_scope::wrap(scratch, kept, search_pin);
     let mut registry = scratch.gated(&plain);
     for tool in slack
         .into_iter()

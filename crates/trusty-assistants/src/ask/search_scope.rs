@@ -12,50 +12,85 @@
 //! [`SearchScopeTool`]. It refuses, before the call, any `index_id` other
 //! than the pin, any `project`, any other index-selecting argument and any
 //! arguments it cannot read. Accepted arguments are forwarded unchanged.
-//! The pin is read from the `index_id` note `trusty-search serve --index`
-//! writes into each schema; with no note, every explicit `index_id` is
-//! refused.
+//! The pin is the `--index` value in the server's spawn arguments in the
+//! ask's own `servers.toml` ([`pin_from_servers`]), never text the server
+//! advertises. With no pin, every call is refused: an unpinned server
+//! sweeps or lists every index for a call that names none.
 //! Test: `crate::ask::tests::search_scope_tests` — the whole module.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+use trusty_mcp::config::McpConfigFile;
+use trusty_mcp::config::McpTransport;
 
 /// The `servers.toml` name of the trusty-search MCP server.
 pub const SEARCH_SERVER: &str = "trusty-search";
 
-/// The text before the pinned id in a pinned server's `index_id` note.
-const PIN_MARKER: &str = "pinned project index ('";
-
-/// The pinned index a `trusty-search serve` schema advertises, if any.
+/// The index `trusty-search serve` is pinned to by the MCP config at `path`.
 ///
-/// What: the id quoted after [`PIN_MARKER`] in the `index_id` property
-/// description; `None` when the note is absent or the id is empty.
-/// Test: `crate::ask::tests::search_scope_tests::the_pinned_index_or_no_index_passes_unchanged`,
-/// `crate::ask::tests::search_scope_tests::an_explicit_index_is_refused_when_the_server_advertises_no_pin`.
-fn pinned_in(schema: &Value) -> Option<String> {
-    let note =
-        schema["function"]["parameters"]["properties"]["index_id"]["description"].as_str()?;
-    let (_, tail) = note.split_once(PIN_MARKER)?;
-    let (id, _) = tail.split_once("')")?;
-    (!id.is_empty()).then(|| id.to_string())
+/// Why: #13633 M2 — the pin must come from a source ta controls: the spawn
+/// arguments the ask's own config gives the server, not its tool text.
+/// What: the one [`SEARCH_SERVER`] entry's stdio `args`, read by
+/// [`pin_from_args`]. A missing or unparsable file, no entry, two entries,
+/// or a non-stdio transport is `None`. `TRUSTY_INDEX` is not read: `None`
+/// refuses every call, so a pin set only there is fail-closed.
+/// Test: `crate::ask::tests::search_scope_tests::the_pin_is_read_from_the_spawn_arguments`.
+pub(crate) fn pin_from_servers(path: &Path) -> Option<String> {
+    let file = McpConfigFile::load(path).ok()?;
+    let mut entries = file.servers.iter().filter(|s| s.name == SEARCH_SERVER);
+    let (Some(server), None) = (entries.next(), entries.next()) else {
+        return None;
+    };
+    match &server.transport {
+        McpTransport::Stdio { args, .. } => pin_from_args(args),
+        _ => None,
+    }
+}
+
+/// The one non-empty `--index <id>`, `--index=<id>` or `-i <id>` in `args`.
+///
+/// What: no flag, a flag with no value, an empty id, or more than one flag
+/// is `None`; trusty-search reads an empty `--index` as no pin.
+/// Test: `crate::ask::tests::search_scope_tests::the_pin_is_read_from_the_spawn_arguments`.
+fn pin_from_args(args: &[String]) -> Option<String> {
+    let mut pins = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--index" || arg == "-i" {
+            pins.push(rest.next()?.clone());
+        } else if let Some(id) = arg.strip_prefix("--index=") {
+            pins.push(id.to_string());
+        }
+    }
+    match pins.as_slice() {
+        [id] if !id.is_empty() => Some(id.clone()),
+        _ => None,
+    }
 }
 
 /// Why `args` may not be forwarded, or `None` when they may.
 ///
 /// Why: #13633 — an explicit `index_id` or a `project` overrides the pin on
 /// the server, so the ask must refuse it; it never rewrites the target.
-/// What: arguments that are not an object (null reads as none), a `project`,
-/// any other key naming an index or project, and an `index_id` that is not
-/// a string equal to `pinned` are refused. An absent or empty `index_id`
+/// What: with no `pinned`, every call is refused (#13633 M1). Otherwise
+/// arguments that are not an object (null reads as none), a `project`, any
+/// other key naming an index or project, and an `index_id` that is not a
+/// string equal to `pinned` are refused. An absent or empty `index_id`
 /// passes: the server resolves it to the pin.
 /// Test: `crate::ask::tests::search_scope_tests::another_assistants_index_is_refused_and_nothing_is_forwarded`,
 /// `crate::ask::tests::search_scope_tests::a_project_argument_is_refused_and_nothing_is_forwarded`,
-/// `crate::ask::tests::search_scope_tests::malformed_arguments_are_refused_not_forwarded`.
+/// `crate::ask::tests::search_scope_tests::malformed_arguments_are_refused_not_forwarded`,
+/// `crate::ask::tests::search_scope_tests::every_search_is_refused_when_no_pin_is_configured`.
 fn refusal(pinned: Option<&str>, args: &Value) -> Option<String> {
+    // #13633 M1: an unpinned server sweeps every index; fail closed.
+    let Some(pinned) = pinned else {
+        return Some("this assistant's search server is not pinned to one index".into());
+    };
     let map = match args {
         Value::Null => return None,
         Value::Object(map) => map,
@@ -72,18 +107,40 @@ fn refusal(pinned: Option<&str>, args: &Value) -> Option<String> {
     }
     match map.get("index_id") {
         None | Some(Value::Null) => None,
-        Some(Value::String(id)) if id.is_empty() || Some(id.as_str()) == pinned => None,
+        Some(Value::String(id)) if id.is_empty() || id == pinned => None,
         Some(other) => Some(format!(
             "index {other} is not this assistant's; omit `index_id` to search its own index"
         )),
     }
 }
 
+/// `schema` without the `project` parameter, which every call refuses.
+/// Test: `crate::ask::tests::search_scope_tests::the_offered_schema_does_not_advertise_project`.
+fn without_project(mut schema: Value) -> Value {
+    // #13633 L1: offer the model no argument the check always refuses.
+    let parameters = schema
+        .get_mut("function")
+        .and_then(|f| f.get_mut("parameters"))
+        .and_then(Value::as_object_mut);
+    if let Some(parameters) = parameters {
+        if let Some(properties) = parameters
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+        {
+            properties.remove("project");
+        }
+        if let Some(required) = parameters.get_mut("required").and_then(Value::as_array_mut) {
+            required.retain(|r| r.as_str() != Some("project"));
+        }
+    }
+    schema
+}
+
 /// One trusty-search read held to the pinned index.
 pub struct SearchScopeTool {
     name: String,
     schema: Value,
-    /// The pinned index the server advertises, if any.
+    /// The pinned index from the spawn arguments; `None` refuses every call.
     pinned: Arc<Option<String>>,
     /// The real trusty-search read tools.
     inner: Arc<ToolRegistry>,
@@ -117,28 +174,25 @@ impl ToolExecutor for SearchScopeTool {
 ///
 /// Why: #13633 — no trusty-search tool reaches an ask unwrapped.
 /// What: every `kept` name of [`SEARCH_SERVER`] becomes a [`SearchScopeTool`]
-/// over a registry of the real tools from `scratch`, all sharing the pin read
-/// from the first schema that advertises one; a tool with no schema in
-/// `scratch` is dropped.
-/// Test: `crate::ask::tests::search_scope_tests::another_assistants_index_is_refused_and_nothing_is_forwarded`.
+/// over a registry of the real tools from `scratch`, all sharing `pinned`
+/// (from [`pin_from_servers`]) and offered without `project`; a tool with no
+/// schema in `scratch` is dropped.
+/// Test: `crate::ask::tests::search_scope_tests::another_assistants_index_is_refused_and_nothing_is_forwarded`,
+/// `crate::ask::tests::search_scope_tests::the_advertised_description_has_no_effect`.
 pub(crate) fn wrap(
     scratch: &ToolRegistry,
     kept: Vec<String>,
+    pinned: Option<String>,
 ) -> (Vec<String>, Vec<Arc<dyn ToolExecutor>>) {
     let prefix = composed_name(SEARCH_SERVER, "");
     let (search, plain): (Vec<String>, Vec<String>) =
         kept.into_iter().partition(|name| name.starts_with(&prefix));
-    let pinned = Arc::new(
-        search
-            .iter()
-            .filter_map(|name| scratch.schema_for(name))
-            .find_map(|schema| pinned_in(&schema)),
-    );
+    let pinned = Arc::new(pinned);
     let inner = Arc::new(scratch.gated(&search));
     let wrapped = search
         .into_iter()
         .filter_map(|name| {
-            let schema = scratch.schema_for(&name)?;
+            let schema = without_project(scratch.schema_for(&name)?);
             let tool: Arc<dyn ToolExecutor> = Arc::new(SearchScopeTool {
                 name,
                 schema,

@@ -20,7 +20,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::calendar::CALENDAR_TOOL_NAME;
@@ -39,12 +38,13 @@ use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::propose_handoff::PROPOSE_HANDOFF_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
+use super::shared_mcp::LoadedMcp;
 use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
 use super::threads::Origin;
 use super::tools::google_create::{DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME};
 use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
-use super::tools::{AskTools, build_registry_bound, is_read_only};
+use super::tools::{AskTools, build_registry_with, is_read_only};
 use super::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 use crate::agents::FALLBACK_MODEL;
 use crate::assistants::AssistantHome;
@@ -573,10 +573,11 @@ impl super::AskEngine {
 
     /// This ask's registry, built through the gate with this ask's facts.
     ///
-    /// What: [`build_registry_bound`] over the engine's binding, else the
-    /// home's own [`ConfigAccountBinding`], as `build_registry` does.
+    /// What: `build_registry_bound`'s registry over the engine's binding, else
+    /// the home's own [`ConfigAccountBinding`], as `build_registry` does.
+    /// #13633: its trusty-search reads are held to `mcp`'s spawn pin.
     /// Test: `super::tests::about_me_tests::about_me_reports_the_asks_model_and_turn`.
-    pub(super) fn ask_tools(&self, mcp: &McpToolSet, limits: &AskLimits) -> AskTools {
+    pub(super) fn ask_tools(&self, mcp: &LoadedMcp, limits: &AskLimits) -> AskTools {
         let binding: SharedBinding = match &self.account_binding {
             Some(binding) => Arc::clone(binding),
             None => Arc::new(ConfigAccountBinding::for_home(&self.home)),
@@ -590,6 +591,16 @@ impl super::AskEngine {
             thread_origin: self.thread.as_ref().map(|t| t.origin),
         };
         // #12832: `save_markdown` writes into this ask's own file store.
-        build_registry_bound(&self.home, mcp, binding, turn, &self.file_session())
+        // #13633: trusty-search held to the pin the set was spawned with.
+        let pin = mcp.search_pin().map(str::to_string);
+        build_registry_with(
+            &self.home,
+            mcp,
+            binding,
+            turn,
+            &self.file_session(),
+            true,
+            pin,
+        )
     }
 }

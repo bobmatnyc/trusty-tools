@@ -95,6 +95,8 @@ fn view(scope: SlackReadScope, tools: &[&str]) -> (ToolRegistry, Log) {
         "izzie",
         Ok("izzie".into()),
         scope,
+        // #13633: no trusty-search tool in this view.
+        None,
     );
     (view.0, calls)
 }
