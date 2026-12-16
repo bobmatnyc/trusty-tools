@@ -177,6 +177,7 @@ If `trusty-summarizer` is absent or says `worker_missing`, read the file directl
   when resuming.
 - Store decisions and findings after completion. Each agent defines its own
   storage triggers: anti-patterns, best practices, project constraints.
+- Never write or cite `MEMORY.md` or static memory; facts go to the PM.
 
 ## Native-First Connector Routing
 
