@@ -11,3 +11,4 @@ Fixed
   `tags` and `room` must be short single-token labels; and a `replaces` id must
   come from a read in the same turn and be the save's own slot or a text the
   owner typed, so a drawer that was merely listed is never deleted.
+  An approval word alone (`yes`, `approve`, `yes <id>`) never sources a save.

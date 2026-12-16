@@ -390,3 +390,22 @@ async fn a_refused_save_is_never_reported_as_saved() {
     assert!(!saved(&results[0]), "{results:?}");
     assert!(answer.contains("Not saved:"), "{answer}");
 }
+
+/// #13543: an approval word alone carries no fact, so it never sources a save;
+/// the same word inside a real request still does.
+#[tokio::test]
+async fn an_approval_word_alone_never_sources_a_save() {
+    let call = [remember(json!({"text": "yes"}))];
+    for question in ["yes", "Yes.", "approve", "yes wa-1234567890"] {
+        let (fixture, results) = run(question, &call, &[]).await;
+        assert!(
+            fixture.texts().is_empty(),
+            "{question}: {:?}",
+            fixture.texts()
+        );
+        assert!(results.iter().all(|r| !saved(r)), "{question}: {results:?}");
+    }
+    let (fixture, results) = run("Remember yes", &call, &[]).await;
+    assert_eq!(fixture.texts(), ["yes"]);
+    assert!(saved(&results[0]), "{results:?}");
+}

@@ -375,6 +375,26 @@ pub fn is_yes(text: &str, id: &str) -> bool {
     }
 }
 
+/// Whether `text` is an approval word alone: `yes`, `y`, `ok`, `approve` or
+/// `approved`, or `yes` plus one action id.
+///
+/// Why: #13543 — an approval message grants a proposed action; it carries no
+/// fact to save, so it must never become the quoted source of a memory save.
+/// What: trimmed, one trailing `.` or `!` dropped, compared case-insensitively;
+/// the id form is `yes` plus one token with a digit, as the engine's ids have.
+/// Test: `crate::ask::tests::remember_source_tests::an_approval_word_alone_never_sources_a_save`.
+pub(crate) fn is_approval_word(text: &str) -> bool {
+    let text = text.trim();
+    let text = text.strip_suffix(['.', '!']).unwrap_or(text).trim_end();
+    let lower = text.to_lowercase();
+    let mut words = lower.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("yes" | "y" | "ok" | "approve" | "approved"), None, _) => true,
+        (Some("yes"), Some(id), None) => id.bytes().any(|b| b.is_ascii_digit()),
+        _ => false,
+    }
+}
+
 /// The owner's texts in `turn`'s thread, oldest first, then
 /// `turn.owner_text`, each without [`WINDOW_NAME_REQUEST`].
 ///

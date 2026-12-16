@@ -839,7 +839,12 @@ pub(crate) fn turn_for(
         ),
     };
     // #13543: the owner's words of this turn, a thread ask's included.
-    let turn = turn.with_current_text(question);
+    // An approval word alone holds none: it carries no fact a save may quote.
+    let turn = if owner_turns::is_approval_word(owner_turns::owner_part(question)) {
+        turn
+    } else {
+        turn.with_current_text(question)
+    };
     // #12453 control 5: kept for the audit line only.
     let turn = turn.with_origin(origin);
     // #12453: an ask from the MCP surface, a non-owner console ask or an older client is not the owner's.
