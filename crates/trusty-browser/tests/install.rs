@@ -54,8 +54,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #13486: timing.js holds the page_timing observer, which pages.js wires in and worker.js cancels when the
 /// link drops;
 /// #13580: netcapture.js holds the page_capture_network capture, which pages.js wires in and worker.js
-/// cancels when the link drops, and (review round) its redaction mirrors the broker's.
-const EMBEDDED_SIGNATURE: &str = "29e27b8dd99a0b8af1b3d4e0de48b7422b453f2a62f9d418b2030d73e640db9f";
+/// cancels when the link drops, and (review round) its redaction mirrors the broker's; (fix3) an unnamed
+/// read-op exception names `worker_exception` and a capture always ends its debugger turn.
+const EMBEDDED_SIGNATURE: &str = "1cce8dcc2e412eef454ad62a283e989f5fa73b34a35e9a71e2480ea07bb6b6ea";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

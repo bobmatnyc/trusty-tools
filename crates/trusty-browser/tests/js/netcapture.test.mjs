@@ -43,28 +43,39 @@ function traffic(fire) {
 
 // The real pages.js command table over a fake Chrome that records every debugger call and fires `events` once the
 //   tab's auto-attach is on.
-function worker({busy = false, failEnable = false, events = traffic, bodies = {}, hang = false, timeout = setTimeout} = {}) {
+// #13580 fix3: `reject(target, method)` makes Chrome's promise reject with its own text (which can carry a URL);
+//   `invalid(target, method)` throws synchronously, as Chrome's argument check does ("Error in invocation of ...").
+function worker({busy = false, failEnable = false, events = traffic, bodies = {}, hang = false, timeout = setTimeout,
+  reject = () => false, invalid = () => false} = {}) {
   const calls = [];
   const listeners = {event:new Set(), detach:new Set()};
   const fire = (...args) => { for (const fn of listeners.event) fn(...args); };
   const hook = set => ({addListener:fn => set.add(fn), removeListener:fn => set.delete(fn)});
+  async function answer(target, method, params) {
+    calls.push(["cdp", method, target.sessionId ?? null, params]);
+    if (reject(target, method)) throw new Error(`Cannot access contents of url "https://secret.example.test/${CANARY}"`);
+    if (failEnable && method === "Network.enable" && !target.sessionId) throw new Error("boom");
+    if (method === "Target.setAutoAttach" && !target.sessionId && params.autoAttach) {
+      setTimeout(() => events(fire), 0);
+    }
+    if (method === "Network.getResponseBody") {
+      if (hang) return new Promise(() => {});
+      const body = bodies[params.requestId] ?? JSON.stringify({rates:[1, 2], auth:{password:CANARY}});
+      return {body, base64Encoded:false};
+    }
+    return {};
+  }
   const chrome = {
     tabs:{get:async id => ({id})},
     debugger:{
       attach:async ({tabId}) => { calls.push(["attach", tabId]); if (busy) throw new Error("Cannot attach to this target"); },
       detach:async ({tabId}) => { calls.push(["detach", tabId]); },
-      sendCommand:async (target, method, params) => {
-        calls.push(["cdp", method, target.sessionId ?? null, params]);
-        if (failEnable && method === "Network.enable" && !target.sessionId) throw new Error("boom");
-        if (method === "Target.setAutoAttach" && !target.sessionId && params.autoAttach) {
-          setTimeout(() => events(fire), 0);
+      // MV3: a Promise when no callback is passed, but an argument Chrome's schema refuses throws before any Promise.
+      sendCommand:(target, method, params) => {
+        if (invalid(target, method)) {
+          throw new TypeError("Error in invocation of debugger.sendCommand(debugger.DebuggerSession target, string method)");
         }
-        if (method === "Network.getResponseBody") {
-          if (hang) return new Promise(() => {});
-          const body = bodies[params.requestId] ?? JSON.stringify({rates:[1, 2], auth:{password:CANARY}});
-          return {body, base64Encoded:false};
-        }
-        return {};
+        return answer(target, method, params);
       },
       onEvent:hook(listeners.event), onDetach:hook(listeners.detach),
     },
@@ -497,4 +508,44 @@ test("R8: a value the JWT pass masked gains no stray bracket", () => {
   assert.equal(cap.scrubText(`password=${JWT}`), "password=[REDACTED]");
   assert.equal(cap.scrubText("password=[REDACTED]&n=1"), "password=[REDACTED]&n=1");
   assert.equal(cap.scrubText("token:\nTV-13580"), "token:\n[REDACTED]");
+});
+
+// #13580 fix3: the live capture answered a bare BrowserDisconnected and the worker then stopped answering. Each
+//   test below failed before the fix.
+test("an unexpected exception in a read op names worker_exception and its site, never a bare BrowserDisconnected", async () => {
+  const w = worker({reject:(target, method) => method === "Target.setAutoAttach" && !target.sessionId});
+  const reply = await w.capture({});
+  const text = JSON.stringify(reply);
+  assert.deepEqual(reply, {id:"c1", ok:false, error:"BrowserDisconnected", tab:7, reason:"worker_exception",
+    site:"netcapture.auto_attach"}, text);
+  assert.ok(!text.includes("secret.example.test") && !text.includes(CANARY), text);
+  // Any other read op's unexpected exception names the op; Chrome's text, which can carry a URL, never goes out.
+  const other = plain(w.cmds.failure({id:"r1", op:"page_read"}, new Error(`no frame at https://x.test/${CANARY}`)));
+  assert.deepEqual(other, {id:"r1", ok:false, error:"BrowserDisconnected", reason:"worker_exception", site:"page_read"});
+});
+
+test("a teardown command Chrome throws on synchronously still ends the tab's turn and removes the listeners", async () => {
+  const w = worker({invalid:(target, method) => target.sessionId === "S1" && method === "Network.disable"});
+  const reply = await w.capture({});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.equal(w.calls.filter(([k]) => k === "detach").length, 1, "the turn was never released");
+  assert.equal(w.listeners.event.size + w.listeners.detach.size, 0);
+  // The tab's next capture takes its turn at once instead of waiting out a turn that never ends.
+  const started = Date.now();
+  const again = await w.capture({});
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.ok(Date.now() - started < 1500, `the next capture waited ${Date.now() - started} ms for the turn`);
+  await w.ctx.TrustyNetCapture.cancelAll(); // frees the unfetched buffers and their timers
+});
+
+test("the detach watch is removed once no capture runs, after a refusal too", async () => {
+  const w = worker();
+  const original = w.chrome.debugger.detach;
+  assert.equal((await w.capture({})).ok, true);
+  assert.equal(w.chrome.debugger.detach, original, "the detach wrapper outlived the capture");
+  const busy = worker({busy:true});
+  const before = busy.chrome.debugger.detach;
+  assert.equal((await busy.capture({})).error, "DebuggerBusy");
+  assert.equal(busy.chrome.debugger.detach, before, "the detach wrapper outlived a refused claim");
+  await w.ctx.TrustyNetCapture.cancelAll();
 });

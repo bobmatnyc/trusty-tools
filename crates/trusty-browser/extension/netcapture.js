@@ -205,6 +205,7 @@ globalThis.TrustyNetCapture = (() => {
   const within = (promise, ms) => Promise.race([promise, new Promise(done => setTimeout(done, ms))]);
   // #13580 C4: Chrome fires no onDetach when this extension detaches a tab itself (another command's claim clearing
   //   what it took for a leftover, an emulation reset), so a running capture watches our own detaches of its tab.
+  //   #13580 fix3: the watch is put back to Chrome's own detach once no capture runs.
   function watchDetach() {
     const api = chrome.debugger;
     if (api.detach?.netcapWatched) return;
@@ -213,8 +214,12 @@ globalThis.TrustyNetCapture = (() => {
       for (const run of running) if (run.tab === target?.tabId) run.lost = true;
       return real.call(this, target, ...rest);
     };
-    watched.netcapWatched = true;
+    Object.assign(watched, {netcapWatched:true, netcapReal:real});
     api.detach = watched;
+  }
+  function unwatchDetach() {
+    const api = chrome.debugger;
+    if (running.size === 0 && api.detach?.netcapWatched) api.detach = api.detach.netcapReal;
   }
 
   // One entry as the contract shapes it, from what the events recorded.
@@ -230,26 +235,42 @@ globalThis.TrustyNetCapture = (() => {
   }
   // Why: the page's own traffic, as the page made it, with no request of ours (DOC-97 7.4).
   // What: see the file header. Returns {capture, entries, truncated}; the entries stay here for `fetch`.
+  //   #13580 fix3: an exception no step named is BrowserDisconnected with reason `worker_exception` and the
+  //   step it left in `site` (`netcapture.<step>`), never Chrome's text.
   // Test: tests/js/netcapture.test.mjs `a capture records the tab and a child iframe and detaches`,
-  //   `the debugger is released on every exit path`, `a busy debugger is DebuggerBusy, not a hang`.
+  //   `the debugger is released on every exit path`, `a busy debugger is DebuggerBusy, not a hang`,
+  //   `an unexpected exception in a read op names worker_exception and its site, never a bare BrowserDisconnected`,
+  //   `a teardown command Chrome throws on synchronously still ends the tab's turn and removes the listeners`,
+  //   `the detach watch is removed once no capture runs, after a refusal too`.
   async function capture(req, deps) {
+    let step = "probe";
+    try { return await record(req, deps, now => { step = now; }); } catch (error) {
+      if (error?.fields) throw error;
+      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"worker_exception", site:`netcapture.${step}`});
+    }
+  }
+  async function record(req, deps, at) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     if (req.document === null) throw changed(await deps.probe(req.tab));
     const first = await deps.probe(req.tab);
     if (!first.access || first.document !== req.document) throw changed(first);
     if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
-    watchDetach();
+    at("claim");
     const turn = await deps.claim(req.tab);
     const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
-    running.add(run);
     const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
     const state = {dropped:0, budget:0, base:null, last:Date.now(), loaded:false, detached:false, page:false,
       ended:false, closed:false};
     // #13580 C1: entries whose body read has not settled; past the wait each is marked, never left silently null.
     const reads = new Set();
     const unread = e => { e.body_skipped = "unavailable"; e.body_truncated = true; };
-    const cdp = (method, params = {}, sessionId) =>
-      chrome.debugger.sendCommand(sessionId ? {tabId, sessionId} : {tabId}, method, params);
+    // #13580 fix3: an argument Chrome's schema refuses throws before any Promise exists; as a rejection, every
+    //   `.catch` and `quiet` below sees it, so teardown always reaches the turn's release.
+    const cdp = (method, params = {}, sessionId) => {
+      try {
+        return chrome.debugger.sendCommand(sessionId ? {tabId, sessionId} : {tabId}, method, params);
+      } catch (error) { return Promise.reject(error); }
+    };
     const filtered = url => req.url_filter !== null && !url.split(/[?#]/)[0].includes(req.url_filter);
     const since = t => (state.base === null ? 0 : (t - state.base) * 1000);
     const inFlight = () => [...byKey.values()].some(e => !e.done);
@@ -332,14 +353,20 @@ globalThis.TrustyNetCapture = (() => {
       }
     }
     const onDetach = source => { if (source.tabId === tabId) state.detached = true; };
-    chrome.debugger.onEvent.addListener(onEvent);
-    chrome.debugger.onDetach.addListener(onDetach);
     const deadline = Date.now() + req.window_ms;
     try {
+      // #13580 fix3: registered inside the try, so the finally below undoes each one on every exit path.
+      running.add(run);
+      watchDetach();
+      chrome.debugger.onEvent.addListener(onEvent);
+      chrome.debugger.onDetach.addListener(onDetach);
+      at("enable");
       await cdp("Network.enable", {});
-      if (req.reload || req.until === "navigation") { await cdp("Page.enable", {}); state.page = true; }
+      if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
+      at("auto_attach");
       await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
-      if (req.reload) { state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      if (req.reload) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      at("record");
       for (;;) {
         const now = Date.now();
         if (now >= deadline || run.stopped || state.detached || run.lost) break;
@@ -348,30 +375,35 @@ globalThis.TrustyNetCapture = (() => {
         await new Promise(done => setTimeout(done, STEP));
       }
       state.ended = true;
+      at("bodies");
       await within(Promise.allSettled(pending), BODY_WAIT);
       state.closed = true;
       for (const e of reads) unread(e);
     } finally {
       state.ended = state.closed = true;
-      chrome.debugger.onEvent.removeListener(onEvent);
-      chrome.debugger.onDetach.removeListener(onDetach);
-      running.delete(run);
-      // #13580 C4: an attachment another command replaced is not ours to tear down or detach.
-      if (!state.detached && !run.lost) {
-        const quiet = p => within(p.catch(() => {}), 1000);
-        await Promise.all([...sessions.keys()].map(async sessionId => {
-          await quiet(cdp("Network.disable", {}, sessionId));
-          await quiet(cdp("Target.detachFromTarget", {sessionId}));
-        }));
-        await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
-        await quiet(cdp("Network.disable", {}));
-        if (state.page) await quiet(cdp("Page.disable", {}));
-      }
-      await turn.release(turn.own && !run.lost);
+      // #13580 fix3: the turn ends even when a teardown step throws, or every later command on the tab waits on it.
+      try {
+        chrome.debugger.onEvent.removeListener(onEvent);
+        chrome.debugger.onDetach.removeListener(onDetach);
+        running.delete(run);
+        unwatchDetach();
+        // #13580 C4: an attachment another command replaced is not ours to tear down or detach.
+        if (!state.detached && !run.lost) {
+          const quiet = p => within(p.catch(() => {}), 1000);
+          await Promise.all([...sessions.keys()].map(async sessionId => {
+            await quiet(cdp("Network.disable", {}, sessionId));
+            await quiet(cdp("Target.detachFromTarget", {sessionId}));
+          }));
+          await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
+          await quiet(cdp("Network.disable", {}));
+          if (state.page) await quiet(cdp("Page.disable", {}));
+        }
+      } catch (error) { at("teardown"); throw error; } finally { await turn.release(turn.own && !run.lost); }
     }
     if (state.detached) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_detached", site:"netcapture.detach"});
     if (run.lost) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_lost", site:"netcapture.lost"});
     if (run.stopped) throw refuse("BrowserDisconnected", {tab:tabId, reason:"capture_cancelled", site:"netcapture.cancel"});
+    at("shape");
     const out = entries.map(shaped);
     const id = handle();
     if (out.length > 0) {

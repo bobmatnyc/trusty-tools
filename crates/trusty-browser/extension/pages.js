@@ -1658,7 +1658,10 @@ TrustyPages.commands = deps => {
   }
   // A refusal carries only the fields the contract lets accompany an error.
   // An unexpected exception never relays Chrome's text (it can carry a URL): a command that may have
-  // changed the page answers OutcomeUnknown, any other BrowserDisconnected.
+  // changed the page answers OutcomeUnknown, any other BrowserDisconnected with reason `worker_exception`
+  // and the op as its `site` (#13580: a bare BrowserDisconnected read like a lost browser link).
+  // Test: tests/js/netcapture.test.mjs `an unexpected exception in a read op names worker_exception and its site,
+  //   never a bare BrowserDisconnected`.
   function failure(req, error) {
     if (!error?.fields) {
       const acting = ["page_click","page_hover","page_type","page_press","page_select","page_scroll","page_navigate",
@@ -1666,7 +1669,8 @@ TrustyPages.commands = deps => {
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);
       // #12255: the unexpected exception is named by its site, never by Chrome's text.
       return acting ? {id:req.id, ok:false, error:"OutcomeUnknown", reason:"exception", site:"failure"}
-        : {id:req.id, ok:false, error:"BrowserDisconnected"};
+        : {id:req.id, ok:false, error:"BrowserDisconnected", reason:"worker_exception",
+          site:Object.hasOwn(SPECS, req.op) ? req.op : "failure"};
     }
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};
