@@ -322,9 +322,13 @@ pub fn no_result(report: &StatusReport) -> Option<(&'static str, &str)> {
     if report.ledger == Some(LedgerState::Cancelled) {
         return Some(("no result", LedgerState::Cancelled.as_str()));
     }
+    // #12797: a proposed key is known and still pending, handle or not; it
+    // reads as `proposed`, never as an unknown tc word.
+    if report.ledger == Some(LedgerState::Proposed) {
+        return None;
+    }
     match (&report.handle, &report.state_unavailable, report.finished) {
         (None, _, _) => match report.ledger {
-            Some(LedgerState::Proposed) => None,
             Some(ledger) => Some(("no result", ledger.as_str())),
             None => Some(("unknown state", "unknown")),
         },

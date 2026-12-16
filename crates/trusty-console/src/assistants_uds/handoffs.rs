@@ -101,6 +101,16 @@ enum LedgerRecord {
     /// #12453: the user marked the key's delegation dealt with. The console
     /// serves dispatch state only, so it parses the line and changes nothing.
     Resolved { v: u32 },
+    /// #12797: the owner asked the target to stop the key's work. Parsed so
+    /// the line is not skipped as bad; the console serves dispatch state only.
+    CancelIntent { v: u32 },
+    /// #12797: the target stopped the work. Parsed and ignored, as above.
+    Cancelled { v: u32 },
+    /// #12797: the finished turn's text, written before it is posted. Parsed
+    /// and ignored.
+    NotifyIntent { v: u32 },
+    /// #12797: the finished turn was posted. Parsed and ignored.
+    Notified { v: u32 },
 }
 
 /// The two fields read back from a line that is not a valid record (#12453).
@@ -113,7 +123,13 @@ struct LooseRecord {
 impl LedgerRecord {
     fn version(&self) -> u32 {
         match self {
-            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v } => *v,
+            Self::Intent { v, .. }
+            | Self::Done { v, .. }
+            | Self::Resolved { v }
+            | Self::CancelIntent { v }
+            | Self::Cancelled { v }
+            | Self::NotifyIntent { v }
+            | Self::Notified { v } => *v,
         }
     }
 }
@@ -274,7 +290,13 @@ fn fold(raw: &[u8]) -> HandoffList {
                     list.tasks[i].outcome = result.outcome.into();
                 }
             }
-            Some(LedgerRecord::Resolved { .. }) => {}
+            Some(
+                LedgerRecord::Resolved { .. }
+                | LedgerRecord::CancelIntent { .. }
+                | LedgerRecord::Cancelled { .. }
+                | LedgerRecord::NotifyIntent { .. }
+                | LedgerRecord::Notified { .. },
+            ) => {}
         }
     }
     list.tasks.reverse();

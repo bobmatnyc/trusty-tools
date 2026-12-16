@@ -14,3 +14,4 @@ Added
   for the next tick. The runner reads tc `session.status` only and holds no
   client that dispatches, cancels or sends. `ta plan install-agent` writes
   the installer's `TRUSTY_MPM_SOCKET` into the plist when it is set.
+- #12797: `ta handoff --result` and the `handoff_status` tool read a proposed key as `proposed`, whatever handle it carries, instead of `unknown state`. Exit codes are unchanged.
