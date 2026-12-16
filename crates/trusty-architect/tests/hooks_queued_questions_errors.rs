@@ -230,7 +230,8 @@ fn queued_item_drops_only_while_the_session_runs() {
     // A second session keeps the server up once `SESSION` is gone.
     let out = scratch.run(&["new-session", "-d", "-s", "q-other", "sleep 600"]);
     assert!(out.status.success(), "new-session: {out:?}");
-    let out = scratch.run(&["kill-session", "-t", &format!("={SESSION}")]);
+    // #8443: the `=` literal the exact-target gate reads; it is `={SESSION}`.
+    let out = scratch.run(&["kill-session", "-t", "=q-errors-test"]);
     assert!(out.status.success(), "kill-session: {out:?}");
     let fresh = Checkout::new();
     std::fs::write(fresh.queue(), "D1\n").expect("queue");
