@@ -8,9 +8,10 @@
 //! What: `parity::compute` over `parity_pass` cycles that pass every row,
 //! then each failure branch alone (one row below the match rate, one row over
 //! 5% not compared, too few cycles, no ledger trace), the exit code of the
-//! `parity` verb, and a cutover refused on a failing row. A quiet A row on
-//! insufficient alert evidence passes with a passing B row, and fails on one
-//! differed cycle or without a passing B row.
+//! `parity` verb, and a cutover refused on a failing row. #12301 final
+//! ruling: an A row under 120 compared is no alert evidence; the verdict
+//! line names the steps on state evidence only and those with no gate
+//! evidence, and a differed cycle fails any row, gated or not.
 //! Test: this file.
 
 mod sched_support;
@@ -26,7 +27,7 @@ use trusty_architect::sched::cli::{Deps, execute};
 use trusty_architect::sched::cutover::{Mode, Ops, Thresholds, cutover, read_mode};
 use trusty_architect::sched::parity::{self, LiveAlert, Report};
 use trusty_architect::sched::parity_step::{
-    ALERT_EVIDENCE_MIN, NOT_COMPARED_FLAG_PCT, Row, gated, rows,
+    ALERT_EVIDENCE_MIN, Evidence, NOT_COMPARED_FLAG_PCT, Row, gated, rows,
 };
 use trusty_architect::sched::shadow::ShadowRecord;
 
@@ -141,7 +142,8 @@ fn parity_verdict_fails_on_a_step_row_below_threshold() -> TestResult {
     let text = parity::render_with(&rep, &th(5));
     assert!(text.contains("verdict: FAIL"), "{text}");
     assert!(
-        text.contains("step gate (#12301): FAIL, 1 of ") && text.contains(": B state dream\n"),
+        text.contains("step gate (#12301): FAIL, 1 of ")
+            && text.contains(": B state dream; state evidence only"),
         "{text}"
     );
     assert!(
@@ -152,11 +154,23 @@ fn parity_verdict_fails_on_a_step_row_below_threshold() -> TestResult {
     Ok(())
 }
 
+/// Moves the live state's mtime of the first `n` records ten minutes back:
+/// another cycle's state, so every B row is not compared there.
+fn stale_state(records: &mut [ShadowRecord], n: usize) {
+    for r in records.iter_mut().take(n) {
+        if let Some(l) = r.ledger.as_mut().and_then(|t| t.live.as_mut()) {
+            l.state_mtime_ms = l.state_mtime_ms.map(|m| m - 600_000);
+        }
+    }
+}
+
 /// Proof that the gate calls `Row::meets`: a row with every cycle compared
-/// (0% not compared) at 90% must fail. If `Row::gate_ok` lost its
-/// `meets()` call, the not-compared check alone would pass this row, and
-/// both the row assertion and the report assertion below would go red;
-/// cycles, alerts and wakes all pass, so nothing else can fail the report.
+/// (0% not compared) at 90% must fail. #12301: a differed cycle now fails
+/// any row by itself, so the report half uses B rows with none differed,
+/// 19 of 20 compared and 5.0% (not above 5%) not compared: only `meets()`
+/// fails them. If `Row::gate_ok` lost its `meets()` call, both the row
+/// assertion and the report assertion below would go red; cycles, alerts
+/// and wakes all pass, so nothing else can fail the report.
 #[test]
 fn step_gate_fails_a_fully_compared_row_below_the_match_rate() {
     let row = Row {
@@ -171,12 +185,20 @@ fn step_gate_fails_a_fully_compared_row_below_the_match_rate() {
     assert!(!row.meets(&Thresholds::default()));
     assert!(!row.gate_ok(&Thresholds::default()), "90% fails at 95%");
     let (mut records, live) = parity_pass::cycles(20);
-    differ_dream(&mut records, 2);
+    stale_state(&mut records, 1);
     let rep = report(&records, &live);
     assert_only_steps_decide(&rep, &th(20));
     let dream = rep.steps.state["dream"];
-    assert_eq!((dream.compared, dream.not_compared), (20, 0));
-    assert!(!rep.passes(&th(20)), "a 90% row fails the verdict");
+    assert_eq!(
+        (dream.compared, dream.differed, dream.not_compared),
+        (19, 0, 1)
+    );
+    assert!(dream.not_compared_pct() <= NOT_COMPARED_FLAG_PCT);
+    assert_eq!(
+        rep.steps.failing(&th(20)),
+        ["B state morning_brief", "B state dream", "B state exited"]
+    );
+    assert!(!rep.passes(&th(20)), "19 compared is below 20");
 }
 
 /// Three of 40 cycles with another cycle's Python stamp leave both C rows
@@ -225,26 +247,39 @@ fn rust_only(records: &[ShadowRecord], live: &mut Vec<LiveAlert>, kind: &str, i:
     live.retain(|a| a.key.kind != kind || !(s..s + INTERVAL).contains(&a.ts));
 }
 
-/// The `dream` A row of 40 cycles, quiet in the first 15: 25 compared,
-/// 37.5% not compared, so it has insufficient alert evidence.
-fn quiet_dream() -> (Vec<ShadowRecord>, Vec<LiveAlert>) {
-    let (mut records, mut live) = parity_pass::cycles(40);
-    quiet(&mut records, &mut live, "dream", 15);
+/// `n` passing cycles with `kind` quiet in the first 15.
+fn quiet_in(kind: &str, n: i64) -> (Vec<ShadowRecord>, Vec<LiveAlert>) {
+    let (mut records, mut live) = parity_pass::cycles(n);
+    quiet(&mut records, &mut live, kind, 15);
     (records, live)
 }
 
-/// #12301: the lift works. The quiet `dream` row fails the normal gate on
-/// its not-compared share, yet passes as insufficient alert evidence with no
-/// differed cycle and a passing `B state dream`; the verdict passes.
+/// The `dream` A row of 40 cycles, quiet in the first 15: 25 compared, so
+/// it is no alert evidence and `B state dream` gates the step.
+fn quiet_dream() -> (Vec<ShadowRecord>, Vec<LiveAlert>) {
+    quiet_in("dream", 40)
+}
+
+/// The two step lists as the verdict line prints them, at the line's end.
+fn lists(state: &str, none: &str) -> String {
+    format!(
+        "state evidence only (A row under 120 compared, its B row gates the step): {state}; no gate evidence (A row under 120 compared, no B row, not in the gate): {none}\n"
+    )
+}
+
+/// #12301 final ruling (1, 4): over 130 cycles every A row has at least 120
+/// compared except the quiet `dream` (115), which `B state dream` gates. The
+/// verdict passes, `parity` exits 0, and the line names `dream` on state
+/// evidence only and `none` with no gate evidence.
 #[test]
-fn insufficient_alert_row_passes_with_a_passing_b_row() {
-    let (records, live) = quiet_dream();
+fn gate_line_names_the_state_evidence_only_steps() -> TestResult {
+    let (records, live) = quiet_in("dream", 130);
     let rep = report(&records, &live);
     assert_only_steps_decide(&rep, &th(20));
     let dream = rep.steps.alerts["dream"];
     assert_eq!(
         (dream.compared, dream.differed, dream.not_compared),
-        (25, 0, 15)
+        (115, 0, 15)
     );
     assert!(dream.compared < ALERT_EVIDENCE_MIN);
     assert!(!dream.gate_ok(&th(20)), "the normal gate fails it");
@@ -252,24 +287,97 @@ fn insufficient_alert_row_passes_with_a_passing_b_row() {
     let row = g
         .iter()
         .find(|g| g.name == "A alerts dream")
-        .map(|g| (g.ok, g.insufficient.clone()));
-    assert_eq!(row, Some((true, Some("B state dream meets".to_owned()))));
+        .map(|g| (g.ok, g.evidence));
+    let state_only = Evidence::StateOnly {
+        step: "dream",
+        key: "dream",
+    };
+    assert_eq!(row, Some((true, state_only)));
+    assert!(rep.passes(&th(20)));
+    let text = parity::render_with(&rep, &th(20));
+    let line = format!(
+        "step gate (#12301): PASS, no compared cycle differed in any per-step row and every gated row has at least 20 compared, 95.0% equal and at most 5.0% not compared; {}",
+        lists("dream", "none")
+    );
+    assert!(text.contains(&line), "{text}");
+    assert!(
+        text.contains("  A alerts dream: no alert evidence (under 120 compared), compared 115 / differed 0 / not compared 15; state evidence only, B state dream gates the step; no differed cycle\n"),
+        "{text}"
+    );
+    assert_eq!(exit_code(&records, &live, 20)?, 0);
+    Ok(())
+}
+
+/// #12301 final ruling (1, 4): the quiet `share_request` (115 compared) has
+/// no B row, so it is out of the gate: the verdict passes, `parity` exits 0,
+/// and the line names `share_request` with no gate evidence.
+#[test]
+fn gate_line_names_the_no_gate_evidence_steps() -> TestResult {
+    let (records, live) = quiet_in("share_request", 130);
+    let rep = report(&records, &live);
+    assert_only_steps_decide(&rep, &th(20));
+    let share = rep.steps.alerts["share_request"];
+    assert_eq!(
+        (share.compared, share.differed, share.not_compared),
+        (115, 0, 15)
+    );
+    assert!(!share.gate_ok(&th(20)), "the normal gate fails it");
     assert_eq!(rep.steps.failing(&th(20)), Vec::<String>::new());
     assert!(rep.passes(&th(20)));
     let text = parity::render_with(&rep, &th(20));
     assert!(
-        text.contains("  A alerts dream: insufficient alert evidence, compared 25 / differed 0 / not compared 15; B state dream meets; meets\n"),
+        text.contains("step gate (#12301): PASS") && text.contains(&lists("none", "share_request")),
         "{text}"
     );
     assert!(
-        text.contains("step gate (#12301): PASS")
-            && text.contains("except 1 A rows on insufficient alert evidence"),
+        text.contains("  A alerts share_request: no alert evidence (under 120 compared), compared 115 / differed 0 / not compared 15; no gate evidence, not in the gate; no differed cycle\n"),
         "{text}"
     );
+    assert_eq!(exit_code(&records, &live, 20)?, 0);
+    Ok(())
 }
 
-/// #12301 (b): one differed cycle fails an insufficient row though 24 of 25
-/// (96%) meets the match rate and `B state dream` passes.
+/// #12301 final ruling (2, 5): one differed cycle in `share_request`, a
+/// step out of the gate, fails the verdict and makes `parity` exit 1; the
+/// line still names it with no gate evidence.
+#[test]
+fn differed_cycle_in_a_no_gate_evidence_step_fails_the_gate() -> TestResult {
+    let (records, mut live) = quiet_in("share_request", 130);
+    rust_only(&records, &mut live, "share_request", 20);
+    let rep = report(&records, &live);
+    assert_only_steps_decide(&rep, &th(20));
+    let share = rep.steps.alerts["share_request"];
+    assert_eq!((share.compared, share.differed), (115, 1));
+    let g = gated(&rep.steps, &th(20));
+    let row = g
+        .iter()
+        .find(|g| g.name == "A alerts share_request")
+        .map(|g| (g.ok, g.evidence));
+    let no_gate = Evidence::NoGate {
+        step: "share_request",
+    };
+    assert_eq!(row, Some((false, no_gate)));
+    assert_eq!(rep.steps.failing(&th(20)), ["A alerts share_request"]);
+    assert!(!rep.passes(&th(20)));
+    let text = parity::render_with(&rep, &th(20));
+    assert!(
+        text.contains("step gate (#12301): FAIL, 1 of 12 per-step rows fail")
+            && text.contains(&format!(
+                ": A alerts share_request; {}",
+                lists("none", "share_request")
+            )),
+        "{text}"
+    );
+    assert!(
+        text.contains("  A alerts share_request: no alert evidence (under 120 compared), compared 115 / differed 1 / not compared 15; no gate evidence, not in the gate; a compared cycle differed; below\n"),
+        "{text}"
+    );
+    assert_eq!(exit_code(&records, &live, 20)?, 1);
+    Ok(())
+}
+
+/// #12301 (b): one differed cycle fails the no-alert-evidence `dream` row
+/// though 24 of 25 (96%) meets the match rate and `B state dream` passes.
 #[test]
 fn insufficient_alert_row_fails_on_one_differed_cycle() {
     let (records, mut live) = quiet_dream();
@@ -283,47 +391,56 @@ fn insufficient_alert_row_fails_on_one_differed_cycle() {
     assert!(!rep.passes(&th(20)));
     let text = parity::render_with(&rep, &th(20));
     assert!(
-        text.contains("  A alerts dream: insufficient alert evidence, compared 25 / differed 1 / not compared 15; a compared cycle differed; below\n"),
+        text.contains("  A alerts dream: no alert evidence (under 120 compared), compared 25 / differed 1 / not compared 15; state evidence only, B state dream gates the step; a compared cycle differed; below\n"),
         "{text}"
     );
 }
 
-/// #12301 (c): an insufficient row fails when its step's B row fails, and a
-/// step with no B row (`share_request`) fails whenever it is insufficient.
+/// #12301 (c): a step on state evidence only fails when its B row fails;
+/// the verdict line still lists the step on state evidence only.
 #[test]
-fn insufficient_alert_row_fails_without_a_passing_b_row() {
-    let (mut records, mut live) = quiet_dream();
-    quiet(&mut records, &mut live, "share_request", 15);
+fn insufficient_alert_row_fails_with_a_failing_b_row() {
+    let (mut records, live) = quiet_dream();
     differ_dream(&mut records, 3);
     let rep = report(&records, &live);
     assert_only_steps_decide(&rep, &th(20));
-    assert_eq!(
-        rep.steps.failing(&th(20)),
-        ["A alerts share_request", "A alerts dream", "B state dream"]
-    );
+    assert_eq!(rep.steps.failing(&th(20)), ["B state dream"]);
     assert!(!rep.passes(&th(20)));
     let text = parity::render_with(&rep, &th(20));
     assert!(
-        text.contains("  A alerts dream: insufficient alert evidence, compared 25 / differed 0 / not compared 15; B state dream below; below\n"),
+        text.contains("  A alerts dream: no alert evidence (under 120 compared), compared 25 / differed 0 / not compared 15; state evidence only, B state dream gates the step; no differed cycle\n"),
         "{text}"
     );
     assert!(
-        text.contains("  A alerts share_request: insufficient alert evidence, compared 25 / differed 0 / not compared 15; no B state row for this step; below\n"),
+        text.contains(": B state dream; state evidence only")
+            && text.contains("gates the step): morning_brief, dream, exited_step;"),
         "{text}"
     );
 }
 
-/// Four cycles against a minimum of five fail, every row included.
+/// Four cycles against a minimum of five fail: every B and C row is below
+/// five compared. The A rows (4 compared, no alert evidence, none differed)
+/// fail nothing themselves; the verdict line names each in a list.
 #[test]
 fn parity_verdict_fails_with_fewer_than_min_cycles() {
     let (records, live) = parity_pass::cycles(4);
     let rep = report(&records, &live);
     assert_eq!(rep.cycles, 4);
     assert!(!rep.passes(&th(5)));
-    assert_eq!(
-        rep.steps.failing(&th(5)).len(),
-        rows(&rep.steps).len(),
-        "4 compared is below 5 for every row"
+    let b_and_c: Vec<String> = rows(&rep.steps)
+        .into_iter()
+        .map(|(n, _)| n)
+        .filter(|n| !n.starts_with("A alerts "))
+        .collect();
+    assert_eq!(b_and_c.len(), 5);
+    assert_eq!(rep.steps.failing(&th(5)), b_and_c);
+    let text = parity::render_with(&rep, &th(5));
+    assert!(
+        text.contains(&lists(
+            "morning_brief, dream, exited_step",
+            "il_cron, share_request, ctx_watch, stale_tasks"
+        )),
+        "{text}"
     );
     assert!(rep.passes(&th(4)), "the same cycles pass at four");
 }

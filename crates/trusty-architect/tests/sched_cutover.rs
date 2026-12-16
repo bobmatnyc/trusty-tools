@@ -146,6 +146,11 @@ fn cutover_flips_to_live_after_stopping_the_supervisor() {
     let now = parity_pass::seed(&l, 5).unwrap();
     let msg = cutover(&l, &ops, &th(5), now).unwrap();
     assert!(msg.starts_with("live:"), "{msg}");
+    // #12301: a pass names the steps the gate cannot see on alert evidence.
+    assert!(
+        msg.contains("state evidence only (") && msg.contains("; no gate evidence ("),
+        "{msg}"
+    );
     assert_eq!(ops.calls(), ["stop"]);
     assert_eq!(read_mode(&l).unwrap(), Mode::Live);
     let log = lines(&l.cutover_log());

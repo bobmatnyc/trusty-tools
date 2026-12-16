@@ -492,8 +492,8 @@ fn step_parity_section_renders_rates_and_flags() {
         "{text}"
     );
     assert!(
-        // #12301: a quiet A row prints as insufficient alert evidence.
-        text.contains("  A alerts dream: insufficient alert evidence, compared 0 / differed 0 / not compared 2; B state dream meets; meets\n"),
+        // #12301: a quiet A row prints as no alert evidence.
+        text.contains("  A alerts dream: no alert evidence (under 120 compared), compared 0 / differed 0 / not compared 2; state evidence only, B state dream gates the step; no differed cycle\n"),
         "{text}"
     );
     assert!(
@@ -501,7 +501,7 @@ fn step_parity_section_renders_rates_and_flags() {
         "{text}"
     );
     assert!(
-        text.contains("  A alerts share_request: insufficient alert evidence, compared 0 / differed 0 / not compared 2; no B state row for this step; below\n"),
+        text.contains("  A alerts share_request: no alert evidence (under 120 compared), compared 0 / differed 0 / not compared 2; no gate evidence, not in the gate; no differed cycle\n"),
         "{text}"
     );
     assert!(text.contains("  overall: "), "{text}");

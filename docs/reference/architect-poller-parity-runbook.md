@@ -34,13 +34,13 @@ The verdict passes only when all of these hold:
 
 - at least 120 joined cycles (`--min-cycles`);
 - alerts and wakes at least 95% matched (`--min-match-pct`);
-- every per-step row has at least 120 compared cycles and 95% equal;
-- no per-step row has more than 5% of its cycles not compared;
-- one exception to the two rules above: an A (alert) row with fewer than 120 compared cycles and more than 5% not compared. The report prints it as `insufficient alert evidence` with its compared count. It fails on any differed cycle, and passes only when the same step's B (state) row passes. Only `morning_brief`, `dream` and `exited_step` have a B row, so any other step in this state fails.
+- no compared cycle differed in any per-step row, whatever its count;
+- every B (state) and C (tap) row has at least 120 compared cycles (`--min-cycles`), 95% equal and at most 5% not compared;
+- every A (alert) row with at least 120 compared cycles meets the same three rules.
 
-Alert parity for the quiet steps (such as `morning_brief`, `dream`, `share_request` and `stale_tasks`) is not shown by a 2 h run.
+An A row with fewer than 120 compared cycles is no alert evidence. If its step has a B row (only `morning_brief`, `dream` and `exited_step` do), the step is on state evidence only and its B row gates it. Otherwise the step has no gate evidence and is left out of the gate. A differed cycle in either kind of row still fails the verdict. The report prints such a row as `no alert evidence` with its counts.
 
-The `step gate (#12301)` line names each failing row. A record with no ledger trace compares no step row, so the verdict fails. `cutover` without `--force` uses the same verdict.
+The `step gate (#12301)` line names each failing row, then the steps on state evidence only and the steps with no gate evidence, `none` when a list is empty. The flip decision put to the owner quotes both lists. A run of 24 h or more that covers a morning brief shortens them (read it with `--since 1d`). A record with no ledger trace compares no step row, so the verdict fails. `cutover` without `--force` uses the same verdict.
 
 ## 4. The drill
 

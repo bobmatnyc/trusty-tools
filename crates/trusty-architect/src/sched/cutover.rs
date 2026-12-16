@@ -28,9 +28,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::parity;
 use super::state::write_atomic;
 use super::{Layout, SchedError};
+use super::{parity, parity_step};
 use crate::classify::alerts::iso;
 use crate::process::{RunFailure, run_bounded};
 
@@ -210,7 +210,9 @@ pub fn cutover(
     if read_mode(layout)? == Mode::Live {
         return Ok("already live: nothing to do".to_owned());
     }
-    if !th.force {
+    let how = if th.force {
+        "FORCED, parity not checked".to_owned()
+    } else {
         let rep = parity::load(layout, now - th.since_s)?;
         // See MB1595: the same verdict `parity` prints.
         if !rep.passes(th) {
@@ -231,7 +233,9 @@ pub fn cutover(
                 th.min_match_pct
             )));
         }
-    }
+        // #12301: a pass names the steps the gate cannot see on alert evidence.
+        format!("parity ok; {}", parity_step::evidence_lists(&rep.steps, th))
+    };
     let stopped = ops.stop_supervisor().map_err(SchedError::Cutover)?;
     if let Err(e) = write_mode(layout, "live", now) {
         let restored = ops.start_supervisor();
@@ -240,11 +244,6 @@ pub fn cutover(
             restored.unwrap_or_else(|m| m)
         )));
     }
-    let how = if th.force {
-        "FORCED, parity not checked"
-    } else {
-        "parity ok"
-    };
     log_line(
         layout,
         now,

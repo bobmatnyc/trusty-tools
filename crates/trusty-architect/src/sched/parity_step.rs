@@ -29,11 +29,9 @@
 //! #12301 wire-3e: [`StepReport::passes`] is part of the parity verdict by
 //! default: a row below the thresholds, or with more than
 //! [`NOT_COMPARED_FLAG_PCT`] of its cycles not compared, fails it. An A row
-//! with fewer than [`ALERT_EVIDENCE_MIN`] compared cycles and more than that
-//! share not compared has insufficient alert evidence: [`gated`] lifts the
-//! share rule for it, fails it on any differed cycle, and passes it only
-//! when its step's B row ([`STEP_STATE_KEYS`]) passes; a step with no B row
-//! fails.
+//! with fewer than [`ALERT_EVIDENCE_MIN`] compared cycles is no alert
+//! evidence; [`gated`] (in `parity_step_gate`) decides its step on its B row
+//! or leaves it out of the gate, and any differed cycle fails.
 //! Test: `step_parity_counts_alerts_per_step_by_kind_and_window`,
 //! `step_parity_cycle_without_a_live_row_is_not_compared`,
 //! `step_parity_compares_state_by_value`,
@@ -54,7 +52,12 @@ use serde_json::{Map, Value};
 
 use super::cutover::Thresholds;
 use super::parity::LiveAlert;
+use super::parity_step_gate::gated_line;
 use super::parity_step_kinds::{Attribution, STEP_KINDS, UNATTRIBUTED, attribute};
+// #12301: the gate lives in `parity_step_gate`; re-exported for callers.
+pub use super::parity_step_gate::{
+    ALERT_EVIDENCE_MIN, Evidence, Gated, STEP_STATE_KEYS, evidence_lists, gate_line, gated,
+};
 use super::shadow::ShadowRecord;
 use crate::poller::steps::ledger_shim::SHIM_STATE_KEYS;
 use crate::poller::steps::ledger_trace::{LedgerTrace, LiveTrace, PyFactory};
@@ -65,16 +68,6 @@ pub const TAP_STEP: &str = "factory_overdue";
 pub const FRESH_MS: i64 = 1000;
 /// A not-compared share above this percent is flagged.
 pub const NOT_COMPARED_FLAG_PCT: f64 = 5.0;
-/// 120: an A row with fewer compared cycles has insufficient alert evidence;
-/// it is the default `--min-cycles` (2 h at 60 s), below which a row can
-/// never pass the normal gate.
-pub const ALERT_EVIDENCE_MIN: u64 = 120;
-/// `(A step, B state key)` of the steps that leave a state key.
-pub const STEP_STATE_KEYS: [(&str, &str); 3] = [
-    ("morning_brief", "morning_brief"),
-    ("dream", "dream"),
-    ("exited_step", EXITED_KEY),
-];
 
 /// One comparison of one row in one cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,8 +190,8 @@ impl StepReport {
 
     /// Why: the parity verdict takes the per-step rows into account by
     /// default (#12301 wire-3e).
-    /// What: every row of [`gated`] passes; a report with no ledger trace
-    /// has no compared row, so it fails.
+    /// What: no row of [`gated`] fails; a report with no ledger trace has
+    /// no compared B or C row, so it fails.
     /// Test: `parity_verdict_fails_on_a_step_row_below_threshold`,
     /// `parity_verdict_fails_when_no_cycle_carries_a_ledger_trace`.
     pub fn passes(&self, th: &Thresholds) -> bool {
@@ -207,14 +200,14 @@ impl StepReport {
 }
 
 /// The A rows, one per attributed step, in table order.
-fn alert_rows(r: &StepReport) -> Vec<(&'static str, Row)> {
+pub(super) fn alert_rows(r: &StepReport) -> Vec<(&'static str, Row)> {
     attributed()
         .map(|(step, _)| (step, r.alerts.get(step).copied().unwrap_or_default()))
         .collect()
 }
 
 /// The B rows, one per state key, then the two C rows.
-fn state_tap_rows(r: &StepReport) -> Vec<(String, Row)> {
+pub(super) fn state_tap_rows(r: &StepReport) -> Vec<(String, Row)> {
     let mut out: Vec<(String, Row)> = SHIM_STATE_KEYS
         .iter()
         .map(|k| (format!("B state {k}"), state_row(r, k)))
@@ -237,109 +230,6 @@ pub fn rows(r: &StepReport) -> Vec<(String, Row)> {
         .collect();
     out.extend(state_tap_rows(r));
     out
-}
-
-/// One row of [`rows`] with its gate verdict.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gated {
-    /// The row's name, as [`rows`] gives it.
-    pub name: String,
-    /// The row's counts.
-    pub row: Row,
-    /// The row passes the gate.
-    pub ok: bool,
-    /// For an A row on insufficient alert evidence, why it passes or fails.
-    pub insufficient: Option<String>,
-}
-
-/// Why: a quiet step raises no alert on either side in most cycles, so its
-/// A row is mostly not compared and failed every real run (#12301 wire-3e
-/// ruling, option 2).
-/// What: every row of [`rows`] with [`Row::gate_ok`], except an A row with
-/// fewer than [`ALERT_EVIDENCE_MIN`] compared and over
-/// [`NOT_COMPARED_FLAG_PCT`] not compared: it fails on any differed cycle,
-/// and otherwise passes only when its step's B row ([`STEP_STATE_KEYS`])
-/// passes [`Row::gate_ok`]; a step with no B row fails.
-/// Test: `insufficient_alert_row_fails_on_one_differed_cycle`,
-/// `insufficient_alert_row_fails_without_a_passing_b_row`,
-/// `insufficient_alert_row_passes_with_a_passing_b_row`.
-pub fn gated(r: &StepReport, th: &Thresholds) -> Vec<Gated> {
-    let mut out: Vec<Gated> = alert_rows(r)
-        .into_iter()
-        .map(|(step, row)| {
-            let name = format!("A alerts {step}");
-            // #12301: the not-compared rule is lifted only below ALERT_EVIDENCE_MIN.
-            let lifted =
-                row.compared < ALERT_EVIDENCE_MIN && row.not_compared_pct() > NOT_COMPARED_FLAG_PCT;
-            if !lifted {
-                let ok = row.gate_ok(th);
-                return Gated {
-                    name,
-                    row,
-                    ok,
-                    insufficient: None,
-                };
-            }
-            let b = STEP_STATE_KEYS
-                .iter()
-                .find(|(s, _)| *s == step)
-                .map(|(_, k)| (*k, state_row(r, k)));
-            let (ok, why) = match b {
-                // #12301: any mismatch fails, whatever the count.
-                _ if row.differed > 0 => (false, "a compared cycle differed".to_owned()),
-                // #12301: a step with no B row has no other evidence: it fails.
-                None => (false, "no B state row for this step".to_owned()),
-                Some((k, b)) if b.gate_ok(th) => (true, format!("B state {k} meets")),
-                Some((k, _)) => (false, format!("B state {k} below")),
-            };
-            Gated {
-                name,
-                row,
-                ok,
-                insufficient: Some(why),
-            }
-        })
-        .collect();
-    out.extend(state_tap_rows(r).into_iter().map(|(name, row)| Gated {
-        ok: row.gate_ok(th),
-        name,
-        row,
-        insufficient: None,
-    }));
-    out
-}
-
-/// Why: the parity output must say why the per-step rows fail the verdict,
-/// also when no record carries a ledger trace and the section is not printed
-/// (#12301 wire-3e).
-/// What: one `step gate (#12301): PASS ...` or `FAIL ...` line naming the
-/// failing rows, and on PASS how many A rows passed on insufficient alert
-/// evidence.
-/// Test: `parity_verdict_fails_when_no_cycle_carries_a_ledger_trace`,
-/// `insufficient_alert_row_passes_with_a_passing_b_row`.
-pub fn gate_line(r: &StepReport, th: &Thresholds) -> String {
-    let all = gated(r, th);
-    let failing: Vec<&str> = all
-        .iter()
-        .filter(|g| !g.ok)
-        .map(|g| g.name.as_str())
-        .collect();
-    if failing.is_empty() {
-        // #12301: say when a pass rests on the insufficient-evidence rule.
-        let lifted = all.iter().filter(|g| g.insufficient.is_some()).count();
-        return format!(
-            "step gate (#12301): PASS, every per-step row has at least {} compared, {:.1}% equal and at most {NOT_COMPARED_FLAG_PCT:.1}% not compared, except {lifted} A rows on insufficient alert evidence (no differed cycle, B row meets)\n",
-            th.min_cycles, th.min_match_pct
-        );
-    }
-    format!(
-        "step gate (#12301): FAIL, {} of {} per-step rows below {:.1}% over {} compared or over {NOT_COMPARED_FLAG_PCT:.1}% not compared: {}\n",
-        failing.len(),
-        all.len(),
-        th.min_match_pct,
-        th.min_cycles,
-        failing.join(", ")
-    )
 }
 
 /// The steps whose kind is attributed to them, in table order.
@@ -561,7 +451,7 @@ pub fn tally(records: &[&ShadowRecord], live: &[LiveAlert]) -> StepReport {
     rep
 }
 
-fn line(name: &str, r: &Row, ok: bool) -> String {
+pub(super) fn line(name: &str, r: &Row, ok: bool) -> String {
     let pct = r
         .match_pct()
         .map_or_else(|| "n/a".to_owned(), |p| format!("{p:.1}%"));
@@ -579,28 +469,12 @@ fn line(name: &str, r: &Row, ok: bool) -> String {
     )
 }
 
-/// One printed row: an insufficient A row says so, with its compared count.
-fn gated_line(g: &Gated) -> String {
-    match &g.insufficient {
-        // #12301: a lifted row is not a 95% verdict; print it as what it is.
-        Some(why) => format!(
-            "  {}: insufficient alert evidence, compared {} / differed {} / not compared {}; {}; {}\n",
-            g.name,
-            g.row.compared,
-            g.row.differed,
-            g.row.not_compared,
-            why,
-            if g.ok { "meets" } else { "below" }
-        ),
-        None => line(&format!("  {}", g.name), &g.row, g.ok),
-    }
-}
-
 /// Why: the per-step section of `parity` output (#12301 wire-3d).
 /// What: one line per row (A per attributed step, B per state key, C
 /// presence and sessions) and an overall line, then the A alert rows and
 /// the unattributed kinds; "meets" is the row's [`gated`] verdict, and an
-/// A row on insufficient alert evidence prints as such with its counts.
+/// A row with no alert evidence prints as such, naming what decides its
+/// step (#12301).
 /// Test: `step_parity_section_renders_rates_and_flags`.
 pub fn render(r: &StepReport, th: &Thresholds) -> String {
     let mut s = format!(
