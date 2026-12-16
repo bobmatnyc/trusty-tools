@@ -52,6 +52,12 @@ pub mod native_host;
 pub mod pages;
 pub mod pages_capture;
 mod pages_frames;
+// #13580: page_capture_network, its redaction pass and its capture file.
+mod pages_netcap;
+mod pages_netcap_file;
+mod pages_netcap_names;
+mod pages_netcap_redact;
+mod pages_netcap_scan;
 mod pages_ops;
 mod pages_orphans;
 mod pages_shapes;

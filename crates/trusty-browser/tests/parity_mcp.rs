@@ -572,3 +572,56 @@ fn page_timing_tool_sends_the_op_and_returns_its_result() {
     assert!(broker.take().0.is_empty(), "a refused call sent a frame");
     mcp.finish();
 }
+
+/// #13580: the `page_capture_network` tool sends the broker op's frame with
+/// every default in tool order (`reload` false), returns the broker's summary
+/// as its structured result, and refuses an argument it does not list without
+/// sending a frame. Its schema lists exactly its `Tool` row's fields.
+#[test]
+fn page_capture_network_tool_returns_only_the_summary() {
+    let list = Json::parse(trusty_browser::mcp_tools::CONNECT_TOOLS.as_bytes()).expect("json");
+    let tools = items(list.get("tools").expect("tools"));
+    let entry = tools
+        .iter()
+        .find(|t| t.get("name") == Some(&Json::from("page_capture_network")))
+        .expect("listed");
+    let Some(Json::Object(props)) = entry.get("inputSchema").and_then(|s| s.get("properties"))
+    else {
+        panic!("properties");
+    };
+    let row = CONNECT
+        .iter()
+        .find(|t| t.name == "page_capture_network")
+        .expect("row");
+    let names: Vec<&str> = props.iter().map(|(k, _)| k.as_str()).collect();
+    let fields: Vec<&str> = row.fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, fields);
+    let dir = private_dir();
+    let state = dir.path().join("state");
+    fs::create_dir(&state).expect("mkdir");
+    let broker = FakeBroker::start(&state.join("agent.sock"));
+    let summary = r#"{"ok":true,"path":"/x/t-1.jsonl","entries":3,"bytes":900,"truncated":false,"redactions":{"headers":2,"query":1,"body_keys":0}}"#;
+    let attached = r#"{"ok":true,"grant":"g-0123456789ab","profile":"p1","email":"a@example.com"}"#;
+    broker.queue(vec![Some(attached.to_owned()), Some(summary.to_owned())]);
+    let mut mcp = Mcp::spawn(&["--state", state.to_str().expect("utf-8")]);
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_connect", "arguments": {"profile": "p1"}}}"#);
+    mcp.recv();
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "page_capture_network", "arguments": {"lease": "L1", "trace_id": "t-1"}}}"#);
+    let line = Json::parse(mcp.recv().as_bytes()).expect("json");
+    let result = line.get("result").expect("result");
+    assert_eq!(result.get("isError"), Some(&Json::Bool(false)), "{line:?}");
+    let structured = result.get("structuredContent").expect("structuredContent");
+    assert_eq!(structured.dumps(false).expect("dumps"), summary);
+    let (frames, left) = broker.take();
+    assert_eq!(left, 0, "scripted replies not consumed");
+    let want = r#"{"op": "page_capture_network", "lease": "L1", "window_ms": 10000, "until": "idle", "include_bodies": false, "url_filter": null, "max_body_bytes": 2097152, "out_path": null, "trace_id": "t-1", "reload": false}"#;
+    assert_eq!(frames.get(1).map(|(r, _)| r.as_str()), Some(want));
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "page_capture_network", "arguments": {"lease": "L1", "headers": true}}}"#);
+    let refused = mcp.recv();
+    assert!(
+        refused.contains(r#"\"error\":\"InvalidRequest\""#),
+        "{refused}"
+    );
+    assert!(broker.take().0.is_empty(), "a refused call sent a frame");
+    mcp.finish();
+}
