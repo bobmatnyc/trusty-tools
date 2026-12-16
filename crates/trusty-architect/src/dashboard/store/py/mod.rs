@@ -49,6 +49,7 @@ pub(crate) use fsio::makedirs;
 pub(crate) use jsonl::to_json;
 #[cfg(test)]
 pub(crate) use list::LOADS;
+pub(crate) use memo::LIST_MAX_AGE_NS; // #13585: the view memo's age bound
 pub(crate) use value::{normalize_timestamps, sorted, with_key};
 pub(crate) use write::OpOut;
 

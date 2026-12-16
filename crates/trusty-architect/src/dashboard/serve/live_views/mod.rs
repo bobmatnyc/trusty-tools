@@ -368,6 +368,9 @@ impl Views for LiveViews {
         let listed = viz::tm_session_projects(&self.src.mpm_root);
         viz::with_projects(&docs, &listed).map_err(|e| failed(&e))
     }
+    fn annotate_inputs(&self) -> Option<Vec<PathBuf>> {
+        Some(viz::tm_session_project_inputs(&self.src.mpm_root))
+    }
     fn media_rows(&self, want: &[String]) -> Result<String, ViewError> {
         // #12717: PR3a-2, over `list_briefs` so the id sync sees the brief keys.
         self.briefs.media_rows(self, want).map_err(|e| failed(&e))

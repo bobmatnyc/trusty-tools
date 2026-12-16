@@ -29,6 +29,7 @@ pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
         // #13585: a live-view write (add, attach, media archive) goes through
         // another `PyStore`; drop the memo `GET /api/<coll>` reads.
         st.store.invalidate();
+        st.view_memo.invalidate();
     }
     let (path, query) = url::split_target(&conn.req.target);
     let (path, raw_query) = (path.to_owned(), query.to_owned());
@@ -64,6 +65,7 @@ pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
         st.media.invalidate();
         // #13585: after the write and before the buffered response leaves.
         st.store.invalidate();
+        st.view_memo.invalidate();
     }
     cx.conn
 }

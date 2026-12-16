@@ -65,8 +65,9 @@ fn replace(dir: &Path, id: &str, text: &str) {
 /// The shared read of `items`: `(id, title)` per doc.
 fn read(store: &PyStore) -> Vec<(String, String)> {
     let docs = store
-        .list_docs_shared(&PyValue::Str("items".into()), None, None, false, None)
-        .expect("shared read");
+        .list_docs_shared_gen(&PyValue::Str("items".into()), None, None, false, None)
+        .expect("shared read")
+        .0;
     docs.iter()
         .map(|d| {
             let t = match get(&d.data, "title") {
@@ -90,12 +91,14 @@ fn a_settled_memo_answers_without_a_load() {
     let (store, _) = setup(tmp.path());
     let items = PyValue::Str("items".into());
     let first = store
-        .list_docs_shared(&items, None, None, false, None)
-        .expect("read");
+        .list_docs_shared_gen(&items, None, None, false, None)
+        .expect("read")
+        .0;
     assert_eq!(store.memo().loads(), 3, "the first read parses each file");
     let second = store
-        .list_docs_shared(&items, None, None, false, None)
-        .expect("read");
+        .list_docs_shared_gen(&items, None, None, false, None)
+        .expect("read")
+        .0;
     assert_eq!(store.memo().loads(), 3, "the memo answers");
     assert!(Arc::ptr_eq(&first[0], &second[0]), "a hit shares the doc");
     let plain = store
@@ -234,4 +237,72 @@ fn a_revalidate_waits_for_a_batch_in_progress() {
     store.memo().wait_idle();
     assert_eq!(store.memo().last_error(), None);
     assert_eq!(read(&store)[1].1, "b2", "the batch is over: the scan runs");
+}
+
+#[test]
+fn a_generation_moves_with_the_memo() {
+    // #13585: the view memo keys its bodies on this generation.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (store, _) = setup(tmp.path());
+    let items = PyValue::Str("items".into());
+    assert_eq!(
+        store.list_generation(&items).expect("stat"),
+        None,
+        "no memo"
+    );
+    let (_, first) = store
+        .list_docs_shared_gen(&items, None, None, false, None)
+        .expect("read");
+    let first = first.expect("a settled scan draws a generation");
+    assert_eq!(store.list_generation(&items).expect("stat"), Some(first));
+    replace(&tmp.path().join("items"), "b", r#"{"title": "b2"}"#);
+    assert_eq!(
+        store.list_generation(&items).expect("stat"),
+        Some(first),
+        "the memo answers until its re-scan ends"
+    );
+    store.memo().wait_idle();
+    let second = store.list_generation(&items).expect("stat").expect("memo");
+    assert_ne!(second, first, "the re-scan drew a new generation");
+    store
+        .set_json("items", "d", r#"{"title": "d"}"#)
+        .expect("store write");
+    assert_eq!(
+        store.list_generation(&items).expect("stat"),
+        None,
+        "invalidated"
+    );
+}
+
+#[test]
+fn a_failed_scan_keeps_no_generation() {
+    // Fail-open check (#13585): a failed read never advances the generation.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (store, _) = setup(tmp.path());
+    let items = PyValue::Str("items".into());
+    let dir = tmp.path().join("items");
+    write(&dir, "b", "{not json");
+    backdate(&dir, 60);
+    assert!(
+        store
+            .list_docs_shared_gen(&items, None, None, false, None)
+            .is_err()
+    );
+    assert_eq!(store.list_generation(&items).expect("stat"), None);
+    write(&dir, "b", r#"{"title": "b"}"#);
+    backdate(&dir, 60);
+    let (_, good) = store
+        .list_docs_shared_gen(&items, None, None, false, None)
+        .expect("read");
+    let good = good.expect("generation");
+    replace(&dir, "c", "{not json");
+    store.list_generation(&items).expect("stat");
+    store.memo().wait_idle();
+    assert!(store.memo().last_error().is_some(), "the re-scan failed");
+    assert_eq!(
+        store.list_generation(&items).expect("stat"),
+        Some(good),
+        "the last good list keeps its generation"
+    );
+    store.memo().wait_idle();
 }

@@ -36,7 +36,7 @@ use super::seam::{Attachment, ChatMount, Exchange, OwnRoute, PaneOutcome, ViewEr
 use super::{DiskSwr, ServeError, ServeOptions};
 use crate::clock::Clock;
 use crate::dashboard::store::py::{PyStore, PyStoreError};
-use crate::dashboard::views::viz::{tm_session_projects, with_projects};
+use crate::dashboard::views::viz::{tm_session_project_inputs, tm_session_projects, with_projects};
 use crate::pyjson_load::PyValue;
 use crate::pyval::dumps;
 use crate::tasks::track::annotate::Movement;
@@ -420,6 +420,10 @@ impl<S: StepReader, M: MessageReader> Views for AnnotatingViews<S, M> {
         self.annotator
             .annotate_items(&mut movement, &docs, now, tokens.as_deref())
             .map_err(failed)
+    }
+    fn annotate_inputs(&self) -> Option<Vec<PathBuf>> {
+        // #13585: the project mapping; movement never reaches the view memo.
+        Some(tm_session_project_inputs(&self.mpm_root))
     }
 
     fn il(&self) -> Result<String, ViewError> {

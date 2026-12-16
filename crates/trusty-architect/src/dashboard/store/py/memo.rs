@@ -60,13 +60,28 @@ struct Memo {
     docs: Arc<[SharedDoc]>,
     begin: i128,
     settled: bool,
+    /// #13585: unique per stored list; a response built from `docs` is
+    /// current while this memo is.
+    generation: u64,
 }
 
 /// The memo table and its write generation, under one lock (`_mlock`).
 #[derive(Default)]
 struct Table {
     wgen: u64,
+    /// The last [`Memo::generation`] handed out; never reused.
+    last_generation: u64,
     lists: HashMap<String, Memo>,
+}
+
+/// What a shared read finds before any file is parsed.
+enum Lookup {
+    /// The collection directory does not exist.
+    Gone,
+    /// A memo answers (a re-scan was started when it is stale).
+    Hit(Memo),
+    /// No memo: the request scans the directory at `stamp`.
+    Miss { cdir: String, stamp: DirStamp },
 }
 
 /// The state shared with a background scan.
@@ -150,23 +165,67 @@ impl ListMemo {
     /// order. With a memo, answers from it and, when the directory changed,
     /// the memo aged, or an unsettled memo's window passed, starts one
     /// background re-scan. Without one, scans here (one scan at a time).
+    /// Also answers the [`Memo::generation`] the docs came from: `None` when
+    /// no memo answered and the scan stored none (#13585: the list route
+    /// memoises its response per generation).
     /// Test: `a_settled_memo_answers_without_a_load`,
-    /// `a_failed_revalidate_keeps_the_last_good_memo`.
+    /// `a_failed_revalidate_keeps_the_last_good_memo`,
+    /// `a_generation_moves_with_the_memo`.
     ///
     /// # Errors
     /// The directory cannot be stat'ed or listed, or a file is unreadable
     /// (only when no memo exists; a background failure keeps the memo).
-    pub(crate) fn docs(
+    pub(crate) fn docs_gen(
         &self,
         root: &str,
         coll: &str,
         wait: Duration,
-    ) -> Result<Vec<SharedDoc>, PyStoreError> {
+    ) -> Result<(Vec<SharedDoc>, Option<u64>), PyStoreError> {
+        match self.lookup(root, coll, wait)? {
+            Lookup::Gone => Ok((Vec::new(), None)),
+            Lookup::Hit(memo) => Ok((memo.docs.to_vec(), Some(memo.generation))),
+            Lookup::Miss { cdir, stamp } => {
+                let _token = self.claim_blocking();
+                self.inner.scan(coll, &cdir, stamp, false)
+            }
+        }
+    }
+
+    /// Why: the early ETag check must know the list is unchanged without
+    /// parsing a file or copying a doc (#13585).
+    /// What: the generation [`Self::docs_gen`] would answer with when a memo
+    /// answers, starting the same background re-scan when it is stale;
+    /// `None` (no scan) when no memo is held.
+    /// Test: `a_generation_moves_with_the_memo`,
+    /// `a_failed_scan_keeps_no_generation`.
+    ///
+    /// # Errors
+    /// The directory cannot be stat'ed.
+    pub(crate) fn generation(
+        &self,
+        root: &str,
+        coll: &str,
+        wait: Duration,
+    ) -> Result<Option<u64>, PyStoreError> {
+        Ok(match self.lookup(root, coll, wait)? {
+            Lookup::Hit(memo) => Some(memo.generation),
+            Lookup::Gone | Lookup::Miss { .. } => None,
+        })
+    }
+
+    /// The memo's clock (`time.time_ns()`).
+    pub(crate) fn now_ns(&self) -> i128 {
+        (self.inner.now)()
+    }
+
+    /// The stat and memo lookup both reads share; a stale memo starts the
+    /// background re-scan and still answers.
+    fn lookup(&self, root: &str, coll: &str, wait: Duration) -> Result<Lookup, PyStoreError> {
         let cdir = join(root, coll);
         let dst = match std::fs::metadata(&cdir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.inner.forget(coll);
-                return Ok(Vec::new());
+                return Ok(Lookup::Gone);
             }
             Err(e) => return Err(PyStoreError::os(&cdir, &e)),
             Ok(m) => m,
@@ -174,17 +233,16 @@ impl ListMemo {
         let stamp = (mtime_ns(&dst), dst.ino());
         let begin = (self.inner.now)();
         let memo = lock(&self.inner.table).lists.get(coll).cloned();
-        if let Some(memo) = memo {
-            if memo.stamp != stamp
-                || begin - memo.begin >= LIST_MAX_AGE_NS
-                || (!memo.settled && begin - stamp.0 > LIST_SETTLE_NS)
-            {
-                self.revalidate_soon(root, coll, wait);
-            }
-            return Ok(memo.docs.to_vec());
+        let Some(memo) = memo else {
+            return Ok(Lookup::Miss { cdir, stamp });
+        };
+        if memo.stamp != stamp
+            || begin - memo.begin >= LIST_MAX_AGE_NS
+            || (!memo.settled && begin - stamp.0 > LIST_SETTLE_NS)
+        {
+            self.revalidate_soon(root, coll, wait);
         }
-        let _token = self.claim_blocking();
-        self.inner.scan(coll, &cdir, stamp, false)
+        Ok(Lookup::Hit(memo))
     }
 
     /// Drops every memoised list: the next shared read scans. A scan running
@@ -305,7 +363,7 @@ impl Inner {
         cdir: &str,
         stamp: DirStamp,
         background: bool,
-    ) -> Result<Vec<SharedDoc>, PyStoreError> {
+    ) -> Result<(Vec<SharedDoc>, Option<u64>), PyStoreError> {
         let begin = (self.now)();
         let wgen = {
             let t = lock(&self.table);
@@ -314,14 +372,14 @@ impl Inner {
                 && m.stamp == stamp
                 && begin - m.begin < LIST_MAX_AGE_NS
             {
-                return Ok(m.docs.to_vec());
+                return Ok((m.docs.to_vec(), Some(m.generation)));
             }
             t.wgen
         };
         let mut names = match std::fs::read_dir(cdir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.forget(coll);
-                return Ok(Vec::new());
+                return Ok((Vec::new(), None));
             }
             _ => listdir(cdir)?,
         };
@@ -330,21 +388,26 @@ impl Inner {
         let mut cache = lock(&self.files).remove(coll).unwrap_or_default();
         let read = self.read_files(cdir, &names, &mut cache);
         lock(&self.files).insert(coll.to_owned(), cache);
+        // #13585: a failed read returns here, before a generation is drawn.
         let out = read?;
         let settled = begin - stamp.0 > LIST_SETTLE_NS;
         let mut t = lock(&self.table);
+        let mut stored = None;
         if t.wgen == wgen && (settled || background) {
+            t.last_generation += 1;
             let memo = Memo {
                 stamp,
                 docs: out.clone().into(),
                 begin,
                 settled,
+                generation: t.last_generation,
             };
+            stored = Some(memo.generation);
             t.lists.insert(coll.to_owned(), memo);
         } else if t.wgen == wgen {
             t.lists.remove(coll);
         }
-        Ok(out)
+        Ok((out, stored))
     }
 
     /// The scan's file loop: stats each file BEFORE reading it (a write in
