@@ -35,6 +35,11 @@ const JSON_MAX_WINDOWS: usize = 50;
 /// Maximum lines per plaintext / log chunk. Long paragraphs are split.
 const PLAINTEXT_MAX_LINES: usize = 50;
 
+/// Last 1-based line on which a markdown front-matter closer (`---` or
+/// `...`) may sit. A later closer means the block is not front matter
+/// (#13627); 100 lines covers real front matter and bounds the scan.
+const FRONT_MATTER_MAX_LINES: usize = 100;
+
 /// Structured document chunker dispatcher.
 ///
 /// Why: code-aware chunking is the wrong tool for prose, config, and log
@@ -219,20 +224,44 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
 ///
 /// Why: front matter carries a document's title outside any `#` heading;
 /// `chunk_markdown` indexes that title as the block's heading (#13627).
-/// What: returns `(closing_line_index, title)` when line 1 is `---` and a
-/// later line is `---` (trailing whitespace ignored). The title is the first
-/// unindented `title:` scalar, with one pair of matching quotes removed;
-/// an empty value is `None`. An unclosed block, or `---` not on line 1, is
-/// not front matter and returns `None`. Only this one key is parsed.
+/// What: returns `(closing_line_index, title)` when line 1 is `---` (a
+/// leading UTF-8 BOM and trailing whitespace ignored), a `---` or `...`
+/// closer sits on line [`FRONT_MATTER_MAX_LINES`] or earlier, and every line
+/// between passes `front_matter_line_is_yaml`. Anything else is not front
+/// matter and returns `None`, so the file chunks as before (#13627: a
+/// leading `---` horizontal rule must not swallow the body). The title is
+/// the first unindented `title:` scalar, with one pair of matching quotes
+/// removed; an empty value is `None`. Only this one key is parsed.
 /// Test: `test_chunk_markdown_front_matter_quoted_title`,
 /// `test_chunk_markdown_front_matter_without_title`,
 /// `test_chunk_markdown_unclosed_front_matter_chunks_as_before`,
-/// `test_chunk_markdown_dashes_not_on_line_one_chunks_as_before`.
+/// `test_chunk_markdown_dashes_not_on_line_one_chunks_as_before`,
+/// `test_chunk_markdown_leading_horizontal_rule_chunks_as_before`,
+/// `test_chunk_markdown_front_matter_dots_crlf_and_bom`,
+/// `test_chunk_markdown_front_matter_closer_line_bound`.
 fn markdown_front_matter(lines: &[&str]) -> Option<(usize, Option<String>)> {
-    if lines.first()?.trim_end() != "---" {
+    if lines.first()?.trim_start_matches('\u{feff}').trim_end() != "---" {
         return None;
     }
-    let close = lines.iter().skip(1).position(|l| l.trim_end() == "---")? + 1;
+    // #13627: stop at the first closer; any non-YAML line before it, or no
+    // closer by line FRONT_MATTER_MAX_LINES, means no front matter.
+    let mut close = None;
+    for (i, line) in lines
+        .iter()
+        .enumerate()
+        .take(FRONT_MATTER_MAX_LINES)
+        .skip(1)
+    {
+        let l = line.trim_end();
+        if l == "---" || l == "..." {
+            close = Some(i);
+            break;
+        }
+        if !front_matter_line_is_yaml(l) {
+            return None;
+        }
+    }
+    let close = close?;
     let title = lines[1..close]
         .iter()
         .find_map(|l| l.strip_prefix("title:"))
@@ -245,6 +274,34 @@ fn markdown_front_matter(lines: &[&str]) -> Option<(usize, Option<String>)> {
         })
         .filter(|t| !t.is_empty());
     Some((close, title))
+}
+
+/// Whether one line inside a candidate front-matter block looks like YAML.
+///
+/// Why: a markdown file may open with a `---` horizontal rule; prose before
+/// the next `---` must not be read as front matter (#13627).
+/// What: true for a blank line, a `#` comment, an indented continuation, a
+/// `-` list item, or `key:` / `key: value` where the key is letters, digits,
+/// `_`, `-` or `.`. The caller passes the line with trailing whitespace
+/// already trimmed.
+/// Test: `test_chunk_markdown_leading_horizontal_rule_chunks_as_before`,
+/// `test_chunk_markdown_front_matter_without_title`.
+fn front_matter_line_is_yaml(line: &str) -> bool {
+    let rest = line.trim_start();
+    if rest.is_empty() || rest.starts_with('#') || rest.len() != line.len() {
+        return true;
+    }
+    if line == "-" || line.starts_with("- ") {
+        return true;
+    }
+    let Some((key, value)) = line.split_once(':') else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && (value.is_empty() || value.starts_with([' ', '\t']))
 }
 
 /// YAML: split on top-level keys (lines starting at column 0 with `key:`).
