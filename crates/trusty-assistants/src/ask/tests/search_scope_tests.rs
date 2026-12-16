@@ -368,6 +368,9 @@ fn servers_with(dir: &Path, command: &Path, args: &[&str], extra: &str) -> PathB
 #[test]
 fn the_pin_is_read_from_the_spawn_arguments() {
     let tmp = tempfile::tempdir().unwrap();
+    // #13633: an empty project, so only the shared file decides.
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
     let command = Path::new("trusty-search");
     let cases: &[(&[&str], &str, Option<&str>)] = &[
         (&["serve", "--index", PINNED], "", Some(PINNED)),
@@ -387,7 +390,7 @@ fn the_pin_is_read_from_the_spawn_arguments() {
     for (args, extra, want) in cases {
         let path = servers_with(tmp.path(), command, args, extra);
         assert_eq!(
-            pin_from_servers(&path).as_deref(),
+            pin_from_servers(&path, &project).as_deref(),
             *want,
             "{args:?} {extra}"
         );
@@ -399,8 +402,15 @@ fn the_pin_is_read_from_the_spawn_arguments() {
          command = \"x\"\nargs = [\"serve\", \"--index\", \"trusty-tools\"]\n",
     )
     .unwrap();
-    assert_eq!(pin_from_servers(&other), None, "another server's flag");
-    assert_eq!(pin_from_servers(&tmp.path().join("absent.toml")), None);
+    assert_eq!(
+        pin_from_servers(&other, &project),
+        None,
+        "another server's flag"
+    );
+    assert_eq!(
+        pin_from_servers(&tmp.path().join("absent.toml"), &project),
+        None
+    );
 }
 
 #[cfg(unix)]

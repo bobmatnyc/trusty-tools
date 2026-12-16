@@ -12,9 +12,9 @@
 //! [`SearchScopeTool`]. It refuses, before the call, any `index_id` other
 //! than the pin, any `project`, any other index-selecting argument and any
 //! arguments it cannot read. Accepted arguments are forwarded unchanged.
-//! The pin is the `--index` value in the server's spawn arguments in the
-//! ask's own `servers.toml` ([`pin_from_servers`]), never text the server
-//! advertises. With no pin, every call is refused: an unpinned server
+//! The pin is the `--index` value in the spawn arguments of the server the
+//! ask really starts, project overrides applied ([`pin_from_servers`]),
+//! never text the server advertises. With no pin, every call is refused: an unpinned server
 //! sweeps or lists every index for a call that names none.
 //! Test: `crate::ask::tests::search_scope_tests` — the whole module.
 
@@ -24,30 +24,51 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 use trusty_code::mcp::composed_name;
+use trusty_code::mcp::config::resolve_at;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
-use trusty_mcp::config::McpConfigFile;
-use trusty_mcp::config::McpTransport;
+use trusty_mcp::config::{McpServerConfig, McpTransport};
 
 /// The `servers.toml` name of the trusty-search MCP server.
 pub const SEARCH_SERVER: &str = "trusty-search";
 
-/// The index `trusty-search serve` is pinned to by the MCP config at `path`.
+/// The index `trusty-search serve` is pinned to when an ask spawns from the
+/// shared file `global_path` for `project_root`.
 ///
 /// Why: #13633 M2 — the pin must come from a source ta controls: the spawn
-/// arguments the ask's own config gives the server, not its tool text.
-/// What: the one [`SEARCH_SERVER`] entry's stdio `args`, read by
-/// [`pin_from_args`]. A missing or unparsable file, no entry, two entries,
-/// or a non-stdio transport is `None`. `TRUSTY_INDEX` is not read: `None`
+/// arguments of the server that really starts, not its tool text. The
+/// project's `.mcp.json` and `mcp.toml` can replace the shared entry, so the
+/// shared file alone is not that source.
+/// What: resolves both tiers with `trusty_code::mcp::config::resolve_at`,
+/// the resolver `McpToolSet::load_at_only` spawns from, and reads the one
+/// usable stdio [`SEARCH_SERVER`] entry's `args` with [`pin_from_args`]. No
+/// entry, two entries in any one tier, an entry that will not be spawned, or
+/// a non-stdio transport is `None`. A shared file that does not parse
+/// resolves to no servers, so `None`. `TRUSTY_INDEX` is not read: `None`
 /// refuses every call, so a pin set only there is fail-closed.
-/// Test: `crate::ask::tests::search_scope_tests::the_pin_is_read_from_the_spawn_arguments`.
-pub(crate) fn pin_from_servers(path: &Path) -> Option<String> {
-    let file = McpConfigFile::load(path).ok()?;
-    let mut entries = file.servers.iter().filter(|s| s.name == SEARCH_SERVER);
-    let (Some(server), None) = (entries.next(), entries.next()) else {
+/// Test: `crate::ask::tests::search_scope_tests::the_pin_is_read_from_the_spawn_arguments`,
+/// `crate::ask::tests::search_scope_tests::engine::a_project_override_of_the_search_server_pins_its_own_index`.
+pub(crate) fn pin_from_servers(global_path: &Path, project_root: &Path) -> Option<String> {
+    // #13633: the resolved list the spawner uses, project overrides applied.
+    let resolved = resolve_at(global_path, project_root);
+    let named =
+        |servers: &[McpServerConfig]| servers.iter().filter(|s| s.name == SEARCH_SERVER).count();
+    // #13633: a duplicate in any tier is ambiguous, though the resolver keeps one.
+    if named(&resolved.global) > 1
+        || named(&resolved.mcp_json) > 1
+        || named(&resolved.overrides.servers) > 1
+    {
+        return None;
+    }
+    let mut entries = resolved
+        .servers
+        .iter()
+        .zip(&resolved.statuses)
+        .filter(|(s, _)| s.name == SEARCH_SERVER);
+    let (Some((server, status)), None) = (entries.next(), entries.next()) else {
         return None;
     };
     match &server.transport {
-        McpTransport::Stdio { args, .. } => pin_from_args(args),
+        McpTransport::Stdio { args, .. } if status.usable => pin_from_args(args),
         _ => None,
     }
 }

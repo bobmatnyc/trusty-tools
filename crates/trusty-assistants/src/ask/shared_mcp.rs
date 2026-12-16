@@ -37,12 +37,13 @@ pub(super) type McpCell = tokio::sync::OnceCell<Arc<LoadedMcp>>;
 /// One loaded MCP set and the trusty-search pin it was spawned with.
 ///
 /// Why: #13633 M2 — the ask holds every search to the index the server was
-/// spawned pinned to, read from the same `servers.toml` the set spawned
-/// from, never from the server's own tool text.
+/// spawned pinned to, read from the same resolution (shared file plus project
+/// overrides) the set spawned from, never from the server's own tool text.
 /// What: derefs to the [`McpToolSet`]; [`LoadedMcp::search_pin`] is
-/// [`super::tools::search_scope::pin_from_servers`] of that file, or `None`.
+/// [`super::tools::search_scope::pin_from_servers`] of that resolution, or `None`.
 /// Test: `super::tests::search_scope_tests::engine::an_ask_spawned_with_an_index_flag_reaches_only_that_index`,
-/// `super::tests::search_scope_tests::engine::an_ask_whose_search_server_has_no_index_flag_searches_nothing`.
+/// `super::tests::search_scope_tests::engine::an_ask_whose_search_server_has_no_index_flag_searches_nothing`,
+/// `super::tests::search_scope_tests::engine::a_project_override_of_the_search_server_pins_its_own_index`.
 #[derive(Default)]
 pub struct LoadedMcp {
     set: McpToolSet,
@@ -140,15 +141,17 @@ impl AskEngine {
         let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
         let global = match &self.mcp {
             McpSource::Live if overrides.is_empty() => {
-                // #13633: the pin of the file `load_only` spawns from; none under a test.
-                let search_pin = if trusty_common::running_under_test_harness() {
-                    None
-                } else {
-                    crate::mcp::shared::shared_path()
-                        .ok()
-                        .and_then(|path| pin_from_servers(&path))
+                // #13633: the pin of the resolution `load_only` spawns from; none under a test.
+                let global = crate::mcp::shared::shared_path().ok();
+                let pin = || {
+                    global
+                        .as_deref()
+                        .filter(|_| !trusty_common::running_under_test_harness())
+                        .and_then(|path| pin_from_servers(path, project_root))
                 };
+                let before = pin();
                 let set = McpToolSet::load_only(project_root, &wanted).await;
+                let search_pin = settled(before, pin());
                 return Ok(LoadedMcp { set, search_pin });
             }
             // #12453: as `load_only`, never the operator's file under a test.
@@ -161,9 +164,19 @@ impl AskEngine {
             McpSource::At(path) => path.clone(),
         };
         let scoped = mcp_scope::scoped_servers(&global, &overrides).map_err(AskError::McpScope)?;
-        // #13633: the pin of the very file the set spawns from.
-        let search_pin = pin_from_servers(scoped.path());
+        // #13633: the pin of the very resolution the set spawns from.
+        let before = pin_from_servers(scoped.path(), project_root);
         let set = McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await;
+        let search_pin = settled(before, pin_from_servers(scoped.path(), project_root));
         Ok(LoadedMcp { set, search_pin })
     }
+}
+
+/// The pin read before and after the spawn, or `None` when they differ.
+///
+/// Why: #13633 — the spawner resolves the config itself; a config edited
+/// while it spawns could leave the server on a different index than either
+/// read. Two equal reads around the spawn bound that window.
+fn settled(before: Option<String>, after: Option<String>) -> Option<String> {
+    if before == after { before } else { None }
 }
