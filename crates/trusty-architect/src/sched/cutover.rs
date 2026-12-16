@@ -7,7 +7,8 @@
 //! What: the mode lives in `local/meta/cutover.json` (absent = `shadow`); the
 //! scheduler reads it every tick, so the marker is what moves the poll job
 //! between the shadow dry-run and the live `poll --once`. [`cutover`] refuses
-//! unless the parity report meets [`Thresholds`] (or `force`), stops the
+//! unless the parity report meets [`Thresholds`] (or `force`), the same
+//! verdict `parity` prints, per-step rows included (#12301 wire-3e), stops the
 //! supervisor session through [`Ops`], then writes the marker; if the marker
 //! write fails it restarts the supervisor. [`rollback`] writes the `shadow`
 //! marker first (the scheduler stops waking at once), then runs
@@ -16,7 +17,9 @@
 //! start; tests inject a fake and use temp directories.
 //! Test: `cutover_refuses_below_the_parity_threshold`, `cutover_flips_to_live_after_stopping_the_supervisor`,
 //! `cutover_is_idempotent_when_already_live`, `rollback_flips_to_shadow_then_starts_the_supervisor`,
-//! `cutover_restores_the_supervisor_when_the_marker_cannot_be_written`.
+//! `cutover_restores_the_supervisor_when_the_marker_cannot_be_written`,
+//! `cutover_refuses_a_failing_step_row`,
+//! `drill_cutover_force_then_rollback_restores_shadow_and_supervisor`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -211,9 +214,16 @@ pub fn cutover(
         let rep = parity::load(layout, now - th.since_s)?;
         // See MB1595: the same verdict `parity` prints.
         if !rep.passes(th) {
+            // #12301 wire-3e: the per-step rows are part of the verdict; name the failing ones.
+            let failing = rep.steps.failing(th);
+            let steps = if failing.is_empty() {
+                String::new()
+            } else {
+                format!("; per-step rows failing: {}", failing.join(", "))
+            };
             return Err(SchedError::Cutover(format!(
                 "parity below the threshold ({} cycles of {} needed, alerts {:.1}% and wakes {:.1}% \
-                 matched of {:.1}% needed); pass --force to override",
+                 matched of {:.1}% needed{steps}); pass --force to override",
                 rep.cycles,
                 th.min_cycles,
                 rep.alert_pct(),

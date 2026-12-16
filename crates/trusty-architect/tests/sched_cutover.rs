@@ -10,8 +10,9 @@ use sched_support::*;
 use trusty_architect::sched::SchedError;
 use trusty_architect::sched::cutover::{Mode, Ops, Thresholds, cutover, read_mode, rollback};
 use trusty_architect::sched::daemon::{STALE_AFTER_S, write_alive};
+use trusty_architect::sched::parity::LiveAlert;
 use trusty_architect::sched::plist::{LABEL, PlistSpec};
-use trusty_architect::sched::shadow::ShadowRecord;
+use trusty_architect::sched::shadow::{ShadowAlert, ShadowRecord};
 use trusty_architect::sched::slot::parse_iso;
 use trusty_architect::sched::state::{JobState, SchedState};
 use trusty_architect::sched::{Layout, status};
@@ -50,8 +51,10 @@ impl Ops for FakeOps {
 
 const T: &str = "2026-11-21T14:00:00Z";
 
-/// `n` shadow cycles one minute apart with no alerts and no wakes (perfect
-/// parity against empty live files).
+/// `n` shadow cycles one minute apart with no alerts, no wakes and no ledger
+/// trace: alert and wake parity is perfect, but no per-step row is compared,
+/// so the verdict fails (#12301 wire-3e). A passing report is
+/// `parity_pass::seed`.
 fn seed_shadow(l: &Layout, n: i64) -> i64 {
     let t = parse_iso(T).unwrap();
     let mut text = String::new();
@@ -110,16 +113,25 @@ fn cutover_refuses_below_the_parity_threshold() {
     assert!(ops.calls().is_empty(), "nothing is stopped on a refusal");
     assert_eq!(read_mode(&l).unwrap(), Mode::Shadow);
     // Too many mismatches refuse too: the poller raised an alert the shadow missed.
-    std::fs::write(
-        l.alerts(),
-        "{\"ts\":\"2026-11-21T14:00:10Z\",\"session\":\"s\",\"pane\":\"\",\"kind\":\"ctx\",\"fingerprint\":\"1\",\"detail\":\"d\",\"display\":\"d\"}\n",
-    )
-    .unwrap();
-    let e = cutover(&l, &ops, &th(2), now).unwrap_err();
+    // #12301 wire-3e: over cycles whose per-step rows pass, so only the alerts fail.
+    let mixed = tempfile::tempdir().unwrap();
+    let ml = layout(mixed.path());
+    let (records, mut rows) = parity_pass::cycles(2);
+    rows.push(LiveAlert {
+        ts: parse_iso("2026-11-21T14:00:10Z").unwrap(),
+        key: ShadowAlert {
+            session: "s".into(),
+            kind: "ctx".into(),
+        },
+        fingerprint: Some("1".into()),
+    });
+    parity_pass::write(&ml, &records, &rows).unwrap();
+    let e = cutover(&ml, &ops, &th(2), now).unwrap_err();
     assert!(
-        matches!(e, SchedError::Cutover(ref m) if m.contains("parity below")),
+        matches!(e, SchedError::Cutover(ref m) if m.contains("parity below") && !m.contains("per-step")),
         "{e}"
     );
+    assert_eq!(read_mode(&ml).unwrap(), Mode::Shadow);
     // No shadow record at all is an error, never a pass.
     let empty = tempfile::tempdir().unwrap();
     assert!(cutover(&layout(empty.path()), &ops, &th(0), now).is_err());
@@ -131,7 +143,7 @@ fn cutover_flips_to_live_after_stopping_the_supervisor() {
     let dir = tempfile::tempdir().unwrap();
     let l = layout(dir.path());
     let ops = FakeOps::default();
-    let now = seed_shadow(&l, 5);
+    let now = parity_pass::seed(&l, 5).unwrap();
     let msg = cutover(&l, &ops, &th(5), now).unwrap();
     assert!(msg.starts_with("live:"), "{msg}");
     assert_eq!(ops.calls(), ["stop"]);
@@ -163,7 +175,7 @@ fn cutover_is_idempotent_when_already_live() {
     let dir = tempfile::tempdir().unwrap();
     let l = layout(dir.path());
     let ops = FakeOps::default();
-    let now = seed_shadow(&l, 3);
+    let now = parity_pass::seed(&l, 3).unwrap();
     cutover(&l, &ops, &th(3), now).unwrap();
     let again = cutover(&l, &ops, &th(3), now + 60).unwrap();
     assert!(again.contains("already live"));
@@ -179,7 +191,7 @@ fn cutover_changes_nothing_when_the_supervisor_will_not_stop() {
         fail_stop: true,
         ..FakeOps::default()
     };
-    let now = seed_shadow(&l, 3);
+    let now = parity_pass::seed(&l, 3).unwrap();
     let e = cutover(&l, &ops, &th(3), now).unwrap_err();
     assert!(e.to_string().contains("tmux refused"));
     assert_eq!(read_mode(&l).unwrap(), Mode::Shadow);
@@ -190,7 +202,7 @@ fn cutover_restores_the_supervisor_when_the_marker_cannot_be_written() {
     let dir = tempfile::tempdir().unwrap();
     let l = layout(dir.path());
     let ops = FakeOps::default();
-    let now = seed_shadow(&l, 3);
+    let now = parity_pass::seed(&l, 3).unwrap();
     // The marker's temp file path is a directory, so the write fails.
     std::fs::create_dir_all(l.cutover().with_extension("json.tmp")).unwrap();
     let e = cutover(&l, &ops, &th(3), now).unwrap_err();
@@ -204,7 +216,7 @@ fn rollback_flips_to_shadow_then_starts_the_supervisor() {
     let dir = tempfile::tempdir().unwrap();
     let l = layout(dir.path());
     let ops = FakeOps::default();
-    let now = seed_shadow(&l, 3);
+    let now = parity_pass::seed(&l, 3).unwrap();
     cutover(&l, &ops, &th(3), now).unwrap();
     let msg = rollback(&l, &ops, now + 60).unwrap();
     assert!(msg.starts_with("shadow:"), "{msg}");

@@ -26,6 +26,9 @@
 //! compared, differed and not compared per row, the match rate over
 //! compared, the not-compared share (flagged above 5%) and the verdict
 //! against the thresholds, then the A row counts and the unattributed kinds.
+//! #12301 wire-3e: [`StepReport::passes`] is part of the parity verdict by
+//! default: a row below the thresholds, or with more than
+//! [`NOT_COMPARED_FLAG_PCT`] of its cycles not compared, fails it.
 //! Test: `step_parity_counts_alerts_per_step_by_kind_and_window`,
 //! `step_parity_cycle_without_a_live_row_is_not_compared`,
 //! `step_parity_compares_state_by_value`,
@@ -37,7 +40,8 @@
 //! `step_parity_exited_session_on_one_side_differs`,
 //! `step_parity_compares_the_tap_with_the_factory_check`,
 //! `step_parity_tap_errors_are_differences`,
-//! `step_parity_section_renders_rates_and_flags`.
+//! `step_parity_section_renders_rates_and_flags`,
+//! `parity_verdict_fails_on_a_step_row_below_threshold`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,6 +124,16 @@ impl Row {
     pub fn meets(&self, th: &Thresholds) -> bool {
         self.compared >= th.min_cycles && self.match_pct().is_some_and(|p| p >= th.min_match_pct)
     }
+
+    /// Why: a row passes the parity gate only on enough compared evidence
+    /// (#12301 wire-3e ruling: a step below the threshold, or with more than
+    /// 5% of its cycles not compared, fails the gate).
+    /// What: [`Row::meets`] and a not-compared share at most [`NOT_COMPARED_FLAG_PCT`].
+    /// Test: `step_gate_fails_a_fully_compared_row_below_the_match_rate`,
+    /// `parity_verdict_fails_when_a_row_is_over_five_percent_not_compared`.
+    pub fn gate_ok(&self, th: &Thresholds) -> bool {
+        self.meets(th) && self.not_compared_pct() <= NOT_COMPARED_FLAG_PCT
+    }
 }
 
 /// Alert rows of one step (A), summed over the compared cycles.
@@ -154,6 +168,69 @@ pub struct StepReport {
     pub tap_alert: Row,
     /// C: overdue session set.
     pub tap_sessions: Row,
+}
+
+impl StepReport {
+    /// The names of the rows that fail [`Row::gate_ok`], in print order.
+    pub fn failing(&self, th: &Thresholds) -> Vec<String> {
+        rows(self)
+            .into_iter()
+            .filter(|(_, r)| !r.gate_ok(th))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Why: the parity verdict takes the per-step rows into account by
+    /// default (#12301 wire-3e).
+    /// What: every row of [`rows`] passes [`Row::gate_ok`]; a report with no
+    /// ledger trace has no compared row, so it fails.
+    /// Test: `parity_verdict_fails_on_a_step_row_below_threshold`,
+    /// `parity_verdict_fails_when_no_cycle_carries_a_ledger_trace`.
+    pub fn passes(&self, th: &Thresholds) -> bool {
+        self.failing(th).is_empty()
+    }
+}
+
+/// Every row of the section, named as [`render`] prints it, in print order:
+/// A per attributed step, B per state key, then the two C rows.
+pub fn rows(r: &StepReport) -> Vec<(String, Row)> {
+    let mut out: Vec<(String, Row)> = attributed()
+        .map(|(step, _)| {
+            let row = r.alerts.get(step).copied().unwrap_or_default();
+            (format!("A alerts {step}"), row)
+        })
+        .collect();
+    for k in SHIM_STATE_KEYS {
+        let row = r.state.get(k).copied().unwrap_or_default();
+        out.push((format!("B state {k}"), row));
+    }
+    out.push((format!("C tap {TAP_STEP} alert presence"), r.tap_alert));
+    out.push((format!("C tap {TAP_STEP} overdue sessions"), r.tap_sessions));
+    out
+}
+
+/// Why: the parity output must say why the per-step rows fail the verdict,
+/// also when no record carries a ledger trace and the section is not printed
+/// (#12301 wire-3e).
+/// What: one `step gate (#12301): PASS ...` or `FAIL ...` line naming the
+/// failing rows.
+/// Test: `parity_verdict_fails_when_no_cycle_carries_a_ledger_trace`.
+pub fn gate_line(r: &StepReport, th: &Thresholds) -> String {
+    let failing = r.failing(th);
+    if failing.is_empty() {
+        return format!(
+            "step gate (#12301): PASS, every per-step row has at least {} compared, {:.1}% equal and at most {NOT_COMPARED_FLAG_PCT:.1}% not compared\n",
+            th.min_cycles, th.min_match_pct
+        );
+    }
+    format!(
+        "step gate (#12301): FAIL, {} of {} per-step rows below {:.1}% over {} compared or over {NOT_COMPARED_FLAG_PCT:.1}% not compared: {}\n",
+        failing.len(),
+        rows(r).len(),
+        th.min_match_pct,
+        th.min_cycles,
+        failing.join(", ")
+    )
 }
 
 /// The steps whose kind is attributed to them, in table order.
@@ -385,7 +462,8 @@ fn line(name: &str, r: &Row, th: &Thresholds) -> String {
     } else {
         ""
     };
-    let verdict = if r.meets(th) { "meets" } else { "below" };
+    // #12301 wire-3e: the row's word is its gate verdict, so the section agrees with the exit code.
+    let verdict = if r.gate_ok(th) { "meets" } else { "below" };
     format!(
         "{name}: compared {} / differed {} / not compared {}; match {pct}; not compared {share:.1}%{flag}; {verdict}\n",
         r.compared, r.differed, r.not_compared
@@ -395,8 +473,9 @@ fn line(name: &str, r: &Row, th: &Thresholds) -> String {
 /// Why: the per-step section of `parity` output (#12301 wire-3d).
 /// What: one line per row (A per attributed step, B per state key, C
 /// presence and sessions) and an overall line, then the A alert rows and
-/// the unattributed kinds; "meets" is at least `th.min_cycles` compared
-/// and `th.min_match_pct` equal.
+/// the unattributed kinds; "meets" is [`Row::gate_ok`]: at least
+/// `th.min_cycles` compared, `th.min_match_pct` equal and at most
+/// [`NOT_COMPARED_FLAG_PCT`] not compared.
 /// Test: `step_parity_section_renders_rates_and_flags`.
 pub fn render(r: &StepReport, th: &Thresholds) -> String {
     let mut s = format!(
@@ -404,28 +483,10 @@ pub fn render(r: &StepReport, th: &Thresholds) -> String {
         r.cycles, r.traced, r.unreadable, th.min_match_pct, th.min_cycles
     );
     let mut total = Row::default();
-    let mut add = |s: &mut String, name: String, row: Row| {
+    for (name, row) in rows(r) {
         total = total.plus(row);
-        *s += &line(&name, &row, th);
-    };
-    for (step, _) in attributed() {
-        let row = r.alerts.get(step).copied().unwrap_or_default();
-        add(&mut s, format!("  A alerts {step}"), row);
+        s += &line(&format!("  {name}"), &row, th);
     }
-    for k in SHIM_STATE_KEYS {
-        let row = r.state.get(k).copied().unwrap_or_default();
-        add(&mut s, format!("  B state {k}"), row);
-    }
-    add(
-        &mut s,
-        format!("  C tap {TAP_STEP} alert presence"),
-        r.tap_alert,
-    );
-    add(
-        &mut s,
-        format!("  C tap {TAP_STEP} overdue sessions"),
-        r.tap_sessions,
-    );
     s += &line("  overall", &total, th);
     for (step, _) in attributed() {
         let a = r.alert_rows.get(step).copied().unwrap_or_default();
