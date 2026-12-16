@@ -147,7 +147,7 @@ trusty-embedderd = { path = "crates/trusty-embedderd", version = "0.6", default-
 # now `trusty_memory::bm25_lane::Bm25Lane`, in-process.
 # trusty-mpm: unified crate (replaces the former trusty-mpm-{core,mcp,client,
 # daemon,cli,tui,telegram} sub-crates).
-trusty-mpm = { path = "crates/trusty-mpm", version = "1.0.0" }
+trusty-mpm = { path = "crates/trusty-mpm", version = "2.0.0-rc.1" }
 # trusty-review: LLM-backed PR-review service. Referenced by trusty-analyze
 # (behind the optional `review` feature) so the analyze MCP server can expose
 # the trusty-review pipeline as `tr_review_*` tools (#630).
