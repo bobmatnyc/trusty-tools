@@ -5,7 +5,8 @@
 mod project_settings;
 use project_settings::update_projects;
 mod catalog;
-mod indexing;
+// #13620: the ask's bound search checks an index root with `indexing::matches`.
+pub(crate) mod indexing;
 pub(crate) mod intake;
 #[cfg(test)]
 mod tests;
