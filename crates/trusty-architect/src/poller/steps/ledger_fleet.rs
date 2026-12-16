@@ -90,6 +90,8 @@ pub struct RustFleetPoll<'a> {
     tmux: Option<&'a dyn Tmux>,
     // #12301 wire-3c: the factory tap's `(session, cue)` pairs, not yet taken.
     would_send: Vec<(String, String)>,
+    // #12301 wire-3d: the factory tap's overdue sessions, not yet taken.
+    overdue: Vec<String>,
 }
 
 impl<'a> RustFleetPoll<'a> {
@@ -102,6 +104,7 @@ impl<'a> RustFleetPoll<'a> {
             dash: None,
             tmux: None,
             would_send: Vec::new(),
+            overdue: Vec::new(),
         }
     }
 
@@ -434,8 +437,10 @@ impl FleetPoll for RustFleetPoll<'_> {
     // and no `factory-check.json` stamp (`checked` stays `None`).
     fn factory_overdue_alerts(&mut self, now: f64, _dry_run: bool) -> Result<Factory, Raised> {
         let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
-        let (alerts, cues) = factory_tap(d, self.deps.root, self.deps.env, now, &mut self.logged);
+        let (alerts, cues, overdue) =
+            factory_tap(d, self.deps.root, self.deps.env, now, &mut self.logged);
         self.would_send = cues;
+        self.overdue = overdue;
         Ok(Factory {
             alerts,
             checked: None,
@@ -443,6 +448,10 @@ impl FleetPoll for RustFleetPoll<'_> {
     }
     fn take_would_send(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.would_send)
+    }
+    // #12301 wire-3d: the tap trace's overdue sessions.
+    fn take_overdue(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.overdue)
     }
     // #12301 wire-3c: the store's `meta/settings`, `TZ` from the environment seam.
     fn morning_brief_alerts(&mut self, state: &mut Json, now: f64) -> Alerts {

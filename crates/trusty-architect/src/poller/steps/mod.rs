@@ -20,6 +20,8 @@ pub mod ledger_dash;
 pub mod ledger_exited;
 // #12301 wire-3c: factory_overdue as the shadow-only, compute-only tap.
 pub mod ledger_factory;
+// #12301 wire-3d: a shadow cycle's live reads for the per-step parity.
+pub mod ledger_probe;
 // #12301 wire-3c: the per-step and tap lines a shadow cycle logs.
 pub mod ledger_trace;
 // #12301 wire-3: the Rust FleetPoll for the ledger steps already ported.

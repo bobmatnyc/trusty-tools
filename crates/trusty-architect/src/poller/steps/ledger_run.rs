@@ -118,6 +118,12 @@ pub trait FleetPoll {
     fn take_would_send(&mut self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// The overdue sessions the last `factory_overdue_alerts` call found,
+    /// emptied; none unless the implementor computes them.
+    // #12301 wire-3d: the shadow tap's overdue set, for the per-step parity.
+    fn take_overdue(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The ten steps in `fleet-poll.cycle` order, by the names the script prints.

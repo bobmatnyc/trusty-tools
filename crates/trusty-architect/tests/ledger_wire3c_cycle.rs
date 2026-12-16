@@ -30,7 +30,8 @@ use trusty_architect::poller::steps::ledger_dash::DashDeps;
 use trusty_architect::poller::steps::ledger_fleet::{LedgerDeps, RustFleetPoll};
 use trusty_architect::poller::steps::ledger_shim::ShimRun;
 use trusty_architect::poller::steps::ledger_trace::{
-    LedgerTrace, StepTrace, TAP_PREFIX, TapTrace, step_line, tap_line,
+    LedgerTrace, LiveTrace, PyFactory, STATE_PREFIX, StepTrace, TAP_PREFIX, TapTrace, live_line,
+    state_line, step_line, tap_line,
 };
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
 use trusty_architect::poller::{Config, PollSession, Runner, load_state};
@@ -206,6 +207,16 @@ fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
     assert_eq!(kinds, ["factory_overdue"]);
     assert_eq!(tap.text.len(), 1, "{tap:?}");
     assert_eq!(tap.text[0].0, "pm-beta");
+    // #12301 wire-3d: the overdue set, and every alert row parsed.
+    assert_eq!(tap.overdue, ["pm-beta"], "{tap:?}");
+    assert_eq!(tap.unparsed, 0);
+    // #12301 wire-3d: one state line after the tap, in a shadow cycle.
+    let states = got
+        .written
+        .iter()
+        .filter(|l| l.starts_with(STATE_PREFIX))
+        .count();
+    assert_eq!(states, 1, "{:?}", got.written);
     let actions = root.join("inbox/factory-actions/pm-beta.md");
     let want = format!(
         "factory run due: do your 6 standing factory actions, numbered 1-6 in {}",
@@ -241,12 +252,60 @@ fn live_cycle_never_reaches_the_factory_tap() -> TestResult {
     let tmux = ScriptedTmux::new().fallback("list-panes", "");
     let got = rust(&env, &env.config, &tmux, MON_0800)?;
     assert!(
-        !got.written.iter().any(|l| l.starts_with(TAP_PREFIX)),
+        !got.written
+            .iter()
+            .any(|l| l.starts_with(TAP_PREFIX) || l.starts_with(STATE_PREFIX)),
         "{:?}",
         got.written
     );
     assert!(!got.run.alerts.iter().any(|a| a.kind == "factory_overdue"));
     assert_eq!(fs::read_to_string(item)?, FACTORY_ITEM);
+    Ok(())
+}
+
+/// #12301 wire-3d (PR #13651 critic): a tap whose factory check fails (an
+/// `architect.json` that is not JSON) carries the step's cleaned ERROR line
+/// as its error, and no alert, cue or overdue session; the failure never
+/// joins the cycle's `failing` set, since Python keeps the live step.
+#[test]
+fn factory_tap_error_is_the_tap_line_error_and_no_alert() -> TestResult {
+    let env = Env::new(&[])?;
+    let root = env.root();
+    put(root, "items", "T05", FACTORY_ITEM)?;
+    fs::create_dir_all(root.join("local"))?;
+    fs::write(root.join("local/architect.json"), "{not json")?;
+    let mut cfg = env.config.clone();
+    cfg.shadow = true;
+    cfg.dry_run_state = Some(root.join("inbox/shadow-own/dry-run-state.json"));
+    let tmux = ScriptedTmux::new().fallback("list-panes", "");
+    let got = rust(&env, &cfg, &tmux, MON_0800)?;
+    let logged = got
+        .written
+        .iter()
+        .find(|l| l.contains("factory tasks ERROR ConfigError"))
+        .ok_or("no factory ERROR line")?;
+    let tap: TapTrace = got
+        .written
+        .iter()
+        .find_map(|l| l.strip_prefix(TAP_PREFIX))
+        .map(serde_json::from_str)
+        .ok_or("no tap line")??;
+    let error = tap.error.as_deref().ok_or("the tap has no error")?;
+    // `clean` may redact the temp path; the line's head is the step's own.
+    let head = "factory tasks ERROR ConfigError: ";
+    assert!(error.starts_with(head), "{error}");
+    assert!(logged.starts_with(head), "{logged}");
+    assert!(tap.alerts.is_empty(), "{tap:?}");
+    assert!(tap.text.is_empty(), "{tap:?}");
+    assert!(tap.overdue.is_empty(), "{tap:?}");
+    assert!(
+        !got.run
+            .failing
+            .iter()
+            .any(|a| a.fingerprint == "step-factory_overdue"),
+        "{:?}",
+        got.run.failing
+    );
     Ok(())
 }
 
@@ -316,12 +375,29 @@ fn ledger_trace_lines_round_trip() -> TestResult {
             fingerprint: "abc123".to_owned(),
         }],
         text: vec![("pm-beta".to_owned(), "a cue with spaces".to_owned())],
+        overdue: vec!["pm-beta".to_owned()],
+        unparsed: 1,
+    };
+    // #12301 wire-3d: the state and live lines round-trip too.
+    let mut state = serde_json::Map::new();
+    state.insert("dream".to_owned(), json!({"last": "2026-11-30"}));
+    let live = LiveTrace {
+        now_ms: 1_796_025_600_000,
+        state: Some(state.clone()),
+        state_error: None,
+        factory: Some(PyFactory {
+            ts_ms: 1_796_025_600_000,
+            overdue: vec!["pm-beta".to_owned()],
+        }),
+        factory_error: None,
     };
     let stdout = format!(
-        "{}\n  {}\n{}\n  shadow keys: v1\n",
+        "{}\n  {}\n{}\n{}\n{}\n  shadow keys: v1\n",
         step_line("dream", 1, &["dream"]),
         step_line("exited_step", 0, &[]),
-        tap_line(&tap)
+        tap_line(&tap),
+        state_line(&state),
+        live_line(&live)
     );
     let d = parse_decision(&stdout);
     let want = LedgerTrace {
@@ -338,6 +414,9 @@ fn ledger_trace_lines_round_trip() -> TestResult {
             },
         ],
         taps: vec![tap],
+        state: Some(state),
+        live: Some(live),
+        unreadable: 0,
     };
     assert_eq!(d.ledger, Some(want));
     assert_eq!(parse_decision("no ledger here\n").ledger, None);

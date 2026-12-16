@@ -43,6 +43,8 @@ pub mod parity_live; // #11826: idle adopt, dialog overrun
 pub mod parity_owner; // #11826: poller-only owner_answer relay race
 pub mod parity_pair;
 pub mod parity_race; // #11826: owner_answer race, listed rows
+pub mod parity_step; // #12301 wire-3d: per-step parity section
+pub mod parity_step_kinds; // #12301 wire-3d: kind to ledger step
 pub mod plist;
 pub mod runlog;
 pub mod shadow;
