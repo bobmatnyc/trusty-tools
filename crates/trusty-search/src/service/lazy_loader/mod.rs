@@ -41,7 +41,10 @@ pub use env::{
     cold_reload_timeout, parse_warmboot_max_age, warmboot_max_age, warmboot_max_indexes,
     DEFAULT_WARMBOOT_MAX_AGE_HOURS, LAST_QUERIED_WRITE_INTERVAL_SECS, WARMBOOT_MAX_AGE_HOURS_ENV,
 };
-pub use loader::{get_or_load_index, LazyLoadError, LazyRestoreOutcome};
+pub use loader::{
+    get_or_load_index, get_or_load_index_with_gate_wait, GateWait, LazyLoadError,
+    LazyRestoreOutcome,
+};
 pub use residency::{
     cold_park_index, default_max_resident_indexes, ids_to_park, log_resident_index_cap,
     max_resident_indexes, residency_sweep_secs, resolve_max_resident_indexes,

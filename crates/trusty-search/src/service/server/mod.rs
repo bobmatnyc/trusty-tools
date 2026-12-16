@@ -243,6 +243,9 @@ mod tests_12810;
 // #13387: a cold load past the query deadline answers `index_loading`.
 #[cfg(test)]
 mod tests_13387;
+// #13392: a query queued on the loading gate answers `index_loading`.
+#[cfg(test)]
+mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
