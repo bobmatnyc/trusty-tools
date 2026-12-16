@@ -197,8 +197,10 @@ fn no_env(_: &str) -> Option<String> {
     None
 }
 
-/// The steps still in Python raise through the Rust seam, so a wiring slip
-/// that asked Rust for them fails the step loud instead of skipping it.
+/// The steps still in Python raise when the Rust side has no seam, so a
+/// wiring slip that asked Rust for them fails the step loud instead of
+/// skipping it. #12301 wire-3c: a ported step with no store or tmux seam
+/// raises `RuntimeError`; `factory_overdue`, the shadow tap, needs the store seam too.
 #[test]
 fn rust_fleet_poll_raises_for_the_python_steps() -> R {
     let tmp = tempfile::tempdir()?;
@@ -222,7 +224,7 @@ fn rust_fleet_poll_raises_for_the_python_steps() -> R {
     assert!(
         ran.failures
             .iter()
-            .all(|(_, m)| m.contains("NotImplementedError")),
+            .all(|(_, m)| m.contains("RuntimeError: no")),
         "{:?}",
         ran.failures
     );

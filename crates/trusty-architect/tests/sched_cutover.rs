@@ -74,6 +74,7 @@ fn seed_shadow(l: &Layout, n: i64) -> i64 {
             digest_sha: "d".into(),
             band_load15: None,
             pm_intake: None,
+            ledger: None,
             error: None,
             haiku_woken: None,
             alert_keys: None,

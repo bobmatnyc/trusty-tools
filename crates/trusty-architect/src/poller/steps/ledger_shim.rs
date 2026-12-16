@@ -61,6 +61,17 @@ pub struct ShimRun {
     pub log: Vec<String>,
 }
 
+/// The poll state the ledger steps read: the run's own `poll-state.json`,
+/// or a shadow dry run's own state when set.
+// #12301 wire-3c: the Rust half reads the same file as the Python remainder.
+pub(crate) fn shim_state_path(cfg: &Config) -> std::path::PathBuf {
+    // MB1595 fix round: a shadow dry run's own state, not the seed copy.
+    cfg.dry_run_state
+        .clone()
+        .filter(|_| cfg.shadow)
+        .unwrap_or_else(|| cfg.state())
+}
+
 /// The shim's argv for this config at `now`.
 pub fn shim_argv(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> Vec<String> {
     let path = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
@@ -68,13 +79,7 @@ pub fn shim_argv(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> Vec<String>
         steps.python.clone(),
         path(steps.scripts.join(SHIM_SCRIPT)),
         "--state".to_owned(),
-        // MB1595 fix round: a shadow dry run's own state, not the seed copy.
-        path(
-            cfg.dry_run_state
-                .clone()
-                .filter(|_| cfg.shadow)
-                .unwrap_or_else(|| cfg.state()),
-        ),
+        path(shim_state_path(cfg)),
         "--now".to_owned(),
         now.to_string(),
     ];

@@ -119,6 +119,7 @@ pub fn record(slot: i64, alerts: Vec<EventKey>, woken: Vec<EventKey>) -> ShadowR
         digest_sha: "d".into(),
         band_load15: None,
         pm_intake: None,
+        ledger: None,
         error: None,
         haiku_woken: Some(0),
         alert_keys: Some(alerts),

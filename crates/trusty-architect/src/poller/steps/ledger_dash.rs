@@ -62,7 +62,12 @@ impl DashDeps<'_> {
     }
 
     /// `dashboard_store.Store(root, actor=actor)` over the checkout's schemas.
-    fn open(&self, checkout: &Path, actor: Option<&str>) -> Result<PyStore, PyStoreError> {
+    // #12301 wire-3c: the daily and exited steps open the same store.
+    pub(super) fn open(
+        &self,
+        checkout: &Path,
+        actor: Option<&str>,
+    ) -> Result<PyStore, PyStoreError> {
         let opts = StoreOptions {
             actor: actor.map(str::to_owned),
             ..StoreOptions::default()
@@ -80,7 +85,7 @@ impl DashDeps<'_> {
 }
 
 /// `type(e).__name__` and `str(e)` of a store exception.
-fn class_line(e: &PyStoreError) -> String {
+pub(super) fn class_line(e: &PyStoreError) -> String {
     format!("{}: {e}", e.class())
 }
 

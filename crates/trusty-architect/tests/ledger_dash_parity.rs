@@ -156,7 +156,12 @@ fn dashboard_steps_golden_records_its_source() -> R {
     Ok(())
 }
 
-/// Each Rust step has a golden case, in the wire-3 golden or this one.
+/// The Rust steps with no golden case.
+// #12301: no golden replay yet; covered by tests/ledger_wire3c.rs.
+const NO_GOLDEN: [&str; 3] = ["morning_brief", "dream", "exited_step"];
+
+/// Each Rust step has a golden case, in the wire-3 golden or this one, or
+/// is named in [`NO_GOLDEN`]; a new step with neither fails here.
 #[test]
 fn every_rust_step_has_a_golden_case() -> R {
     let mut steps: Vec<String> = Vec::new();
@@ -165,12 +170,11 @@ fn every_rust_step_has_a_golden_case() -> R {
             steps.push(s(&c["step"], "step")?.to_owned());
         }
     }
-    for step in RUST_STEPS {
-        assert!(
-            steps.iter().any(|s| s == step),
-            "no golden case for the Rust step {step}"
-        );
-    }
+    let uncovered: Vec<&str> = RUST_STEPS
+        .into_iter()
+        .filter(|step| !steps.iter().any(|s| s == step))
+        .collect();
+    assert_eq!(uncovered, NO_GOLDEN, "Rust steps with no golden case");
     Ok(())
 }
 

@@ -326,7 +326,8 @@ pub fn collect<T: Tmux + ?Sized>(
     let mut shim_failing = Vec::new();
     if let Some(steps) = s.steps.filter(|_| !s.dry_run || s.config.shadow) {
         // #12301 wire-3: the ported steps in Rust, the rest in fleet-poll-ledger.py.
-        let shim = ledger_step(steps, s.config, now);
+        // #12301 wire-3c: `exited_step` lists panes over this cycle's tmux.
+        let shim = ledger_step(steps, s.config, now, s.tmux);
         candidates.extend(shim.alerts);
         state.other.extend(shim.state);
         log.extend(shim.log);

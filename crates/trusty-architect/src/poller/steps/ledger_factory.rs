@@ -1,0 +1,94 @@
+//! #12301 wire-3c: `factory_overdue_alerts` as the shadow tap, compute only.
+//!
+//! Why: the factory step's live path (the check's store update and the cue
+//! it types) stays in `fleet-poll-ledger.py` until the poller flip (#12293);
+//! a shadow cycle still needs the Rust answer to compare with it.
+//! What: [`factory_tap`] reads the store's `items` and `sessions` over
+//! [`DashDeps`], the owner label and the rig's factory sessions from the
+//! checkout's config, and the inbox (`ARCHITECT_INBOX_DIR`, then
+//! `SUPERVISOR_INBOX_DIR`, then `<root>/inbox`, as the factory verb reads
+//! it), then runs [`overdue::compute`]: the `factory_overdue` alert and the
+//! cue per overdue session. A read or check error is the wrapper's `factory
+//! tasks ERROR <Class>: <message>` line and no alert. It writes nothing and
+//! starts nothing, whatever the run's dry flag says.
+//! Test: `factory_tap_in_shadow_writes_no_store_and_types_nothing`,
+//! `live_cycle_never_reaches_the_factory_tap` (tests/ledger_wire3c_cycle.rs).
+
+use std::path::{Path, PathBuf};
+
+use super::ledger_dash::{DashDeps, class_line};
+use super::ledger_fleet::to_json;
+use crate::architect_config::{load, load_rig};
+use crate::dashboard::store::py::{PyStore, PyStoreError};
+use crate::il::json::Json;
+use crate::pyjson_load::{PyInt, PyValue};
+use crate::tasks::track::overdue::{self, FactoryRig, Item, OverdueOut};
+
+/// What one tap gave: the alert rows and the `(session, cue)` pairs.
+pub type Tapped = (Vec<Json>, Vec<(String, String)>);
+
+/// `store.list_docs(coll)` as the factory check reads it.
+fn items(store: &PyStore, coll: &str) -> Result<Vec<Item>, PyStoreError> {
+    let name = PyValue::Str(coll.to_owned());
+    Ok(store
+        .list_docs(&name, None, None, false, None)?
+        .into_iter()
+        .map(|d| Item {
+            id: d.id,
+            version: match d.version {
+                PyInt::Small(n) => n,
+                PyInt::Big(_) => i64::MAX,
+            },
+            data: crate::pyval::to_json(&d.data),
+        })
+        .collect())
+}
+
+/// The poller's inbox as the factory verb resolves it.
+fn inbox_dir(checkout: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    ["ARCHITECT_INBOX_DIR", "SUPERVISOR_INBOX_DIR"]
+        .iter()
+        .find_map(|k| env(k).filter(|v| !v.is_empty()))
+        .map_or_else(|| checkout.join("inbox"), PathBuf::from)
+}
+
+fn compute(
+    d: &DashDeps<'_>,
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    now: f64,
+) -> Result<OverdueOut, String> {
+    let bad_config = |e: crate::architect_config::ConfigError| format!("ConfigError: {e}");
+    let cfg = load(checkout, env).map_err(bad_config)?;
+    let rig = load_rig(checkout, env).map_err(bad_config)?;
+    let frig = FactoryRig {
+        owner_label: cfg.owner_name,
+        extra: rig.factory_sessions,
+        ..FactoryRig::default()
+    };
+    let store = d
+        .open(checkout, Some("poller"))
+        .map_err(|e| class_line(&e))?;
+    let found = items(&store, "items").and_then(|i| Ok((i, items(&store, "sessions")?)));
+    let (all, sessions) = found.map_err(|e| class_line(&e))?;
+    overdue::compute(now, &all, &sessions, &inbox_dir(checkout, env), &frig)
+}
+
+/// Why: the shadow tap of `factory_overdue_alerts(now, dry_run=True)`.
+/// What: see the module docs; an error is pushed to `logged`.
+/// Test: `factory_tap_in_shadow_writes_no_store_and_types_nothing`.
+pub fn factory_tap(
+    d: &DashDeps<'_>,
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    now: f64,
+    logged: &mut Vec<String>,
+) -> Tapped {
+    match compute(d, checkout, env, now) {
+        Ok(out) => (out.alerts.iter().map(to_json).collect(), out.would_send),
+        Err(line) => {
+            logged.push(format!("factory tasks ERROR {line}"));
+            (Vec::new(), Vec::new())
+        }
+    }
+}
