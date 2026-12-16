@@ -435,8 +435,9 @@ impl UdsTc {
         if let Some(project) = project {
             params["project"] = json!(project.display().to_string());
         }
-        // #13648: a status read on an id with no record leaves one empty
-        // `created` session in tcode; accepted cost.
+        // A read of an id with no record leaves at most one empty `created`
+        // session in tcode; it never runs and never counts as completed.
+        // See #13648
         let session = match client.call("session.create", params).await {
             Ok(session) => session,
             Err(EngineError::Rpc {

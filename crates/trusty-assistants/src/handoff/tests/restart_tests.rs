@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 use super::super::ledger::{self, Ledger, LedgerRecord, Outcome};
 use super::super::notify::{FinishPoster, TcFinishReader, notify_home};
 use super::super::status::{
-    LiveTargets, StatusQuery, has_no_result, is_state_unavailable, render_result, status,
+    EXIT_NO_RESULT, EXIT_STATE_UNAVAILABLE, LiveTargets, StatusQuery, StatusReport, has_no_result,
+    is_state_unavailable, render_result, status,
 };
 use super::super::{
     CallError, Clients, HandoffArgs, HandoffError, HandoffReport, StdioTm, Target, TcClient, UdsTc,
@@ -48,6 +49,8 @@ struct TcodeState {
     lose_reply: bool,
     /// Answer `session.status` with this error code instead.
     status_error: Option<i64>,
+    /// How many times `session.create` minted a new record, per id.
+    minted: HashMap<String, usize>,
 }
 
 impl TcodeState {
@@ -95,6 +98,7 @@ impl TcodeState {
                     return Ok(found);
                 }
                 let minted = json!({"id": id, "status": "created", "no_delegate": false});
+                *self.minted.entry(id.clone()).or_default() += 1;
                 self.persist(&project, &minted);
                 Ok(minted)
             }
@@ -162,6 +166,21 @@ impl FakeTcode {
             .count()
     }
 
+    /// Durable records of `id`, one per project store holding it, and how
+    /// many times `session.create` minted it.
+    fn records(&self, id: &str) -> (usize, usize) {
+        self.with(|s| {
+            let stored = s.stores.values().filter(|st| st.contains_key(id)).count();
+            (stored, s.minted.get(id).copied().unwrap_or_default())
+        })
+    }
+
+    /// The `task.run` lines of the log.
+    fn run_lines(&self) -> Vec<String> {
+        let runs = self.log().into_iter();
+        runs.filter(|l| l.starts_with("task.run")).collect()
+    }
+
     fn client(&self) -> UdsTc {
         UdsTc::new(self.daemon.socket())
     }
@@ -222,6 +241,27 @@ async fn run(home: &AssistantHome, tc: &UdsTc) -> Result<HandoffReport, HandoffE
 
 /// A key whose intent under [`MANAGED`] has an `outcome_unknown` answer.
 async fn seed_unknown(home: &AssistantHome) {
+    seed(
+        home,
+        Outcome::OutcomeUnknown {
+            error: "tcode task.run: reply lost".into(),
+        },
+    )
+    .await;
+}
+
+/// A key recorded as dispatched under [`MANAGED`]; tcode may hold no record.
+async fn seed_dispatched(home: &AssistantHome) {
+    let handle = MANAGED.into();
+    let outcome = Outcome::Dispatched {
+        handle,
+        tm_session: None,
+    };
+    seed(home, outcome).await;
+}
+
+/// A key whose intent under [`MANAGED`] has `result` as its answer.
+async fn seed(home: &AssistantHome, result: Outcome) {
     let mut ledger = Ledger::open(&Ledger::path_for(home)).await.expect("open");
     for record in [
         LedgerRecord::Intent {
@@ -236,9 +276,7 @@ async fn seed_unknown(home: &AssistantHome) {
             v: ledger::LEDGER_RECORD_VERSION,
             key: KEY.into(),
             at: ledger::now(),
-            result: Outcome::OutcomeUnknown {
-                error: "tcode task.run: reply lost".into(),
-            },
+            result,
         },
     ] {
         ledger.append(record).expect("append");
@@ -348,4 +386,203 @@ async fn another_status_error_is_not_sent_and_runs_nothing() {
         .await
         .expect_err("not sent");
     assert!(matches!(direct, CallError::NotSent(_)), "{direct:?}");
+}
+
+/// The two ledger shapes a read meets a missing managed session in, with the
+/// exit status `--result` maps each to: a dispatched key has a handle, so its
+/// unread state exits [`EXIT_STATE_UNAVAILABLE`]; an `outcome_unknown` key
+/// has none, so `--result` prints `no result` for the ledger state and exits
+/// [`EXIT_NO_RESULT`] (#12797).
+const SHAPES: [(bool, u8); 2] = [(true, EXIT_STATE_UNAVAILABLE), (false, EXIT_NO_RESULT)];
+
+/// Seed a dispatched key when `dispatched`, else an `outcome_unknown` one.
+async fn seed_shape(home: &AssistantHome, dispatched: bool) {
+    if dispatched {
+        seed_dispatched(home).await;
+    } else {
+        seed_unknown(home).await;
+    }
+}
+
+/// The exit status `ta handoff --result` gives `report`, decided as
+/// `status::run` decides it.
+fn result_exit(report: &StatusReport) -> u8 {
+    if has_no_result(report) {
+        EXIT_NO_RESULT
+    } else if is_state_unavailable(report) {
+        EXIT_STATE_UNAVAILABLE
+    } else {
+        0
+    }
+}
+
+async fn read(home: &AssistantHome, tcode: &FakeTcode, query: &StatusQuery) -> StatusReport {
+    status(home, query, &tcode.reader()).await.expect("status")
+}
+
+/// A read of the empty session: no run, the state unavailable, `--result`
+/// exits `exit`, and nothing reads as completed.
+fn assert_empty_read(report: &StatusReport, tcode: &FakeTcode, exit: u8) {
+    let why = report.state_unavailable.as_deref().unwrap_or_default();
+    assert!(why.contains("unknown to tcode"), "{report:?}");
+    assert_eq!(result_exit(report), exit, "{report:?}");
+    let text = render_result(report);
+    if exit == EXIT_STATE_UNAVAILABLE {
+        assert!(text.starts_with("state unavailable: "), "{text}");
+    } else {
+        assert_eq!(text, "no result\nstate: outcome_unknown\n");
+    }
+    assert!(!text.contains("done:"), "{text}");
+    assert_ne!(report.finished, Some(true), "{report:?}");
+    assert_ne!(report.state.as_deref(), Some("finished"), "{report:?}");
+    assert_eq!(tcode.runs(), 0, "a read never runs: {:?}", tcode.log());
+}
+
+/// Why: #13648 (a) — a read of a managed id tcode holds no record of, before
+/// any replay, sends no `task.run` and reports the state unavailable.
+/// Test: itself.
+#[tokio::test]
+async fn a_read_before_any_replay_runs_nothing_and_reports_the_state_unavailable() {
+    for (dispatched, exit) in SHAPES {
+        let (_root, _project, home) = project_home();
+        seed_shape(&home, dispatched).await;
+        let tcode = FakeTcode::spawn().await;
+        let report = read(&home, &tcode, &StatusQuery::Key(KEY.into())).await;
+        assert_empty_read(&report, &tcode, exit);
+    }
+}
+
+/// Why: #13648 (b) — the same read after a tcode restart, both before the
+/// empty session exists and once it sits in the handoff's project only.
+/// Test: itself.
+#[tokio::test]
+async fn a_read_after_a_tcode_restart_runs_nothing_and_reports_the_state_unavailable() {
+    for (dispatched, exit) in SHAPES {
+        let (_root, _project, home) = project_home();
+        seed_shape(&home, dispatched).await;
+        let tcode = FakeTcode::spawn().await;
+        let query = StatusQuery::Key(KEY.into());
+        tcode.restart();
+        assert_empty_read(&read(&home, &tcode, &query).await, &tcode, exit);
+        tcode.restart();
+        assert_empty_read(&read(&home, &tcode, &query).await, &tcode, exit);
+    }
+}
+
+/// Why: #13648 (c) — the empty `created` session a read leaves is never a
+/// completed run: later reads, with and without a restart, and the finish
+/// tick give no `done:` result and no finished status.
+/// Test: itself.
+#[tokio::test]
+async fn an_empty_created_session_never_reads_as_completed() {
+    let (_root, _project, home) = project_home();
+    seed_dispatched(&home).await;
+    let tcode = FakeTcode::spawn().await;
+    let key = StatusQuery::Key(KEY.into());
+    let poster = CountingPoster::default();
+    let reader = TcFinishReader::at(tcode.daemon.socket());
+    for restart in [false, false, true] {
+        if restart {
+            tcode.restart();
+        }
+        let report = read(&home, &tcode, &key).await;
+        assert_empty_read(&report, &tcode, EXIT_STATE_UNAVAILABLE);
+        notify_home(&home, &reader, &poster).await;
+    }
+    let session = StatusQuery::Session {
+        target: Target::Tc,
+        id: MANAGED.into(),
+    };
+    let direct = read(&home, &tcode, &session).await;
+    let seen = (direct.state.as_deref(), direct.finished);
+    assert_eq!(seen, (Some("created"), Some(false)), "{direct:?}");
+    assert_eq!(render_result(&direct), "not finished\nstate: created\n");
+    let posts = poster.posts.lock().expect("posts").clone();
+    assert!(posts.is_empty(), "no finished turn: {posts:?}");
+    assert_eq!(tcode.runs(), 0, "{:?}", tcode.log());
+}
+
+/// Why: #13648 (d) — after reads left the empty session, an allowed retry
+/// of the `outcome_unknown` key runs exactly once, under the original
+/// managed id; later replays, across a restart, send nothing.
+/// Test: itself.
+#[tokio::test]
+async fn an_allowed_retry_after_reads_runs_once_under_the_managed_id() {
+    let (_root, _project, home) = project_home();
+    seed_unknown(&home).await;
+    let tcode = FakeTcode::spawn().await;
+    let key = StatusQuery::Key(KEY.into());
+    assert_empty_read(&read(&home, &tcode, &key).await, &tcode, EXIT_NO_RESULT);
+    tcode.restart();
+    assert_empty_read(&read(&home, &tcode, &key).await, &tcode, EXIT_NO_RESULT);
+
+    let retry = run(&home, &tcode.client()).await.expect("dispatched");
+    assert_eq!((retry.handle.as_str(), retry.replayed), (MANAGED, false));
+    for restart in [false, true] {
+        if restart {
+            tcode.restart();
+        }
+        let again = run(&home, &tcode.client()).await.expect("replayed");
+        assert_eq!((again.handle.as_str(), again.replayed), (MANAGED, true));
+    }
+    let done = read(&home, &tcode, &key).await;
+    assert_eq!(render_result(&done), "done: build it\n");
+    assert_eq!(result_exit(&done), 0, "{done:?}");
+    let once = vec![format!("task.run:{MANAGED}")];
+    assert_eq!(tcode.run_lines(), once, "{:?}", tcode.log());
+}
+
+/// Why: #13648 (e) — the run finished in the handoff's project, never
+/// tcode's boot one. Reads, finish ticks and replays after each of three
+/// restarts add no run, and the finished turn posts once.
+/// Test: itself.
+#[tokio::test]
+async fn reads_of_a_run_finished_in_another_project_add_no_run() {
+    let (_root, _project, home) = project_home();
+    seed_unknown(&home).await;
+    let tcode = FakeTcode::spawn().await;
+    run(&home, &tcode.client()).await.expect("dispatched");
+    assert_eq!(tcode.runs(), 1, "{:?}", tcode.log());
+    let in_boot = tcode.with(|s| {
+        let boot = s.stores.get(&s.boot);
+        boot.is_some_and(|st| st.contains_key(MANAGED))
+    });
+    assert!(!in_boot, "the run is stored in the handoff's project only");
+
+    let key = StatusQuery::Key(KEY.into());
+    let poster = CountingPoster::default();
+    let reader = TcFinishReader::at(tcode.daemon.socket());
+    for _ in 0..3 {
+        tcode.restart();
+        let report = read(&home, &tcode, &key).await;
+        assert_eq!(render_result(&report), "done: build it\n");
+        notify_home(&home, &reader, &poster).await;
+        let replay = run(&home, &tcode.client()).await.expect("replayed");
+        assert!(replay.replayed, "nothing sent");
+    }
+    let posts = poster.posts.lock().expect("posts").clone();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(tcode.runs(), 1, "0 new runs: {:?}", tcode.log());
+    assert_eq!(tcode.records(MANAGED), (1, 1), "{:?}", tcode.log());
+}
+
+/// Why: #13648 (f) — five reads of the same missing managed id, two of them
+/// after a restart, leave exactly one record for it in tcode: one mint, in
+/// one store.
+/// Test: itself.
+#[tokio::test]
+async fn repeated_reads_of_a_missing_managed_id_leave_one_record() {
+    for (dispatched, exit) in SHAPES {
+        let (_root, _project, home) = project_home();
+        seed_shape(&home, dispatched).await;
+        let tcode = FakeTcode::spawn().await;
+        let key = StatusQuery::Key(KEY.into());
+        for restart in [false, false, true, false, true] {
+            if restart {
+                tcode.restart();
+            }
+            assert_empty_read(&read(&home, &tcode, &key).await, &tcode, exit);
+        }
+        assert_eq!(tcode.records(MANAGED), (1, 1), "{:?}", tcode.log());
+    }
 }
