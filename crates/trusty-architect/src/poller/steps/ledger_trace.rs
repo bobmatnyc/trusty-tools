@@ -5,7 +5,7 @@
 //! join; the factory tap's alerts never join the cycle's alerts at all.
 //! What: [`step_line`] is `ledger-step <name> alerts=<n>
 //! state_changed=<k1,k2>` (nothing after `=` when no key moved), one per
-//! Rust step; [`tap_line`] is `ledger-tap: <json>` of a [`TapTrace`] (the
+//! Rust step of a shadow cycle; [`tap_line`] is `ledger-tap: <json>` of a [`TapTrace`] (the
 //! step, its error or `null`, its alert keys and the `(session, cue)`
 //! pairs it would type), one per tap step of a shadow cycle. [`parse`]
 //! reads both back from a dry run's stdout into the [`LedgerTrace`] the

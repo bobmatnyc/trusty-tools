@@ -307,7 +307,8 @@ impl FleetPoll for Recording {
 
 /// The Rust half asks for the Rust steps only, in order; a raising step is
 /// one `ledger_shim` failing alert naming it and the steps after it still run.
-/// #12301 wire-3c: a live run never reaches the shadow tap.
+/// #12301 wire-3c: a live run never reaches the shadow tap and logs no step
+/// line; a shadow run logs one per Rust step.
 #[test]
 fn rust_part_calls_only_the_rust_steps() -> TestResult {
     let env = Env::new(&[])?;
@@ -332,16 +333,26 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
             "exited_step"
         ]
     );
-    // #12301 wire-3c: one step line per Rust step, in order, and no tap line.
-    let steps: Vec<&str> = rec
+    // #12301: a live run logs no step line and no tap line.
+    assert!(
+        !rec.logged.iter().any(|l| l.starts_with("ledger-step ")),
+        "{:?}",
+        rec.logged
+    );
+    assert!(!rec.logged.iter().any(|l| l.starts_with("ledger-tap")));
+    // A shadow run logs one step line per Rust step, in order.
+    let mut cfg = env.config.clone();
+    cfg.shadow = true;
+    let mut shadow = Recording::default();
+    run_rust_steps(&mut shadow, &cfg, 1_796_126_400.0);
+    let steps: Vec<&str> = shadow
         .logged
         .iter()
         .filter_map(|l| l.strip_prefix("ledger-step "))
         .collect();
-    assert_eq!(steps.len(), RUST_STEPS.len(), "{:?}", rec.logged);
+    assert_eq!(steps.len(), RUST_STEPS.len(), "{:?}", shadow.logged);
     assert_eq!(steps[1], "share_request alerts=0 state_changed=");
     assert_eq!(steps[6], "morning_brief alerts=1 state_changed=");
-    assert!(!rec.logged.iter().any(|l| l.starts_with("ledger-tap")));
     let failing: Vec<(&str, &str)> = run
         .failing
         .iter()

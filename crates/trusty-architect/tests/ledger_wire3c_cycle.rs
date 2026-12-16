@@ -25,7 +25,7 @@ use std::time::Duration;
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
 use serde_json::json;
 use trusty_architect::ctxwatch::cli::live_pid;
-use trusty_architect::poller::steps::ledger_cycle::run_rust_steps;
+use trusty_architect::poller::steps::ledger_cycle::{RUST_STEPS, run_rust_steps};
 use trusty_architect::poller::steps::ledger_dash::DashDeps;
 use trusty_architect::poller::steps::ledger_fleet::{LedgerDeps, RustFleetPoll};
 use trusty_architect::poller::steps::ledger_shim::ShimRun;
@@ -117,7 +117,8 @@ const SETTINGS: &str = r#"{"version": 1, "tz": "UTC"}"#;
 
 /// The poll state carries the three keys from one cycle to the next: the
 /// dream fires once, the exit keeps its detected time, and an unchanged key
-/// is not returned. Red when the Rust half starts each cycle from `{}`.
+/// is not returned, and the live cycle logs no step line. Red when the Rust
+/// half starts each cycle from `{}`.
 #[test]
 fn rust_steps_thread_their_state_and_fire_once() -> TestResult {
     let env = Env::new(&[])?;
@@ -138,19 +139,11 @@ fn rust_steps_thread_their_state_and_fire_once() -> TestResult {
     assert_eq!(keys, ["dream", "exited"], "the brief was not reached");
     assert_eq!(first.run.state["dream"], json!({"last": "2026-11-30"}));
     assert_eq!(first.run.state["exited"], json!({"tm-alpha": {"at": at}}));
-    let lines: Vec<&str> = first
-        .written
-        .iter()
-        .map(String::as_str)
-        .filter(|l| l.starts_with("ledger-step "))
-        .collect();
+    // #12301: step lines are for the shadow parser; a live cycle logs none.
     assert!(
-        lines.contains(&"ledger-step dream alerts=1 state_changed=dream"),
-        "{lines:?}"
-    );
-    assert!(
-        lines.contains(&"ledger-step exited_step alerts=1 state_changed=exited"),
-        "{lines:?}"
+        !first.written.iter().any(|l| l.starts_with("ledger-step ")),
+        "{:?}",
+        first.written
     );
     // The cycle saves the changed keys beside the poller's own.
     let mut saved = serde_json::Map::new();
@@ -178,7 +171,8 @@ fn rust_steps_thread_their_state_and_fire_once() -> TestResult {
 const FACTORY_ITEM: &str = r#"{"version": 1, "kind": "task", "status": "open", "title": "pm-beta: factory run", "factory": {"session": "pm-beta", "cadence": "daily", "last_run_at": "2026-11-28T10:00:00Z", "next_due": "2026-11-29T10:00:00Z"}}"#;
 
 /// A shadow cycle's tap reports the alert and the cue it would type, joins
-/// neither to the cycle's alerts, writes nothing and types nothing.
+/// neither to the cycle's alerts, writes nothing and types nothing; the
+/// cycle logs one step line per Rust step.
 #[test]
 fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
     let env = Env::new(&[])?;
@@ -197,6 +191,14 @@ fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
         .filter_map(|l| l.strip_prefix(TAP_PREFIX))
         .collect();
     assert_eq!(taps.len(), 1, "{:?}", got.written);
+    // #12301: a shadow cycle logs one step line per Rust step, in order.
+    let steps: Vec<&str> = got
+        .written
+        .iter()
+        .filter_map(|l| l.strip_prefix("ledger-step "))
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    assert_eq!(steps, RUST_STEPS, "{:?}", got.written);
     let tap: TapTrace = serde_json::from_str(taps[0])?;
     assert_eq!(tap.step, "factory_overdue");
     assert_eq!(tap.error, None, "{:?}", got.written);

@@ -24,8 +24,9 @@
 //! state keys ([`super::ledger_shim::SHIM_STATE_KEYS`]): it reads them from
 //! the poll state the Python remainder reads, threads them through the
 //! steps and returns the keys it changed; [`ledger_step`] adds the
-//! remainder's changed keys on top. Each Rust step logs one
-//! [`super::ledger_trace::step_line`]. A shadow cycle also runs
+//! remainder's changed keys on top. In a shadow cycle each Rust step logs
+//! one [`super::ledger_trace::step_line`]; a live cycle logs none. A shadow
+//! cycle also runs
 //! [`SHADOW_TAP`] in Rust, compute only, and logs one
 //! [`super::ledger_trace::tap_line`]; its alerts never join the cycle's.
 //! Test: `tests/ledger_cycle.rs` (`each_step_runs_once_rust_or_python`,
@@ -217,8 +218,8 @@ fn process_rust_steps(steps: &ScriptSteps<'_>, cfg: &Config, now: f64, tmux: &dy
 
 /// Why: the Rust half of [`ledger_step`], over any [`FleetPoll`] (tests pass a fake).
 /// What: loads the [`super::ledger_shim::SHIM_STATE_KEYS`] of the poll
-/// state, runs each of [`RUST_STEPS`] once over them (dry in a shadow run)
-/// and logs its step line; the steps' alerts become [`ShimRun::alerts`],
+/// state, runs each of [`RUST_STEPS`] once over them (dry in a shadow run,
+/// which also logs each step line); the steps' alerts become [`ShimRun::alerts`],
 /// each failed step one `ledger_shim` alert (`step-<step>`) in
 /// [`ShimRun::failing`], and the keys that changed [`ShimRun::state`]. A
 /// shadow run then runs [`SHADOW_TAP`] over a scratch state and logs its
@@ -255,7 +256,7 @@ pub fn run_rust_steps(fp: &mut dyn FleetPoll, cfg: &Config, now: f64) -> ShimRun
     run
 }
 
-/// Each of [`RUST_STEPS`] once, threading `state`, with its step line.
+/// Each of [`RUST_STEPS`] once, threading `state`; a shadow run logs its step line.
 fn rust_steps(
     fp: &mut dyn FleetPoll,
     now: f64,
@@ -267,10 +268,13 @@ fn rust_steps(
     for &name in &RUST_STEPS {
         let was = state.clone();
         let ran = run_steps(fp, now, state, shadow, &[name])?;
-        let changed = changed_state(&was, state);
-        let keys: Vec<&str> = changed.iter().map(|(k, _)| k.as_str()).collect();
-        fp.log(&step_line(name, ran.alerts.len(), &keys))
-            .map_err(LedgerRunError::Log)?;
+        // #12301: only the shadow parser reads step lines; a live cycle logs none.
+        if shadow.is_some() {
+            let changed = changed_state(&was, state);
+            let keys: Vec<&str> = changed.iter().map(|(k, _)| k.as_str()).collect();
+            fp.log(&step_line(name, ran.alerts.len(), &keys))
+                .map_err(LedgerRunError::Log)?;
+        }
         collect(run, &ran, sup, now);
     }
     Ok(())
