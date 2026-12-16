@@ -1,0 +1,510 @@
+//! Trusty Summarizer rows on the savings ledger and their signed net (#13629).
+//!
+//! Why: the owner asked what Trusty Summarizer saves, net of what it costs. A
+//! summary can be smaller than the document (a gain), the same size (a
+//! pass-through, `form = full`), or larger (a loss), and every summary first
+//! costs a model build. Every other fold on the ledger is positive-only, so a
+//! signed row there would be skipped or, worse, inflate a total.
+//! What: two row kinds on the one ledger, technique
+//! [`TECHNIQUE_SUMMARIZER`]: a read row ([`read_row`]) with
+//! `tokens_saved = full_tokens - returned_tokens`, and a build row
+//! ([`build_row`]) with negative tokens and cost. [`record_once`] is the one
+//! writer and writes a read once per `read_id` and a build once per
+//! `doc_version`. [`fold_summarizer`] is the only reader: gain, build cost,
+//! loss and net, as a total and per day, for `tm savings status`.
+//! Rows carry only numbers and opaque ids, never a path, title or text.
+//! Test: `savings_summarizer_tests.rs`.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::core::savings::{AppendOnce, SavingsRow, TECHNIQUE_SUMMARIZER, append_row, now_ts};
+
+/// The `form` of a read that returned the whole document unchanged.
+pub const FORM_FULL: &str = "full";
+
+/// Longest id a row may carry; a hash or version tag fits, a text does not.
+pub const MAX_ID_LEN: usize = 128;
+
+/// Which of the two summarizer measurements a row records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SummarizerKind {
+    /// One read: the full document against what the reader returned.
+    Read,
+    /// One summary build: the model tokens and cost it took.
+    Build,
+}
+
+/// A savings row with the summarizer's extra fields.
+///
+/// Why: flattening keeps every existing reader's [`SavingsRow`] parse, which
+/// ignores the extra keys, the way `TaggedSavingsRow` does for `compress`.
+/// What: the shared row plus `kind`; the other extra fields are
+/// `#[serde(default)]`. `read_id` is empty on a build row, `form` too.
+/// Test: `a_row_holds_only_numbers_and_opaque_ids`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SummarizerRow {
+    /// The shared ledger fields; `tokens_saved` and `cost_saved_usd` are signed.
+    #[serde(flatten)]
+    pub row: SavingsRow,
+    /// Read or build.
+    pub kind: SummarizerKind,
+    /// Opaque version id of the summarized document (a content hash).
+    #[serde(default)]
+    pub doc_version: String,
+    /// The form the reader returned (`full`, `summary`, …); empty on a build.
+    #[serde(default)]
+    pub form: String,
+    /// Opaque id of one read, so a retried emit is written once.
+    #[serde(default)]
+    pub read_id: String,
+    /// Whether the token counts are estimates rather than tokenizer counts.
+    #[serde(default)]
+    pub estimated: bool,
+}
+
+/// Why a measurement could not become a row.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SummarizerRowError {
+    /// The field is not a short opaque id.
+    #[error("{field} must be 1-128 ASCII letters, digits or `-_.:`, never a path, title or text")]
+    NotOpaque {
+        /// The offending field.
+        field: &'static str,
+    },
+    /// The figure is negative, not finite, or too large.
+    #[error("{field} must be a finite, non-negative number in range")]
+    BadAmount {
+        /// The offending field.
+        field: &'static str,
+    },
+}
+
+/// One read, as the reader measured it.
+#[derive(Debug, Clone)]
+pub struct ReadMeasure<'a> {
+    /// The session the read ran in.
+    pub session_id: &'a str,
+    /// Opaque id of this read.
+    pub read_id: &'a str,
+    /// Opaque version id of the document.
+    pub doc_version: &'a str,
+    /// The form returned.
+    pub form: &'a str,
+    /// Tokens of the whole document.
+    pub full_tokens: u64,
+    /// Tokens the reader returned.
+    pub returned_tokens: u64,
+    /// Input price of the session's model, USD per million tokens.
+    pub input_per_million: f64,
+    /// Which source named that model; may be empty.
+    pub model_source: &'a str,
+    /// Whether the counts are estimates.
+    pub estimated: bool,
+}
+
+/// One summary build, as the reader measured it.
+#[derive(Debug, Clone)]
+pub struct BuildMeasure<'a> {
+    /// The session the build ran in.
+    pub session_id: &'a str,
+    /// Opaque version id of the document the summary is for.
+    pub doc_version: &'a str,
+    /// Model input tokens the build used.
+    pub input_tokens: u64,
+    /// Model output tokens the build produced.
+    pub output_tokens: u64,
+    /// What the build cost, USD.
+    pub cost_usd: f64,
+    /// Which source named the model; may be empty.
+    pub model_source: &'a str,
+    /// Whether the counts are estimates.
+    pub estimated: bool,
+}
+
+/// Whether `value` is a short opaque id: no separator, space or other text.
+fn opaque(field: &'static str, value: &str) -> Result<(), SummarizerRowError> {
+    let ok = !value.is_empty()
+        && value.len() <= MAX_ID_LEN
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
+    if ok {
+        Ok(())
+    } else {
+        Err(SummarizerRowError::NotOpaque { field })
+    }
+}
+
+/// [`opaque`], allowing an empty value.
+fn opaque_or_empty(field: &'static str, value: &str) -> Result<(), SummarizerRowError> {
+    if value.is_empty() {
+        Ok(())
+    } else {
+        opaque(field, value)
+    }
+}
+
+/// A finite, non-negative amount.
+fn amount(field: &'static str, value: f64) -> Result<f64, SummarizerRowError> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(value)
+    } else {
+        Err(SummarizerRowError::BadAmount { field })
+    }
+}
+
+/// A token count that fits the ledger's signed `tokens_saved`.
+fn tokens(field: &'static str, value: u64) -> Result<i64, SummarizerRowError> {
+    i64::try_from(value).map_err(|_| SummarizerRowError::BadAmount { field })
+}
+
+/// Build the read row for one read.
+///
+/// Why: the signed delta is the whole point — a read that returned more than
+/// the document is a loss, and hiding it would overstate the net.
+/// What: `tokens_saved = full_tokens - returned_tokens` (0 for a pass-through,
+/// negative for a loss), `tokens_before = full_tokens`, `cost_saved_usd` that
+/// delta at `input_per_million`. Refuses any id that is not opaque.
+/// Test: `read_row_is_signed_full_minus_returned`,
+/// `read_row_refuses_a_path_title_or_text`.
+pub fn read_row(m: &ReadMeasure<'_>) -> Result<SummarizerRow, SummarizerRowError> {
+    opaque("session_id", m.session_id)?;
+    opaque("read_id", m.read_id)?;
+    opaque("doc_version", m.doc_version)?;
+    opaque("form", m.form)?;
+    opaque_or_empty("model_source", m.model_source)?;
+    let rate = amount("input_per_million", m.input_per_million)?;
+    let full = tokens("full_tokens", m.full_tokens)?;
+    let returned = tokens("returned_tokens", m.returned_tokens)?;
+    // Both are non-negative i64, so the difference cannot overflow.
+    let tokens_saved = full - returned;
+    Ok(SummarizerRow {
+        row: SavingsRow {
+            ts: now_ts(),
+            session_id: m.session_id.to_string(),
+            technique: TECHNIQUE_SUMMARIZER.to_string(),
+            tokens_saved,
+            tokens_before: m.full_tokens,
+            cost_saved_usd: tokens_saved as f64 / 1_000_000.0 * rate,
+            basis: format!(
+                "read: full {full} tok - returned {returned} tok, priced at ${rate} per Mtok input"
+            ),
+            model_source: m.model_source.to_string(),
+        },
+        kind: SummarizerKind::Read,
+        doc_version: m.doc_version.to_string(),
+        form: m.form.to_string(),
+        read_id: m.read_id.to_string(),
+        estimated: m.estimated,
+    })
+}
+
+/// Build the build row for one summary build.
+///
+/// Why: a summary built and never read is pure cost, so the build is its own
+/// row rather than a deduction from some read.
+/// What: `tokens_saved = -(input_tokens + output_tokens)`,
+/// `cost_saved_usd = -cost_usd`, `tokens_before = 0`. Refuses any id that is
+/// not opaque.
+/// Test: `build_row_is_negative_tokens_and_cost`.
+pub fn build_row(m: &BuildMeasure<'_>) -> Result<SummarizerRow, SummarizerRowError> {
+    opaque("session_id", m.session_id)?;
+    opaque("doc_version", m.doc_version)?;
+    opaque_or_empty("model_source", m.model_source)?;
+    let cost = amount("cost_usd", m.cost_usd)?;
+    let used =
+        m.input_tokens
+            .checked_add(m.output_tokens)
+            .ok_or(SummarizerRowError::BadAmount {
+                field: "input_tokens + output_tokens",
+            })?;
+    let used = tokens("input_tokens + output_tokens", used)?;
+    Ok(SummarizerRow {
+        row: SavingsRow {
+            ts: now_ts(),
+            session_id: m.session_id.to_string(),
+            technique: TECHNIQUE_SUMMARIZER.to_string(),
+            tokens_saved: -used,
+            tokens_before: 0,
+            cost_saved_usd: -cost,
+            basis: format!(
+                "build: input {} tok + output {} tok, cost ${cost:.6}",
+                m.input_tokens, m.output_tokens
+            ),
+            model_source: m.model_source.to_string(),
+        },
+        kind: SummarizerKind::Build,
+        doc_version: m.doc_version.to_string(),
+        form: String::new(),
+        read_id: String::new(),
+        estimated: m.estimated,
+    })
+}
+
+/// Append `row` unless the ledger already holds the same measurement.
+///
+/// Why: a reader that retries its emit, or two sessions that build the same
+/// summary, must not count it twice. A build is keyed on `doc_version`, not
+/// on the session, because one build serves every later read.
+/// What: under the same `with_exclusive_lock` as `append_row_once`, scans the
+/// summarizer rows for the same kind with the same `read_id` (read) or
+/// `doc_version` (build), and appends only when none is found. An unreadable
+/// ledger writes nothing and returns [`AppendOnce::LedgerUnreadable`].
+/// Test: `a_retried_read_id_is_written_once`,
+/// `a_second_build_of_one_doc_version_is_written_once`,
+/// `record_once_skips_an_unreadable_ledger`.
+pub fn record_once(ledger: &Path, row: &SummarizerRow) -> std::io::Result<AppendOnce> {
+    crate::core::home_write_fence::check(ledger); // #8545
+    if let Some(parent) = ledger.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    trusty_common::file_lock::with_exclusive_lock(ledger, || record_once_locked(ledger, row))?
+}
+
+/// [`record_once`]'s critical section, with the lock held.
+fn record_once_locked(ledger: &Path, row: &SummarizerRow) -> std::io::Result<AppendOnce> {
+    let text = match std::fs::read_to_string(ledger) {
+        Ok(text) => text,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            tracing::warn!(
+                ledger = %ledger.display(),
+                %source,
+                "could not read the savings ledger; writing no summarizer row"
+            );
+            return Ok(AppendOnce::LedgerUnreadable);
+        }
+    };
+    if summarizer_rows(&text).any(|seen| same_measurement(&seen, row)) {
+        tracing::debug!(kind = ?row.kind, "summarizer row already recorded; appending nothing");
+        return Ok(AppendOnce::AlreadyPresent);
+    }
+    append_row(ledger, row)?;
+    Ok(AppendOnce::Appended)
+}
+
+/// Whether two rows record the same read or the same build.
+fn same_measurement(seen: &SummarizerRow, row: &SummarizerRow) -> bool {
+    seen.kind == row.kind
+        && match row.kind {
+            SummarizerKind::Read => seen.read_id == row.read_id,
+            SummarizerKind::Build => seen.doc_version == row.doc_version,
+        }
+}
+
+/// Every parseable summarizer row in ledger text, in file order.
+fn summarizer_rows(text: &str) -> impl Iterator<Item = SummarizerRow> + '_ {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<SummarizerRow>(line).ok())
+        .filter(|row| row.row.technique == TECHNIQUE_SUMMARIZER)
+}
+
+/// The signed summarizer figures for one span.
+///
+/// Why: the owner reads gain, build cost and loss apart, so a net that is
+/// negative can be traced to its cause.
+/// What: magnitudes for gain, build and loss; `net_*` is the signed sum
+/// `gain - build - loss`. `estimated` is true when any folded row is.
+/// Test: `fixture_net_is_signed_in_total_and_per_day`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SummarizerNet {
+    /// Tokens saved by reads that returned less than the document.
+    pub gain_tokens: u64,
+    /// Tokens spent building summaries.
+    pub build_tokens: u64,
+    /// Tokens lost by reads that returned more than the document.
+    pub loss_tokens: u64,
+    /// `gain - build - loss`, signed.
+    pub net_tokens: i64,
+    /// USD saved by gaining reads.
+    pub gain_usd: f64,
+    /// USD spent on builds.
+    pub build_usd: f64,
+    /// USD lost by losing reads.
+    pub loss_usd: f64,
+    /// `gain - build - loss` in USD, signed.
+    pub net_usd: f64,
+    /// Read rows folded, including pass-throughs.
+    pub reads: u64,
+    /// Read rows with a zero delta.
+    pub pass_through_reads: u64,
+    /// Build rows folded.
+    pub builds: u64,
+    /// Whether any folded row is an estimate.
+    pub estimated: bool,
+}
+
+impl SummarizerNet {
+    /// Rows folded into this span.
+    pub fn rows(&self) -> u64 {
+        self.reads + self.builds
+    }
+
+    /// Fold one row; `false` (and nothing added) for a row whose signs
+    /// contradict its kind.
+    fn add(&mut self, row: &SummarizerRow) -> bool {
+        let tokens = row.row.tokens_saved;
+        let usd = row.row.cost_saved_usd;
+        let consistent = usd.is_finite()
+            && match row.kind {
+                SummarizerKind::Read => {
+                    (tokens > 0 && usd >= 0.0)
+                        || (tokens < 0 && usd <= 0.0)
+                        || (tokens == 0 && usd == 0.0)
+                }
+                SummarizerKind::Build => tokens <= 0 && usd <= 0.0,
+            };
+        if !consistent {
+            return false;
+        }
+        let magnitude = tokens.unsigned_abs();
+        match (row.kind, tokens.signum()) {
+            (SummarizerKind::Build, _) => {
+                self.builds += 1;
+                self.build_tokens = self.build_tokens.saturating_add(magnitude);
+                self.build_usd -= usd;
+            }
+            (SummarizerKind::Read, 1) => {
+                self.reads += 1;
+                self.gain_tokens = self.gain_tokens.saturating_add(magnitude);
+                self.gain_usd += usd;
+            }
+            (SummarizerKind::Read, -1) => {
+                self.reads += 1;
+                self.loss_tokens = self.loss_tokens.saturating_add(magnitude);
+                self.loss_usd -= usd;
+            }
+            (SummarizerKind::Read, _) => {
+                self.reads += 1;
+                self.pass_through_reads += 1;
+            }
+        }
+        self.net_tokens = self.net_tokens.saturating_add(tokens);
+        self.net_usd += usd;
+        self.estimated |= row.estimated;
+        true
+    }
+}
+
+/// One day of the summarizer net.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SummarizerDay {
+    /// `YYYY-MM-DD` (UTC).
+    pub day: String,
+    /// That day's figures.
+    pub net: SummarizerNet,
+}
+
+/// The summarizer section of `tm savings status`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SummarizerReport {
+    /// The whole window.
+    pub total: SummarizerNet,
+    /// Days in the window that hold a summarizer row, newest first.
+    pub days: Vec<SummarizerDay>,
+}
+
+impl SummarizerReport {
+    /// No summarizer row in the window; the section is then omitted.
+    pub fn is_empty(&self) -> bool {
+        self.total.rows() == 0
+    }
+}
+
+/// Fold the summarizer rows of `text` dated on one of `days`.
+///
+/// Why: the signed net must come from a fold no positive-only total shares.
+/// What: groups rows by `ts[..10]`, keeps the days in `days` order (newest
+/// first in `tm savings status`), and sums the same accepted rows into the
+/// total. A row whose signs contradict its kind is skipped with a `warn!`.
+/// Test: `fixture_net_is_signed_in_total_and_per_day`.
+pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
+    let mut by_day: BTreeMap<String, SummarizerNet> = BTreeMap::new();
+    let mut total = SummarizerNet::default();
+    for row in summarizer_rows(text) {
+        let Some(day) = row
+            .row
+            .ts
+            .get(..10)
+            .filter(|d| days.iter().any(|w| w.as_str() == *d))
+        else {
+            continue;
+        };
+        if by_day.entry(day.to_string()).or_default().add(&row) {
+            total.add(&row);
+        } else {
+            tracing::warn!(kind = ?row.kind, "skipping a summarizer row whose signs contradict its kind");
+        }
+    }
+    let days = days
+        .iter()
+        .filter_map(|day| {
+            let net = by_day.remove(day)?;
+            Some(SummarizerDay {
+                day: day.clone(),
+                net,
+            })
+        })
+        .collect();
+    SummarizerReport { total, days }
+}
+
+/// A signed USD figure, `-$0.0012` or `$0.0012`.
+fn usd(value: f64) -> String {
+    if value < 0.0 {
+        format!("-${:.4}", -value)
+    } else {
+        format!("${value:.4}")
+    }
+}
+
+/// `net +N tok ($X)`, or `net -N tok (-$X), a loss` when the net is negative.
+fn net_phrase(net: &SummarizerNet) -> String {
+    if net.net_tokens < 0 {
+        format!("net {} tok ({}), a loss", net.net_tokens, usd(net.net_usd))
+    } else {
+        format!("net +{} tok ({})", net.net_tokens, usd(net.net_usd))
+    }
+}
+
+/// The summarizer lines of `tm savings status`, or nothing when empty.
+///
+/// Why: a report with no summarizer row prints exactly what it printed before.
+/// What: one total line with gain, build, loss and net, then one net line per
+/// day.
+/// Test: `status_text_shows_the_summarizer_line_and_a_daily_loss`.
+pub fn render_text(report: &SummarizerReport) -> String {
+    if report.is_empty() {
+        return String::new();
+    }
+    let t = &report.total;
+    let label = if t.estimated { "estimated" } else { "measured" };
+    let mut out = format!(
+        "\nsummarizer ({label}): gain +{} tok, build -{} tok, loss -{} tok, {}\n",
+        t.gain_tokens,
+        t.build_tokens,
+        t.loss_tokens,
+        net_phrase(t)
+    );
+    for day in &report.days {
+        let _ = writeln!(
+            out,
+            "  {}  {}  (reads {}, builds {})",
+            day.day,
+            net_phrase(&day.net),
+            day.net.reads,
+            day.net.builds
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "savings_summarizer_tests.rs"]
+mod tests;

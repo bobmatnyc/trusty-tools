@@ -1,0 +1,2 @@
+Added
+- `tm savings status` shows a Trusty Summarizer line in text and JSON: gain, build cost, loss and the signed net in tokens and USD, as a total and per day, with a negative net shown as a loss. The savings ledger takes `summarizer` read and build rows (a read written once per `read_id`, a build once per `doc_version`, no path, title or text); the existing folds, statusline figure and commit-trailer totals do not count them ([#13629](https://github.com/bobmatnyc/trusty-tools/issues/13629))

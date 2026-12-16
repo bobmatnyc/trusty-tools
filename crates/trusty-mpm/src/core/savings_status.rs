@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::savings::{BYTES_PER_TOKEN, TECHNIQUE_COMPRESS, savings_log_in};
 use crate::core::savings_opportunity::{OpportunityRow, opportunity_dir_in};
+use crate::core::savings_summarizer::{self, SummarizerReport};
 
 /// Group label for a savings row written before rows carried `tool_type`.
 pub const UNATTRIBUTED: &str = "unattributed";
@@ -91,6 +92,10 @@ pub struct StatusReport {
     pub days: Vec<DayReport>,
     /// `compress` rows with no `tool_type` (old format) inside the window.
     pub unattributed_rows: u64,
+    /// #13629: the summarizer's signed net, total and per day; omitted from
+    /// the JSON when the window holds no summarizer row.
+    #[serde(skip_serializing_if = "SummarizerReport::is_empty")]
+    pub summarizer: SummarizerReport,
 }
 
 /// A savings row read leniently: every field an old row may lack defaults.
@@ -157,7 +162,10 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
 /// the window. Unparsable lines and marker rows are skipped; a missing file is
 /// an empty day. A savings row with no `tool_type` folds into
 /// [`UNATTRIBUTED`]; one with no `tokens_before` adds 0 compressed tokens.
+/// The `summarizer` field is [`savings_summarizer::fold_summarizer`] over the
+/// same window (#13629).
 /// Test: `fold_reports_seen_compressed_saved_and_skip_split`,
+/// `status_json_carries_the_signed_net_total_and_per_day`,
 /// `old_format_savings_row_folds_as_unattributed`,
 /// `dropped_marker_marks_the_day_undercounted`, `subagent_grouping_uses_event_class`.
 pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> StatusReport {
@@ -207,6 +215,9 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
     }
 
     let ledger = std::fs::read_to_string(savings_log_in(root)).unwrap_or_default();
+    // #13629: the summarizer rows fold apart from the compress groups below.
+    let window_days: Vec<String> = reports.iter().map(|d| d.day.clone()).collect();
+    let summarizer = savings_summarizer::fold_summarizer(&ledger, &window_days);
     for row in ledger
         .lines()
         .filter_map(|l| serde_json::from_str::<LedgerRow>(l).ok())
@@ -241,6 +252,7 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
         by,
         days: reports,
         unattributed_rows,
+        summarizer,
     }
 }
 
@@ -315,6 +327,8 @@ pub fn render_text(report: &StatusReport) -> String {
             report.unattributed_rows
         );
     }
+    // #13629: empty when the window holds no summarizer row.
+    out.push_str(&savings_summarizer::render_text(&report.summarizer));
     out
 }
 
