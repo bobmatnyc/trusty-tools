@@ -24,8 +24,9 @@ use trusty_architect::hooks::pending_output::{self, Sources};
 use trusty_architect::hooks::py::PyErr;
 use trusty_architect::hooks::{ilio_stop, pending_dedupe};
 
-/// The Architect checkout commit the goldens were recorded from (#12502: the 400-character IL baseline).
-const CHECKOUT_SHA: &str = "57cb71a473231f47a03d972ca6591353691d12b3";
+/// The Architect checkout commit the goldens were recorded from (#12502: the 400-character IL baseline;
+/// #12294: re-recorded at the T20 freeze for one warn row per block and the questions-queue filter).
+const CHECKOUT_SHA: &str = "8f07e79e0fab359fdeb73548e8a63be72abfd760";
 /// The synthetic owner the port runs as.
 const OWNER: &str = "Ann";
 
@@ -94,7 +95,12 @@ fn stop_case_problems(g: &Value) -> Vec<String> {
         let idir = w.join("ilio");
         if case["ilio_dir"] == true {
             std::fs::create_dir_all(&idir).expect("mkdir");
-            for (k, n) in [("rejects", "stop-rejects.json"), ("lib", "r-library.json")] {
+            // #12294: `metrics` seeds a warn row another verb wrote.
+            for (k, n) in [
+                ("rejects", "stop-rejects.json"),
+                ("lib", "r-library.json"),
+                ("metrics", "metrics.jsonl"),
+            ] {
                 if let Some(t) = case[k].as_str() {
                     std::fs::write(idir.join(n), t).expect("write");
                 }
@@ -175,6 +181,20 @@ fn stop_case_problems(g: &Value) -> Vec<String> {
     bad
 }
 
+/// #12294: the golden's `questions_rc` fake (`q`): none is a session that is down, `raise`
+/// an error, else the `queue` when `up`.
+fn questions_fake(q: &Value) -> Result<Vec<String>, PyErr> {
+    if let Some(r) = raised(q) {
+        return Err(r);
+    }
+    if q["up"] != true {
+        return Ok(Vec::new());
+    }
+    Ok(q["queue"]
+        .as_array()
+        .map_or_else(Vec::new, |v| v.iter().map(s).collect()))
+}
+
 /// The value a dedupe function returned, as the golden records it.
 fn verdict(r: Result<Option<String>, PyErr>) -> (Value, Value) {
     match r {
@@ -201,6 +221,7 @@ fn pending_dedupe_matches_python_goldens() {
                 std::fs::write(&p, t).expect("state");
             }
             let a = &case["args"];
+            let queued = || questions_fake(&a["q"]);
             let r = match sec {
                 "decide" => decide_json(
                     &a["items"].to_string(),
@@ -209,6 +230,7 @@ fn pending_dedupe_matches_python_goldens() {
                     now,
                     &s(&a["us"]),
                     &s(&a["reason"]),
+                    &queued,
                 ),
                 "level" => level_line(&p, "s1", &s(&a["level"]), now),
                 "unread" => throttle(&p, "unread:s1", &s(&a["text"]), a["force"] == true, now),

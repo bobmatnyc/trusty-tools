@@ -232,7 +232,7 @@ fn rejects(cx: &mut Cx, verb: &str, lines: &[String], text: &str) {
 
 /// Why: an accepted 241-400 character line warns, never refuses (#12502).
 /// What: ilio `warn(verb, text)`: each `IL-WARN LONG` line on stderr, and one
-/// `warn` row per line in `$ILIO_DIR/metrics.jsonl` (`ILIO_SESSION`, default
+/// `warn` row per block in `$ILIO_DIR/metrics.jsonl` (#12294: none when another verb warned it) (`ILIO_SESSION`, default
 /// `tm-architect`); a failed write prints `ilio: warning not logged: <e>`.
 /// With no `$ILIO_DIR` no row is written.
 /// Test: `ilio_check_warns_on_a_long_line_and_refuses_over_400`.

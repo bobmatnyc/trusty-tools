@@ -30,7 +30,7 @@ pub const FREEZES: [&str; 11] = [
     // #12294 C4a: the poller-parity freeze (gh_limit.poll, svc_probe.poll, id_headroom.poll, poller drift).
     "052219389e5421e6a8779e16c99b5eae2273d9db",
     // #12294: the datg dash relink and il_dashboard_sync open_item_for freeze (Architect HEAD on 2026-12-15;
-    // the ilsync and ilsync_close goldens).
+    // the ilsync and ilsync_close goldens; hooks/golden_w3c2.json: ilio warn rows and the questions-queue filter).
     "8f07e79e0fab359fdeb73548e8a63be72abfd760",
 ];
 

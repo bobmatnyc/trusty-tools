@@ -23,6 +23,7 @@
 //! | `remind_*` | [`super::live_remind`], `il::remind` | none | `remind_done` in the ledger |
 //! | `stalled_line`, `unasked_line` | `tasks::stalled` | none | none |
 //! | `tick` | [`super::live_tick`] | none | `local/model-compare/tick.*`, detached `run-tick` |
+//! | `queued_in_questions` (#12294) | `questions::rc::read_queue`, `tmux has-session` | none | none |
 //!
 //! A read the script swallows silently (a pending `OSError`, the alias
 //! table, an unreadable inbox) or turns into a context line (unread,
@@ -405,6 +406,25 @@ impl Sources for LiveSources<'_> {
             self.warnings.borrow_mut().push(line);
         }
         Ok(())
+    }
+
+    // #12294 (Architect 46b4c60a96): `questions_rc.read_queue()` while `tmux_up(SESSION)`.
+    fn queued_in_questions(&self) -> Result<Vec<String>, PyErr> {
+        use crate::questions::{TmuxCli, rc};
+        let session = (self.d.env)("ARCH_Q_SESSION").unwrap_or_else(|| rc::DEFAULT_SESSION.into());
+        let queue = (self.d.env)("ARCH_Q_QUEUE").map_or_else(
+            || self.d.checkout.join("inbox").join("interactive-queue.txt"),
+            |p| self.d.cwd.join(p),
+        );
+        let up = TmuxCli::live().and_then(|t| t.has_session(&session));
+        let r = match up {
+            Ok(true) => rc::read_queue(&queue),
+            Ok(false) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        };
+        // The script's `except Exception` hides this one; say it here.
+        r.map_err(|e| PyErr::new("OSError", e.to_string()))
+            .inspect_err(|e| self.warn("questions queue", e))
     }
 }
 
