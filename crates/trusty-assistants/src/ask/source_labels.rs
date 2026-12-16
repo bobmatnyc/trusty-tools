@@ -313,7 +313,10 @@ async fn judged(
 /// `:line`, is one grep of that basename.
 /// Test: `super::tests::source_labels_tests::a_label_naming_a_lower_ranked_document_is_kept`.
 async fn named_files(home: &AssistantHome, answer: &str) -> Option<BTreeSet<PathBuf>> {
-    const SEP: &str = r"[^\p{Alphabetic}\p{Numeric}]";
+    // #13620: `\p{N}`, not `\p{Numeric}` (no such class: the grep never
+    // compiled, so every label was left alone); with `\p{Alphabetic}` it is
+    // `char::is_alphanumeric`, the word test of `normalize`.
+    const SEP: &str = r"[^\p{Alphabetic}\p{N}]";
     let (mut phrases, mut names) = (BTreeSet::new(), BTreeSet::new());
     for range in labels(answer) {
         for piece in pieces(&answer[range]) {
