@@ -46,6 +46,12 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(3);
 /// constant for it; `tools::memory::vector_search` holds the same copy).
 const METHOD_QUERY: &str = "search.query";
 
+/// trusty-search's grep over an index's files (`search.grep`).
+const METHOD_GREP: &str = "search.grep";
+
+/// Files one [`OkgIndex::grep_files`] lists; more is refused, not cut.
+pub const GREP_MAX_FILES: usize = 500;
+
 /// trusty-search's per-file write methods.
 const METHOD_FILE_PUT: &str = "search.index.file.put";
 const METHOD_FILE_REMOVE: &str = "search.index.file.remove";
@@ -237,19 +243,58 @@ impl OkgIndex {
             let status = self.status().await.map_err(|(e, _)| e)?;
             self.bound(&status)?;
         }
-        self.kept(&root, &body)
+        self.kept(&root, &body, "results")
     }
 
-    /// The hits of a `search.query` reply that lie under the OKG and exist;
-    /// [`Refused`] when the reply has no `results` list.
+    /// Every OKG file the index holds with a line matching `pattern`, case
+    /// folded, whatever its search rank; `glob` narrows it to one basename.
+    ///
+    /// Why: #13620 H3 — a source label judged against only the top search
+    /// hits replaced the label of a real, lower-ranked document.
+    /// What: [`Self::root`], then `search.grep` with `files_with_matches`,
+    /// kept as [`Self::search`] keeps hits. A truncated reply (more than
+    /// [`GREP_MAX_FILES`] files) or one with no `matches` list is [`Refused`],
+    /// so a caller never reads a partial list as complete.
+    /// Test: `super::tests::source_labels_tests::a_label_naming_a_lower_ranked_document_is_kept`.
+    pub async fn grep_files(
+        &self,
+        pattern: &str,
+        glob: Option<&str>,
+    ) -> Result<Vec<PathBuf>, Refused> {
+        let root = self.root().await?;
+        let mut body = json!({
+            "pattern": pattern,
+            "case_insensitive": true,
+            "files_with_matches": true,
+            "max_results": GREP_MAX_FILES + 1,
+        });
+        if let Some(glob) = glob {
+            body["glob"] = json!(glob);
+        }
+        let params = json!({ "index_id": self.index_id, "body": body });
+        let reply = dial(&self.okg, METHOD_GREP, params)
+            .await
+            .map_err(|e| refused(format!("the grep did not finish: {e:#}")))?;
+        let many = reply.get("matches").and_then(Value::as_array).map(Vec::len);
+        if reply.get("truncated").and_then(Value::as_bool) == Some(true)
+            || many.is_some_and(|n| n > GREP_MAX_FILES)
+        {
+            return Err(refused("more files match than one grep lists"));
+        }
+        let hits = self.kept(&root, &reply, "matches")?;
+        Ok(files(&hits).into_iter().map(|(_, path)| path).collect())
+    }
+
+    /// The hits in the `key` list of a daemon reply that lie under the OKG
+    /// and exist; [`Refused`] when the reply has no such list.
     /// Test: `super::tests::okg_index_tests::a_reply_with_no_results_list_is_a_search_failure`.
-    fn kept(&self, root: &Path, body: &Value) -> Result<Vec<Hit>, Refused> {
+    fn kept(&self, root: &Path, body: &Value, key: &str) -> Result<Vec<Hit>, Refused> {
         // #13620 H2: a reply without a results list is a failed search; read
         // as zero hits it made a by-title lookup say "not found".
         let items = body
-            .get("results")
+            .get(key)
             .and_then(Value::as_array)
-            .ok_or_else(|| refused("the search reply had no results list"))?;
+            .ok_or_else(|| refused(format!("the reply had no {key} list")))?;
         let mut exists: HashMap<String, bool> = HashMap::new();
         let mut out = Vec::new();
         let mut dropped = 0usize;
