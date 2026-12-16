@@ -418,7 +418,8 @@ fn ilio_needs_a_project() {
 /// Why: #12502: a 241-400 character IL line is accepted with an `IL-WARN LONG`
 /// stderr line and a `warn` metrics row; only a line over 400 is refused.
 /// What: `ilio check` on a `next:` line of 300 and of 401 characters; the
-/// expected text is what `ilio.py` printed at the Architect baseline `57cb71a473`.
+/// expected text is what `ilio.py` printed at the Architect baseline `57cb71a473`; #12294: the row
+/// is `ilio.log_warnings` at `8f07e79e0f` (one per block), and a second `check` adds none.
 /// Test: this test.
 #[test]
 fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
@@ -435,11 +436,16 @@ fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
         ("OK\n", "IL-WARN LONG next: 300 > 240\n", 0)
     );
     let rows = fs::read_to_string(r.ilio.join("metrics.jsonl")).unwrap();
-    assert_eq!(
-        rows,
-        "{\"ts\": \"2026-11-28T21:06:40Z\", \"event\": \"warn\", \"verb\": \"check\", \"session\": \"tm-architect\", \
-         \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 339, \"fields\": 4}\n"
-    );
+    // #12294: one row per block, keyed by its hash (Architect d6e298de5f; `ilio.log_warnings` at 8f07e79e0f).
+    let want = "{\"ts\": \"2026-11-28T21:06:40Z\", \"event\": \"warn\", \"verb\": \"check\", \"session\": \"tm-architect\", \
+         \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"lines\": [\"next\"], \"block\": \"e95d130ee946d708\", \
+         \"chars\": 339, \"fields\": 4}\n";
+    assert_eq!(rows, want);
+    // #12294: a second verb on the same block warns on stderr but logs no second row.
+    let again = run_at(&["ilio", "check"], &block(300), &r.env, NOW);
+    assert_eq!(again.stderr, "IL-WARN LONG next: 300 > 240\n");
+    let rows = fs::read_to_string(r.ilio.join("metrics.jsonl")).unwrap();
+    assert_eq!(rows, want);
     let refused = run_at(&["ilio", "check"], &block(401), &r.env, NOW);
     assert_eq!(
         (

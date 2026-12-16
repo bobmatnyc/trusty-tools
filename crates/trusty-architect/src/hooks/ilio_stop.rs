@@ -5,8 +5,8 @@
 //! block, or the turn retries; every text turn records one metrics row.
 //! What: [`run`] reads the hook JSON and the last assistant text. It loads the
 //! ledger, checks the block ([`crate::il::ilio::dry::check_all`], first line), records one
-//! row in `metrics.jsonl` (#12502: plus one `warn` row per 241-400 character
-//! line of an accepted block), hands a passing block (or one failing only on
+//! row in `metrics.jsonl` (#12502: plus, #12294, one `warn` row for an accepted
+//! block with a 241-400 character line, unless another verb warned it), hands a passing block (or one failing only on
 //! ORDER) to [`Context::apply`], and in enforce mode (`ILIO_MODE`, default
 //! `enforce`) blocks with the reject line, at most `ILIO_MAX_REJECTS` (2)
 //! times per turn; the next Stop passes and logs to `stop-pass.log`.
@@ -371,7 +371,7 @@ fn decide(
         free,
     )?;
     if rows.is_some() && full.is_none() {
-        // #12502: a `warn` row per 241-400 character line of an accepted block; prints nothing.
+        // #12502, #12294: one `warn` row per accepted block with a 241-400 character line; prints nothing.
         let session = ctx
             .var("ILIO_SESSION")
             .unwrap_or_else(|| "tm-architect".into());
