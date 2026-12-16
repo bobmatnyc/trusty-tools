@@ -11,6 +11,7 @@
 //! Test: this module IS the test surface.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
 use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::uds_mock::RpcError;
 
 /// A document the index holds.
 const LANTERN: &str = "---\ntitle: lantern\n---\n\n# Noon Lantern\n\nA fictional draft.\n";
@@ -433,4 +435,78 @@ async fn a_refused_settle_notes_once_after_a_search_call() {
     let (out, counts) = after_model(&home, ORDINARY, "See notes/lantern.md.", &[call]).await;
     assert_eq!(out.matches(NOT_SEARCHED_NOTE).count(), 1, "{out}");
     assert_eq!((counts.stats, counts.head_reads), (0, 0), "{counts:?}");
+}
+
+/// A daemon that holds `home`'s index cold-parked, as trusty-search parks an
+/// idle index: its status is refused with `index_not_resident` until a
+/// search reloads it; after that it reports `root` and `ready`. It answers
+/// every search with `lantern.md` and `harbor.md` and logs each method.
+async fn parked_daemon(
+    root: PathBuf,
+) -> (crate::uds_mock::MockMemoryDaemon, Arc<Mutex<Vec<String>>>) {
+    let resident = Arc::new(AtomicBool::new(false));
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = calls.clone();
+    let daemon = crate::uds_mock::spawn(move |method, _| {
+        seen.lock().unwrap().push(method.to_string());
+        let reply = match method {
+            "search.index.status" if !resident.load(Ordering::SeqCst) => Err(RpcError::new(
+                -32003,
+                "index is registered but not resident",
+            )
+            .with_data(json!({ "error": "index_not_resident", "retryable": true }))),
+            "search.index.status" => Ok(json!({ "root_path": root, "status": "ready" })),
+            "search.query" => {
+                resident.store(true, Ordering::SeqCst);
+                Ok(json!({ "results": [
+                    { "file": "notes/lantern.md", "start_line": 1 },
+                    { "file": "notes/harbor.md", "start_line": 1 },
+                ] }))
+            }
+            other => Err(RpcError::new(-32601, format!("no method {other}"))),
+        };
+        Box::pin(async move { reply })
+    })
+    .await;
+    (daemon, calls)
+}
+
+/// #13620 H1: a cold-parked index answers its status with a refusal until a
+/// search reloads it. The ask searches it anyway, which reloads it, and the
+/// binding is checked once it answers: the title is found on the first ask.
+/// A parked index that reports a foreign root after the reload is refused.
+#[tokio::test]
+async fn a_parked_index_is_searched_and_reloaded_on_an_ask() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+
+    let (daemon, calls) = parked_daemon(okg.clone()).await;
+    seam::bind(&okg, Backend::Socket(daemon.socket().to_path_buf()));
+    let (titled, _) = before_model(&home, TITLED).await;
+    assert_eq!(titled.as_deref(), Some("Noon Lantern"), "{calls:?}");
+    assert!(
+        calls.lock().unwrap().iter().any(|m| m == "search.query"),
+        "{calls:?}"
+    );
+    drop(daemon);
+
+    let (daemon, _) = parked_daemon(okg.clone()).await;
+    seam::bind(&okg, Backend::Socket(daemon.socket().to_path_buf()));
+    let hits = OkgIndex::for_home(&home).search("lantern", TOP_K).await;
+    let rels: Vec<String> = hits
+        .expect("a parked index is searched")
+        .into_iter()
+        .map(|h| h.rel)
+        .collect();
+    assert!(rels.contains(&"notes/lantern.md".to_string()), "{rels:?}");
+    drop(daemon);
+
+    // The reload does not skip the binding: a foreign root is still refused.
+    let (daemon, _) = parked_daemon(tmp.path().to_path_buf()).await;
+    seam::bind(&okg, Backend::Socket(daemon.socket().to_path_buf()));
+    let refused = OkgIndex::for_home(&home).search("lantern", TOP_K).await;
+    let refused = refused.expect_err("a foreign root is refused after the reload");
+    assert!(refused.to_string().starts_with(NOT_SEARCHED), "{refused}");
+    drop(daemon);
 }
