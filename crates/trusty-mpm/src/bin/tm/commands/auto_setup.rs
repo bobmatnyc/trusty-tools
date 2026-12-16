@@ -212,10 +212,12 @@ pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
 /// <cargo_home>`. It is polled against `install_timeout`; on expiry it is
 /// killed and reaped. A missing cargo, a spawn error, a timeout, a non-zero
 /// exit, or an exit 0 that left no binary is `Missing`. #11909: an absent
-/// unpublished server is `Missing` without spawning cargo.
+/// unpublished server is `Missing` without spawning cargo. #13504: so is
+/// any server under [`CargoInstall::Skipped`].
 /// Test: `cargo_install_failure_is_reported`, `fake_cargo_install_then_register`,
 /// `a_hung_cargo_install_is_killed_at_the_deadline`,
-/// `install_never_runs_cargo_for_an_unpublished_server`.
+/// `install_never_runs_cargo_for_an_unpublished_server`,
+/// `fleet_init_runs_cargo_install_only_when_it_launches_13504`.
 fn ensure_binary(env: &Env, s: &Server) -> Install {
     let path = env.cargo_bin.join(s.bin);
     if path.is_file() {
@@ -224,6 +226,12 @@ fn ensure_binary(env: &Env, s: &Server) -> Install {
     // #11909: never `cargo install` a crate crates.io does not have.
     if !s.published {
         return Install::Missing(UNPUBLISHED_HOWTO.into());
+    }
+    // #13504: a run that only lays out the fleet builds nothing, and says so.
+    if let CargoInstall::Skipped(flag) = env.cargo_install {
+        return Install::Missing(format!(
+            "cargo install not run under {flag}; `tm install` installs it"
+        ));
     }
     let Some(cargo) = &env.cargo else {
         return Install::Missing("no `cargo` on PATH".into());
