@@ -9,8 +9,8 @@
 //! ([`stored_parts`]) with those of the current turn: at least one content
 //! word, every number present, at least half the words matched, no word
 //! that only the replayed history holds, and no word that only an in-turn
-//! memory read holds unless the save corrects the drawer holding it
-//! ([`Said::corrected_by`]). [`words`] is the tokenizer the intent check
+//! memory read holds unless the drawer the save `replaces`, or a read label,
+//! lends it ([`Reads::lends`]). [`words`] is the tokenizer the intent check
 //! shares.
 //! Test: `super::tests::replay_guard_overlap_tests` — the corpus and the
 //! unit cases.
@@ -320,59 +320,144 @@ impl Said {
             c == w || (c.chars().count() >= 5 && w.chars().count() >= 5 && head(c) == head(w))
         })
     }
+}
 
-    /// Whether `saved`, a stored part whose current-turn words are `stated`,
-    /// corrects this read drawer: it shares a stated word with the drawer,
-    /// states a word the drawer lacks (the new value), and drops a word the
-    /// drawer holds (the old value).
-    /// Test: `super::tests::replay_guard_overlap_tests::the_corpus_read_lines_hold_after_an_in_turn_memory_read`.
-    fn corrected_by(&self, saved: &Said, stated: &[&String]) -> bool {
-        stated.iter().any(|w| self.has(w))
-            && stated.iter().any(|w| !self.has(w))
-            && self.words.iter().any(|w| !saved.has(w))
+/// One fact of an in-turn read: a drawer's content or a plain line, split at
+/// ";" and ". " (#13543: a line is read per fact, never as one unit).
+struct Fact {
+    /// The drawer id the read gave the fact, if any.
+    id: Option<String>,
+    /// The words before the first ':', else before " is " or " are ".
+    label: Said,
+    /// The rest; all of the fact when it has no label.
+    value: Said,
+}
+
+impl Fact {
+    /// The fact `text`, from the drawer `id`.
+    fn of(id: Option<&str>, text: &str) -> Self {
+        let lower = text.to_lowercase();
+        let (label, value) = lower
+            .split_once(':')
+            .or_else(|| {
+                [" is ", " are "]
+                    .iter()
+                    .find_map(|sep| lower.split_once(*sep))
+            })
+            .unwrap_or(("", lower.as_str()));
+        Self {
+            id: id.map(str::to_string),
+            label: Said::of(label),
+            value: Said::of(value),
+        }
+    }
+
+    /// Whether the fact holds `w`, in its label or its value.
+    fn has(&self, w: &str) -> bool {
+        self.label.has(w) || self.value.has(w)
+    }
+
+    /// Whether the fact lends its label to a part whose current-turn words
+    /// are `stated`: the part states a word the fact lacks (a new or added
+    /// value), or `current` states the label's last word (the owner names
+    /// the slot: "my airline is United" over "Preferred airline: United").
+    fn lends_label(&self, stated: &[&String], current: &Said) -> bool {
+        stated.iter().any(|w| !self.has(w))
+            || self
+                .label
+                .words
+                .last()
+                .is_some_and(|head| current.has(head))
     }
 }
 
-/// The drawers of the in-turn memory reads, each compared on its own.
-struct Reads(Vec<Said>);
+/// The in-turn memory reads: the facts of each drawer or plain line, and
+/// every other key and scalar of a JSON page, which lends no word.
+struct Reads {
+    facts: Vec<Fact>,
+    loose: Vec<Said>,
+}
 
 impl Reads {
-    /// The units of `reads`, one result per line: every key and scalar of a
-    /// line that parses as JSON (a page's drawers apart), else the line.
+    /// The reads of `reads`, one result per line: a line that parses as JSON
+    /// gives its drawers' facts and its other leaves, else the line's facts.
     fn of(reads: &str) -> Self {
-        let mut units = Vec::new();
+        let mut all = Self {
+            facts: Vec::new(),
+            loose: Vec::new(),
+        };
         for line in reads.lines() {
             match serde_json::from_str::<Value>(line) {
-                Ok(page) => leaves(&page, &mut units),
-                Err(_) => units.push(Said::of(line)),
+                Ok(page) => all.leaves(&page),
+                Err(_) => all.push_facts(None, line),
             }
         }
-        Self(units)
+        all
     }
 
-    /// Whether any drawer holds the stored word `w`.
+    /// Push each fact of `text`, read from the drawer `id`.
+    fn push_facts(&mut self, id: Option<&str>, text: &str) {
+        for fact in text.split(';').flat_map(|s| s.split(". ")) {
+            if !fact.trim().is_empty() {
+                self.facts.push(Fact::of(id, fact));
+            }
+        }
+    }
+
+    /// Push the facts of each drawer of `value` (an object whose `content`,
+    /// else `text`, is a string; its id is `drawer_id`, else `id`), and every
+    /// other key and scalar as a loose unit, so no read word is lost.
+    fn leaves(&mut self, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|v| self.leaves(v)),
+            Value::Object(map) => {
+                let body_key = ["content", "text"]
+                    .into_iter()
+                    .find(|k| map.get(*k).is_some_and(Value::is_string));
+                if let Some(body) = body_key.and_then(|k| map.get(k)).and_then(Value::as_str) {
+                    let id = map
+                        .get("drawer_id")
+                        .or_else(|| map.get("id"))
+                        .and_then(Value::as_str);
+                    self.push_facts(id, body);
+                }
+                for (key, v) in map {
+                    self.loose.push(Said::of(key));
+                    if body_key != Some(key.as_str()) {
+                        self.leaves(v);
+                    }
+                }
+            }
+            Value::String(s) => self.loose.push(Said::of(s)),
+            // #13543: a number, bool or null still counts, so no read word is lost.
+            scalar => self.loose.push(Said::of(&scalar.to_string())),
+        }
+    }
+
+    /// Whether any read holds the stored word `w`.
     fn has(&self, w: &str) -> bool {
-        self.0.iter().any(|unit| unit.has(w))
+        self.facts.iter().any(|f| f.has(w)) || self.loose.iter().any(|u| u.has(w))
     }
-}
 
-/// Push each string, other scalar and object key of `value` into `units`.
-fn leaves(value: &Value, units: &mut Vec<Said>) {
-    match value {
-        Value::String(s) => units.push(Said::of(s)),
-        Value::Array(items) => {
-            for v in items {
-                leaves(v, units);
-            }
+    /// Whether the read word `w` is lent to a part whose current-turn words
+    /// are `stated` and whose call `replaces` the drawers named: a named
+    /// drawer lends every word; otherwise a word only labels hold is lent by
+    /// a fact whose label holds it and which [`Fact::lends_label`]. A value
+    /// word of an unnamed drawer is never lent.
+    fn lends(&self, w: &str, stated: &[&String], current: &Said, replaces: &[&str]) -> bool {
+        // #13543: bound to the drawer the save names in `replaces`.
+        let named = |f: &Fact| f.id.as_deref().is_some_and(|id| replaces.contains(&id));
+        if self.facts.iter().any(|f| named(f) && f.has(w)) {
+            return true;
         }
-        Value::Object(map) => {
-            for (key, v) in map {
-                units.push(Said::of(key));
-                leaves(v, units);
-            }
-        }
-        // #13543: a number, bool or null still counts, so no read word is lost.
-        scalar => units.push(Said::of(&scalar.to_string())),
+        // #13543: else only a label word, never a value word of any read.
+        let is_value =
+            self.facts.iter().any(|f| f.value.has(w)) || self.loose.iter().any(|u| u.has(w));
+        !is_value
+            && self
+                .facts
+                .iter()
+                .any(|f| f.label.has(w) && f.lends_label(stated, current))
     }
 }
 
@@ -380,8 +465,14 @@ fn leaves(value: &Value, units: &mut Vec<Said>) {
 /// from `replayed` or `reads` alone: with S its set of content words, S is
 /// not empty, every number in S is current, at least half of S is current,
 /// no word of S is absent from `current` yet present in `replayed`, and each
-/// such word a read drawer holds is held by a drawer `part` corrects.
-fn part_stated(part: &str, current: &Said, replayed: &Said, reads: &Reads) -> bool {
+/// such word a read holds is lent ([`Reads::lends`]) given `replaces`.
+fn part_stated(
+    part: &str,
+    current: &Said,
+    replayed: &Said,
+    reads: &Reads,
+    replaces: &[&str],
+) -> bool {
     let mut stored = content_words(part);
     stored.sort();
     stored.dedup();
@@ -392,14 +483,12 @@ fn part_stated(part: &str, current: &Said, replayed: &Said, reads: &Reads) -> bo
         .all(|w| !w.chars().any(|c| c.is_ascii_digit()));
     // #13543: a word only the replayed history holds is that history's fact.
     let window_clear = !misses.iter().any(|w| replayed.has(w));
-    // #13543: a read drawer's word is history too, unless this save corrects
-    // that drawer with a value the turn states ("Preferred airline: Delta"
+    // #13543: a read's word is history too, unless the drawer the save names
+    // in `replaces`, or a label only, lends it ("Preferred airline: Delta"
     // over a listed "Preferred airline: United").
-    let saved = Said::of(part);
-    let corrects = |unit: &Said| unit.corrected_by(&saved, &stated);
     let read_clear = misses
         .iter()
-        .all(|w| !reads.has(w) || reads.0.iter().any(|u| u.has(w) && corrects(u)));
+        .all(|w| !reads.has(w) || reads.lends(w, &stated, current, replaces));
     !stored.is_empty()
         && numbers_present
         && window_clear
@@ -415,23 +504,35 @@ fn part_stated(part: &str, current: &Said, replayed: &Said, reads: &Reads) -> bo
 /// Why: #13543 — a save writes only what this turn says, so a fact that only
 /// replayed history holds is refused even when the turn asks for a save, or
 /// names part of it ("send the email to Ann" over a replayed "Ann is vegan").
-/// A read drawer the save corrects lends its wording: the owner states the
-/// new value, the drawer only its label.
+/// A read drawer lends every word only to a save whose `replaces` names it;
+/// any other read lends only label words, never a value word.
 /// What: every part of [`stored_parts`] passes [`part_stated`] against the
-/// current turn's owner part, `replayed` and the drawers of `reads`
-/// ([`Reads::of`]); an empty `replayed` and `reads` make those rules a no-op.
+/// current turn's owner part, `replayed`, the facts of `reads`
+/// ([`Reads::of`]) and the drawer ids of `args["replaces"]`; an empty
+/// `replayed` and `reads` make those rules a no-op.
 /// Test: `super::tests::replay_guard_overlap_tests::a_current_turn_sharing_only_stopwords_with_the_saved_text_is_refused`,
 /// `super::tests::replay_guard_overlap_tests::a_replayed_save_beside_a_new_save_writes_only_the_new_fact`,
 /// `super::tests::replay_guard_overlap_tests::a_correction_saves_the_new_value_and_refuses_the_replayed_old_one`,
 /// `super::tests::replay_guard_overlap_tests::a_turn_with_no_replayed_text_skips_the_window_word_rule`,
 /// `super::tests::replay_guard_overlap_tests::the_corpus_holds_every_line_at_its_labelled_layer`,
 /// `super::tests::replay_guard_overlap_tests::the_corpus_read_lines_hold_after_an_in_turn_memory_read`,
-/// `super::tests::replay_guard_overlap_tests::a_save_reusing_a_listed_drawer_s_wording_for_a_stated_value_writes`.
+/// `super::tests::replay_guard_overlap_tests::a_save_reusing_a_listed_drawer_s_wording_for_a_stated_value_writes`,
+/// `super::tests::replay_guard_overlap_tests::a_save_adding_a_read_drawer_s_value_to_a_stated_fact_is_refused`,
+/// `super::tests::replay_guard_overlap_tests::a_save_merging_two_read_drawers_is_refused`,
+/// `super::tests::replay_guard_overlap_tests::a_copy_reorder_or_extension_of_a_read_drawer_is_refused`,
+/// `super::tests::replay_guard_overlap_tests::a_save_replacing_one_drawer_cannot_borrow_another_drawer_s_value`,
+/// `super::tests::replay_guard_overlap_tests::a_plain_read_line_is_read_per_fact`,
+/// `super::tests::replay_guard_overlap_tests::a_save_in_a_read_drawer_s_wording_for_a_stated_value_writes`.
 pub(super) fn stated_in(current_text: &str, replayed: &str, reads: &str, args: &Value) -> bool {
     let current = Said::of(owner_part(current_text));
     let replayed = Said::of(replayed);
     let reads = Reads::of(reads);
+    // #13543: the drawers this save corrects, by the ids `memory_list` gave.
+    let replaces: Vec<&str> = args["replaces"]
+        .as_array()
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
     stored_parts(args)
         .iter()
-        .all(|part| part_stated(part, &current, &replayed, &reads))
+        .all(|part| part_stated(part, &current, &replayed, &reads, &replaces))
 }

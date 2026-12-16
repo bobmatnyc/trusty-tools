@@ -9,7 +9,7 @@
 //! a current text that [`asks_to_remember`] reads as no request, a turn whose
 //! memory reads were not recorded, and a saved text not stated in the current
 //! turn or holding a word only the replayed history, or a memory read earlier
-//! in the turn ([`memory_reads`]) that the save does not correct, holds
+//! in the turn ([`memory_reads`]) that the save's drawer does not lend, holds
 //! ([`super::remember_overlap`]).
 //! [`asks_to_remember`] is a light word check: the overlap layer refuses what
 //! it lets through by mistake.
@@ -238,7 +238,7 @@ pub(crate) fn remember_allowed(
     }
     // #13543: an in-turn memory read is history too; unrecorded, refuse.
     let reads = reads.ok_or(NO_TURN_READS)?;
-    // #13543: reads apart from the window, so a corrected drawer lends its wording.
+    // #13543: reads apart from the window, so a replaced drawer or a label lends its wording.
     if !stated_in(current, turn.replayed_text(), reads, args) {
         return Err(NOT_IN_TURN);
     }

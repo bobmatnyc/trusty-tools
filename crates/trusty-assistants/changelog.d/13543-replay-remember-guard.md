@@ -13,10 +13,14 @@ Security
   the model, or a memory read earlier in the same turn holds and the message
   does not ("send the email to Ann" no longer saves a replayed or recalled
   "Ann is vegan", nor one an open commitment or a `memory_list` or
-  `memory_recall` result holds). A save that corrects a drawer such a read
-  returned may reuse that drawer's wording when the message states the new
-  value ("Remember my airline is Delta now." saves "Preferred airline: Delta"
-  after a read returned "Preferred airline: United"). A save is also refused
+  `memory_recall` result holds). A read drawer lends its words only to a
+  save that names it in `replaces`; any other read lends only its label
+  words, never a value word. So "Remember my airline is Delta now.", "...is
+  United" and "...aisle seats on United too" save in the wording of a listed
+  "Preferred airline: United", while a save that adds a read's value to a
+  stated fact, merges or copies read drawers, or borrows the value of a
+  drawer it does not replace is refused. A plain read line is checked per
+  fact. A save is also refused
   when the turn's memory reads cannot be gathered. The saved text and its context are each
   checked on their own. The reply tells the owner to say "remember ..." in
   the message. Text with multibyte punctuation no longer stops the check, and
