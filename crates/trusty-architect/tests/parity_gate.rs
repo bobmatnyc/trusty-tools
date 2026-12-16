@@ -260,11 +260,64 @@ fn quiet_dream() -> (Vec<ShadowRecord>, Vec<LiveAlert>) {
     quiet_in("dream", 40)
 }
 
+/// The steps with no A row, with their reasons, as the no gate evidence
+/// list prints them (#12301).
+const NO_ROW: [&str; 2] = ["reminder", "run_dashboard_updates"];
+
+/// One step of the no gate evidence list with its reason.
+fn no_gate(step: &str) -> String {
+    match step {
+        "reminder" => "reminder (alert kind reminder unattributed, no B row)".to_owned(),
+        "run_dashboard_updates" => "run_dashboard_updates (no alert kind, no B row)".to_owned(),
+        s => format!("{s} (A row under 120 compared, no B row)"),
+    }
+}
+
+/// `items` comma-joined, `none` when empty.
+fn join(items: Vec<String>) -> String {
+    if items.is_empty() {
+        "none".to_owned()
+    } else {
+        items.join(", ")
+    }
+}
+
 /// The two step lists as the verdict line prints them, at the line's end.
-fn lists(state: &str, none: &str) -> String {
+fn lists(state: &[&str], none: &[&str]) -> String {
+    let state = join(
+        state
+            .iter()
+            .map(|s| format!("{s} (A row under 120 compared)"))
+            .collect(),
+    );
+    let none = join(none.iter().map(|s| no_gate(s)).collect());
     format!(
-        "state evidence only (A row under 120 compared, its B row gates the step): {state}; no gate evidence (A row under 120 compared, no B row, not in the gate): {none}\n"
+        "state evidence only (its B row gates the step): {state}; no gate evidence (not in the gate): {none}\n"
     )
+}
+
+/// #12301: on a passing report every A row has at least 120 compared, and
+/// the no gate evidence list still names `reminder` (its kind is
+/// unattributed) and `run_dashboard_updates` (no alert kind, no state key).
+/// The exit code stays 0.
+#[test]
+fn gate_line_names_every_step_with_no_row_on_a_pass() -> TestResult {
+    let (records, live) = parity_pass::cycles(130);
+    let rep = report(&records, &live);
+    assert_only_steps_decide(&rep, &th(20));
+    let g = gated(&rep.steps, &th(20));
+    assert!(
+        g.iter().all(|g| g.evidence == Evidence::Gated),
+        "every row is gated: {g:?}"
+    );
+    assert!(rep.passes(&th(20)));
+    let text = parity::render_with(&rep, &th(20));
+    assert!(
+        text.contains("step gate (#12301): PASS") && text.contains(&lists(&[], &NO_ROW)),
+        "{text}"
+    );
+    assert_eq!(exit_code(&records, &live, 20)?, 0);
+    Ok(())
 }
 
 /// #12301 final ruling (1, 4): over 130 cycles every A row has at least 120
@@ -297,7 +350,7 @@ fn gate_line_names_the_state_evidence_only_steps() -> TestResult {
     let text = parity::render_with(&rep, &th(20));
     let line = format!(
         "step gate (#12301): PASS, no compared cycle differed in any per-step row and every gated row has at least 20 compared, 95.0% equal and at most 5.0% not compared; {}",
-        lists("dream", "none")
+        lists(&["dream"], &NO_ROW)
     );
     assert!(text.contains(&line), "{text}");
     assert!(
@@ -326,7 +379,11 @@ fn gate_line_names_the_no_gate_evidence_steps() -> TestResult {
     assert!(rep.passes(&th(20)));
     let text = parity::render_with(&rep, &th(20));
     assert!(
-        text.contains("step gate (#12301): PASS") && text.contains(&lists("none", "share_request")),
+        text.contains("step gate (#12301): PASS")
+            && text.contains(&lists(
+                &[],
+                &["share_request", "reminder", "run_dashboard_updates"]
+            )),
         "{text}"
     );
     assert!(
@@ -364,7 +421,7 @@ fn differed_cycle_in_a_no_gate_evidence_step_fails_the_gate() -> TestResult {
         text.contains("step gate (#12301): FAIL, 1 of 12 per-step rows fail")
             && text.contains(&format!(
                 ": A alerts share_request; {}",
-                lists("none", "share_request")
+                lists(&[], &["share_request", "reminder", "run_dashboard_updates"])
             )),
         "{text}"
     );
@@ -437,8 +494,15 @@ fn parity_verdict_fails_with_fewer_than_min_cycles() {
     let text = parity::render_with(&rep, &th(5));
     assert!(
         text.contains(&lists(
-            "morning_brief, dream, exited_step",
-            "il_cron, share_request, ctx_watch, stale_tasks"
+            &["morning_brief", "dream", "exited_step"],
+            &[
+                "il_cron",
+                "share_request",
+                "reminder",
+                "ctx_watch",
+                "run_dashboard_updates",
+                "stale_tasks"
+            ]
         )),
         "{text}"
     );

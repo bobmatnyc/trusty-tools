@@ -239,7 +239,7 @@ print(json.dumps({'missing': missing, 'changed': changed}))\n";
 fn rust_owned_state_keys_survive_the_rollback_round_trip() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
-    let settings = r#"{"version": 1, "tz": "UTC", "morning_brief": {"time": "7:30"}}"#;
+    let settings = r#"{"version": 1, "tz": "UTC", "morning_brief": {"time": "07:30"}}"#;
     put(root, "meta", "settings", settings)?;
     let alpha = r#"{"version": 1, "name": "tm-alpha", "state": "busy", "status": "Working"}"#;
     put(root, "sessions", "S1", alpha)?;

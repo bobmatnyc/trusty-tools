@@ -12,15 +12,19 @@
 //! evidence otherwise, out of the gate. Every other row passes on
 //! [`Row::gate_ok`]. A differed compared cycle fails any row, in the gate or
 //! not. [`gate_line`] prints the verdict with both step lists, `none` when
-//! a list is empty.
+//! a list is empty. The lists walk [`STEPS`], so a step with no A or C row
+//! is named too, with its reason.
 //! Test: `gate_line_names_the_state_evidence_only_steps`,
 //! `gate_line_names_the_no_gate_evidence_steps`,
-//! `differed_cycle_in_a_no_gate_evidence_step_fails_the_gate`.
+//! `differed_cycle_in_a_no_gate_evidence_step_fails_the_gate`,
+//! `gate_line_names_every_step_with_no_row_on_a_pass`.
 
 use super::cutover::Thresholds;
 use super::parity_step::{
-    EXITED_KEY, NOT_COMPARED_FLAG_PCT, Row, StepReport, alert_rows, line, state_tap_rows,
+    EXITED_KEY, NOT_COMPARED_FLAG_PCT, Row, StepReport, TAP_STEP, alert_rows, line, state_tap_rows,
 };
+use super::parity_step_kinds::STEP_KINDS;
+use crate::poller::steps::ledger_run::STEPS;
 use crate::poller::steps::ledger_shim::SHIM_STATE_KEYS;
 
 /// 120 (2 h at 60 s, the default `--min-cycles`): an A row with fewer
@@ -113,16 +117,56 @@ fn verdict(name: String, row: Row, evidence: Evidence, th: &Thresholds) -> Gated
     }
 }
 
-/// The steps of `all` on state evidence only (`state`) or with no gate
-/// evidence, comma-joined in print order; `none` when there is none.
-fn steps(all: &[Gated], state: bool) -> String {
-    let v: Vec<&str> = all
+/// The B state key of `step`, when it has a B row.
+fn state_key(step: &str) -> Option<&'static str> {
+    STEP_STATE_KEYS
         .iter()
-        .filter_map(|g| match g.evidence {
-            Evidence::StateOnly { step, .. } if state => Some(step),
-            Evidence::NoGate { step } if !state => Some(step),
-            _ => None,
-        })
+        .find(|(s, k)| *s == step && SHIM_STATE_KEYS.contains(k))
+        .map(|(_, k)| *k)
+}
+
+/// `step (reason)` and whether its B row gates it (`true`) or nothing does
+/// (`false`); `None` for a step its A or C row gates.
+fn step_evidence(step: &str, all: &[Gated]) -> Option<(bool, String)> {
+    if step == TAP_STEP {
+        return None;
+    }
+    let a = format!("A alerts {step}");
+    let (state, why) = match all.iter().find(|g| g.name == a).map(|g| g.evidence) {
+        Some(Evidence::Gated) => return None,
+        Some(Evidence::StateOnly { .. }) => {
+            (true, format!("A row under {ALERT_EVIDENCE_MIN} compared"))
+        }
+        Some(Evidence::NoGate { .. }) => (
+            false,
+            format!("A row under {ALERT_EVIDENCE_MIN} compared, no B row"),
+        ),
+        // #12301: no A row: its kind is unattributed, or it raises no alert.
+        None => {
+            let kind = STEP_KINDS.iter().find(|(s, _, _)| *s == step);
+            let alert = kind.map_or_else(
+                || "no alert kind".to_owned(),
+                |(_, k, _)| format!("alert kind {k} unattributed"),
+            );
+            if state_key(step).is_some() {
+                (true, format!("{alert}, no A row"))
+            } else {
+                (false, format!("{alert}, no B row"))
+            }
+        }
+    };
+    Some((state, format!("{step} ({why})")))
+}
+
+/// The steps of [`STEPS`] on state evidence only (`state`) or with no gate
+/// evidence, each with its reason, comma-joined in step order; `none` when
+/// there is none.
+fn steps(all: &[Gated], state: bool) -> String {
+    let v: Vec<String> = STEPS
+        .iter()
+        .filter_map(|s| step_evidence(s, all))
+        .filter(|(st, _)| *st == state)
+        .map(|(_, s)| s)
         .collect();
     if v.is_empty() {
         "none".to_owned()
@@ -134,13 +178,15 @@ fn steps(all: &[Gated], state: bool) -> String {
 /// Why: every step the gate cannot see on alert evidence is named, so a
 /// pass never hides an exclusion (#12301 Fail-Open rule).
 /// What: `state evidence only (...): <steps>; no gate evidence (...): <steps>`,
-/// each list `none` when empty.
+/// each step `name (reason)`, each list `none` when empty. Every step of
+/// [`STEPS`] with no A or C row is in one list (#12301).
 /// Test: `gate_line_names_the_state_evidence_only_steps`,
-/// `gate_line_names_the_no_gate_evidence_steps`.
+/// `gate_line_names_the_no_gate_evidence_steps`,
+/// `gate_line_names_every_step_with_no_row_on_a_pass`.
 pub fn evidence_lists(r: &StepReport, th: &Thresholds) -> String {
     let all = gated(r, th);
     format!(
-        "state evidence only (A row under {ALERT_EVIDENCE_MIN} compared, its B row gates the step): {}; no gate evidence (A row under {ALERT_EVIDENCE_MIN} compared, no B row, not in the gate): {}",
+        "state evidence only (its B row gates the step): {}; no gate evidence (not in the gate): {}",
         steps(&all, true),
         steps(&all, false)
     )

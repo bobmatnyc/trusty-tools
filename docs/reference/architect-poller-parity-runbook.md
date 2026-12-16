@@ -15,7 +15,7 @@ This runbook covers the shadow measurement that comes before the poller cutover 
 
    Shadow is the default. The mode lives in `local/meta/cutover.json`; an absent file means shadow. Confirm with `trusty-architect-sched status --root <architect-dir>`.
 
-The Python shadow poller is required. Row C of the per-step section compares the Rust factory tap with Python's `factory-check.json` stamp in the shadow inbox. A cycle with no fresh stamp is not compared. More than 5% not compared fails the gate.
+The live Python poller is required. The B (state) rows compare the Rust state with the live `poll-state.json`, and a live state that is not fresh leaves the cycle not compared. The A (alert) rows compare the Rust alerts with the live `alerts.jsonl`. Without the live poller every B row is not compared, and an A row is not compared or differs. More than 5% not compared fails the gate, so the gate fails closed. Row C does not need it: the `factory-check.json` stamp it compares comes from the Python remainder that the scheduler's own shadow cycle spawns with `--shadow`.
 
 ## 2. The 2 h run
 

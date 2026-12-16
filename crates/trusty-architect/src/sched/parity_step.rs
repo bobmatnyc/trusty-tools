@@ -452,6 +452,13 @@ pub fn tally(records: &[&ShadowRecord], live: &[LiveAlert]) -> StepReport {
 }
 
 pub(super) fn line(name: &str, r: &Row, ok: bool) -> String {
+    // #12301 wire-3e: the row's word is its gate verdict, so the section agrees with the exit code.
+    let verdict = if ok { "meets" } else { "below" };
+    format!("{}; {verdict}\n", counts(name, r))
+}
+
+/// A row's counts, rates and over-5% flag, with no verdict word.
+fn counts(name: &str, r: &Row) -> String {
     let pct = r
         .match_pct()
         .map_or_else(|| "n/a".to_owned(), |p| format!("{p:.1}%"));
@@ -461,10 +468,8 @@ pub(super) fn line(name: &str, r: &Row, ok: bool) -> String {
     } else {
         ""
     };
-    // #12301 wire-3e: the row's word is its gate verdict, so the section agrees with the exit code.
-    let verdict = if ok { "meets" } else { "below" };
     format!(
-        "{name}: compared {} / differed {} / not compared {}; match {pct}; not compared {share:.1}%{flag}; {verdict}\n",
+        "{name}: compared {} / differed {} / not compared {}; match {pct}; not compared {share:.1}%{flag}",
         r.compared, r.differed, r.not_compared
     )
 }
@@ -474,7 +479,8 @@ pub(super) fn line(name: &str, r: &Row, ok: bool) -> String {
 /// presence and sessions) and an overall line, then the A alert rows and
 /// the unattributed kinds; "meets" is the row's [`gated`] verdict, and an
 /// A row with no alert evidence prints as such, naming what decides its
-/// step (#12301).
+/// step (#12301). The overall line sums every row and carries no
+/// meets/below word: the step gate line is the verdict.
 /// Test: `step_parity_section_renders_rates_and_flags`.
 pub fn render(r: &StepReport, th: &Thresholds) -> String {
     let mut s = format!(
@@ -486,7 +492,11 @@ pub fn render(r: &StepReport, th: &Thresholds) -> String {
         total = total.plus(g.row);
         s += &gated_line(&g);
     }
-    s += &line("  overall", &total, total.gate_ok(th));
+    // #12301: a summed total is no gate verdict; no meets/below word.
+    s += &format!(
+        "{}; see the step gate line for the verdict\n",
+        counts("  overall (all rows)", &total)
+    );
     for (step, _) in attributed() {
         let a = r.alert_rows.get(step).copied().unwrap_or_default();
         s += &format!(

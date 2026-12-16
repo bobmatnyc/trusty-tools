@@ -504,7 +504,17 @@ fn step_parity_section_renders_rates_and_flags() {
         text.contains("  A alerts share_request: no alert evidence (under 120 compared), compared 0 / differed 0 / not compared 2; no gate evidence, not in the gate; no differed cycle\n"),
         "{text}"
     );
-    assert!(text.contains("  overall: "), "{text}");
+    // #12301: the overall line is a sum, not a verdict: no meets/below word.
+    let overall = text
+        .lines()
+        .find(|l| l.starts_with("  overall (all rows): "))
+        .unwrap_or_default();
+    assert!(
+        overall.ends_with("; see the step gate line for the verdict")
+            && !overall.contains("meets")
+            && !overall.contains("below"),
+        "{text}"
+    );
     let plain = parity::render_with(
         &parity::compute(&[record(T, Vec::new(), Vec::new())], &[], &[]),
         &th,
