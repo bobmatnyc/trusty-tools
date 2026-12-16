@@ -221,7 +221,8 @@ fn morning_brief_store_error_logs_and_leaves_state() -> R {
 }
 
 /// The script's `mark.get` on a non-dict raises `AttributeError`; the port
-/// fails the step the same way instead of resetting the mark.
+/// fails the step the same way instead of resetting the mark. Before the
+/// window the step returns before `mark.get`, so it does not fail.
 #[test]
 fn morning_brief_non_object_mark_fails_loud() -> R {
     let tmp = tempfile::tempdir()?;
@@ -233,6 +234,20 @@ fn morning_brief_non_object_mark_fails_loud() -> R {
     )?;
     let mut state = obj(&[("morning_brief", st("2026-11-27"))]);
     let before = state.clone();
+    // #12301: 06:00 is before the 07:30 brief; the mark is never read.
+    let early = run(
+        tmp.path(),
+        &UTC,
+        None,
+        &mut state,
+        MON_0600,
+        false,
+        &["morning_brief"],
+    )?;
+    assert!(early.ran.alerts.is_empty());
+    assert!(early.ran.failures.is_empty(), "{:?}", early.ran.failures);
+    assert!(early.written.is_empty(), "{:?}", early.written);
+    assert_eq!(state, before);
     let out = run(
         tmp.path(),
         &UTC,
@@ -529,6 +544,80 @@ fn exited_step_store_error_logs_and_leaves_state() -> R {
         out.written
     );
     assert_eq!(state, before);
+    Ok(())
+}
+
+/// Fail-Open check: a record that cannot be written is its own ERROR line;
+/// the step fails but goes on, keeps the detected time, and the next cycle
+/// writes the record with that same time.
+#[test]
+fn exited_step_write_error_fails_the_step_and_retries_with_the_same_at() -> R {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempfile::tempdir()?;
+    sessions(tmp.path())?;
+    let tmux = ScriptedTmux::new().fallback("list-panes", PANES);
+    let dir = tmp.path().join("local/owner-queue/sessions");
+    // #12301: no temp file can be made beside the records, so every update fails.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555))?;
+    let mut state = obj(&[]);
+    let out = run(
+        tmp.path(),
+        &[],
+        Some(&tmux),
+        &mut state,
+        MON_0800,
+        false,
+        &["exited_step"],
+    );
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    let out = out?;
+    assert_eq!(failed(&out.ran), ["exited_step"]);
+    assert!(
+        out.written[0].starts_with("exited step write S1 ERROR "),
+        "{:?}",
+        out.written
+    );
+    assert!(
+        out.written
+            .iter()
+            .any(|l| l.starts_with("exited step recover S8 ERROR ")),
+        "{:?}",
+        out.written
+    );
+    assert_eq!(out.ran.alerts.len(), 2, "the step goes on and alerts");
+    assert_eq!(read_doc(tmp.path(), "sessions", "S1")?["state"], "busy");
+    assert_eq!(read_doc(tmp.path(), "sessions", "S8")?["state"], "exited");
+    let at = "2026-11-30T08:00:00Z";
+    let marked = obj(&[
+        ("tm-alpha", obj(&[("at", st(at))])),
+        ("tm-beta", obj(&[("at", st(at))])),
+    ]);
+    assert_eq!(state.get("exited"), Some(&marked));
+    // The fault cleared: the next cycle writes both records, the time kept.
+    let again = run(
+        tmp.path(),
+        &[],
+        Some(&tmux),
+        &mut state,
+        MON_0915,
+        false,
+        &["exited_step"],
+    )?;
+    assert!(again.ran.failures.is_empty(), "{:?}", again.written);
+    let fps: Vec<&str> = again
+        .ran
+        .alerts
+        .iter()
+        .map(|a| field(a, "fingerprint"))
+        .collect();
+    assert_eq!(fps, [format!("S1@{at}"), format!("S2@{at}")]);
+    let s1 = read_doc(tmp.path(), "sessions", "S1")?;
+    assert_eq!(s1["state"], "exited");
+    assert_eq!(s1["status"], "Exited: tmux session gone (detected 08:00Z)");
+    let s8 = read_doc(tmp.path(), "sessions", "S8")?;
+    assert_eq!(s8["state"], "idle");
+    assert_eq!(s8["status"], "Running again (detected 09:15Z)");
+    assert_eq!(state.get("exited"), Some(&marked));
     Ok(())
 }
 

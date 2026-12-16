@@ -11,9 +11,9 @@
 //! `dream_alerts(state, now)` over [`dream::due`]. Each records the fired
 //! local date in `state["morning_brief"]` / `state["dream"]` as the script's
 //! `setdefault` does, dry run or not (the shim's caller decides what to keep).
-//! A store error, or a mark that is not an object (the script's
-//! `AttributeError`), is the wrapper's `<step> ERROR <Class>: <message>` line,
-//! no alert and no state change. Never raises.
+//! A store error, or a mark that is not an object once the step reaches it
+//! (the script's `AttributeError`), is the wrapper's `<step> ERROR <Class>:
+//! <message>` line, no alert and no state change. Never raises.
 //! Test: `morning_brief_fires_once_per_local_day_and_records_the_date`,
 //! `morning_brief_store_error_logs_and_leaves_state`,
 //! `morning_brief_non_object_mark_fails_loud`,
@@ -56,8 +56,10 @@ fn settings(d: &DashDeps<'_>, checkout: &Path) -> Result<Option<Value>, String> 
 /// only), then mirrors into `state` what the script's
 /// `mark = state.setdefault(key, {})` and `mark["last"] = date` did: the key
 /// appears only when `f` reached the `setdefault`, and `last` moves only
-/// when `f` fired. A mark that exists but is not an object is the script's
-/// `AttributeError` on `mark.get`, and `state` is left as it was.
+/// when `f` fired. A mark that exists but is not an object goes in as
+/// `null`, which `f` turns into an object only when it reaches the mark:
+/// then it is the script's `AttributeError` on `mark.get`; before that
+/// (`f` returned early) it is `Ok` with `state` untouched, as in the script.
 /// Test: `morning_brief_non_object_mark_fails_loud`.
 fn with_mark<T>(
     state: &mut Json,
@@ -65,26 +67,33 @@ fn with_mark<T>(
     f: impl FnOnce(&mut Map<String, Value>) -> Option<T>,
 ) -> Result<Option<T>, String> {
     let mut scratch = Map::new();
-    if let Some(mark) = state.get(key) {
-        let mut inner = Map::new();
-        if let Some(Json::Str(last)) = mark.get("last") {
-            inner.insert("last".to_owned(), Value::String(last.clone()));
+    // #12301: a non-object mark fails only once the step reaches it (critic round).
+    let bad_class = match state.get(key) {
+        None => None,
+        Some(mark @ Json::Obj(_)) => {
+            let mut inner = Map::new();
+            if let Some(Json::Str(last)) = mark.get("last") {
+                inner.insert("last".to_owned(), Value::String(last.clone()));
+            }
+            scratch.insert(key.to_owned(), Value::Object(inner));
+            None
         }
-        scratch.insert(key.to_owned(), Value::Object(inner));
-    }
+        Some(other) => {
+            scratch.insert(key.to_owned(), Value::Null);
+            Some(type_name(&from_json(other)))
+        }
+    };
     let fired = f(&mut scratch);
-    let Some(mark) = scratch.get(key) else {
+    let Some(mark) = scratch.get(key).filter(|m| m.is_object()) else {
         return Ok(fired);
     };
-    match state.get(key) {
-        None => state.set(key, Json::Obj(Vec::new())),
-        Some(Json::Obj(_)) => {}
-        Some(other) => {
-            let class = type_name(&from_json(other));
-            return Err(format!(
-                "AttributeError: '{class}' object has no attribute 'get'"
-            ));
-        }
+    if let Some(class) = bad_class {
+        return Err(format!(
+            "AttributeError: '{class}' object has no attribute 'get'"
+        ));
+    }
+    if state.get(key).is_none() {
+        state.set(key, Json::Obj(Vec::new()));
     }
     if fired.is_some()
         && let (Some(last), Some(slot)) =

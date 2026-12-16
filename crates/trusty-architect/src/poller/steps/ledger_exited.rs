@@ -27,6 +27,7 @@
 //! `exited_step_recovers_a_session_running_again`,
 //! `exited_step_store_error_logs_and_leaves_state`,
 //! `exited_step_refuses_a_clock_before_2020`,
+//! `exited_step_write_error_fails_the_step_and_retries_with_the_same_at`,
 //! `list_panes_failure_fails_the_step_and_leaves_state`,
 //! `list_panes_pads_short_rows_and_keeps_any_pane_field`,
 //! `exit_reason_reads_gone_dead_shell_and_claude` (tests/ledger_wire3c.rs).
