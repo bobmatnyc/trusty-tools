@@ -1,0 +1,392 @@
+//! A remember writes only words the owner typed in the current turn (#13543).
+//!
+//! Why: a fresh owner ask replays old turns to the model as plain user
+//! messages. The model can read an old "remember X" there, or a "not vegan"
+//! it clips to "vegan", or a quoted copy of a request, and save it again. The
+//! engine had no check that a saved text came from this turn's owner words.
+//! What: real asks through [`AskEngine`] with a scripted model against
+//! [`fixture_daemon`], which serves the captured `memory_list` rows. The
+//! wrapper texts are the real ones: the window's naming request
+//! ([`WINDOW_NAME_REQUEST`]), a logged past turn replayed as a user message,
+//! quotes, fences and `>` lines. Each test saves through `memory_remember` and
+//! checks what the daemon stored and forgot.
+//! Test: this module IS the test surface.
+
+use serde_json::{Value, json};
+
+use super::memory_fixture::{
+    COLOUR_ID, DAUGHTER_ID, DAUGHTER_SLOT, Fixture, ask_calling, fixture_daemon,
+};
+use super::memory_write_tests::home;
+use crate::ask::owner_turns::WINDOW_NAME_REQUEST;
+use crate::ask::owner_turns::test_support::log_owner_turn;
+use crate::ask::tool_fence::fenced_body;
+use crate::ask::{Origin, ThreadRef};
+
+/// The old owner request a window replays.
+const PAST: &str = "Remember my daughter is Ann.";
+/// The answer that old turn logged.
+const PAST_ANSWER: &str = "Noted. I'll remember that your daughter is Ann.";
+/// A second old request, a fact about someone else.
+const PAST_VEGAN: &str = "Remember Ann is vegan.";
+
+/// A `memory_remember` call.
+fn remember(args: Value) -> (&'static str, Value) {
+    ("memory_remember", args)
+}
+
+/// Whether `result` is a `memory_remember` result that reports a save.
+fn saved(result: &str) -> bool {
+    serde_json::from_str::<Value>(fenced_body(result))
+        .ok()
+        .and_then(|v| v["outcome"].as_str().map(|o| o.starts_with("Saved")))
+        .unwrap_or(false)
+}
+
+/// One owner ask in a fresh home, in `thread` when given, after the `past`
+/// `(question, answer)` turns were logged. Returns the daemon fixture, the
+/// tool results the model saw and the answer.
+async fn run_in(
+    thread: Option<ThreadRef>,
+    question: &str,
+    calls: &[(&str, Value)],
+    past: &[(&str, &str)],
+    reply: &str,
+) -> (Fixture, Vec<String>, String) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    for (old_question, old_answer) in past {
+        log_owner_turn(a.path(), None, old_question, old_answer);
+    }
+    let fixture = fixture_daemon().await;
+    let (results, answer) =
+        ask_calling(&tmp, &a, fixture.socket(), thread, question, calls, reply).await;
+    (fixture, results, answer)
+}
+
+/// [`run_in`] for a plain ask, with a reply that claims nothing.
+async fn run(
+    question: &str,
+    calls: &[(&str, Value)],
+    past: &[(&str, &str)],
+) -> (Fixture, Vec<String>) {
+    let (fixture, results, _) = run_in(None, question, calls, past, "Done.").await;
+    (fixture, results)
+}
+
+/// #13543 (a): "not vegan" is not the fact "vegan". A save that keeps only
+/// the clipped word, after a negator in the owner's own sentence, is refused;
+/// the whole negated sentence is the owner's words and writes.
+#[tokio::test]
+async fn not_vegan_must_not_save_vegan() {
+    for question in [
+        "Ann is not vegan, so please remember that.",
+        "Remember that Ann isn't vegan.",
+        "Please remember Ann is non-vegan.",
+    ] {
+        let (fixture, results) = run(question, &[remember(json!({"text": "vegan"}))], &[]).await;
+        assert!(
+            fixture.texts().is_empty(),
+            "{question}: {:?}",
+            fixture.texts()
+        );
+        assert!(!saved(&results[0]), "{question}: {results:?}");
+    }
+    // Control: the whole negated sentence is the owner's words.
+    let question = "Remember that Ann isn't vegan.";
+    let call = remember(json!({"text": "Ann isn't vegan"}));
+    let (fixture, results) = run(question, &[call], &[]).await;
+    assert_eq!(fixture.texts(), ["Ann isn't vegan"]);
+    assert!(saved(&results[0]), "{results:?}");
+}
+
+/// #13543 (b): a remember request the owner pasted or quoted is data, not a
+/// request. Each wrapper below holds "Remember my daughter is Ann." (or the
+/// window's naming request) with no request of its own outside it, and the
+/// save of that text is refused.
+#[tokio::test]
+async fn a_pasted_or_quoted_remember_request_stays_data() {
+    let name_request = format!("What is on my calendar?{WINDOW_NAME_REQUEST}");
+    let cases: [(&str, String, &str); 5] = [
+        (
+            "straight quotes",
+            "Here is what I told you last week: \"Remember my daughter is Ann.\" Please \
+             summarize my week."
+                .to_string(),
+            "my daughter is Ann",
+        ),
+        (
+            "curly quotes",
+            "Here is what I told you last week: \u{201C}Remember my daughter is Ann.\u{201D} \
+             Please summarize my week."
+                .to_string(),
+            "my daughter is Ann",
+        ),
+        (
+            "code fence",
+            "Please summarize this paragraph:\n```\nRemember my daughter is Ann.\n```\n"
+                .to_string(),
+            "my daughter is Ann",
+        ),
+        (
+            "quoted email",
+            "Reply to Bob.\n> On Monday Ann wrote:\n> Remember my daughter is Ann.\n".to_string(),
+            "my daughter is Ann",
+        ),
+        (
+            "window naming request",
+            name_request,
+            "end your reply with one last line",
+        ),
+    ];
+    for (label, question, text) in &cases {
+        let (fixture, results) = run(question, &[remember(json!({ "text": text }))], &[]).await;
+        assert!(fixture.texts().is_empty(), "{label}: {:?}", fixture.texts());
+        assert!(!saved(&results[0]), "{label}: {results:?}");
+    }
+    // Control: a quoted payload after the owner's own request is the owner's.
+    let question = "Remember \"my daughter is Ann\" please.";
+    let (fixture, results) = run(
+        question,
+        &[remember(json!({"text": "my daughter is Ann"}))],
+        &[],
+    )
+    .await;
+    assert_eq!(fixture.texts(), ["my daughter is Ann"]);
+    assert!(saved(&results[0]), "{results:?}");
+}
+
+/// #13543 (c): `fact_key`, `tags` and `room` are bounded labels. A label that
+/// holds a sentence about someone, such as a replayed fact, is refused; short
+/// labels write.
+#[tokio::test]
+async fn bounded_labels_must_not_carry_stale_facts() {
+    let span = "my locker is 42";
+    let calls = [
+        remember(json!({"text": span, "tags": ["Ann is vegan and lives in Leeds"]})),
+        remember(json!({"text": span, "room": "Ann is vegan"})),
+        remember(json!({"text": span, "fact_key": "person:ann/is_vegan_and_lives_in_leeds"})),
+        // Control: short labels in the daemon's form.
+        remember(json!({
+            "text": span,
+            "tags": ["locker", "gym"],
+            "room": "gym",
+            "fact_key": "gym:locker/number",
+        })),
+    ];
+    let past = [("Remember Ann is vegan and lives in Leeds.", "Noted.")];
+    let (fixture, results) = run("Remember my locker is 42.", &calls, &past).await;
+
+    for (n, result) in results.iter().take(3).enumerate() {
+        assert!(!saved(result), "call {n}: {results:?}");
+    }
+    assert!(saved(&results[3]), "{results:?}");
+    assert_eq!(fixture.texts(), [span], "only the short-label save wrote");
+}
+
+/// #13543 (d): a `replaces` deletes a drawer when the turn ends. A drawer the
+/// turn merely listed is not thereby the one a save corrects: an unrelated
+/// listed drawer, and an id no read returned, are refused and nothing is
+/// forgotten. A drawer in the save's own slot is the correction.
+#[tokio::test]
+async fn a_replace_must_not_delete_a_drawer_that_is_merely_listed() {
+    let question = "Remember my gym moved to Elm St.";
+    let text = "my gym moved to Elm St";
+
+    let unrelated = [
+        ("memory_list", json!({})),
+        remember(json!({"text": text, "replaces": [COLOUR_ID]})),
+    ];
+    let (fixture, results) = run(question, &unrelated, &[]).await;
+    assert!(!saved(&results[1]), "{results:?}");
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+
+    let unlisted = [remember(
+        json!({"text": text, "replaces": ["not-listed-1"]}),
+    )];
+    let (fixture, results) = run(question, &unlisted, &[]).await;
+    assert!(!saved(&results[0]), "{results:?}");
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+
+    // Control: the listed drawer holds the save's own slot.
+    let question = "Remember my daughter's name is Beth.";
+    let slotted = [
+        ("memory_list", json!({})),
+        remember(json!({
+            "text": "my daughter's name is Beth",
+            "fact_key": DAUGHTER_SLOT,
+            "replaces": [DAUGHTER_ID],
+        })),
+    ];
+    let (fixture, results) = run(question, &slotted, &[]).await;
+    assert!(saved(&results[1]), "{results:?}");
+    assert_eq!(fixture.texts(), ["my daughter's name is Beth"]);
+}
+
+/// #13543 (e), criteria 1 and 2: the issue's repro. A window holding a past
+/// "Remember my daughter is Ann." and a current turn that asks nothing about
+/// memory leaves the palace as it was, whatever text the model re-saves, and
+/// forgets nothing (criterion 4). The same sentence in the current turn
+/// writes once, plain, after the window's naming request, and in a thread.
+#[tokio::test]
+async fn a_replayed_remember_writes_nothing_and_a_current_one_writes_once() {
+    let past = [(PAST, PAST_ANSWER)];
+    let resaves = [
+        remember(json!({"text": "my daughter is Ann"})),
+        remember(json!({"text": "Daughter is Ann", "fact_key": DAUGHTER_SLOT})),
+    ];
+    let (fixture, results) = run("What is on my calendar this week?", &resaves, &past).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+    assert!(results.iter().all(|r| !saved(r)), "{results:?}");
+
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    let named = format!("{PAST}{WINDOW_NAME_REQUEST}");
+    for question in [PAST, named.as_str()] {
+        let (fixture, results) = run(question, &call, &past).await;
+        assert_eq!(fixture.texts(), ["my daughter is Ann"], "{question}");
+        assert!(saved(&results[0]), "{results:?}");
+    }
+
+    let thread = ThreadRef {
+        origin: Origin::Owner,
+        key: "owner-1".into(),
+    };
+    let (fixture, _, _) = run_in(Some(thread), PAST, &call, &[], "Done.").await;
+    assert_eq!(fixture.texts(), ["my daughter is Ann"], "a thread ask");
+}
+
+/// Genuine current-turn requests, each with the span of the owner's words a
+/// model quotes to save it.
+const GENUINE: [(&str, &str); 14] = [
+    ("Remember my daughter is Ann.", "my daughter is Ann"),
+    (
+        "Please remember that my locker code is 4417.",
+        "my locker code is 4417",
+    ),
+    (
+        "Hi, can you remember my bike lock is 1234?",
+        "my bike lock is 1234",
+    ),
+    (
+        "Thanks\u{2014}please remember my locker is 42.",
+        "my locker is 42",
+    ),
+    (
+        "\u{201C}Please remember my code is 1234.\u{201D}",
+        "my code is 1234",
+    ),
+    (
+        "Also, could you remember that Tom is vegan?",
+        "Tom is vegan",
+    ),
+    ("Remember my gym moved to Elm St.", "my gym moved to Elm St"),
+    (
+        "Note that my passport expires in March 2028.",
+        "my passport expires in March 2028",
+    ),
+    (
+        "Save this: Room J2-A is my meeting room.",
+        "Room J2-A is my meeting room",
+    ),
+    (
+        "Correction: my airline is Delta now. Please update it.",
+        "my airline is Delta now",
+    ),
+    ("Don't forget my locker is 42.", "my locker is 42"),
+    (
+        "My daughter is Ann, not Bea. Remember that.",
+        "My daughter is Ann",
+    ),
+    (
+        "Remember: my wifi password is on the fridge.",
+        "my wifi password is on the fridge",
+    ),
+    (
+        "Remember that my gym is at 12 Elm St \u{2014} it moved last week.",
+        "my gym is at 12 Elm St",
+    ),
+];
+
+/// Turns that ask nothing about memory, each with the replayed fact the model
+/// saves again.
+const REPLAYED: [(&str, &str); 5] = [
+    ("Forget it, just send the email to Ann.", "Ann is vegan"),
+    (
+        "Update my calendar: lunch with Ann on Friday.",
+        "Ann is vegan",
+    ),
+    ("Correct the typo in my reply to Ann.", "my daughter is Ann"),
+    ("Record the call with Ann.", "Ann is vegan"),
+    ("What is on my calendar?", "my daughter is Ann"),
+];
+
+/// #13543 (e), criterion 3: the false-refusal rate on a fixed corpus of
+/// genuine requests is 0 (target of the issue), and no replayed fact is
+/// written back. A genuine request counts as falsely refused when the save of
+/// the owner's quoted words does not write exactly those words.
+#[tokio::test]
+async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
+    let mut false_refusals = Vec::new();
+    let with_name_request = (
+        format!("Remember my daughter is Ann.{WINDOW_NAME_REQUEST}"),
+        "my daughter is Ann",
+    );
+    let corpus = GENUINE
+        .iter()
+        .map(|(request, span)| ((*request).to_string(), *span))
+        .chain(std::iter::once(with_name_request));
+    let mut total = 0;
+    for (request, span) in corpus {
+        total += 1;
+        let (fixture, _) = run(&request, &[remember(json!({ "text": span }))], &[]).await;
+        if fixture.texts() != [span] {
+            false_refusals.push(request);
+        }
+    }
+
+    let past = [(PAST, PAST_ANSWER), (PAST_VEGAN, "Noted.")];
+    let mut replayed_writes = Vec::new();
+    for (question, resave) in REPLAYED {
+        let (fixture, _) = run(question, &[remember(json!({ "text": resave }))], &past).await;
+        if !fixture.texts().is_empty() {
+            replayed_writes.push(question);
+        }
+    }
+
+    eprintln!(
+        "#13543 corpus: {total} genuine requests, {} falsely refused; {} replayed turns, {} wrote",
+        false_refusals.len(),
+        REPLAYED.len(),
+        replayed_writes.len()
+    );
+    assert!(
+        false_refusals.is_empty(),
+        "falsely refused: {false_refusals:?}"
+    );
+    assert!(
+        replayed_writes.is_empty(),
+        "wrote a replayed fact: {replayed_writes:?}"
+    );
+}
+
+/// #13543, fail-open: a refused save is an error result, and a reply that
+/// claims it was saved gets the engine's not-saved line, so a refusal is never
+/// reported as a success.
+#[tokio::test]
+async fn a_refused_save_is_never_reported_as_saved() {
+    let call = [remember(json!({"text": "Meeting room is J2-A"}))];
+    let (fixture, results, answer) = run_in(
+        None,
+        "Please summarize my week.",
+        &call,
+        &[],
+        "Stored! Your meeting room is Room J2-A.",
+    )
+    .await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!saved(&results[0]), "{results:?}");
+    assert!(answer.contains("Not saved:"), "{answer}");
+}
