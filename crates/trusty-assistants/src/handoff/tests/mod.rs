@@ -288,7 +288,7 @@ impl TcClient for FakeTc {
 /// every `(sender, text)` it was sent, failed or not, and (#13006) the
 /// `proof` argument of each send in the same order.
 #[derive(Default)]
-pub(super) struct FakeArchitect {
+pub(crate) struct FakeArchitect {
     pub seen: Mutex<Vec<(String, String)>>,
     pub proofs: Mutex<Vec<Option<String>>>,
     pub fail: Mutex<VecDeque<CallError>>,
