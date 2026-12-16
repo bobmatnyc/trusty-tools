@@ -18,7 +18,8 @@
 //! and the registry as they were; and a save of a word only the recall block
 //! quotes is refused, while a turn restating the recalled fact saves it; so
 //! is a save of a word only the state block, or a `memory_list` or
-//! `memory_recall` result earlier in the turn, holds.
+//! `memory_recall` result earlier in the turn, holds; a save that reuses a
+//! listed drawer's wording for a value the turn states still writes.
 //! Test: this module IS the test surface.
 
 use std::path::Path;
@@ -1005,4 +1006,35 @@ async fn a_remember_stating_a_fact_the_state_and_an_in_turn_read_hold_writes_it(
         "{:?}",
         rows(&drawers)
     );
+}
+
+/// #13543 MEDIUM 1: `memory_list` earlier in the turn returns "Preferred
+/// airline: United"; the owner says "Remember my airline is Delta now." and
+/// the model saves the new value in the drawer's wording, "Preferred
+/// airline: Delta". The turn states the value, so the save writes.
+#[tokio::test]
+async fn a_save_reusing_a_listed_drawer_s_wording_for_a_stated_value_writes() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let own = own_palace_of(&home).expect("own palace");
+    let united = "Preferred airline: United";
+    let delta = "Preferred airline: Delta";
+    drawers
+        .lock()
+        .expect("lock")
+        .push((own, "d-1".into(), None, united.into()));
+
+    let calls = [
+        (MEMORY_LIST_TOOL_NAME, json!({})),
+        (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": delta })),
+    ];
+    let current = "Remember my airline is Delta now.";
+    let run = ask_with(&tmp, &home, None, current, daemon.socket(), &calls).await;
+
+    assert_eq!(run.results.len(), 2, "{:?}", run.results);
+    assert!(run.results[0].contains(united), "{:?}", run.results);
+    assert!(saved(&run.results[1]), "{:?}", run.results);
+    assert_eq!(texts(&drawers), [united, delta], "{:?}", rows(&drawers));
 }

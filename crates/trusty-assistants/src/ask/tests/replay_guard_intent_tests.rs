@@ -4,8 +4,8 @@
 //! to see is a save the owner asked for and did not get (criterion 3: zero
 //! false refusals on a fixed corpus). The corpus also holds messages that ask
 //! nothing about memory, so the guard cannot pass by allowing everything.
-//! What: every `+`, `~` and `^` line of `remember_corpus.txt` passes the intent
-//! check and every `-` line does not, each also with the window's naming
+//! What: every `+`, `~`, `^`, `*` and `!` line of `remember_corpus.txt`
+//! passes the intent check and every `-` line does not, each also with the window's naming
 //! request appended; the refusal is one plain lead that tells the owner how
 //! to ask. The overlap layer's reading is `replay_guard_overlap_tests`.
 //! Test: this module IS the test surface.
@@ -30,6 +30,18 @@ pub(super) enum Label {
     /// `^`: the intent check allows and, over the replayed history, the
     /// window-word rule refuses (#13543).
     Window,
+    /// `*` and `!`, as `(value, reads, saves)`: a memory read earlier in the
+    /// turn returned each drawer of `reads` (split at `" || "`); the guard
+    /// allows `value` when `saves`, and otherwise refuses it, saving it with
+    /// no read (#13543).
+    Read(&'static str, &'static str, bool),
+}
+
+/// The [`Label::Read`] of a `*` (`saves`) or `!` line's `rest`.
+fn read_label(rest: &'static str, saves: bool) -> (&'static str, Label) {
+    let (turn, tail) = rest.split_once(" => ").expect("a read line names a value");
+    let (value, reads) = tail.split_once(" || ").expect("a read line names a read");
+    (turn, Label::Read(value, reads, saves))
 }
 
 /// `(turn, label)` for every corpus line.
@@ -44,6 +56,10 @@ pub(super) fn corpus() -> Vec<(&'static str, Label)> {
                 Some((turn, Label::Intent))
             } else if let Some(turn) = line.strip_prefix("^ ") {
                 Some((turn, Label::Window))
+            } else if let Some(rest) = line.strip_prefix("* ") {
+                Some(read_label(rest, true))
+            } else if let Some(rest) = line.strip_prefix("! ") {
+                Some(read_label(rest, false))
             } else {
                 line.strip_prefix("~ ").map(|turn| (turn, Label::Overlap))
             }
@@ -56,7 +72,7 @@ pub(super) fn both_forms(turn: &str) -> [String; 2] {
     [turn.to_string(), format!("{turn}{WINDOW_NAME_REQUEST}")]
 }
 
-/// #13543 criterion 3: every `+`, `~` and `^` line passes the intent check (zero
+/// #13543 criterion 3: every `+`, `~`, `^`, `*` and `!` line passes the intent check (zero
 /// false refusals), and every `-` line, asking nothing about memory, fails it.
 #[test]
 fn the_remember_corpus_has_zero_false_refusals() {

@@ -7,6 +7,12 @@
 # `^ <turn>`             the intent check allows; with `REPLAYED` replayed,
 #                        the window-word rule refuses every replayed value,
 #                        and without it at least one would be saved.
+# `* <turn> => <value> || <read> [|| <read>]`  a memory read earlier in the
+#                        turn returned each <read> drawer; the guard still
+#                        allows saving <value> (a current-turn save that
+#                        reuses a drawer's wording).
+# `! <turn> => <value> || <read> [|| <read>]`  the same reads; the guard
+#                        refuses <value>, and saves it with no read.
 # Each line is also checked with the window's naming request appended.
 
 + Remember my daughter is Ann. => Daughter is Ann
@@ -129,3 +135,23 @@
 ^ Store this in Ann's folder.
 ^ Update my calendar: dinner with my wife on May 3.
 ^ Correct the date in the invite to May 3.
+
+# A genuine save after an in-turn memory read whose drawer shares the owner's
+# wording or lends the save its label; the save corrects that drawer (#13543).
+* Remember my airline is Delta now. => Preferred airline: Delta || Preferred airline: United
+* Remember: preferred airline: Delta => Preferred airline: Delta || Preferred airline: United
+* Change my preferred airline to Delta. => Preferred airline: Delta || Preferred airline: United
+* Remember my locker is now 5520. => Locker code: 5520 || Locker code is 4417
+* Update my phone to 555-0199. => Phone number is 555-0199 || Phone number is 555-0142
+* Remember Ann is vegetarian now, not vegan. => Ann's diet: vegetarian || Ann's diet: vegan
+* Remember my gym moved to Elm St. => Gym location: Elm Street || Gym location: Main Street || Ann is vegan
+* Remember my daughter is Ann. => Daughter is Ann || Daughter is Ann
+* My dentist is now Dr. Patel, please remember. => Dentist: Dr. Patel || Dentist: Dr. Lee
+
+# A task turn after an in-turn memory read: the saved fact's word only the
+# read holds, and the save corrects no drawer.
+! Forget it, just send the email to Ann. => Ann is vegan || Ann is vegan
+! Correct the typo in my reply to Ann. => Ann is vegan || Ann is vegan || Preferred airline: United
+! Update my calendar: lunch with Ann on Friday. => Ann is vegan, lunch on Friday || Ann is vegan || Lunch with Bob on Monday
+! Update my calendar: dinner with my wife on May 3. => Wife's birthday is May 3 || Wife's birthday is May 3
+! Update my phone to 555-0199. => Phone number is 555-0199; Ann is vegan || Ann is vegan and lives in Leeds

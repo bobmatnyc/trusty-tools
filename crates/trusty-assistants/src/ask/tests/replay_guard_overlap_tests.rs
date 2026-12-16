@@ -7,7 +7,9 @@
 //! [`REPLAYED`]), and the unit cases: only stopwords shared, a replayed save
 //! beside a new one, multibyte punctuation, a greeting before a polite
 //! opening, a turn with no current text, the tokenizer, which fields are
-//! compared, and the window-word rule with and without replayed text.
+//! compared, and the window-word rule with and without replayed text; the
+//! corpus's read lines with in-turn memory reads, and a save that reuses a
+//! listed drawer's wording for a value the turn states.
 //! Test: this module IS the test surface.
 
 use serde_json::{Value, json};
@@ -46,6 +48,24 @@ fn allowed_over(current: &str, replayed: &str, text: &str) -> Result<(), &'stati
     remember_allowed(&turn, Some(""), &json!({ "text": text }))
 }
 
+/// The guard's answer for saving `text` in a turn saying `current` after
+/// in-turn memory reads that returned `reads`, with no replayed history.
+fn allowed_after(current: &str, reads: &str, text: &str) -> Result<(), &'static str> {
+    remember_allowed(&turn(current), Some(reads), &json!({ "text": text }))
+}
+
+/// `drawers` as the two forms an in-turn read takes: a `memory_list` page
+/// (`{"results":[{"drawer_id","content"}]}` on one line) and plain lines.
+fn read_forms(drawers: &[&str]) -> [String; 2] {
+    let hits: Vec<Value> = drawers
+        .iter()
+        .enumerate()
+        .map(|(i, d)| json!({ "drawer_id": format!("d-{i}"), "content": d }))
+        .collect();
+    let page = json!({ "results": hits }).to_string();
+    [page, drawers.join("\n")]
+}
+
 /// #13543 criteria 1 and 3: every corpus line holds its labelled layer, with
 /// and without the window's naming request: a `+` line saves its value; a
 /// `-` line is refused by the intent check and a `~` line by the overlap
@@ -82,6 +102,8 @@ fn the_corpus_holds_every_line_at_its_labelled_layer() {
                         }
                     }
                 }
+                // Read by `the_corpus_read_lines_hold_after_an_in_turn_memory_read`.
+                Label::Read(..) => {}
                 Label::Window => {
                     window += 1;
                     for value in REPLAYED {
@@ -107,6 +129,64 @@ fn the_corpus_holds_every_line_at_its_labelled_layer() {
     );
     assert!(saves / 2 >= 50 && intent / 2 >= 25 && overlap / 2 >= 20 && window / 2 >= 8);
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// #13543 MEDIUM 2: every `*` and `!` corpus line, with and without the
+/// window's naming request, after in-turn memory reads in both forms: a `*`
+/// line saves its value (zero false refusals with reads overlapping the
+/// owner's wording); a `!` line is refused, and saves its value with no read,
+/// so only the read refuses it.
+#[test]
+fn the_corpus_read_lines_hold_after_an_in_turn_memory_read() {
+    let (mut saves, mut refusals, mut wrong) = (0, 0, Vec::new());
+    for (text, label) in corpus() {
+        let Label::Read(value, reads, genuine) = label else {
+            continue;
+        };
+        let drawers: Vec<&str> = reads.split(" || ").collect();
+        for current in both_forms(text) {
+            if genuine {
+                saves += 1;
+            } else {
+                refusals += 1;
+                if let Err(e) = allowed_after(&current, "", value) {
+                    wrong.push(format!("! {current:?} => {value:?}: {e} with no read"));
+                }
+            }
+            for read in read_forms(&drawers) {
+                let got = allowed_after(&current, &read, value);
+                let want = if genuine { Ok(()) } else { Err(NOT_IN_TURN) };
+                if got != want {
+                    wrong.push(format!("{current:?} => {value:?} after {read:?}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(saves / 2 >= 8 && refusals / 2 >= 4, "{saves} / {refusals}");
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// #13543 MEDIUM 1: after `memory_list` returned "Preferred airline: United",
+/// a turn stating the new airline saves it in the drawer's wording, also
+/// when the turn does not say "preferred"; the old value is still refused.
+#[test]
+fn a_save_reusing_a_listed_drawer_s_wording_for_a_stated_value_writes() {
+    let [page, _] = read_forms(&["Preferred airline: United"]);
+    for current in [
+        "Remember: preferred airline: Delta",
+        "Remember my airline is Delta now.",
+    ] {
+        assert_eq!(
+            allowed_after(current, &page, "Preferred airline: Delta"),
+            Ok(()),
+            "{current}"
+        );
+        assert_eq!(
+            allowed_after(current, &page, "Preferred airline: United"),
+            Err(NOT_IN_TURN),
+            "{current}"
+        );
+    }
 }
 
 /// #13543: a correction saves the new value and refuses the replayed old one,
