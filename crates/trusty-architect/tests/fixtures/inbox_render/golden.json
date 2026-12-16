@@ -315,5 +315,110 @@
   "[pm] 5888e70485e4 ٢٠٢٦-11-30T11:00:00Z tm-f fyi t [hold]",
   "[pm] b096cbac342f 2026-11-30T11:00:00Z tm-g fyi lead w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w [hold]",
   "[pm] 300dbeadc1b4 2026-11-30T11:00:00Z tm-h fyi ('a', 'b') [hold]"
+ ],
+ "scenarios": [
+  {
+   "name": "mcp-hold-row",
+   "now": 1796040000.0,
+   "raws": [
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T10:00:00Z\", \"session\": \"mcp:codex-9\", \"kind\": \"fyi\", \"text\": \"status note for the record\"}",
+    "{\"ts\": \"2026-11-30T10:00:00Z\", \"session\": \"tm-pm-01\", \"kind\": \"fyi\", \"text\": \"plain pm note\"}"
+   ],
+   "escalation": {
+    "since": 1796029200.0
+   },
+   "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] b163d0c12db1 2026-11-30T10:00:00Z mcp:codex-9 fyi status note for the record\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): b163d0c12db1",
+   "calls": [
+    [
+     null,
+     1,
+     "b163d0c12db1"
+    ]
+   ],
+   "push_due": [
+    "b163d0c12db1"
+   ],
+   "unread_wake_only": [
+    "[MCP] b163d0c12db1 2026-11-30T10:00:00Z mcp:codex-9 fyi status note for the record [hold]"
+   ]
+  },
+  {
+   "name": "mcp-over-cap",
+   "now": 1796040000.0,
+   "raws": [
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-00\", \"kind\": \"decision\", \"text\": \"report 0\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-01\", \"kind\": \"decision\", \"text\": \"report 1\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-02\", \"kind\": \"decision\", \"text\": \"report 2\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-03\", \"kind\": \"decision\", \"text\": \"report 3\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-04\", \"kind\": \"decision\", \"text\": \"report 4\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-05\", \"kind\": \"decision\", \"text\": \"report 5\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-06\", \"kind\": \"decision\", \"text\": \"report 6\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-07\", \"kind\": \"decision\", \"text\": \"report 7\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-08\", \"kind\": \"decision\", \"text\": \"report 8\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-09\", \"kind\": \"decision\", \"text\": \"report 9\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-10\", \"kind\": \"decision\", \"text\": \"report 10\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-11\", \"kind\": \"decision\", \"text\": \"report 11\"}"
+   ],
+   "escalation": null,
+   "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] fcf0d6a925ac 2026-11-30T11:59:00Z mcp:agent-00 decision report 0\n[MCP] 3e397599c532 2026-11-30T11:59:00Z mcp:agent-01 decision report 1\n[MCP] e45530abed7b 2026-11-30T11:59:00Z mcp:agent-02 decision report 2\n[MCP] e64f492caab0 2026-11-30T11:59:00Z mcp:agent-03 decision report 3\n[MCP] dc73f20c98d5 2026-11-30T11:59:00Z mcp:agent-04 decision report 4\n[MCP] 47ff49c3ce02 2026-11-30T11:59:00Z mcp:agent-05 decision report 5\n[MCP] b08003e5a3a3 2026-11-30T11:59:00Z mcp:agent-06 decision report 6\n[MCP] 674abaf22e85 2026-11-30T11:59:00Z mcp:agent-07 decision report 7\n[MCP] 01663e137765 2026-11-30T11:59:00Z mcp:agent-08 decision report 8\n[MCP] 5f166920c005 2026-11-30T11:59:00Z mcp:agent-09 decision report 9\n[MCP] bb2a9c914119 2026-11-30T11:59:00Z mcp:agent-10 decision report 10\n[MCP] 25e58c20eb90 2026-11-30T11:59:00Z mcp:agent-11 decision report 11",
+   "calls": [],
+   "push_due": [
+    ""
+   ],
+   "unread_wake_only": [
+    "[MCP] fcf0d6a925ac 2026-11-30T11:59:00Z mcp:agent-00 decision report 0 [wake]",
+    "[MCP] 3e397599c532 2026-11-30T11:59:00Z mcp:agent-01 decision report 1 [wake]",
+    "[MCP] e45530abed7b 2026-11-30T11:59:00Z mcp:agent-02 decision report 2 [wake]",
+    "[MCP] e64f492caab0 2026-11-30T11:59:00Z mcp:agent-03 decision report 3 [wake]",
+    "[MCP] dc73f20c98d5 2026-11-30T11:59:00Z mcp:agent-04 decision report 4 [wake]",
+    "[MCP] 47ff49c3ce02 2026-11-30T11:59:00Z mcp:agent-05 decision report 5 [wake]",
+    "[MCP] b08003e5a3a3 2026-11-30T11:59:00Z mcp:agent-06 decision report 6 [wake]",
+    "[MCP] 674abaf22e85 2026-11-30T11:59:00Z mcp:agent-07 decision report 7 [wake]",
+    "[MCP] 01663e137765 2026-11-30T11:59:00Z mcp:agent-08 decision report 8 [wake]",
+    "[MCP] 5f166920c005 2026-11-30T11:59:00Z mcp:agent-09 decision report 9 [wake]",
+    "[MCP] bb2a9c914119 2026-11-30T11:59:00Z mcp:agent-10 decision report 10 [wake]",
+    "[MCP] 25e58c20eb90 2026-11-30T11:59:00Z mcp:agent-11 decision report 11 [wake]"
+   ]
+  },
+  {
+   "name": "mcp-over-cap-mixed",
+   "now": 1796040000.0,
+   "raws": [
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-00\", \"kind\": \"decision\", \"text\": \"report 0\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-01\", \"kind\": \"decision\", \"text\": \"report 1\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-02\", \"kind\": \"decision\", \"text\": \"report 2\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-03\", \"kind\": \"decision\", \"text\": \"report 3\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-04\", \"kind\": \"decision\", \"text\": \"report 4\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-05\", \"kind\": \"decision\", \"text\": \"report 5\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-06\", \"kind\": \"decision\", \"text\": \"report 6\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-07\", \"kind\": \"decision\", \"text\": \"report 7\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-08\", \"kind\": \"decision\", \"text\": \"report 8\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-09\", \"kind\": \"decision\", \"text\": \"report 9\"}",
+    "{\"source\": \"mcp\", \"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"mcp:agent-10\", \"kind\": \"decision\", \"text\": \"report 10\"}",
+    "{\"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"tm-pm-00\", \"kind\": \"decision\", \"text\": \"pm note 0\"}",
+    "{\"ts\": \"2026-11-30T11:59:00Z\", \"session\": \"tm-pm-01\", \"kind\": \"decision\", \"text\": \"pm note 1\"}"
+   ],
+   "escalation": null,
+   "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] fcf0d6a925ac 2026-11-30T11:59:00Z mcp:agent-00 decision report 0\n[MCP] 3e397599c532 2026-11-30T11:59:00Z mcp:agent-01 decision report 1\n[MCP] e45530abed7b 2026-11-30T11:59:00Z mcp:agent-02 decision report 2\n[MCP] e64f492caab0 2026-11-30T11:59:00Z mcp:agent-03 decision report 3\n[MCP] dc73f20c98d5 2026-11-30T11:59:00Z mcp:agent-04 decision report 4\n[MCP] 47ff49c3ce02 2026-11-30T11:59:00Z mcp:agent-05 decision report 5\n[MCP] b08003e5a3a3 2026-11-30T11:59:00Z mcp:agent-06 decision report 6\n[MCP] 674abaf22e85 2026-11-30T11:59:00Z mcp:agent-07 decision report 7\n[MCP] 01663e137765 2026-11-30T11:59:00Z mcp:agent-08 decision report 8\n[MCP] 5f166920c005 2026-11-30T11:59:00Z mcp:agent-09 decision report 9\n[MCP] bb2a9c914119 2026-11-30T11:59:00Z mcp:agent-10 decision report 10\n+2 more",
+   "calls": [],
+   "push_due": [
+    ""
+   ],
+   "unread_wake_only": [
+    "[MCP] fcf0d6a925ac 2026-11-30T11:59:00Z mcp:agent-00 decision report 0 [wake]",
+    "[MCP] 3e397599c532 2026-11-30T11:59:00Z mcp:agent-01 decision report 1 [wake]",
+    "[MCP] e45530abed7b 2026-11-30T11:59:00Z mcp:agent-02 decision report 2 [wake]",
+    "[MCP] e64f492caab0 2026-11-30T11:59:00Z mcp:agent-03 decision report 3 [wake]",
+    "[MCP] dc73f20c98d5 2026-11-30T11:59:00Z mcp:agent-04 decision report 4 [wake]",
+    "[MCP] 47ff49c3ce02 2026-11-30T11:59:00Z mcp:agent-05 decision report 5 [wake]",
+    "[MCP] b08003e5a3a3 2026-11-30T11:59:00Z mcp:agent-06 decision report 6 [wake]",
+    "[MCP] 674abaf22e85 2026-11-30T11:59:00Z mcp:agent-07 decision report 7 [wake]",
+    "[MCP] 01663e137765 2026-11-30T11:59:00Z mcp:agent-08 decision report 8 [wake]",
+    "[MCP] 5f166920c005 2026-11-30T11:59:00Z mcp:agent-09 decision report 9 [wake]",
+    "[MCP] bb2a9c914119 2026-11-30T11:59:00Z mcp:agent-10 decision report 10 [wake]",
+    "[pm] fe36cca2b205 2026-11-30T11:59:00Z tm-pm-00 decision pm note 0 [wake]",
+    "[pm] cf0e8c79e72f 2026-11-30T11:59:00Z tm-pm-01 decision pm note 1 [wake]"
+   ]
+  }
  ]
 }

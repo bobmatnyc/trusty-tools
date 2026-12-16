@@ -11,7 +11,8 @@
 //! `apply_new_decision_and_action_need_the_dashboard_flag`,
 //! `collapse_refuses_a_stale_session_record`, `collapse_dry_run_writes_no_epoch`,
 //! `ilio_needs_a_project`, `ilio_check_warns_on_a_long_line_and_refuses_over_400`,
-//! `apply_new_detail_escapes_and_the_fenced_command_hint`, and the #13005 reject cases
+//! `apply_new_detail_escapes_and_the_fenced_command_hint`,
+//! `new_d_ledger_opts_keep_label_and_rec_true_only` (#12294), and the #13005 reject cases
 //! (`check_prints_every_grammar_reject_and_the_planning_lines`, `dry_run_refusals_report_through_the_reject_path`,
 //! `rejects_are_logged_to_metrics`, `a_repeated_field_is_labelled`,
 //! `a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`,
@@ -181,7 +182,7 @@ fn replay_13005(gap: i64, metrics: bool) -> Vec<String> {
 
 /// Why: #13005 gap 1: `ilio.py` prints every grammar reject and then the planning
 /// lines (`check_all`), not only the first grammar reject.
-/// What: the gap-1 cases of `reject_parity_13005.json` (`generate_13005.py`, freeze `2b2096bf06`).
+/// What: the gap-1 cases of `reject_parity_13005.json` (`generate_13005.py`, freeze `8f07e79e0f`).
 /// Test: this test.
 #[test]
 fn check_prints_every_grammar_reject_and_the_planning_lines() {
@@ -327,9 +328,10 @@ fn apply_new_decision_and_action_need_the_dashboard_flag() {
         .iter()
         .find(|i| i.s("title") == "Which way now?")
         .unwrap();
+    // #12294: the ledger stores no desc and no rec:false (Architect 06fd9c9f8e).
     assert_eq!(
         d.get("opts").unwrap().dump(),
-        r#"[{"l":"Fast","desc":"ship it this week with the shortcut","rec":true},{"l":"Slow","desc":"do it properly next month","rec":false}]"#
+        r#"[{"l":"Fast","rec":true},{"l":"Slow"}]"#
     );
     assert!(
         d.get("dash").is_none(),
@@ -342,7 +344,7 @@ fn apply_new_decision_and_action_need_the_dashboard_flag() {
         .unwrap();
     assert_eq!(
         a.get("opts").unwrap().dump(),
-        r#"[{"l":"yes","rec":true},{"l":"no","rec":false}]"#
+        r#"[{"l":"yes","rec":true},{"l":"no"}]"#
     );
     let again = run_at(
         &["ilio", "apply", "--no-dashboard"],
@@ -418,7 +420,8 @@ fn ilio_needs_a_project() {
 /// Why: #12502: a 241-400 character IL line is accepted with an `IL-WARN LONG`
 /// stderr line and a `warn` metrics row; only a line over 400 is refused.
 /// What: `ilio check` on a `next:` line of 300 and of 401 characters; the
-/// expected text is what `ilio.py` printed at the Architect baseline `57cb71a473`.
+/// expected text is what `ilio.py` printed at the Architect baseline `57cb71a473`; #12294: the row
+/// is `ilio.log_warnings` at `8f07e79e0f` (one per block), and a second `check` adds none.
 /// Test: this test.
 #[test]
 fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
@@ -435,11 +438,16 @@ fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
         ("OK\n", "IL-WARN LONG next: 300 > 240\n", 0)
     );
     let rows = fs::read_to_string(r.ilio.join("metrics.jsonl")).unwrap();
-    assert_eq!(
-        rows,
-        "{\"ts\": \"2026-11-28T21:06:40Z\", \"event\": \"warn\", \"verb\": \"check\", \"session\": \"tm-architect\", \
-         \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 339, \"fields\": 4}\n"
-    );
+    // #12294: one row per block, keyed by its hash (Architect d6e298de5f; `ilio.log_warnings` at 8f07e79e0f).
+    let want = "{\"ts\": \"2026-11-28T21:06:40Z\", \"event\": \"warn\", \"verb\": \"check\", \"session\": \"tm-architect\", \
+         \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"lines\": [\"next\"], \"block\": \"e95d130ee946d708\", \
+         \"chars\": 339, \"fields\": 4}\n";
+    assert_eq!(rows, want);
+    // #12294: a second verb on the same block warns on stderr but logs no second row.
+    let again = run_at(&["ilio", "check"], &block(300), &r.env, NOW);
+    assert_eq!(again.stderr, "IL-WARN LONG next: 300 > 240\n");
+    let rows = fs::read_to_string(r.ilio.join("metrics.jsonl")).unwrap();
+    assert_eq!(rows, want);
     let refused = run_at(&["ilio", "check"], &block(401), &r.env, NOW);
     assert_eq!(
         (
@@ -503,4 +511,41 @@ fn apply_new_detail_escapes_and_the_fenced_command_hint() {
         before,
         "nothing written"
     );
+}
+
+/// Why: #12294: ledger size; the ledger item keeps `l` and `rec: true` only, while the
+/// dashboard item still gets each `desc` from the in-flight op (Architect `06fd9c9f8e`).
+/// What: the planned `new: D` op keeps every `desc` and `rec` (what `dashboard_doc` reads);
+/// `apply --no-dashboard` stores `[{"l":"Wait"},{"l":"Ship it","rec":true}]`, as
+/// `test_new_d_ledger_opts_keep_label_and_rec_true_only` pins for the Python. Fails on the
+/// pre-change port, which stored the planned options unchanged.
+/// Test: this test.
+#[test]
+fn new_d_ledger_opts_keep_label_and_rec_true_only() {
+    let r = rig();
+    let dir = datg_dir(&r.project);
+    let detail = "First sentence of the context is here.\\nSecond sentence carries more of the detail.\\n~~~\\nsample output line\\n~~~\\nThird sentence closes the paragraph for the rule.";
+    let block = format!(
+        "```il\ntask: fx-T01\ndone: asked\npct: 20\nnew: D \"Pick\" detail=\"{detail}\" opts \"Wait :: Hold until the gate clears.\"|\"Ship it :: Merge now and watch CI.\"*\nnext: wait\n```\n"
+    );
+    let st = Json::parse(&read(&dir, "state.json")).unwrap();
+    let planned =
+        trusty_architect::il::ilio::apply::plan(&block, &st, "tm-architect", NOW, true).unwrap();
+    assert!(planned.problems.is_empty(), "{:?}", planned.problems);
+    let op = planned.ops.iter().find(|o| o.s("title") == "Pick").unwrap();
+    let in_flight = Json::parse(
+        r#"[{"l":"Wait","desc":"Hold until the gate clears.","rec":false},{"l":"Ship it","desc":"Merge now and watch CI.","rec":true}]"#,
+    )
+    .unwrap();
+    assert_eq!(op.get("opts"), Some(&in_flight));
+    let ok = run_at(&["ilio", "apply", "--no-dashboard"], &block, &r.env, NOW);
+    assert_eq!(ok.code, 0, "{}", ok.stderr);
+    let st = Json::parse(&read(&dir, "state.json")).unwrap();
+    let d = st
+        .arr("items")
+        .iter()
+        .find(|i| i.s("title") == "Pick")
+        .unwrap();
+    let stored = Json::parse(r#"[{"l":"Wait"},{"l":"Ship it","rec":true}]"#).unwrap();
+    assert_eq!(d.get("opts"), Some(&stored));
 }

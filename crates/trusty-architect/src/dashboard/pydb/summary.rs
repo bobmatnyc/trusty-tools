@@ -415,6 +415,16 @@ pub(crate) fn validate(ctx: &Ctx) -> R<PyValue> {
             "items/{i}: delegated task has no GitHub issue or PR link"
         ))
     }));
+    // #12294: Architect b06f75973c, an open D/B/A with no title renders a blank row.
+    warns.extend(
+        super::item_text::untitled_open_items(&items)
+            .iter()
+            .map(|i| {
+                s(&format!(
+                    "items/{i}: open item has no title (dashboard row renders blank)"
+                ))
+            }),
+    );
     let documents: usize = snap.iter().map(|(_, v)| v.len()).sum();
     Ok(dict(vec![
         ("errors", PyValue::List(errs.iter().map(|e| s(e)).collect())),

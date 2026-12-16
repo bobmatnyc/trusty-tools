@@ -67,6 +67,11 @@ pub trait Sources {
     fn unasked_line(&self) -> Result<String, PyErr>;
     /// `model_cases.tick(now)` (a detached spawn; the caller's no-op until the switch).
     fn tick(&self, now: f64) -> Result<(), PyErr>;
+    /// #12294: `queued_in_questions()`: the ids in `inbox/interactive-queue.txt` while
+    /// the questions session runs, else none (the default: nothing is parked).
+    fn queued_in_questions(&self) -> Result<Vec<String>, PyErr> {
+        Ok(Vec::new())
+    }
 }
 
 /// What `build_output` reads besides the hook input and the sources.
@@ -211,7 +216,16 @@ fn state_lines(
         Err(e) => return Err(PyErr::new("ValueError", e.py_str())),
     };
     let (us, reason) = src.effective(ctx.now)?;
-    if let Some(line) = decide(&items, ctx.state_path, &session, ctx.now, &us, &reason)? {
+    let queued = || src.queued_in_questions();
+    if let Some(line) = decide(
+        &items,
+        ctx.state_path,
+        &session,
+        ctx.now,
+        &us,
+        &reason,
+        &queued,
+    )? {
         parts.push(line);
     }
     match src

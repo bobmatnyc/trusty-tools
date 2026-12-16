@@ -8,7 +8,9 @@ What: builds `base_datg/` (a small synthetic ledger) with `datg.py`, replays `st
 on a copy of it with `datg.py`/`ilio.py`, and records each step's stdout, stderr and exit
 code (`golden/steps.jsonl`) plus the final files (`golden/datg/`). Paths are written as
 `@P@` (project) and `@I@` (ILIO_DIR).
-Usage: generate.py <architect scripts dir> [--steps-only]
+Usage: generate.py <architect scripts dir> [--keep-base]
+--keep-base replays the steps on the committed `base_datg/` instead of rebuilding it, so a
+script change rewrites `steps.jsonl` and `golden/` only; base_datg is an input to many other goldens (#12294).
 Test: `tests/il_golden.rs` replays the same steps with the Rust binary.
 """
 import json
@@ -222,15 +224,21 @@ def main():
     tmp = tempfile.mkdtemp(prefix="il-gen-")
     work = os.path.join(tmp, "x" * (PROJECT_LEN - len(tmp) - 3))
     os.makedirs(work)
-    base(scripts, work)
     datg = os.path.join(work, "p", ".trusty-mpm", "datg")
     # Not under a `.trusty-mpm/` directory: the repo ignore rules skip those.
     dest = os.path.join(HERE, "base_datg")
-    shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest)
-    for f in os.listdir(datg):
-        if f != ".lock":
-            shutil.copy(os.path.join(datg, f), dest)
+    if "--keep-base" in sys.argv[2:]:
+        for d in ("dash", "inbox", "ilio"):
+            os.makedirs(os.path.join(work, d))
+        shutil.copytree(dest, datg)
+        shutil.copy(os.path.join(HERE, "ilio", "r-library.json"), os.path.join(work, "ilio", "r-library.json"))
+    else:
+        base(scripts, work)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest)
+        for f in os.listdir(datg):
+            if f != ".lock":
+                shutil.copy(os.path.join(datg, f), dest)
     steps = steps_list()
     with open(os.path.join(HERE, "steps.jsonl"), "w") as f:
         for s in steps:
