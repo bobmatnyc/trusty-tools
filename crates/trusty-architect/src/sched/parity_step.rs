@@ -160,7 +160,7 @@ pub struct StepReport {
 fn attributed() -> impl Iterator<Item = (&'static str, &'static str)> {
     STEP_KINDS
         .iter()
-        .filter(|(s, k, _)| attribute(k) == Attribution::Step(*s))
+        .filter(|(s, k, _)| attribute(k) == Attribution::Step(s))
         .map(|(s, k, _)| (*s, *k))
 }
 
