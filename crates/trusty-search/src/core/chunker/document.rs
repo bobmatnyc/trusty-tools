@@ -104,14 +104,21 @@ pub(super) fn document_chunk(
 }
 
 /// Markdown: split on `^#+ ` headings. Each heading + its body becomes one
-/// chunk. Content before the first heading becomes a leading chunk.
+/// chunk. A leading YAML front-matter block becomes its own chunk, headed by
+/// its `title:`. Other content before the first heading becomes a leading
+/// chunk.
 ///
 /// Why: markdown files have strong natural section boundaries; splitting at
-/// headings keeps each chunk topically coherent.
-/// What: walks lines tracking fenced code blocks (so `#` inside a fence is
-/// not treated as a heading), flushes a chunk at each heading boundary.
-/// Test: `test_chunk_markdown_sections` and
-/// `test_chunk_markdown_ignores_hash_in_code_fence`.
+/// headings keeps each chunk topically coherent. A front-matter `title` is
+/// the document's title, so it is indexed where headings are (#13627).
+/// What: emits the front-matter chunk on its real lines (see
+/// `markdown_front_matter`), then walks the remaining lines tracking fenced
+/// code blocks (so `#` inside a fence is not treated as a heading), flushing
+/// a chunk at each heading boundary. Line numbers of later chunks do not move.
+/// Test: `test_chunk_markdown_sections`,
+/// `test_chunk_markdown_ignores_hash_in_code_fence`,
+/// `test_chunk_markdown_golden_without_front_matter`,
+/// `test_chunk_markdown_front_matter_unquoted_title`.
 pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
@@ -121,6 +128,21 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
     let mut section_start = 0usize;
     let mut section_heading: Option<String> = None;
     let mut in_code_fence = false;
+
+    // #13627: the front-matter block is its own chunk covering exactly its
+    // lines; heading detection resumes on the line after the closing `---`.
+    if let Some((close, title)) = markdown_front_matter(&lines) {
+        out.push(document_chunk(
+            file,
+            1,
+            close + 1,
+            lines[..=close].join("\n"),
+            title,
+            "markdown",
+            ChunkType::Docstring,
+        ));
+        section_start = close + 1;
+    }
 
     let flush = |out: &mut Vec<RawChunk>,
                  start: usize,
@@ -145,7 +167,8 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
         ));
     };
 
-    for (i, line) in lines.iter().enumerate() {
+    // #13627: skip the front-matter lines already chunked (0 without one).
+    for (i, line) in lines.iter().enumerate().skip(section_start) {
         let trimmed = line.trim_start();
         // Track fenced code blocks so we don't treat `#` inside code as headings.
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
@@ -190,6 +213,38 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
         ));
     }
     out
+}
+
+/// Find a leading YAML front-matter block and its `title:` value.
+///
+/// Why: front matter carries a document's title outside any `#` heading;
+/// `chunk_markdown` indexes that title as the block's heading (#13627).
+/// What: returns `(closing_line_index, title)` when line 1 is `---` and a
+/// later line is `---` (trailing whitespace ignored). The title is the first
+/// unindented `title:` scalar, with one pair of matching quotes removed;
+/// an empty value is `None`. An unclosed block, or `---` not on line 1, is
+/// not front matter and returns `None`. Only this one key is parsed.
+/// Test: `test_chunk_markdown_front_matter_quoted_title`,
+/// `test_chunk_markdown_front_matter_without_title`,
+/// `test_chunk_markdown_unclosed_front_matter_chunks_as_before`,
+/// `test_chunk_markdown_dashes_not_on_line_one_chunks_as_before`.
+fn markdown_front_matter(lines: &[&str]) -> Option<(usize, Option<String>)> {
+    if lines.first()?.trim_end() != "---" {
+        return None;
+    }
+    let close = lines.iter().skip(1).position(|l| l.trim_end() == "---")? + 1;
+    let title = lines[1..close]
+        .iter()
+        .find_map(|l| l.strip_prefix("title:"))
+        .map(|v| {
+            let v = v.trim();
+            let unquoted = ['"', '\'']
+                .iter()
+                .find_map(|q| v.strip_prefix(*q)?.strip_suffix(*q));
+            unquoted.unwrap_or(v).trim().to_string()
+        })
+        .filter(|t| !t.is_empty());
+    Some((close, title))
 }
 
 /// YAML: split on top-level keys (lines starting at column 0 with `key:`).
