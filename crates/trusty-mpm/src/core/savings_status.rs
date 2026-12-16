@@ -265,8 +265,9 @@ fn to_tokens(bytes: u64) -> u64 {
 ///
 /// Why: the owner reads this, so every figure carries its unit and the dry-run
 /// column says it is an upper bound.
-/// What: one header per day (sessions gap, undercount flag), then one line per
-/// group with the five figures and the skip-reason split.
+/// What: one header per day (sessions gap), then, on its own line, any
+/// dry-run opportunity rows dropped at the day cap (savings totals unaffected),
+/// then one line per group with the five figures and the skip-reason split.
 /// Test: `render_labels_upper_bound_and_undercount`.
 pub fn render_text(report: &StatusReport) -> String {
     use std::fmt::Write;
@@ -285,10 +286,15 @@ pub fn render_text(report: &StatusReport) -> String {
             "\n{}  sessions: {} wrote compress rows / {} in opportunity ledger",
             day.day, day.compress_sessions, day.opportunity_sessions
         );
-        if day.undercounted {
-            let _ = write!(out, "  UNDERCOUNTED ({} rows dropped)", day.dropped_rows);
-        }
         out.push('\n');
+        // #13629: the cap drops dry-run opportunity rows, not savings rows.
+        if day.undercounted {
+            let _ = writeln!(
+                out,
+                "  opportunity ledger: {} dry-run rows dropped (day cap); savings totals are not affected",
+                day.dropped_rows
+            );
+        }
         if day.groups.is_empty() {
             out.push_str("  (no rows)\n");
             continue;

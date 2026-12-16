@@ -653,7 +653,7 @@ pub fn render_text(report: &SummarizerReport) -> String {
             day.net.builds
         );
     }
-    // #13629: coverage, apart from the opportunity UNDERCOUNTED marker.
+    // #13629: coverage, apart from the opportunity dry-run drop marker.
     let s = &report.skipped;
     if s.total() > 0 {
         let _ = writeln!(

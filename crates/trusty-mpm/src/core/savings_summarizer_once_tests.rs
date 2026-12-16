@@ -215,7 +215,7 @@ fn reader_fixture_counts_each_read_and_build_once() {
 /// build row whose signs contradict its kind and one crash duplicate of a
 /// read. Every summarizer line on the ledger is either counted or skipped
 /// with its reason, the net stays +1050 tok / $0.0014, and the coverage line
-/// stays apart from the opportunity UNDERCOUNTED marker.
+/// stays apart from the opportunity dry-run drop marker.
 #[test]
 fn reader_fixture_reports_each_skipped_summarizer_line() {
     use std::io::Write as _;
@@ -280,15 +280,22 @@ fn reader_fixture_reports_each_skipped_summarizer_line() {
         "summarizer coverage: 7 rows counted, 3 skipped (malformed 1, invalid 1, duplicate 1)";
     let coverage: Vec<&str> = rendered.lines().filter(|l| l.contains(want)).collect();
     assert_eq!(coverage.len(), 1, "{rendered}");
-    assert!(!coverage[0].contains("UNDERCOUNTED"), "{rendered}");
-    // The opportunity marker renders as before, on its day line only.
+    assert!(!coverage[0].contains("dry-run rows dropped"), "{rendered}");
+    // The opportunity marker renders once, on its own line.
     let day_2 = report.days.first().expect("day 2");
     assert_eq!((day_2.undercounted, day_2.dropped_rows), (true, 4));
-    assert!(
-        rendered.contains("UNDERCOUNTED (4 rows dropped)"),
+    let marker =
+        "  opportunity ledger: 4 dry-run rows dropped (day cap); savings totals are not affected";
+    assert_eq!(
+        rendered.lines().filter(|l| *l == marker).count(),
+        1,
         "{rendered}"
     );
-    assert_eq!(rendered.matches("UNDERCOUNTED").count(), 1, "{rendered}");
+    assert_eq!(
+        rendered.matches("dry-run rows dropped").count(),
+        1,
+        "{rendered}"
+    );
 
     let json = serde_json::to_value(&report).expect("to json");
     let j = &json["summarizer"]["skipped"];
