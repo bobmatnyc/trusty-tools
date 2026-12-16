@@ -71,6 +71,8 @@ mod reply_drafts_tests;
 mod read_saved_tests;
 // #12832: the one write tool, `save_markdown`.
 mod save_markdown_tests;
+// #13633: trusty-search reads held to the pinned index.
+mod search_scope_tests;
 // #13461: a non-owner console (`chat`) turn reads only.
 mod chat_read_only_tests;
 // #12975: an owner chat turn and the write-approval gate (2b slice A).
