@@ -11,46 +11,77 @@
 //! only ([`remainder_argv`]: the script is loaded by path and its `steps`
 //! list filtered by name before its own `main` runs). A failed Rust step is
 //! one `ledger_shim` alert in [`ShimRun::failing`], fingerprint
-//! `step-<step>`; the other steps and the Python remainder still run. The
-//! remainder owns every state key ([`super::ledger_shim::SHIM_STATE_KEYS`]),
-//! so the Rust part returns none. A shadow run is a dry run for both parts.
+//! `step-<step>`; the other steps and the Python remainder still run. A
+//! shadow run is a dry run for both parts.
 //! #12301 wire-3b: `run_dashboard_updates` and `stale_tasks` join the Rust
 //! steps; their store variables come from the host steps' environment seam
 //! ([`ScriptSteps::host`]), none when the host steps are off.
+//! #12301 wire-3c: `morning_brief`, `dream` and `exited_step` (which runs
+//! `list_panes` over the cycle's own tmux) join the Rust steps, so
+//! [`RUST_STEPS`] is no longer a prefix of [`STEPS`]: `factory_overdue`, the
+//! one Python step, now runs after them (its alert comes later in the
+//! cycle; the parity join is by identity). The Rust part owns the three
+//! state keys ([`super::ledger_shim::SHIM_STATE_KEYS`]): it reads them from
+//! the poll state the Python remainder reads, threads them through the
+//! steps and returns the keys it changed; [`ledger_step`] adds the
+//! remainder's changed keys on top. Each Rust step logs one
+//! [`super::ledger_trace::step_line`]. A shadow cycle also runs
+//! [`SHADOW_TAP`] in Rust, compute only, and logs one
+//! [`super::ledger_trace::tap_line`]; its alerts never join the cycle's.
 //! Test: `tests/ledger_cycle.rs` (`each_step_runs_once_rust_or_python`,
 //! `rust_part_calls_only_the_rust_steps`,
 //! `failed_rust_step_alerts_and_the_cycle_goes_on`,
 //! `shadow_cycle_writes_no_ledger_and_starts_no_job`),
 //! `tests/ledger_dash_cycle.rs` (`failed_dashboard_step_alerts_and_the_cycle_goes_on`,
-//! `shadow_cycle_writes_no_dashboard`).
+//! `shadow_cycle_writes_no_dashboard`), `tests/ledger_wire3c_cycle.rs`
+//! (`rust_steps_thread_their_state_and_fire_once`,
+//! `live_cycle_never_reaches_the_factory_tap`,
+//! `factory_tap_in_shadow_writes_no_store_and_types_nothing`,
+//! `cycle_merge_keeps_the_rust_state_keys`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::ledger_dash::DashDeps;
 use super::ledger_fleet::{LedgerDeps, RustFleetPoll};
-use super::ledger_run::{FleetPoll, STEPS, run_steps};
-use super::ledger_shim::{
-    SHIM_ALERT, SHIM_EVERY, SHIM_STEP, ShimRun, run_ledger_shim_argv, shim_argv,
+use super::ledger_run::{
+    FleetPoll, LedgerRunError, Ran, STEPS, changed_state, load_state, run_steps, shim_state,
 };
+use super::ledger_shim::{
+    SHIM_ALERT, SHIM_EVERY, SHIM_STEP, ShimRun, run_ledger_shim_argv, shim_argv, shim_state_path,
+};
+use super::ledger_trace::{TapTrace, step_line, tap_line};
 use super::scripts::ScriptSteps;
 use crate::SystemClock;
 use crate::classify::{Alert, alert};
 use crate::ctxwatch::cli::live_pid;
+use crate::error::TmuxError;
 use crate::il::json::Json;
 use crate::poller::Config;
 use crate::poller::host_steps::{passwd_home, resolve_home};
+use crate::sched::shadow::EventKey;
+use crate::tmux::{Permit, Tmux};
 
-/// The steps that run in Rust, a prefix of [`STEPS`] (`fleet-poll.cycle` order).
+/// The steps that run in Rust, in [`STEPS`] order (`fleet-poll.cycle`).
 // #12301 wire-3b: the two dashboard steps follow the four wire-3 steps.
-pub const RUST_STEPS: [&str; 6] = [
+// #12301 wire-3c: the daily and exited steps follow; `list_panes` runs
+// inside `exited_step`, and `factory_overdue` (Python) now runs after them.
+pub const RUST_STEPS: [&str; 9] = [
     "il_cron",
     "share_request",
     "reminder",
     "ctx_watch",
     "run_dashboard_updates",
     "stale_tasks",
+    "morning_brief",
+    "dream",
+    "exited_step",
 ];
+
+/// The steps a shadow cycle also runs in Rust, after [`RUST_STEPS`]: always
+/// dry and compute only, logged as a tap line and never raised. Python keeps
+/// the live run, so these stay in [`python_steps`] (#12301 wire-3c).
+pub const SHADOW_TAP: [&str; 1] = ["factory_overdue"];
 
 /// Loads `fleet-poll-ledger.py` (argv 1) by path, drops the steps named in
 /// argv 2 (comma-separated) from its `steps` list, and runs its `main` on
@@ -94,27 +125,48 @@ pub fn remainder_argv(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> Vec<St
 /// What: see the module docs; on a skipped cycle it returns the last run's
 /// failures so an open one stays in the `failing` set.
 /// Test: `each_step_runs_once_rust_or_python`,
-/// `failed_rust_step_alerts_and_the_cycle_goes_on`.
-pub fn ledger_step(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
+/// `failed_rust_step_alerts_and_the_cycle_goes_on`, `cycle_merge_keeps_the_rust_state_keys`.
+pub fn ledger_step<T: Tmux + ?Sized>(
+    steps: &ScriptSteps<'_>,
+    cfg: &Config,
+    now: f64,
+    tmux: &T,
+) -> ShimRun {
     if !steps.due(SHIM_STEP, SHIM_EVERY, now) {
         return ShimRun {
             failing: steps.shim_failing(),
             ..ShimRun::default()
         };
     }
-    let mut run = process_rust_steps(steps, cfg, now);
+    let mut run = process_rust_steps(steps, cfg, now, &ByRef(tmux));
     let py = run_ledger_shim_argv(steps, cfg, now, remainder_argv(steps, cfg, now));
     run.alerts.extend(py.alerts);
     run.failing.extend(py.failing);
-    run.state = py.state;
+    // #12301 wire-3c: each half returns only the keys it changed; the Rust
+    // keys first, so a key the remainder did not return survives.
+    run.state.extend(py.state);
     run.log.extend(py.log);
     steps.set_shim_failing(&run.failing);
     run
 }
 
-/// [`run_rust_steps`] with this process's environment, clock and home; the
-/// dashboard steps read the host steps' environment instead (#12301 wire-3b).
-fn process_rust_steps(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRun {
+/// The cycle's `&T` as a sized [`Tmux`], so a `T: ?Sized` tmux reaches the
+/// steps as `&dyn Tmux` (#12301 wire-3c).
+struct ByRef<'t, T: ?Sized>(&'t T);
+
+impl<T: Tmux + ?Sized> Tmux for ByRef<'_, T> {
+    fn run(&self, args: &[&str]) -> Result<String, TmuxError> {
+        self.0.run(args)
+    }
+    fn execute(&self, args: &[&str], permit: Permit) -> Result<String, TmuxError> {
+        self.0.execute(args, permit)
+    }
+}
+
+/// [`run_rust_steps`] with this process's environment, clock and home, and
+/// the cycle's `tmux`; the dashboard steps read the host steps' environment
+/// instead (#12301 wire-3b).
+fn process_rust_steps(steps: &ScriptSteps<'_>, cfg: &Config, now: f64, tmux: &dyn Tmux) -> ShimRun {
     let env = |k: &str| std::env::var(k).ok();
     // A variable that is not UTF-8 is left out, never a panic.
     let environ: Vec<(String, String)> = std::env::vars_os()
@@ -154,51 +206,120 @@ fn process_rust_steps(steps: &ScriptSteps<'_>, cfg: &Config, now: f64) -> ShimRu
         cwd: std::env::current_dir().unwrap_or_else(|_| cfg.root.clone()),
         clock: Arc::new(SystemClock),
     };
-    let mut fp = RustFleetPoll::new(deps).with_dashboard(dash);
+    // #12301 wire-3c: `exited_step` lists panes over the cycle's tmux.
+    let mut fp = RustFleetPoll::new(deps)
+        .with_dashboard(dash)
+        .with_tmux(tmux);
     let mut run = run_rust_steps(&mut fp, cfg, now);
     run.log = fp.take_written();
     run
 }
 
 /// Why: the Rust half of [`ledger_step`], over any [`FleetPoll`] (tests pass a fake).
-/// What: runs [`RUST_STEPS`] once, dry in a shadow run; the steps' alerts
-/// become [`ShimRun::alerts`] and each failed step one `ledger_shim` alert
-/// (`step-<step>`) in [`ShimRun::failing`]. The log is the caller's.
-/// Test: `rust_part_calls_only_the_rust_steps`.
+/// What: loads the [`super::ledger_shim::SHIM_STATE_KEYS`] of the poll
+/// state, runs each of [`RUST_STEPS`] once over them (dry in a shadow run)
+/// and logs its step line; the steps' alerts become [`ShimRun::alerts`],
+/// each failed step one `ledger_shim` alert (`step-<step>`) in
+/// [`ShimRun::failing`], and the keys that changed [`ShimRun::state`]. A
+/// shadow run then runs [`SHADOW_TAP`] over a scratch state and logs its
+/// tap line only. A `log` that raises stops the run with one `step-log`
+/// alert and no state, as the script dies there. The log is the caller's.
+/// Test: `rust_part_calls_only_the_rust_steps`,
+/// `rust_steps_thread_their_state_and_fire_once`, `live_cycle_never_reaches_the_factory_tap`.
 pub fn run_rust_steps(fp: &mut dyn FleetPoll, cfg: &Config, now: f64) -> ShimRun {
     let shadow = cfg
         .shadow
         .then(|| cfg.shadow_dir().to_string_lossy().into_owned());
-    // The Rust steps own no poll-state key.
-    let mut state = Json::Obj(Vec::new());
+    // #12301 wire-3c: the Rust steps own the three state keys.
+    let mut state = shim_state(&load_state(&shim_state_path(cfg).to_string_lossy()));
+    let before = state.clone();
     let mut run = ShimRun::default();
     let sup = cfg.supervisor.as_str();
-    match run_steps(fp, now, &mut state, shadow.as_deref(), &RUST_STEPS) {
-        Ok(ran) => {
-            for row in &ran.alerts {
-                match from_json(row) {
-                    Some(a) => run.alerts.push(a),
-                    None => {
-                        let detail = "a ledger step alert lacks a field";
-                        run.failing
-                            .push(alert(SHIM_ALERT, "step-output", detail, sup, "", now));
-                    }
-                }
-            }
-            for (name, msg) in &ran.failures {
-                let detail = format!("fleet-poll-ledger: {name} failed: {msg}");
-                let key = format!("step-{name}");
-                run.failing
-                    .push(alert(SHIM_ALERT, &key, &detail, sup, "", now));
-            }
-        }
-        Err(e) => {
-            let detail = format!("ledger steps stopped: {e}");
-            run.failing
-                .push(alert(SHIM_ALERT, "step-log", &detail, sup, "", now));
-        }
+    let mut done = rust_steps(fp, now, &mut state, shadow.as_deref(), &mut run, sup);
+    // #12301 wire-3c: the tap runs in a shadow cycle only.
+    if done.is_ok()
+        && let Some(dir) = shadow.as_deref()
+    {
+        done = shadow_tap(fp, now, dir);
+    }
+    if let Err(e) = done {
+        let detail = format!("ledger steps stopped: {e}");
+        run.failing
+            .push(alert(SHIM_ALERT, "step-log", &detail, sup, "", now));
+        return run;
+    }
+    for (k, v) in changed_state(&before, &state) {
+        let v = crate::inbox::to_json(&crate::pyval::from_json(&v));
+        run.state.insert(k, v);
     }
     run
+}
+
+/// Each of [`RUST_STEPS`] once, threading `state`, with its step line.
+fn rust_steps(
+    fp: &mut dyn FleetPoll,
+    now: f64,
+    state: &mut Json,
+    shadow: Option<&str>,
+    run: &mut ShimRun,
+    sup: &str,
+) -> Result<(), LedgerRunError> {
+    for &name in &RUST_STEPS {
+        let was = state.clone();
+        let ran = run_steps(fp, now, state, shadow, &[name])?;
+        let changed = changed_state(&was, state);
+        let keys: Vec<&str> = changed.iter().map(|(k, _)| k.as_str()).collect();
+        fp.log(&step_line(name, ran.alerts.len(), &keys))
+            .map_err(LedgerRunError::Log)?;
+        collect(run, &ran, sup, now);
+    }
+    Ok(())
+}
+
+/// Each of [`SHADOW_TAP`], dry, over a scratch state: one tap line, no alert.
+fn shadow_tap(fp: &mut dyn FleetPoll, now: f64, dir: &str) -> Result<(), LedgerRunError> {
+    for &name in &SHADOW_TAP {
+        let mut scratch = Json::Obj(Vec::new());
+        let ran = run_steps(fp, now, &mut scratch, Some(dir), &[name])?;
+        let alerts = ran
+            .alerts
+            .iter()
+            .filter_map(from_json)
+            .map(|a| EventKey {
+                session: a.session,
+                kind: a.kind,
+                fingerprint: a.fingerprint,
+            })
+            .collect();
+        let tap = TapTrace {
+            step: name.to_owned(),
+            error: ran.failures.first().map(|(_, m)| m.clone()),
+            alerts,
+            text: fp.take_would_send(),
+        };
+        fp.log(&tap_line(&tap)).map_err(LedgerRunError::Log)?;
+    }
+    Ok(())
+}
+
+/// One step's alerts into `run.alerts`, its failure into `run.failing`.
+fn collect(run: &mut ShimRun, ran: &Ran, sup: &str, now: f64) {
+    for row in &ran.alerts {
+        match from_json(row) {
+            Some(a) => run.alerts.push(a),
+            None => {
+                let detail = "a ledger step alert lacks a field";
+                run.failing
+                    .push(alert(SHIM_ALERT, "step-output", detail, sup, "", now));
+            }
+        }
+    }
+    for (name, msg) in &ran.failures {
+        let detail = format!("fleet-poll-ledger: {name} failed: {msg}");
+        let key = format!("step-{name}");
+        run.failing
+            .push(alert(SHIM_ALERT, &key, &detail, sup, "", now));
+    }
 }
 
 /// One `fleet-poll.alert` dict as an [`Alert`], its display kept.

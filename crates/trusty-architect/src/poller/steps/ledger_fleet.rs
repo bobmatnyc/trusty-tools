@@ -19,10 +19,11 @@
 //! ([`super::ledger_daily`]) read the same store seam; `list_panes` and
 //! `exited_step` ([`super::ledger_exited`]) read tmux through
 //! [`RustFleetPoll::with_tmux`] and the store seam; without a seam each
-//! raises. `factory_overdue_alerts` alone still raises
-//! `NotImplementedError`: its Rust check and cue sender write only under
-//! the shadow trial root until the poller flip (#12293), so it stays in
-//! `fleet-poll-ledger.py`.
+//! raises. `factory_overdue_alerts` is compute only, always
+//! ([`super::ledger_factory`]): its live store update and cue stay in
+//! `fleet-poll-ledger.py` until the poller flip (#12293), and the cycle
+//! calls it only as the shadow tap; the cues it would type are handed over
+//! in [`FleetPoll::take_would_send`].
 //! A dry run (shadow) writes no file and starts no job.
 //! Departures, each marked `// #12301: departure` at its site: the step log
 //! lines join the cycle's log (`poll.log`, or the shadow inbox's), never a
@@ -40,6 +41,7 @@ use std::path::{Path, PathBuf};
 use super::ledger_daily::{dream_alerts, morning_alerts};
 use super::ledger_dash::{DashDeps, dashboard_updates, stale_alerts};
 use super::ledger_exited::{exited, pane_rows};
+use super::ledger_factory::factory_tap;
 // #12301 wire-3c: the sibling step modules name the error through this file.
 pub(super) use super::ledger_run::Raised;
 use super::ledger_run::{Alerts, Factory, FleetPoll};
@@ -86,6 +88,8 @@ pub struct RustFleetPoll<'a> {
     dash: Option<DashDeps<'a>>,
     // #12301 wire-3c: `list_panes`' tmux; `None` makes it raise.
     tmux: Option<&'a dyn Tmux>,
+    // #12301 wire-3c: the factory tap's `(session, cue)` pairs, not yet taken.
+    would_send: Vec<(String, String)>,
 }
 
 impl<'a> RustFleetPoll<'a> {
@@ -97,6 +101,7 @@ impl<'a> RustFleetPoll<'a> {
             written: Vec::new(),
             dash: None,
             tmux: None,
+            would_send: Vec::new(),
         }
     }
 
@@ -399,15 +404,6 @@ fn no_tmux() -> Raised {
     raised("RuntimeError", "no tmux seam (#12301 wire-3c)")
 }
 
-/// The error a step still in Python raises if the Rust side is asked for it.
-// #12301 wire-3c: only `factory_overdue` is left; its writers are shadow-only (#12293).
-fn in_python(name: &str) -> Raised {
-    raised(
-        "NotImplementedError",
-        &format!("{name} runs in fleet-poll-ledger.py (#12301 remainder)"),
-    )
-}
-
 impl FleetPoll for RustFleetPoll<'_> {
     fn il_cron_alerts(&mut self, now: f64, dry_run: bool) -> Alerts {
         self.il_cron(now, dry_run)
@@ -434,8 +430,19 @@ impl FleetPoll for RustFleetPoll<'_> {
         let found = stale_alerts(d, self.deps.root, now, &mut self.logged);
         Ok(found.iter().map(to_json).collect())
     }
-    fn factory_overdue_alerts(&mut self, _now: f64, _dry_run: bool) -> Result<Factory, Raised> {
-        Err(in_python("factory_overdue"))
+    // #12301 wire-3c: the shadow tap; compute only whatever `dry_run` says,
+    // and no `factory-check.json` stamp (`checked` stays `None`).
+    fn factory_overdue_alerts(&mut self, now: f64, _dry_run: bool) -> Result<Factory, Raised> {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let (alerts, cues) = factory_tap(d, self.deps.root, self.deps.env, now, &mut self.logged);
+        self.would_send = cues;
+        Ok(Factory {
+            alerts,
+            checked: None,
+        })
+    }
+    fn take_would_send(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.would_send)
     }
     // #12301 wire-3c: the store's `meta/settings`, `TZ` from the environment seam.
     fn morning_brief_alerts(&mut self, state: &mut Json, now: f64) -> Alerts {

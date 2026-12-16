@@ -21,7 +21,8 @@
 //! `inbox/shadow-wakes.jsonl`; the alert detail text is dropped.
 //! A timed-out run's stdout is copied aside before the next run truncates it
 //! (#13397). The record carries the band row's `load15` (#11826) and the PM-inbox
-//! intake read's start and end ([`PmIntake`], #13397).
+//! intake read's start and end ([`PmIntake`], #13397), and the Rust ledger
+//! half's step and tap lines ([`LedgerTrace`], #12301 wire-3c).
 //! Test: `parse_decision_reads_the_cycle_and_alerts`,
 //! `parse_decision_reads_the_pm_intake_line`,
 //! `shadow_record_carries_the_band_load15`,
@@ -29,7 +30,7 @@
 //! `shadow_plan_seeds_a_scratch_inbox_and_never_writes_the_live_one`,
 //! `shadow_plan_keeps_the_dry_runs_own_state`,
 //! `shadow_record_carries_the_contract_fields`, `failed_shadow_run_is_recorded_as_failed`,
-//! `timed_out_shadow_stdout_survives_the_next_run`.
+//! `timed_out_shadow_stdout_survives_the_next_run`, `ledger_trace_lines_round_trip`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,6 +45,7 @@ use super::spawn::{RunResult, RunSpec};
 use super::{Layout, SchedError};
 use crate::classify::alerts::iso;
 use crate::gh_limit;
+use crate::poller::steps::ledger_trace::{self, LedgerTrace};
 use crate::poller::{svc_probe, token};
 use crate::sha256::sha256_hex;
 
@@ -141,6 +143,10 @@ pub struct ShadowRecord {
     /// (#13397); absent in records written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pm_intake: Option<PmIntake>,
+    /// The Rust ledger half's step and tap lines (#12301 wire-3c); absent
+    /// in records written before them or when the cycle ran no ledger step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<LedgerTrace>,
 }
 
 /// The PM-inbox intake read of one shadow cycle, UTC ISO with milliseconds
@@ -191,6 +197,8 @@ pub struct Decision {
     pub band_load15: Option<String>,
     /// The [`PM_INTAKE_PREFIX`] line (#13397).
     pub pm_intake: Option<PmIntake>,
+    /// The ledger step and tap lines (#12301 wire-3c).
+    pub ledger: Option<LedgerTrace>,
 }
 
 /// `9.4/16` from a band display `band: builder band a -> b (load15 9.4/16
@@ -243,6 +251,8 @@ pub fn parse_decision(stdout: &str) -> Decision {
                 .map(|(_, w)| w.split(" architect=").next().unwrap_or(w).trim().to_owned());
         }
     }
+    // #12301 wire-3c: the per-step and tap lines of the Rust ledger half.
+    d.ledger = ledger_trace::parse(stdout);
     // MB1595 fix round: structured keys win over the display text.
     if let Some(keys) = &d.keys {
         d.alerts = keys
@@ -637,6 +647,7 @@ pub fn record(
         woken_keys: d.woken_keys,
         band_load15: d.band_load15,
         pm_intake: d.pm_intake,
+        ledger: d.ledger,
     };
     append_jsonl(&layout.shadow_log(), &rec)
 }

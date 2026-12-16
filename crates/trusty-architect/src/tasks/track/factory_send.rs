@@ -11,6 +11,9 @@
 //! (#12293: trial store only); [`overdue_alert_parts`] is the alert's
 //! fingerprint and text. Idleness and the relay are the [`CuePorts`] the
 //! caller supplies; no relay is wired before the poller flip.
+//! #12301 wire-3c: [`actions_path`], [`cue_text`] and [`item_actions`] are
+//! split out so the compute-only tap ([`super::overdue`]) builds the same
+//! cue without writing.
 //! Departures (fail closed, #12293): an unreadable or corrupt send state,
 //! an actions file that cannot be written (no cue is sent naming a missing
 //! file), a session name that is not a plain file name, a failed state
@@ -22,6 +25,8 @@
 //! `factory_auto_send_saves_a_counted_send_when_a_later_item_errors`,
 //! `factory_send_text_refuses_a_session_name_that_leaves_the_actions_dir`.
 // #12293: W3d2 tasks part 2.
+
+use std::path::{Path, PathBuf};
 
 use super::drive_io::{append_lines, atomic_write, dumps, gm_iso, num, read_state};
 use super::factory::{COMMON_ACTIONS, FactoryRig, epoch, is_factory, session_active};
@@ -62,17 +67,7 @@ pub fn send_text(
     shadow: &ShadowRoot,
     rig: &FactoryRig,
 ) -> Result<String, String> {
-    let stamp = chrono::DateTime::from_timestamp(now.floor() as i64, 0)
-        .map(|d| d.format("%H:%MZ").to_string())
-        .unwrap_or_default();
-    // #12293: the name becomes a file name; a separator, `..` or an absolute
-    // path would write outside `<shadow>/factory-actions/`.
-    if session.is_empty() || session.contains(['/', '\\', '\0']) || session.contains("..") {
-        return Err(format!(
-            "factory_tasks: session {session:?} is not a plain file name"
-        ));
-    }
-    let path = shadow.factory_actions().join(format!("{session}.md"));
+    let path = actions_path(&shadow.factory_actions(), session)?;
     let body: String = actions
         .iter()
         .enumerate()
@@ -83,12 +78,50 @@ pub fn send_text(
         &format!("# Standing factory actions for {session}\n\n{body}"),
     )
     .map_err(|e| format!("factory_tasks: cannot write {e}"))?;
-    let n = actions.len();
-    Ok(format!(
+    Ok(cue_text(&path, actions.len(), now, rig))
+}
+
+/// `<dir>/<session>.md`, the actions file the cue names.
+///
+/// # Errors
+/// The session name is empty or holds `/`, `\`, NUL or `..`.
+// #12301 wire-3c: split out of `send_text` for the compute-only tap (`overdue`).
+pub fn actions_path(dir: &Path, session: &str) -> Result<PathBuf, String> {
+    // #12293: the name becomes a file name; a separator, `..` or an absolute
+    // path would write outside `<shadow>/factory-actions/`.
+    if session.is_empty() || session.contains(['/', '\\', '\0']) || session.contains("..") {
+        return Err(format!(
+            "factory_tasks: session {session:?} is not a plain file name"
+        ));
+    }
+    Ok(dir.join(format!("{session}.md")))
+}
+
+/// The cue naming the `n` actions in `path`, stamped `[<owner> Architect HH:MMZ]`.
+// #12301 wire-3c: split out of `send_text`; the text is unchanged.
+pub fn cue_text(path: &Path, n: usize, now: f64, rig: &FactoryRig) -> String {
+    let stamp = chrono::DateTime::from_timestamp(now.floor() as i64, 0)
+        .map(|d| d.format("%H:%MZ").to_string())
+        .unwrap_or_default();
+    format!(
         "[{} Architect {stamp}] Architect answer: factory run due: do your {n} standing factory actions, numbered 1-{n} in {} - Reply with one `done` line saying 'factory run' with the counts.",
         rig.owner_label,
         path.display()
-    ))
+    )
+}
+
+/// An item's standing actions: its truthy `actions`, else [`COMMON_ACTIONS`].
+// #12301 wire-3c: split out of `auto_send` for the compute-only tap (`overdue`).
+pub fn item_actions(f: &Json) -> Vec<String> {
+    match f.get("actions") {
+        Some(a) if a.truthy() => a
+            .as_arr()
+            .unwrap_or_default()
+            .iter()
+            .map(Json::py_str)
+            .collect(),
+        _ => COMMON_ACTIONS.map(str::to_owned).to_vec(),
+    }
 }
 
 /// The state record of one session: reused when its `due` is this due time.
@@ -178,15 +211,7 @@ pub fn auto_send(
         } else if !ports.idle(&name) {
             "busy"
         } else {
-            let actions: Vec<String> = match f.get("actions") {
-                Some(a) if a.truthy() => a
-                    .as_arr()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(Json::py_str)
-                    .collect(),
-                _ => COMMON_ACTIONS.map(str::to_owned).to_vec(),
-            };
+            let actions = item_actions(f);
             let text = match send_text(&name, &actions, now, shadow, rig) {
                 Ok(t) => t,
                 Err(e) => {

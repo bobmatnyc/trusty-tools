@@ -301,6 +301,22 @@ mod tests {
             .collect();
         assert!(files.len() > 50, "the walk found the sources");
         assert!(offenders.is_empty(), "live callers: {offenders:?}");
+        // #12301 wire-3c: the poller reaches `track` only through `overdue`,
+        // which names no cue writer and runs the factory check with write=false.
+        let overdue = std::fs::read_to_string(track.join("overdue.rs")).expect("overdue.rs");
+        for w in ["send_text", "auto_send", "record_dash_writes", "CuePorts"] {
+            assert!(!overdue.contains(w), "overdue.rs names the writer {w}");
+        }
+        let calls: Vec<&str> = overdue.split("factory::check(").skip(1).collect();
+        assert!(!calls.is_empty(), "overdue.rs runs the factory check");
+        for call in calls {
+            let args = call.split(')').next().unwrap_or_default();
+            let last = args.trim_end().trim_end_matches(',').trim_end();
+            assert!(
+                last.ends_with("false"),
+                "factory::check is called with write=false: {args:?}"
+            );
+        }
         let bin = std::fs::read_to_string(&tasks_bin).expect("the tasks binary");
         assert!(
             bin.contains("tasks::track::cli::{Deps, run}"),

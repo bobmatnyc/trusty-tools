@@ -165,10 +165,16 @@ fn every_rust_step_has_a_golden_case() -> R {
             steps.push(s(&c["step"], "step")?.to_owned());
         }
     }
+    // #12301 wire-3c: the daily and exited steps have no golden replay; they
+    // are checked against the frozen wrappers' formats in tests/ledger_wire3c.rs.
+    let wire3c =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ledger_wire3c.rs"))?;
     for step in RUST_STEPS {
+        let golden_case = steps.iter().any(|s| s == step);
+        let wire3c_case = wire3c.contains(&format!("&[\"{step}\"]"));
         assert!(
-            steps.iter().any(|s| s == step),
-            "no golden case for the Rust step {step}"
+            golden_case || wire3c_case,
+            "no golden or wire-3c case for the Rust step {step}"
         );
     }
     Ok(())

@@ -18,6 +18,10 @@ pub mod ledger_daily;
 pub mod ledger_dash;
 // #12301 wire-3c: list_panes and exited_step, in Rust.
 pub mod ledger_exited;
+// #12301 wire-3c: factory_overdue as the shadow-only, compute-only tap.
+pub mod ledger_factory;
+// #12301 wire-3c: the per-step and tap lines a shadow cycle logs.
+pub mod ledger_trace;
 // #12301 wire-3: the Rust FleetPoll for the ledger steps already ported.
 pub mod ledger_fleet;
 // #12301: the port of fleet-poll-ledger.py; wire-3 runs it from `ledger_cycle`.

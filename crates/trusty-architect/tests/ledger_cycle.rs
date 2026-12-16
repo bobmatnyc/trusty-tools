@@ -19,7 +19,7 @@ use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::il::Json;
 use trusty_architect::poller::steps::ledger_cycle::{
-    PY_ONLY, RUST_STEPS, python_steps, run_rust_steps,
+    PY_ONLY, RUST_STEPS, SHADOW_TAP, python_steps, run_rust_steps,
 };
 use trusty_architect::poller::steps::ledger_run::{Alerts, Factory, FleetPoll, Raised, STEPS};
 use trusty_architect::poller::steps::ledger_shim::SHIM_ALERT;
@@ -93,14 +93,25 @@ fn one_cycle(
         .collect())
 }
 
-/// The ten steps split in two: a Rust prefix and the Python rest, no overlap;
-/// the cycle starts the script once, told to skip exactly the Rust steps.
+/// The ten steps split in two, in `STEPS` order, no overlap; the cycle starts
+/// the script once, told to skip exactly the Rust steps. #12301 wire-3c: the
+/// Rust steps are no longer a prefix; `factory_overdue` alone is Python, and
+/// the shadow tap names only Python steps.
 #[test]
 fn each_step_runs_once_rust_or_python() -> TestResult {
-    assert_eq!(RUST_STEPS, STEPS[..RUST_STEPS.len()]);
+    let in_order: Vec<&str> = STEPS
+        .iter()
+        .copied()
+        .filter(|s| RUST_STEPS.contains(s))
+        .collect();
+    assert_eq!(in_order, RUST_STEPS, "the Rust steps keep STEPS order");
     let py = python_steps();
-    assert_eq!(py, STEPS[RUST_STEPS.len()..]);
+    assert_eq!(py, ["factory_overdue"]);
     assert!(py.iter().all(|s| !RUST_STEPS.contains(s)));
+    assert!(
+        SHADOW_TAP.iter().all(|s| py.contains(s)),
+        "the tap never replaces the live Python run"
+    );
     // #12301 wire-3b: every step is named exactly once across the two halves.
     for step in STEPS {
         let n = RUST_STEPS.iter().filter(|s| **s == step).count()
@@ -191,6 +202,11 @@ fn py_only_runs_only_the_python_steps() -> TestResult {
         .filter_map(Value::as_str)
         .collect();
     assert_eq!(ran, python_steps());
+    // #12301 wire-3c: the remainder no longer runs the daily and exited steps.
+    for gone in ["morning_brief", "dream", "exited_step"] {
+        assert!(!ran.contains(&gone), "{gone} ran in Python: {ran:?}");
+    }
+    assert_eq!(ran, ["factory_overdue"]);
     assert_eq!(v["argv"], serde_json::json!(["--now", "1"]));
     Ok(())
 }
@@ -291,15 +307,41 @@ impl FleetPoll for Recording {
 
 /// The Rust half asks for the Rust steps only, in order; a raising step is
 /// one `ledger_shim` failing alert naming it and the steps after it still run.
+/// #12301 wire-3c: a live run never reaches the shadow tap.
 #[test]
 fn rust_part_calls_only_the_rust_steps() -> TestResult {
     let env = Env::new(&[])?;
     let mut rec = Recording::default();
     let run = run_rust_steps(&mut rec, &env.config, 1_796_126_400.0);
-    assert_eq!(rec.called, RUST_STEPS);
+    // `exited_step` lists the panes first, as the script's call does.
+    let mut want: Vec<&str> = RUST_STEPS.to_vec();
+    want.insert(want.len() - 1, "list_panes");
+    assert_eq!(rec.called, want);
+    assert!(!rec.called.contains(&"factory_overdue"), "no tap live");
     let kinds: Vec<&str> = run.alerts.iter().map(|a| a.kind.as_str()).collect();
     // #12301 wire-3b: stale_tasks is a Rust step now; the ingest raises no alert.
-    assert_eq!(kinds, ["il_cron", "reminder", "ctx_watch", "stale_tasks"]);
+    assert_eq!(
+        kinds,
+        [
+            "il_cron",
+            "reminder",
+            "ctx_watch",
+            "stale_tasks",
+            "morning_brief",
+            "dream",
+            "exited_step"
+        ]
+    );
+    // #12301 wire-3c: one step line per Rust step, in order, and no tap line.
+    let steps: Vec<&str> = rec
+        .logged
+        .iter()
+        .filter_map(|l| l.strip_prefix("ledger-step "))
+        .collect();
+    assert_eq!(steps.len(), RUST_STEPS.len(), "{:?}", rec.logged);
+    assert_eq!(steps[1], "share_request alerts=0 state_changed=");
+    assert_eq!(steps[6], "morning_brief alerts=1 state_changed=");
+    assert!(!rec.logged.iter().any(|l| l.starts_with("ledger-tap")));
     let failing: Vec<(&str, &str)> = run
         .failing
         .iter()
@@ -308,7 +350,7 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
     assert_eq!(failing, [(SHIM_ALERT, "step-share_request")]);
     assert!(run.failing[0].detail.contains("share_request failed"));
     assert_eq!(run.failing[0].session, env.config.supervisor);
-    assert!(run.state.is_empty(), "the Rust steps own no poll-state key");
+    assert!(run.state.is_empty(), "no step moved a poll-state key");
     assert!(
         rec.logged
             .iter()
