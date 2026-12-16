@@ -31,7 +31,7 @@ use super::super::{
     CallError, Clients, HandoffArgs, HandoffError, HandoffReport, StdioTm, Target, TcClient, UdsTc,
     handoff,
 };
-use super::{FakeArchitect, FakeTm, home};
+use super::{FakeArchitect, FakeTm, home, project_home};
 use crate::ask::threads::ThreadRef;
 use crate::assistants::AssistantHome;
 use crate::uds_mock::{self, MockMemoryDaemon, RpcError};
@@ -66,7 +66,10 @@ struct TcodeState {
 }
 
 impl TcodeState {
-    fn persist(&mut self, project: &Path, session: &Value) {
+    /// Keep `session` live and in `project`'s store. #13648: a call with no
+    /// project records nothing.
+    fn persist(&mut self, project: Option<&Path>, session: &Value) {
+        let Some(project) = project else { return };
         let id = session["id"].as_str().unwrap_or_default().to_string();
         self.live.insert(id.clone(), session.clone());
         self.stores
@@ -78,11 +81,11 @@ impl TcodeState {
     /// `lookup_managed`: live, else the REQUEST project's store, restored
     /// as tcode's `insert_restored` does: a non-terminal status had no live
     /// process, so it comes back `failed`.
-    fn lookup(&mut self, id: &str, project: &Path) -> Option<Value> {
+    fn lookup(&mut self, id: &str, project: Option<&Path>) -> Option<Value> {
         if let Some(s) = self.live.get(id) {
             return Some(s.clone());
         }
-        let mut found = self.stores.get(project)?.get(id)?.clone();
+        let mut found = self.stores.get(project?)?.get(id)?.clone();
         if !TERMINAL.contains(&found["status"].as_str().unwrap_or_default()) {
             found["status"] = json!("failed");
         }
@@ -96,7 +99,8 @@ impl TcodeState {
             .or_else(|| p["managed_session_id"].as_str())
             .unwrap_or("-")
             .to_string();
-        let project = PathBuf::from(p["project"].as_str().unwrap_or_default());
+        let project = p["project"].as_str().map(PathBuf::from);
+        let project = project.as_deref();
         self.log.push(format!("{method}:{id}"));
         match method {
             // tcode restores a `session.*` id from its BOOT project only.
@@ -105,24 +109,27 @@ impl TcodeState {
                     return Err(RpcError::new(code, "method not found"));
                 }
                 let boot = self.boot.clone();
-                self.lookup(&id, &boot)
+                self.lookup(&id, Some(boot.as_path()))
                     .ok_or_else(|| RpcError::new(-32007, "session_not_found"))
             }
             "session.create" => {
                 assert_eq!(p["delegate"], json!(true), "task.run's delegating shape");
                 assert_eq!(p["task"], json!(TASK));
-                if let Some(found) = self.lookup(&id, &project) {
+                if let Some(found) = self.lookup(&id, project) {
                     return Ok(found);
                 }
                 // Real tcode's mint moves the session to `running` before it
                 // replies; it never answers `created` for a minted session.
                 let minted = json!({"id": id, "status": "running", "no_delegate": false});
-                *self.minted.entry(id.clone()).or_default() += 1;
-                self.persist(&project, &minted);
+                // #13648: with no project no record is minted.
+                if project.is_some() {
+                    *self.minted.entry(id.clone()).or_default() += 1;
+                }
+                self.persist(project, &minted);
                 Ok(minted)
             }
             "task.run" => {
-                let found = self.lookup(&id, &project);
+                let found = self.lookup(&id, project);
                 // `begin_execution` refuses a failed or deadline-exceeded
                 // session with `-32003 invalid_argument`.
                 if let Some(status) = found.as_ref().and_then(|s| s["status"].as_str())
@@ -134,7 +141,7 @@ impl TcodeState {
                 let mut session = found.unwrap_or_else(|| json!({"id": id, "no_delegate": false}));
                 session["status"] = json!("finished");
                 session["result"] = json!({"summary": format!("done: {TASK}")});
-                self.persist(&project, &session);
+                self.persist(project, &session);
                 if std::mem::take(&mut self.lose_reply) {
                     return Ok(json!({}));
                 }
@@ -239,18 +246,6 @@ impl FinishPoster for CountingPoster {
         self.posts.lock().expect("posts").push(text.to_string());
         Ok("noted".into())
     }
-}
-
-/// `home` with its `project_dir` at a fresh directory, never tcode's boot one.
-fn project_home() -> (tempfile::TempDir, tempfile::TempDir, AssistantHome) {
-    let (root, home) = home();
-    let project = tempfile::tempdir().expect("project");
-    let body = format!(
-        "id = \"assistant\"\nproject_dir = \"{}\"\n",
-        project.path().display()
-    );
-    std::fs::write(home.config_path(), body).expect("config");
-    (root, project, home)
 }
 
 async fn run(home: &AssistantHome, tc: &UdsTc) -> Result<HandoffReport, HandoffError> {
@@ -448,6 +443,52 @@ async fn another_status_error_is_not_sent_and_runs_nothing() {
         .await
         .expect_err("not sent");
     assert!(matches!(direct, CallError::NotSent(_)), "{direct:?}");
+}
+
+/// Why: #13648 — an `outcome_unknown` key on an instance with no
+/// `project_dir`. The read cannot find the run in the handoff's project, so
+/// the retry stays `outcome_unknown` and sends tcode nothing.
+/// Test: itself.
+#[tokio::test]
+async fn an_outcome_unknown_retry_with_no_project_stays_unknown_and_calls_no_tcode() {
+    let (_root, home) = home();
+    seed_unknown(&home).await;
+    let tcode = FakeTcode::spawn().await;
+    let err = run(&home, &tcode.client())
+        .await
+        .expect_err("still unknown");
+    assert!(
+        matches!(&err, HandoffError::OutcomeUnknown { detail, .. }
+            if detail == "tcode task.run: reply lost"),
+        "{err}"
+    );
+    assert!(tcode.log().is_empty(), "no tcode call: {:?}", tcode.log());
+    assert_eq!(tcode.records(MANAGED), (0, 0));
+}
+
+/// Why: #13648 — the fake records nothing for a call with no project: no
+/// mint, no store row, no live session. A later read of the key finds
+/// nothing and reports the state unavailable.
+/// Test: itself.
+#[tokio::test]
+async fn a_projectless_call_leaves_no_record_and_a_read_finds_none() {
+    let (_root, home) = home();
+    seed_dispatched(&home).await;
+    let tcode = FakeTcode::spawn().await;
+    let tc = tcode.client();
+    let held = tc.session_exists(MANAGED, None, TASK).await.expect("read");
+    assert!(!held, "a mint holds no run");
+    let handle = tc.task_run(TASK, None, Some(MANAGED)).await.expect("run");
+    assert_eq!(handle, MANAGED);
+    assert_eq!(tcode.records(MANAGED), (0, 0), "{:?}", tcode.log());
+
+    let query = StatusQuery::Key(KEY.into());
+    let report = status(&home, &query, &tcode.reader())
+        .await
+        .expect("status");
+    assert!(is_state_unavailable(&report), "{report:?}");
+    assert_eq!(result_exit(&report), EXIT_STATE_UNAVAILABLE, "{report:?}");
+    assert!(!render_result(&report).contains("done:"), "{report:?}");
 }
 
 /// The two ledger shapes a read meets a missing managed session in, with the

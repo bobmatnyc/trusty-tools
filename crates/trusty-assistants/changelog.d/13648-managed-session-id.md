@@ -15,7 +15,9 @@ Fixed
   `project_dir`: tcode restores a `session.*` id from its boot project only,
   and finds the handoff's session in its own project this way. A session it
   just minted (`running`) holds no run, and the replay runs it under the
-  same id. Not supported yet: after a tcode restart, a status, result or
+  same id. On an instance with no `project_dir`, a retry of an
+  `outcome_unknown` key stays `outcome_unknown` and calls tcode not at all.
+  Not supported yet: after a tcode restart, a status, result or
   finish read of a run that finished in a project other than tcode's boot
   project reports the state unavailable, and its finished turn is not
   posted ([#13658](https://github.com/bobmatnyc/trusty-tools/issues/13658)).

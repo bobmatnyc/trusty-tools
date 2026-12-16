@@ -331,10 +331,14 @@ async fn an_unknown_dispatch_is_recorded_as_outcome_unknown() {
             error: "read timed out".into()
         }
     );
-    // #13648: the replay reads tcode by the managed id and finds the run.
-    let replay = run(&home, &tm, &tc, &a).await.expect("found at tcode");
-    assert!(replay.replayed);
+    // #13648: no project_dir, so the replay stays unknown and reads nothing.
+    let again = run(&home, &tm, &tc, &a).await.expect_err("still unknown");
+    assert!(
+        matches!(again, HandoffError::OutcomeUnknown { .. }),
+        "{again:?}"
+    );
     assert_eq!(tc.seen().len(), 1);
+    assert!(!tc.log().iter().any(|l| l.starts_with("lookup:")));
 
     // tm: a send the target did not confirm is unknown too.
     tm.fail_send

@@ -330,7 +330,8 @@ pub enum HandoffError {
     /// with no stored managed session id will not dispatch again. #13648: a
     /// tc key with one is read at tcode by that id on a retry with the same
     /// key: a run there is recorded as dispatched, and only an id with no
-    /// run is run, under the same id.
+    /// run is run, under the same id. With no `project_dir` the key stays
+    /// unknown and tcode is not called.
     #[error(
         "handoff `{key}` to {}: outcome_unknown — {detail}; check the target before retrying with a new key",
         target.as_str()
@@ -377,10 +378,13 @@ pub struct Clients<'a> {
 /// read at tcode by that id first: a session there is recorded as
 /// dispatched (`replayed`, nothing sent); none is retried under the same
 /// id; an unreadable tcode is [`HandoffError::Failed`] with nothing written.
+/// An unknown key on an instance with no `project_dir` stays
+/// [`HandoffError::OutcomeUnknown`], and tcode is not called.
 /// Test: `tests::flow_tests` — the whole module;
 /// `tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`,
 /// `tests::managed_tests::a_replay_after_a_lost_reply_reads_first_and_runs_once`,
-/// `tests::managed_tests::memory_down_refuses_keeps_the_id_and_never_runs_unmanaged`.
+/// `tests::managed_tests::memory_down_refuses_keeps_the_id_and_never_runs_unmanaged`,
+/// `tests::restart_tests::an_outcome_unknown_retry_with_no_project_stays_unknown_and_calls_no_tcode`.
 pub async fn handoff(
     home: &AssistantHome,
     args: &HandoffArgs,
@@ -427,7 +431,7 @@ pub async fn handoff_with_proof(
         if entry.cancel_recorded() {
             return Err(HandoffError::Cancelled { key });
         }
-        match entry.outcome {
+        let unknown = match entry.outcome {
             Outcome::Dispatched { handle, tm_session } => {
                 return Ok(HandoffReport {
                     key,
@@ -437,16 +441,9 @@ pub async fn handoff_with_proof(
                     replayed: true,
                 });
             }
-            // #13648: a managed key is read at tcode below instead.
-            Outcome::OutcomeUnknown { error } if entry.managed_session_id.is_none() => {
-                return Err(HandoffError::OutcomeUnknown {
-                    key,
-                    target,
-                    detail: error,
-                });
-            }
-            Outcome::OutcomeUnknown { .. } | Outcome::Failed { .. } => {}
-        }
+            Outcome::OutcomeUnknown { error } => Some(error),
+            Outcome::Failed { .. } => None,
+        };
         // #13648: a key keeps its first intent's id; a row with none (written
         // before #13648) keeps the unmanaged path.
         managed = entry.managed_session_id;
@@ -459,6 +456,15 @@ pub async fn handoff_with_proof(
                 detail,
             };
             let project = project_dir(home).map_err(|e| failed(e.to_string()))?;
+            // #13648: with no project_dir the read cannot find the run, so an
+            // unknown key stays unknown and tcode is not called.
+            if let (None, Some(detail)) = (&project, unknown) {
+                return Err(HandoffError::OutcomeUnknown {
+                    key: key.clone(),
+                    target,
+                    detail,
+                });
+            }
             adopted = clients
                 .tc
                 .session_exists(id, project.as_deref(), &args.task)
@@ -467,6 +473,12 @@ pub async fn handoff_with_proof(
                     let (CallError::NotSent(detail) | CallError::Unknown(detail)) = e;
                     failed(detail)
                 })?;
+        } else if let Some(detail) = unknown {
+            return Err(HandoffError::OutcomeUnknown {
+                key,
+                target,
+                detail,
+            });
         }
     } else if target == Target::Tc {
         // #13648: minted once per key, before the intent is written.

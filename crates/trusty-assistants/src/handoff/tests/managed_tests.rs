@@ -8,7 +8,7 @@ use super::super::{
     CallError, Clients, HandoffArgs, HandoffError, HandoffReport, Ledger, LedgerEntry, Outcome,
     Target, handoff,
 };
-use super::{FakeArchitect, FakeTc, FakeTm, home};
+use super::{FakeArchitect, FakeTc, FakeTm, home, project_home};
 use crate::assistants::AssistantHome;
 
 const TASK: &str = "build it";
@@ -86,11 +86,11 @@ async fn a_tc_handoff_stores_its_managed_id_before_dispatch_and_uses_it_as_the_h
 
 /// Why: #13648 B — tcode took the run but its reply was lost. A replay of
 /// the same key reads tcode by the stored id first, finds the session, and
-/// records it without a second `task.run`.
+/// records it without a second `task.run`. The read needs a `project_dir`.
 /// Test: itself.
 #[tokio::test]
 async fn a_replay_after_a_lost_reply_reads_first_and_runs_once() {
-    let (_root, home) = home();
+    let (_root, _project, home) = project_home();
     let tc = echoing();
     tc.fail_next(CallError::Unknown("tcode task.run: reply lost".into()));
     let lost = run(&home, &tc, "k1").await.expect_err("reply lost");

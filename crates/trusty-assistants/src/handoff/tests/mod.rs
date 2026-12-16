@@ -402,3 +402,16 @@ pub(super) fn home() -> (tempfile::TempDir, AssistantHome) {
     std::fs::create_dir_all(home.path()).expect("home dir");
     (root, home)
 }
+
+/// [`home`] with its `project_dir` at a fresh directory, never tcode's boot
+/// one (#13648).
+pub(super) fn project_home() -> (tempfile::TempDir, tempfile::TempDir, AssistantHome) {
+    let (root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    let body = format!(
+        "id = \"assistant\"\nproject_dir = \"{}\"\n",
+        project.path().display()
+    );
+    std::fs::write(home.config_path(), body).expect("config");
+    (root, project, home)
+}
