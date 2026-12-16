@@ -492,11 +492,16 @@ fn step_parity_section_renders_rates_and_flags() {
         "{text}"
     );
     assert!(
-        text.contains("  A alerts dream: compared 0 / differed 0 / not compared 2; match n/a; not compared 100.0% (over 5%); below\n"),
+        // #12301: a quiet A row prints as insufficient alert evidence.
+        text.contains("  A alerts dream: insufficient alert evidence, compared 0 / differed 0 / not compared 2; B state dream meets; meets\n"),
         "{text}"
     );
     assert!(
         text.contains("  A unattributed reminder: Rust rows 0 / live rows 0"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  A alerts share_request: insufficient alert evidence, compared 0 / differed 0 / not compared 2; no B state row for this step; below\n"),
         "{text}"
     );
     assert!(text.contains("  overall: "), "{text}");
