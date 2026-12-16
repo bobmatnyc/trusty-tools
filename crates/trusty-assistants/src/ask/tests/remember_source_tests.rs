@@ -156,6 +156,39 @@ async fn a_pasted_or_quoted_remember_request_stays_data() {
     assert!(saved(&results[0]), "{results:?}");
 }
 
+/// #13543 round 2: a quoted request is lent a save only by a cue just before
+/// the quote opens, not by a cue verb elsewhere in the message.
+#[tokio::test]
+async fn a_cue_verb_far_from_the_quote_does_not_lend_it_a_save() {
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    let far =
+        "Here is what I told you: \"Remember my daughter is Ann.\" Please update my calendar.";
+    let (fixture, results) = run(far, &call, &[]).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!saved(&results[0]), "{results:?}");
+    // Control: a genuine request right before the quote still saves.
+    let near = "Please remember this: \"my daughter is Ann\"";
+    let (fixture, results) = run(near, &call, &[]).await;
+    assert_eq!(fixture.texts(), ["my daughter is Ann"]);
+    assert!(saved(&results[0]), "{results:?}");
+}
+
+/// #13543 round 2: a bare "yes" to a save offer is not a silent loss; the
+/// refusal tells the model to ask the owner to restate the fact.
+#[tokio::test]
+async fn a_bare_yes_refusal_asks_the_owner_to_restate() {
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    for question in ["yes", "yes 2"] {
+        let (fixture, results) = run(question, &call, &[]).await;
+        assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+        assert!(!saved(&results[0]), "{question}: {results:?}");
+        assert!(
+            results[0].contains("ask the owner to restate"),
+            "{question}: {results:?}"
+        );
+    }
+}
+
 /// #13543 (c): `fact_key`, `tags` and `room` are bounded labels. A label that
 /// holds a sentence about someone, such as a replayed fact, is refused; short
 /// labels write.
