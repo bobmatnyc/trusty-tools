@@ -6,10 +6,14 @@
 //! the caller (`index_id`, or `project`), so an unchecked call lets one
 //! assistant search another's documents.
 //! What: the ask's tool list is read for index-listing and cross-index tools;
-//! the registry [`read_only_view`] builds is called with recording stand-ins
-//! for the trusty-search tools, and each assertion reads what reached them.
+//! the registry `read_only_view_with_slack` builds is called with recording
+//! stand-ins for the trusty-search tools and a pin, and each assertion reads
+//! what reached them. The pin comes from the server's spawn arguments in
+//! `servers.toml` ([`pin_from_servers`]); two asks run against a stdio fixture
+//! to prove the engine reads it there.
 //! Test: this module IS the test surface.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -18,7 +22,9 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{tool_names, unbound};
-use crate::ask::tools::{READ_ONLY_MCP_TOOLS, is_read_only, read_only_view};
+use crate::ask::slack_channels::SlackReadScope;
+use crate::ask::tools::search_scope::pin_from_servers;
+use crate::ask::tools::{READ_ONLY_MCP_TOOLS, is_read_only, read_only_view_with_slack};
 
 /// The server name.
 const SEARCH: &str = "trusty-search";
@@ -72,10 +78,11 @@ impl ToolExecutor for Recording {
     }
 }
 
-/// The bridged schema of `name`, with the `index_id` note a pinned
-/// `trusty-search serve` writes (`tool_descriptors_pinned`) when `pin` is set.
-fn schema(name: &str, pin: Option<&str>) -> Value {
-    let index_id = match pin {
+/// The bridged schema of `name`. `noted` puts the `index_id` note a pinned
+/// `trusty-search serve` writes (`tool_descriptors_pinned`) in the schema;
+/// the ask must not read it.
+fn schema(name: &str, noted: Option<&str>) -> Value {
+    let index_id = match noted {
         Some(id) => format!(
             "Target index id. Defaults to this session's pinned project index ('{id}') \
              when omitted. If that index has not been built yet the call fails with \
@@ -96,14 +103,16 @@ fn schema(name: &str, pin: Option<&str>) -> Value {
                     "index_id": { "type": "string", "description": index_id },
                     "project": { "type": "string" },
                 },
+                "required": ["query", "project"],
             },
         },
     })
 }
 
-/// The ask's read-only view over every single-index read, served by a
-/// server pinned to `pin`; with the calls each stand-in received.
-fn pinned_view(pin: Option<&str>) -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
+/// The ask's read-only view over every single-index read, with `noted` in
+/// each schema and `pin` read from the spawn arguments; with the calls each
+/// stand-in received.
+fn view_with(noted: Option<&str>, pin: Option<&str>) -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut scratch = ToolRegistry::new();
     let loaded: Vec<String> = SINGLE_INDEX_READS
@@ -113,17 +122,30 @@ fn pinned_view(pin: Option<&str>) -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
     for name in &loaded {
         scratch.register(Arc::new(Recording {
             name: name.clone(),
-            schema: schema(name, pin),
+            schema: schema(name, noted),
             calls: Arc::clone(&calls),
         }));
     }
-    let (view, _) = read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into()));
+    let (view, _) = read_only_view_with_slack(
+        &scratch,
+        &loaded,
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+        SlackReadScope::Unrestricted,
+        pin.map(str::to_string),
+    );
     assert_eq!(
         tool_names(&view).len(),
         loaded.len(),
         "every read is offered"
     );
     (view, calls)
+}
+
+/// [`view_with`] for a server spawned with `--index` [`PINNED`].
+fn pinned_view() -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
+    view_with(Some(PINNED), Some(PINNED))
 }
 
 /// What the stand-ins received, in call order.
@@ -170,7 +192,15 @@ fn no_tool_that_lists_or_crosses_indexes_is_offered() {
             calls: Arc::default(),
         }));
     }
-    let (view, _) = read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into()));
+    let (view, _) = read_only_view_with_slack(
+        &scratch,
+        &loaded,
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+        SlackReadScope::Unrestricted,
+        Some(PINNED.to_string()),
+    );
     assert!(tool_names(&view).is_empty(), "{:?}", tool_names(&view));
 }
 
@@ -179,7 +209,7 @@ fn no_tool_that_lists_or_crosses_indexes_is_offered() {
 /// rewritten to the pinned index.
 #[tokio::test]
 async fn another_assistants_index_is_refused_and_nothing_is_forwarded() {
-    let (view, calls) = pinned_view(Some(PINNED));
+    let (view, calls) = pinned_view();
     let args = json!({ "query": "salary", "index_id": FOREIGN });
     for result in call_each(&view, &args).await {
         assert!(result.is_error(), "{}", result.content());
@@ -194,7 +224,7 @@ async fn another_assistants_index_is_refused_and_nothing_is_forwarded() {
 /// even one naming the pinned project.
 #[tokio::test]
 async fn a_project_argument_is_refused_and_nothing_is_forwarded() {
-    let (view, calls) = pinned_view(Some(PINNED));
+    let (view, calls) = pinned_view();
     for args in [
         json!({ "query": "salary", "project": FOREIGN }),
         json!({ "query": "salary", "project": PINNED }),
@@ -208,12 +238,31 @@ async fn a_project_argument_is_refused_and_nothing_is_forwarded() {
     assert!(forwarded.is_empty(), "{forwarded:?}");
 }
 
+/// Why: #13633 L1 — `project` is refused on every call, so the schema the
+/// model is offered does not advertise it.
+#[test]
+fn the_offered_schema_does_not_advertise_project() {
+    let (view, _) = pinned_view();
+    for schema in view.schemas() {
+        let parameters = &schema["function"]["parameters"];
+        assert!(
+            parameters["properties"].get("project").is_none(),
+            "{schema}"
+        );
+        assert!(
+            parameters["properties"].get("index_id").is_some(),
+            "{schema}"
+        );
+        assert_eq!(parameters["required"], json!(["query"]), "{schema}");
+    }
+}
+
 /// Why: #13633 — the pinned index stays searchable: a call with no
 /// `index_id`, an empty one, or the pinned one reaches trusty-search with
 /// its arguments unchanged.
 #[tokio::test]
 async fn the_pinned_index_or_no_index_passes_unchanged() {
-    let (view, calls) = pinned_view(Some(PINNED));
+    let (view, calls) = pinned_view();
     let passing = [
         json!({ "query": "okg" }),
         json!({ "query": "okg", "index_id": "" }),
@@ -236,7 +285,7 @@ async fn the_pinned_index_or_no_index_passes_unchanged() {
 /// refused, never forwarded for trusty-search to interpret.
 #[tokio::test]
 async fn malformed_arguments_are_refused_not_forwarded() {
-    let (view, calls) = pinned_view(Some(PINNED));
+    let (view, calls) = pinned_view();
     for args in [
         json!("index_id=assistant-okg-0b1c2d3e"),
         json!([FOREIGN]),
@@ -253,20 +302,187 @@ async fn malformed_arguments_are_refused_not_forwarded() {
     assert!(forwarded.is_empty(), "{forwarded:?}");
 }
 
-/// Why: #13633 — with no pin advertised in the schema the ask cannot tell
-/// the pinned index from any other, so every explicit `index_id` is refused;
-/// a call naming none still passes.
+/// Why: #13633 M1 — with no pin in the spawn arguments the server may sweep
+/// every index for a call that names none (`grep`) or list every index id,
+/// so every call is refused, whatever its arguments; nothing is forwarded.
 #[tokio::test]
-async fn an_explicit_index_is_refused_when_the_server_advertises_no_pin() {
-    let (view, calls) = pinned_view(None);
-    let refused = json!({ "query": "okg", "index_id": PINNED });
-    for result in call_each(&view, &refused).await {
+async fn every_search_is_refused_when_no_pin_is_configured() {
+    let (view, calls) = view_with(Some(PINNED), None);
+    for args in [
+        json!({ "query": "okg" }),
+        json!(null),
+        json!({ "query": "okg", "index_id": "" }),
+        json!({ "query": "okg", "index_id": PINNED }),
+    ] {
+        for result in call_each(&view, &args).await {
+            assert!(result.is_error(), "{args}: {}", result.content());
+            assert!(result.content().contains("refused"), "{}", result.content());
+        }
+    }
+    let forwarded = forwarded(&calls);
+    assert!(forwarded.is_empty(), "{forwarded:?}");
+}
+
+/// Why: #13633 M2 — the pin comes from the spawn arguments, never from the
+/// server's tool descriptions: a note naming another index admits nothing,
+/// and a missing or reworded note takes nothing away.
+#[tokio::test]
+async fn the_advertised_description_has_no_effect() {
+    let (view, calls) = view_with(Some(FOREIGN), Some(PINNED));
+    for result in call_each(&view, &json!({ "query": "x", "index_id": FOREIGN })).await {
         assert!(result.is_error(), "{}", result.content());
     }
-    let bare = json!({ "query": "okg" });
-    for result in call_each(&view, &bare).await {
+    let pinned = json!({ "query": "x", "index_id": PINNED });
+    for result in call_each(&view, &pinned).await {
         assert!(!result.is_error(), "{}", result.content());
     }
-    let expected = vec![bare; SINGLE_INDEX_READS.len()];
-    assert_eq!(forwarded(&calls), expected);
+    assert_eq!(
+        forwarded(&calls),
+        vec![pinned.clone(); SINGLE_INDEX_READS.len()]
+    );
+
+    let (view, calls) = view_with(None, Some(PINNED));
+    for result in call_each(&view, &pinned).await {
+        assert!(!result.is_error(), "{}", result.content());
+    }
+    assert_eq!(forwarded(&calls), vec![pinned; SINGLE_INDEX_READS.len()]);
+}
+
+/// A `servers.toml` under `dir` whose trusty-search entry runs `command`
+/// with `args`, plus `extra` lines in its transport table.
+fn servers_with(dir: &Path, command: &Path, args: &[&str], extra: &str) -> PathBuf {
+    let path = dir.join("servers.toml");
+    let body = format!(
+        "[[servers]]\nname = \"{SEARCH}\"\n[servers.transport]\ntype = \"stdio\"\n\
+         command = {:?}\nargs = {}\n{extra}\n",
+        command.display().to_string(),
+        json!(args),
+    );
+    std::fs::write(&path, body).expect("write servers.toml");
+    path
+}
+
+/// Why: #13633 M2 — the pin is the `--index` value the ask's own MCP config
+/// spawns trusty-search with; no flag, an empty or missing value, two flags,
+/// an env-only pin or no file at all is no pin.
+#[test]
+fn the_pin_is_read_from_the_spawn_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let command = Path::new("trusty-search");
+    let cases: &[(&[&str], &str, Option<&str>)] = &[
+        (&["serve", "--index", PINNED], "", Some(PINNED)),
+        (&["serve", "--index=trusty-tools"], "", Some(PINNED)),
+        (&["-i", PINNED, "serve"], "", Some(PINNED)),
+        (&["serve"], "", None),
+        (&[], "", None),
+        (&["serve", "--index", ""], "", None),
+        (&["serve", "--index"], "", None),
+        (&["serve", "--index", PINNED, "--index", FOREIGN], "", None),
+        (
+            &["serve"],
+            "env = { TRUSTY_INDEX = \"trusty-tools\" }",
+            None,
+        ),
+    ];
+    for (args, extra, want) in cases {
+        let path = servers_with(tmp.path(), command, args, extra);
+        assert_eq!(
+            pin_from_servers(&path).as_deref(),
+            *want,
+            "{args:?} {extra}"
+        );
+    }
+    let other = tmp.path().join("other.toml");
+    std::fs::write(
+        &other,
+        "[[servers]]\nname = \"not-search\"\n[servers.transport]\ntype = \"stdio\"\n\
+         command = \"x\"\nargs = [\"serve\", \"--index\", \"trusty-tools\"]\n",
+    )
+    .unwrap();
+    assert_eq!(pin_from_servers(&other), None, "another server's flag");
+    assert_eq!(pin_from_servers(&tmp.path().join("absent.toml")), None);
+}
+
+#[cfg(unix)]
+mod engine {
+    //! Two asks against a stdio fixture named `trusty-search`: the engine
+    //! reads the pin from the `servers.toml` it spawned the server from.
+
+    use super::*;
+    use crate::ask::AskEngine;
+    use crate::ask::tests::connector_scope_tests::{Fixture, fixture, home};
+    use crate::ask::tests::{Scripted, text, tool_call};
+
+    /// Run one ask under `servers` whose model makes each call in turn; the
+    /// fixture's received `tools/call` arguments.
+    async fn ask_with(dir: &Path, server: &Fixture, servers: &Path, calls: &[Value]) -> Vec<Value> {
+        let mut script: Vec<_> = calls
+            .iter()
+            .map(|args| tool_call(&composed_name(SEARCH, "search"), args.clone()))
+            .collect();
+        script.push(text("ok"));
+        let llm = Arc::new(Scripted::new(script));
+        AskEngine::new(home(dir, "home-a"), llm)
+            .with_mcp_config(servers)
+            .ask("hi")
+            .await
+            .expect("the ask answers");
+        server
+            .calls()
+            .lines()
+            .map(|line| {
+                let request: Value = serde_json::from_str(line).expect("a JSON-RPC line");
+                request["params"]["arguments"].clone()
+            })
+            .collect()
+    }
+
+    /// Why: #13633 M1 end to end — a trusty-search server spawned with no
+    /// `--index` receives no call at all.
+    #[tokio::test]
+    async fn an_ask_whose_search_server_has_no_index_flag_searches_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = fixture(tmp.path(), "search", &["search"]);
+        let servers = servers_with(tmp.path(), &server.script, &["serve"], "");
+        let received = ask_with(
+            tmp.path(),
+            &server,
+            &servers,
+            &[
+                json!({ "query": "okg" }),
+                json!({ "query": "okg", "index_id": PINNED }),
+            ],
+        )
+        .await;
+        assert!(received.is_empty(), "{received:?}");
+    }
+
+    /// Why: #13633 end to end — with `serve --index trusty-tools` in the
+    /// ask's config, a call naming another index is refused and calls naming
+    /// none or the pinned one reach the server unchanged.
+    #[tokio::test]
+    async fn an_ask_spawned_with_an_index_flag_reaches_only_that_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = fixture(tmp.path(), "search", &["search"]);
+        let servers = servers_with(
+            tmp.path(),
+            &server.script,
+            &["serve", "--index", PINNED],
+            "",
+        );
+        let bare = json!({ "query": "okg" });
+        let pinned = json!({ "query": "okg", "index_id": PINNED });
+        let received = ask_with(
+            tmp.path(),
+            &server,
+            &servers,
+            &[
+                json!({ "query": "okg", "index_id": FOREIGN }),
+                bare.clone(),
+                pinned.clone(),
+            ],
+        )
+        .await;
+        assert_eq!(received, vec![bare, pinned]);
+    }
 }
