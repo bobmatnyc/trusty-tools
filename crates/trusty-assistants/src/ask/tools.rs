@@ -632,8 +632,10 @@ pub(crate) enum ToolScope {
 /// `None` is read-only; an owner caller states its origin.
 /// #13461: `Chat` (a non-owner console ask) is read-only: it may read, but
 /// never save, read back saved files or propose a handoff. #12975:
-/// `ChatOwner` (the console's verified owner) gets the full set.
+/// `ChatOwner` (the console's verified owner) gets the full set. #12797:
+/// `HandoffFinished` (the plan runner's finished-handoff turn) reads only.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
+/// `crate::handoff::tests::notify_tests::a_finished_turn_origin_grants_no_owner_scope`,
 /// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_holds_no_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_gets_the_read_only_set`,
 /// `super::tests::event_turn_tools_tests::a_chat_turn_gets_the_read_only_tool_scope`.
@@ -649,6 +651,8 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::Chat) => ToolScope::ReadOnly,
         // #12975: the console's verified owner keeps the owner's tools.
         Some(AskOrigin::ChatOwner) => ToolScope::Full,
+        // #12797: a finished handoff's turn carries the target's output.
+        Some(AskOrigin::HandoffFinished) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }

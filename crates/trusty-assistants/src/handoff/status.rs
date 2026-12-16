@@ -343,19 +343,22 @@ impl TargetReader for LiveTargets {
                     .map_err(call_text)?;
                 decode_tm_state(answer)
             }
-            Target::Tc => {
-                let socket = self.tc.socket().map_err(call_text)?;
-                let answer = UdsRpcClient::new(socket)
-                    .call("session.status", json!({ "session_id": handle }))
-                    .await
-                    .map_err(|e| format!("tcode session.status: {e}"))?;
-                decode_tc_status(&answer)
-            }
+            Target::Tc => read_tc(self.tc.socket().map_err(call_text)?, handle).await,
             Target::Architect => {
                 Err("the Architect reports no state for a message it was sent".to_string())
             }
         }
     }
+}
+
+/// tc `session.status` for `handle` on `socket`, decoded; read-only.
+// #12797: shared with the runner's finish check (`super::notify`).
+pub(crate) async fn read_tc(socket: std::path::PathBuf, handle: &str) -> Result<LiveState, String> {
+    let answer = UdsRpcClient::new(socket)
+        .call("session.status", json!({ "session_id": handle }))
+        .await
+        .map_err(|e| format!("tcode session.status: {e}"))?;
+    decode_tc_status(&answer)
 }
 
 fn call_text(e: CallError) -> String {

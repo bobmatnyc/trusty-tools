@@ -69,6 +69,17 @@ pub enum LedgerRecord {
     /// #12797: written after the target stopped the work. Terminal: the key
     /// never dispatches or replays again.
     Cancelled { v: u32, key: String, at: String },
+    /// #12797: written and synced BEFORE the finished turn is posted, with
+    /// the turn's exact text, so a re-post after a crash is the same turn.
+    NotifyIntent {
+        v: u32,
+        key: String,
+        at: String,
+        text: String,
+    },
+    /// #12797: written after the finished turn was posted. Terminal: the
+    /// key's finish is never posted again.
+    Notified { v: u32, key: String, at: String },
 }
 
 /// What one handoff attempt produced.
@@ -115,6 +126,10 @@ pub struct LedgerEntry {
     pub cancel_requested: Option<String>,
     /// #12797: when the target stopped the work; terminal.
     pub cancelled: Option<String>,
+    /// #12797: the finished turn's text, from the first `notify_intent`.
+    pub notify_text: Option<String>,
+    /// #12797: when the finished turn was posted; terminal.
+    pub notified: Option<String>,
 }
 
 impl LedgerEntry {
@@ -162,7 +177,9 @@ impl JsonlRecord for LedgerRecord {
             | Self::Done { v, .. }
             | Self::Resolved { v, .. }
             | Self::CancelIntent { v, .. }
-            | Self::Cancelled { v, .. } => *v,
+            | Self::Cancelled { v, .. }
+            | Self::NotifyIntent { v, .. }
+            | Self::Notified { v, .. } => *v,
         }
     }
 }
@@ -397,7 +414,9 @@ impl Ledger {
                 LedgerRecord::Done { .. }
                 | LedgerRecord::Resolved { .. }
                 | LedgerRecord::CancelIntent { .. }
-                | LedgerRecord::Cancelled { .. } => {}
+                | LedgerRecord::Cancelled { .. }
+                | LedgerRecord::NotifyIntent { .. }
+                | LedgerRecord::Notified { .. } => {}
             }
         }
         current
@@ -526,11 +545,14 @@ fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<
 /// [`NO_COMPLETION`] when an intent is the last completion-bearing record
 /// for it. A `Resolved` record sets `resolved`; a later intent clears it.
 /// #12797: `CancelIntent` sets `cancel_requested` (the first one wins) and
-/// `Cancelled` sets `cancelled`; neither is cleared. A completion,
+/// `Cancelled` sets `cancelled`; neither is cleared. `NotifyIntent` sets
+/// `notify_text` (the first one wins) and `Notified` sets `notified`;
+/// neither is cleared. A completion,
 /// resolution or cancel record with no intent before it is ignored.
 /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`,
 /// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`,
-/// `super::tests::cancel_tests::cancel_records_fold_into_the_entry`.
+/// `super::tests::cancel_tests::cancel_records_fold_into_the_entry`,
+/// `super::tests::notify_tests::notify_records_fold_into_the_entry`.
 fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
     let mut out: HashMap<String, LedgerEntry> = HashMap::new();
     for record in records {
@@ -553,6 +575,8 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
                         resolved: None,
                         cancel_requested: None,
                         cancelled: None,
+                        notify_text: None,
+                        notified: None,
                     });
             }
             LedgerRecord::Done { key, result, .. } => {
@@ -573,6 +597,16 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
             LedgerRecord::Cancelled { key, at, .. } => {
                 if let Some(entry) = out.get_mut(key) {
                     entry.cancelled = Some(at.clone());
+                }
+            }
+            LedgerRecord::NotifyIntent { key, text, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.notify_text.get_or_insert_with(|| text.clone());
+                }
+            }
+            LedgerRecord::Notified { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.notified = Some(at.clone());
                 }
             }
         }

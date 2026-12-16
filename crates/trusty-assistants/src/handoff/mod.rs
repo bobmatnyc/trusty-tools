@@ -28,9 +28,11 @@
 //!   state, read without dispatching or writing (#12797).
 //! - `cancel` — `--cancel <key>`: stop a dispatched key's work at its target
 //!   once, recorded before and after the call (#12797).
+//! - `notify` — the one thread turn the `ta plan run` tick posts when a keyed
+//!   tc handoff finishes, recorded before and after the post (#12797).
 //!
 //! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`,
-//! `cancel_tests`.
+//! `cancel_tests`, `notify_tests`.
 
 // #13004: the presence check and Keychain key in front of `ta approve --yes`.
 pub mod approval_gate;
@@ -44,6 +46,8 @@ pub mod clients;
 // #13350: the owner's decline of a pending proposal.
 pub mod decline;
 pub mod ledger;
+// #12797: the finished-handoff turn the plan runner posts.
+pub mod notify;
 // #12453: `ta handoff <instance> --resolve <key>`.
 pub mod resolve;
 // #12797: `ta handoff <instance> --status|--result`, read-only.
