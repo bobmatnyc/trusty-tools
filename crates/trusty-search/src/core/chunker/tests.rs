@@ -354,6 +354,88 @@ fn test_chunk_markdown_dashes_not_on_line_one_chunks_as_before() {
     assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
 }
 
+/// #13627: a file that opens with a `---` horizontal rule followed by prose
+/// is not front matter, even with a later `---`; it chunks as before.
+#[test]
+fn test_chunk_markdown_leading_horizontal_rule_chunks_as_before() {
+    let content = "---\n\nSome prose here.\n\n# A\ntext\n\n---\n\n## B\nmore\n";
+    let expected = vec![
+        md_row("doc.md:1:4", 1, 4, "---\n\nSome prose here.\n", None),
+        md_row(
+            "doc.md::Docstring::A::5",
+            5,
+            9,
+            "# A\ntext\n\n---\n",
+            Some("A"),
+        ),
+        md_row("doc.md::Docstring::B::10", 10, 11, "## B\nmore", Some("B")),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: `...` closes front matter like `---`; CRLF line endings and a
+/// leading UTF-8 BOM on line 1 are accepted.
+#[test]
+fn test_chunk_markdown_front_matter_dots_crlf_and_bom() {
+    for (content, fm_text, title) in [
+        (
+            "---\ntitle: Dots\nlist:\n  - a\n...\n# H\nx\n",
+            "---\ntitle: Dots\nlist:\n  - a\n...",
+            "Dots",
+        ),
+        (
+            "---\r\ntitle: Crlf\r\n---\r\n# H\r\nx\r\n",
+            "---\ntitle: Crlf\n---",
+            "Crlf",
+        ),
+        (
+            "\u{feff}---\ntitle: Bom\n---\n# H\nx\n",
+            "\u{feff}---\ntitle: Bom\n---",
+            "Bom",
+        ),
+    ] {
+        let chunks = chunk_markdown("doc.md", content);
+        let fm_lines = fm_text.lines().count();
+        assert_eq!(chunks.len(), 2, "{content:?}: {chunks:#?}");
+        assert_eq!(chunks[0].function_name.as_deref(), Some(title));
+        assert_eq!(chunks[0].content, fm_text);
+        assert_eq!((chunks[0].start_line, chunks[0].end_line), (1, fm_lines));
+        assert_eq!(chunks[1].function_name.as_deref(), Some("H"));
+        assert_eq!(
+            (chunks[1].start_line, chunks[1].end_line),
+            (fm_lines + 1, fm_lines + 2)
+        );
+    }
+}
+
+/// #13627: the closer must sit on line 100 or earlier. A closer on line 100
+/// is front matter; one on line 101 is not, and the file chunks as before.
+#[test]
+fn test_chunk_markdown_front_matter_closer_line_bound() {
+    let build = |keys: usize| {
+        let mut s = String::from("---\ntitle: Big\n");
+        for i in 1..keys {
+            s.push_str(&format!("k{i}: v\n"));
+        }
+        s.push_str("---\n# H\nx\n");
+        s
+    };
+    // 98 key lines: closer on line 100.
+    let inside = chunk_markdown("doc.md", &build(98));
+    assert_eq!(inside.len(), 2, "{inside:#?}");
+    assert_eq!(inside[0].function_name.as_deref(), Some("Big"));
+    assert_eq!((inside[0].start_line, inside[0].end_line), (1, 100));
+    assert_eq!((inside[1].start_line, inside[1].end_line), (101, 102));
+    // 99 key lines: closer on line 101, so no front matter.
+    let outside = chunk_markdown("doc.md", &build(99));
+    assert_eq!(outside.len(), 2, "{outside:#?}");
+    assert_eq!(outside[0].function_name, None);
+    assert_eq!(outside[0].id, "doc.md:1:101");
+    assert_eq!((outside[0].start_line, outside[0].end_line), (1, 101));
+    assert_eq!(outside[1].id, "doc.md::Docstring::H::102");
+    assert_eq!((outside[1].start_line, outside[1].end_line), (102, 103));
+}
+
 #[test]
 fn test_chunk_yaml_top_level_keys() {
     let content = "name: foo\nversion: 1.0\n\ndeps:\n  - a\n  - b\n\nscripts:\n  build: x\n";
