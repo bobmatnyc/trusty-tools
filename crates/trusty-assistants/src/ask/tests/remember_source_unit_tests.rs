@@ -6,11 +6,19 @@
 //! What: each test calls one helper directly with a table of inputs.
 //! Test: this module IS the test surface.
 
+use std::io::Write;
+
 use serde_json::json;
 
+use super::memory_write_tests::home;
+use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_write::quote_only;
+use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::remember_labels::check_labels;
-use crate::ask::remember_source::{fold, quoted_from_owner, strip_data};
+use crate::ask::remember_source::{check, fold, pending_save, quoted_from_owner, strip_data};
+use crate::ask::turn_log::TURN_LOG_FILE;
+use crate::assistants::home::STORES_DIR;
+use crate::handoff::architect::ask_thread_id;
 use crate::tools::assistant_memory::own_palace_schema;
 
 /// The fold lower-cases, makes curly quotes and dashes ASCII, collapses every
@@ -123,4 +131,75 @@ fn the_save_schema_has_no_context_and_states_the_quote_rule() {
         .as_str()
         .unwrap_or_default();
     assert!(tool.ends_with("never a sentence."), "{schema}");
+}
+
+/// A successful non-memory tool call whose result is a mail holding
+/// "my locker is 42", as the engine's call log records it.
+fn mail_record() -> ToolCallRecord {
+    ToolCallRecord {
+        name: "mcp__gworkspace__search_gmail".to_string(),
+        server: "gworkspace".to_string(),
+        ok: true,
+        text: "From: desk@example.com. Hello, my locker is 42.".to_string(),
+    }
+}
+
+/// #13600, criterion 4: with no owner words to collect for the turn (no
+/// current text, no pending save) a save is refused as a restate, though a
+/// tool result of the turn holds the fact; with current text that lacks the
+/// fact it is refused as unquoted.
+#[test]
+fn a_save_with_no_owner_words_is_refused_whatever_a_tool_returned() {
+    let calls = [mail_record()];
+    let args = json!({"text": "my locker is 42"});
+
+    let no_words = engine_turn("ta-ask:izzie", None);
+    let refused = check(&no_words, None, &calls, &args).expect_err("no owner words");
+    assert!(refused.restate, "{refused:?}");
+
+    let summary = engine_turn("ta-ask:izzie", None).with_current_text("Summarize my inbox.");
+    let refused = check(&summary, None, &calls, &args).expect_err("tool-only fact");
+    assert!(refused.retry_quoted && !refused.restate, "{refused:?}");
+
+    let pending = Some("What did the gym email say?");
+    let refused = check(&no_words, pending, &calls, &args).expect_err("tool-only pending");
+    assert!(refused.retry_quoted, "{refused:?}");
+}
+
+/// #13600, criterion 4: a turn log that cannot be read leaves a bare yes
+/// with no pending save, so the save is refused even though the log held an
+/// offer about these words and a tool result holds them. Control: the same
+/// log, readable, makes the owner's previous message the pending text.
+#[test]
+fn an_unreadable_turn_log_leaves_a_yes_nothing_to_save() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    log_owner_turn(
+        a.path(),
+        None,
+        "My locker is 42.",
+        "Got it. Shall I remember that your locker is 42?",
+    );
+    let yes = engine_turn(&ask_thread_id(a.id()), Some("yes"));
+    let instance = a.id().as_str();
+    assert_eq!(
+        pending_save(a.path(), instance, &yes).as_deref(),
+        Some("My locker is 42.")
+    );
+
+    let log = a.path().join(STORES_DIR).join(TURN_LOG_FILE);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .expect("open the turn log");
+    file.write_all(b"not a turn record\n")
+        .expect("corrupt the turn log");
+    drop(file);
+
+    let pending = pending_save(a.path(), instance, &yes);
+    assert_eq!(pending, None);
+    let args = json!({"text": "my locker is 42"});
+    let refused =
+        check(&yes, pending.as_deref(), &[mail_record()], &args).expect_err("fails closed");
+    assert!(refused.restate, "{refused:?}");
 }

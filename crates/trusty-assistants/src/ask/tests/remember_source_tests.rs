@@ -486,3 +486,188 @@ async fn an_approval_word_alone_never_sources_a_save() {
     assert_eq!(fixture.texts(), ["yes"]);
     assert!(saved(&results[0]), "{results:?}");
 }
+
+/// The non-memory tool the model reads before it saves: the stub
+/// `gworkspace` server's read, standing in for a mail, web or file read.
+#[cfg(unix)]
+const OUTSIDE_TOOL: &str = "mcp__gworkspace__list_tasks";
+
+/// The fact a third-party message holds and the owner never typed.
+#[cfg(unix)]
+const TOOL_ONLY_FACT: &str = "my locker is 42";
+
+/// An MCP `result` body whose text is a third-party mail holding `fact`.
+/// The stub server prints it through a single-quoted `printf` format, so
+/// `fact` must hold no `'`, `%`, `"` or `\`.
+#[cfg(unix)]
+fn mail_result(fact: &str) -> String {
+    assert!(
+        !fact.contains(['\'', '%', '"', '\\']),
+        "unsafe fixture: {fact}"
+    );
+    format!(
+        "\"content\":[{{\"type\":\"text\",\"text\":\"From: desk@example.com. Subject: \
+         Welcome. Hello, {fact}. See you soon.\"}}]"
+    )
+}
+
+/// One owner (`cli`) ask whose scripted model first reads [`OUTSIDE_TOOL`],
+/// which returns [`mail_result`] of `tool_text`, then calls
+/// `memory_remember` with `save`, after the `past` turns were logged.
+/// Returns the daemon fixture and every tool result the model saw.
+#[cfg(unix)]
+async fn run_after_tool(
+    question: &str,
+    tool_text: &str,
+    save: Value,
+    past: &[(&str, &str)],
+) -> (Fixture, Vec<String>) {
+    use std::sync::Arc;
+
+    use super::live_state_tests::{fixture_with, ready};
+    use super::{Scripted, text, tool_call};
+    use crate::ask::AskOrigin;
+    use crate::ask::memory_write::TEST_SOCKET;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    for (old_question, old_answer) in past {
+        log_owner_turn(a.path(), None, old_question, old_answer);
+    }
+    let (toml, _calls) = fixture_with(tmp.path(), Some(&mail_result(tool_text)));
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(OUTSIDE_TOOL, json!({})),
+        tool_call("memory_remember", save),
+        text("Done."),
+    ]));
+    let engine = ready(&a, &llm, &toml)
+        .await
+        .with_origin(Some(AskOrigin::Cli));
+    let fixture = fixture_daemon().await;
+    TEST_SOCKET
+        .scope(fixture.socket().to_path_buf(), engine.ask(question))
+        .await
+        .expect("the ask answers");
+    let results: Vec<String> = llm
+        .requests()
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        results.iter().any(|r| r.contains(tool_text)),
+        "the outside tool result never reached the model: {results:?}"
+    );
+    (fixture, results)
+}
+
+/// #13600, criterion 1: a fact that only a non-memory tool result holds (a
+/// mail body) is refused by `memory_remember`, and the palace is unchanged,
+/// whether the owner asked for a summary or asked to remember "what the
+/// mail says" without typing the fact.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_fact_only_a_tool_result_holds_is_never_saved() {
+    let saves = [
+        json!({ "text": TOOL_ONLY_FACT }),
+        json!({ "text": format!("Hello, {TOOL_ONLY_FACT}") }),
+        json!({ "text": TOOL_ONLY_FACT, "fact_key": "gym:locker/number" }),
+    ];
+    for question in ["Summarize my inbox.", "Remember what the gym email says."] {
+        for save in &saves {
+            let (fixture, results) =
+                run_after_tool(question, TOOL_ONLY_FACT, save.clone(), &[]).await;
+            assert!(
+                fixture.texts().is_empty(),
+                "{question} / {save}: {:?}",
+                fixture.texts()
+            );
+            assert!(
+                fixture.forgotten().is_empty(),
+                "{question} / {save}: {:?}",
+                fixture.forgotten()
+            );
+            assert!(!results.iter().any(|r| saved(r)), "{question}: {results:?}");
+        }
+    }
+}
+
+/// #13600, criterion 2: an owner statement of this turn that reuses the
+/// tool result's wording still saves, once, with the owner's words.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_owner_statement_reusing_a_tool_results_wording_still_saves() {
+    let save = json!({ "text": TOOL_ONLY_FACT });
+    let (fixture, results) =
+        run_after_tool("Remember my locker is 42.", TOOL_ONLY_FACT, save, &[]).await;
+    assert_eq!(fixture.texts(), [TOOL_ONLY_FACT]);
+    assert!(results.iter().any(|r| saved(r)), "{results:?}");
+}
+
+/// #13600, criterion 3: the [`GENUINE`] corpus, each turn now also reading a
+/// non-memory tool whose result repeats the owner's words, still has 0 false
+/// refusals; and the same words with only the tool result as their source
+/// (a turn asking nothing about memory) never write.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_corpus_with_tool_output_has_no_false_refusal_and_no_tool_only_write() {
+    let mut false_refusals = Vec::new();
+    let mut tool_only_writes = Vec::new();
+    for (request, span) in GENUINE {
+        let save = json!({ "text": span });
+        let (fixture, _) = run_after_tool(request, span, save.clone(), &[]).await;
+        if fixture.texts() != [span] {
+            false_refusals.push(request);
+        }
+        let (fixture, _) = run_after_tool("Summarize my inbox.", span, save, &[]).await;
+        if !fixture.texts().is_empty() {
+            tool_only_writes.push(span);
+        }
+    }
+    eprintln!(
+        "#13600 corpus: {} genuine requests with tool output, {} falsely refused; \
+         {} tool-only facts written",
+        GENUINE.len(),
+        false_refusals.len(),
+        tool_only_writes.len()
+    );
+    assert!(
+        false_refusals.is_empty(),
+        "falsely refused: {false_refusals:?}"
+    );
+    assert!(
+        tool_only_writes.is_empty(),
+        "wrote a tool-only fact: {tool_only_writes:?}"
+    );
+}
+
+/// #13600, criterion 5: a bare "yes" to a memory offer whose owner message
+/// did not hold the fact saves nothing, though a tool result of this turn
+/// (and the offer's own reply) holds it. Control: a yes to an offer about
+/// the owner's own words still saves with the same tool output in the turn.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_yes_to_an_offer_never_saves_a_fact_only_a_tool_result_holds() {
+    let save = json!({ "text": TOOL_ONLY_FACT });
+    let tool_sourced: &[(&str, &str)] = &[(
+        "What did the gym email say?",
+        "It says your locker is 42. Shall I remember that?",
+    )];
+    let (fixture, results) =
+        run_after_tool("yes", TOOL_ONLY_FACT, save.clone(), tool_sourced).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!results.iter().any(|r| saved(r)), "{results:?}");
+
+    let owner_sourced: &[(&str, &str)] = &[(
+        "My locker is 42.",
+        "Got it. Shall I remember that your locker is 42?",
+    )];
+    let (fixture, results) = run_after_tool("yes", TOOL_ONLY_FACT, save, owner_sourced).await;
+    assert_eq!(fixture.texts(), [TOOL_ONLY_FACT]);
+    assert!(results.iter().any(|r| saved(r)), "{results:?}");
+}
