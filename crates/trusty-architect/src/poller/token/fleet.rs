@@ -12,7 +12,9 @@
 //! `watcher_degraded` over 5% bad lines of at least 20.
 //! Test: `opus_share`, `poll_rate_and_burn`, `session_start_churn`,
 //! `session_start_churn_skips_triage_gate`, `fanout`,
-//! `fanout_counts_live_subagents_only`, `watcher_degraded_on_bad_lines`
+//! `fanout_counts_live_subagents_only`,
+//! `fanout_replay_counts_a_subagent_ended_only_once_its_end_turn_is_written`,
+//! `watcher_degraded_on_bad_lines`
 //! (token/tests.rs).
 
 use std::collections::BTreeMap;
