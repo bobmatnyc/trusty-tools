@@ -56,10 +56,11 @@ noise. The measurement report stayed with the original repository.
 # else the cached summary plus the outline. One JSON object (#13630).
 trusty-summarizer open docs/report.pdf
 # {"form":"summary","path":"/abs/docs/report.pdf","title":"..","hash":"sha256:..","tokens_est":41210,"full_max_tokens":15000,"lines":2210,"format":"pdf","summary":"..","outline":[{"title":"..","lines":[1,40]},..],"elapsed_ms":38}
-# form: full (with "text"), summary, outline (no summary could be built, for
-# example no API key; "reason" says why), not_ready (--cached-only and no
-# summary yet; "build_queued" says whether this call queued the one
-# background build). Callers that cannot reach the CLI report
+# form: full (with "text"), summary, outline (a summary build failed, for
+# example the backend is down; "reason" says why), not_ready (no summary yet
+# and none built in this call; "reason.kind" says why: with --cached-only,
+# queued, already_queued, queue_failed or build_backoff; on any read,
+# no_api_key, which makes no model call and queues nothing). Callers that cannot reach the CLI report
 # reader_unavailable. A small document starts no model and no warm server.
 # --root DIR (repeatable) refuses a real path outside DIR, symlinks
 # resolved: exit 2 with {"path","error":{"kind":"outside_root",..}}.

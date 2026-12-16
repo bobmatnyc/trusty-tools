@@ -87,13 +87,55 @@ impl InferenceBackend for Failing {
     }
 }
 
+/// An API key variable no test sets.
+const UNSET_KEY: &str = "TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY";
+
+/// A reader whose summary backend always fails, cache under `dir`, limit 50
+/// tokens.
+fn failing_reader(dir: &Path) -> Reader {
+    let mut registry = BackendRegistry::with_builtins();
+    registry
+        .register_inference("test-fail", |_| {
+            Ok(Arc::new(Failing) as Arc<dyn InferenceBackend>)
+        })
+        .unwrap();
+    let mut config = Config::default();
+    config.summary.backend = "test-fail".into();
+    config.cache.dir = Some(dir.join("cache"));
+    config.read.full_max_tokens = 50;
+    Reader::new(config, registry, Converters::with_builtins()).unwrap()
+}
+
+/// #13630: the counting `reader`, with its backend naming [`UNSET_KEY`] as
+/// its `api_key_env`, so a model call would show in `calls`.
+fn counting_no_key_reader(dir: &Path, calls: &Arc<AtomicUsize>) -> Reader {
+    let mut registry = BackendRegistry::with_builtins();
+    let counter = Arc::clone(calls);
+    registry
+        .register_inference("test-slow", move |_| {
+            Ok(Arc::new(SlowCounter {
+                calls: Arc::clone(&counter),
+                delay: Duration::ZERO,
+            }) as Arc<dyn InferenceBackend>)
+        })
+        .unwrap();
+    let mut config = Config::default();
+    config.summary.backend = "test-slow".into();
+    config.cache.dir = Some(dir.join("cache"));
+    config.read.full_max_tokens = 50;
+    let mut options = toml::Table::new();
+    options.insert("api_key_env".into(), UNSET_KEY.into());
+    config.backends.insert("test-slow".into(), options);
+    Reader::new(config, registry, Converters::with_builtins()).unwrap()
+}
+
 /// A reader whose remote backend's key variable is unset, cache under `dir`,
 /// limit 50 tokens.
 fn no_key_reader(dir: &Path) -> Reader {
     let toml = format!(
         "[summary]\nbackend = \"remote\"\n[cache]\ndir = \"{}\"\n[read]\nfull_max_tokens = 50\n\
          [backends.remote]\ntype = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
-         model = \"m\"\napi_key_env = \"TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY\"\n",
+         model = \"m\"\napi_key_env = \"{UNSET_KEY}\"\n",
         dir.join("cache").display()
     );
     let path = dir.join("config.toml");
@@ -257,12 +299,12 @@ fn an_edit_makes_one_new_summary_and_the_old_is_not_served() {
     assert_eq!(calls.load(Ordering::SeqCst), 2, "one new summary per edit");
 }
 
-/// Fail-open check: a summary that cannot be built (no API key) degrades to
-/// the outline, and says so; it never reads as a summary.
+/// Fail-open check: a build that fails (backend down) degrades to the
+/// outline, and says so; it never reads as a summary.
 #[test]
-fn no_key_gives_the_outline_alone_and_says_why() {
+fn a_failed_build_gives_the_outline_alone_and_says_why() {
     let tmp = tempfile::tempdir().unwrap();
-    let r = no_key_reader(tmp.path());
+    let r = failing_reader(tmp.path());
     let doc = document(tmp.path(), "large.md", 12);
     let got = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
     assert_eq!(got.form, Form::Outline);
@@ -271,10 +313,39 @@ fn no_key_gives_the_outline_alone_and_says_why() {
     let reason = got.reason.unwrap();
     assert_eq!(reason.kind, "backend_failed");
     assert!(
-        reason.message.contains("missing API key"),
+        reason.message.contains("test backend is down"),
         "{}",
         reason.message
     );
+}
+
+/// #13630 (Architect 13:45Z): a plain (non-chat) read with the backend's key
+/// unset answers not_ready with reason no_api_key and the outline, makes no
+/// model call and queues nothing; it never answers `outline`.
+#[test]
+fn a_plain_read_with_no_key_is_not_ready_with_no_model_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = counting_no_key_reader(tmp.path(), &calls);
+    let doc = document(tmp.path(), "large.md", 12);
+    for _ in 0..2 {
+        let got = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
+        assert_eq!(got.form, Form::NotReady);
+        assert_eq!(got.build_queued, Some(false));
+        assert!(got.summary.is_none());
+        assert_eq!(got.outline.as_ref().unwrap().len(), 12);
+        let reason = got.reason.expect("a reason");
+        // A second read is no_api_key too, not build_backoff: no build ran.
+        assert_eq!(reason.kind, "no_api_key", "{}", reason.message);
+        assert!(reason.message.contains(UNSET_KEY), "{}", reason.message);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a model call was made");
+    // The real openai backend with no key: the same answer, no build.
+    let got = no_key_reader(tmp.path())
+        .open(&doc, &OpenOptions::default(), &no_queue)
+        .unwrap();
+    assert_eq!(got.form, Form::NotReady);
+    assert_eq!(got.reason.unwrap().kind, "no_api_key");
 }
 
 /// #13630 (critic MEDIUM, resource pileup): with no key a background child
@@ -292,15 +363,13 @@ fn chat_reads_with_no_key_spawn_no_child() {
     };
     for _ in 0..5 {
         let got = r.open(&doc, &chat(), &queue).unwrap();
-        assert_eq!(got.form, Form::Outline);
+        // #13630 (Architect 13:45Z): no key is not_ready, never outline.
+        assert_eq!(got.form, Form::NotReady);
+        assert_eq!(got.build_queued, Some(false));
         assert_eq!(got.outline.as_ref().unwrap().len(), 12);
         let reason = got.reason.expect("a reason");
         assert_eq!(reason.kind, "no_api_key", "{}", reason.message);
-        assert!(
-            reason
-                .message
-                .contains("TRUSTY_SUMMARIZER_TEST_13630_UNSET_KEY")
-        );
+        assert!(reason.message.contains(UNSET_KEY));
     }
     assert_eq!(spawned.load(Ordering::SeqCst), 0, "a child was spawned");
 }
@@ -363,17 +432,7 @@ fn a_failed_marker_is_queue_failed_with_its_detail() {
 #[test]
 fn a_failed_build_is_not_respawned_inside_the_back_off() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut registry = BackendRegistry::with_builtins();
-    registry
-        .register_inference("test-fail", |_| {
-            Ok(Arc::new(Failing) as Arc<dyn InferenceBackend>)
-        })
-        .unwrap();
-    let mut config = Config::default();
-    config.summary.backend = "test-fail".into();
-    config.cache.dir = Some(tmp.path().join("cache"));
-    config.read.full_max_tokens = 50;
-    let r = Reader::new(config, registry, Converters::with_builtins()).unwrap();
+    let r = failing_reader(tmp.path());
     let doc = document(tmp.path(), "large.md", 12);
     let spawned = AtomicUsize::new(0);
     let queue = |_: &Path| {
@@ -401,6 +460,48 @@ fn a_failed_build_is_not_respawned_inside_the_back_off() {
             "{}",
             reason.message
         );
+    }
+}
+
+/// #13630 (Architect 13:45Z): a symlink is served only when its resolved
+/// target is inside the same index's root. `--root` carries only the read's
+/// own index, so another index's root is outside like any other directory.
+#[test]
+fn symlinks_are_served_only_into_the_same_index_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("index-a");
+    let other_index = tmp.path().join("index-b");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&other_index).unwrap();
+    let in_root = document(&root, "in.md", 1);
+    let outside = document(tmp.path(), "out.md", 1);
+    let in_other = document(&other_index, "b.md", 1);
+    let link = |name: &str, target: &Path| {
+        let l = root.join(name);
+        std::os::unix::fs::symlink(target, &l).unwrap();
+        l
+    };
+    let to_in_root = link("to-in.md", &in_root);
+    let to_outside = link("to-out.md", &outside);
+    let to_other_index = link("to-b.md", &in_other);
+    let roots = vec![root.clone()];
+    // In-root link, in-root target: served, as its target's real path.
+    let real = check_roots(&to_in_root, &roots).unwrap();
+    assert_eq!(real, in_root.canonicalize().unwrap());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let r = reader(tmp.path(), &calls, Duration::ZERO, 15_000);
+    let opts = OpenOptions {
+        roots,
+        cached_only: false,
+    };
+    assert_eq!(
+        r.open(&to_in_root, &opts, &no_queue).unwrap().form,
+        Form::Full
+    );
+    // In-root link to an outside target, or to another index's root: refused.
+    for l in [&to_outside, &to_other_index] {
+        let e = r.open(l, &opts, &no_queue).unwrap_err();
+        assert_eq!(e.kind(), "outside_root", "{}", l.display());
     }
 }
 

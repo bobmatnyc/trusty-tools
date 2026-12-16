@@ -40,8 +40,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(180);
 pub(super) fn descriptor() -> Value {
     serde_json::json!({
         "name": TOOL,
-        // #13630: not_ready names why no summary came (reason.kind).
-        "description": "Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit ([read] full_max_tokens, default 15000), else a cached summary plus an outline with line ranges. Answers {form, path, title, hash, tokens_est, ...}; form is full, summary, outline (no summary could be built; reason says why), not_ready (cached_only and no summary yet; reason.kind is queued, already_queued, queue_failed or build_backoff) or reader_unavailable (trusty-summarizer could not be reached; read the file another way). Refused with no session pin, with an index_id other than the pin, and for a path whose real path (symlinks resolved) is outside the index's roots.",
+        // #13630: not_ready names why no summary came (reason.kind); no_api_key
+        // is a not_ready kind, never outline (Architect 13:45Z).
+        "description": "Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit ([read] full_max_tokens, default 15000), else a cached summary plus an outline with line ranges. Answers {form, path, title, hash, tokens_est, ...}; form is full, summary, outline (a summary build failed; reason says why), not_ready (no summary yet and none built in this call; reason.kind is queued, already_queued, queue_failed, build_backoff, or no_api_key: the summarizer has no API key, so no model call is made and nothing is queued, with or without cached_only) or reader_unavailable (trusty-summarizer could not be reached; read the file another way). Refused with no session pin, with an index_id other than the pin, and for a path whose real path (symlinks resolved) is outside the index's roots.",
         "inputSchema": {
             "type": "object",
             "required": ["path"],

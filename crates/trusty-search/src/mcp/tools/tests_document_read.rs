@@ -221,6 +221,37 @@ async fn paths_outside_the_index_are_refused_symlinks_included() {
     assert!(f.reader_args().is_none(), "the reader ran");
 }
 
+/// #13630 (Architect 13:45Z): a symlink is served only when its resolved
+/// target is inside the pinned index's own root: a link to an in-root
+/// target is read as that target; a link out of the tree, or into another
+/// index's root, is refused before the reader runs.
+#[tokio::test]
+async fn symlinks_are_served_only_into_the_same_index_root() {
+    let f = Fixture::new();
+    let (daemon, _calls) = f.daemon().await;
+    let server = f.server(&daemon, Some("a"), &f.reader);
+    let outside = f.tmp.path().join("outside.md");
+    std::fs::write(&outside, "outside").expect("outside");
+    let a = f.root("a");
+    std::os::unix::fs::symlink(a.join("doc.md"), a.join("to-in.md")).expect("link");
+    std::os::unix::fs::symlink(&outside, a.join("to-out.md")).expect("link");
+    std::os::unix::fs::symlink(f.root("b").join("doc.md"), a.join("to-b.md")).expect("link");
+    for path in ["to-out.md", "to-b.md"] {
+        let e = read(&server, json!({ "path": path }))
+            .await
+            .expect_err("an escape");
+        assert!(e.contains("outside the index's roots"), "{path}: {e}");
+    }
+    assert!(f.reader_args().is_none(), "the reader ran");
+    let real = a.join("doc.md").canonicalize().expect("real");
+    let got = read(&server, json!({ "path": "to-in.md" }))
+        .await
+        .expect("an in-root link is served");
+    assert_eq!(got["path"], real.display().to_string());
+    let args = f.reader_args().expect("the reader ran");
+    assert_eq!(args.last(), Some(&real.display().to_string()));
+}
+
 /// Fail-open check: with no reader the answer is `reader_unavailable`, never
 /// an empty document or a silent success, and Search goes on serving.
 #[tokio::test]

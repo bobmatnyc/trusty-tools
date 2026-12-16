@@ -12,11 +12,12 @@
 //! cached summary, `cached_only` (a chat turn) answers `not_ready` with the
 //! outline and queues one background build (#13630: `reason` says whether
 //! it queued, was already queued, failed to queue, or is backing off after a
-//! failed build; a chat read whose backend key is unset queues nothing and
-//! answers the outline); otherwise the summary is built
-//! here, in this process, with the keys this process reads itself, one
-//! build per cache key at a time. A summary that cannot be built (no key,
-//! backend down) gives the outline alone. `reader_unavailable` is the form a
+//! failed build); otherwise the summary is built here, in this process,
+//! with the keys this process reads itself, one build per cache key at a
+//! time. A build that fails (backend down) gives the outline alone.
+//! #13630: with the backend's API key unset, any read, chat or not,
+//! answers `not_ready` with reason `no_api_key` and the outline; it makes
+//! no model call and queues nothing. `reader_unavailable` is the form a
 //! caller reports when it cannot reach this reader at all.
 //!
 //! Test: `tests/open.rs`.
@@ -59,9 +60,12 @@ pub enum Form {
     Full,
     /// The cached summary plus the outline.
     Summary,
-    /// The outline alone: the summary could not be built (`reason` says why).
+    /// The outline alone: a build ran and failed (`reason` says why).
     Outline,
-    /// `cached_only` and no summary yet: the outline, and a build queued.
+    // #13630: no_api_key moved here from Outline (Architect 13:45Z).
+    /// No summary yet and none built in this call: the outline, plus
+    /// `reason`. `cached_only` queues a build; a missing API key
+    /// (`no_api_key`) queues nothing, chat read or not.
     NotReady,
     /// The caller could not reach the reader; set by callers, never by
     /// [`Reader::open`].
@@ -105,9 +109,9 @@ pub struct ReadResult {
     pub build_queued: Option<bool>,
     /// [`Form::Outline`] and [`Form::ReaderUnavailable`]: why. #13630:
     /// [`Form::NotReady`] too, with kind `queued`, `already_queued`,
-    /// `queue_failed` (message: the failure) or `build_backoff` (message:
-    /// the last build's failure). [`Form::Outline`] with kind `no_api_key`
-    /// is a chat read whose backend's key is unset: nothing is queued.
+    /// `queue_failed` (message: the failure), `build_backoff` (message:
+    /// the last build's failure) or `no_api_key` (the backend's key is
+    /// unset, on any read: no model call, nothing queued).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<ErrorInfo>,
     /// Wall time of this read, in milliseconds.
@@ -181,7 +185,8 @@ impl Reader {
     ///
     /// Errors: [`Error::OutsideRoot`], and the read and conversion errors of
     /// [`Converters::load_text_cached`]. A summary that cannot be built is
-    /// not an error: it is [`Form::Outline`].
+    /// not an error: a failed build is [`Form::Outline`], a missing key
+    /// [`Form::NotReady`] (#13630).
     pub fn open(
         &self,
         path: &Path,
@@ -235,13 +240,12 @@ impl Reader {
                 result.form = Form::Summary;
                 result.summary = Some(hit.summary);
                 result.outline = Some(hit.outline);
-            } else if opts.cached_only
-                && let Some(var) = self.missing_key()
-            {
-                // #13630: with no key a background child can only fail, so
-                // none is spawned; the outline is the whole answer.
-                result.form = Form::Outline;
+            } else if let Some(var) = self.missing_key() {
+                // #13630 (Architect 13:45Z): no key is not_ready for chat and
+                // plain reads alike; no model call, nothing queued.
+                result.form = Form::NotReady;
                 result.outline = Some(outline);
+                result.build_queued = Some(false);
                 result.reason = Some(info(
                     "no_api_key",
                     format!("environment variable {var} is not set; no summary is built"),
@@ -343,7 +347,9 @@ impl Reader {
     /// unset or blank in this process (and so in a child it spawns).
     ///
     /// Why: #13630, a chat read with no key spawned a child that could only
-    /// fail. Test: `chat_reads_with_no_key_spawn_no_child`.
+    /// fail, and a plain read made a model call that could only fail.
+    /// Test: `chat_reads_with_no_key_spawn_no_child`,
+    /// `a_plain_read_with_no_key_is_not_ready_with_no_model_call`.
     fn missing_key(&self) -> Option<String> {
         let name = &self.config.summary.backend;
         let var = self
