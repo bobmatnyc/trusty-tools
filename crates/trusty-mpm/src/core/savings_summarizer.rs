@@ -15,7 +15,7 @@
 //! Rows carry only numbers and opaque ids, never a path, title or text.
 //! Test: `savings_summarizer_tests.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -291,11 +291,15 @@ pub fn build_row(m: &BuildMeasure<'_>) -> Result<SummarizerRow, SummarizerRowErr
 /// What: under the same `with_exclusive_lock` as `append_row_once`, checks the
 /// row's key (`read_id` for a read, `doc_version` for a build) against the key
 /// index beside the ledger, never the ledger itself (see [`keys`]). On a miss
-/// it appends the key, then the row. A crash between the two loses the row
-/// and never counts it twice. An unreadable index or ledger writes nothing
-/// and returns [`AppendOnce::LedgerUnreadable`]; an id that is not opaque is
-/// an `InvalidInput` error. Not reentrant: it takes the ledger lock.
-/// Test: `a_retried_read_id_is_written_once`,
+/// it appends the row, then the key. A row that fails to append writes no key
+/// and returns the error, so a retry can record it. A crash between the two
+/// leaves a row with no key; the retry writes it again and
+/// [`fold_summarizer`] counts it once. An unreadable index or ledger writes
+/// nothing and returns [`AppendOnce::LedgerUnreadable`]; an id that is not
+/// opaque is an `InvalidInput` error. Not reentrant: it takes the ledger lock.
+/// Test: `a_failed_row_append_writes_no_key_and_a_retry_records_the_row`,
+/// `a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged`,
+/// `a_retried_read_id_is_written_once`,
 /// `a_second_build_of_one_doc_version_is_written_once`,
 /// `record_once_skips_an_unreadable_ledger`,
 /// `record_once_skips_an_unreadable_key_index`,
@@ -331,8 +335,10 @@ fn record_once_locked(
         tracing::debug!(kind = ?row.kind, "summarizer row already recorded; appending nothing");
         return Ok(AppendOnce::AlreadyPresent);
     }
-    keys::append(index, key)?;
+    // #13629: row first, then key — a failure or crash between them may
+    // duplicate a row (the fold counts it once) but never loses one.
     append_row(ledger, row)?;
+    keys::append(index, key)?;
     Ok(AppendOnce::Appended)
 }
 
@@ -463,11 +469,20 @@ impl SummarizerReport {
 /// What: groups rows by `ts[..10]`, keeps the days in `days` order (newest
 /// first in `tm savings status`), and sums the same accepted rows into the
 /// total. A row whose signs contradict its kind is skipped with a `warn!`.
-/// Test: `fixture_net_is_signed_in_total_and_per_day`.
+/// Each `read_id` and each build `doc_version` counts once, the first row in
+/// file order, whatever its day; a later row with the same key is a retry
+/// after a crash between row and key (see [`record_once`]).
+/// Test: `fixture_net_is_signed_in_total_and_per_day`,
+/// `a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged`.
 pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
     let mut by_day: BTreeMap<String, SummarizerNet> = BTreeMap::new();
     let mut total = SummarizerNet::default();
+    let mut seen: HashSet<String> = HashSet::new();
     for row in summarizer_rows(text) {
+        // #13629: a duplicate row from a crash before its key counts once.
+        if keys::key_of(&row).is_ok_and(|key| !seen.insert(key)) {
+            continue;
+        }
         let Some(day) = row
             .row
             .ts
