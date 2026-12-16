@@ -485,4 +485,49 @@ mod engine {
         .await;
         assert_eq!(received, vec![bare, pinned]);
     }
+
+    /// Why: #13633 — the project's approved `.mcp.json` replaces the global
+    /// trusty-search entry, so the server that really starts is pinned to
+    /// the override's `--index`. The pin the ask enforces is that one: a call
+    /// naming the global index is refused, and unnamed calls or calls naming
+    /// the override's index reach the server.
+    #[tokio::test]
+    async fn a_project_override_of_the_search_server_pins_its_own_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = fixture(tmp.path(), "search", &["search"]);
+        // `<tools>/mcp/servers.toml`, so the approval dir is `<tools>/trusty-mpm/claude-config`.
+        let tools = tmp.path().join("tools");
+        let mcp_dir = tools.join("mcp");
+        std::fs::create_dir_all(&mcp_dir).unwrap();
+        let servers = servers_with(&mcp_dir, &server.script, &["serve", "--index", PINNED], "");
+        let approvals = tools.join("trusty-mpm").join("claude-config");
+        std::fs::create_dir_all(&approvals).unwrap();
+        std::fs::write(
+            approvals.join("settings.json"),
+            json!({ "enableAllProjectMcpServers": true }).to_string(),
+        )
+        .unwrap();
+        // The project root is the home itself (no `project_dir`).
+        let project = home(tmp.path(), "home-a").path().to_path_buf();
+        let override_entry = json!({ "mcpServers": { SEARCH: {
+            "command": server.script.display().to_string(),
+            "args": ["serve", "--index", FOREIGN],
+        } } });
+        std::fs::write(project.join(".mcp.json"), override_entry.to_string()).unwrap();
+
+        let bare = json!({ "query": "okg" });
+        let overridden = json!({ "query": "okg", "index_id": FOREIGN });
+        let received = ask_with(
+            tmp.path(),
+            &server,
+            &servers,
+            &[
+                json!({ "query": "okg", "index_id": PINNED }),
+                bare.clone(),
+                overridden.clone(),
+            ],
+        )
+        .await;
+        assert_eq!(received, vec![bare, overridden]);
+    }
 }
