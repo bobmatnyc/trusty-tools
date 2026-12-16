@@ -396,3 +396,47 @@ fn handoff_status_reads_the_tm_session_state_only() {
         assert_eq!(call["arguments"]["lines"], 1, "{log}");
     }
 }
+
+/// Why: #12797 — `--result` for a key whose tc run ended without a result
+/// exits 3 from the real binary; the error escaping `ta handoff` applies
+/// must keep that status. A finished key still exits 0 with its result.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_result_exits_3_for_no_result_and_0_for_a_finished_key() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    let status = Arc::new(Mutex::new(json!({"id": "tc-sess-7", "status": "failed",
+        "result": {"status": "failed", "summary": "never shown"}})));
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let mock = StatusTcode {
+        methods: Arc::new(Mutex::new(Vec::new())),
+        status: Arc::clone(&status),
+    };
+    let router = Arc::new(RpcRouter::new().fallback(mock));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+    report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+
+    let ended = run(&["e2e", "--result", "k1"]);
+    let stderr = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(ended.status.code(), Some(3), "stderr: {stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&ended.stdout),
+        "no result\nstate: failed\n"
+    );
+    assert!(stderr.contains("no result"), "{stderr}");
+
+    *status.lock().expect("status") = json!({"id": "tc-sess-7", "status": "finished",
+        "result": {"status": "passed", "summary": "changed 2 files"}});
+    let done = run(&["e2e", "--result", "k1"]);
+    assert_eq!(done.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&done.stdout), "changed 2 files\n");
+    let _ = stop.send(());
+    server.await.expect("server");
+}
