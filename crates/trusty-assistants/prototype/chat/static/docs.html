@@ -82,10 +82,12 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     <div id="undo-bar" hidden><button type="button" class="btn btn-sm ask-undo" id="doc-undo">Undo last change</button></div>
     <div id="undo-notice" role="alert" hidden></div>
     <div id="blocks" aria-label="Document blocks"></div>
+    <div id="doc-ask">
     <h2 class="mono">Ask about the whole document (adds blocks at the end)</h2>
     <textarea id="doc-prompt" class="textarea" rows="2" aria-label="Prompt for the whole document"></textarea>
     <div class="row"><button type="button" class="btn btn-sm btn-primary" id="doc-prompt-send">Ask</button></div>
     <div id="doc-prompt-result" class="block-panel"></div>
+    </div>
   </section>
 </main>
 <div id="doc-status" role="status"></div>
@@ -163,12 +165,29 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
   function show(doc) {
     st.doc = doc; st.editing = null; dropEditor($("blocks"));
     lazy?.destroy(); lazy = null;
-    $("doc-area").hidden = false;
+    $("doc-area").hidden = $("doc-ask").hidden = false;
     $("doc-title").textContent = rootName(doc.root) + " / " + doc.path;
     $("blocks").replaceChildren(...doc.blocks.map(blockEl));
     if (doc.blocks.length) md().then((m) => { if (m && st.doc === doc && !lazy) readViews(m); });
   }
+  const isTex = (p) => /\.tex$/.test(p);
+  // A .tex file: its source, read-only, as text in monospace. No typesetting, no edit, no Ask.
+  async function openTex(root, path) {
+    let r = null, t = "";
+    try { r = await fetch("/api/docs/read" + q(root, path)); t = await r.text(); } catch (e) { t = String(e); }
+    if (!r || !r.ok) { try { t = JSON.parse(t).error; } catch (e) {} say("open failed: " + t); return false; }
+    st.root = root; st.path = path; st.doc = null; dropEditor($("blocks")); lazy?.destroy(); lazy = null;
+    $("doc-area").hidden = false; $("undo-bar").hidden = $("doc-ask").hidden = true; undoNote({});
+    $("doc-title").textContent = rootName(root) + " / " + path + " (read-only)";
+    const w = el("div", "block kind-code tex-source");
+    w.append(el("pre", "block-body", t));
+    $("blocks").replaceChildren(w);
+    history.replaceState(null, "", "/docs" + q(root, path));
+    say("opened " + path);
+    return true;
+  }
   async function openDoc(root, path) {
+    if (isTex(path)) return openTex(root, path);
     const r = await req("/api/docs/blocks" + q(root, path));
     if (!r.ok) { say("open failed: " + r.body.error); return false; }
     st.root = root; st.path = path; $("undo-bar").hidden = true; undoNote({});
@@ -180,6 +199,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
   }
   async function reload() {
     if (st.root === null) return;
+    if (isTex(st.path)) { openTex(st.root, st.path); return; }
     const r = await req("/api/docs/blocks" + q(st.root, st.path));
     if (r.ok) show(r.body); else say("reload failed: " + r.body.error);
   }
@@ -327,7 +347,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     $("pick-up").disabled = !path;
     const r = await req("/api/docs/list" + q(root, path));
     if (!r.ok) { $("pick-list").replaceChildren(); say("folder list failed: " + r.body.error); return; }
-    const items = r.body.entries.filter((e) => e.dir || (st.pick.mode === "open" && e.name.endsWith(".md"))).map((e) => {
+    const items = r.body.entries.filter((e) => e.dir || (st.pick.mode === "open" && /\.(md|tex)$/.test(e.name))).map((e) => {
       const li = el("li"), sub = path ? path + "/" + e.name : e.name;
       li.append(button(e.dir ? e.name + "/" : e.name, "", e.dir ? () => pickList(root, sub)
         : async () => { if (await openDoc(root, sub)) $("pick-dialog").close(); }));
@@ -383,7 +403,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
       const r = await req("/api/docs/locate?file=" + encodeURIComponent(p.get("file")));
       if (r.ok) openDoc(r.body.root, r.body.path); else say("open failed: " + r.body.error);
     } else if (p.get("root") !== null && p.get("path")) openDoc(p.get("root"), p.get("path"));
-    else if (st.roots.length) openPicker("open"); // #12453: Artifacts opens on the root's folders and .md files
+    else if (st.roots.length) openPicker("open"); // #12453: Artifacts opens on the root's folders, .md and .tex files
   })();
 })();
 </script>
