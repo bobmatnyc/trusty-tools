@@ -190,8 +190,9 @@ async fn uds_tc_reads_a_managed_session_and_names_a_memory_refusal() {
             .await
             .expect_err("run refused"),
     ] {
-        let CallError::NotSent(text) = err else {
-            panic!("a refusal is NotSent: {err:?}");
+        let text = match err {
+            CallError::NotSent(text) => text,
+            other => panic!("a refusal is NotSent: {other:?}"),
         };
         assert!(text.starts_with("not dispatched:"), "{text}");
         assert!(text.contains("trusty-memory is unavailable"), "{text}");
