@@ -11,7 +11,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    AnnotatingViews, Refresher, StoreSteps, open_ledger, refresh_pass, transcript_base, unreadable,
+    AnnotatingViews, Refresher, StoreSteps, load_ledger, panic_hook, refresh_pass, transcript_base,
+    tree_problem,
 };
 use crate::FakeClock;
 use crate::dashboard::serve::annotate::{Annotator, MessageReader, MsgsDb, ReadError, StepReader};
@@ -21,6 +22,7 @@ use crate::dashboard::serve::{
 use crate::dashboard::store::py::{Options, PyStore};
 use crate::tasks::track::annotate::{Movement, MovementInputs};
 use crate::tasks::track::event_store::EventStore;
+use crate::tasks::track::token_ledger::TokenLedger;
 
 /// A 30 s bucket boundary.
 const NOW: f64 = 1_795_176_000.0;
@@ -469,9 +471,7 @@ fn decisions_poll_adds_no_tasks_db_read() {
 fn ledger(dir: &Path) -> super::SharedLedger {
     let base = dir.join("transcripts");
     std::fs::create_dir_all(&base).expect("transcripts");
-    let mut led = open_ledger(&base, Box::new(|| NOW))
-        .expect("lists")
-        .expect("present");
+    let mut led = TokenLedger::new(&base, None, Box::new(|| NOW));
     led.refresh(None);
     Arc::new(Mutex::new(led))
 }
@@ -536,21 +536,57 @@ fn ledger_rows_populate_the_tokens_block() {
 }
 
 #[test]
-fn open_ledger_tells_missing_from_unreadable() {
-    // #13508: Fail-Open Check. Missing is no ledger; a tree that cannot be
-    // listed is an error whose warn line names the path.
+fn tree_problem_tells_missing_from_unreadable() {
+    // #13508: Fail-Open Check. A missing tree is an empty one (Python's
+    // `discover` answers [] on OSError), so no warning; a tree that cannot
+    // be listed gets the warn line naming the path.
     let tmp = tempfile::tempdir().expect("tmp");
-    let missing = tmp.path().join("absent");
-    assert!(
-        open_ledger(&missing, Box::new(|| NOW))
-            .expect("missing")
-            .is_none()
+    assert_eq!(tree_problem(tmp.path()), None, "a listing tree");
+    assert_eq!(
+        tree_problem(&tmp.path().join("absent")),
+        None,
+        "a missing tree"
     );
     let file = tmp.path().join("not-a-dir");
     std::fs::write(&file, "x").expect("file");
-    let e = open_ledger(&file, Box::new(|| NOW)).expect_err("a file does not list");
-    let line = unreadable(&file, &e);
+    let line = tree_problem(&file).expect("a file does not list");
     assert!(line.contains(&file.display().to_string()), "{line}");
+}
+
+#[test]
+fn a_missing_tree_gives_the_zeroed_block_and_is_picked_up_later() {
+    // #13508: Python builds the ledger whenever `token_base` is set
+    // (dashboard-serve.py:1433), its `discover` answers [] for a missing
+    // tree (task_tokens.py:134-137) and `refresh` rediscovers while the list
+    // is empty (task_tokens.py:296), so the block is zeroed at first and the
+    // tree is read once it appears.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let base = tmp.path().join("transcripts");
+    let b = base.to_string_lossy().into_owned();
+    let env = move |k: &str| (k == "TRANSCRIPT_BASE").then(|| b.clone());
+    let (led, at) = load_ledger(&env, Arc::new(FakeClock::new(NOW))).expect("a ledger");
+    assert_eq!(at, base);
+    assert_eq!(
+        refresh_pass(&led, &base),
+        Ok(false),
+        "a missing tree is a good pass"
+    );
+    let (v, _, _) = views(tmp.path());
+    let v = v.with_tokens(Some(Arc::clone(&led)));
+    assert_eq!(tokens_of(&v)["turns"], json!(0), "the zeroed block");
+    assert!(tokens_of(&v).is_object());
+
+    let proj = base.join("proj");
+    std::fs::create_dir_all(&proj).expect("the tree appears");
+    let prompt = json!({"type": "user", "timestamp": "2026-11-20T11:50:00Z",
+                        "message": {"content": "Task: zz-T01"}});
+    let turn = json!({"type": "assistant", "timestamp": "2026-11-20T11:55:00Z",
+                      "message": {"id": "m1", "usage": {"input_tokens": 3, "output_tokens": 2}}});
+    std::fs::write(proj.join("sess1.jsonl"), line(&prompt) + &line(&turn)).expect("transcript");
+    assert_eq!(refresh_pass(&led, &base), Ok(false), "the next pass");
+    assert_eq!(turns(&led), 1, "the new tree was read");
+    // `movement` caches by the ledger generation, which the read moved.
+    assert_eq!(tokens_of(&v)["turns"], json!(1));
 }
 
 #[test]
@@ -579,7 +615,9 @@ fn line(v: &Value) -> String {
 
 /// The turns the ledger holds for `zz-T01`.
 fn turns(led: &super::SharedLedger) -> i64 {
-    let led = led.lock().expect("ledger");
+    let led = led
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     led.task_rows("zz-T01")
         .iter()
         .map(|(_, _, c)| c.get(5).copied().unwrap_or(0))
@@ -614,9 +652,7 @@ fn refresher_survives_a_bad_pass_and_recovers() {
                         "message": {"content": "Task: zz-T01"}});
     let first = line(&prompt) + &line(&turn("m1", "2026-11-20T11:55:00Z"));
     std::fs::write(&file, first).expect("transcript");
-    let led = open_ledger(&base, Box::new(|| NOW))
-        .expect("lists")
-        .expect("present");
+    let led = TokenLedger::new(&base, None, Box::new(|| NOW));
     let led: super::SharedLedger = Arc::new(Mutex::new(led));
     let pause = Duration::from_millis(20);
     let r = Refresher::spawn_every(&led, base.clone(), pause).expect("thread starts");
@@ -642,6 +678,38 @@ fn refresher_survives_a_bad_pass_and_recovers() {
     drop(f);
     eventually("the next good pass reads the new turn", || turns(&led) == 2);
     assert!(r.is_running());
+    drop(r);
+    assert_eq!(
+        Arc::strong_count(&led),
+        1,
+        "the stopped thread let go of the ledger"
+    );
+}
+
+#[test]
+fn refresher_survives_a_panicking_pass() {
+    // #13508: the first pass panics (the test hook, under the ledger lock,
+    // so the lock is poisoned too); the thread logs it and the next pass
+    // reads the transcript, as `_token_loop` survives any exception.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let base = tmp.path().join("transcripts");
+    let proj = base.join("proj");
+    std::fs::create_dir_all(&proj).expect("project dir");
+    let prompt = json!({"type": "user", "timestamp": "2026-11-20T11:50:00Z",
+                        "message": {"content": "Task: zz-T01"}});
+    let turn = json!({"type": "assistant", "timestamp": "2026-11-20T11:55:00Z",
+                      "message": {"id": "m1", "usage": {"input_tokens": 1, "output_tokens": 1}}});
+    std::fs::write(proj.join("sess1.jsonl"), line(&prompt) + &line(&turn)).expect("transcript");
+    let led: super::SharedLedger =
+        Arc::new(Mutex::new(TokenLedger::new(&base, None, Box::new(|| NOW))));
+    panic_hook::arm(&base);
+    let r = Refresher::spawn_every(&led, base.clone(), Duration::from_millis(20))
+        .expect("thread starts");
+    eventually("the next pass after the panic reads the turn", || {
+        turns(&led) == 1
+    });
+    assert!(!panic_hook::armed(&base), "the panic fired");
+    assert!(r.is_running(), "the panic did not end the thread");
     drop(r);
     assert_eq!(
         Arc::strong_count(&led),

@@ -474,7 +474,7 @@ pub fn production_views(
     );
     let (tasks_db, mpm_root) = (src.tasks_db.clone(), src.mpm_root.clone());
     // #13508: `movement.tokens` from the transcript ledger the Python server
-    // builds; a missing or unreadable one leaves `tokens: null`.
+    // builds; only an unresolvable transcript base leaves `tokens: null`.
     let tokens = load_ledger(&*src.env, Arc::clone(&src.clock));
     let live: Arc<dyn Views> = Arc::new(LiveViews::new(opts, src)?);
     let views = AnnotatingViews::open(live, opts, tasks_db, movement, mpm_root)?;

@@ -23,6 +23,7 @@
 // #12717: step 4, the production `Views` implementation and store-backed readers.
 
 use std::io;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -75,43 +76,35 @@ pub fn transcript_base(env: &dyn Fn(&str) -> Option<String>) -> Result<Option<Pa
     Ok(Some(TRANSCRIPT_REL.iter().fold(dir.path, |p, s| p.join(s))))
 }
 
-/// Why: a missing transcript tree is "no ledger" (`tokens: null`), but an
-/// unreadable one must be told apart from it (#13508).
-/// What: `Ok(None)` when `base` does not exist; `Ok(Some(ledger))` over
-/// `base` with no state file when it lists; the `read_dir` error otherwise.
-/// The ledger starts empty: rows arrive with its first refresh.
-/// Test: `open_ledger_tells_missing_from_unreadable`,
-/// `a_ledger_without_task_rows_gives_the_zeroed_block`.
-///
-/// # Errors
-/// `base` exists but cannot be listed (not a directory, no permission).
-pub fn open_ledger(
-    base: &Path,
-    clock: Box<dyn Fn() -> f64 + Send + Sync>,
-) -> io::Result<Option<TokenLedger>> {
+/// Why: Python builds its ledger whenever it has a transcript base, so a
+/// missing or unreadable tree still gives the zeroed block and is picked up
+/// on a later pass; an unreadable one must still be visible (#13508).
+/// What: `None` when `base` lists or does not exist (an empty tree: the
+/// ledger rediscovers it every pass while it has no files); otherwise the
+/// warn line naming `base` and the error.
+/// Test: `tree_problem_tells_missing_from_unreadable`,
+/// `a_missing_tree_gives_the_zeroed_block_and_is_picked_up_later`.
+fn tree_problem(base: &Path) -> Option<String> {
     match std::fs::read_dir(base) {
-        Ok(_) => Ok(Some(TokenLedger::new(base, None, clock))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+        Ok(_) => None,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!(
+            "dashboard-serve: token ledger {} unreadable: {e}",
+            base.display()
+        )),
     }
-}
-
-/// The warn line for a transcript tree that cannot be listed.
-fn unreadable(base: &Path, e: &io::Error) -> String {
-    format!(
-        "dashboard-serve: token ledger {} unreadable: {e}",
-        base.display()
-    )
 }
 
 /// Why: the production server needs the ledger the Python server builds,
 /// and a ledger problem must never fail the dashboard (#13508).
-/// What: [`transcript_base`] over `env`, then [`open_ledger`] with `clock`;
-/// the ledger and the base its [`Refresher`] checks. No base or a missing
-/// tree is `None` silently; an unresolvable base or an unreadable tree is
-/// `None` with one warn line naming it.
+/// What: [`transcript_base`] over `env`, then a ledger over it with `clock`
+/// and no state file, whatever the tree's state (`dashboard-serve.py`
+/// builds one whenever `token_base` is set); the ledger and the base its
+/// [`Refresher`] checks. No base is `None` (`tokens: null`); an unresolvable
+/// base is `None` with a warn line; an unreadable tree gives a ledger and a
+/// warn line naming it.
 /// Test: `production_views_annotate_with_the_token_ledger` (live_views/tests.rs),
-/// `open_ledger_tells_missing_from_unreadable`.
+/// `a_missing_tree_gives_the_zeroed_block_and_is_picked_up_later`.
 pub fn load_ledger(
     env: &dyn Fn(&str) -> Option<String>,
     clock: Arc<dyn Clock + Send + Sync>,
@@ -123,13 +116,12 @@ pub fn load_ledger(
             return None;
         }
     };
-    match open_ledger(&base, Box::new(move || clock.now_unix())) {
-        Ok(led) => led.map(|l| (Arc::new(Mutex::new(l)), base)),
-        Err(e) => {
-            tracing::warn!("{}", unreadable(&base, &e));
-            None
-        }
+    // #13508: Python's ledger exists over a missing or unreadable tree too.
+    if let Some(line) = tree_problem(&base) {
+        tracing::warn!("{line}");
     }
+    let led = TokenLedger::new(&base, None, Box::new(move || clock.now_unix()));
+    Some((Arc::new(Mutex::new(led)), base))
 }
 
 /// The refresher's stop flag and the condvar its pause waits on.
@@ -203,23 +195,81 @@ impl Drop for Refresher {
 /// One refresh slice: `Ok(true)` when it used its whole budget, `Err` with
 /// the warn line when `base` exists but cannot be listed.
 fn refresh_pass(ledger: &SharedLedger, base: &Path) -> Result<bool, String> {
-    if let Err(e) = std::fs::read_dir(base)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        return Err(unreadable(base, &e));
+    if let Some(line) = tree_problem(base) {
+        return Err(line);
     }
     let t0 = Instant::now();
-    ledger
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .refresh(Some(REFRESH_SLICE));
+    let mut led = ledger.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(test)]
+    panic_hook::fire(base);
+    led.refresh(Some(REFRESH_SLICE));
     Ok(t0.elapsed() > REFRESH_SLICE)
+}
+
+/// Why: Python's `_token_loop` survives any exception of a pass; a panic
+/// must not end the thread silently either (#13508).
+/// What: [`refresh_pass`] under `catch_unwind`; a panic is one error line
+/// naming `base` and the panic message, and the pass counts as a full one.
+/// Test: `refresher_survives_a_panicking_pass`.
+fn guarded_pass(ledger: &SharedLedger, base: &Path) -> Result<bool, String> {
+    std::panic::catch_unwind(AssertUnwindSafe(|| refresh_pass(ledger, base))).unwrap_or_else(
+        |payload| {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            tracing::error!(
+                "dashboard-serve: token ledger refresh of {} panicked: {msg}",
+                base.display()
+            );
+            Ok(false)
+        },
+    )
+}
+
+/// A `#[cfg(test)]` hook: the next pass over an armed base panics once.
+#[cfg(test)]
+pub(super) mod panic_hook {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    static ARMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    /// Arms one panic for the next pass over `base`.
+    pub fn arm(base: &Path) {
+        ARMED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(base.to_path_buf());
+    }
+
+    /// True while `base` is still armed.
+    pub fn armed(base: &Path) -> bool {
+        ARMED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|b| b == base)
+    }
+
+    /// Panics once when `base` is armed.
+    pub(super) fn fire(base: &Path) {
+        let hit = {
+            let mut a = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = a.len();
+            a.retain(|b| b != base);
+            a.len() != before
+        };
+        assert!(!hit, "test hook: forced refresh panic");
+    }
 }
 
 fn refresh_loop(ledger: &SharedLedger, base: &Path, stop: &StopSignal, pause: Duration) {
     let (flag, wake) = stop;
     while !*flag.lock().unwrap_or_else(PoisonError::into_inner) {
-        let wait = match refresh_pass(ledger, base) {
+        // #13508: a panicking pass is logged and the loop goes on.
+        let wait = match guarded_pass(ledger, base) {
             Ok(true) => CATCH_UP_PAUSE,
             Ok(false) => pause,
             Err(line) => {

@@ -62,8 +62,36 @@ fn env_for(base: &Path) -> EnvFn {
     Arc::new(move |k: &str| (k == "TRANSCRIPT_BASE").then(|| base.clone()))
 }
 
+/// #13508: a joined thread can stay in `/proc/self/task` briefly on Linux,
+/// so a count is read until it equals `want`, for up to [`STOP_BOUND`].
+fn threads_settle_at(want: usize) -> usize {
+    let deadline = Instant::now() + STOP_BOUND;
+    loop {
+        let n = threads();
+        if n == want || Instant::now() >= deadline {
+            return n;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The thread count once two reads 50 ms apart agree (at most [`STOP_BOUND`]).
+fn threads_settled() -> usize {
+    let deadline = Instant::now() + STOP_BOUND;
+    let mut last = threads();
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let n = threads();
+        if n == last || Instant::now() >= deadline {
+            return n;
+        }
+        last = n;
+    }
+}
+
 /// Starts the production server, checks its ledger thread runs, stops it,
-/// and fails when the stop takes longer than [`STOP_BOUND`].
+/// and fails when the stop takes longer than [`STOP_BOUND`] or (when
+/// `threads_before` is given) the thread count does not settle back.
 fn start_stop(dir: &Path, tree: &Path, base: &Path, threads_before: Option<usize>) {
     let mut src = sources(dir);
     src.env = env_for(base);
@@ -80,6 +108,9 @@ fn start_stop(dir: &Path, tree: &Path, base: &Path, threads_before: Option<usize
         "the server took {:?} to stop",
         t0.elapsed()
     );
+    if let Some(n) = threads_before {
+        assert_eq!(threads_settle_at(n), n, "the token-ledger thread is gone");
+    }
 }
 
 /// Why: the ledger thread is process lifecycle; a server that leaves it
@@ -115,11 +146,15 @@ fn token_ledger_thread_stops_with_the_server() {
     // (2) The production server, started and stopped twice after a warm-up.
     let tree = serve_tree(dir.path());
     start_stop(dir.path(), &tree, &base, None);
-    let (threads_before, fds_before) = (threads(), open_fds());
+    let (threads_before, fds_before) = (threads_settled(), open_fds());
     for _ in 0..2 {
         start_stop(dir.path(), &tree, &base, Some(threads_before));
     }
-    assert_eq!(threads(), threads_before, "no token-ledger thread is left");
+    assert_eq!(
+        threads_settle_at(threads_before),
+        threads_before,
+        "no token-ledger thread is left"
+    );
     let fds_after = open_fds();
     assert!(
         fds_after <= fds_before + TOLERANCE,
