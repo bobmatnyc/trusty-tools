@@ -12,15 +12,21 @@ mod approval_tests;
 // #12453 M22: the Architect target.
 mod architect_tests;
 mod args_tests;
+// #12797: `--cancel`, once, recorded before and after the call.
+mod cancel_tests;
 mod client_tests;
 // #13350: declining a pending proposal.
 mod decline_tests;
 mod flow_tests;
 mod ledger_tests;
+// #12797: the finished-handoff turn, once, recorded before and after the post.
+mod notify_tests;
 // #13004: the approval proof and the presence gate.
 mod proof_tests;
 // #13006: proof v2 — the binding, the transport and the published vectors.
 mod proof_v2_tests;
+// #12797: `--status` / `--result`, read-only.
+mod status_tests;
 // #13006: `ta handoff verify` and its nonce store.
 mod verify_cmd_tests;
 
@@ -286,7 +292,7 @@ impl TcClient for FakeTc {
 /// every `(sender, text)` it was sent, failed or not, and (#13006) the
 /// `proof` argument of each send in the same order.
 #[derive(Default)]
-pub(super) struct FakeArchitect {
+pub(crate) struct FakeArchitect {
     pub seen: Mutex<Vec<(String, String)>>,
     pub proofs: Mutex<Vec<Option<String>>>,
     pub fail: Mutex<VecDeque<CallError>>,

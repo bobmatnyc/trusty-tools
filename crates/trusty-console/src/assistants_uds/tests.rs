@@ -789,7 +789,13 @@ fn the_ledger_mirror_matches_the_source() {
         // #12453 R11: a resolution is a third record kind; the console reads it
         // and ignores it, since it serves dispatch state only.
         "    Resolved {\n        v: u32,\n        key: String,\n        at: String,\n        #[serde(default, skip_serializing_if = \"Option::is_none\")]\n        note: Option<String>,\n    },",
-        "Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,",
+        // #12797: J6 added `CancelIntent` and `Cancelled`, J7 `NotifyIntent` and
+        // `Notified`; the mirror parses each and serves none of them.
+        "    CancelIntent { v: u32, key: String, at: String },",
+        "    Cancelled { v: u32, key: String, at: String },",
+        "    NotifyIntent {\n        v: u32,\n        key: String,\n        at: String,\n        text: String,\n    },",
+        "    Notified { v: u32, key: String, at: String },",
+        "Self::Intent { v, .. }\n            | Self::Done { v, .. }\n            | Self::Resolved { v, .. }\n            | Self::CancelIntent { v, .. }\n            | Self::Cancelled { v, .. }\n            | Self::NotifyIntent { v, .. }\n            | Self::Notified { v, .. } => *v,",
         // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
         "let open = Outcome::OutcomeUnknown {",
         "A completion with no intent before it is\n    /// ignored.",

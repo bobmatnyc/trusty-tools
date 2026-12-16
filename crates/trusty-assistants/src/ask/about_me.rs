@@ -43,6 +43,7 @@ use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
 use super::threads::Origin;
 use super::tools::google_create::{DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME};
+use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use super::tools::{AskTools, build_registry_bound, is_read_only};
 use super::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 use crate::agents::FALLBACK_MODEL;
@@ -466,6 +467,8 @@ fn over_cap_body() -> String {
 fn listed_class(name: &str) -> Option<&'static str> {
     match name {
         PROPOSE_HANDOFF_TOOL_NAME => Some("proposes"),
+        // #12797: reads only, but the owner's handoffs; a read-only turn never holds it.
+        HANDOFF_STATUS_TOOL_NAME => Some("owner_read"),
         SEND_EMAIL_TOOL_NAME => Some("sends_after_approval"),
         // #12974: the private invite copy writes only after the owner's yes.
         COPY_TOOL_NAME => Some("writes_after_approval"),
@@ -552,6 +555,8 @@ pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Chat) => "chat",
         // #12975: the console's verified owner.
         Some(AskOrigin::ChatOwner) => "chat_owner",
+        // #12797: the plan runner's finished-handoff turn.
+        Some(AskOrigin::HandoffFinished) => "handoff_finished",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }

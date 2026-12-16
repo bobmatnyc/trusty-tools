@@ -258,7 +258,8 @@ pub(super) fn account_step<T: Tmux + ?Sized>(
 /// apart, the failing set's alerts (a rig that does not load or lists no
 /// gh accounts, an unresolved gh log dir, #12301).
 /// Test: `live_cycle_raises_gh_limit`, `live_cycle_raises_svc_error`,
-/// `live_cycle_raises_ids_low`, `host_step_errors_never_stop_the_cycle`,
+/// `live_cycle_raises_ids_low`, `shadow_cycle_raises_ids_low` (#11826: a
+/// dry run runs it too), `host_step_errors_never_stop_the_cycle`,
 /// `bad_rig_still_scans_refusals_and_alerts_once`,
 /// `no_rig_meters_nothing_and_alerts_once_per_cycle`,
 /// `rig_accounts_are_metered_in_rig_order`,

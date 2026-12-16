@@ -10,7 +10,10 @@
 //! `RunAtLoad`, `KeepAlive` on a failed exit, and the home, `PATH`,
 //! assistants root and (when set) ask data directory, which
 //! [`choose_root`] (#13141) and [`choose_data_dir`] take from the live ask
-//! agents' plists ([`ask_agent_roots`], [`ask_agent_data_dirs`]). [`install`] writes
+//! agents' plists ([`ask_agent_roots`], [`ask_agent_data_dirs`]). #12797:
+//! the installer's `TRUSTY_MPM_SOCKET`, when set, is written too; the tc
+//! socket has no variable of its own and follows the data directory and
+//! `HOME`. [`install`] writes
 //! the plist under `<home>/Library/LaunchAgents/` and nothing else; loading
 //! it is `super::load` (#13141), run by `install-agent --load`.
 //! Test: `super::tests::agent_tests` — the whole module;
@@ -230,6 +233,9 @@ pub struct AgentSpec {
     /// The ask daemons' data directory, when the installer's environment set
     /// one; the runner must reach the same sockets.
     pub data_dir: Option<PathBuf>,
+    /// #12797: the tm daemon socket, when the installer's environment set
+    /// `TRUSTY_MPM_SOCKET`; `tm serve --stdio` reads it.
+    pub tm_socket: Option<PathBuf>,
 }
 
 impl AgentSpec {
@@ -262,7 +268,8 @@ fn xml(text: &str) -> String {
 }
 
 /// The agent's plist.
-/// Test: `super::tests::agent_tests::the_plist_runs_ta_plan_run_and_restarts_on_failure`.
+/// Test: `super::tests::agent_tests::the_plist_runs_ta_plan_run_and_restarts_on_failure`,
+/// `super::tests::agent_tests::the_plist_carries_the_tm_socket_only_when_set`.
 pub fn render_plist(spec: &AgentSpec) -> String {
     render_unit_plist(spec, Unit::Plan)
 }
@@ -285,6 +292,15 @@ pub fn render_unit_plist(spec: &AgentSpec, unit: Unit) -> String {
         env.push_str(&format!(
             "    <key>{DATA_DIR_ENV}</key><string>{}</string>\n",
             s(dir)
+        ));
+    }
+    // #12797: the tm socket the installer named; the tc socket follows the
+    // data dir above, or `HOME`.
+    if let Some(socket) = &spec.tm_socket {
+        env.push_str(&format!(
+            "    <key>{}</key><string>{}</string>\n",
+            trusty_common::mpm_rpc::TRUSTY_MPM_SOCKET_ENV,
+            s(socket)
         ));
     }
     let logs = match unit {

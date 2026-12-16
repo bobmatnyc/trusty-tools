@@ -79,6 +79,10 @@ pub enum AskOrigin {
     /// The console's verified owner: an owner channel whose every grant
     /// needs a fresh presence proof at this Mac (`super::approval`).
     ChatOwner,
+    // #12797: posted by the plan runner when a keyed handoff finishes; its
+    // text is the target's output, so the turn reads only.
+    /// The plan runner reporting a finished handoff: not the owner.
+    HandoffFinished,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
@@ -93,7 +97,8 @@ impl AskOrigin {
     /// `cli` only for its configured tailnet owner login (trusty-console
     /// `owner_origin`, #12453), else `chat` (#13140).
     /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
-    /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_record_counts_as_an_owner_turn`.
+    /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_record_counts_as_an_owner_turn`,
+    /// `crate::handoff::tests::notify_tests::a_finished_turn_origin_grants_no_owner_scope`.
     pub fn is_owner_channel(origin: Option<Self>) -> bool {
         // #12453: fail closed; no other value, and no absent one, is the owner.
         matches!(origin, Some(Self::Cli | Self::ChatOwner))

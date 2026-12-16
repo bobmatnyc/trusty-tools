@@ -78,7 +78,7 @@ pub struct Config {
     /// context bar and the sessions the completion check reads (df-T7i P1b).
     pub il_schedule: PathBuf,
     /// `SELF_CLEAR_SUPPRESS`, else `<inbox>/wake-suppress`: while this marker
-    /// is fresh, self-clear waits for idle and no wake is typed (ar-T0c).
+    /// is fresh, self-clear waits for idle and no wake is typed.
     pub wake_suppress: PathBuf,
     /// `PM_WAKE_ALERT`, else `<inbox>/pm-wake-alert.json`: the failed-wake
     /// record the Architect's hook reads (D39).
@@ -382,16 +382,16 @@ mod tests {
     #[test]
     fn config_reads_env_once_like_the_prototype() -> Result<(), InstallPathsError> {
         let none = |_: &str| None;
-        let c = Config::from_env(Path::new("/arch"), Path::new("/home/u"), &none)?;
+        let c = Config::from_env(Path::new("/arch"), Path::new("/home/user"), &none)?;
         assert_eq!(c.inbox, Path::new("/arch/inbox"));
         assert_eq!(c.state(), Path::new("/arch/inbox/poll-state.json"));
         assert_eq!(
             c.sessions_dir,
-            Path::new("/home/u/.trusty-tools/trusty-mpm/claude-config/sessions")
+            Path::new("/home/user/.trusty-tools/trusty-mpm/claude-config/sessions")
         );
         assert_eq!(
             c.self_ctx_dir,
-            Path::new("/home/u/.trusty-tools/trusty-mpm/claude-config/projects/-arch")
+            Path::new("/home/user/.trusty-tools/trusty-mpm/claude-config/projects/-arch")
         );
         assert_eq!(
             (c.load_factor, c.self_ctx_threshold),

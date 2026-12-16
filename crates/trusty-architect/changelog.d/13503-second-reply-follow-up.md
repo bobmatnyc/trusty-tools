@@ -1,2 +1,0 @@
-Fixed
-- `trusty-architect-mcp reply` writes a second reply to the same message as a follow-up (`replied and acked <id> (follow-up)`) instead of refusing it with exit 1, matching `architect-mcp.py` since Architect `ed5ef9b910`. The same text again, compared with surrounding whitespace stripped, writes nothing and exits 0 with `already replied <id>: identical text, nothing written`; `--force` writes it anyway. The bad-id, short-text, unknown-id and unreadable-replies-file refusals still exit 1 (#13503).

@@ -29,6 +29,7 @@ use crate::argparse::{self, HELP, Opt, Parsed};
 use crate::classify::alerts::iso;
 use crate::poller::digest::pm_message_wakes;
 use crate::poller::pm_intake::field;
+use crate::poller::row_text::{line_text, render_kind, row_text};
 use crate::writers::{Outcome, outcome};
 
 /// The script's name in its usage and error lines.
@@ -174,7 +175,11 @@ fn since_cutoff(path: &Path, cutoff: f64) -> Vec<Map<String, Value>> {
 
 /// `build(msgs, since_label, show_all)`: the digest lines, head first.
 ///
-/// Test: `digest_matches_python_goldens`.
+/// One message is one line: its text and every sender field carry no
+/// control character and no `[`/`]` (#13300).
+/// Test: `digest_matches_python_goldens`,
+/// `build_renders_forged_panel_text_safely`,
+/// `build_one_message_is_one_line_without_control_characters`.
 pub fn build(msgs: &[Map<String, Value>], since_label: &str, show_all: bool) -> Vec<String> {
     let or = |s: String, d: &str| if s.is_empty() { d.to_owned() } else { s };
     let mut wakes = Vec::new();
@@ -182,28 +187,30 @@ pub fn build(msgs: &[Map<String, Value>], since_label: &str, show_all: bool) -> 
     let mut holds: Vec<((String, String), (usize, String))> = Vec::new();
     let mut held_n = 0;
     for m in msgs {
-        let s = or(field(m, "session"), "?");
+        // #13300: every sender field through `line_text` (one line, `[`/`]`
+        // as parens), the kind through `render_kind`, and an owner-panel row
+        // as its fixed tag line (`row_text`), as at Architect pin `68c0cfcddf`.
+        let s = line_text(&or(field(m, "session"), "?"));
         if pm_message_wakes(m) {
-            let mut bits = vec![or(field(m, "kind"), "?")];
+            let mut bits = vec![render_kind(m.get("kind"))];
             let pr = field(m, "pr");
             if !pr.is_empty() {
-                bits.push(format!("PR#{pr}"));
+                bits.push(line_text(&format!("PR#{pr}")));
             }
             let head = field(m, "head");
             if !head.is_empty() {
-                bits.push(head.chars().take(10).collect());
+                bits.push(line_text(&head).chars().take(10).collect());
             }
             wakes.push(format!(
                 "{s:<13} WAKE {}; {}",
                 bits.join(" "),
-                field(m, "text")
+                row_text(m, false)
             ));
             continue;
         }
         held_n += 1;
-        // A held message's kind is ack, progress or fyi: `str(kind)` is the kind.
-        let key = (s, field(m, "kind"));
-        let text = field(m, "text");
+        let key = (s, render_kind(m.get("kind")));
+        let text = row_text(m, false);
         match holds.iter_mut().find(|(k, _)| *k == key) {
             Some((_, (n, t))) => {
                 *n += 1;

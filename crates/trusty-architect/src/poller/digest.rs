@@ -22,6 +22,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::row_text::{line_text, render_kind, render_kind_str, row_text};
+use super::wake_render::field_or;
 use crate::classify::Alert;
 use crate::classify::alerts::{days_from_civil, iso};
 use crate::pystr::{is_digit, is_space, is_word};
@@ -286,40 +288,28 @@ fn parse_ts(text: &str) -> Option<f64> {
 /// `wake_digest(alerts, msgs, path)`: one `<session> <kind>: <text>` item per
 /// carried alert, then per held message, at most eight, then
 /// `+N more -> path`, joined with ` | `; `""` when there is nothing.
+/// Test: `wake_digest_renders_forged_panel_text_safely`,
+/// `wake_digest_alert_kind_is_rendered` (tests/render_13300.rs).
 pub fn wake_digest(alerts: &[WakeItem], msgs: &[Map<String, Value>], path: &Path) -> String {
-    let py_str = |v: Option<&Value>, none: &str| match v {
-        None | Some(Value::Null) => none.to_owned(),
-        Some(Value::String(s)) if s.is_empty() => none.to_owned(),
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Bool(false)) => none.to_owned(),
-        Some(other) => other.to_string(),
-    };
+    // #13300: every sender field is one line with no bracket (`line_text`),
+    // a kind outside `[a-z_-]{1,20}` is `kind?`, and an owner-panel row shows
+    // the fixed tag line instead of its text (Architect pin `68c0cfcddf`).
     let mut items: Vec<(String, String, String)> = alerts
         .iter()
         .map(|a| {
-            let s = a
-                .session
-                .clone()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "owner".to_owned());
-            let k = a
-                .kind
-                .clone()
-                .filter(|k| !k.is_empty())
-                .unwrap_or_else(|| "?".to_owned());
-            (s, k, a.detail.clone().unwrap_or_default())
+            let s = a.session.as_deref().filter(|s| !s.is_empty());
+            (
+                line_text(s.unwrap_or("owner")),
+                render_kind_str(a.kind.as_deref()),
+                line_text(a.detail.as_deref().unwrap_or_default()),
+            )
         })
         .collect();
     items.extend(msgs.iter().map(|m| {
-        let text = match m.get("text") {
-            None | Some(Value::Null) => String::new(),
-            Some(Value::String(s)) => s.clone(),
-            Some(other) => other.to_string(),
-        };
         (
-            py_str(m.get("session"), "?"),
-            py_str(m.get("kind"), "?"),
-            text,
+            line_text(&field_or(m, "session", "?")),
+            render_kind(m.get("kind")),
+            row_text(m, false),
         )
     }));
     let mut out: Vec<String> = items
@@ -349,17 +339,18 @@ fn flat(text: &str) -> String {
 
 /// `cap_wake(head, digest)`: `head | digest` on one line, at most
 /// [`WAKE_MAX_CHARS`] characters; the digest is cut with an ellipsis, and
-/// dropped when fewer than 20 characters of it would fit.
+/// dropped when fewer than 20 characters of it would fit. The digest goes
+/// through `line_text`, so its brackets show as parens and no control
+/// character is typed.
+/// Test: `cap_wake_strips_control_characters_from_the_digest`
+/// (tests/render_13300.rs), `cap_wake_matches_python_goldens`.
 pub fn cap_wake(head: &str, digest: &str) -> String {
     let room = WAKE_MAX_CHARS as i64 - head.chars().count() as i64 - 3;
     if digest.is_empty() || room < 20 {
         return head.to_owned();
     }
-    let digest = digest
-        .split(is_space)
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    // #13300: no sender control character reaches the pane (`line_text`).
+    let digest = line_text(digest);
     let room = room as usize;
     if digest.chars().count() <= room {
         format!("{head} | {digest}")

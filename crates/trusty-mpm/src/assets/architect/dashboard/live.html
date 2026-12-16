@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live - Architect Dashboard</title>
-<!-- Live view (IL ar-Te8). Served at /live by scripts/dashboard-serve.py; polls GET /api/harness (scripts/dashboard_harness.py) every 3 s.
+<!-- Live view. Served at /live by scripts/dashboard-serve.py; polls GET /api/harness (scripts/dashboard_harness.py) every 3 s.
      Shape = state, size = activity, pulses = new messages (out: dot Architect->PM, in: arrowhead PM->Architect, blocker: big oxblood). ?demo=1 plays synthetic data. Click a mark for text. -->
 <script>(function(){try{var t=localStorage.getItem("architect-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -36,7 +36,7 @@ main{flex:1;display:flex;flex-direction:column;min-width:0;padding:0}
 #live{position:relative;flex:1;min-height:340px}
 #scene{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:manipulation}
 #scene .node{cursor:pointer;outline:none}
-#scene .node>.body{pointer-events:all}   /* the body is fill:none, so without this only its 2.5px stroke took a click: the whole disc is the target (the owner 2026-10-25) */
+#scene .node>.body{pointer-events:all}   /* the body is fill:none, so without this only its 2.5px stroke took a click: the whole disc is the target */
 #scene .node:focus-visible .body{stroke:var(--focus);stroke-width:3}
 #scene .lbl{font:600 11px var(--font-mono);fill:var(--ink-2);text-anchor:middle;pointer-events:none}
 #scene .node.inact{opacity:.42;filter:grayscale(1) saturate(0)}
@@ -96,7 +96,7 @@ pre.dtext{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--
 #scene .pie-used{fill:color-mix(in srgb,var(--c) 60%,var(--mix-dark))}#scene .pie-rest{fill:color-mix(in srgb,var(--c) 50%,var(--mix-light))}
 #scene .pie-edge{fill:none;stroke:var(--ink-1);stroke-opacity:.45;stroke-width:1}
 #scene .alink{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
-/* session pie (the owner 2026-10-29): one slice per open task, radial progress fill in the task's palette colour (--pal-N via --pc) */
+/* session pie: one slice per open task, radial progress fill in the task's palette colour (--pal-N via --pc) */
 #sumcard{position:fixed;z-index:31;left:0;top:0;width:min(300px,calc(100vw - 16px));background:var(--surface-1);color:var(--ink-1);border:1px solid var(--line-strong);border-radius:var(--r-md);padding:8px 10px;font:var(--fs-xs)/1.4 var(--font-mono);box-shadow:var(--shadow-lg);pointer-events:none}
 #sumcard.pin{pointer-events:auto}
 #sumcard[hidden]{display:none}
@@ -121,7 +121,7 @@ pre.dtext{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--
 @media (prefers-reduced-motion:reduce){.lvspin{animation:none;border-top-color:var(--line)}}
 .drow .k{font:600 var(--fs-xs) var(--font-mono);line-height:18px;border:1px solid var(--ink-2);color:var(--ink-2);border-radius:var(--r-sm);padding:0 var(--sp-2);flex:none}
 .msg .k.tool{color:var(--ink-2)}.msg .k.stat{border-color:var(--st-slow)}
-/* focus mode (the owner 2026-10-24, ar-T07): the selected session takes the centre bubble; the Architect and its active siblings sit in a lower-left cluster; no panel or modal */
+/* focus mode: the selected session takes the centre bubble; the Architect and its active siblings sit in a lower-left cluster; no panel or modal */
 #focusbar{position:absolute;top:8px;left:8px;z-index:5;display:flex;gap:6px}#focusbar[hidden]{display:none}
 #scene .lbl.sib{fill:var(--ink-1)}
 #scene .lbl.hit{pointer-events:auto;cursor:pointer}#scene .lbl.hit:hover{text-decoration:underline}   /* cluster rows: the label is part of the click target */
@@ -132,7 +132,7 @@ html.narrow #scene .lbl.inact{font-size:10px}
 html.embed header{display:none}html.embed #side{top:0}
 @media (min-width:1000px){body.sideopen{padding-right:340px}}
 @media (max-width:700px){main{padding:8px 6px 40px}#drawer{top:6vh;border-left:0;border-top:1px solid var(--line);border-radius:var(--r-lg) var(--r-lg) 0 0}}
-/* Kiosk (the owner 2026-10-30): the map fills the viewport; the scene is panned and zoomed with a CSS transform so the page's own viewBox re-layout never resets the view. */
+/* Kiosk: the map fills the viewport; the scene is panned and zoomed with a CSS transform so the page's own viewBox re-layout never resets the view. */
 #live{overflow:hidden}
 #scene{transform-origin:0 0}
 #scene.pz{touch-action:none;cursor:grab}#scene.pz.drag{cursor:grabbing}
@@ -179,7 +179,7 @@ html.kiosk #khint{display:block;position:fixed;z-index:6;left:10px;bottom:8px;fo
 /* Live view. Data: GET /api/harness every POLL_MS (scripts/dashboard_harness.py). ?demo=1 feeds a synthetic snapshot instead.
    Model objects (HARNESSES, their agents, PMS) persist across polls so nodes ease instead of jumping. */
 const POLL_MS = 3000, WIN_S = 600;   /* activity window for sizing: messages in the last 10 min */
-const TOUR_HOLD_MS = [10000, 15000], TOUR_ARCH_MS = 5000, TOUR_SETTLE_MS = 700, TOUR_START_MS = 3000, TOUR_IDLE_MS = 60000;   /* kiosk auto-tour (the owner 2026-10-30): dwell on a session (random in range), dwell back on the Architect, pane open delay after the pan, first step, idle before it resumes after input */
+const TOUR_HOLD_MS = [10000, 15000], TOUR_ARCH_MS = 5000, TOUR_SETTLE_MS = 700, TOUR_START_MS = 3000, TOUR_IDLE_MS = 60000;   /* kiosk auto-tour: dwell on a session (random in range), dwell back on the Architect, pane open delay after the pan, first step, idle before it resumes after input */
 const DEMO = new URLSearchParams(location.search).get("demo") === "1";
 let FOCUS_Q = new URLSearchParams(location.search).get("focus");
 const HARNESSES = [];
@@ -260,9 +260,9 @@ function isParked(it) { return !!it && it.status === "open" && !!(it.parked && (
 /* ---------- constants ---------- */
 const TYPE_SHAPE = { "rust-engineer": "circle", "python-engineer": "circle", "typescript-engineer": "square", "code-critic": "diamond", research: "diamond", "code-analyzer": "diamond" };
 const TYPE_COLOR = { "rust-engineer": "var(--series-7)", "python-engineer": "var(--series-7)", "typescript-engineer": "var(--series-3)", research: "var(--series-4)", "code-critic": "var(--series-4)", "code-analyzer": "var(--series-4)" };
-/* agent base classes (the owner 2026-10-24): one icon per class, drawn centred in the subagent circle over the ctx pie. baseClass is pure and tested in node.
+/* agent base classes: one icon per class, drawn centred in the subagent circle over the ctx pie. baseClass is pure and tested in node.
    Icons: Lucide (https://lucide.dev), ISC License, Copyright (c) for Lucide Contributors and Cole Bemis 2013-2022 (Feather, MIT). Paths vendored inline,
-   24x24 viewBox, stroke-only, no runtime fetch (the owner 2026-10-25: ops looked like a light, not a gear).
+   24x24 viewBox, stroke-only, no runtime fetch (ops looked like a light, not a gear).
    Map: ops=settings, engineer=code, research=search, review=scan-eye, qa=flask-conical, documentation=file-text, ticketing=ticket,
    version-control=git-branch, security=shield, memory=database, other=bot. */
 const ICONS = {
@@ -292,7 +292,7 @@ function baseClass(type) {
   if (/(^|-)engineer$/.test(t)) return "engineer";
   return "other";
 }
-/* Four labels only (the owner 2026-10-25): working, waiting, paused, inactive. Shapes keep the finer ok/slow/stop/park cue. */
+/* Four labels only: working, waiting, paused, inactive. Shapes keep the finer ok/slow/stop/park cue. */
 const PSL = { ok: "working", slow: "working", stop: "waiting", park: "waiting", done: "inactive" };
 const ST4 = { working: 1, waiting: 1, paused: 1, inactive: 1 };
 const pmLabel = (h) => (ST4[h.st4] ? h.st4 : PSL[h.ps]);   /* a session's label comes from the server's `status`; shape stays from ps */
@@ -509,7 +509,7 @@ function paint(n, ps, t, r, spin, ctx) {
   if (ps === "slow") n.ring.setAttribute("transform", "rotate(" + spin + ")");
 }
 
-/* PM bubble (the owner 2026-10-24): fill = pie of the session's tasks (one task = solid), ring = context gauge.
+/* PM bubble: fill = pie of the session's tasks (one task = solid), ring = context gauge.
    Ring: an arc clockwise from 12 o'clock, 100% of the 250k window = one full lap, marked by a tick at 12. Bands 60 / 85 / 100% (--ctx-ok, --ctx-warn, --ctx-hot). Past 100% lap 1 stays --ctx-hot
    and a second lap draws as a thin ink stripe over it (up to 200%). Unknown context = the grey track only. */
 const TSK_C = { open: "var(--task-open)", blocked: "var(--task-blocked)", done: "var(--task-done)", factory: "var(--task-factory)" }, TSK_ORDER = ["blocked", "open", "factory", "done"], TSK_L = { open: "open", blocked: "blocked", done: "done", factory: "factory (standing)" }, PIE_MAX = 6;
@@ -541,7 +541,7 @@ function addGauge(n) {
   n.r2 = el("path", { fill: "none", stroke: "var(--ink-1)", "pointer-events": "none" }, g);
   n.rk = el("line", { class: "gtick", stroke: "var(--ink-1)", "stroke-width": "2", "pointer-events": "none" }, g);
 }
-/* context ring on a node: raw = ctx / bar (0..2), null = unknown (grey track only); shared by PM bubbles and the Architect hub (the owner 2026-10-24) */
+/* context ring on a node: raw = ctx / bar (0..2), null = unknown (grey track only); shared by PM bubbles and the Architect hub */
 function paintGauge(n, r, raw) {
   const gl = gaugeLaps(raw), rr = r + (r < 14 ? 2.5 : 3.5), sw = r < 14 ? 3 : 4.5, k2 = Math.round(rr * 2) + ":" + (raw == null ? "n" : Math.round(raw * 100));
   if (n.gKey !== k2) {
@@ -571,7 +571,7 @@ function paintPM(p, spin) {
   paintGauge(n, r, ctxRaw(h.ctx));
 }
 
-/* ---------- task slices, progress width, summary card (the owner 2026-10-29, ar-G01) ----------
+/* ---------- task slices, progress width, summary card ----------
    A session pie has one slice per open task of that session (sorted by task id, clockwise from 12). Each task has one colour of the 12-colour palette (--pal-1..12 in tokens.css),
    chosen by a hash of the task id; inside one pie no two slices share a colour while the pie has 12 or fewer, and neighbours never do beyond that.
    Progress is the radial width of the fill: a faint core at 0%, the filled radius growing to the rim near 100%. No number is printed in the pie; the summary card carries it.
@@ -835,7 +835,7 @@ function ingest(snap) {
 }
 
 
-/* ---------- side panel: Events and Docs (ar-Tea) ---------- */
+/* ---------- side panel: Events and Docs ---------- */
 const side = { f: null, tab: "ev", snap: null };
 if (new URLSearchParams(location.search).get("embed") === "1") document.documentElement.classList.add("embed");
 const segsOf = (p) => String(p).split("/").map(encodeURIComponent).join("/");
@@ -886,7 +886,7 @@ function sideEvents(snap) {
 function diffHtml(t) {
   return t ? t.split("\n").map((l) => '<span class="' + (l.startsWith("+") && !l.startsWith("+++") ? "ad" : l.startsWith("-") && !l.startsWith("---") ? "rm" : l.startsWith("@@") ? "hk" : "") + '">' + esc(l) + "</span>").join("\n") : "(no textual change recorded)";
 }
-/* the owner 2026-10-25: one link per file opens one full-screen viewer (doc or code) with a Diff toggle; the per-row diff toggle is gone */
+/* one link per file opens one full-screen viewer (doc or code) with a Diff toggle; the per-row diff toggle is gone */
 const diffs = {};   /* doc id -> {text, err}: the latest change from /api/harness/diff */
 const VW = { id: null, diff: false, ret: null };
 function sideDocs(snap) {
@@ -965,7 +965,7 @@ function setSide(open) { $("side").hidden = !open; $("sopen").hidden = open; doc
 $("sidebtn").addEventListener("click", () => setSide($("side").hidden));
 $("sclose").addEventListener("click", () => setSide(false));
 $("sopen").addEventListener("click", () => setSide(true));
-setSide(false);   /* closed by default (ar-Tf2); a node or doc-glyph click opens it */
+setSide(false);   /* closed by default; a node or doc-glyph click opens it */
 
 /* ---------- polling ---------- */
 let demoSeq = 0;
@@ -981,12 +981,12 @@ function demoSnapshot() {
   const messages = [];
   if (demoSeq % 2) { const s = names[r(names.length)], inn = Math.random() < 0.5; messages.push({ ts: "", epoch: now, dir: inn ? "in" : "out", session: s, kind: inn ? (Math.random() < 0.3 ? "blocker" : "progress") : "relay", text: "Demo message " + demoSeq }); }
   demoMsgs.push(...messages); while (demoMsgs.length > 20) demoMsgs.shift();
-  const docs = [{ id: "demo1", path: "docs/briefs/demo.md", full: "docs/briefs/demo.md", title: "Demo brief", kind: "doc", agent: "", project: "demo", rel: "docs/briefs/demo.md", view: null, session: "tm-dogfood", tool: "Edit", ts: "", epoch: now - 120, n: 2 },
+  const docs = [{ id: "demo1", path: "notes/demo.md", full: "notes/demo.md", title: "Demo brief", kind: "doc", agent: "", project: "demo", rel: "notes/demo.md", view: null, session: "tm-dogfood", tool: "Edit", ts: "", epoch: now - 120, n: 2 },
     { id: "demo2", path: "src/demo.rs", full: "src/demo.rs", title: "demo.rs", kind: "code", agent: "d00", project: "demo", rel: "src/demo.rs", view: null, session: "tm-dogfood", tool: "Edit", ts: "", epoch: now - 60, n: 1 }];
-  return { epoch: now, architect: { ctx_k: 205 + (demoSeq % 20), approach_k: 220, bar_k: 250, tasks: [{ id: "ar-T01", title: "Demo task one", state: "open" }, { id: "ar-T02", title: "Demo task two", state: "open" }, { id: "ar-T03", title: "Demo task three", state: "open" }] }, sessions, messages: demoMsgs.slice(), docs, sources: { live: "ok", relays: "ok" } };
+  return { epoch: now, architect: { ctx_k: 205 + (demoSeq % 20), approach_k: 220, bar_k: 250, tasks: [{ id: "T01", title: "Demo task one", state: "open" }, { id: "T02", title: "Demo task two", state: "open" }, { id: "T03", title: "Demo task three", state: "open" }] }, sessions, messages: demoMsgs.slice(), docs, sources: { live: "ok", relays: "ok" } };
 }
 const demoMsgs = [];
-/* Loading state (the owner 2026-10-26): shown until the first snapshot is ingested; later failures only flip the conn tag. err = message, null = loaded. */
+/* Loading state: shown until the first snapshot is ingested; later failures only flip the conn tag. err = message, null = loaded. */
 let loaded = false;
 function loadState(err) {
   const el = $("lvload"); if (loaded) return;
@@ -994,7 +994,7 @@ function loadState(err) {
   el.classList.add("err"); el.setAttribute("aria-busy", "false"); $("lvmsg").textContent = "Live view unavailable (" + err + ")."; $("lvretry").hidden = false;
 }
 $("lvretry").addEventListener("click", () => { const el = $("lvload"); el.classList.remove("err"); el.setAttribute("aria-busy", "true"); $("lvmsg").textContent = "Loading live view\u2026"; $("lvretry").hidden = true; poll(); });
-let inflight = false;   /* one fetch at a time: a slow mobile link must not stack polls (11 piled up and dropped together, 2026-10-25) */
+let inflight = false;   /* one fetch at a time: a slow mobile link must not stack polls (11 piled up and dropped together) */
 const FETCH_TIMEOUT_MS = 30000;
 async function poll() {
   if (paused || inflight) return;
@@ -1019,7 +1019,7 @@ function fanOffset(rank, n, span) {
   const kmax = Math.ceil((n - 1) / 2), s = (span || Math.PI) / (kmax + 0.5), k = Math.ceil(rank / 2);
   return (rank % 2 ? 1 : -1) * k * s;
 }
-/* active fan (the owner 2026-10-29: "bubbles sorted by token usage, biggest at top"): like fanOffset (rank 0 at 12, ranks alternate right, left) but every rank gets its own
+/* active fan ("bubbles sorted by token usage, biggest at top"): like fanOffset (rank 0 at 12, ranks alternate right, left) but every rank gets its own
    angle step, so rank r sits strictly lower on screen than rank r-1: the two sides stagger and the sessions read top to bottom in size order. Same spacing per side as fanOffset. */
 function fanStagger(rank, n, span) {
   if (n < 2) return 0;
@@ -1048,7 +1048,7 @@ function clearLabel(px, py, th, d0, rr, nd, box) {
   for (let i = 0; i < 60; i++) { if (!hits(agentRect(px + d * Math.cos(th), py + d * Math.sin(th), rr, nd), box, 3)) break; d += 4; }
   return d;
 }
-/* Layout rule (the owner 2026-10-29: "biggest token usage in center, fan out by token usage"): the fan is ordered by h.tok1h, the snapshot's tokens_1h = output tokens in the last hour
+/* Layout rule ("biggest token usage in center, fan out by token usage"): the fan is ordered by h.tok1h, the snapshot's tokens_1h = output tokens in the last hour
    (the figure the details drawer prints as "out tokens / h"). The highest-token active session takes rank 0 (12 o'clock, the head of the fan, nearest the Architect at the centre);
    the rest follow in descending order, alternating right and left. Scores are bucketed in 10% steps and ties keep the previous order, so a pie moves only when its rank really changes. */
 const tokRank = (tok) => Math.round(Math.log((tok || 0) + 1) / Math.log(1.1));
@@ -1059,7 +1059,7 @@ function rankBy(list, score) {
   sorted.forEach((o, i) => { o.rk = i; });
   return sorted;
 }
-/* ---------- focus mode (the owner 2026-10-24, ar-T07) ----------
+/* ---------- focus mode ----------
    Click a session: it takes the centre bubble, drawn the way the Architect is in the default view (state ring, size by messages, ctx pie).
    Its subagents orbit it in place of sessions, circle area ~ tokens (agentSizes); their links, file icons and tool events work as before.
    The Architect and the other ACTIVE sessions shrink into a cluster at the lower left (click one to jump to it; the Architect returns to the fleet).
@@ -1076,7 +1076,7 @@ function clusterPlan(n, W, H, narrow, padL) {
   for (let i = 0; i < n; i++) out.push({ x: 26 + Math.floor(i / per) * CL_COL, y: H - 26 - (i % per) * CL_ROW });
   return out;
 }
-/* desktop (the owner 2026-10-25: "all other pms as left as possible, stacked by size, architect at the bottom"): item 0 = the Architect, always the bottom of
+/* desktop ("all other pms as left as possible, stacked by size, architect at the bottom"): item 0 = the Architect, always the bottom of
    column 0; items 1.. arrive largest first and stack top-down in size order against the left edge, each column bottom-aligned; a full column spills into the next one to the right. */
 function leftStack(n, H, padL) {   /* padL: scene units of letterbox left of the 800 x 600 viewBox, so the stack reaches the canvas's own left edge */
   const x0 = 26 - padL, cap = Math.max(3, padL >= 120 ? Math.floor((H - 52) / CL_ROW) + 1 : Math.floor(H * 0.4 / CL_ROW))   /* a stack taller than 40% of the scene only fits left of the orbit when the letterbox leaves room */, out = [{ x: x0, y: H - 26 }];
@@ -1093,7 +1093,7 @@ function orbitPlan(tasks, g, span) {
   tasks.forEach((t, i) => { const th = -Math.PI / 2 + fanOffset(i, tasks.length, span); o[t.id] = { x: g.cx + g.rx * Math.cos(th), y: g.cy + g.ry * Math.sin(th), r: sz[t.id].r, noData: sz[t.id].noData }; });
   return o;
 }
-/* subagent shown in focus: every listed one of the centred session, running, parked or done (the owner 2026-10-24: the PM-centred view must show its subagents);
+/* subagent shown in focus: every listed one of the centred session, running, parked or done (the PM-centred view must show its subagents);
    a state other than ok/slow/stop is drawn by paint() in its own (muted) colour */
 const isHl = (a) => !a.leaving;
 /* pure: positions for n spread inactive nodes on a W x H scene: rows along the bottom, row-major in rank order, ROW_DY apart so a label never meets the next row's node */
@@ -1171,7 +1171,7 @@ function draw(dt) {
   const hn = hub.node, hx0 = L.cx, hy0 = nar ? 34 : L.cy, hc = V ? V.cl[0] : { x: hx0, y: hy0 };
   hub.x = hx0 + (hc.x - hx0) * fz; hub.y = hy0 + (hc.y - hy0) * fz;
   hn.g.setAttribute("transform", "translate(" + hub.x + " " + hub.y + ")");
-  paint(hn, hub.st || "ok", "circle", hub.r, spin, null);   /* the same circle as every PM (the owner 2026-10-24) */
+  paint(hn, hub.st || "ok", "circle", hub.r, spin, null);   /* the same circle as every PM */
   paintPie(hn, hub.tasks, hub.r);   /* the same task pie as the PMs */
   paintGauge(hn, hub.r, hub.ctx == null ? null : Math.max(0, hub.ctx / hub.bar));   /* the Architect's own context band (snap.architect) */
   const hst = !!(V && fz > 0.5);   /* label beside the circle in the cluster; under it (centred) in the fleet view, phone included */
@@ -1223,7 +1223,7 @@ function draw(dt) {
     p.node.g.setAttribute("opacity", rec.toFixed(2)); p.lbl.setAttribute("opacity", rec.toFixed(2));
     [p.node.g, p.lbl].forEach((e) => { if (hideP) e.setAttribute("display", "none"); else e.removeAttribute("display"); });
     p.link.setAttribute("x1", isF ? hub.x : L.cx); p.link.setAttribute("y1", isF ? hub.y : L.cy);   /* the centred session keeps its spoke to the moved Architect */ p.link.setAttribute("x2", p.x); p.link.setAttribute("y2", p.y);
-    if (V && V.name !== h.name) { p.lo.setAttribute("display", "none"); p.li.setAttribute("display", "none"); } else lanes(p, !!V);   /* the centred session keeps its Architect lanes (the owner 2026-10-25) */
+    if (V && V.name !== h.name) { p.lo.setAttribute("display", "none"); p.li.setAttribute("display", "none"); } else lanes(p, !!V);   /* the centred session keeps its Architect lanes */
     if (p.ia && !nar) p.node.g.setAttribute("aria-expanded", String(SPREAD.open));
     if (doAria) p.node.g.setAttribute("aria-label", h.name + ", " + pmLabel(h) + ", " + running(h) + " agents running, " + p.cnt + " messages in the last 10 minutes. Open details");
     /* subagents: same fan around the PM; local "12" is outward, "6" faces the Architect */
@@ -1442,7 +1442,7 @@ if (new URLSearchParams(location.search).get("kiosk") === "1" || location.pathna
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && KIOSK.escFree) { KIOSK.escFree = false; setKiosk(false); } });
 }
-/* Kiosk auto-tour (the owner 2026-10-30): centre a random session, open its task card and agent drawer, hold, close, return to the Architect, repeat. Any input pauses it; it resumes after TOUR_IDLE_MS. The t key toggles it. */
+/* Kiosk auto-tour: centre a random session, open its task card and agent drawer, hold, close, return to the Architect, repeat. Any input pauses it; it resumes after TOUR_IDLE_MS. The t key toggles it. */
 const TOUR = { on: false, paused: false, timer: null, idle: null, last: null, open: null };
 const tourHasData = (p) => { const pr = progOf(p.h.name); return p.h.agents.some((a) => !a.leaving) || !!(pr && (pr.tasks > 0 || pr.slices.length)); };
 const tourVisible = (p) => p.node.g.getAttribute("display") !== "none" && p.node.g.getBoundingClientRect().width > 0;
@@ -1501,7 +1501,7 @@ document.addEventListener("click", outsideClose, true);
 document.addEventListener("click", (e) => { if (SPREAD.open && !e.target.closest(".node.inact")) SPREAD.open = false; });   /* a click anywhere else collapses the spread */
 $("fdetails").addEventListener("click", () => { if (FOC.name) openDrawer(FOC.name, null, "h:" + FOC.name); });
 $("pause").addEventListener("click", (e) => { paused = !paused; e.currentTarget.setAttribute("aria-pressed", paused); e.currentTarget.textContent = paused ? "Resume" : "Pause"; if (!paused) poll(); });
-/* Theme is set only in the dashboard settings panel (the owner 2026-10-23); this page follows the stored choice, also while open in the embed. */
+/* Theme is set only in the dashboard settings panel; this page follows the stored choice, also while open in the embed. */
 window.addEventListener("storage", (e) => { if (e.key !== "architect-theme") return; if (e.newValue === "light" || e.newValue === "dark") document.documentElement.setAttribute("data-theme", e.newValue); else document.documentElement.removeAttribute("data-theme"); });
 addEventListener("resize", layout);
 if (window.ResizeObserver) new ResizeObserver(layout).observe($("live"));   /* the graph re-lays out when the panel opens or the frame resizes */

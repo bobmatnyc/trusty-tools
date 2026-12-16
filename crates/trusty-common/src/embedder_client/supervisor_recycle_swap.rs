@@ -44,7 +44,8 @@ pub(crate) enum RecycleOutcome {
     /// The replacement failed to start; the old sidecar keeps serving.
     SpawnFailed(Arc<TrackedClient>),
     /// #9828: the old sidecar exited while the replacement was starting; its
-    /// exit is still in `child_slot` for the crash path to observe.
+    /// exit is still in `child_slot`. A crash goes to the crash path; a clean
+    /// exit stops supervision (kept per #13576; see its follow-up issue).
     OldExited(Arc<TrackedClient>),
     /// #10207: the old sidecar crossed the hard footprint limit while the
     /// replacement was starting; the replacement was abandoned and the
@@ -102,7 +103,8 @@ pub(crate) async fn perform_recycle(
                 trigger = trigger.as_str(),
                 old_pid,
                 "EmbedderSupervisor: sidecar exited while its recycle replacement was \
-                 starting — handing it to the crash path"
+                 starting — a crash restarts it; a clean exit stops supervision \
+                 (kept per #13576; see its follow-up issue)"
             );
             return RecycleOutcome::OldExited(old);
         }

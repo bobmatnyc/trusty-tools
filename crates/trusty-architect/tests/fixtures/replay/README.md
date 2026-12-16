@@ -889,7 +889,7 @@ $R replay $D/*.json -- <target>/debug/examples/replay_port questions_rc
 
 ## dashboard-db (#12029 P2g)
 
-133 runs of the frozen Python reference (architect commit `0fbbc81eed`),
+134 runs of the frozen Python reference (architect commit `0fbbc81eed`),
 recorded on 2026-11-28 with `--clock 1795784400` and replayed in
 `tests/replay_dashboard_db.rs` against `examples/replay_port.rs
 dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
@@ -899,6 +899,14 @@ from the freeze `2b2096bf06` scripts (#12294): `il_remind.footer_line` now
 cuts a note with `msg_limits.short` at 120 characters, so the 82-character
 sample note shows whole; only `stdout` changed. Recorded the same way as
 below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
+#12294: freeze `8f07e79e0f` refuses a decision, blocker or action with no
+title or no `summary`/`detail` (`check_item_text`). Thirteen recordings wrote one
+(`batch-ok`, `create-options-bad`, `create-options-not-list`, `create-subs-bad-rec`,
+`create-subs-dup`, `create-subs-empty`, `create-subs-ok`, `jsonl-batch`, `jsonl-set`,
+`set-allow-id`, `set-json-file`, `set-json-stdin`, `set-replace`); they were re-recorded from
+that freeze with a `summary` added to the written item, so each still reaches
+the rule it records. `validate-untitled` (new, same freeze) is `validate`'s
+store plus untitled open items, for the `open item has no title` warning.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the
@@ -907,7 +915,7 @@ sandbox root (the working directory): `dashboard_store.DEFAULT_ROOT` at
 `architect_config`'s default file at `local/architect.json`, `il_remind`'s
 ledger at `local/il` and the questions state at `inbox/questions-rc.json`;
 it sets argparse's program name to `dashboard-db.py` and changes none of the
-script's text. The 24 recordings that touch a schema seeded the frozen
+script's text. The 25 recordings that touch a schema seeded the frozen
 `schemas/dashboard`; that seed is kept once, verbatim, in
 `../dashboard-db/frozen-schemas.json` (with the list of recordings that use
 it), and `tests/replay_dashboard_db.rs` lays it back into each before the

@@ -2307,3 +2307,211 @@ async fn page_timing_keeps_the_lease_when_the_observer_times_out() {
     assert_eq!(again.get("ok"), Some(&Json::Bool(true)), "{}", wire(&again));
     broker.close().await;
 }
+
+/// #13580: a canary the worker left unredacted in a header, a Set-Cookie, a
+/// query value and a nested JSON body.
+const NET_CANARY: &str = "CANARY-13580-broker";
+
+/// #13580: one worker entry carrying [`NET_CANARY`] everywhere a secret can sit.
+fn net_entry() -> String {
+    let body = format!(r#"{{\"user\":{{\"profile\":{{\"api_token\":\"{NET_CANARY}\"}}}}}}"#);
+    format!(
+        r#"{{"target":"tab","method":"POST","url":"https://api.example.test/v1/plan?token={NET_CANARY}","resource_type":"XHR","status":200,"status_text":"OK","mime_type":"application/json","request_headers":{{"Authorization":"Bearer {NET_CANARY}","Content-Type":"application/json"}},"response_headers":{{"Set-Cookie":"sid={NET_CANARY}"}},"request_body":"{body}","response_body":null,"body_skipped":null,"body_truncated":false,"encoded_bytes":10,"started_ms":0,"duration_ms":5,"failed":null}}"#
+    )
+}
+
+/// #13580: a `page_capture_network` request writing to `out`.
+fn net_request(out: &Path, extra: &str) -> String {
+    let out = out.to_str().expect("utf-8");
+    format!(
+        r#"{{"op":"page_capture_network","lease":"{A_LEASE}","window_ms":100,"until":"window","include_bodies":true,"url_filter":"/v1/","out_path":"{out}","trace_id":"t-13580"{extra}}}"#
+    )
+}
+
+/// #13580 (DOC-97 4.8 as amended): the worker gets the settings without
+/// `out_path` or `trace_id`, its capture is pulled in a fetch batch, the
+/// broker redacts it again (the worker sent it unredacted), writes a 0600
+/// file, and the agent gets only the summary; no captured URL or header
+/// reaches the reply or the audit line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_capture_network_writes_a_redacted_file_and_returns_a_summary() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let out = state.join("cap.jsonl");
+    send_json(&mut a, &net_request(&out, "")).await;
+    let handle = "0123456789abcdef0123456789abcdef";
+    let start = format!(r#"{{"capture":"{handle}","entries":1,"truncated":false}}"#);
+    let cmd = answer(&mut worker, &start).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_capture_network")));
+    assert_eq!(cmd.get("out_path"), None, "the path stays in the broker");
+    assert_eq!(cmd.get("trace_id"), None);
+    assert_eq!(cmd.get("reload"), Some(&Json::Bool(false)));
+    let batch = format!(r#"{{"entries":[{}],"next":1}}"#, net_entry());
+    let fetch = answer(&mut worker, &batch).await;
+    assert_eq!(fetch.get("op"), Some(&Json::from("page_capture_fetch")));
+    assert_eq!(fetch.get("capture"), Some(&Json::from(handle)));
+    let reply = recv_json(&mut a).await;
+    let text = wire(&reply);
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{text}");
+    let keys: Vec<&str> = match &reply {
+        Json::Object(pairs) => pairs.iter().map(|(k, _)| k.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        keys,
+        ["ok", "path", "entries", "bytes", "truncated", "redactions"]
+    );
+    assert!(!text.contains("api.example.test") && !text.contains(NET_CANARY));
+    let file = fs::read_to_string(&out).expect("capture file");
+    assert!(!file.contains(NET_CANARY), "the broker wrote the canary");
+    assert_eq!(file.lines().count(), 1);
+    let mode = fs::metadata(&out).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    for k in ["headers", "query", "body_keys"] {
+        let n = reply.get("redactions").and_then(|r| r.get(k));
+        assert!(matches!(n, Some(Json::Int(n)) if *n > 0), "{k}: {text}");
+    }
+    let line = wire(&last_audit(state));
+    assert!(line.contains("page_capture_network"), "{line}");
+    assert!(
+        !line.contains(NET_CANARY) && !line.contains("/v1/plan"),
+        "{line}"
+    );
+    broker.close().await;
+}
+
+/// #13580 R5: one entry carrying a 2 MiB JSON body crosses the 1 MiB native
+/// frame as `part` replies; the broker sends each `offset` back, reassembles
+/// the entry and writes its body whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_capture_network_moves_a_two_mib_entry_in_parts() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let out = state.join("big.jsonl");
+    send_json(&mut a, &net_request(&out, "")).await;
+    let start = r#"{"capture":"0123456789abcdef0123456789abcdef","entries":1,"truncated":false}"#;
+    answer(&mut worker, start).await;
+    let rows = "r".repeat(2 * 1024 * 1024 - 12);
+    let mut entry = Json::parse(net_entry().as_bytes()).expect("entry");
+    entry.insert(
+        "response_body",
+        Json::from(format!(r#"{{"rows":"{rows}"}}"#).as_str()),
+    );
+    let text = wire(&entry);
+    let step = 600_000;
+    let mut at = 0;
+    while at < text.len() {
+        let end = (at + step).min(text.len());
+        let next = usize::from(end == text.len());
+        let reply = format!(
+            r#"{{"entries":[],"next":{next},"part":{},"part_end":{end},"part_total":{}}}"#,
+            wire(&Json::from(&text[at..end])),
+            text.len()
+        );
+        assert!(reply.len() < 1024 * 1024, "a part over the frame");
+        let fetch = answer(&mut worker, &reply).await;
+        assert_eq!(fetch.get("offset"), Some(&Json::Int(at as i64)));
+        at = end;
+    }
+    let reply = recv_json(&mut a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    let file = fs::read_to_string(&out).expect("capture file");
+    assert!(file.contains(&rows), "the 2 MiB body was not written whole");
+    assert!(!file.contains(NET_CANARY), "the broker wrote the canary");
+    broker.close().await;
+}
+
+/// #13580 C2: a capture that finished but whose result line cannot be written
+/// is an error, and an error leaves no file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_capture_network_leaves_no_file_when_the_result_line_fails() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let out = state.join("unrecorded.jsonl");
+    send_json(&mut a, &net_request(&out, "")).await;
+    let start = r#"{"capture":"0123456789abcdef0123456789abcdef","entries":1,"truncated":false}"#;
+    answer(&mut worker, start).await;
+    // The admitted line is written; make the log shared so the result line fails closed.
+    let log = state.join("audit.jsonl");
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).expect("chmod");
+    let batch = format!(r#"{{"entries":[{}],"next":1}}"#, net_entry());
+    answer(&mut worker, &batch).await;
+    let reply = recv_json(&mut a).await;
+    assert_ne!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    assert!(!out.exists(), "an unrecorded capture left its file");
+    broker.close().await;
+}
+
+/// #13580: a worker refusal (a busy debugger) or a malformed batch leaves no
+/// file, and an existing file is never overwritten; `include_bodies` without
+/// `url_filter` is refused before anything reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_capture_network_leaves_no_file_when_the_worker_refuses() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let out = state.join("busy.jsonl");
+    send_json(&mut a, &net_request(&out, "")).await;
+    refuse_next(
+        &mut worker,
+        "DebuggerBusy",
+        r#","tab":7,"holder":"unknown""#,
+    )
+    .await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        reply.get("error"),
+        Some(&Json::from("DebuggerBusy")),
+        "{}",
+        wire(&reply)
+    );
+    assert!(!out.exists(), "a refused capture left a file");
+    let bad = state.join("bad.jsonl");
+    send_json(&mut a, &net_request(&bad, "")).await;
+    let start = r#"{"capture":"0123456789abcdef0123456789abcdef","entries":1,"truncated":false}"#;
+    answer(&mut worker, start).await;
+    answer(&mut worker, r#"{"entries":[{"url":"https://api.example.test/v1/x","request_headers":"Cookie: x"}],"next":1}"#).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        reply.get("error"),
+        Some(&Json::from("BrowserRefused")),
+        "{}",
+        wire(&reply)
+    );
+    assert!(!bad.exists(), "a malformed batch left a partial file");
+    let kept = state.join("kept.jsonl");
+    fs::write(&kept, b"keep").expect("write");
+    send_json(&mut a, &net_request(&kept, "")).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        wire(&reply),
+        r#"{"ok":false,"error":"InvalidRequest","field":"out_path"}"#
+    );
+    assert_eq!(fs::read(&kept).expect("read"), b"keep");
+    let no_filter =
+        format!(r#"{{"op":"page_capture_network","lease":"{A_LEASE}","include_bodies":true}}"#);
+    send_json(&mut a, &no_filter).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        wire(&reply),
+        r#"{"ok":false,"error":"InvalidRequest","field":"url_filter"}"#
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "a refused capture reached the worker");
+    broker.close().await;
+}

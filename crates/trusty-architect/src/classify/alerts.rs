@@ -26,7 +26,7 @@ pub const IDLE_AFTER: f64 = 600.0;
 pub const CTX_WARN: u64 = 31;
 /// Context percent whose `ctx` alert carries the higher fingerprint.
 pub const CTX_HIGH: u64 = 35;
-/// Sessions idle by design: never an `idle` alert (ar-T63, df-T7i P1b).
+/// Sessions idle by design: never an `idle` alert (df-T7i P1b).
 pub const IDLE_EXEMPT_SESSIONS: [&str; 1] = ["tm-architect-questions"];
 /// Plan usage percent that raises the fleet-wide `plan-limit` alert.
 pub const PLAN_HIGH: u64 = 90;

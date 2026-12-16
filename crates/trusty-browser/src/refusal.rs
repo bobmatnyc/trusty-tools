@@ -301,6 +301,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     "NotTypable",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,
+    // #13580: a capture whose file could not be written; no file is left.
+    crate::pages_netcap::CAPTURE_WRITE_FAILED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`

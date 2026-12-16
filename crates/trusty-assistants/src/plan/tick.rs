@@ -15,8 +15,12 @@
 //! `failed`, so a failure is reported by the tick that ran it and never again.
 //! #12837: which due slot runs, and which are skipped, is
 //! [`super::catchup::decide`]. #12453: a plan deleted or paused after its
-//! claim is not posted; see [`tick_store_hooked`].
-//! Test: `super::tests::tick_tests` — the whole module.
+//! claim is not posted; see [`tick_store_hooked`]. #12797: after a home's
+//! slots, [`Poster::notify_finished`] posts one turn per newly finished
+//! keyed handoff (`crate::handoff::notify`); the tick holds no client that
+//! dispatches, cancels or sends.
+//! Test: `super::tests::tick_tests` — the whole module;
+//! `crate::handoff::tests::notify_tests` for the finished-handoff pass.
 
 use std::path::Path;
 
@@ -30,6 +34,7 @@ use super::store::{
 };
 use crate::ask::{Origin, ThreadRef};
 use crate::assistants::AssistantHome;
+use crate::handoff::notify::{FinishPoster, NotifyPass, TcFinishReader, notify_home};
 
 /// How long a fired, unsettled slot is taken to be in flight before a tick
 /// posts it again (a racing tick must not post it a second time).
@@ -65,12 +70,24 @@ pub trait Poster: Send + Sync {
     /// Post `text` to `assistant` in `thread`; the reply, or why it failed.
     async fn post(&self, assistant: &str, text: &str, thread: &ThreadRef)
     -> Result<String, String>;
+
+    /// Post one turn per newly finished keyed handoff of `home`, after its
+    /// plan slots. Nothing by default; [`DaemonPoster`] runs
+    /// [`notify_home`] (#12797).
+    /// Test: `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
+    async fn notify_finished(&self, _home: &AssistantHome) -> NotifyPass {
+        NotifyPass::default()
+    }
 }
 
 /// The real poster: `ask::daemon::post_to_thread` under the default root.
-/// Test: `tests/plan_cli.rs` (`tick_with_nothing_due_posts_nothing`).
+/// #12797: it also holds the finish reader, a tcode socket path; no client
+/// that dispatches, cancels or sends.
+/// Test: `tests/plan_cli.rs` (`tick_with_nothing_due_posts_nothing`),
+/// `crate::handoff::tests::notify_tests::the_tick_path_holds_no_send_route_and_no_credential`.
 pub struct DaemonPoster {
     launcher: crate::ask::daemon::DaemonLauncher,
+    finish: TcFinishReader,
 }
 
 impl DaemonPoster {
@@ -78,7 +95,23 @@ impl DaemonPoster {
     pub fn current_exe() -> Result<Self, PlanError> {
         let launcher = crate::ask::daemon::DaemonLauncher::current_exe()
             .map_err(|e| PlanError::Homes(e.to_string()))?;
-        Ok(Self { launcher })
+        Ok(Self {
+            launcher,
+            finish: TcFinishReader::shared(),
+        })
+    }
+
+    /// Post `text` to `assistant` in `thread` as `origin`.
+    async fn post_as(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+        origin: crate::ask::AskOrigin,
+    ) -> Result<String, String> {
+        crate::ask::daemon::post_to_thread(None, assistant, text, thread, origin, &self.launcher)
+            .await
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -91,10 +124,29 @@ impl Poster for DaemonPoster {
         thread: &ThreadRef,
     ) -> Result<String, String> {
         // #12453: a scheduled turn is not the owner's.
-        let origin = crate::ask::AskOrigin::Plan;
-        crate::ask::daemon::post_to_thread(None, assistant, text, thread, origin, &self.launcher)
+        self.post_as(assistant, text, thread, crate::ask::AskOrigin::Plan)
             .await
-            .map_err(|e| e.to_string())
+    }
+
+    async fn notify_finished(&self, home: &AssistantHome) -> NotifyPass {
+        notify_home(home, &self.finish, self).await
+    }
+}
+
+#[async_trait::async_trait]
+impl FinishPoster for DaemonPoster {
+    async fn post_finished(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+    ) -> Result<String, String> {
+        // #12797: a finished handoff's turn is not the owner's and reads only.
+        let origin = crate::ask::AskOrigin::HandoffFinished;
+        let post = self.post_as(assistant, text, thread, origin);
+        tokio::time::timeout(POST_TIMEOUT, post)
+            .await
+            .unwrap_or_else(|_| Err(format!("no reply within {} s", POST_TIMEOUT.as_secs())))
     }
 }
 
@@ -131,6 +183,12 @@ pub struct TickReport {
     pub runs: Vec<RunOutcome>,
     /// One line per home whose store could not be used; the others still ran.
     pub errors: Vec<String>,
+    /// #12797: one line per finished handoff whose turn was posted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<String>,
+    /// #12797: one line per finished handoff left for the next tick.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handoff_errors: Vec<String>,
 }
 
 /// A claimed slot, ready to post.
@@ -382,8 +440,11 @@ async fn settle(
 }
 
 /// [`tick_store`] over every home; a home whose store fails is reported in
-/// [`TickReport::errors`] and the others still run.
-/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`.
+/// [`TickReport::errors`] and the others still run. #12797: then each
+/// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
+/// and [`TickReport::handoff_errors`].
+/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
 pub async fn tick_homes(
     homes: &[AssistantHome],
     poster: &dyn Poster,
@@ -396,6 +457,10 @@ pub async fn tick_homes(
             Ok(runs) => report.runs.extend(runs),
             Err(e) => report.errors.push(format!("{}: {e}", home.id())),
         }
+        // #12797: a finished handoff's turn, after the home's plan slots.
+        let finished = poster.notify_finished(home).await;
+        report.handoffs.extend(finished.posted);
+        report.handoff_errors.extend(finished.errors);
     }
     report
 }

@@ -52,8 +52,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #13300: the manifest adds sidePanel, the popup opens the Architect side panel (architect_panel.*), and
 /// worker.js carries its requests and replies over the native port through panel_link.js;
 /// #13486: timing.js holds the page_timing observer, which pages.js wires in and worker.js cancels when the
-/// link drops.
-const EMBEDDED_SIGNATURE: &str = "a5178c6c7f6b3100bd74de955639755f082778851e58c802fa151e2e67a5efa6";
+/// link drops;
+/// #13580: netcapture.js holds the page_capture_network capture, which pages.js wires in and worker.js
+/// cancels when the link drops, and (review round) its redaction mirrors the broker's.
+const EMBEDDED_SIGNATURE: &str = "29e27b8dd99a0b8af1b3d4e0de48b7422b453f2a62f9d418b2030d73e640db9f";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

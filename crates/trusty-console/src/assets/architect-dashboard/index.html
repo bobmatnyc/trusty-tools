@@ -17,7 +17,7 @@ header { position: relative; display: grid; gap: 4px; padding-block: 0 14px; }
 .brand { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; row-gap: 8px; padding-block: 4px 6px; }   /* title block left, controls right; wraps by container width (rules below) */
 .brand-id { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
 .hdr-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex: none; }
-/* Header icon buttons (the owner 2026-10-24): Live is a pulse icon and Menu a hamburger in the left column header, one component at every width (the hamburger lives in the left column header, not here). 40px base, 44px on touch via the rule below. */
+/* Header icon buttons: Live is a pulse icon and Menu a hamburger in the left column header, one component at every width (the hamburger lives in the left column header, not here). 40px base, 44px on touch via the rule below. */
 @media (max-width: 800px) { .brand-id { gap: 8px; } .mark { width: 36px; height: 36px; } .hdr-actions .ctl--icon { flex: none; } }
 .mark { flex: none; width: 44px; height: 44px; display: block; }
 .mark .chassis { fill: var(--accent); }
@@ -26,7 +26,7 @@ header { position: relative; display: grid; gap: 4px; padding-block: 0 14px; }
 .mark .face-stroke { stroke: var(--mark-face); }
 h1, h2 { font-family: var(--font-display); }
 h1 { flex: 0 1 auto; min-width: min-content; overflow-wrap: normal; word-break: normal; font-size: clamp(1.05rem, 0.75rem + 2.5cqi, var(--fs-xl)); font-weight: 700; margin: 0; text-wrap: balance; letter-spacing: 0.05em; text-transform: uppercase; line-height: 1.1; }
-/* Settings (the owner 2026-10-09): a gear icon at the header's top right opens the settings pane. The user state is a non-interactive badge on the separator line under the header (the owner 2026-10-09 16:31Z). */
+/* Settings: a gear icon at the header's top right opens the settings pane. The user state is a non-interactive badge on the separator line under the header. */
 .state-badge { --st: var(--ink-2); }   /* the shape is .ctl; the state shows as the dot colour only */
 .state-badge.st-active { --st: var(--st-ok); }
 .state-badge.st-remote { --st: var(--st-info); }
@@ -34,7 +34,7 @@ h1 { flex: 0 1 auto; min-width: min-content; overflow-wrap: normal; word-break: 
 .state-badge.st-sleeping { --st: var(--st-park); }
 .state-wrap { position: relative; justify-self: center; display: flex; flex-direction: column; align-items: center; }
 .state-wrap .err:empty { display: none; }
-/* Effective-state text is a tooltip on the badge (the owner 2026-10-29): hover, keyboard focus or tap. A dot in the effective state's colour shows when it differs from the setting. */
+/* Effective-state text is a tooltip on the badge: hover, keyboard focus or tap. A dot in the effective state's colour shows when it differs from the setting. */
 .state-tip { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 29; margin: 0; padding: 6px 10px; width: max-content; max-width: min(24rem, calc(100vw - 32px)); box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-1); color: var(--ink-1); box-shadow: var(--shadow); font-size: var(--fs-sm); visibility: hidden; pointer-events: none; }
 .state-wrap:hover .state-tip, .state-wrap:focus-within .state-tip { visibility: visible; }
 .state-wrap:has(.st-menu:not([hidden])) .state-tip { visibility: hidden; }
@@ -144,7 +144,7 @@ details[open] > summary > .chev::before { content: "▾"; }
 .item > summary .title { flex: 1 1 0; min-width: min(10rem, 100%); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item[open] > summary .title { white-space: normal; overflow: visible; }
 .item > summary .state, .item > summary .tok { flex: none; }
-.item > summary .chip { flex: 0 0 auto; white-space: nowrap; }   /* chips are short fixed labels and never truncate; reasons live in the body (the owner 2026-10-21) */
+.item > summary .chip { flex: 0 0 auto; white-space: nowrap; }   /* chips are short fixed labels and never truncate; reasons live in the body */
 .tok { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .chip.agents { color: var(--accent); border-color: var(--accent); }
 .item.done .title, .item.sess.paused .title, .item.sess.inactive .title { color: var(--ink-2); }
@@ -301,7 +301,7 @@ body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbin
 .mk:disabled { opacity: 0.55; cursor: default; }
 .specs-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: var(--fs-sm); color: var(--ink-2); }
 .specs-row a { color: var(--accent); overflow-wrap: anywhere; }
-/* 2026-10-26 the owner: "artifacts need an editor link" (ar-T74) */
+/* "artifacts need an editor link" */
 a.doc-edit { margin-left: 4px; padding: 2px 6px; font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--accent); text-decoration: none; white-space: nowrap; }
 a.doc-edit:hover { background: var(--accent-soft); }
 a.doc-edit:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -415,12 +415,12 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 @media (max-width: 440px) { .item > summary .gprog { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } .gbar { width: 5.5rem; } .gbar.effort { width: 7rem; } }
 @media (max-width: 640px) { .acct { grid-template-columns: minmax(0, 1fr); } }
 .chip.park-due { color: var(--st-slow-ink); border-color: var(--st-slow-ink); }
-/* Done, Architect Do and Won't Do share one size on every viewport (owner 2026-10-09). */
+/* Done, Architect Do and Won't Do share one size on every viewport. */
 .act-tools .act-btn { flex: 0 0 auto; width: auto; min-height: 32px; padding: 4px 12px; font-size: var(--fs-sm); }
 .act-btn { box-sizing: border-box; white-space: nowrap; flex: 0 0 9rem; width: 9rem; min-height: 36px; padding: 6px 12px; font-size: var(--fs-sm); text-align: center; }
 .goal-row.gparked .title { color: var(--ink-2); }
 .goal-row.gparked { opacity: 0.8; }
-/* One tidy action area per D and A (the owner 2026-10-26): row 1 the answer controls, row 2 .act-tools = one compact row of equal small buttons (brief, interactive, won't do, attach, "Park until" menu). */
+/* One tidy action area per D and A: row 1 the answer controls, row 2 .act-tools = one compact row of equal small buttons (brief, interactive, won't do, attach, "Park until" menu). */
 .act-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .act-tools > button, .act-tools > label.att-btn, .act-tools > details.park-menu > summary { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; width: auto; flex: 0 0 auto; margin: 0; padding: 4px 12px; font: inherit; font-size: var(--fs-sm); font-weight: 400; line-height: 1.2; white-space: nowrap; text-align: center; color: var(--ink-2); background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; list-style: none; }
 .act-tools > button:hover:not(:disabled), .act-tools > label.att-btn:hover, .act-tools > details.park-menu > summary:hover { border-color: var(--st-stop-ink); color: var(--st-stop-ink); }
@@ -527,7 +527,7 @@ button, summary, .opt { touch-action: manipulation; }
 /* Reduced motion: no transitions or smooth scrolling (the update pulse already switches to one static fade above) */
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition-duration: 0.01ms !important; } }
 
-/* Briefs and the Markdown reader (the owner 2026-10-11). Long text lives in docs/briefs/*.md; a field shows one paragraph and a Read/more button. */
+/* Briefs and the Markdown reader. Long text lives in brief Markdown files; a field shows one paragraph and a Read/more button. */
 .item.brief > summary { min-height: 40px; }
 .item.brief .chip.proj { color: var(--accent); border-color: var(--accent); }
 .chip.brief-chip { color: var(--accent); border-color: var(--accent); }
@@ -557,7 +557,7 @@ html.rd-lock, html.rd-lock body { overflow: hidden; }
 @media (min-width: 900px) { #reader.rd-listmode:not(.rd-full) .rd-panel { width: 380px; min-width: 320px; } #reader.rd-listmode .rd-grip { display: none; } }
 .rd-pop { font: inherit; font-weight: 600; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-0); color: var(--accent); cursor: pointer; }
 .rd-pop[hidden] { display: none; }
-#reader.rd-full .rd-pop { display: none; }   /* the owner 2026-10-23: no pop-out button in the full-window reader */
+#reader.rd-full .rd-pop { display: none; }   /* no pop-out button in the full-window reader */
 .rd-pop:focus-visible, .rd-grip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rd-back { font: inherit; font-weight: 600; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-0); color: var(--accent); cursor: pointer; }
 .rd-back[hidden] { display: none; }
@@ -566,7 +566,7 @@ html.rd-lock, html.rd-lock body { overflow: hidden; }
 .rd-list-bar input { flex: 1 1 12rem; min-height: 40px; font: inherit; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-0); color: var(--ink-1); }
 .rd-list-bar button { font: inherit; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); cursor: pointer; }
 .rd-list-bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.rd-list ul, .md .rd-list ul { list-style: none; margin: 0; padding: 0; }   /* .md ul (padding-left 1.5em) loads later and won the tie, indenting the rows ~24px (the owner 2026-10-28) */
+.rd-list ul, .md .rd-list ul { list-style: none; margin: 0; padding: 0; }   /* .md ul (padding-left 1.5em) loads later and won the tie, indenting the rows ~24px */
 .rd-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; text-align: left; font: inherit; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink-1); cursor: pointer; min-height: 44px; }
 .rd-row:hover { background: var(--accent-soft); }
 .rd-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -626,7 +626,7 @@ html.rd-lock, html.rd-lock body { overflow: hidden; }
 .md .md-note { color: var(--ink-2); }
 .md .md-err { color: var(--st-stop-ink); }
 .md .md-img { color: var(--ink-2); font-style: italic; }
-/* Copy controls in the brief reader (the owner 2026-10-26, ar-T73). A button at the top-right of each block, in a gutter so it never covers text; hover/focus reveals it where hover exists, touch widths show it small and faint. */
+/* Copy controls in the brief reader. A button at the top-right of each block, in a gutter so it never covers text; hover/focus reveals it where hover exists, touch widths show it small and faint. */
 .md .cp-blk { position: relative; padding-right: 30px; margin: 0 0 1em; }
 .md .cp-blk > :first-child { margin-top: 0; }
 .md .cp-blk > :not(.cp-btn) { margin-bottom: 0; }
@@ -659,18 +659,18 @@ html.rd-lock, html.rd-lock body { overflow: hidden; }
 /* Mode gate (GET /config.json): session mode hides what only the Architect page uses */
 html[data-mode="session"] [data-arch-only] { display: none !important; }
 
-/* 3-pane layout (the owner 2026-10-21): left nav (accordion), main pane (the existing sections, one category or subcategory at a time), right pane (the media library = the reader). Practices: docs/briefs/2026-10-21-dashboard-3pane-nav-practices.md */
+/* 3-pane layout: left nav (accordion), main pane (the existing sections, one category or subcategory at a time), right pane (the media library = the reader). */
 .wrap { max-width: 1480px; }
 .shell { display: grid; grid-template-columns: 241px minmax(0, 1fr); gap: 20px; align-items: start; }
 #main { min-width: 0; position: relative; }   /* no width cap: the section rules and row dividers span the pane */
-/* Live view uses the whole main area (the owner 2026-10-23 17:3xZ: "use all real estate available"): no width caps while Live is the active Visualize view; the frame fills the viewport height below the header. Graph and Treemap keep the capped column. */
+/* Live view uses the whole main area ("use all real estate available"): no width caps while Live is the active Visualize view; the frame fills the viewport height below the header. Graph and Treemap keep the capped column. */
 .viz-live-frame { display: block; width: 100%; height: calc(100vh - 118px); height: calc(100dvh - 118px); min-height: 420px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-0); }
 .wrap:has(#main[data-cat="visualize"][data-sub="live"]) { max-width: none; }
 #main[data-cat="visualize"][data-sub="live"] { max-width: none; }
 .wrap:has(#main[data-cat="visualize"][data-sub="live"]) { padding-bottom: 0; }
 .wrap:has(#main[data-cat="visualize"][data-sub="live"]) footer { display: none; }   /* the frame fills the viewport below the header: no footer under it, so the page does not scroll */
 @media (max-width: 600px) { .viz-live-frame { height: calc(100dvh - 130px); min-height: 360px; } }
-/* Processing overlay (the owner 2026-10-21 15:05Z): covers the main pane only, from a write's start until the re-render; shown after 150 ms so a fast write never flashes. */
+/* Processing overlay: covers the main pane only, from a write's start until the re-render; shown after 150 ms so a fast write never flashes. */
 #main-busy { position: absolute; inset: 0; z-index: 30; display: flex; align-items: flex-start; justify-content: center; background: color-mix(in srgb, var(--surface-0) 70%, transparent); border-radius: var(--r-lg); }
 #main-busy[hidden] { display: none; }
 .busy-box { position: sticky; top: 30vh; margin: 12vh 12px 0; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-size: var(--fs-md); background: var(--surface-1); color: var(--ink-1); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); }
@@ -683,7 +683,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 @keyframes busy-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .busy-spin { animation: none; border-top-color: var(--line); } }
 #main > .sec:not(.nv-on) { display: none; }
-/* Secrets nav (the owner 2026-10-24 09:2xZ): form and list of entered secrets, values never shown. Both modes. */
+/* Secrets nav: form and list of entered secrets, values never shown. Both modes. */
 #sec-secrets > summary { display: none; }
 #main[data-cat="secrets"] #main-tabs { display: none; }
 .sx-form { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 8px 12px; align-items: center; margin: 4px 0 16px; max-width: 44rem; }
@@ -699,7 +699,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .sx-tbl th { color: var(--ink-2); font-weight: 600; }
 .sx-tbl code { font-size: var(--fs-sm); }
 .sx-tbl button { font: inherit; font-size: var(--fs-sm); padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: transparent; color: var(--ink-1); cursor: pointer; }
-/* Table layout (the owner 2026-10-26): whole words only; short columns and the button never wrap; the table scrolls inside .sx-scroll. */
+/* Table layout: whole words only; short columns and the button never wrap; the table scrolls inside .sx-scroll. */
 .sx-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .sx-tbl th, .sx-tbl td { overflow-wrap: normal; word-break: normal; }
 .sx-tbl th { white-space: nowrap; }
@@ -709,7 +709,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .sx-tbl td:nth-child(5) { min-width: 16rem; }
 .sx-tbl th:nth-child(7), .sx-tbl td:nth-child(7) { text-align: right; font-variant-numeric: tabular-nums; }
 .sx-tbl button { white-space: nowrap; }
-/* Key list filter (the owner 2026-10-27): one text box over project, owner and key name, plus a scope select; stays one row at 375px. */
+/* Key list filter: one text box over project, owner and key name, plus a scope select; stays one row at 375px. */
 .sx-find { flex-wrap: nowrap; }
 .sx-find input[type="text"] { flex: 1 1 6rem; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); box-sizing: border-box; }
 .sx-find input[type="text"]:focus-visible, .sx-find select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -719,7 +719,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .sx-paste-text { width: 100%; max-width: 44rem; min-height: 8rem; font: inherit; font-family: var(--font-mono); padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); box-sizing: border-box; }
 #sx-paste-box { margin: 0 0 16px; }
 #sx-paste-box[hidden], .sx-form[hidden] { display: none; }
-/* CLI Profiles nav (the owner 2026-10-28): per-tool profiles with auth status, and the owner/project mappings; read-only. Status is a word plus a glyph, never colour alone. */
+/* CLI Profiles nav: per-tool profiles with auth status, and the owner/project mappings; read-only. Status is a word plus a glyph, never colour alone. */
 #sec-cliprof > summary { display: none; }
 #main[data-cat="cliprofiles"] #main-tabs { display: none; }
 .cp-tool { margin: 16px 0 4px; font-size: var(--fs-md); }
@@ -742,7 +742,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .sx-mode:focus-visible, .sx-file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sx-file { cursor: pointer; }
 #sx-paste-box .sx-bar select, #sx-paste-box .sx-bar button { font: inherit; }
-/* Target picker (the owner 2026-10-26): one filter + hierarchical list, shared by both tabs. */
+/* Target picker: one filter + hierarchical list, shared by both tabs. */
 .sx-pick { max-width: 44rem; margin: 4px 0 12px; }
 .sx-pick > label { display: block; color: var(--ink-2); font-size: var(--fs-sm); margin-bottom: 4px; }
 .sx-pick input[type="text"] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); width: 100%; box-sizing: border-box; min-width: 0; }
@@ -760,7 +760,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .sx-st-exists { font-weight: 600; }
 .sx-st-invalid, .sx-st-duplicate { color: var(--ink-2); text-decoration: line-through; }
 @media (max-width: 640px) { .sx-form { grid-template-columns: minmax(0, 1fr); } }
-/* Projects nav (the owner 2026-10-27 13:3xZ): one collapsible row per tm-registry project; read-only. Phone width: one column, long paths wrap. */
+/* Projects nav: one collapsible row per tm-registry project; read-only. Phone width: one column, long paths wrap. */
 #sec-projects > summary { display: none; }
 #main[data-cat="projects"] #main-tabs, #main[data-cat="worktrees"] #main-tabs { display: none; }
 .pj-bar { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
@@ -804,7 +804,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .pj-dt { margin: 0 0 4px; font-family: var(--font-mono); color: var(--accent); overflow-wrap: anywhere; }
 #pj-detail .pj-body { padding: 8px 0 12px; }
 @media (max-width: 640px) { .pj-body { grid-template-columns: minmax(0, 1fr); gap: 2px; } .pj-lab { margin-top: 8px; } }
-/* ar-Tb3: lifecycle buttons and plan panel */
+/* lifecycle buttons and plan panel */
 #pj-lc { border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; margin: 6px 0 12px; background: var(--surface-1); }
 #pj-lc ul { list-style: none; margin: 6px 0; padding: 0; }
 #pj-lc .lc-st { display: inline-block; min-width: 76px; color: var(--ink-3); }
@@ -813,7 +813,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 .nv-off { display: none !important; }
 .sub.nv-solo > summary { display: none; }
 .sub.nv-solo > .rows, .sub.nv-solo > .note, .sub.nv-solo > .err { margin-left: 0; }
-/* Left column (the owner 2026-10-24: "a properly collapsible column, move the icon to the column header. Main header is above the main pane"): #navcol holds its own header (the hamburger toggle) over the scrolling #nav. Desktop: collapses to a 56px rail that keeps the toggle, and the main pane widens. <= 840px: overlay drawer, opened from #nav-reopen at the top-left of the pane. The main header sits inside #pane, above #main. */
+/* Left column ("a properly collapsible column, move the icon to the column header. Main header is above the main pane"): #navcol holds its own header (the hamburger toggle) over the scrolling #nav. Desktop: collapses to a 56px rail that keeps the toggle, and the main pane widens. <= 840px: overlay drawer, opened from #nav-reopen at the top-left of the pane. The main header sits inside #pane, above #main. */
 #pane { min-width: 0; position: relative; }
 #navcol { position: sticky; top: 12px; max-height: calc(100vh - 24px); display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); }
 #navcol-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
@@ -839,8 +839,8 @@ header { container-type: inline-size; }
   body.nav-collapsed #main { max-width: 1240px; }
 }
 .nv-cat { border-bottom: 1px solid var(--line); }
-#nav-top { position: sticky; top: 0; z-index: 2; background: var(--surface-0); }   /* Collapse all and the search stay pinned while the sections scroll (the owner 2026-10-23 17:1xZ) */
-.cbar input[type="search"] { display: none; }   /* the search lives in the left column (the owner 2026-10-21 14:32Z) */
+#nav-top { position: sticky; top: 0; z-index: 2; background: var(--surface-0); }   /* Collapse all and the search stay pinned while the sections scroll */
+.cbar input[type="search"] { display: none; }   /* the search lives in the left column */
 .nv-search { position: relative; display: flex; align-items: center; margin: 6px 0 4px; }
 .nv-search input { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-sm); min-height: 38px; padding: 0 34px 0 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-0); color: var(--ink-1); }
 .nv-search input::-webkit-search-cancel-button { display: none; }
@@ -877,7 +877,7 @@ header { container-type: inline-size; }
 #nav-scrim { display: none; }
 .nv-link.nv-flat { min-height: 44px; padding: 4px 8px; font-family: var(--font-display); font-weight: 600; font-size: var(--fs-md); border-radius: 0; }
 .nv-flat .nv-caret-sp { flex: none; width: 1rem; }
-/* Visualize view (the owner 2026-10-21 14:56Z): Graph (stacked bars by goal) and Treemap (the owner 2026-10-23, replaces the tree: Task/Goal/Session toggle, area = output tokens). Series colours are the --series-1..7 tokens (validator runs P5 light and P6 dark in the design-system brief): one hue per goal, neutral for Other, hatched for Unattributed. */
+/* Visualize view: Graph (stacked bars by goal) and Treemap (replaces the tree: Task/Goal/Session toggle, area = output tokens). Series colours are the --series-1..7 tokens (validator runs P5 light and P6 dark in the design-system brief): one hue per goal, neutral for Other, hatched for Unattributed. */
 #sec-visualize > summary { display: none; }
 .viz-note { font-size: var(--fs-sm); color: var(--ink-2); margin: 4px 0 10px; }
 .viz-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; }
@@ -980,7 +980,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 .rd-act:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rd-stat { color: var(--ink-2); font-size: var(--fs-sm); }
 .rd-row .ty { font-family: var(--font-mono); font-size: var(--fs-xs); text-transform: uppercase; color: var(--accent); margin-right: 6px; }
-/* Main pane subcategories are tabs (the owner 2026-10-21 14:27Z), never accordion groups: sections and sub-blocks are forced open and cannot be collapsed. */
+/* Main pane subcategories are tabs, never accordion groups: sections and sub-blocks are forced open and cannot be collapsed. */
 #main-bar { position: sticky; top: 0; z-index: 6; margin: 0 0 12px; padding: 8px 0 12px; background: var(--surface-0); border-bottom: 1px solid var(--line); }
 .mb-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
 .mb-title { font-family: var(--font-display); font-size: var(--fs-xl); font-weight: 700; color: var(--ink-1); background: none; border: 0; padding: 0; cursor: pointer; letter-spacing: -0.005em; }
@@ -998,7 +998,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 #main-tabs button { font: inherit; font-size: var(--fs-sm); min-height: 38px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface-1); color: var(--ink-1); cursor: pointer; }
 #main-tabs button:hover { background: var(--accent-soft); }
 #main-tabs button[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-/* Visualize (the owner 2026-10-23 ~18:00Z: "we're wasting space. Tabs stay to right of 'Visualize'"): heading left, tabs inline after it, vertically centred, one line. The bar drops the tabs row and its gap (about 52px, taken back by the Live frame offset above); on a phone the tabs wrap below the heading. */
+/* Visualize ("we're wasting space. Tabs stay to right of 'Visualize'"): heading left, tabs inline after it, vertically centred, one line. The bar drops the tabs row and its gap (about 52px, taken back by the Live frame offset above); on a phone the tabs wrap below the heading. */
 #main[data-cat="visualize"] #main-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 0 8px; margin-bottom: 8px; }
 #main[data-cat="visualize"] .mb-top { margin: 0; align-items: center; }
 #main[data-cat="visualize"] .mb-sum, #main[data-cat="visualize"] .mb-actions { display: none; }
@@ -1113,7 +1113,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       </div>
       </div>
       <div class="hdr-actions">
-      <a class="ctl ctl--icon console-link" id="live-link" data-arch-only href="/live" aria-label="Live" title="Live fleet view: harnesses, subagents and message traffic (ar-Te8)"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12h4l3-8 6 16 3-8h4"/></svg></a>
+      <a class="ctl ctl--icon console-link" id="live-link" data-arch-only href="/live" aria-label="Live" title="Live fleet view: harnesses, subagents and message traffic"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12h4l3-8 6 16 3-8h4"/></svg></a>
       <a class="ctl console-link" data-arch-only href="http://127.0.0.1:7788/" target="trusty-console" aria-label="Trusty Console" title="Trusty Console"><span class="lbl">Trusty Console &#8599;</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
       <button type="button" class="ctl ctl--icon gear-btn" id="settings-btn" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
       </div>
@@ -1478,7 +1478,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </div>
 
 <script>
-/* Markdown reader (briefs). Why: long text lives in docs/briefs/*.md and opens here, not inline. What: window.DocReader.{open, openText, hashFor, route}.
+/* Markdown reader (briefs). Why: long text lives in brief Markdown files and opens here, not inline. What: window.DocReader.{open, openText, hashFor, route}.
    Renderer adapted from trusty-agents ui/src/lib/fileRendering.ts: marked (GFM) then DOMPurify with images, forms and styles forbidden, relative .md links kept for the reader.
    Libraries are vendored and served by the dashboard server (/vendor/...), loaded on first use; mermaid only when a document has a mermaid block, always securityLevel "strict". */
 (function () {
@@ -1499,7 +1499,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* BEGIN docHash */
   /* Pure. "#doc/<project>/<path>" with every segment encoded; parseDocHash is its inverse and returns null for anything else. */
   function docHash(project, path) { return "#doc/" + encodeURIComponent(project) + "/" + segs(path); }
-  /* 2026-10-26 the owner: "artifacts need an editor link" (ar-T74). "#edit/<project>/<path>" is the same route, opened straight into edit mode; parseDocHash returns edit:true for it. */
+  /* "artifacts need an editor link". "#edit/<project>/<path>" is the same route, opened straight into edit mode; parseDocHash returns edit:true for it. */
   function editHash(project, path) { return "#edit/" + encodeURIComponent(project) + "/" + segs(path); }
   function parseDocHash(hash) {
     const m = /^#?(doc|edit)\/([^/]+)\/(.+)$/.exec(hash || "");
@@ -1649,7 +1649,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (returnFocus && returnFocus.focus && document.contains(returnFocus)) try { returnFocus.focus({ preventScroll: true }); } catch (_) {}
     }
   }
-  /* Notion share state for the open doc (the owner Dc2 2026-10-21): banner under the bar, read-only Comments list under the text. All server text goes in by textContent. */
+  /* Notion share state for the open doc: banner under the bar, read-only Comments list under the text. All server text goes in by textContent. */
   const hhmm = (iso) => (iso ? String(iso).slice(11, 16) + "Z" : "");
   function syncReset() { $("rd-sync").hidden = true; $("rd-sync").replaceChildren(); $("rd-comments").hidden = true; $("rd-comments").replaceChildren(); }
   function syncBanner(j, pulledSince) {
@@ -1696,7 +1696,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (token !== seq) return;
     }
   }
-  /* Media library (the owner 2026-10-21 14:17Z): Briefs (GET /briefs), Diagrams and Images (GET /media?type=diagram,image) and PRs (the GitHub links the dashboard items cite, from window.libPRs, opened on GitHub in a new tab). Chips pick the type; the list has a filter box and two orderings (the owner 2026-10-22): Created (newest first, the default) and Last viewed (most recently opened first; rows never opened, and briefs and PRs, follow by created). The choice persists per browser; the viewed time is the `accessed` field of the media doc, written when a file opens in showMedia. A row opens in this panel with "← List" to come back. */
+  /* Media library: Briefs (GET /briefs), Diagrams and Images (GET /media?type=diagram,image) and PRs (the GitHub links the dashboard items cite, from window.libPRs, opened on GitHub in a new tab). Chips pick the type; the list has a filter box and two orderings: Created (newest first, the default) and Last viewed (most recently opened first; rows never opened, and briefs and PRs, follow by created). The choice persists per browser; the viewed time is the `accessed` field of the media doc, written when a file opens in showMedia. A row opens in this panel with "← List" to come back. */
   let fromList = false, libTab = "all", lib = { briefs: [], media: [], at: 0 };
   const SORT_KEY = "architect-library-sort";
   let libSort = "created"; try { if (localStorage.getItem(SORT_KEY) === "viewed") libSort = "viewed"; } catch (_) {}
@@ -1712,7 +1712,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (typeof viewActs === "function" && current && !current.list && !root.hidden) viewActs();   /* a fresh #doc window opens the viewer before the library loads; redo the media controls */
     return lib;
   }
-  /* Brief ids are MB + 4 hex (the owner 2026-10-28, D58); a stored legacy "Bxxxx" shows as MBxxxx without rewriting the registry. */
+  /* Brief ids are MB + 4 hex (D58); a stored legacy "Bxxxx" shows as MBxxxx without rewriting the registry. */
   const briefRef = (id) => (/^B[0-9a-f]{4}$/i.test(id) ? "M" + id : id);
   const rowRef = (r) => (r.type === "brief" && r.id ? briefRef(r.id) : r.id || refOf(r));
   const libRows = () => lib.briefs.concat(lib.media, prRows());
@@ -1747,7 +1747,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       bar.appendChild(b);
     });
     const ul = document.createElement("ul"), pager = document.createElement("div"); pager.className = "rd-pager"; pager.hidden = true;
-    const PAGE_N = 20; let pg = 0;   /* the owner 2026-10-28: the media pane is paged, 20 rows a page; a filter, tab or sort change returns to page 1 */
+    const PAGE_N = 20; let pg = 0;   /* the media pane is paged, 20 rows a page; a filter, tab or sort change returns to page 1 */
     const pgb = (label, aria, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.setAttribute("aria-label", aria); b.addEventListener("click", fn); return b; };
     const pgInfo = document.createElement("span"); pgInfo.setAttribute("aria-live", "polite");
     const pgPrev = pgb("Prev", "Previous page", () => { pg--; draw(); $("rd-scroll").scrollTop = 0; }), pgNext = pgb("Next", "Next page", () => { pg++; draw(); $("rd-scroll").scrollTop = 0; });
@@ -1775,7 +1775,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         if (!r.url && r.type !== "brief") li.className = "rd-item";
         const t = document.createElement("span"); t.className = "t";
         const ty = document.createElement("span"); ty.className = "ty"; ty.textContent = TYPE_LABEL[r.type] || r.type; t.append(ty);
-        const ref = rowRef(r);   /* B id on briefs, diagrams and images; a PR or issue shows its own ref (the owner 2026-10-27) */
+        const ref = rowRef(r);   /* B id on briefs, diagrams and images; a PR or issue shows its own ref */
         if (ref) { const ix = document.createElement("span"); ix.className = "id copy-id"; ix.textContent = ref; ix.title = "Copy id"; ix.addEventListener("click", (ev) => { ev.stopPropagation(); ev.preventDefault(); try { navigator.clipboard.writeText(ref).then(() => stat("Copied " + ref)); } catch (_) {} }); t.append(ix, document.createTextNode(" \u00b7 ")); }
         t.append(document.createTextNode(r.title));
         const d = document.createElement("span"); d.className = "d"; d.textContent = r.date || "";
@@ -1792,7 +1792,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     input.addEventListener("input", () => { q = input.value; pg = 0; draw(); });
     a.replaceChildren(wrap); draw();
   }
-  /* Copy and download controls for media items (the owner 2026-10-23, IL ar-Tdf). Rows and the open viewer share mediaActs(). Download: the original file by <a download> on /media-file; a mermaid block inside a .md file downloads as .mmd. Copy: raster images go to the clipboard as PNG (JPEG converted through a canvas); SVG and mermaid copy their source text; with no clipboard API the file URL is copied. Status text is announced through the #rd-stat live region. */
+  /* Copy and download controls for media items. Rows and the open viewer share mediaActs(). Download: the original file by <a download> on /media-file; a mermaid block inside a .md file downloads as .mmd. Copy: raster images go to the clipboard as PNG (JPEG converted through a canvas); SVG and mermaid copy their source text; with no clipboard API the file URL is copied. Status text is announced through the #rd-stat live region. */
   const extOf = (p) => ((/\.([A-Za-z0-9]+)$/.exec(p) || [])[1] || "").toLowerCase();
   const baseName = (p) => String(p).split("/").pop();
   const mediaUrl = (project, path) => "/media-file/" + encodeURIComponent(project) + "/" + segs(path);
@@ -1871,7 +1871,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const b = document.createElement("button"); b.type = "button"; b.className = "rd-act"; b.textContent = label; b.dataset.label = label; b.setAttribute("aria-label", aria);
     b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(b); }); return b;
   }
-  /* Archive (the owner 2026-10-26): moves the file to <media root>/archive/ on the server, frees the id and drops the row. Nothing is deleted. */
+  /* Archive: moves the file to <media root>/archive/ on the server, frees the id and drops the row. Nothing is deleted. */
   function archiveAct(r, redraw) {
     return mkAct("Archive", "Archive " + r.id + " " + (r.title || r.path) + ": move the file to the archive folder and free the id", async (b) => {
       b.disabled = true;
@@ -1901,7 +1901,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   async function showMedia(project, path, ext, title, token) {
     const mrow = lib.media.find((r) => r.project === project && r.path === path);
     if (mrow && mrow.id) {
-      const now = new Date().toISOString();   /* durable viewed time (the owner 2026-10-22): PATCH the media doc; the list updates at once, a failed write is only logged */
+      const now = new Date().toISOString();   /* durable viewed time: PATCH the media doc; the list updates at once, a failed write is only logged */
       mrow.accessed = now;
       fetch("/api/media/" + encodeURIComponent(mrow.id), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: { accessed: now } }) })
         .then((r) => { if (!r.ok) console.warn("media accessed not saved: HTTP " + r.status); }).catch((e) => console.warn("media accessed not saved", e));
@@ -1917,7 +1917,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       const res = await fetch(url, { cache: "no-store" });
       if (token !== seq) return;
       if (!res.ok) { say(title, "This file was not found, or it is not in an allowed docs folder.", "md-err"); return; }
-      if (ext === "json") {   /* the owner 2026-10-29: a data file (e.g. a Slack app manifest) shows as plain escaped text, never parsed or rendered; Copy and Download act on the raw file */
+      if (ext === "json") {   /* a data file (e.g. a Slack app manifest) shows as plain escaped text, never parsed or rendered; Copy and Download act on the raw file */
         const text = await res.text(); if (token !== seq) return;
         source = text; say(title, ""); const pre = document.createElement("pre"); pre.className = "md-json"; pre.textContent = text; $("rd-md").replaceChildren(pre); return;
       }
@@ -1925,13 +1925,13 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (token === seq) paint(title, source, project, path);
     } catch (e) { if (token === seq) say(title, "Could not load this file: " + e.message, "md-err"); }
   }
-  /* Durable MB id of the open brief or media file (the owner 2026-10-29): a chip in the header bar (click copies) and a line above the document title; nothing when the file has none. */
+  /* Durable MB id of the open brief or media file: a chip in the header bar (click copies) and a line above the document title; nothing when the file has none. */
   /* BEGIN docid */
   function docIdFor(l, project, path) {
     const r = (l.briefs || []).find((x) => x.project === project && x.path === path), m = (l.media || []).find((x) => x.project === project && x.path === path);
     return (r && r.brief_id) || (m && m.id) || "";
   }
-  /* Heading with the durable id before the title ("MB0be9 · T1c JIRA to Linear status"); no id, or a title that already starts with it, shows the title alone (the owner 2026-10-30). */
+  /* Heading with the durable id before the title ("MB0be9 · T1c JIRA to Linear status"); no id, or a title that already starts with it, shows the title alone. */
   function briefHeading(id, title) {
     const str = (v) => (v == null ? "" : String(v)), i = str(id).trim().replace(/^(B[0-9a-f]{4})$/i, "M$1"), t = str(title);   /* the reader scope has no txt() */
     return !i || t.indexOf(i) === 0 ? t : i + " \u00B7 " + t;
@@ -1988,7 +1988,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     copyDecorate(a); copyVis();
     renderMermaid(a, token);
   }
-  /* Copy controls (the owner 2026-10-26, ar-T73). Read mode only: the article is decorated after each paint, never the edit preview. Paragraph, quote, code and list blocks copy plain text; a table copies as Markdown text plus text/html (ClipboardItem where supported); Copy brief copies the Markdown source. navigator.clipboard first, then a textarea + execCommand for contexts without it. "Copied" goes to the #rd-stat polite region. */
+  /* Copy controls. Read mode only: the article is decorated after each paint, never the edit preview. Paragraph, quote, code and list blocks copy plain text; a table copies as Markdown text plus text/html (ClipboardItem where supported); Copy brief copies the Markdown source. navigator.clipboard first, then a textarea + execCommand for contexts without it. "Copied" goes to the #rd-stat polite region. */
   function cpButton(label) {
     const b = document.createElement("button"); b.type = "button"; b.className = "cp-btn"; b.setAttribute("aria-label", label); b.title = label;
     b.innerHTML = CP_ICON; return b;
@@ -2019,7 +2019,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     b.addEventListener("click", () => { const c = get(); copyDo(b, c.text, c.html); });
     el.replaceWith(w); w.append(el, b);
   }
-  /* the owner 2026-10-29: a fenced block inside a list or quote gets its own button that copies only that block's text; such a list or quote gets no whole-block button. */
+  /* a fenced block inside a list or quote gets its own button that copies only that block's text; such a list or quote gets no whole-block button. */
   function copyDecorate(a) {
     Array.from(a.children).forEach((el) => {
       const ok = /^(P|UL|OL|BLOCKQUOTE|PRE)$/.test(el.tagName) || el.classList.contains("tbl-wrap");
@@ -2059,7 +2059,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!ok) return;
     btn.classList.add("cp-ok"); clearTimeout(btn._cpT); btn._cpT = setTimeout(() => btn.classList.remove("cp-ok"), 1200);
   }
-  /* Edit mode (the owner 2026-10-26): a plain textarea over the open .md; PUT /doc/<project>/<path> {text, base_sha256}. A 409 keeps the typed text. Discard and reload confirm inline, never window.confirm. */
+  /* Edit mode: a plain textarea over the open .md; PUT /doc/<project>/<path> {text, base_sha256}. A 409 keeps the typed text. Discard and reload confirm inline, never window.confirm. */
   function editMsg(t, bad) { const m = $("rd-edit-msg"); m.textContent = t; m.classList.toggle("rd-bad", !!bad); }
   function editAsk(question, yesLabel, onYes) {
     const m = $("rd-edit-msg"); m.classList.remove("rd-bad"); m.replaceChildren(document.createTextNode(question + " "));
@@ -2209,7 +2209,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 <script>
 (function () {
   "use strict";
-  const SEEN_ENABLED = false;   /* disabled 2026-10-19 by the owner until the seen state is proven to mean what it says; flip to true to restore the Seen button, the attention frame and the meta/seen record */
+  const SEEN_ENABLED = false;   /* disabled until the seen state is proven to mean what it says; flip to true to restore the Seen button, the attention frame and the meta/seen record */
   /* BEGIN modeConfig */
   /* One page, two modes. GET /config.json {mode, title, briefs_base, storage_key} picks "architect" (the default, also when the file is absent: claude.ai artifact, older server) or "session" (one PM session's Intent Ledger). */
   const CFG = (function () {
@@ -2242,7 +2242,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const SESSION = CFG.mode === "session";
   document.documentElement.setAttribute("data-mode", CFG.mode);
   document.documentElement.setAttribute("data-tailnet", CFG.tailnet || "");   /* #10161: read by the reader's dashHosts */
-  /* Console link follows the access mode (the owner 2026-10-24): on the tailnet host the Trusty Console link is the tailnet console origin (https://<name>/, port 443), else http://127.0.0.1:7788/. The origin comes from /config.json (console, else derived from tailnet); no host name lives in the page. */
+  /* Console link follows the access mode: on the tailnet host the Trusty Console link is the tailnet console origin (https://<name>/, port 443), else http://127.0.0.1:7788/. The origin comes from /config.json (console, else derived from tailnet); no host name lives in the page. */
   function consoleHref(consoleOrigin, tailnet, host) {
     const th = String(tailnet || "").replace(/^https?:\/\//, "").replace(/[:\/].*$/, "");
     const co = consoleOrigin || (th ? "https://" + th + "/" : "");
@@ -2383,7 +2383,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return (a || 0) + " active · " + (p || 0) + " parked";
   }
   /* BEGIN linkSplit */
-  const BRIEFS_ABS = (typeof CFG === "object" && CFG.briefs_abs) || "/srv/architect/local/briefs/";
+  const BRIEFS_ABS = (typeof CFG === "object" && CFG.briefs_abs) || "/srv/repo/local/briefs/";
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
   /* Splits text into [{t, href?}]: briefs paths -> /files/local/briefs/..., https URLs -> themselves. Trailing . , ; : are not part of a link. */
   function linkSplit(text) {
@@ -2406,7 +2406,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END linkSplit */
   /* BEGIN docPaths */
-  /* the owner 2026-10-23: "always link to artifact, paths only for mouseover." A doc link shows its name; project/path is only the title. */
+  /* "always link to artifact, paths only for mouseover." A doc link shows its name; project/path is only the title. */
   const docName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "");
   const docSegsOk = (rel) => rel.split("/").every((x) => x && x.charAt(0) !== ".");
   /* Pure. "[http://127.0.0.1:7890/ | tailnet origin]#doc/<project>/<rel>", "/files/local/briefs/<rel>.md" -> {project, path}, else null. */
@@ -2440,7 +2440,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* END docPaths */
   const ARCH_ROOT = BRIEFS_ABS.replace(/local\/briefs\/$/, "");
   /* One doc link: visible text is the label or the file name, the title is project/path (the reader's click handler opens it on any origin). */
-  /* 2026-10-26 the owner: "artifacts need an editor link" (ar-T74). A Markdown doc link gets a small Edit link after it (#edit/ route); other files get the read link only. Hidden in session mode like #rd-edit-btn. */
+  /* "artifacts need an editor link". A Markdown doc link gets a small Edit link after it (#edit/ route); other files get the read link only. Hidden in session mode like #rd-edit-btn. */
   function docAnchors(parent, project, path, label) {
     parent.appendChild(docAnchor(project, path, label));
     if (SESSION || !/\.md$/i.test(path)) return;
@@ -2469,7 +2469,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     for (const part of linkSplit(s)) {
       const lp = localPair(part.href), lm = lp && /^http:\/\/127\.0\.0\.1:7890\/(.*)$/.exec(part.href);
       const dr = !SESSION && part.href ? docRefOfUrl(part.href, CFG.tailnet) : null;
-      if (dr) {   /* the owner 2026-10-23: a doc link shows its name; the path is the hover title */
+      if (dr) {   /* a doc link shows its name; the path is the hover title */
         docAnchors(p, dr.project, dr.path);
       } else if (lp) {   /* a localhost dashboard URL renders as a "localhost" + "tailnet" link pair; a local/briefs doc opens in the reader */
         const rp = /^(?:#doc\/architect\/|files\/)(local\/briefs\/.+\.md)$/.exec(lm[1]);
@@ -2587,7 +2587,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return parent;
   }
   function rich(tag, cls, text) { return addText(el(tag, cls), text); }
-  /* ---------- long text: one paragraph inline, the rest in the reader (the owner 2026-10-11) ---------- */
+  /* ---------- long text: one paragraph inline, the rest in the reader ---------- */
   /* BEGIN longText */
   /* Pure. A field is long when it has a blank-line break or runs past LONG_MAX characters; the excerpt is its first paragraph, cut at a word boundary. */
   const LONG_MAX = 600, EXCERPT_MAX = 280;
@@ -2607,8 +2607,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return (sp > EXCERPT_MAX * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s.,;:]+$/, "") + " …";
   }
   /* END longText */
-  /* "<project>/docs/briefs/x.md" -> {project, path}, or null */
-  /* the owner 2026-10-23: only an Architect item's bare local/ and docs/ paths resolve to the architect checkout. */
+  /* "<project>/<path>.md" -> {project, path}, or null */
+  /* only an Architect item's bare local/ and docs/ paths resolve to the architect checkout. */
   function isArchItem(it) { return !!it && txt(it.session) === "tm-architect"; }
   function docOf(ref) { const m = /^([^/]+)\/((?:docs|local)\/briefs\/.+\.md)$/.exec(txt(ref)); return m ? { project: m[1], path: m[2] } : null; }
   function readerButton(label, fn, aria) {
@@ -2714,7 +2714,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   bindOpen($("sub-gp"), "sub:goals:parked", false);
   bindOpen($("sub-gc"), "sub:goals:completed", false);
 
-  /* The four session statuses, in display order (the owner 2026-10-25): working, waiting, paused, inactive (no live tmux session). */
+  /* The four session statuses, in display order: working, waiting, paused, inactive (no live tmux session). */
   const GROUPS = [
     { key: "working", states: ["working"], def: true, label: () => "Working" },
     { key: "waiting", states: ["waiting"], def: true, label: () => "Waiting" },
@@ -3046,7 +3046,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END reminder */
   /* BEGIN acctBeep */
-  /* Session-reset beep (the owner 2026-10-09 14:36Z): "session" = the active account's 5-hour window. One beep when it crosses 95% used (a switch or reset is needed) and one when it resets (reset5h passes, or pct5h falls 30 points or more). Active = the freshest reading. Each event has a key (account + reset5h) kept in st.fired, so polls and reloads never repeat it. The first evaluation only seeds. */
+  /* Session-reset beep: "session" = the active account's 5-hour window. One beep when it crosses 95% used (a switch or reset is needed) and one when it resets (reset5h passes, or pct5h falls 30 points or more). Active = the freshest reading. Each event has a key (account + reset5h) kept in st.fired, so polls and reloads never repeat it. The first evaluation only seeds. */
   const ACCT_BEEP_KEY = "aq-acct-beep", ACCT_BEEP_PCT = 95, ACCT_DROP = 30;
   function acctBeepStep(st, docs, nowMs) {
     const list = (Array.isArray(docs) ? docs : []).filter((d) => d && d.account && !isNaN(Date.parse(d.ts || "")));
@@ -3318,7 +3318,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END wontDo */
   /* BEGIN interactive */
-  /* "Respond interactively" (the owner 2026-10-26): closes a D or A at once; the Architect then asks the owner in the terminal chat (pending-answers kind "interactive"). */
+  /* "Respond interactively": closes a D or A at once; the Architect then asks the owner in the terminal chat (pending-answers kind "interactive"). */
   function interactivePatch(by, nowIso) { return { status: "interactive", answer: "Respond interactively", answered_at: nowIso, answered_by: String(by == null ? "" : by), updated: nowIso }; }
   function interactiveControl(body, it, tools) {
     if (!db || readOnly || it.status !== "open") return;
@@ -3607,24 +3607,24 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END park */
   /* BEGIN brief */
-  /* Briefs on decisions, asks and goals (the owner 2026-10-14 03:36Z; goals and refresh 2026-10-27): a doc may carry brief "<project>/docs/briefs/x.md" (read in the reader); one without it offers "Request brief", which writes brief_request {at, by}. With a brief, the brief slot (icon button with the title, under the card title) sits above a "Request update" button (the owner 2026-10-29); the update request writes brief_request {at, by, refresh: true} and leaves the status alone. */
+  /* Briefs on decisions, asks and goals: a doc may carry brief "<project>/<path>.md" (read in the reader); one without it offers "Request brief", which writes brief_request {at, by}. With a brief, the brief slot (icon button with the title, under the card title) sits above a "Request update" button; the update request writes brief_request {at, by, refresh: true} and leaves the status alone. */
   function briefDoc(it) { return askKind(it) === "T" ? null : docOf(it && it.brief); }
   function briefRequested(it) { return !!(it && it.brief_request && typeof it.brief_request === "object" && it.brief_request.at); }   /* a request carries `at`; a stray object such as {__delete__: true} is not a request */
   function briefRefreshRequested(it) { return briefRequested(it) && it.brief_request.refresh === true; }
   function briefRequestPatch(by, now, refresh, goal) {
     const at = now.toISOString(), req = { at: at, by: String(by == null ? "" : by) };
     if (refresh) req.refresh = true;
-    return refresh || goal ? { brief_request: req, updated: at } : { status: "brief_pending", brief_request: req, updated: at };   /* the owner 2026-10-26: a first request on an item leaves the open lists until the Architect sets `brief` (the store then restores status open); a refresh and a goal keep their place */
+    return refresh || goal ? { brief_request: req, updated: at } : { status: "brief_pending", brief_request: req, updated: at };   /* a first request on an item leaves the open lists until the Architect sets `brief` (the store then restores status open); a refresh and a goal keep their place */
   }
   /* body: where a lone link or button goes; tools: the shared row, when the card has one; goalKind: set for a goal (collection goals). */
-  function briefIcon() {   /* the owner 2026-10-29: a small document icon marks the link as a doc to review; stroke follows currentColor, so it themes with the button */
+  function briefIcon() {   /* a small document icon marks the link as a doc to review; stroke follows currentColor, so it themes with the button */
     const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
     svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "brief-icon"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Brief to review");
     path.setAttribute("d", "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6");
     svg.appendChild(path);
     return svg;
   }
-  /* Brief slot (the owner 2026-10-29: "put a brief icon in the button"): one button inside the card summary, on its own line under the title, so collapsed and expanded cards both show it. Icon plus the brief's title (GET /briefs, fetched once; file name without .md when unlisted). Hover: <project>/<path> and the brief id. */
+  /* Brief slot ("put a brief icon in the button"): one button inside the card summary, on its own line under the title, so collapsed and expanded cards both show it. Icon plus the brief's title (GET /briefs, fetched once; file name without .md when unlisted). Hover: <project>/<path> and the brief id. */
   const briefTitles = new Map();
   let briefTitlesLoad = null;
   const briefFileTitle = (d) => d.path.split("/").pop().replace(/\.md$/, "");
@@ -3706,7 +3706,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
     return "in " + (d ? d + "d " + h + "h" : h ? h + "h " + mm + "m" : mm + "m");
   }
-  /* One view row per account doc, in switch order (the owner 2026-10-11): a window whose reset time has passed counts as 0% used ("reset passed: free"), stale or not. The account in use (freshest reading) is first; the rest rank by headroom = 100 minus the higher of the two effective windows, most first; freshness only breaks ties. Accounts at or over ACCT_BEEP_PCT in either window sort last, earliest return first. A missing field is null (shown as an em dash) and is left out of the headroom. */
+  /* One view row per account doc, in switch order: a window whose reset time has passed counts as 0% used ("reset passed: free"), stale or not. The account in use (freshest reading) is first; the rest rank by headroom = 100 minus the higher of the two effective windows, most first; freshness only breaks ties. Accounts at or over ACCT_BEEP_PCT in either window sort last, earliest return first. A missing field is null (shown as an em dash) and is left out of the headroom. */
   function accountRows(docs, nowMs) {
     const eff = (pct, iso) => { const t = Date.parse(iso || ""); return !isNaN(t) && t <= nowMs ? { v: 0, free: true, t } : { v: pctUsed(pct), free: false, t }; };
     const rows = (Array.isArray(docs) ? docs : []).filter((d) => d && typeof d === "object" && d.account).map((d) => {
@@ -3750,7 +3750,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END accounts */
   /* BEGIN resetClock */
-  /* Header clocks next to "Updated" (the owner 2026-10-11): time to the in-use account's 5-hour reset, and when its weekly window reaches 100% (a /login switch). Samples = the last 24 h of that account's ledger lines, oldest first, from GET /usage/<slug>. */
+  /* Header clocks next to "Updated": time to the in-use account's 5-hour reset, and when its weekly window reaches 100% (a /login switch). Samples = the last 24 h of that account's ledger lines, oldest first, from GET /usage/<slug>. */
   const WK_MIN_SPAN_MS = 30 * 60 * 1000, WK_FLAT_PER_H = 0.05;
   function acctSlug(a) { return String(a).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80); }
   function weeklyClock(cur, samples, nowMs) {
@@ -3902,7 +3902,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
   /* ---------- asks: rows ---------- */
   /* BEGIN statusBriefs */
-  /* Task status briefs (the owner 2026-10-30): status_briefs [{id, at, brief}] replaces the status text; newest first by `at` whatever the stored order. Entries without a string brief or id are skipped. */
+  /* Task status briefs: status_briefs [{id, at, brief}] replaces the status text; newest first by `at` whatever the stored order. Entries without a string brief or id are skipped. */
   function statusBriefsOf(it) {
     const l = it && Array.isArray(it.status_briefs) ? it.status_briefs.filter((x) => x && typeof x === "object" && txt(x.brief).trim() && txt(x.id).trim()) : [];
     return l.map((x, i) => ({ x: x, i: i })).sort((a, b) => txt(b.x.at).localeCompare(txt(a.x.at)) || a.i - b.i).map((e) => e.x);
@@ -3963,7 +3963,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       const nu = updatesSinceParked(it);
       if (nu) sum.appendChild(el("span", "chip park-due", nu + " update" + (nu === 1 ? "" : "s")));
     }
-    const lg = askKind(it) === "T" ? logOf(it)[0] : null;   /* collapsed Task row: the latest accomplishment line (the owner 2026-10-28) */
+    const lg = askKind(it) === "T" ? logOf(it)[0] : null;   /* collapsed Task row: the latest accomplishment line */
     if (lg) sum.appendChild(el("span", "task-log-latest", txt(lg.text)));
     if (it.status === "open" && askKind(it) === "T" && steerChipText(it)) sum.appendChild(el("span", "chip park-chip", steerChipText(it)));
     if (it.status === "open" && feedbackKind(it)) sum.appendChild(el("span", "chip fb-chip", feedbackKind(it) !== storedKind(it) ? "reclassified" : "feedback sent"));
@@ -4098,7 +4098,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END paneTail */
   /* BEGIN taskChain */
-  /* Task -> session -> project (the owner 2026-10-28). Pure: chain text parts for an item's `task` field, given the item and session lists. */
+  /* Task -> session -> project. Pure: chain text parts for an item's `task` field, given the item and session lists. */
   function taskChain(it, itemList, sessionList) {
     const id = txt(it && it.task).trim(); if (!id) return null;
     const t = (itemList || []).find((x) => x && x.id === id) || null;
@@ -4120,7 +4120,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* The D and Blocker items that point at a task (any status, newest id order as stored). */
   function tasksDependents(taskId) { return items.filter((x) => x && x.task === taskId && x.kind !== "task"); }
   /* Every row title reads "<id> · <title>", e.g. "D04 · Push the proposal?" */
-  /* Task rows read "<session>: <title>" (the owner 2026-10-28); render-time only, never stored; a title already starting with its session is not doubled. */
+  /* Task rows read "<session>: <title>"; render-time only, never stored; a title already starting with its session is not doubled. */
   function rowTitle(it) {
     const t = txt(it.title), s = txt(it.session);
     if (askKind(it) !== "T" || !s || !t) return t;
@@ -4147,7 +4147,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (title && title !== id) { t.append(" · "); if (plain) t.append(title); else addText(t, title); }
     return t;
   }
-  /* D = decision (question), B = blocker (owner action; id letter A before 2026-10-30, Dd1), T = task (owner request to the Architect).
+  /* D = decision (question), B = blocker (owner action; id letter A in older stores), T = task (owner request to the Architect).
      The doc id prefix wins; older ids fall back to kind. Internally the blocker bucket keeps the code "A" (not shown). */
   /* BEGIN askKind */
   function storedKind(it) {
@@ -4208,7 +4208,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     try { navigator.clipboard.writeText(v).then(ok, select); } catch (_) { select(); }
   }
   /* BEGIN stepNotes */
-  /* Tasks (T) carry no note control: the owner 2026-10-09. Decisions and asks keep it. */
+  /* Tasks (T) carry no note control. Decisions and asks keep it. */
   function stepNotes(body, it, st, prog, can) {
     if (askKind(it) === "T") return;
     const nkey = it.id + "-" + st.id, nid = "note-" + nkey;
@@ -4359,7 +4359,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     }
     return { row, msg, flush, count: () => files.length };
   }
-  /* Owner file upload (the owner 2026-10-25): POST /api/attach/<id>?name= with the raw file; the server stores it as an Intent Ledger attachment and records it on the item. */
+  /* Owner file upload: POST /api/attach/<id>?name= with the raw file; the server stores it as an Intent Ledger attachment and records it on the item. */
   function attachControl(body, it, tools) {   /* tools: the item's .act-tools row; the styled "Attach" label joins it, the list and status stay in body */
     const box = el("div", "attach");
     const inp = el("input"); inp.type = "file"; inp.multiple = true; inp.id = "attach-" + it.id;
@@ -4446,7 +4446,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const send = el("button", "btn ghost", "Send"); send.type = "submit"; send.disabled = readOnly;
     inp.placeholder = "Other answer or a note (paste or drop images, files, text blocks here)";
     const stage = stagingArea(it, other);
-    other.append(stage.row, inp, send, stage.msg);   /* clips sit above the input (the owner 2026-10-27) */
+    other.append(stage.row, inp, send, stage.msg);   /* clips sit above the input */
     other.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const v = inp.value.trim(); if (!v && !stage.count()) return;
@@ -4495,7 +4495,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       commitNow(card, it.id, { status: "answered", answer: "Architect Do", answer_note: later.value.trim(), answered_at: new Date().toISOString() })
         .then((ok) => { if (!ok) { arch.disabled = readOnly; done.disabled = readOnly; } });
     });
-    /* Won't Do on the primary row (the owner 2026-10-29): same note field and attachments; writes the existing wont_do shape (wontDoPatch), closing the item at once. */
+    /* Won't Do on the primary row: same note field and attachments; writes the existing wont_do shape (wontDoPatch), closing the item at once. */
     const wont = el("button", "btn ghost act-btn wd-btn", "Won't Do"); wont.type = "button"; wont.disabled = readOnly;
     wont.setAttribute("aria-label", "Won't do " + it.id);
     wont.addEventListener("click", async () => {
@@ -4628,7 +4628,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* END completedPage */
   const COMPLETED_PAGE = 20;
   /* BEGIN paneFilter */
-  /* Pane filter (the owner 2026-10-30): one text box at the top of each main pane (Decisions, Q&A, Blockers, Tasks, Goals, Sessions) that filters only that pane, across every status (open, answered, parked, done, read), by id, title, detail, notes and session, case-insensitive. State is per pane and separate from the nav search (bar.q), which still checks every type. */
+  /* Pane filter: one text box at the top of each main pane (Decisions, Q&A, Blockers, Tasks, Goals, Sessions) that filters only that pane, across every status (open, answered, parked, done, read), by id, title, detail, notes and session, case-insensitive. State is per pane and separate from the nav search (bar.q), which still checks every type. */
   const PANE_CATS = ["decisions", "questions", "asks", "tasks", "goals", "sessions"];
   const paneQ = Object.create(null);
   function paneFlat(v) {
@@ -4751,7 +4751,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END autoCollapse */
   /* BEGIN questions */
-  /* Questions (the owner 2026-10-14): the Architect's answers to the owner's questions, kept until the owner clears them. A cleared doc is Read (the owner 2026-10-29: Mark read / Mark unread, the Read filter, last 20). */
+  /* Questions: the Architect's answers to the owner's questions, kept until the owner clears them. A cleared doc is Read (Mark read / Mark unread, the Read filter, last 20). */
   const QUESTIONS_CLEARED_MAX = 20;
   /* Splits text into [{t, href?}]: Markdown [label](https://...) links become links, everything else stays text. Only http(s) targets link. */
   function mdSplit(text) {
@@ -4858,11 +4858,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
     renderParked();
     const q = decisionList(P.q, decisionSort), qa = P.qa;   /* #11047: the Sort select's order */
     const a = P.a.sort(sortKey), aa = P.aa;
-    const t = P.t.concat(P.ta).sort(sortKey), ta = [];   /* Tasks have no Answered tab (the owner 2026-10-22 17:0xZ, ar-Tc2): an answered task counts as in progress */
+    const t = P.t.concat(P.ta).sort(sortKey), ta = [];   /* Tasks have no Answered tab: an answered task counts as in progress */
     fillList($("list-q"), decisionNodes(q, decisionSort, renderQuestion), "Nothing to decide right now.");
     fillList($("list-a"), a.map(renderAction), "No blockers right now.");
     fillList($("list-t"), t.map(renderTask), "The Architect has no open tasks.");
-    /* Answered (waiting for the Architect) and Done are separate tabs, so the tab counts add up to the section summary (the owner 2026-10-21 14:34Z). */
+    /* Answered (waiting for the Architect) and Done are separate tabs, so the tab counts add up to the section summary. */
     nl("decisions").open = q; nl("decisions").answered = P.qa; nl("decisions").done = P.qx; nl("asks").open = a; nl("asks").answered = P.aa; nl("asks").done = P.ax; nl("tasks").open = t; nl("tasks").answered = ta; nl("tasks").done = P.tx;
     const pD = paneFilter("decisions"), pA = paneFilter("asks"), pT = paneFilter("tasks");   /* the pane filter reaches the done and answered lists too, collapsed or not */
     comp.qx.list = P.qx.filter(qhit).filter(pD); comp.ax.list = P.ax.filter(qhit).filter(pA); comp.tx.list = P.tx.filter(qhit).filter(pT);   /* the paged tabs page through the matches */
@@ -4949,7 +4949,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* END etaProgress */
   /* BEGIN runWindow */
-  /* Run window (the owner 2026-10-12 03:41Z): run_start / run_end (+ run_schedule, run_log). Mirrors dashboard_derive.run_progress. */
+  /* Run window: run_start / run_end (+ run_schedule, run_log). Mirrors dashboard_derive.run_progress. */
   function runTime(v, endOfDay) {
     const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?Z)?$/.exec(txt(v));
     if (!m) return null;
@@ -5105,7 +5105,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     render();
   }
 
-  /* ---------- goal park (the owner 2026-10-11 04:09Z): set a goal aside; sessions link both ways ---------- */
+  /* ---------- goal park: set a goal aside; sessions link both ways ---------- */
   /* BEGIN goalPark */
   const GOAL_PARK_CHOICES = PARK_CHOICES.concat([["unparked", "Until I unpark"]]);
   function goalRemoved(g) { return !!g && (g.lifecycle === "removed" || txt(g.status).toLowerCase() === "removed"); }   /* lifecycle after migration; status "removed" on unmigrated docs */
@@ -5197,7 +5197,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
 
   /* BEGIN goalDone */
-  /* Mark a goal complete (the owner 2026-10-21 14:24Z, 14:26Z). A directed or factory goal gets lifecycle "done" with done_at, done_by and an optional note; a standing goal never does. Every open task of the goal closes in the same all-or-nothing batch, each pinned with if_version; decisions and asks under it are listed in the confirm step and left alone. Reopening the goal does not reopen the tasks. */
+  /* Mark a goal complete. A directed or factory goal gets lifecycle "done" with done_at, done_by and an optional note; a standing goal never does. Every open task of the goal closes in the same all-or-nothing batch, each pinned with if_version; decisions and asks under it are listed in the confirm step and left alone. Reopening the goal does not reopen the tasks. */
   function goalIsDone(g) { return !!g && (g.lifecycle === "done" || String(g.status == null ? "" : g.status).toLowerCase() === "done"); }
   function goalCanComplete(g, kind) { return kind !== "standing" && !goalIsDone(g); }
   function goalDonePatch(note, by, nowIso) {
@@ -5426,7 +5426,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* ---------- goal reordering (owner): pointer drag for touch and mouse, buttons for keyboard ---------- */
   function canReorder() { return !!db && !readOnly; }
   /* BEGIN factory */
-  /* Goal kinds directed | standing | factory (the owner 2026-10-11 04:19Z); anything else counts as directed. */
+  /* Goal kinds directed | standing | factory; anything else counts as directed. */
   function goalKind(k) { return k === "standing" || k === "factory" ? k : "directed"; }
   /* The board link target: http(s) URLs only, else "". */
   function boardHref(board) { const u = board && typeof board.url === "string" ? board.url.trim() : ""; return /^https?:\/\//i.test(u) ? u : ""; }
@@ -6166,7 +6166,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
 
   /* BEGIN sessionStatus */
-  /* Every session shows exactly one of four statuses (the owner 2026-10-25): working, waiting, paused, inactive (no live tmux session). The server decides
+  /* Every session shows exactly one of four statuses: working, waiting, paused, inactive (no live tmux session). The server decides
      (GET /api/fleet, dashboard_harness.session_status); docStatus is the fallback when that call has not answered. */
   const POLLER_NAME = "tm-architect-poll";
   function docStatus(docState) {
@@ -6268,11 +6268,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
     bits.forEach((b, i) => { if (i) f.appendChild(el("span", "sep", "·")); f.appendChild(b); });
   }
 
-  /* ---------- settings pane: user state (the owner 2026-10-09) ---------- */
+  /* ---------- settings pane: user state ---------- */
   /* BEGIN userState */
   const USER_STATES = [["active", "Active", "on computer"], ["remote", "Remote", "on device"], ["away", "Away", "not engaged"], ["sleeping", "Sleeping", "sleeping or not available"]];
   function userStateOf(s) { const v = s && typeof s === "object" ? s.user_state : null; return USER_STATES.some((x) => x[0] === v) ? v : "active"; }   /* unset: active */
-  /* Effective state (the owner 2026-10-29): active while the newest owner signal (meta/settings.owner_signal_at, or a state change by the owner) is under 15 minutes old, else the manual state. Mirrors scripts/user_state.py effective(). */
+  /* Effective state: active while the newest owner signal (meta/settings.owner_signal_at, or a state change by the owner) is under 15 minutes old, else the manual state. Mirrors scripts/user_state.py effective(). */
   function effectiveState(s, nowMs) {
     const manual = userStateOf(s); const o = s && typeof s === "object" ? s : {};
     const sigs = [[Date.parse(o.owner_signal_at), o.owner_signal_kind || "owner turn"]];
@@ -6438,7 +6438,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     ["set-brief-enabled", "set-brief-time"].forEach((id) => $(id).addEventListener("change", saveBriefSettings));
     document.querySelectorAll("#set-brief-days input").forEach((i) => i.addEventListener("change", saveBriefSettings));
     $("set-level").addEventListener("change", saveLevelSettings);   /* #11064 */
-    try {   /* the one theme control (the owner 2026-10-23): light, dark or system; stored under architect-theme, applied before first paint by the head script */
+    try {   /* the one theme control: light, dark or system; stored under architect-theme, applied before first paint by the head script */
       let cur = "system"; try { const v = localStorage.getItem("architect-theme"); if (v === "light" || v === "dark") cur = v; } catch (_) {}
       dlg.querySelectorAll('input[name="set-theme"]').forEach((r) => {
         r.checked = r.value === cur;
@@ -6472,12 +6472,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
 
   /* BEGIN inputHold */
-  /* Hold the page while an input is open (the owner 2026-10-11 04:07Z): store updates are fetched and queued, not applied to the DOM,
+  /* Hold the page while an input is open: store updates are fetched and queued, not applied to the DOM,
      until no input is open or HOLD_MS has passed. Only one inline form is open at a time; the one it displaces keeps its draft in a stash. */
   const HOLD_MS = 60000;
   function holdSecs(deadline, now) { return Math.max(0, Math.ceil((deadline - now) / 1000)); }
   function holdText(secs) { return "Update waiting: applies in " + secs + " s"; }
-  const TYPING_MS = 5000;   /* the owner 2026-10-29: a keystroke this recent in an open input keeps the update waiting past HOLD_MS */
+  const TYPING_MS = 5000;   /* a keystroke this recent in an open input keeps the update waiting past HOLD_MS */
   function makeHold(isOpen, now, ms, typing) {
     const queue = []; let deadline = 0;
     const api = {
@@ -6707,7 +6707,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!SESSION) db.doc("meta/settings").onSnapshot(live((snap) => { settings = snap.exists ? bodyOf(snap) : null; optimisticState = null; paintSettings(); }, true), () => {});
   }
 
-  /* ---------- 3-pane nav (the owner 2026-10-21) ---------- */
+  /* ---------- 3-pane nav ---------- */
   /* BEGIN navView */
   /* Left nav: an accordion of categories (several may be open), each with subcategories and open counts. A header or subcategory is a link to #view/<cat>[/<sub>]; the hash is the selection, so reload and back/forward work. The main pane shows the existing sections: the selected category's section, its subcategory block, or the rows of one goal or session (sub "goal:G01" / "session:name"). Rows keep their own controls untouched. Reload with no #view hash restores the last selection. */
   const NAV_KEY = OPEN_KEY + "-nav";
@@ -6720,9 +6720,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
     { key: "goals", label: "Goals", secs: ["sec-goals"], count: "n-goals", subs: [["directed", "Directed", "n-gd"], ["factory", "Factory", "n-gf"], ["standing", "Standing", "n-gs"], ["parked", "Parked", "n-gp"], ["completed", "Completed", "n-gc"]] },
     { key: "sessions", label: "Sessions", secs: ["sec-sessions", "sec-il"], arch: true, count: "n-sessions", subs: "sessions" },
     { key: "worktrees", label: "Worktrees", secs: ["sec-worktrees"], arch: true, count: "n-worktrees", subs: [["open", "All", "n-worktrees"]] },   /* #12663: worktrees attached to a session or its agents, read-only; rows expand like Sessions rows */
-    { key: "projects", label: "Projects", secs: ["sec-projects"], arch: true, count: "n-projects", subs: [["open", "All", "n-projects"]] },   /* the owner 2026-10-27: tm-registry projects, read-only; two levels: #view/projects/open (list), #view/projects/project:<id> (one project) */
-    { key: "secrets", label: "Secrets", secs: ["sec-secrets"], feature: "secrets", flat: true, def: "keys", subs: [["keys", "Keys", null]] },   /* the owner 2026-10-24: both modes, above Visualize (09:3xZ) */
-    { key: "cliprofiles", label: "CLI Profiles", secs: ["sec-cliprof"], feature: "cli_profiles", arch: true, flat: true, def: "profiles", subs: [["profiles", "Profiles", null]] },   /* the owner 2026-10-28: directly below Secrets */
+    { key: "projects", label: "Projects", secs: ["sec-projects"], arch: true, count: "n-projects", subs: [["open", "All", "n-projects"]] },   /* tm-registry projects, read-only; two levels: #view/projects/open (list), #view/projects/project:<id> (one project) */
+    { key: "secrets", label: "Secrets", secs: ["sec-secrets"], feature: "secrets", flat: true, def: "keys", subs: [["keys", "Keys", null]] },   /* both modes, above Visualize */
+    { key: "cliprofiles", label: "CLI Profiles", secs: ["sec-cliprof"], feature: "cli_profiles", arch: true, flat: true, def: "profiles", subs: [["profiles", "Profiles", null]] },   /* directly below Secrets */
     { key: "visualize", label: "Visualize", secs: ["sec-visualize"], arch: true, flat: true, def: "live", subs: [["live", "Live", null], ["graph", "Graph", null], ["treemap", "Treemap", null]] },
     { key: "accounts", label: "Accounts", secs: ["sec-accounts"], arch: true, count: "n-accounts", subs: [["open", "Open", "n-accounts"]] }
   ];
@@ -6737,7 +6737,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const m = /^#?view\/([a-z]+)(?:\/(.+))?$/.exec(hash || "");
     if (!m || !navCats().some((c) => c.key === m[1])) return null;
     let sub = null; if (m[2]) { try { sub = decodeURIComponent(m[2]); } catch (_) { return null; } }
-    if (m[1] === "questions" && !sub) { try { const f = localStorage.getItem(QFILTER_KEY); if (QFILTERS.indexOf(f) >= 0) sub = f; } catch (_) {} }   /* the owner 2026-10-29: the Q&A filter is remembered per viewer */
+    if (m[1] === "questions" && !sub) { try { const f = localStorage.getItem(QFILTER_KEY); if (QFILTERS.indexOf(f) >= 0) sub = f; } catch (_) {} }   /* the Q&A filter is remembered per viewer */
     if (m[1] === "questions" && sub === "open") sub = "answered";   /* Q&A's Open tab was renamed Answered */
     const cc = navCats().find((c) => c.key === m[1]);
     if (sub && /^(goal|session):/.test(sub)) sub = null;   /* old By goal / By session links fall back to Open */
@@ -6750,7 +6750,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function catItems(c) { return c.kind ? items.filter((i) => { try { return askKind(i) === c.kind; } catch (_) { return false; } }) : []; }
   /* [[sub, label, count]] for a category: its status blocks, then (Decisions, Actions, Tasks) the goals and sessions its items carry */
   /* The fourth field marks the derived Open tab of Goals and Sessions, which overlaps the tabs after it and is left out of the All total. Open means: not done, cancelled, parked or archived; for sessions live (not exited) and not parked. */
-  /* Text match (the owner 2026-10-21 14:32Z, 14:34Z): the id, the title and the body of an item, goal, question or session: every visible text field. */
+  /* Text match: the id, the title and the body of an item, goal, question or session: every visible text field. */
   const navLists = {}, nl = (cat) => navLists[cat] || (navLists[cat] = {});
   function recText(r) {
     if (!r) return "";
@@ -6789,7 +6789,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const NAV_GROUPS = false;
   function navGroups(c) {
     const out = [];
-    if (!NAV_GROUPS) return out;   /* the owner 2026-10-28: single-level left nav, no By goal / By session or per-project groups in any category ("same with the others"); flip NAV_GROUPS to restore */
+    if (!NAV_GROUPS) return out;   /* single-level left nav, no By goal / By session or per-project groups in any category ("same with the others"); flip NAV_GROUPS to restore */
     if (c.key === "projects") return (window.projectsNav && window.projectsNav.groups()) || [];   /* level 2: one link per registry project */
     [["goal", "By goal"], ["session", "By session"]].forEach((k) => {
       const m = new Map();
@@ -6823,7 +6823,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (a.dataset.cat === view.cat && (a.dataset.flat || a.dataset.sub === view.sub)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
   }
-  /* The top of the left column, built once: Collapse all (icon and title), then the text search. Collapse all lives here, not in the main pane (the owner 2026-10-21 14:30Z); the search matches id, title and body of every item (14:32Z). */
+  /* The top of the left column, built once: Collapse all (icon and title), then the text search. Collapse all lives here, not in the main pane; the search matches id, title and body of every item. */
   function buildNavTop() {
     const top = $("nav-top"), tools = el("div", "nv-tools");
     const flip = () => { const open = Array.from($("nav-cats").querySelectorAll(".nv-region")).some((r) => r.classList.contains("open")); navCats().forEach((c) => setOpen(c.key, !open)); navLabel(); };
@@ -6869,7 +6869,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
           a.append(el("span", "nv-caret-sp"), el("span", null, c.label));box.appendChild(a); nav.appendChild(box); return;
         }
         if (qOn() && x.subs.filter((t) => !t[3]).every((t) => !t[2])) box.classList.add("dim");   /* no match in this category */
-        {   /* the owner 2026-10-28: one nav item per category, its name and open/active count, linking to #view/<cat>/open; no second level, no accordion. Other statuses are tabs in the view. */
+        {   /* one nav item per category, its name and open/active count, linking to #view/<cat>/open; no second level, no accordion. Other statuses are tabs in the view. */
           const n = openN(c), a = el("a", "nv-link nv-flat"); a.href = viewHash(c.key, "open"); a.dataset.cat = c.key; a.dataset.sub = "open"; a.dataset.flat = "1";
           const b = el("span", "nv-n" + (isN(n) && n ? " hot" : ""), String(n)); b.setAttribute("aria-label", nLabel(n, c.key === "sessions" ? "managed sessions" : "open"));
           a.append(el("span", "nv-caret-sp"), el("span", null, c.label), b); box.appendChild(a); nav.appendChild(box); return;
@@ -6879,7 +6879,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         hd.append(el("span", "nv-caret"), el("span", null, c.label), badge);
         /* the header both toggles its region and, on expanding, shows the whole category in the main pane */
         hd.addEventListener("click", () => {
-          collapseMain();   /* toggle or navigate, every open row closes (the owner 2026-10-25) */
+          collapseMain();   /* toggle or navigate, every open row closes */
           const on = !$("nvs-" + c.key).classList.contains("open");
           setOpen(c.key, on);
           if (view.cat === c.key || on) resetView(c.key);
@@ -6887,9 +6887,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
         const rg = el("div", "nv-region" + (open ? " open" : "")); rg.id = "nvs-" + c.key; rg.setAttribute("role", "region"); rg.setAttribute("aria-labelledby", hd.id);
         const ul = el("ul", "nv-sub");
         const add = (sub, label, k) => { const li = el("li"); li.appendChild(navLink(c, sub, label, k)); ul.appendChild(li); };
-        x.subs.filter((q) => q[0] === "open").forEach((q) => add(q[0], c.key === "sessions" ? q[1] : "Open", q[2]));   /* every category: one nav entry, Open with its count (the owner 2026-10-28); other statuses stay as tabs in the view (tabs read navSubs, not this list) */
+        x.subs.filter((q) => q[0] === "open").forEach((q) => add(q[0], c.key === "sessions" ? q[1] : "Open", q[2]));   /* every category: one nav entry, Open with its count; other statuses stay as tabs in the view (tabs read navSubs, not this list) */
         x.groups.forEach((g) => {
-          /* Every "By goal" and "By session" group is a collapsible header with the section caret and its count, collapsed by default (the owner 2026-10-21). The choice is saved in navOpen under "grp:<cat>:goal|session"; an active search expands it so hits stay reachable. */
+          /* Every "By goal" and "By session" group is a collapsible header with the section caret and its count, collapsed by default. The choice is saved in navOpen under "grp:<cat>:goal|session"; an active search expands it so hits stay reachable. */
           const gk = "grp:" + c.key + ":" + (g.key || g.rows[0][0].split(":")[0]), gon = qOn() || (gk in navOpen && !!navOpen[gk]), lab = el("li", "nv-lab");
           const gb = el("button"); gb.type = "button"; gb.setAttribute("aria-expanded", String(gon)); gb.append(el("span", "nv-caret"), el("span", null, g.label + " (" + (g.count != null ? g.count : g.rows.length) + ")"));
           const rows = g.rows.map((r) => { const li = el("li"); li.appendChild(navLink(c, r[0], r[1], r[2])); li.hidden = !gon; return li; });
@@ -6971,7 +6971,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         const hit = !sub || filt || b.dataset.sub === sub || (b.dataset.subp && sub.indexOf(b.dataset.subp + ":") === 0) || (b.dataset.alias && b.dataset.alias === sub) || (sub === "open" && (OPEN_SETS[c.key] || []).indexOf(b.dataset.sub) >= 0), own = b.tagName === "DETAILS";
         b.classList.toggle("nv-off", !hit);
         if (own) solo(b, hit && !b.hidden);
-        if (b.id === "viz-live" && hit) { const fr = b.querySelector("iframe"); if (fr && !fr.getAttribute("src")) fr.setAttribute("src", fr.dataset.src); if (window.fitLiveFrame) requestAnimationFrame(window.fitLiveFrame); }   /* ar-Tea: load the Live page when its pane is first shown */
+        if (b.id === "viz-live" && hit) { const fr = b.querySelector("iframe"); if (fr && !fr.getAttribute("src")) fr.setAttribute("src", fr.dataset.src); if (window.fitLiveFrame) requestAnimationFrame(window.fitLiveFrame); }   /* load the Live page when its pane is first shown */
       });
       /* a goal or session filter, the bar's text filter and its sort act on the rows only; the controls inside a row are untouched */
       const want = filt ? sub.split(":")[0] : "", val = filt ? sub.slice(sub.indexOf(":") + 1) : "", q = bar.q.trim().toLowerCase();
@@ -7003,7 +7003,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     });
   }
   /* END subHide */
-  /* The one header bar per content type (the owner 2026-10-21 14:29Z): title, open-count badge, one-line summary, tabs, then the filter and sort toolbar. The section's own header is hidden and the section never collapses. */
+  /* The one header bar per content type: title, open-count badge, one-line summary, tabs, then the filter and sort toolbar. The section's own header is hidden and the section never collapses. */
   const bar = { q: "" };
   function renderBar(c, sub, filt) {
     const n = openN(c), src = $(c.key + "-sum"), sum = src ? src.textContent : "";
@@ -7015,7 +7015,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const em = $("main-empty"); em.hidden = !none; if (none) em.textContent = "Nothing matches this filter.";
   }
   /* BEGIN collapseMain */
-  /* the owner 2026-10-25: a click on any left-nav item collapses every expanded row and accordion in the main pane, then the chosen view shows. Sections (.sec) and blocks the nav view forced open (nv-solo) are not the viewer's choice and stay as they are. Closing fires each row's toggle event, so openState (localStorage) follows. */
+  /* a click on any left-nav item collapses every expanded row and accordion in the main pane, then the chosen view shows. Sections (.sec) and blocks the nav view forced open (nv-solo) are not the viewer's choice and stay as they are. Closing fires each row's toggle event, so openState (localStorage) follows. */
   function collapseMain() {
     let saved = false;
     document.querySelectorAll("#main details[open]:not(.sec):not(.nv-solo)").forEach((d) => {
@@ -7076,7 +7076,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   };
   window.addEventListener("resize", () => window.fitLiveFrame());
   window.addEventListener("hashchange", () => requestAnimationFrame(window.fitLiveFrame));
-  /* Left column (the owner 2026-10-24): desktop collapse state is saved per viewer in localStorage (body.nav-collapsed); at <= 840px the column is an overlay drawer (body.nav-open), never saved. */
+  /* Left column: desktop collapse state is saved per viewer in localStorage (body.nav-collapsed); at <= 840px the column is an overlay drawer (body.nav-open), never saved. */
   const NAVCOL_KEY = "arch.navcol.collapsed", DRAWER_MQ = window.matchMedia("(max-width: 840px)");
   function navColSync() {
     const t = $("nav-toggle"); if (!t) return;
@@ -7131,7 +7131,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   };
   window.navView = { render: navRender, ensure: ensure, parse: parseView, hashFor: viewHash };
   /* END navView */
-  /* ---------- Visualize (the owner 2026-10-21 14:56Z): Graph and Treemap ---------- */
+  /* ---------- Visualize: Graph and Treemap ---------- */
   /* BEGIN viz */
   /* Graph: stacked bars of output tokens and of finished work per bucket, one colour per goal. Treemap: goal, session or task boxes sized by output tokens, from the docs already loaded plus GET /api/viz and GET /api/il (both read-only). Token-to-goal is INFERRED server-side (project directory > session > the session's goal); item goals are recorded; IL task goals are inferred from the ledger's session. */
   const Viz = (function () {
@@ -7309,12 +7309,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
       totals(P.querySelector(".viz-tot"), S); projects(P.querySelector(".viz-map"));
     }
 
-    /* ---- treemap (the owner 2026-10-23: replaces the node-link tree) ----
+    /* ---- treemap (replaces the node-link tree) ----
        Squarified treemap in plain JS, drawn as absolutely positioned HTML boxes (buttons for leaves, so they are keyboard focusable).
        AREA = output tokens (out_tokens, the Graph's measure; exact) in the Graph's window (winOf). Colour = goal, from the Graph's series().
        The token file has no task id, so tokens exist per project directory only: a directory with exactly one session counts for that
-       session; a directory shared by several is its own box. Items and IL entries have no token data; they are NOT drawn (the owner D6f
-       2026-10-28, option A): each container shows an "N items" chip and lists them in the info panel; a container with only such items goes to the strip under the chart.
+       session; a directory shared by several is its own box. Items and IL entries have no token data; they are NOT drawn: each container shows an "N items" chip and lists them in the info panel; a container with only such items goes to the strip under the chart.
        Toggles: Goal = goal > session > usage + items; Session = session > usage + items; Task = kind (D/A/T/IL) > item, where an item's weight is
        its session's tokens split equally over that session's shown items (an ESTIMATE; items with no session or no session tokens are listed, not drawn). */
     const DONE = { done: 1, wont_do: 1, interactive: 1 };
@@ -7565,7 +7564,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     var ul = el("ul"); arr.forEach(function (x) { var li = el("li"); fn(li, x); ul.appendChild(li); }); wrap.appendChild(ul); return wrap;
   }
   function idTitle(li, x, extra) { li.appendChild(el("span", "id", x.id)); li.appendChild(document.createTextNode(x.title + (extra || ""))); }
-  /* Steer (the owner 2026-10-21): same control as a Tasks-section row. An IL task has no dashboard item, so Send POSTs one il_steers doc {status: "new", at, session, task, text, by}; fleet-poll turns it into a `steer` alert naming the task and session. */
+  /* Steer: same control as a Tasks-section row. An IL task has no dashboard item, so Send POSTs one il_steers doc {status: "new", at, session, task, text, by}; fleet-poll turns it into a `steer` alert naming the task and session. */
   function steerDoc(session, task, text, by, now) { return { status: "new", at: now.toISOString().replace(/\.\d+Z$/, "Z"), session: session, task: task, text: text, by: by || "" }; }
   function send(method, url, body, cb) {
     var x = new XMLHttpRequest(); x.open(method, url); x.timeout = 8000; x.setRequestHeader("Content-Type", "application/json");
@@ -7646,13 +7645,13 @@ html.lib-strip.rd-open body { padding-right: 0; }
     x.onerror = x.ontimeout = function () { document.getElementById("il-sum").textContent = "unavailable"; document.getElementById("n-il").textContent = "!"; };   // #11588: an error mark, never a stuck loading mark
     x.send();
   }
-  sec.open = true;   /* heading row hidden (the owner 2026-10-21): the header session picker selects; the ledger rows always show */
+  sec.open = true;   /* heading row hidden: the header session picker selects; the ledger rows always show */
   poll(); setInterval(poll, 30000);
 })();
 /* END ilLedgers */
 </script>
 <script>
-/* BEGIN sessionPicker: one header dropdown replaces the dashboard chips and the Intent Ledgers session filter (the owner 2026-10-21).
+/* BEGIN sessionPicker: one header dropdown replaces the dashboard chips and the Intent Ledgers session filter.
    Options: Architect (the consolidated view, port 7890), then each session of local/il-dashboards.json (GET /config.json nav). Choosing one opens that dashboard on the same host, so it works on 127.0.0.1 and the tailnet name. A session page serves no nav: it lists Architect and itself. */
 (function () {
   "use strict";
@@ -7682,10 +7681,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </script>
 <script>
 /* BEGIN secretsNav */
-/* Secrets nav (the owner 2026-10-24 09:2xZ): "the form and list of entered secrets (hidden)", architect and session modes.
-   the owner sets scope and description. Project and owner come from the tm registry (the owner 09:3xZ), never typed. The key label is proposed
+/* Secrets nav: "the form and list of entered secrets (hidden)", architect and session modes.
+   the owner sets scope and description. Project and owner come from the tm registry, never typed. The key label is proposed
    (by rules, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
-   shown read-only (the owner 09:3xZ). All calls are POST /api/secrets/<verb> with the per-launch CSRF token from /api/secrets/session
+   shown read-only. All calls are POST /api/secrets/<verb> with the per-launch CSRF token from /api/secrets/session
    (dashboard_secrets, an optional module this bundle does not ship). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
    on pagehide, and no response carries a value. */
 (function () {
@@ -7837,7 +7836,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     });
     applyFind();
   }
-  /* Key list filter (the owner 2026-10-27): client-side over the rendered rows; case-insensitive; no server call, no values involved. */
+  /* Key list filter: client-side over the rendered rows; case-insensitive; no server call, no values involved. */
   function applyFind() {
     const tb = $("sx-rows"), q = $("sx-find").value.trim().toLowerCase(), sc = $("sx-find-scope").value, n = $("sx-find-n");
     const old = tb.querySelector("tr.sx-nomatch"); if (old) old.remove();
@@ -7885,8 +7884,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
   window.addEventListener("pagehide", () => { const v = valueIn(); if (v) v.value = ""; });
 
   /* BEGIN secretsTarget */
-  /* Target picker (the owner 2026-10-26): a text filter above one hierarchical list, shared by Single key and Paste. User (machine-wide) >
-     owner > owner/project (labels from the tm registry's GitHub URL, the owner 2026-10-27; projects with no URL sit under one "No owner" group).
+  /* Target picker: a text filter above one hierarchical list, shared by Single key and Paste. User (machine-wide) >
+     owner > owner/project (labels from the tm registry's GitHub URL; projects with no URL sit under one "No owner" group).
      The filter matches owner and/or project, case-insensitive; "owner/project" (or "owner:project") input filters both parts;
      parents of matching children stay. Keys: arrows, Home/End, Enter; typing in the list moves to the filter. Only the target id
      (user, owner:<login>, project:<name>) is kept in localStorage, never a value. */
@@ -7984,7 +7983,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* END secretsTarget */
 
   /* BEGIN secretsParse */
-  /* Paste many, client-side parse (the owner 2026-10-28: "parse JSON, connection strings, .env -- any common formats"). Pure functions: no DOM,
+  /* Paste many, client-side parse ("parse JSON, connection strings, .env -- any common formats"). Pure functions: no DOM,
      no storage, no logging. pasteDetect(text) returns {format, label, pairs:[[n,key,value,err]], names, bad:[{n,key,reason}], conn};
      err is a static reason and never carries a value. A line that is not recognised is reported by number only. */
   const PF_MAX = 200;
@@ -8113,7 +8112,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* END secretsParse */
 
   /* BEGIN secretsPaste */
-  /* Paste many (the owner 2026-10-26): the block goes to paste_preview once; the server parses it and keeps the values in memory, so
+  /* Paste many: the block goes to paste_preview once; the server parses it and keeps the values in memory, so
      the page holds only masked rows and a paste id. Existing keys need a per-row overwrite tick. The textarea has no id (the reload
      stash keeps id'd fields only), and nothing here writes browser storage or the URL. Cleared on confirm, cancel and pagehide. */
   const pst = { id: "", rows: [], target: null };
@@ -8190,7 +8189,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   });
   window.addEventListener("pagehide", () => pasteWipe(true));
   /* END secretsPaste */
-  /* Entry mode tabs (the owner 2026-10-26): Single key | Paste .env file. Only the mode name is kept in localStorage, never a value. */
+  /* Entry mode tabs: Single key | Paste .env file. Only the mode name is kept in localStorage, never a value. */
   const MODE_KEY = "architect-secrets-mode", tabs = [$("sx-tab-single"), $("sx-tab-paste")];
   function setMode(m, focus) {
     const paste = m === "paste";
@@ -8219,7 +8218,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </script>
 <script>
 /* BEGIN cliProfilesNav */
-/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles, read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
+/* CLI Profiles nav: GET /api/cli-profiles, read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
    fresh run (?refresh=1). No login runs from the page: the button copies the login command text for the user to run. Every string is set with textContent. */
 (function () {
   "use strict";
@@ -8301,7 +8300,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </script>
 <script>
 /* BEGIN projectsNav */
-/* Projects nav (the owner 2026-10-27 13:3xZ; labelled owner/project and grouped by GitHub owner, 13:5xZ): GET /api/projects (scripts/dashboard_projects.py); its only write is a watch_changes request (watchState, #10896). Every string from disk is set with
+/* Projects nav (labelled owner/project and grouped by GitHub owner): GET /api/projects (scripts/dashboard_projects.py); its only write is a watch_changes request (watchState, #10896). Every string from disk is set with
    textContent, never markup; links are same-page hashes (#S<id> session row, #doc/<project>/<file> reader). The payload is checked for its
    shape: a server that predates the route answers /api/projects with the generic store reply {docs: []} and status 200, which must show an
    error, never "0 projects". Loads at page start (for the nav count) and again on each view of the category. */
@@ -8494,12 +8493,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!p) { $("pj-d-sub").textContent = "Not in the tm project registry."; return; }
     $("pj-d-sub").textContent = p.no_github_url ? "Alias " + p.id + ". The tm registry has no GitHub URL for it, so no owner is shown." : (p.id !== p.repo ? "Alias " + p.id : "");
     [["Root", paths(p)], ["Watch", watchBox(p)], ["Sessions", sessions(p)], ["Stack", stack(p)], ["Configuration", config(p)], ["Custom agents", agents(p)]].forEach((r) => row(r[0], r[1]).forEach((n) => body.appendChild(n)));
-    const ac = window.projectsLc && window.projectsLc.acts(p); if (ac) body.appendChild(ac);   /* expanded view only (the owner 2026-10-27 14:5xZ) */
+    const ac = window.projectsLc && window.projectsLc.acts(p); if (ac) body.appendChild(ac);   /* expanded view only */
   }
   /* nav level 2: one collapsible group per owner (count = its projects); its first link filters the main pane to that owner */
-  const isActive = (p) => !!(p.sessions && p.sessions.length);   /* the one active-session predicate: the Projects pane and the nav both use it (the owner 2026-10-27 22:0xZ) */
+  const isActive = (p) => !!(p.sessions && p.sessions.length);   /* the one active-session predicate: the Projects pane and the nav both use it */
   window.projectsNav = { groups: () => (data && data.projects.length ? ownerGroups(data.projects.filter(isActive)).map((g) => ({ key: "o-" + g.key, label: g.name, count: g.list.length,
-    rows: [["owner:" + g.key, "All " + g.name, g.list.length]] })) : []) };   /* inactive projects (and owners with none active) are left out of the nav; the pane keeps them under Inactive */   /* the owner 2026-10-27 15:0xZ: the nav stops at the owner; every other filter is in the main pane */
+    rows: [["owner:" + g.key, "All " + g.name, g.list.length]] })) : []) };   /* inactive projects (and owners with none active) are left out of the nav; the pane keeps them under Inactive */   /* the nav stops at the owner; every other filter is in the main pane */
   window.projectsNav.reload = () => { at = 0; return load(); };
   function count(n) { const c = $("n-projects"); if (c) c.textContent = String(n); if (window.navView) window.navView.render(); }
   function fail(msg) {   /* never a silent 0: the summary, the note and the list all say what went wrong */
@@ -8513,7 +8512,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const groups = ownerGroups(data.projects), all = data.projects, err = data.registry_error, bar = $("pj-ownerbar"), arch = Array.isArray(data.archived) ? data.archived : [];
     const og = own ? groups.find((g) => g.key === own) : null, known = !own || !!og;   /* #11966: og names the owner as the group spells it */
     let shown = 0, inScope = 0;
-    const idle = [];   /* the owner 2026-10-27 21:49Z: only projects with a live session sit in the owner groups; the rest go under one collapsed "Inactive" group, rows labelled owner/project */
+    const idle = [];   /* only projects with a live session sit in the owner groups; the rest go under one collapsed "Inactive" group, rows labelled owner/project */
     groups.forEach((g) => {
       if (own && g.key !== own) return;
       if (status === "archived") return;
@@ -8553,7 +8552,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     $("projects-sum").textContent = all.length + " projects, " + groups.length + (groups.length === 1 ? " owner, " : " owners, ") + live + " with live sessions" + (arch.length ? ", " + arch.length + " archived" : "");
     $("pj-note").classList.toggle("pj-err", !!err || !all.length);
     $("pj-note").textContent = (err ? "tm registry unreadable: " + err + ". " : "") + (!all.length ? "The tm registry returned no projects. " : "") + (q ? shown + " of " + inScope + " match. " : "") + "Watch and Unwatch queue a request for the Architect; nothing else here writes. Config shows names, never values.";
-    count(all.filter(isActive).length); detail();   /* the owner 2026-10-27 22:38Z: the badge counts active projects only; inactive ones are counted inside the Inactive group */
+    count(all.filter(isActive).length); detail();   /* the badge counts active projects only; inactive ones are counted inside the Inactive group */
   }
   async function load() {
     if (busy) { again = true; return; } busy = true;
@@ -8633,7 +8632,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 })();
 /* END projectsKeyNames */
 /* BEGIN projectsLifecycle */
-/* Archive / Decommission / Restore (ar-Tb3, the owner 2026-10-27 14:4xZ). Buttons sit only in an expanded project (the detail view) or an expanded archived
+/* Archive / Decommission / Restore. Buttons sit only in an expanded project (the detail view) or an expanded archived
    row, and use the session-row vocabulary: `row cmd` with `rm` buttons, a `line` confirm sentence, `rm` yes/Cancel (the Park confirm), `err` text.
    POST /api/projects/{session,plan,run,status} (dashboard_lifecycle over project_lifecycle, optional modules this bundle does not ship, #10571). A click shows the dry-run plan and
    every refusal; the verb button then runs it live with the plan's token; decommission also needs the name typed. A project with no GitHub URL gets

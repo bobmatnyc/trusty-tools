@@ -20,7 +20,8 @@ use tempfile::TempDir;
 use trusty_common::uds::server::{RpcError, RpcFallback, RpcRouter, RpcServeOptions, serve_until};
 
 /// A fake `tm serve --stdio`: answers `initialize`, `session_new`,
-/// `session_activity` and `session_send`, and logs every request line.
+/// `session_activity`, `session_send` and (#12797) `session_stop`, and logs
+/// every request line. After `session_stop` the session reads `stopped`.
 const FAKE_TM: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$FAKE_TM_LOG"
@@ -29,7 +30,10 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) body='{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake-tm","version":"0"}}' ;;
     *'"name":"session_new"'*) body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"active\"}"}],"isError":false}' ;;
-    *'"name":"session_activity"'*) body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"active\",\"runtime_active\":true}"}],"isError":false}' ;;
+    *'"name":"session_activity"'*) state=active; [ -e "$FAKE_TM_LOG.stopped" ] && state=stopped
+      body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"'"$state"'\",\"runtime_active\":true}"}],"isError":false}' ;;
+    *'"name":"session_stop"'*) : > "$FAKE_TM_LOG.stopped"
+      body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"stopped\"}"}],"isError":false}' ;;
     *'"name":"session_send"'*) body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"sent\":true,\"submit_state\":\"submitted\"}"}],"isError":false}' ;;
     *) body='{}' ;;
   esac
@@ -245,4 +249,404 @@ fn handoff_verify_refuses_bad_stdin_with_exit_2_and_one_line() {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "fail malformed\n");
         assert!(!env.data.path().join("approval-proof-nonces.v1").exists());
     }
+}
+
+/// Answers `task.run` with `tc-sess-7` and `session.status` with `status`;
+/// records every method called (#12797).
+struct StatusTcode {
+    methods: Arc<Mutex<Vec<String>>>,
+    status: Arc<Mutex<Value>>,
+}
+
+#[async_trait]
+impl RpcFallback for StatusTcode {
+    async fn call(&self, method: &str, _params: Value) -> Result<Value, RpcError> {
+        self.methods
+            .lock()
+            .expect("methods")
+            .push(method.to_string());
+        match method {
+            "task.run" => Ok(json!({"session_id": "tc-sess-7", "status": "running"})),
+            "session.status" => Ok(self.status.lock().expect("status").clone()),
+            _ => Err(RpcError::new(-32601, "method not found")),
+        }
+    }
+}
+
+fn stdout(out: &Output) -> String {
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Why: #12797 AC1 to AC4 through the real tc client — `--status` and
+/// `--result` read `session.status` and never call `task.run`; the ledger
+/// bytes do not change; a session is read by id; the same key in a fresh
+/// process replays without a second dispatch.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_and_result_read_tc_without_dispatching() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    let methods = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(Mutex::new(json!({"id": "tc-sess-7", "status": "running"})));
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let mock = StatusTcode {
+        methods: Arc::clone(&methods),
+        status: Arc::clone(&status),
+    };
+    let router = Arc::new(RpcRouter::new().fallback(mock));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+
+    let first = report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+    assert_eq!(first["handle"], "tc-sess-7");
+    let ledger = env.ledger();
+
+    let shown = report(&run(&["e2e", "--status", "k1"]));
+    assert_eq!(
+        shown,
+        json!({"key": "k1", "target": "tc", "ledger": "dispatched",
+               "handle": "tc-sess-7", "state": "running", "finished": false})
+    );
+    assert_eq!(
+        stdout(&run(&["e2e", "--result", "k1"])),
+        "not finished\nstate: running\n"
+    );
+    *status.lock().expect("status") = json!({"id": "tc-sess-7", "status": "finished",
+        "result": {"status": "passed", "summary": "changed 2 files"}});
+    assert_eq!(
+        stdout(&run(&["e2e", "--result", "k1"])),
+        "changed 2 files\n"
+    );
+    let by_id = ["e2e", "--result", "--session", "tc-sess-7", "--to", "tc"];
+    assert_eq!(stdout(&run(&by_id[..])), "changed 2 files\n");
+
+    let again = report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+    assert_eq!(again["replayed"], true);
+    let seen = methods.lock().expect("methods").clone();
+    assert_eq!(
+        seen.iter().filter(|m| *m == "task.run").count(),
+        1,
+        "{seen:?}"
+    );
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    let approvals = env
+        .home
+        .path()
+        .join("trusty-agents/e2e/stores/approvals.jsonl");
+    assert!(!approvals.exists());
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #12797 AC2 — an unknown key exits non-zero with a plain message and
+/// creates no ledger.
+/// Test: itself.
+#[test]
+fn handoff_status_of_an_unknown_key_exits_nonzero() {
+    let env = Env::new();
+    for flag in ["--status", "--result"] {
+        let out = env.handoff(&["e2e", flag, "nope"]);
+        assert!(!out.status.success(), "{flag}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("no handoff with key `nope`"),
+            "{flag}: {stderr}"
+        );
+        assert!(out.stdout.is_empty(), "{flag}");
+    }
+    assert!(!env.home.path().join("trusty-agents/e2e/stores").exists());
+}
+
+/// Why: #12797 — tm's live state comes from `session_activity` alone; a tm
+/// session has no per-task end, so `--result` says so instead of guessing.
+/// Test: itself.
+#[test]
+fn handoff_status_reads_the_tm_session_state_only() {
+    let env = Env::new();
+    report(&env.handoff(&["e2e", "--to", "tm", "--key", "t1", "plan", "it"]));
+    let shown = report(&env.handoff(&["e2e", "--status", "t1"]));
+    assert_eq!(
+        (&shown["ledger"], &shown["handle"], &shown["state"]),
+        (&json!("dispatched"), &json!("tm-fake-1"), &json!("active"))
+    );
+    assert_eq!(
+        stdout(&env.handoff(&["e2e", "--result", "t1"])),
+        "result unavailable: tm reports no per-task output\nstate: active\n"
+    );
+    let log = std::fs::read_to_string(env.tm_log()).expect("tm log");
+    let calls: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["method"] == "tools/call")
+        .map(|v| v["params"].clone())
+        .collect();
+    assert_eq!(calls.len(), 3, "{log}");
+    assert_eq!(calls[0]["name"], "session_new");
+    for call in &calls[1..] {
+        assert_eq!(call["name"], "session_activity", "{log}");
+        assert_eq!(call["arguments"]["lines"], 1, "{log}");
+    }
+}
+
+/// Answers `task.run` with `tc-sess-<n>`, `session.status` from a map, and
+/// `session.cancel` by marking the session `cancelled`; records every method
+/// called (#12797).
+#[derive(Clone, Default)]
+struct CancelTcode {
+    methods: Arc<Mutex<Vec<String>>>,
+    statuses: Arc<Mutex<std::collections::HashMap<String, String>>>,
+}
+
+impl CancelTcode {
+    fn count(&self, method: &str) -> usize {
+        let methods = self.methods.lock().expect("methods");
+        methods.iter().filter(|m| *m == method).count()
+    }
+}
+
+#[async_trait]
+impl RpcFallback for CancelTcode {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.methods
+            .lock()
+            .expect("methods")
+            .push(method.to_string());
+        let mut statuses = self.statuses.lock().expect("statuses");
+        let id = params["session_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        match method {
+            "task.run" => {
+                let id = format!("tc-sess-{}", statuses.len() + 1);
+                statuses.insert(id.clone(), "running".to_string());
+                Ok(json!({"session_id": id, "status": "running"}))
+            }
+            "session.status" => match statuses.get(&id) {
+                Some(status) => Ok(json!({"id": id, "status": status})),
+                None => Err(RpcError::new(-32007, "session not found")),
+            },
+            "session.cancel" => {
+                statuses.insert(id.clone(), "cancelled".to_string());
+                Ok(json!({"id": id, "status": "cancelled"}))
+            }
+            _ => Err(RpcError::new(-32601, "method not found")),
+        }
+    }
+}
+
+/// The `kind` of every ledger line, in order.
+fn ledger_kinds(env: &Env) -> Vec<String> {
+    env.ledger()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .map(|v| v["kind"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// Why: #12797 AC1 and AC3 through the real binary and the real tc client —
+/// `--cancel` calls `session.cancel` once between a `cancel_intent` and a
+/// `cancelled` row; `--status` then reads `cancelled`; a second `--cancel`
+/// and a re-dispatch of the key are refused with no call. A `cancel_intent`
+/// left by a crash after the call reconciles with no second call.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_cancel_stops_a_tc_handoff_once_and_reconciles() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    let mock = CancelTcode::default();
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let router = Arc::new(RpcRouter::new().fallback(mock.clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+
+    let first = report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+    assert_eq!(first["handle"], "tc-sess-1");
+    let cancelled = report(&run(&["e2e", "--cancel", "k1"]));
+    assert_eq!(
+        cancelled,
+        json!({"key": "k1", "target": "tc", "outcome": "cancelled", "handle": "tc-sess-1"})
+    );
+    assert_eq!(mock.count("session.cancel"), 1);
+    assert_eq!(
+        ledger_kinds(&env),
+        ["intent", "done", "cancel_intent", "cancelled"]
+    );
+    let shown = report(&run(&["e2e", "--status", "k1"]));
+    assert_eq!(shown["ledger"], "cancelled");
+
+    let ledger = env.ledger();
+    // Already cancelled: the same reason line, exit zero, no second call.
+    let again = report(&run(&["e2e", "--cancel", "k1"]));
+    assert_eq!(again["outcome"], "refused", "{again}");
+    assert_eq!(again["reason"], "it is already cancelled; nothing was sent");
+    let redispatch = run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]);
+    assert!(!redispatch.status.success());
+    assert!(
+        String::from_utf8_lossy(&redispatch.stderr).contains("was cancelled"),
+        "{}",
+        String::from_utf8_lossy(&redispatch.stderr)
+    );
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    assert_eq!(mock.count("session.cancel"), 1);
+    assert_eq!(mock.count("task.run"), 1);
+
+    // A crash after the target call: the intent is on disk, the session is
+    // stopped, `cancelled` is missing.
+    report(&run(&["e2e", "--to", "tc", "--key", "k2", "build", "it"]));
+    mock.statuses
+        .lock()
+        .expect("statuses")
+        .insert("tc-sess-2".into(), "cancelled".into());
+    let intent = json!({"kind": "cancel_intent", "v": 1, "key": "k2",
+                        "at": "2026-01-01T00:00:00Z"});
+    let path = env
+        .home
+        .path()
+        .join("trusty-agents/e2e/stores/handoffs.jsonl");
+    let mut text = env.ledger();
+    text.push_str(&format!("{intent}\n"));
+    std::fs::write(&path, text).expect("append intent");
+    let reconciled = report(&run(&["e2e", "--cancel", "k2"]));
+    assert_eq!(reconciled["outcome"], "reconciled", "{reconciled}");
+    assert_eq!(mock.count("session.cancel"), 1, "never cancelled twice");
+    assert_eq!(
+        ledger_kinds(&env).last().map(String::as_str),
+        Some("cancelled")
+    );
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #12797 AC2 — an unknown key exits non-zero with a plain message,
+/// calls nothing and creates no ledger.
+/// Test: itself.
+#[test]
+fn handoff_cancel_of_an_unknown_key_exits_nonzero_and_writes_nothing() {
+    let env = Env::new();
+    let out = env.handoff(&["e2e", "--cancel", "nope"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no handoff with key `nope`"), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert!(!env.home.path().join("trusty-agents/e2e/stores").exists());
+    assert!(!env.tm_log().exists(), "tm was never started");
+}
+
+/// Why: #12797 — a tm handoff is cancelled with `session_stop` on the
+/// recorded session, once; a second `--cancel` calls nothing.
+/// Test: itself.
+#[test]
+fn handoff_cancel_stops_a_tm_session_once() {
+    let env = Env::new();
+    report(&env.handoff(&["e2e", "--to", "tm", "--key", "t1", "plan", "it"]));
+    let cancelled = report(&env.handoff(&["e2e", "--cancel", "t1"]));
+    assert_eq!(
+        (&cancelled["outcome"], &cancelled["handle"]),
+        (&json!("cancelled"), &json!("tm-fake-1"))
+    );
+    let again = report(&env.handoff(&["e2e", "--cancel", "t1"]));
+    assert_eq!(again["outcome"], "refused");
+    let log = std::fs::read_to_string(env.tm_log()).expect("tm log");
+    let calls: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["method"] == "tools/call")
+        .map(|v| v["params"].clone())
+        .collect();
+    let names: Vec<&str> = calls.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        ["session_new", "session_activity", "session_stop"],
+        "{log}"
+    );
+    assert_eq!(calls[2]["arguments"]["session_id"], "tm-fake-1");
+    assert_eq!(
+        ledger_kinds(&env),
+        ["intent", "done", "cancel_intent", "cancelled"]
+    );
+}
+
+/// Why: #12797 — a finished handoff ends not cancelled, so `--cancel` exits
+/// non-zero with the plain reason, calls no `session_stop` and changes no
+/// ledger byte. The proposed, declined and failed classes are covered where
+/// the ledger states are built (`cancel_tests.rs`).
+/// Test: itself.
+#[test]
+fn handoff_cancel_of_a_finished_key_exits_nonzero_and_calls_nothing() {
+    let env = Env::new();
+    report(&env.handoff(&["e2e", "--to", "tm", "--key", "f1", "plan", "it"]));
+    // The fake tm reads a session as stopped once this marker exists.
+    std::fs::write(format!("{}.stopped", env.tm_log().display()), "").expect("mark stopped");
+    let ledger = env.ledger();
+    let out = env.handoff(&["e2e", "--cancel", "f1"]);
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("already finished"), "{stderr}");
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    let log = std::fs::read_to_string(env.tm_log()).expect("tm log");
+    assert!(!log.contains("session_stop"), "{log}");
+}
+
+/// Why: #12797 — `--result` for a key whose tc run ended without a result
+/// exits 3 from the real binary; the error escaping `ta handoff` applies
+/// must keep that status. A finished key still exits 0 with its result.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_result_exits_3_for_no_result_and_0_for_a_finished_key() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    let status = Arc::new(Mutex::new(json!({"id": "tc-sess-7", "status": "failed",
+        "result": {"status": "failed", "summary": "never shown"}})));
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let mock = StatusTcode {
+        methods: Arc::new(Mutex::new(Vec::new())),
+        status: Arc::clone(&status),
+    };
+    let router = Arc::new(RpcRouter::new().fallback(mock));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+    report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+
+    let ended = run(&["e2e", "--result", "k1"]);
+    let stderr = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(ended.status.code(), Some(3), "stderr: {stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&ended.stdout),
+        "no result\nstate: failed\n"
+    );
+    assert!(stderr.contains("no result"), "{stderr}");
+
+    *status.lock().expect("status") = json!({"id": "tc-sess-7", "status": "finished",
+        "result": {"status": "passed", "summary": "changed 2 files"}});
+    let done = run(&["e2e", "--result", "k1"]);
+    assert_eq!(done.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&done.stdout), "changed 2 files\n");
+    let _ = stop.send(());
+    server.await.expect("server");
 }

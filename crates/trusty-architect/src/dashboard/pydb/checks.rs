@@ -453,6 +453,7 @@ pub(crate) fn check_ops(ctx: &Ctx, ops: &mut PyValue) -> R<()> {
         }
         if is_str(coll, "items") {
             check_steps(&id, &data)?;
+            super::item_text::check_item_text(ctx, &kind, &id, &data)?; // #12294: b06f75973c
             check_task_progress(ctx, &kind, &id, &data)?;
             check_task_goal_projects(ctx, &kind, &id, &data)?;
             super::warn::warn_no_task(ctx, &kind, &id, &data)?;

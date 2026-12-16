@@ -108,8 +108,8 @@ fn send(ex: &mut dyn Exchange, route: &str, reply: Reply) -> io::Result<()> {
 /// Why: `dashboard_add.handle`: the Add task and Add goal forms.
 /// What: [`admitted`], [`body`], then `pyadd::post` over the server's store,
 /// the IL, `datg` and the in-process `dashboard-db`. The caller's dispatch
-/// invalidates the media cache after the write, a failed one too (the
-/// Python's `finally: store.invalidate()`; this store keeps no memo).
+/// invalidates the media cache and the server store's list memo after the
+/// write, a failed one too (the Python's `finally: store.invalidate()`, #13585).
 /// Test: `add_reproduces_the_status_table`, `an_uncaught_add_is_a_500_with_a_json_body`.
 ///
 /// # Errors
