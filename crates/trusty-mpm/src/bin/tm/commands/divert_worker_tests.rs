@@ -729,3 +729,62 @@ async fn a_worker_carries_the_divert_worker_variable_11536() {
     let inherited = std::env::var(crate::commands::misc::DISABLE_HOOKS_ENV).unwrap_or_default();
     assert_eq!(reply.text, format!("divert=1 disable={inherited}"));
 }
+
+/// Every production source file under `dir` whose name holds `divert`.
+fn divert_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read src dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            divert_sources(&path, out);
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.ends_with(".rs") && name.contains("divert") && !name.ends_with("tests.rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Why (#13629 criterion 3): a read a divert worker makes through the reader
+/// would be counted twice — once as `divert`, once as `summarizer` — and no
+/// `TM_SAVINGS_COUNTED` env var exists to stop it. This guard fails the day a
+/// divert path can reach the reader.
+/// What: every production `*divert*.rs` under `src/` (at least the six of
+/// today) must not name the reader binary or its savings writer; the worker
+/// must not be the reader; and the worker runs `--restricted`, so its child
+/// has no command-running tool to start the reader with.
+#[test]
+fn no_divert_path_can_reach_the_summarizer_reader() {
+    const READER_NAMES: [&str; 4] = [
+        "trusty-summarizer",
+        "trusty_summarizer",
+        "savings record",
+        "record_once",
+    ];
+    let mut sources = Vec::new();
+    divert_sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut sources,
+    );
+    assert!(
+        sources.len() >= 6,
+        "the scan must see every divert source, found {sources:?}"
+    );
+    for source in &sources {
+        let text = std::fs::read_to_string(source).expect("read divert source");
+        for name in READER_NAMES {
+            assert!(
+                !text.contains(name),
+                "{} names `{name}`: a divert path can reach the summarizer reader (#13629)",
+                source.display()
+            );
+        }
+    }
+    assert_ne!(WORKER_BINARY, "trusty-summarizer");
+    assert!(
+        worker_argv(DEFAULT_WORKER_MODEL)
+            .iter()
+            .any(|a| a == "--restricted"),
+        "the divert worker must run without command-running tools"
+    );
+}

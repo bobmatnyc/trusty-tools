@@ -696,8 +696,9 @@ pub(crate) enum Command {
     /// Tool-output savings read side (#11033).
     ///
     /// Why: compress and opportunity rows were written but never shown.
-    /// What: `tm savings status [--by tool|subagent] [--days N] [--json]`.
-    /// Test: `cli_parses_savings_status`.
+    /// What: `tm savings status [--by tool|subagent] [--days N] [--json]`;
+    /// `tm savings record read|build`, the summarizer reader's writer (#13629).
+    /// Test: `cli_parses_savings_status`, `cli_parses_savings_record_read_and_build`.
     Savings {
         /// Action to run.
         #[command(subcommand)]
