@@ -94,10 +94,10 @@ fn arm<W: StoreWatch>(
 /// The report for a watch fault or a failed arm.
 fn fault_report(why: &str) -> TickReport {
     TickReport {
-        runs: Vec::new(),
         errors: vec![format!(
             "{WATCH_FAILED}: {why}; re-arming it at the next safety check"
         )],
+        ..TickReport::default()
     }
 }
 
@@ -142,8 +142,8 @@ pub async fn run_loop<W, S, R>(
     loop {
         let homes = homes_under(root).unwrap_or_else(|e| {
             report(&TickReport {
-                runs: Vec::new(),
                 errors: vec![e.to_string()],
+                ..TickReport::default()
             });
             Vec::new()
         });
