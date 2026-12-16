@@ -27,7 +27,10 @@ use crate::ask::tools::handoff_status_tool::{
 use crate::ask::{AskEngine, AskOrigin, Origin, turn_prompt};
 use crate::assistants::AssistantHome;
 use crate::handoff::approvals::{Approvals, propose};
-use crate::handoff::status::{LedgerState, LiveState, StatusReport, TargetReader};
+use crate::handoff::status::{
+    LedgerState, LiveState, StatusQuery, StatusReport, TargetReader, decode_tc_status,
+    render_result, status,
+};
 use crate::handoff::tests::{FakeArchitect, FakeTc, FakeTm};
 use crate::handoff::{Clients, HandoffArgs, Ledger, Target, handoff};
 
@@ -156,7 +159,7 @@ async fn a_dispatched_key_reads_its_state_and_changes_no_byte() {
     assert_eq!(running["state"], "running");
     assert_eq!(running["result"], NOT_FINISHED);
 
-    reader.answer(&handle, live("completed", Some(true), Some("built it")));
+    reader.answer(&handle, live("finished", Some(true), Some("built it")));
     let done = body(tool.execute(json!({ "key": "k1" })).await);
     assert_eq!(done["state"], "finished");
     assert_eq!(done["result"], "built it");
@@ -236,7 +239,7 @@ fn the_reply_holds_only_plain_words_and_the_result() {
         (
             report(
                 Dispatched,
-                Some("completed"),
+                Some("finished"),
                 Some(true),
                 Some("done: 3 files"),
                 None,
@@ -278,12 +281,136 @@ fn the_reply_holds_only_plain_words_and_the_result() {
         assert!(!shown.contains("tc-secret-9"), "{shown}");
         assert!(!shown.contains("tcode.sock"), "{shown}");
     }
-    let tm = reply(&report(Dispatched, Some("active"), None, None, None));
+    // #12797: a tm report, not a tc one; an unknown tc word is `unknown state`.
+    let tm = reply(&StatusReport {
+        target: Target::Tm,
+        ..report(Dispatched, Some("active"), None, None, None)
+    });
     assert_eq!(tm["state"], "active");
     assert_ne!(tm["result"], NOT_FINISHED, "tm reports no per-task end");
+    assert_ne!(tm["result"], "unknown state", "{tm}");
     assert_eq!(plain_word("idle"), "idle");
     assert_eq!(plain_word("sess-ID-42"), "unknown");
     assert_eq!(plain_word(""), "unknown");
+}
+
+/// `reply` as the `ta handoff --result` text it must agree with: the
+/// result alone once finished, else the result and a `state:` line.
+fn as_result_text(reply: &Value) -> String {
+    let (state, result) = (reply["state"].as_str(), reply["result"].as_str());
+    match (state.unwrap_or_default(), result.unwrap_or_default()) {
+        ("finished", result) => format!("{result}\n"),
+        (state, result) => format!("{result}\nstate: {state}\n"),
+    }
+}
+
+/// Why: #12797 — a tc run that ended `failed`, `cancelled`,
+/// `deadline_exceeded` or `turn_cap_exceeded` holds no result, and a status
+/// word tcode does not define is an unknown state. The tool reports that
+/// state, never `finished`, `not finished` or tm's no-per-task-result
+/// wording, and agrees with `ta handoff --result` for every state.
+/// Test: itself.
+#[tokio::test]
+async fn an_ended_or_unknown_tc_run_reads_as_that_state_not_finished() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let tc = FakeTc::default();
+    let handle = dispatch_tc(&home, &tc, "k1").await;
+    let reader = Arc::new(FakeReader::default());
+    let tool = HandoffStatusTool::with_reader(home.clone(), reader.clone());
+    let cases = [
+        ("failed", "no result"),
+        ("cancelled", "no result"),
+        ("deadline_exceeded", "no result"),
+        ("turn_cap_exceeded", "no result"),
+        ("paused", "unknown state"),
+    ];
+    for (word, headline) in cases {
+        let answer = json!({ "status": word, "result": { "summary": "half done" } });
+        reader.answer(&handle, decode_tc_status(&answer).expect("decode"));
+        let out = body(tool.execute(json!({ "key": "k1" })).await);
+        assert_eq!(out["ledger"], "dispatched", "{word}: {out}");
+        assert_eq!(out["state"], word, "{word}: {out}");
+        assert_eq!(out["result"], headline, "{word}: {out}");
+        let shown = out["result"].as_str().unwrap_or_default();
+        assert!(!shown.contains("finished"), "{word}: {out}");
+        assert!(!shown.contains("half done"), "{word}: {out}");
+        assert!(!shown.contains("per-task"), "{word}: {out}");
+    }
+
+    // Every state, ended or not, reads the same through the tool and `--result`.
+    let query = StatusQuery::Key("k1".into());
+    for answer in [
+        json!({ "status": "running" }),
+        json!({ "status": "finished", "result": { "summary": "built it" } }),
+        json!({ "status": "failed", "result": { "summary": "boom" } }),
+        json!({ "status": "cancelled" }),
+        json!({ "status": "deadline_exceeded" }),
+        json!({ "status": "turn_cap_exceeded" }),
+        json!({ "status": "paused" }),
+    ] {
+        reader.answer(&handle, decode_tc_status(&answer).expect("decode"));
+        let out = body(tool.execute(json!({ "key": "k1" })).await);
+        let report = status(&home, &query, reader.as_ref())
+            .await
+            .expect("status");
+        assert_eq!(as_result_text(&out), render_result(&report), "{answer}");
+    }
+    assert_eq!(tc.seen().len(), 1, "no second dispatch");
+}
+
+/// Why: #12797 — a key whose dispatch outcome is unknown holds no result:
+/// the tool says `outcome_unknown`, as `ta handoff --result` does, never
+/// `not finished`, and reads no target.
+/// Test: itself.
+#[tokio::test]
+async fn an_outcome_unknown_key_reads_as_that_state_not_not_finished() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    std::fs::create_dir_all(home.stores_dir()).expect("stores");
+    std::fs::write(
+        Ledger::path_for(&home),
+        "{\"kind\":\"intent\",\"v\":1,\"key\":\"crashed\",\"at\":\"t\",\"target\":\"tc\",\"task\":\"x\"}\n",
+    )
+    .expect("write");
+    let reader = Arc::new(FakeReader::default());
+    let tool = HandoffStatusTool::with_reader(home.clone(), reader.clone());
+
+    let out = body(tool.execute(json!({ "key": "crashed" })).await);
+    assert_eq!(out["ledger"], "outcome_unknown", "{out}");
+    assert_eq!(out["state"], "outcome_unknown", "{out}");
+    assert_eq!(out["result"], "no result", "{out}");
+    let report = status(&home, &StatusQuery::Key("crashed".into()), reader.as_ref())
+        .await
+        .expect("status");
+    assert_eq!(as_result_text(&out), render_result(&report));
+    assert!(reader.reads().is_empty(), "no target read");
+}
+
+/// Why: #12797 — a cancelled key holds no result. The tool reports it as
+/// `cancelled` with `no result`, whatever the target still says, and agrees
+/// with `ta handoff --result` (`render_result`), through the one shared
+/// `no_result` check.
+/// Test: itself.
+#[test]
+fn a_cancelled_key_reads_as_cancelled_with_no_result() {
+    for (state, finished) in [
+        (Some("cancelled"), Some(true)),
+        (Some("running"), Some(false)),
+        (None, None),
+    ] {
+        let report = report(LedgerState::Cancelled, state, finished, None, None);
+        let out = reply(&report);
+        assert_eq!(out["ledger"], "cancelled", "{out}");
+        assert_eq!(out["state"], "cancelled", "{out}");
+        assert_eq!(out["result"], "no result", "{out}");
+        assert_eq!(
+            as_result_text(&out),
+            render_result(&report),
+            "{out} for target state {state:?}"
+        );
+    }
 }
 
 /// The bytes of both handoff ledgers, `None` where a file is absent.
