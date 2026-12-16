@@ -6,20 +6,26 @@
 //! before it could answer 304; the history view did so over every closed
 //! item (#13585, parent #12717).
 //! What: [`ViewMemo`] keeps, per collection and sorted query, the last body
-//! and ETag with the list-memo generation they were built from. An entry
-//! answers only while that generation is still the memo's and for at most
+//! and ETag with the list-memo generation and the stat of the annotation's
+//! file inputs ([`stamps`]) they were built from. An entry answers only
+//! while that generation is still the memo's, the inputs' stat is unchanged
+//! (the project mapping, seen on the next request), and for at most
 //! [`LIST_MAX_AGE_NS`] after it was built, so it inherits the list memo's
-//! settle, age, single-revalidate and invalidate-on-write contract and adds
-//! no staleness of its own beyond the 30 s age bound on the computed
-//! `project` field. A response that annotates an open task (movement, the
-//! messages scan) is time-dependent and never memoised ([`memoisable`]).
+//! settle, age, single-revalidate and invalidate-on-write contract. A
+//! response that annotates an open task (movement, the messages scan) is
+//! time-dependent and never memoised ([`memoisable`]). [`query_basis`] is
+//! the unambiguous query text both the key and the ETag hash.
 //! Test: `a_matching_etag_is_a_304_without_building_the_body`,
 //! `repeated_history_polls_build_the_body_once`,
 //! `a_dispatch_write_yields_a_fresh_etag`, `a_changed_store_yields_a_fresh_etag`,
 //! `a_failed_rebuild_never_answers_from_the_old_entry`,
-//! `an_aged_entry_is_rebuilt`, `an_open_task_view_is_not_memoised`.
+//! `an_aged_entry_is_rebuilt`, `an_open_task_view_is_not_memoised`,
+//! `a_project_mapping_change_is_seen_on_the_next_get`,
+//! `a_missing_mapping_file_is_a_stable_key`, `colliding_queries_get_their_own_bodies`.
 
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::dashboard::store::py::{LIST_MAX_AGE_NS, PyDocOut};
@@ -31,6 +37,64 @@ use crate::tasks::track::annotate::CLOSED_STATUSES;
 /// query freely; the page sends a handful).
 const MAX_ENTRIES: usize = 64;
 
+/// A file's `(mtime_ns, size, inode)`; `None` when it cannot be stat'ed.
+pub(crate) type Stamp = Option<(i128, u64, u64)>;
+
+/// Why: the computed `project` field reads files outside the store; their
+/// change must miss the memo on the next request (#13585).
+/// What: each path's stat; a missing or unstatable file is `None`, the
+/// value its reader also treats as "no mapping", never an error.
+/// Test: `a_missing_mapping_file_is_a_stable_key`.
+pub(crate) fn stamps(paths: &[PathBuf]) -> Vec<Stamp> {
+    paths
+        .iter()
+        .map(|p| {
+            let m = std::fs::metadata(p).ok()?;
+            let ns = i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec());
+            Some((ns, m.len(), m.ino()))
+        })
+        .collect()
+}
+
+/// `%`, `&` and `=` percent-encoded: a pair's text no other pair shares.
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '%' | '&' | '=' => out.push_str(&format!("%{:02X}", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Why: decoded `status=a%26view%3Dhistory` and `status=a&view=history`
+/// joined to one text, so one query could get the other's body or 304
+/// (#13585).
+/// What: the sorted `k=v` pairs joined by `&`, as the oracle's ETag hashed
+/// them, when that text is unambiguous (no `&` or `=` in a key, no `&` in a
+/// value), so every such ETag is unchanged; otherwise `&` and the sorted
+/// pairs with `%`, `&`, `=` percent-encoded. The plain form never starts
+/// with `&`, so the two forms cannot meet.
+/// Test: `colliding_queries_get_their_own_bodies`.
+pub(crate) fn query_basis(q: &[(String, Vec<String>)]) -> String {
+    let plain = q
+        .iter()
+        .all(|(k, vs)| !k.contains(['&', '=']) && vs.iter().all(|v| !v.contains('&')));
+    let mut pairs: Vec<String> = q
+        .iter()
+        .flat_map(|(k, vs)| {
+            vs.iter().map(move |v| match plain {
+                true => format!("{k}={v}"),
+                false => format!("{}={}", escape(k), escape(v)),
+            })
+        })
+        .collect();
+    pairs.sort();
+    let joined = pairs.join("&");
+    if plain { joined } else { format!("&{joined}") }
+}
+
 /// One memoised response.
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -38,6 +102,8 @@ pub(crate) struct Entry {
     pub(crate) generation: u64,
     /// The memo clock when the build began.
     pub(crate) built: i128,
+    /// [`stamps`] of the annotation inputs, taken before the build.
+    pub(crate) inputs: Vec<Stamp>,
     pub(crate) etag: String,
     pub(crate) body: Arc<[u8]>,
 }
@@ -50,15 +116,23 @@ pub(crate) struct ViewMemo {
 
 impl ViewMemo {
     /// Why: the early ETag check answers before any doc is read (#13585).
-    /// What: the entry under `key` when it was built from `generation` less
-    /// than [`LIST_MAX_AGE_NS`] before `now`.
+    /// What: the entry under `key` when it was built from `generation` and
+    /// `inputs`, less than [`LIST_MAX_AGE_NS`] before `now`.
     /// Test: `a_matching_etag_is_a_304_without_building_the_body`,
-    /// `an_aged_entry_is_rebuilt`.
-    pub(crate) fn get(&self, key: &str, generation: u64, now: i128) -> Option<Entry> {
+    /// `an_aged_entry_is_rebuilt`, `a_project_mapping_change_is_seen_on_the_next_get`.
+    pub(crate) fn get(
+        &self,
+        key: &str,
+        generation: u64,
+        inputs: &[Stamp],
+        now: i128,
+    ) -> Option<Entry> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         entries
             .get(key)
-            .filter(|e| e.generation == generation && now - e.built < LIST_MAX_AGE_NS)
+            .filter(|e| {
+                e.generation == generation && e.inputs == inputs && now - e.built < LIST_MAX_AGE_NS
+            })
             .cloned()
     }
 

@@ -20,10 +20,13 @@ const PORT: u16 = 7890;
 
 /// Views for the items route: `annotate_items` hands the list back unchanged,
 /// counts its calls (#13585: one call per body built) and fails on demand.
+/// With `inputs`, each doc's `data.project` is the first input's text (`""`
+/// when the file is missing), as the project mapping feeds it.
 #[derive(Default)]
 struct ListViews {
     annotated: AtomicUsize,
     fail: AtomicBool,
+    inputs: Vec<PathBuf>,
 }
 
 fn unused<T>() -> Result<T, ViewError> {
@@ -83,7 +86,18 @@ impl Views for ListViews {
         if self.fail.load(Ordering::SeqCst) {
             return Err(ViewError::Failed("annotate failed".into()));
         }
-        Ok(docs)
+        let Some(mapping) = self.inputs.first() else {
+            return Ok(docs);
+        };
+        let project = std::fs::read_to_string(mapping).unwrap_or_default();
+        let mut list: Value = serde_json::from_str(&docs).expect("docs JSON");
+        for d in list.as_array_mut().expect("a list") {
+            d["data"]["project"] = Value::String(project.clone());
+        }
+        Ok(list.to_string())
+    }
+    fn annotate_inputs(&self) -> Option<Vec<PathBuf>> {
+        Some(self.inputs.clone())
     }
     fn media_rows(&self, _: &[String]) -> Result<String, ViewError> {
         unused()
@@ -248,8 +262,13 @@ struct Reply {
 
 /// A handler over `items(tree, 10, 500)` and its views.
 fn rig(tree: &Path) -> (Dashboard, Arc<ListViews>) {
+    rig_with(tree, ListViews::default())
+}
+
+/// [`rig`] over `views`.
+fn rig_with(tree: &Path, views: ListViews) -> (Dashboard, Arc<ListViews>) {
     items(tree, 10, 500);
-    let views = Arc::new(ListViews::default());
+    let views = Arc::new(views);
     let dash = Dashboard::new(options(tree), views.clone()).expect("handler builds");
     (dash, views)
 }
@@ -414,14 +433,113 @@ fn an_aged_entry_is_rebuilt() {
     let entry = Entry {
         generation: 7,
         built: 1_000,
+        inputs: vec![None],
         etag: "\"e\"".into(),
         body: Arc::from(&b"{}"[..]),
     };
     memo.put("items?view=history".into(), entry);
-    let at = |g, now| memo.get("items?view=history", g, now).is_some();
+    let at = |g, now| memo.get("items?view=history", g, &[None], now).is_some();
     assert!(at(7, 1_000 + LIST_MAX_AGE_NS - 1), "inside the age bound");
     assert!(!at(7, 1_000 + LIST_MAX_AGE_NS), "aged out");
     assert!(!at(8, 1_000), "another generation");
     memo.invalidate();
     assert!(!at(7, 1_000), "dropped by a write");
+}
+
+/// The decisions view's `data.project` values.
+fn projects(reply: &Reply) -> Vec<Value> {
+    let body: Value = serde_json::from_slice(&reply.body).expect("JSON");
+    let docs = body["docs"].as_array().cloned().expect("docs");
+    docs.iter().map(|d| d["data"]["project"].clone()).collect()
+}
+
+#[test]
+fn a_project_mapping_change_is_seen_on_the_next_get() {
+    // #13585 (ruling B): the mapping's stat keys the entry; pre-fix an old
+    // body and its ETag answered for up to 30 s.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mapping = tmp.path().join("project-paths.json");
+    std::fs::write(&mapping, "alpha").expect("mapping");
+    let views = ListViews {
+        inputs: vec![mapping.clone()],
+        ..ListViews::default()
+    };
+    let (dash, _) = rig_with(tmp.path(), views);
+    let first = send(&dash, "GET", DECISIONS, None, "");
+    assert_eq!(projects(&first)[0], json!("alpha"));
+    let tag = first.etag.expect("ETag");
+    std::fs::write(&mapping, "beta-mapping").expect("remap");
+    let after = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(after.status, 200, "no 304 under the old mapping's ETag");
+    assert_eq!(projects(&after)[0], json!("beta-mapping"), "no old body");
+    let plain = send(&dash, "GET", DECISIONS, None, "");
+    assert_eq!(projects(&plain)[0], json!("beta-mapping"));
+}
+
+#[test]
+fn a_missing_mapping_file_is_a_stable_key() {
+    // #13585: absent on both GETs is a hit; appearing or disappearing misses.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mapping = tmp.path().join("project-paths.json");
+    let views = ListViews {
+        inputs: vec![mapping.clone()],
+        ..ListViews::default()
+    };
+    let (dash, views) = rig_with(tmp.path(), views);
+    let first = send(&dash, "GET", DECISIONS, None, "");
+    assert_eq!(first.status, 200);
+    let tag = first.etag.expect("ETag");
+    let hit = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(
+        (hit.status, annotated(&views)),
+        (304, 1),
+        "a missing file keys stably"
+    );
+    std::fs::write(&mapping, "alpha").expect("appear");
+    let appeared = send(&dash, "GET", DECISIONS, Some(&tag), "");
+    assert_eq!(appeared.status, 200);
+    assert_eq!(projects(&appeared)[0], json!("alpha"));
+    std::fs::remove_file(&mapping).expect("disappear");
+    let gone = send(&dash, "GET", DECISIONS, None, "");
+    assert_eq!(gone.status, 200);
+    assert_eq!(projects(&gone)[0], json!(""));
+    assert_eq!(annotated(&views), 3, "each change rebuilt once");
+}
+
+#[test]
+fn colliding_queries_get_their_own_bodies() {
+    // #13585: decoded `status=done&view=history` joined to one key for both
+    // queries, so the second was served the first's empty body.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dash, _) = rig(tmp.path());
+    let count = |r: &Reply| {
+        let body: Value = serde_json::from_slice(&r.body).expect("JSON");
+        body["docs"].as_array().map(Vec::len)
+    };
+    let one = send(
+        &dash,
+        "GET",
+        "/api/items?status=done%26view%3Dhistory",
+        None,
+        "",
+    );
+    assert_eq!(
+        (one.status, count(&one)),
+        (200, Some(0)),
+        "one status value"
+    );
+    let two = send(
+        &dash,
+        "GET",
+        "/api/items?status=done&view=history",
+        None,
+        "",
+    );
+    assert_eq!(two.status, 200);
+    assert_eq!(
+        count(&two),
+        Some(500),
+        "the closed items, not the other body"
+    );
+    assert_ne!(two.etag, one.etag);
 }

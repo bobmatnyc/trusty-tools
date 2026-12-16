@@ -155,17 +155,24 @@ const JSON: &str = "application/json; charset=utf-8";
 /// `a_failed_rebuild_never_answers_from_the_old_entry`.
 fn list(cx: &mut Ctx, coll: &str) -> Res {
     let q = cx.query.clone();
-    let mut pairs: Vec<String> = q
-        .iter()
-        .flat_map(|(k, vs)| vs.iter().map(move |v| format!("{k}={v}")))
-        .collect();
-    pairs.sort();
-    let pairs = pairs.join("&");
+    // #13585: one unambiguous query text for the memo key and the ETag.
+    let pairs = super::view_memo::query_basis(&q);
     let key = format!("{coll}?{pairs}");
+    // #13585: the items body reads the project mapping too; its stat is part
+    // of the key, taken before the build. Unknown inputs: no memo.
+    let inputs = match coll {
+        "items" => cx
+            .st
+            .views
+            .annotate_inputs()
+            .map(|p| super::view_memo::stamps(&p)),
+        _ => Some(Vec::new()),
+    };
     // #13585: the early ETag check: no doc read, no body built.
     let now = cx.st.store.memo_now_ns();
-    if let Some(g) = cx.st.store.list_generation(&s(coll))?
-        && let Some(hit) = cx.st.view_memo.get(&key, g, now)
+    if let Some(inputs) = &inputs
+        && let Some(g) = cx.st.store.list_generation(&s(coll))?
+        && let Some(hit) = cx.st.view_memo.get(&key, g, inputs, now)
     {
         return cx.send_validated(hit.body.to_vec(), &hit.etag, JSON);
     }
@@ -244,11 +251,12 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
     );
     let tag = crate::sha1::sha1_hex(format!("{rev}?{pairs}").as_bytes());
     let etag = format!("\"{}\"", &tag[..20]);
-    if let Some(generation) = generation.filter(|_| keep) {
+    if let (Some(generation), Some(inputs)) = (generation.filter(|_| keep), inputs) {
         // #13585: only a body built whole, under the generation its docs had.
         let entry = super::view_memo::Entry {
             generation,
             built: now,
+            inputs,
             etag: etag.clone(),
             body: body.as_bytes().into(),
         };
