@@ -10,9 +10,11 @@
 //! `[`/`]` look-alike to `(`/`)`; [`render_kind`] and [`render_session`] show
 //! the value only when it matches its pattern (else `kind?`, `session?`);
 //! [`panel_line`] is an owner-panel row's alert detail, the fixed
-//! [`PANEL_TAG`] and the task id.
+//! [`PANEL_TAG`] and the task id. [`render_ts`] shows a ts only in the UTC
+//! stamp shape (else `?`); `inbox/cursor.rs` `line()` uses it (#13300).
 //! Test: `render_maps_brackets_and_drops_invisible_characters`,
 //! `kind_and_session_render_only_when_they_match`,
+//! `ts_renders_only_in_the_utc_stamp_shape`,
 //! `panel_line_is_the_fixed_tag_and_the_task`, and the goldens in
 //! `tests/pm_intake_wire2.rs`.
 
@@ -90,6 +92,24 @@ pub(crate) fn render_kind(kind: Option<&Value>) -> String {
     }
 }
 
+/// `architect_panel.TS_RE` as a template: `d` is Python `re`'s `\d` (any
+/// Unicode decimal digit), every other character matches itself.
+const TS_SHAPE: &str = "dddd-dd-ddTdd:dd:ddZ";
+
+/// `architect_panel.render_ts`: the ts when it is a string matching
+/// `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`, else `?`.
+// #13300: `pm_cursor._line` shows a row's ts only in this shape.
+pub(crate) fn render_ts(ts: Option<&str>) -> String {
+    let ok = ts.filter(|t| {
+        t.chars().count() == TS_SHAPE.chars().count()
+            && t.chars().zip(TS_SHAPE.chars()).all(|(c, p)| match p {
+                'd' => crate::pystr::is_digit(c),
+                p => c == p,
+            })
+    });
+    ok.map_or_else(|| "?".to_owned(), str::to_owned)
+}
+
 /// `architect_panel.render_session`: the session when it matches
 /// `[A-Za-z0-9:._-]{1,64}`, else `session?`.
 pub(crate) fn render_session(session: &str) -> String {
@@ -158,6 +178,24 @@ mod tests {
         assert_eq!(render_session("tm-b\u{fc}ro"), "session?");
         assert_eq!(render_session("[tm]"), "session?");
         assert_eq!(render_session(&"a".repeat(65)), "session?");
+    }
+
+    /// #13300: `architect_panel.render_ts` at pin `3422ecff`.
+    #[test]
+    fn ts_renders_only_in_the_utc_stamp_shape() {
+        assert_eq!(
+            render_ts(Some("2026-11-30T11:00:00Z")),
+            "2026-11-30T11:00:00Z"
+        );
+        // Python `\d` matches Arabic-Indic digits too.
+        let arabic = "\u{662}\u{660}\u{662}\u{666}-11-30T11:00:00Z";
+        assert_eq!(render_ts(Some(arabic)), arabic);
+        assert_eq!(render_ts(Some("2026-11-30 11:00:00Z")), "?");
+        assert_eq!(render_ts(Some("2026-11-30T11:00:00")), "?");
+        assert_eq!(render_ts(Some("[2026-11-30T11:00Z]")), "?");
+        assert_eq!(render_ts(Some("yesterday")), "?");
+        assert_eq!(render_ts(Some("")), "?");
+        assert_eq!(render_ts(None), "?");
     }
 
     #[test]
