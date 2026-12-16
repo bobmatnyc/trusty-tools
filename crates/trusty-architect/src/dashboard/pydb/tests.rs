@@ -272,7 +272,7 @@ fn a_create_whose_counter_cannot_be_written_exits_1_after_the_write() -> R {
     let tmp = checkout()?;
     let root = tmp.path();
     std::fs::create_dir(root.join("local/owner-queue/.id-counters.json"))?;
-    let body = r#"{"title": "x", "task": "T01"}"#;
+    let body = r#"{"title": "x", "summary": "x", "task": "T01"}"#;
     let out = go(
         root,
         &[

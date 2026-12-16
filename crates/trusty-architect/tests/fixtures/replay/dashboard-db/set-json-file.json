@@ -15,7 +15,7 @@
     "TZ": "UTC"
   },
   "files": {
-    "body.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"From a file\",\n  \"task\": \"T01\"\n}\n",
+    "body.json": "{\"kind\": \"decision\", \"status\": \"open\", \"title\": \"From a file\", \"task\": \"T01\", \"summary\": \"A sample summary of the item\"}",
     "local/owner-queue-archive/pruned.jsonl": "{\"actor\": \"architect\", \"collection\": \"items\", \"data\": {\"title\": \"old one\"}, \"id\": \"D09\", \"pruned_at\": \"2026-11-20T00:00:00Z\", \"version\": 2}\n{\"actor\": \"architect\", \"collection\": \"goals\", \"data\": {\"title\": \"old goal\"}, \"id\": \"G09\", \"pruned_at\": \"2026-11-21T00:00:00Z\", \"version\": 1}\n{\"actor\": \"architect\", \"collection\": \"items\", \"data\": {\"title\": \"older\"}, \"id\": \"D0a\", \"pruned_at\": \"2026-11-22T00:00:00Z\", \"version\": 3}\n",
     "local/owner-queue/goals/G01.json": "{\n  \"title\": \"Sample goal\",\n  \"steer_requests\": [\n    {\n      \"at\": \"2026-11-26T05:00:00Z\",\n      \"text\": \"keep it small\"\n    }\n  ],\n  \"version\": 1\n}\n",
     "local/owner-queue/items/A01.json": "{\n  \"kind\": \"action\",\n  \"status\": \"open\",\n  \"title\": \"Sign the sample form\",\n  \"created\": \"2026-11-20T12:00:00Z\",\n  \"updated\": \"2026-11-20T12:00:00Z\",\n  \"version\": 1\n}\n",
@@ -43,7 +43,7 @@
   "exit": 0,
   "writes": {
     "local/owner-queue/.lock": "",
-    "local/owner-queue/items/D0v.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"task\": \"T01\",\n  \"title\": \"From a file\",\n  \"version\": 1\n}\n"
+    "local/owner-queue/items/D0v.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"summary\": \"A sample summary of the item\",\n  \"task\": \"T01\",\n  \"title\": \"From a file\",\n  \"version\": 1\n}\n"
   },
   "clock": 1795784400
 }
