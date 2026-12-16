@@ -1,0 +1,2 @@
+Fixed
+- An unreplied MCP-channel message whose kind classifies `hold` (an `architect_send` default `fyi` with no question) now appears in `trusty-architect-inbox unread --wake-only`, the hook injection block, the escalation summary count and oldest, and `push-due`, as `pm_cursor.py` does at Architect pin `3422ecff`. The injection block shows every MCP line and fills the rest of the 10-line cap with PM lines; `+N more` counts only the PM lines left out (#13300).
