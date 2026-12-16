@@ -1449,3 +1449,260 @@ done
         );
     }
 }
+
+// #13576: a sidecar exit with status 0 that nobody requested is a crash cycle
+// — it restarts under the same back-off and `max_restarts` policy, and
+// exhausting that budget sets `terminated` and `has_given_up` as crashes do.
+#[cfg(unix)]
+mod clean_exit_13576 {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    /// Write a mock sidecar that answers its startup probe and exits 0.
+    ///
+    /// Why: before #13576 a status-0 exit ended supervision with neither
+    /// `terminated` nor `has_given_up` set, so trusty-search never fell back.
+    /// What: each run appends its pid to `spawns`. A run answers one request,
+    /// leaves a background `sleep` holding its stdout open, and exits 0. The
+    /// held stdout keeps the client's reader from seeing EOF, so
+    /// `child.wait()` is the only trigger: the `Unhealthy` branch cannot win
+    /// the race and restart the sidecar on the old code. When the file
+    /// `serve-after-first` exists, every run after the first serves forever.
+    /// Test: used by every test in this module.
+    fn write_mock_clean_exit() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let path = dir.path().join("mock-embedderd-clean-exit.sh");
+        // See #10248
+        crate::exec_stub::write_executable(
+            &path,
+            r#"#!/bin/sh
+here=$(dirname "$0")
+if [ -e "$here/serve-after-first" ] && [ -e "$here/spawns" ]; then
+  echo $$ >> "$here/spawns"
+  while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    [ -n "$id" ] || id=1
+    printf '{"jsonrpc":"2.0","result":{"embeddings":[[0.1]]},"id":%s}\n' "$id"
+  done
+  exit 0
+fi
+echo $$ >> "$here/spawns"
+IFS= read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+[ -n "$id" ] || id=1
+printf '{"jsonrpc":"2.0","result":{"embeddings":[[0.1]]},"id":%s}\n' "$id"
+sleep 5 </dev/null 2>/dev/null &
+exit 0
+"#,
+        )
+        .expect("write mock script");
+        (dir, path)
+    }
+
+    /// How many times the mock in `dir` has been started.
+    fn spawn_count(dir: &tempfile::TempDir) -> usize {
+        std::fs::read_to_string(dir.path().join("spawns"))
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    }
+
+    /// Poll `cond` every 10 ms for up to `secs`; true once it holds.
+    async fn wait_until(secs: u64, mut cond: impl FnMut() -> bool) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while tokio::time::Instant::now() < deadline {
+            if cond() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        cond()
+    }
+
+    /// One unrequested clean exit is followed by a respawn that serves.
+    ///
+    /// Why: #13576 — the old loop returned on status 0 and left the pid slot
+    /// at 0 for good, so embedding stayed broken until a daemon restart.
+    /// What: the first run exits 0 after its probe; later runs serve. Asserts a
+    /// new pid is published, an embed call through the live client succeeds,
+    /// and neither `terminated` nor `has_given_up` is set. Fails on the old
+    /// code: the pid never leaves 0.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial]
+    async fn supervisor_respawns_after_one_clean_exit_13576() {
+        let (dir, binary) = write_mock_clean_exit();
+        std::fs::write(dir.path().join("serve-after-first"), "").expect("write flag");
+        let cfg = SupervisorConfig {
+            startup_timeout_secs: 5,
+            backoff_max_secs: 0,
+            max_restarts: 5,
+            ..SupervisorConfig::default()
+        };
+        let (supervisor, client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+            .await
+            .expect("spawn_stdio failed");
+        let initial_pid = pid_slot.load(Ordering::Acquire);
+        assert!(initial_pid > 0, "pid_slot must be populated after spawn");
+        let terminated = supervisor.terminated_signal();
+        let handle = supervisor.start_supervisor_task();
+
+        let respawned = wait_until(15, || {
+            let pid = pid_slot.load(Ordering::Acquire);
+            pid != 0 && pid != initial_pid
+        })
+        .await;
+        assert!(
+            respawned,
+            "a clean (status 0) exit was never respawned — supervision stopped \
+             (pid_slot={}, spawns={})",
+            pid_slot.load(Ordering::Acquire),
+            spawn_count(&dir),
+        );
+        let client = client_slot.read().await.clone();
+        let reply = client.embed_batch(vec!["after clean exit".into()]).await;
+        assert!(reply.is_ok(), "the respawned sidecar must serve: {reply:?}");
+        assert_eq!(spawn_count(&dir), 2, "exactly one respawn");
+        assert!(!handle.has_given_up(), "one clean exit must not give up");
+        assert!(
+            !terminated.load(Ordering::Acquire),
+            "one clean exit must not set terminated"
+        );
+        handle.shutdown().await;
+    }
+
+    /// A sidecar that always exits 0 is restarted up to `max_restarts`, then
+    /// `terminated` and `has_given_up` fire, as after crashes.
+    ///
+    /// Why: trusty-search's fallback latch and swap-back watchdog wait on these
+    /// two signals; #13576 left both unset after a clean exit.
+    /// What: modelled on
+    /// `supervisor_terminated_signal_fires_after_exhausting_max_restarts`, with
+    /// a status-0 exit in place of status 1. `max_restarts: 1` gives the first
+    /// spawn plus one restart, so exactly two runs. Fails on the old code:
+    /// `terminated` never flips.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial]
+    async fn supervisor_clean_exits_exhaust_max_restarts_and_set_terminated_13576() {
+        let (dir, binary) = write_mock_clean_exit();
+        let cfg = SupervisorConfig {
+            startup_timeout_secs: 5,
+            backoff_max_secs: 0,
+            max_restarts: 1,
+            ..SupervisorConfig::default()
+        };
+        let (supervisor, _client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+            .await
+            .expect("spawn_stdio failed");
+        let terminated = supervisor.terminated_signal();
+        assert!(!terminated.load(Ordering::Acquire), "must start false");
+        let handle = supervisor.start_supervisor_task();
+
+        let fired = wait_until(30, || terminated.load(Ordering::Acquire)).await;
+        assert!(
+            fired,
+            "terminated_signal never flipped after repeated clean exits with \
+             max_restarts=1 (spawns={})",
+            spawn_count(&dir),
+        );
+        assert!(handle.has_given_up(), "has_given_up must match terminated");
+        assert_eq!(pid_slot.load(Ordering::Acquire), 0, "no live sidecar left");
+        assert_eq!(
+            spawn_count(&dir),
+            2,
+            "the first spawn plus exactly max_restarts=1 restart"
+        );
+    }
+
+    /// An explicit shutdown during the back-off after a clean exit neither
+    /// respawns nor sets `terminated`.
+    ///
+    /// Why: #13576 routes a clean exit into the crash back-off; the shutdown
+    /// branch of that back-off (#2979) must still win and stop for good.
+    /// What: the mock always exits 0; `backoff_max_secs: 60` gives a 2 s
+    /// back-off. Once the exit is seen (pid 0), `shutdown()` must return
+    /// promptly, and no second run may start. Passes on the old code too: a
+    /// guard, not a regression proof.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial]
+    async fn supervisor_shutdown_after_clean_exit_neither_respawns_nor_terminates_13576() {
+        let (dir, binary) = write_mock_clean_exit();
+        let cfg = SupervisorConfig {
+            startup_timeout_secs: 5,
+            backoff_max_secs: 60,
+            max_restarts: 5,
+            ..SupervisorConfig::default()
+        };
+        let (supervisor, _client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+            .await
+            .expect("spawn_stdio failed");
+        let terminated = supervisor.terminated_signal();
+        let handle = supervisor.start_supervisor_task();
+
+        assert!(
+            wait_until(5, || pid_slot.load(Ordering::Acquire) == 0).await,
+            "the supervisor never observed the clean exit within 5s"
+        );
+        let started = tokio::time::Instant::now();
+        handle.shutdown().await;
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "shutdown() must win the back-off race, took {:?}",
+            started.elapsed()
+        );
+        // Past the 2 s back-off a missed shutdown would have respawned after.
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(
+            pid_slot.load(Ordering::Acquire),
+            0,
+            "no respawn after shutdown"
+        );
+        assert_eq!(spawn_count(&dir), 1, "no second run after shutdown");
+        assert!(
+            !terminated.load(Ordering::Acquire),
+            "a shutdown must never set terminated"
+        );
+    }
+
+    /// An explicit shutdown of a serving sidecar neither respawns nor sets
+    /// `terminated` — the path idle-shutdown takes.
+    ///
+    /// Why: #13576 must leave the cooperative shutdown path (#2979), which
+    /// trusty-search's idle watchdog calls, exactly as it was.
+    /// What: the mock serves from its first run (`spawns` pre-created). After
+    /// `shutdown()` and a wait past the first back-off, asserts one run only,
+    /// pid 0 and `terminated` false. Passes on the old code too: a guard.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial]
+    async fn supervisor_explicit_shutdown_neither_respawns_nor_terminates_13576() {
+        let (dir, binary) = write_mock_clean_exit();
+        std::fs::write(dir.path().join("serve-after-first"), "").expect("write flag");
+        std::fs::write(dir.path().join("spawns"), "").expect("seed spawns");
+        let cfg = SupervisorConfig {
+            startup_timeout_secs: 5,
+            max_restarts: 5,
+            ..SupervisorConfig::default()
+        };
+        let (supervisor, _client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+            .await
+            .expect("spawn_stdio failed");
+        let terminated = supervisor.terminated_signal();
+        let handle = supervisor.start_supervisor_task();
+        handle.shutdown().await;
+
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            pid_slot.load(Ordering::Acquire),
+            0,
+            "no respawn after shutdown"
+        );
+        assert_eq!(spawn_count(&dir), 1, "no second run after shutdown");
+        assert!(
+            !terminated.load(Ordering::Acquire),
+            "a shutdown must never set terminated"
+        );
+    }
+}
