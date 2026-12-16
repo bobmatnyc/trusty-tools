@@ -17,7 +17,7 @@
 //! listed, is an `exited step ERROR` line, no alert and no state change; a
 //! failed record write is its own ERROR line and the step goes on.
 //! Departures, each marked at its site: the skip set is the environment's
-//! (#12433, [`skip_sessions`]), not the frozen fixed names; a non-blank
+//! (#12433, `poller::skip::skip_sessions`), not the frozen fixed names; a non-blank
 //! `list-panes` row with fewer than 4 fields fails the call (#11543), where
 //! the script drops it and would then report that pane's session as gone; a
 //! tmux that cannot start or times out keeps the Rust error text; a truthy
