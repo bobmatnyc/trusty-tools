@@ -64,7 +64,6 @@ trusty-assistants	tools::assistant_memory::m47_tests::another_assistant_cannot_r
 trusty-mpm	config_dir_deploy_12048::session_start_deploys_real_files_under_the_config_dir_12048	spawns the built tm (scratch /tmp HOME, install.toml config_dir) against the #10459 stub daemon, fake claude and tmux on PATH (#12048); no real daemon, no Keychain, no network
 trusty-mpm	config_dir_deploy_12048::connect_deploys_real_files_under_the_config_dir_12048	spawns the built tm `connect` against the #10459 stub daemon, fake claude and tmux on PATH (#12048); scratch HOME, no Keychain, no network
 trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_toml_live_12048	spawns the built tm with a malformed install.toml; asserts the start refuses and deploys nothing under $HOME (#12048); stub daemon, no Keychain, no network
-trusty-architect	owner_kinds_py_diff::owner_kinds_match_fleet_poll_on_one_store	needs the Architect checkout
 
 # THE UNSELECTED REMAINDER. 151 ignored tests are enumerable in this workspace
 # on the Linux runner; the 29 rows above run, and 122 do not. A macOS checkout
