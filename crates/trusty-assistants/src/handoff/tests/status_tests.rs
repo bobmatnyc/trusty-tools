@@ -11,10 +11,11 @@ use serde_json::json;
 use super::super::approvals::{escaped_json, propose};
 use super::super::clients::ToolAnswer;
 use super::super::status::{
-    LedgerState, LiveState, StatusArgs, StatusMode, StatusQuery, StatusReport, TargetReader,
-    decode_tc_status, decode_tm_state, parse_status_args, render_result, status,
+    EXIT_NO_RESULT, LedgerState, LiveState, StatusArgs, StatusMode, StatusQuery, StatusReport,
+    TargetReader, decode_tc_status, decode_tm_state, has_no_result, parse_status_args,
+    render_result, status,
 };
-use super::super::{Clients, HandoffArgs, HandoffError, Target, handoff};
+use super::super::{Clients, HandoffArgs, HandoffError, Target, handoff, parse_args};
 use super::{FakeArchitect, FakeTc, FakeTm, home};
 use crate::assistants::AssistantHome;
 use crate::handoff::resolve;
@@ -255,10 +256,10 @@ fn report(ledger: LedgerState, handle: Option<&str>, live: Option<LiveState>) ->
 /// Test: itself.
 #[test]
 fn result_prints_the_output_or_not_finished() {
-    use LedgerState::{Declined, Dispatched, Proposed};
+    use LedgerState::{Dispatched, Proposed};
     let running = Some(live("running", Some(false), None));
     let done = Some(live("finished", Some(true), Some("changed 2 files")));
-    let quiet = Some(live("failed", Some(true), None));
+    let quiet = Some(live("finished", Some(true), None));
     let hidden = Some(live("finished", Some(true), Some("ok\u{202e}evil")));
     let cases = [
         (
@@ -268,15 +269,11 @@ fn result_prints_the_output_or_not_finished() {
         (report(Dispatched, Some("h"), done), "changed 2 files\n"),
         (
             report(Dispatched, Some("h"), quiet),
-            "finished; the target recorded no output\nstate: failed\n",
+            "finished; the target recorded no output\nstate: finished\n",
         ),
         (
             report(Proposed, None, None),
             "not finished\nstate: proposed\n",
-        ),
-        (
-            report(Declined, None, None),
-            "not finished\nstate: declined\n",
         ),
     ];
     for (r, want) in cases {
@@ -362,4 +359,157 @@ fn target_answers_decode() {
     let gone = decode_tm_state(ToolAnswer::Error("session not found: x".into()));
     assert!(gone.expect_err("gone").contains("session not found"));
     assert!(decode_tm_state(ToolAnswer::Json(serde_json::Value::Null)).is_err());
+}
+
+/// Why: #12797 — a status, result, session or resolve word anywhere after
+/// the instance never starts a task: `ta handoff` refuses it, `task.run` is
+/// never called and no ledger byte changes.
+/// Test: itself.
+#[tokio::test]
+async fn a_reordered_status_request_dispatches_nothing() {
+    let (_root, home) = home();
+    let forms: [(&[&str], &str); 8] = [
+        (&["izzie", "--to", "tc", "--status", "k1"], "--status"),
+        (&["izzie", "--to", "tc", "--result", "k1"], "--result"),
+        (
+            &["izzie", "--key", "k9", "--to", "tc", "--status", "k1"],
+            "--status",
+        ),
+        (&["izzie", "--to", "tc", "--session", "s1"], "--session"),
+        (&["izzie", "--to", "tc", "--resolve", "k1"], "--resolve"),
+        (&["izzie", "--to=tc", "--result=k1"], "--result"),
+        (
+            &["izzie", "--to", "tc", "build", "it", "--status", "k1"],
+            "--status",
+        ),
+        (&["izzie", "--to", "tm", "--", "--result", "k1"], "--result"),
+    ];
+    let (tm, tc, architect) = (
+        FakeTm::default(),
+        FakeTc::default(),
+        FakeArchitect::default(),
+    );
+    let before = tree(home.path());
+    for (words, flag) in forms {
+        // The `ta handoff` path in `cli.rs`: parse, then hand off.
+        let outcome = match parse_args(&args(words)) {
+            Ok(parsed) => {
+                let clients = Clients {
+                    tm: &tm,
+                    tc: &tc,
+                    architect: &architect,
+                };
+                handoff(&home, &parsed, clients).await.map(|r| r.handle)
+            }
+            Err(e) => Err(e),
+        };
+        let err = outcome.expect_err("refused, never dispatched");
+        assert!(err.to_string().contains(flag), "{words:?}: {err}");
+    }
+    assert_eq!(tc.seen(), Vec::new(), "task.run never called");
+    assert_eq!(tm.seen(), Vec::new(), "tm never called");
+    assert_eq!(tree(home.path()), before, "no ledger byte changed");
+}
+
+/// Why: #12797 — `--result` reports a declined, failed, cancelled or
+/// outcome_unknown handoff, or an unknown tcode status word, as that state:
+/// never as a result and never as `not finished`.
+/// Test: itself.
+#[test]
+fn result_reports_an_ended_or_unknown_state_as_that_state() {
+    use LedgerState::{Declined, Dispatched, Failed, OutcomeUnknown};
+    let decoded = |v| decode_tc_status(&v).ok();
+    let ended = |word: &str| report(Dispatched, Some("h"), Some(live(word, Some(true), None)));
+    let cases = [
+        (report(Declined, None, None), "no result\nstate: declined\n"),
+        (report(Failed, None, None), "no result\nstate: failed\n"),
+        (
+            report(OutcomeUnknown, None, None),
+            "no result\nstate: outcome_unknown\n",
+        ),
+        (
+            report(
+                Dispatched,
+                Some("h"),
+                Some(live("failed", Some(true), Some("boom"))),
+            ),
+            "no result\nstate: failed\n",
+        ),
+        (ended("cancelled"), "no result\nstate: cancelled\n"),
+        (
+            report(
+                Dispatched,
+                Some("h"),
+                decoded(json!({"status": "cancelled", "result": {"summary": "half done"}})),
+            ),
+            "no result\nstate: cancelled\n",
+        ),
+        (
+            report(
+                Dispatched,
+                Some("h"),
+                decoded(json!({"status": "paused", "result": {"summary": "x"}})),
+            ),
+            "unknown state\nstate: paused\n",
+        ),
+        (
+            report(Dispatched, Some("h"), Some(live("paused", None, None))),
+            "unknown state\nstate: paused\n",
+        ),
+    ];
+    for (r, want) in cases {
+        assert_eq!(render_result(&r), want, "{r:?}");
+    }
+}
+
+/// Why: #12797 — only a `finished` tc run carries a result; a failed run's
+/// summary is not one, and an unknown status word is not finished.
+/// Test: itself.
+#[test]
+fn a_failed_or_unknown_tc_status_carries_no_result() {
+    let tc = |v| decode_tc_status(&v);
+    assert_eq!(
+        tc(json!({"status": "failed", "result": {"summary": "boom"}})),
+        Ok(live("failed", Some(true), None))
+    );
+    assert_eq!(
+        tc(json!({"status": "turn_cap_exceeded", "result": {"summary": "partial"}})),
+        Ok(live("turn_cap_exceeded", Some(true), None))
+    );
+    assert_eq!(
+        tc(json!({"status": "paused", "result": {"summary": "x"}})),
+        Ok(live("paused", None, None))
+    );
+}
+
+/// Why: #12797 — `--result` exits `EXIT_NO_RESULT` for a state that holds
+/// no result, and 0 for a result, pending work, tm or an unreadable target.
+/// Test: itself.
+#[test]
+fn only_a_result_or_pending_work_exits_zero() {
+    use LedgerState::{Declined, Dispatched, Failed, OutcomeUnknown, Proposed};
+    assert_ne!(EXIT_NO_RESULT, 0);
+    let at = |l: LiveState| report(Dispatched, Some("h"), Some(l));
+    for r in [
+        report(Declined, None, None),
+        report(Failed, None, None),
+        report(OutcomeUnknown, None, None),
+        at(live("cancelled", Some(true), None)),
+        at(live("paused", None, None)),
+    ] {
+        assert!(has_no_result(&r), "{r:?}");
+    }
+    let mut unreadable = report(Dispatched, Some("h"), None);
+    unreadable.state_unavailable = Some("tcode is down".into());
+    let mut tm = at(live("active", None, None));
+    tm.target = Target::Tm;
+    for r in [
+        report(Proposed, None, None),
+        at(live("running", Some(false), None)),
+        at(live("finished", Some(true), Some("changed 2 files"))),
+        unreadable,
+        tm,
+    ] {
+        assert!(!has_no_result(&r), "{r:?}");
+    }
 }

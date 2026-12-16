@@ -154,6 +154,13 @@ pub fn run_to_completion() -> Result<()> {
         eprintln!("Error: {refused}");
         std::process::exit(i32::from(crate::contacts::EXIT_REFUSED));
     }
+    // #12797: `ta handoff --result` printed a state that holds no result.
+    if let Err(e) = &result
+        && let Some(missing) = e.downcast_ref::<crate::handoff::status::NoResult>()
+    {
+        eprintln!("Error: {missing}");
+        std::process::exit(i32::from(crate::handoff::status::EXIT_NO_RESULT));
+    }
     result
 }
 

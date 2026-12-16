@@ -14,7 +14,8 @@
 //! - [`LiveTargets`] — the read-only target calls: tm `session_activity`
 //!   (state only; the pane text is never read back) and tc `session.status`
 //!   on the shared `tcode serve` socket. No daemon is started.
-//! - [`render_result`] — the `--result` text: the output, or `not finished`.
+//! - [`render_result`] — the `--result` text: the output, `not finished`,
+//!   or (#12797) the state of a handoff that holds no result.
 //!
 //! Test: `super::tests::status_tests` — the whole module;
 //! `handoff_status_and_result_read_tc_without_dispatching` (`tests/handoff_cli.rs`).
@@ -279,15 +280,59 @@ fn from_ledgers(home: &AssistantHome, key: &str) -> Result<StatusReport, Handoff
     })
 }
 
+/// The process exit status of a `--result` that printed `no_result`'s
+/// state instead of a result (#12797).
+pub const EXIT_NO_RESULT: u8 = 3;
+
+/// `--result` printed a state that holds no result: the handoff ended
+/// without one, or its state word is unknown (#12797).
+#[derive(Debug, thiserror::Error)]
+#[error("no result: the handoff's state is printed above")]
+pub struct NoResult;
+
+/// tcode's status word for a run that ended with its result.
+const TC_DONE: &str = "finished";
+
+/// The headline and state word when `report` holds no result: `no result`
+/// for a declined, failed or outcome_unknown key or a tc run that ended
+/// other than `finished`; `unknown state` for a tc status word this crate
+/// does not know. `None` for a result, pending work, tm, or an unreadable
+/// target.
+fn no_result(report: &StatusReport) -> Option<(&'static str, &str)> {
+    let state = report.state.as_deref().unwrap_or_default();
+    match (&report.handle, &report.state_unavailable, report.finished) {
+        (None, _, _) => match report.ledger {
+            Some(LedgerState::Proposed) => None,
+            Some(ledger) => Some(("no result", ledger.as_str())),
+            None => Some(("unknown state", "unknown")),
+        },
+        (Some(_), Some(_), _) => None,
+        (Some(_), None, Some(true)) if state != TC_DONE => Some(("no result", state)),
+        (Some(_), None, None) if report.target == Target::Tc => Some(("unknown state", state)),
+        _ => None,
+    }
+}
+
+/// Whether `--result` for `report` exits [`EXIT_NO_RESULT`] (#12797).
+/// Test: `super::tests::status_tests::only_a_result_or_pending_work_exits_zero`.
+pub fn has_no_result(report: &StatusReport) -> bool {
+    no_result(report).is_some()
+}
+
 /// The `--result` text, newline-terminated.
 ///
 /// What: the output when the target reports the work finished; the first
-/// line `not finished` and a `state:` line when it is not over or was never
-/// dispatched; `result unavailable: …` for a target with no per-task end
+/// line `not finished` and a `state:` line when it is pending; #12797:
+/// `no result` or `unknown state` and a `state:` line when `no_result`
+/// says so; `result unavailable: …` for a target with no per-task end
 /// (tm); `state unavailable: …` when the target could not be read. Every
 /// line is escaped for the terminal.
-/// Test: `super::tests::status_tests::result_prints_the_output_or_not_finished`.
+/// Test: `super::tests::status_tests::result_prints_the_output_or_not_finished`,
+/// `super::tests::status_tests::result_reports_an_ended_or_unknown_state_as_that_state`.
 pub fn render_result(report: &StatusReport) -> String {
+    if let Some((headline, word)) = no_result(report) {
+        return format!("{headline}\nstate: {}\n", shown(word));
+    }
     let state = shown(report.state.as_deref().unwrap_or_default());
     let text = match (&report.handle, &report.state_unavailable, report.finished) {
         (None, _, _) => {
@@ -370,25 +415,32 @@ pub(crate) fn decode_tm_state(answer: ToolAnswer) -> Result<LiveState, String> {
 
 /// A tc `session.status` answer as a [`LiveState`].
 ///
-/// What: `status` is the state; any status but `created` or `running` is
-/// finished, and then `result.summary` is the output. tcode masks
-/// credentials in that summary before it stores it.
-/// Test: `super::tests::status_tests::target_answers_decode`.
+/// What: `status` is the state. `created` and `running` are not finished;
+/// tcode's other known words are finished; #12797: an unknown word is
+/// `finished: None`, and only `finished` carries `result.summary` as the
+/// output. tcode masks credentials in that summary before it stores it.
+/// Test: `super::tests::status_tests::target_answers_decode`,
+/// `super::tests::status_tests::a_failed_or_unknown_tc_status_carries_no_result`.
 pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
     let state = answer
         .get("status")
         .and_then(Value::as_str)
         .ok_or_else(|| "tcode session.status answered without a status".to_string())?;
-    let finished = !matches!(state, "created" | "running");
+    // #12797: the words of tcode's `SessionStatus`; any other is not guessed.
+    let finished = match state {
+        "created" | "running" => Some(false),
+        TC_DONE | "failed" | "cancelled" | "deadline_exceeded" | "turn_cap_exceeded" => Some(true),
+        _ => None,
+    };
     let output = answer
         .get("result")
         .and_then(|r| r.get("summary"))
         .and_then(Value::as_str)
-        .filter(|_| finished)
+        .filter(|_| state == TC_DONE)
         .map(str::to_string);
     Ok(LiveState {
         state: state.to_string(),
-        finished: Some(finished),
+        finished,
         output,
     })
 }
@@ -398,6 +450,8 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// What: parses with [`parse_status_args`], resolves the instance home (an
 /// unknown instance is an error), runs [`status`] over [`LiveTargets`], and
 /// prints one JSON line (`--status`) or [`render_result`] (`--result`).
+/// #12797: a `--result` that printed no result returns [`NoResult`], which
+/// the binary maps to exit status [`EXIT_NO_RESULT`]; `--status` exits 0.
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
 /// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
@@ -410,7 +464,13 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     let report = status(&home, &args.query, &reader).await?;
     match args.mode {
         StatusMode::Status => println!("{}", escaped_json(&report)?),
-        StatusMode::Result => print!("{}", render_result(&report)),
+        StatusMode::Result => {
+            print!("{}", render_result(&report));
+            std::io::Write::flush(&mut std::io::stdout())?;
+            if has_no_result(&report) {
+                return Err(NoResult.into());
+            }
+        }
     }
     Ok(())
 }
