@@ -1,5 +1,4 @@
-//! The poller-only `owner_answer` relay race (#11826, 2026-12-16 scope
-//! ruling).
+//! The poller-only `owner_answer` relay race (#11826).
 //!
 //! Why: the live poller can read an answered owner item that the Architect
 //! relays before the shadow's next owner read; the shadow then sees the

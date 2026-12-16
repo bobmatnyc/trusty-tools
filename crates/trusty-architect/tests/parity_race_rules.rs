@@ -206,7 +206,7 @@ fn shadow_laps_prove_a_pm_message_the_ack_beat_to_the_intake() -> TestResult {
     Ok(())
 }
 
-/// #11826 (a), the Architect's 2026-12-16 scope ruling: with no recorded
+/// #11826 (a): with no recorded
 /// intake read (no shadow lap log, no record `pm_intake`) an ack before the
 /// reading cycle's start no longer proves the race: `X` and `Y` stay counted
 /// and are listed. Red on 823a38d143: both were excluded on the cycle start.

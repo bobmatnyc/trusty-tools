@@ -15,7 +15,7 @@
 //! and the ack files key MCP message ids, which only `pm_message` carries.
 //! #11826: a poller-only row is excluded only when the
 //! times prove it; an ack inside the shadow cycle is listed, still counted.
-//! #11826 (2026-12-16 scope ruling): only a recorded intake read proves it,
+//! #11826: only a recorded intake read proves it,
 //! the record's or its lap-log bounds ([`super::parity_intake`]).
 //! #13397: when the shadow cycle logged its PM-intake read, that read decides
 //! the row: proven, [`NOT_A_RACE`] (listed, counted), or in its second.
@@ -387,8 +387,8 @@ fn poller_verdict(
             )
         };
     }
-    // #11826 (Architect scope ruling 2026-12-16): the row leaves the count
-    // only on a recorded intake read; the cycle start alone keeps it in.
+    // #11826: the row leaves the count only on a recorded intake read; the
+    // cycle start alone keeps it in.
     if ack < c.start {
         let gap = if c.intake.is_none() {
             "its PM-intake read is not logged"

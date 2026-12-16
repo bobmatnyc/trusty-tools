@@ -3,7 +3,7 @@
 //!
 //! Why: a `pm_message` or `owner_answer` row leaves the parity count only
 //! when the shadow's read instant and the other side's time are both
-//! recorded (Architect scope ruling, 2026-12-16 10:25Z). Shadow records
+//! recorded (#11826). Shadow records
 //! written before #13397 carry no `pm_intake`, but every shadow cycle logs
 //! its laps to `local/meta/shadow/poll-phases.jsonl`
 //! ([`crate::poller::laps`]), and the lap order bounds each read.
