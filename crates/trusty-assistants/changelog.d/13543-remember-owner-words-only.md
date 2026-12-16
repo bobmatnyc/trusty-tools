@@ -1,0 +1,13 @@
+Fixed
+
+- An owner ask can no longer re-save a replayed `remember` request
+  ([#13543](https://github.com/bobmatnyc/trusty-tools/issues/13543)). The
+  `memory_remember` text must now be a verbatim span of the owner's own message
+  in the current turn, so a request seen only in the replayed window, a recall
+  block, a memory read or a quoted, fenced or `>`-pasted copy writes nothing,
+  and "not vegan" cannot be saved as "vegan". A refused save is a plain error
+  that asks the model to quote the owner's words, so a paraphrase is a retry,
+  not a lost save. `context` is gone from the ask-side save schema; `fact_key`,
+  `tags` and `room` must be short single-token labels; and a `replaces` id must
+  come from a read in the same turn and be the save's own slot or a text the
+  owner typed, so a drawer that was merely listed is never deleted.
