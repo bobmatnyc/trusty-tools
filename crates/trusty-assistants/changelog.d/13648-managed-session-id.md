@@ -5,18 +5,23 @@ Fixed
   handoff mints a UUID, stores it in its ledger intent row before it
   dispatches, and sends it to `task.run` as `managed_session_id`; tcode keeps
   that session, its result included, in trusty-memory and answers it as the
-  handle, so `--status`, `--result` and the `ta plan` finish turn read it
-  after a restart. A replay of a key that is not dispatched reads tcode by
-  the stored id first and calls `task.run` only when tcode holds no run
-  under it, so a run whose reply was lost runs once. The read is
-  `session.status`, then, when tcode answers `-32007`, `session.create` with
-  the stored id and the instance's `project_dir`: tcode restores a
-  `session.*` id from its boot project only, and finds the handoff's session
-  in its own project this way. A session tcode restored as `failed` reads as
-  a failed handoff. A status read of an id tcode holds no record of leaves
-  one empty `created` session in tcode and reports the state unknown to
-  tcode. When tcode answers the first `task.run` under another id (too old to
-  honour the managed id), that id stays the handle and one warning is logged. When tcode refuses the id
+  handle. `--status`, `--result` and the `ta plan` finish turn read it with
+  `session.status` alone and never create a session; an id tcode answers
+  `-32007` for reads as state unavailable, unknown to tcode. A replay of a
+  key that is not dispatched reads tcode by the stored id first and calls
+  `task.run` only when tcode holds no run under it, so a run whose reply was
+  lost runs once. The replay's read is `session.status`, then, when tcode
+  answers `-32007`, `session.create` with the stored id and the instance's
+  `project_dir`: tcode restores a `session.*` id from its boot project only,
+  and finds the handoff's session in its own project this way. A session it
+  just minted (`running`) holds no run, and the replay runs it under the
+  same id. Not supported yet: after a tcode restart, a status, result or
+  finish read of a run that finished in a project other than tcode's boot
+  project reports the state unavailable, and its finished turn is not
+  posted ([#13658](https://github.com/bobmatnyc/trusty-tools/issues/13658)).
+  When tcode answers the first `task.run` under another id (too old to
+  honour the managed id), that id stays the handle and one warning is
+  logged. When tcode refuses the id
   because trusty-memory is unavailable (retryable `-32011`), the handoff
   reports `not dispatched`, keeps the same id for the retry, and never falls
   back to a run without it. Ledger rows written before this change carry no

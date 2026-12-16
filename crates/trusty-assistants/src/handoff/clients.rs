@@ -16,7 +16,9 @@
 //! - #13648: tc `task.run` carries the handoff's `managed_session_id`, and
 //!   [`TcClient::session_exists`] reads the session before a replay:
 //!   `session.status`, then `session.create` in the handoff's project when
-//!   tcode's boot project does not hold it ([`UdsTc::managed_session`]).
+//!   tcode's boot project does not hold it. Only the replay calls
+//!   `session.create`; a status, result or finish read never creates a
+//!   session (`super::status::read_tc`). See #13648
 //! - #12797: the cancel calls — tm `session_stop` ([`StdioTm::session_stop`])
 //!   and tc `session.cancel` ([`UdsTc::session_cancel`]).
 //!
@@ -78,8 +80,9 @@ pub trait TcClient: Send + Sync {
         managed_session_id: Option<&str>,
     ) -> Result<String, CallError>;
     /// #13648: whether tcode holds a run under managed session `id`, live or
-    /// restored from trusty-memory in `project`. A session in `created` holds
-    /// none. Sends no run, so every failure is `NotSent`.
+    /// restored from trusty-memory in `project`. Called before a replay only;
+    /// a session it finds empty is run by the replay's `task.run` under the
+    /// same id. Sends no run, so every failure is `NotSent`.
     async fn session_exists(
         &self,
         id: &str,
@@ -89,7 +92,7 @@ pub trait TcClient: Send + Sync {
 }
 
 /// tcode's `session_not_found` code (`trusty_code::jsonrpc::error`).
-const TC_SESSION_NOT_FOUND: i32 = -32007;
+pub(crate) const TC_SESSION_NOT_FOUND: i32 = -32007;
 
 /// tcode's retryable `session_restore_unavailable` code: trusty-memory could
 /// not be read, so a managed session was neither restored nor minted (#12518).
@@ -98,12 +101,24 @@ const TC_RESTORE_UNAVAILABLE: i32 = -32011;
 /// tcode's status word for a session that has never run.
 const TC_CREATED: &str = "created";
 
-/// #13648: whether a tcode session answer holds a run. Only `created` does
-/// not; an answer with no status word counts as a run, so it is never run
-/// a second time.
+/// #13648: whether a `session.status` answer holds a run. Only `created`
+/// does not; an answer with no status word counts as a run, so it is never
+/// run a second time.
 /// Test: `super::tests::restart_tests::with_no_record_a_status_read_sends_nothing_more_and_the_replay_runs_once`.
-pub(crate) fn has_run(session: &Value) -> bool {
+fn has_run(session: &Value) -> bool {
     session.get("status").and_then(Value::as_str) != Some(TC_CREATED)
+}
+
+/// #13648: whether a `session.create` answer, sent after `session.status`
+/// missed, is a session tcode just minted: `running`, as real tcode's mint
+/// replies, or `created`. A restored session is never either. An answer
+/// with no status word is not a mint, so it is never run a second time.
+/// Test: `super::tests::restart_tests::a_read_then_an_allowed_retry_of_an_outcome_unknown_key_runs_the_task_once`.
+fn just_minted(session: &Value) -> bool {
+    matches!(
+        session.get("status").and_then(Value::as_str),
+        Some("running" | TC_CREATED)
+    )
 }
 
 /// #13648: the refusal text for tcode's `-32011`, naming the retry.
@@ -383,42 +398,48 @@ impl TcClient for UdsTc {
         project: Option<&Path>,
         task: &str,
     ) -> Result<bool, CallError> {
-        self.managed_session(id, project, task)
-            .await
-            .map(|session| has_run(&session))
+        self.replay_lookup(id, project, task).await
     }
 }
 
 impl UdsTc {
-    /// tcode's answer for managed session `id`, as `session.status` or
-    /// `session.create` gives it.
+    /// Whether tcode holds a run under managed session `id`, read before a
+    /// replay of a key that is not dispatched. The replay path only: a
+    /// `--status`/`--result` read or the runner's finish read never calls
+    /// this (`super::status::read_tc`). See #13648
     ///
     /// Why: #13648 — after a restart tcode restores a `session.*` id only
     /// from its boot project's store, while `task.run` looks a managed id up
-    /// in the request's project. A read by `session.status` alone misses a
-    /// session the handoff's project holds.
-    /// What: `session.status`; on `-32007`, `session.create` with
-    /// `managed_session_id: id`, the handoff's `project` and `task`, and
-    /// `delegate: true` — the delegating shape ta's `task.run` mints, which a
-    /// later `task.run` on the session then keeps. tcode returns a stored
-    /// session as it is (status and result); an id with no record is minted
-    /// with status `created`. `-32011` is the retryable memory refusal; any
-    /// other failure is `NotSent`, as no run was asked for. An answer under
+    /// in the request's project. A replay that read `session.status` alone
+    /// would miss a run finished in the handoff's project and start a
+    /// second one on it.
+    /// What: `session.status`; an answer holds a run unless it is `created`.
+    /// On `-32007`, `session.create` with `managed_session_id: id`, the
+    /// handoff's `project` and `task`, and `delegate: true` — the delegating
+    /// shape ta's `task.run` mints, which the replay's `task.run` then
+    /// adopts. After the status miss, tcode answers either a session it
+    /// restored from that project's store, whose status is terminal (a
+    /// non-terminal one is restored as `failed`), or one it just minted,
+    /// which real tcode moves to `running` before it replies. Only the mint
+    /// holds no run. `-32011` is the retryable memory refusal; any other
+    /// failure is `NotSent`, as no run was asked for. An answer under
     /// another id is `NotSent`: that tcode does not honour the managed id.
     /// Test: `super::tests::restart_tests::a_finished_run_survives_a_restart_in_another_project_and_never_runs_twice`,
-    /// `super::tests::restart_tests::another_status_error_is_not_sent_and_runs_nothing`.
-    pub(crate) async fn managed_session(
+    /// `super::tests::restart_tests::a_read_then_an_allowed_retry_of_an_outcome_unknown_key_runs_the_task_once`,
+    /// `super::tests::restart_tests::another_status_error_is_not_sent_and_runs_nothing`,
+    /// `super::tests::client_tests::uds_tc_reads_a_managed_session_and_names_a_memory_refusal`.
+    async fn replay_lookup(
         &self,
         id: &str,
         project: Option<&Path>,
         task: &str,
-    ) -> Result<Value, CallError> {
+    ) -> Result<bool, CallError> {
         let client = UdsRpcClient::new(self.socket.clone()?);
         match client
             .call("session.status", json!({ "session_id": id }))
             .await
         {
-            Ok(session) => return Ok(session),
+            Ok(session) => return Ok(has_run(&session)),
             Err(EngineError::Rpc {
                 code: TC_SESSION_NOT_FOUND,
                 ..
@@ -435,8 +456,8 @@ impl UdsTc {
         if let Some(project) = project {
             params["project"] = json!(project.display().to_string());
         }
-        // A read of an id with no record leaves at most one empty `created`
-        // session in tcode; it never runs and never counts as completed.
+        // Only the replay mints here, and its `task.run` follows at once
+        // under the same id; a read never calls `session.create`.
         // See #13648
         let session = match client.call("session.create", params).await {
             Ok(session) => session,
@@ -448,7 +469,7 @@ impl UdsTc {
             Err(e) => return Err(CallError::NotSent(format!("tcode session.create: {e}"))),
         };
         match session.get("id").and_then(Value::as_str) {
-            Some(answered) if answered == id => Ok(session),
+            Some(answered) if answered == id => Ok(!just_minted(&session)),
             answered => Err(CallError::NotSent(format!(
                 "tcode session.create answered session `{}`, not managed session `{id}`; \
                  this tcode does not honour managed_session_id (too old?)",

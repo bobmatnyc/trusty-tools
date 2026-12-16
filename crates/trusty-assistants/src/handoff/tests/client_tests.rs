@@ -163,7 +163,9 @@ async fn uds_tc_failures_are_never_a_handle() {
 }
 
 /// Why: #13648 — before a replay the real tc client reads `session.status`
-/// by the managed id: an answer is a session, `-32007` is none, and tcode's
+/// by the managed id: an answer is a session; on `-32007`, `session.create`
+/// in the handoff's project tells a just-minted `running` session (no run)
+/// from a restored one; and tcode's
 /// retryable `-32011` (trusty-memory down) is a clear `NotSent` refusal, as
 /// it is from `task.run`.
 /// Test: itself.
@@ -172,21 +174,22 @@ async fn uds_tc_reads_a_managed_session_and_names_a_memory_refusal() {
     let found = uds_mock::spawn(uds_mock::always(json!({"status": "finished"}))).await;
     let tc = UdsTc::new(found.socket());
     assert_eq!(tc.session_exists(MANAGED, None, "x").await, Ok(true));
-    // #13648: `-32007` is followed by `session.create`; `created` is no run.
-    let missing = uds_mock::spawn(|method, _| {
-        let answer = match method {
-            "session.create" => Ok(json!({"id": MANAGED, "status": "created"})),
-            _ => Err(RpcError::new(-32007, "session_not_found")),
-        };
-        Box::pin(async move { answer })
-    })
-    .await;
-    assert_eq!(
-        UdsTc::new(missing.socket())
-            .session_exists(MANAGED, None, "x")
-            .await,
-        Ok(false)
-    );
+    // #13648: on the replay, `-32007` is followed by `session.create`. Real
+    // tcode's mint answers `running`, which is no run; a restored `finished`
+    // session is one.
+    for (create_status, held) in [("running", false), ("finished", true)] {
+        let missing = uds_mock::spawn(move |method, _| {
+            let answer = match method {
+                "session.create" => Ok(json!({"id": MANAGED, "status": create_status})),
+                _ => Err(RpcError::new(-32007, "session_not_found")),
+            };
+            Box::pin(async move { answer })
+        })
+        .await;
+        let tc = UdsTc::new(missing.socket());
+        let read = tc.session_exists(MANAGED, None, "x").await;
+        assert_eq!(read, Ok(held), "{create_status}");
+    }
     let down = uds_mock::spawn(|_, _| {
         Box::pin(async { Err(RpcError::new(-32011, "memory unreachable")) })
     })

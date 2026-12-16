@@ -24,9 +24,7 @@
 //!   is posted again under the same thread key. The thread store answers a
 //!   repeated key from its stored reply, so a key never gets a second turn.
 //! - [`TcFinishReader`] — the runner's reader: tc `session.status` on the
-//!   shared socket path. It holds a path only. #13648: a key under a managed
-//!   session id is read through [`TargetReader::read_handoff`], so a tcode
-//!   restarted with another boot project still finds it.
+//!   shared socket path. It holds a path only.
 //!
 //! The ledger lock is held while a row is checked and written, never during a
 //! target read or a post.
@@ -38,7 +36,7 @@ use async_trait::async_trait;
 
 use super::Target;
 use super::ledger::{self, Ledger, LedgerEntry, LedgerRecord, Outcome};
-use super::status::{HandoffOrigin, LiveState, TargetReader, read_tc};
+use super::status::{LiveState, TargetReader, read_tc};
 use crate::ask::threads::{Origin, ThreadRef, ThreadStore, TurnState};
 use crate::assistants::AssistantHome;
 
@@ -154,17 +152,7 @@ pub async fn notify_home(
         };
         let result = match &entry.notify_text {
             Some(text) => reconcile(home, key, text, poster).await,
-            None => match HandoffOrigin::of(home, entry, handle) {
-                Ok(origin) => {
-                    let read = Read {
-                        target: entry.target,
-                        handle,
-                        origin: origin.as_ref(),
-                    };
-                    first_post(home, key, read, reader, poster).await
-                }
-                Err(e) => Err(e.to_string()),
-            },
+            None => first_post(home, key, entry.target, handle, reader, poster).await,
         };
         match result {
             Ok(Some(line)) => pass.posted.push(line),
@@ -177,32 +165,16 @@ pub async fn notify_home(
     pass
 }
 
-/// What a key's first read asks: its target, handle and, for a managed tc
-/// session, its origin (#13648).
-struct Read<'a> {
-    target: Target,
-    handle: &'a str,
-    origin: Option<&'a HandoffOrigin>,
-}
-
 /// Read the target; when it finished, record the intent and post once.
 async fn first_post(
     home: &AssistantHome,
     key: &str,
-    read: Read<'_>,
+    target: Target,
+    handle: &str,
     reader: &dyn TargetReader,
     poster: &dyn FinishPoster,
 ) -> Result<Option<String>, String> {
-    let Read {
-        target,
-        handle,
-        origin,
-    } = read;
-    let answer = match origin {
-        Some(origin) => reader.read_handoff(target, handle, origin).await,
-        None => reader.read(target, handle).await,
-    };
-    let live = match answer {
+    let live = match reader.read(target, handle).await {
         Ok(live) => live,
         Err(why) => {
             // #12797: Fail-Open — no read, no post and no write; retried next tick.
@@ -343,23 +315,11 @@ impl TcFinishReader {
 impl TargetReader for TcFinishReader {
     async fn read(&self, target: Target, handle: &str) -> Result<LiveState, String> {
         match target {
-            Target::Tc => read_tc(self.socket.clone()?, handle, None).await,
+            Target::Tc => read_tc(self.socket.clone()?, handle).await,
             Target::Tm | Target::Architect => Err(format!(
                 "{} reports no per-task end; the runner does not read it",
                 target.as_str()
             )),
-        }
-    }
-
-    async fn read_handoff(
-        &self,
-        target: Target,
-        handle: &str,
-        origin: &HandoffOrigin,
-    ) -> Result<LiveState, String> {
-        match target {
-            Target::Tc => read_tc(self.socket.clone()?, handle, Some(origin)).await,
-            _ => self.read(target, handle).await,
         }
     }
 }
