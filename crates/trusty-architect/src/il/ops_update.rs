@@ -1,13 +1,13 @@
 //! The `update` and `pulse` ops, and the status moves behind them.
 //!
-//! Why: `update` is the widest op (maps, title, rank, priority, esc, answer, to,
+//! Why: `update` is the widest op (maps, dash, title, rank, priority, esc, answer, to,
 //! done_when, outcome, status), and a status move touches the WIP queue, the
 //! evidence warning and the live-reminder rule. Split from `ops.rs` to keep each
 //! file under the size cap; the bodies are `datg.py` `apply_update` and `apply_pulse`.
 //! What: [`apply_update`] (one event per change, or one `update`) and
 //! [`apply_pulse`] (note, timestamps, progress and token fields of a task).
 //! Test: `golden_steps_match_python_byte_for_byte` (priority, status, close and pulse steps),
-//! `act_records_without_bumping_the_version`.
+//! `act_records_without_bumping_the_version`, `update_dash_relinks_a_d_or_a_item` (dash).
 
 use super::error::{IlResult, invalid};
 use super::evidence::has_evidence;
@@ -75,6 +75,15 @@ pub fn apply_update(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Vec<Ev>>
             false,
         )?;
         slot(st, pre, i).set("maps", v);
+        evs.push("update");
+    }
+    if let Some(d) = a.opt("dash") {
+        // #12294: ilio relinks a D/A item to the surviving dashboard twin (Architect 05bfbca1fc).
+        if !matches!(pre, 'D' | 'A') {
+            return invalid("dash applies to D/A");
+        }
+        let v = lim(Some(d), "dash", 30, true, false)?;
+        slot(st, pre, i).set("dash", v);
         evs.push("update");
     }
     if let Some(t) = a.opt("title") {

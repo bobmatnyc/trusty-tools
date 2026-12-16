@@ -1,7 +1,7 @@
 //! #12294 W3e-3: the il_dashboard_sync goldens replay against the port.
 //!
 //! `fixtures/ilsync/gen.py` ran the frozen `il_dashboard_sync.py` (freeze
-//! `052219389e`) with `datetime.now` pinned, on synthetic worlds: an IL as
+//! `8f07e79e0f`, #12294) with `datetime.now` pinned, on synthetic worlds: an IL as
 //! `datg show` prints it, an archive, a dashboard item list, PM ledgers, a
 //! tm session file, and shell stand-ins for datg and dashboard-db that log
 //! every call (argv and `DASHBOARD_ROOT`) to `calls.log`. Each run here

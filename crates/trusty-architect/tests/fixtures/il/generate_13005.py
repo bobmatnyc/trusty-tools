@@ -1,6 +1,6 @@
 """Records reject_parity_13005.json: `ilio.py check` / `ilio.py apply` reject output, exit code and metrics rows (#13005).
 
-Usage: generate_13005.py <architect checkout> [freeze]   (freeze defaults to 2b2096bf06)
+Usage: generate_13005.py <architect checkout> [freeze]   (freeze defaults to 8f07e79e0f)
 Why: #13005 lists the ways the Rust `ilio` reject path differed from `ilio.py` at the Architect freeze: every grammar
 reject plus the planning lines, the dry run reported as IL-REJECT lines, reject metrics rows, labelled repeated fields,
 the datg option rules and the LONG class of a length refusal. Each case here is what the freeze printed and wrote.
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(TESTS, "fixtures"))
 import freeze_source  # noqa: E402
 
 CHECKOUT = sys.argv[1]
-FREEZE = sys.argv[2] if len(sys.argv) > 2 else "2b2096bf06"
+FREEZE = sys.argv[2] if len(sys.argv) > 2 else "8f07e79e0f"
 SRC = freeze_source.extract(CHECKOUT, FREEZE)
 FROZEN = os.path.join(TESTS, "support", "frozen_py.py")
 EPOCH = 1795200000
