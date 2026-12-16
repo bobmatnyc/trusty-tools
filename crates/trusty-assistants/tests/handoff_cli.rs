@@ -20,7 +20,8 @@ use tempfile::TempDir;
 use trusty_common::uds::server::{RpcError, RpcFallback, RpcRouter, RpcServeOptions, serve_until};
 
 /// A fake `tm serve --stdio`: answers `initialize`, `session_new`,
-/// `session_activity` and `session_send`, and logs every request line.
+/// `session_activity`, `session_send` and (#12797) `session_stop`, and logs
+/// every request line. After `session_stop` the session reads `stopped`.
 const FAKE_TM: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$FAKE_TM_LOG"
@@ -29,7 +30,10 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) body='{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake-tm","version":"0"}}' ;;
     *'"name":"session_new"'*) body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"active\"}"}],"isError":false}' ;;
-    *'"name":"session_activity"'*) body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"active\",\"runtime_active\":true}"}],"isError":false}' ;;
+    *'"name":"session_activity"'*) state=active; [ -e "$FAKE_TM_LOG.stopped" ] && state=stopped
+      body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"'"$state"'\",\"runtime_active\":true}"}],"isError":false}' ;;
+    *'"name":"session_stop"'*) : > "$FAKE_TM_LOG.stopped"
+      body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"state\":\"stopped\"}"}],"isError":false}' ;;
     *'"name":"session_send"'*) body='{"content":[{"type":"text","text":"{\"id\":\"tm-fake-1\",\"sent\":true,\"submit_state\":\"submitted\"}"}],"isError":false}' ;;
     *) body='{}' ;;
   esac
@@ -395,4 +399,187 @@ fn handoff_status_reads_the_tm_session_state_only() {
         assert_eq!(call["name"], "session_activity", "{log}");
         assert_eq!(call["arguments"]["lines"], 1, "{log}");
     }
+}
+
+/// Answers `task.run` with `tc-sess-<n>`, `session.status` from a map, and
+/// `session.cancel` by marking the session `cancelled`; records every method
+/// called (#12797).
+#[derive(Clone, Default)]
+struct CancelTcode {
+    methods: Arc<Mutex<Vec<String>>>,
+    statuses: Arc<Mutex<std::collections::HashMap<String, String>>>,
+}
+
+impl CancelTcode {
+    fn count(&self, method: &str) -> usize {
+        let methods = self.methods.lock().expect("methods");
+        methods.iter().filter(|m| *m == method).count()
+    }
+}
+
+#[async_trait]
+impl RpcFallback for CancelTcode {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.methods
+            .lock()
+            .expect("methods")
+            .push(method.to_string());
+        let mut statuses = self.statuses.lock().expect("statuses");
+        let id = params["session_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        match method {
+            "task.run" => {
+                let id = format!("tc-sess-{}", statuses.len() + 1);
+                statuses.insert(id.clone(), "running".to_string());
+                Ok(json!({"session_id": id, "status": "running"}))
+            }
+            "session.status" => match statuses.get(&id) {
+                Some(status) => Ok(json!({"id": id, "status": status})),
+                None => Err(RpcError::new(-32007, "session not found")),
+            },
+            "session.cancel" => {
+                statuses.insert(id.clone(), "cancelled".to_string());
+                Ok(json!({"id": id, "status": "cancelled"}))
+            }
+            _ => Err(RpcError::new(-32601, "method not found")),
+        }
+    }
+}
+
+/// The `kind` of every ledger line, in order.
+fn ledger_kinds(env: &Env) -> Vec<String> {
+    env.ledger()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .map(|v| v["kind"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// Why: #12797 AC1 and AC3 through the real binary and the real tc client —
+/// `--cancel` calls `session.cancel` once between a `cancel_intent` and a
+/// `cancelled` row; `--status` then reads `cancelled`; a second `--cancel`
+/// and a re-dispatch of the key are refused with no call. A `cancel_intent`
+/// left by a crash after the call reconciles with no second call.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_cancel_stops_a_tc_handoff_once_and_reconciles() {
+    let env = Env::new();
+    let socket = env.tc_socket();
+    let mock = CancelTcode::default();
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind mock tcode");
+    let router = Arc::new(RpcRouter::new().fallback(mock.clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+
+    let first = report(&run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]));
+    assert_eq!(first["handle"], "tc-sess-1");
+    let cancelled = report(&run(&["e2e", "--cancel", "k1"]));
+    assert_eq!(
+        cancelled,
+        json!({"key": "k1", "target": "tc", "outcome": "cancelled", "handle": "tc-sess-1"})
+    );
+    assert_eq!(mock.count("session.cancel"), 1);
+    assert_eq!(
+        ledger_kinds(&env),
+        ["intent", "done", "cancel_intent", "cancelled"]
+    );
+    let shown = report(&run(&["e2e", "--status", "k1"]));
+    assert_eq!(shown["ledger"], "cancelled");
+
+    let ledger = env.ledger();
+    let again = report(&run(&["e2e", "--cancel", "k1"]));
+    assert_eq!(again["outcome"], "refused", "{again}");
+    let redispatch = run(&["e2e", "--to", "tc", "--key", "k1", "build", "it"]);
+    assert!(!redispatch.status.success());
+    assert!(
+        String::from_utf8_lossy(&redispatch.stderr).contains("was cancelled"),
+        "{}",
+        String::from_utf8_lossy(&redispatch.stderr)
+    );
+    assert_eq!(env.ledger(), ledger, "no ledger byte changed");
+    assert_eq!(mock.count("session.cancel"), 1);
+    assert_eq!(mock.count("task.run"), 1);
+
+    // A crash after the target call: the intent is on disk, the session is
+    // stopped, `cancelled` is missing.
+    report(&run(&["e2e", "--to", "tc", "--key", "k2", "build", "it"]));
+    mock.statuses
+        .lock()
+        .expect("statuses")
+        .insert("tc-sess-2".into(), "cancelled".into());
+    let intent = json!({"kind": "cancel_intent", "v": 1, "key": "k2",
+                        "at": "2026-01-01T00:00:00Z"});
+    let path = env
+        .home
+        .path()
+        .join("trusty-agents/e2e/stores/handoffs.jsonl");
+    let mut text = env.ledger();
+    text.push_str(&format!("{intent}\n"));
+    std::fs::write(&path, text).expect("append intent");
+    let reconciled = report(&run(&["e2e", "--cancel", "k2"]));
+    assert_eq!(reconciled["outcome"], "reconciled", "{reconciled}");
+    assert_eq!(mock.count("session.cancel"), 1, "never cancelled twice");
+    assert_eq!(
+        ledger_kinds(&env).last().map(String::as_str),
+        Some("cancelled")
+    );
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #12797 AC2 — an unknown key exits non-zero with a plain message,
+/// calls nothing and creates no ledger.
+/// Test: itself.
+#[test]
+fn handoff_cancel_of_an_unknown_key_exits_nonzero_and_writes_nothing() {
+    let env = Env::new();
+    let out = env.handoff(&["e2e", "--cancel", "nope"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no handoff with key `nope`"), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert!(!env.home.path().join("trusty-agents/e2e/stores").exists());
+    assert!(!env.tm_log().exists(), "tm was never started");
+}
+
+/// Why: #12797 — a tm handoff is cancelled with `session_stop` on the
+/// recorded session, once; a second `--cancel` calls nothing.
+/// Test: itself.
+#[test]
+fn handoff_cancel_stops_a_tm_session_once() {
+    let env = Env::new();
+    report(&env.handoff(&["e2e", "--to", "tm", "--key", "t1", "plan", "it"]));
+    let cancelled = report(&env.handoff(&["e2e", "--cancel", "t1"]));
+    assert_eq!(
+        (&cancelled["outcome"], &cancelled["handle"]),
+        (&json!("cancelled"), &json!("tm-fake-1"))
+    );
+    let again = report(&env.handoff(&["e2e", "--cancel", "t1"]));
+    assert_eq!(again["outcome"], "refused");
+    let log = std::fs::read_to_string(env.tm_log()).expect("tm log");
+    let calls: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["method"] == "tools/call")
+        .map(|v| v["params"].clone())
+        .collect();
+    let names: Vec<&str> = calls.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        ["session_new", "session_activity", "session_stop"],
+        "{log}"
+    );
+    assert_eq!(calls[2]["arguments"]["session_id"], "tm-fake-1");
+    assert_eq!(
+        ledger_kinds(&env),
+        ["intent", "done", "cancel_intent", "cancelled"]
+    );
 }

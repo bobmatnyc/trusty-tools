@@ -12,6 +12,8 @@ mod approval_tests;
 // #12453 M22: the Architect target.
 mod architect_tests;
 mod args_tests;
+// #12797: `--cancel`, once, recorded before and after the call.
+mod cancel_tests;
 mod client_tests;
 // #13350: declining a pending proposal.
 mod decline_tests;
