@@ -46,6 +46,16 @@
 #     no-record-still-fails      a source change with no changelog record at all
 #                                still fails. The fix must not weaken the gate.
 #
+#   Backport cases (#13183): a branch cut from the old tag crate-a-v0.1.0, so
+#   its new `## [0.1.2]` section is absent at the merge base.
+#     backport-section-passes    src fix + fragment, then a fresh assembly that
+#                                consumes it. Passes; red before #13183.
+#     backport-reworded-fails    the assembled bullet then hand-edited.
+#     backport-no-fragment-fails a hand-written section, no fragment at all.
+#     backport-mixed-fails       one assembled bullet plus one hand-written.
+#     backport-tagged-fails      crate-a-v0.1.2 already exists.
+#     backport-shallow-refused   a shallow repository: history unreadable.
+#
 # Test: this IS the test. Run directly:
 #   bash scripts/check_changelog_release_window_selftest.sh
 #
@@ -87,6 +97,8 @@ cat >"$CRATE/CHANGELOG.md" <<'EOF'
 # Changelog
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+
+---
 
 ## [0.1.0] — 2026-08-01
 
@@ -152,8 +164,8 @@ assert_gate() {
 # tree — the point of #6695 is that the two verdicts agree.
 # ---------------------------------------------------------------------------
 assert_assembled() {
-  local name="$1" want_rc="$2" out rc=0
-  out="$(cd "$REPO" && bash "$ASSEMBLED" crate-a 0.1.1 2>&1)" || rc=$?
+  local name="$1" want_rc="$2" version="${3:-0.1.1}" out rc=0
+  out="$(cd "$REPO" && bash "$ASSEMBLED" crate-a "$version" 2>&1)" || rc=$?
   if [ "$rc" -ne "$want_rc" ]; then
     echo "FAIL: $name -> exit $rc (expected $want_rc)" >&2
     printf '%s\n' "$out" | sed 's/^/       /' >&2
@@ -291,6 +303,79 @@ g add -A
 g commit -qm "PR: src fix with no changelog record"
 assert_gate no-record-still-fails 1 \
   'FAIL crate-a: crates/crate-a/src/\*\* changed with no changelog record'
+
+# ---------------------------------------------------------------------------
+# 8. #13183 BACKPORT. A release branch cut from the old tag opens its own
+#    `## [0.1.2]` section, absent at the merge base. It passes only when every
+#    bullet came from a fragment committed and consumed on the branch.
+# ---------------------------------------------------------------------------
+replace_in() {
+  python3 -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+assert old in s, "fixture drift: %r not in %s" % (old, p)
+open(p, "w").write(s.replace(old, new))' "$@"
+}
+
+# The good shape: a src fix commit carrying its fragment, then a release commit
+# that bumps the version and assembles (consumes) it into a fresh section.
+backport_branch() {
+  g checkout -q main
+  g branch -q -D bp 2>/dev/null || true
+  g checkout -q -b bp "$M0"
+  printf 'pub fn v() -> u32 { 12 }\n' >"$CRATE/src/lib.rs"
+  printf 'Fixed\n\n- a fix backported onto the 0.1 line\n' \
+    >"$CRATE/changelog.d/13183-backport-fix.md"
+  g add -A
+  g commit -qm "BP: src fix + fragment"
+  printf '[package]\nname = "crate-a"\nversion = "0.1.2"\n' >"$CRATE/Cargo.toml"
+  (cd "$REPO" && bash scripts/assemble-changelog.sh crate-a 0.1.2 >/dev/null 2>&1)
+  g add -A
+  g commit -qm "BP: release 0.1.2 (fragment consumed into a new section)"
+}
+
+backport_branch
+assert_gate backport-section-passes 0 \
+  "OK   crate-a: bullet folded into the cut '## \[0\.1\.2\]' section"
+assert_assembled backport-assembled-agrees 0 0.1.2
+
+# Shallow: mark the root commit as a shallow boundary. The merge base still
+# resolves, so the refusal comes from the fragment-history read, not earlier.
+printf '%s\n' "$M0" >"$REPO/.git/shallow"
+assert_gate backport-shallow-refused 1 'cannot be read in full'
+rm -f "$REPO/.git/shallow"
+
+g tag crate-a-v0.1.2
+assert_gate backport-tagged-fails 1 'is already tagged'
+g tag -d crate-a-v0.1.2 >/dev/null
+
+replace_in "$CRATE/CHANGELOG.md" "- a fix backported onto the 0.1 line" \
+  "- a fix backported onto the 0.1 line, reworded by hand"
+g commit -qam "BP: hand-edit the assembled bullet"
+assert_gate backport-reworded-fails 1 'carries a bullet no fragment consumed'
+
+backport_branch
+replace_in "$CRATE/CHANGELOG.md" "- a fix backported onto the 0.1 line" \
+  "- a fix backported onto the 0.1 line
+- a bullet typed in by hand"
+g commit -qam "BP: add a hand-written bullet beside the assembled one"
+assert_gate backport-mixed-fails 1 'held: - a bullet typed in by hand'
+
+g checkout -q main
+g branch -q -D bp
+g checkout -q -b bp "$M0"
+printf 'pub fn v() -> u32 { 13 }\n' >"$CRATE/src/lib.rs"
+printf '[package]\nname = "crate-a"\nversion = "0.1.2"\n' >"$CRATE/Cargo.toml"
+replace_in "$CRATE/CHANGELOG.md" "## [0.1.0]" "## [0.1.2] — 2026-12-16
+
+### Fixed
+
+- a section written by hand with no fragment
+
+## [0.1.0]"
+g add -A
+g commit -qm "BP: src fix + hand-written new section, no fragment"
+assert_gate backport-no-fragment-fails 1 'no crates/crate-a/changelog.d/\*\.md fragment was committed'
 
 echo
 if [ "$fail" -ne 0 ]; then
