@@ -13,7 +13,8 @@
 //! (`grant_end`, a dropped native port, a worker restart; `extension/emulation.js`).
 //! Test: `emulation_tests.rs`; `an_emulated_tab_resets_on_release`,
 //! `a_new_lease_resets_a_tab_left_emulated`, `an_expired_emulated_lease_resets_without_a_caller`,
-//! `a_failed_emulation_reset_is_retried`,
+//! `a_failed_emulation_reset_is_retried`, `a_reset_of_a_closed_tab_is_not_retried`,
+//! `a_twice_refused_emulation_reset_backs_off`,
 //! `a_closed_session_resets_its_emulated_tab` in `tests/parity_pages.rs`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,8 @@ use crate::pyjson::Json;
 pub const MAX_SIDE: i64 = 10_000;
 /// How often the watcher looks for an ended lease, while one tab is emulated.
 const WATCH: Duration = Duration::from_secs(1);
+/// Longest wait between two attempts of a refused reset, in lease-clock seconds (#13605).
+const RETRY_CAP: f64 = 60.0;
 
 /// `EMULATED`: the worker's answer, the state now in force.
 pub const EMULATED: Shape = &[
@@ -48,6 +51,9 @@ pub(crate) struct Record {
     pub tab: i64,
     pub token: String,
     pub grant: String,
+    /// #13605: refused resets so far, and the lease-clock time before which none is sent.
+    pub failures: u32,
+    pub retry_at: f64,
 }
 
 /// Emulated tabs; lives on `Core`, so the public `Inner` gains no field.
@@ -168,6 +174,8 @@ pub(crate) async fn run(
             tab,
             token: token.to_owned(),
             grant: grant.ident.clone(),
+            failures: 0,
+            retry_at: 0.0,
         });
         watch(core);
     }
@@ -209,7 +217,8 @@ pub(crate) fn ended(core: &Core, inner: &Inner, now: f64) -> Vec<Ended> {
         })
     };
     let mut all = core.emulation.records();
-    let (gone, kept): (Vec<_>, Vec<_>) = all.drain(..).partition(|r| !live(r));
+    // #13605: a record in its retry backoff stays, so `pending` still refuses its tab.
+    let (gone, kept): (Vec<_>, Vec<_>) = all.drain(..).partition(|r| !live(r) && r.retry_at <= now);
     *all = kept;
     gone.into_iter()
         .map(|r| {
@@ -226,14 +235,26 @@ pub(crate) fn ended(core: &Core, inner: &Inner, now: f64) -> Vec<Ended> {
         .collect()
 }
 
+/// Seconds to wait after the `failures`-th refused reset: none after the
+/// first, then 1, 2, 4 ... capped at [`RETRY_CAP`] (#13605).
+fn backoff(failures: u32) -> f64 {
+    match failures {
+        0 | 1 => 0.0,
+        n => 2f64.powi((n - 2).min(6) as i32).min(RETRY_CAP),
+    }
+}
+
 /// Reset every emulated tab whose lease ended; a failed reset is retried.
 ///
 /// Why/What: see [`ended`]; the gate makes a new lease's probe wait for a
 /// reset already in flight. A routed reset that fails puts its record back,
-/// so the next reconcile (watcher, release or select) sends it again. A record
-/// with no route is dropped: the extension resets a tab whose worker or grant
-/// went away.
-/// Test: `a_new_lease_resets_a_tab_left_emulated`, `a_failed_emulation_reset_is_retried`.
+/// so a later reconcile (watcher, release or select) sends it again after
+/// [`backoff`]; the record keeps `pending` true meanwhile. A `TabNotFound`
+/// answer drops the record: the tab is closed. A record with no route is
+/// dropped: the extension resets a tab whose worker or grant went away. Each
+/// record logs at most its first failure.
+/// Test: `a_new_lease_resets_a_tab_left_emulated`, `a_failed_emulation_reset_is_retried`,
+/// `a_reset_of_a_closed_tab_is_not_retried`, `a_twice_refused_emulation_reset_backs_off`.
 pub(crate) async fn reconcile(core: &Core) {
     let _gate = core.emulation.gate.lock().await;
     let now = core.lease_clock.now();
@@ -249,10 +270,24 @@ pub(crate) async fn reconcile(core: &Core) {
                 .page(&*core.entropy, "page_emulate", &grant, args)
                 .await
             {
-                eprintln!(
-                    "trusty-browser: emulation reset of tab {} failed ({}); retrying",
-                    record.tab, e.code
-                );
+                // #13605: a closed tab can never reset; retrying it once filled a 115 MB log.
+                if e.code == "TabNotFound" {
+                    eprintln!(
+                        "trusty-browser: emulation reset of tab {} skipped: the tab is closed (TabNotFound)",
+                        record.tab
+                    );
+                    continue;
+                }
+                // #13605: other refusals retry with a capped backoff and log only the first failure.
+                let mut record = record;
+                record.failures = record.failures.saturating_add(1);
+                record.retry_at = now + backoff(record.failures);
+                if record.failures == 1 {
+                    eprintln!(
+                        "trusty-browser: emulation reset of tab {} failed ({}); retrying with backoff",
+                        record.tab, e.code
+                    );
+                }
                 core.emulation.restore(record);
                 watch(core);
             }
