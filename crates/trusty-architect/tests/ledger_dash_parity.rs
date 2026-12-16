@@ -67,11 +67,15 @@ fn s<'a>(v: &'a Value, what: &str) -> Result<&'a str, E> {
 }
 
 /// A `.json` file parsed, anything else as text.
-fn shape(rel: &str, text: &str) -> Result<Value, E> {
-    if rel.ends_with(".json") {
-        return Ok(serde_json::from_str(text)?);
+/// #12301: the unreadable-document cases seed a `.json` file that is not
+/// JSON and expect it untouched, so such a file is compared as text.
+fn shape(rel: &str, text: &str) -> Value {
+    if rel.ends_with(".json")
+        && let Ok(v) = serde_json::from_str(text)
+    {
+        return v;
     }
-    Ok(Value::String(text.to_owned()))
+    Value::String(text.to_owned())
 }
 
 /// One Rust `step` over the checkout at `dir` with `vars` as the
@@ -224,7 +228,7 @@ fn dashboard_steps_replay_the_frozen_wrappers() -> R {
                 None => assert!(!p.exists(), "{name}: {rel} was written"),
                 Some(want) => {
                     let got = unsub(fs::read_to_string(&p)?);
-                    assert_eq!(shape(rel, &got)?, shape(rel, want)?, "{name}: {rel}");
+                    assert_eq!(shape(rel, &got), shape(rel, want), "{name}: {rel}");
                 }
             }
         }
