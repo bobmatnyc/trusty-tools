@@ -33,6 +33,8 @@
 // #12795: split out to keep this file under the line cap.
 pub mod category;
 pub mod gated;
+// #12795: the read-back of an approved `media/<kind>/<doc-id>.md`.
+pub mod media_read;
 pub mod revise;
 mod source;
 

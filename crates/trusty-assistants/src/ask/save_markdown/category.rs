@@ -202,6 +202,14 @@ fn plain_dir_under(dir: &Path, parent: &Path, label: &str) -> Result<PathBuf, St
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("`{label}` could not be created: {e}")),
     }
+    checked_dir_under(dir, parent, label)
+}
+
+/// `dir` canonical when it is a plain directory whose canonical parent is
+/// `parent`; creates nothing.
+/// #12795: the read-back (`media_read`) applies the save's own check.
+/// Test: `crate::ask::tests::media_reread_tests::every_unsafe_media_read_is_refused_before_any_read`.
+pub(super) fn checked_dir_under(dir: &Path, parent: &Path, label: &str) -> Result<PathBuf, String> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
     // #12795: a symlinked `media` or kind directory could point anywhere; never followed.
     if !meta.is_dir() {

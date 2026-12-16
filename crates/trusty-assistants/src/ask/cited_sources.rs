@@ -21,7 +21,9 @@
 //!   resolves through the OKG. A file `save_markdown` saved this turn also
 //!   resolves by its project-relative `media/<kind>/<file>` path (#12795),
 //!   and so does the path a `save_markdown` refusal names as already saved
-//!   with this exact text, since that refusal found the file on disk.
+//!   with this exact text, since that refusal found the file on disk. A
+//!   `media/<kind>/<doc-id>.md` path resolves whenever that regular file is
+//!   under the project root, whichever turn saved it (#12795).
 //! - An answer whose cited paths all resolve is returned byte for byte.
 //!   Each unresolved one — the whole link, or the token with any enclosing
 //!   backticks — is replaced by [`conversation_note`], which says the fact
@@ -31,6 +33,7 @@
 //! Test: `super::tests::cited_sources_tests` — the whole module.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Component, Path};
@@ -39,8 +42,9 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::live_state::{ToolCallRecord, fenced};
-use super::save_markdown::category::MEDIA_DIR;
+use super::save_markdown::category::{MEDIA_DIR, project_root};
 use super::save_markdown::gated::already_saved;
+use super::save_markdown::media_read;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, saved_files};
 use crate::assistants::AssistantHome;
 
@@ -115,10 +119,20 @@ fn media_relative(path: &str) -> Option<String> {
 /// Test: `super::tests::cited_sources_tests::each_citation_form_resolves_by_the_rule`,
 /// `super::tests::cited_sources_tests::a_checked_answer_is_unchanged_by_a_second_check`,
 /// `super::tests::cited_sources_tests::a_fenced_code_block_is_left_untouched`,
-/// `super::tests::cited_sources_tests::a_path_inside_a_longer_path_read_by_a_tool_is_not_real`.
+/// `super::tests::cited_sources_tests::a_path_inside_a_longer_path_read_by_a_tool_is_not_real`,
+/// `super::tests::media_reread_tests::a_media_path_saved_in_an_earlier_turn_is_a_resolved_citation`.
 pub fn check<'a>(answer: &'a str, home: &AssistantHome, read: &[String]) -> Cow<'a, str> {
     let seen: HashSet<&str> = read.iter().flat_map(|r| path_tokens(r)).collect();
-    let missing = |path: &str| !seen.contains(path) && !in_okg(path, home);
+    // #12795: an approved save from an earlier turn is on disk; the root is read once, lazily.
+    let root = OnceCell::new();
+    let in_media = |path: &str| {
+        path.starts_with(MEDIA_DIR)
+            && root
+                .get_or_init(|| project_root(home).ok())
+                .as_deref()
+                .is_some_and(|r| media_read::exists(r, path))
+    };
+    let missing = |path: &str| !seen.contains(path) && !in_okg(path, home) && !in_media(path);
     let mut out = String::with_capacity(answer.len());
     let mut replaced = 0;
     let mut at = 0;

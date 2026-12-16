@@ -8,7 +8,10 @@
 //! as untrusted data. [`reread_edited_article`] is the engine's own pre-read:
 //! before the model runs, the newest saved article whose bytes no longer
 //! match its manifest SHA-256 is read with that tool into the transcript.
-//! Test: `super::tests::read_saved_tests`.
+//! #12795: the same tool reads a file the owner approved into the project,
+//! `media/<kind>/<doc-id>.md`, by that path or its doc id
+//! ([`super::save_markdown::media_read`]).
+//! Test: `super::tests::read_saved_tests`, `super::tests::media_reread_tests`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,6 +23,8 @@ use trusty_code::agent_loop::Transcript;
 use trusty_code::llm::{FunctionCall, ToolCall};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::save_markdown::category::project_root;
+use super::save_markdown::media_read::{self, MediaError, MediaName, media_name};
 use super::writing_flow::artifact_of;
 use crate::assistants::AssistantHome;
 use crate::attachments::MAX_MARKDOWN_BYTES;
@@ -55,10 +60,13 @@ const SAVED_READ_CALL_ID: &str = "engine_read_saved_article";
 /// What: bound to `<home>/attachments/<session>` at construction; the name
 /// is matched against each markdown row's stored name, then its declared
 /// file name (newest wins); a path-like name is refused. No argument or an
-/// unknown name answers the list of saved names.
+/// unknown name answers the list of saved names. #12795: `media/<kind>/<id>`
+/// or a bare doc id with no conversation file reads the approved project save.
 /// Test: `super::tests::read_saved_tests::the_saved_read_never_reaches_another_session_or_a_path`,
+/// `super::tests::media_reread_tests::a_saved_media_file_is_read_back_by_path_in_a_later_turn`,
 /// `super::tests::read_saved_tests::a_long_saved_file_is_cut_at_a_character_boundary_with_a_marker`.
 pub struct ReadSavedMarkdownTool {
+    home: AssistantHome,
     root: PathBuf,
     session: String,
 }
@@ -67,6 +75,7 @@ impl ReadSavedMarkdownTool {
     /// A tool reading `<home>/attachments/<session>`. Touches no filesystem.
     pub fn new(home: &AssistantHome, session: impl Into<String>) -> Self {
         Self {
+            home: home.clone(),
             root: home.attachments_dir(),
             session: session.into(),
         }
@@ -152,8 +161,14 @@ fn failed(session: &str, error: &str) -> ToolResult {
     ToolResult::err(READ_FAILED)
 }
 
-/// Read `name` from `session` under `root`: the tool's whole answer.
-fn read_named(root: PathBuf, session: &str, name: Option<&str>) -> ToolResult {
+/// Read `name` from `session` under `root`, or an approved project save of
+/// `home`: the tool's whole answer.
+fn read_named(
+    home: &AssistantHome,
+    root: PathBuf,
+    session: &str,
+    name: Option<&str>,
+) -> ToolResult {
     let store = AttachmentStore::new(root);
     let rows = match markdown_rows(&store, session) {
         Ok(rows) => rows,
@@ -163,6 +178,10 @@ fn read_named(root: PathBuf, session: &str, name: Option<&str>) -> ToolResult {
         return ToolResult::ok(listing(&rows, false));
     };
     if path_like(name) {
+        // #12795: the one path read is `media/<kind>/<doc-id>.md`, rebuilt from its parts.
+        if let Ok(media @ MediaName::Path { .. }) = media_name(name) {
+            return media_answer(session, &media, read_media(home, session, &media));
+        }
         return ToolResult::err(format!(
             "{READ_SAVED_MARKDOWN_TOOL_NAME}: give a saved file's name, never a path. {}",
             listing(&rows, false)
@@ -174,6 +193,13 @@ fn read_named(root: PathBuf, session: &str, name: Option<&str>) -> ToolResult {
         .find(|r| stored_name(r) == name)
         .or_else(|| rows.iter().rev().find(|r| r.file_name == name));
     let Some(row) = found else {
+        // #12795: a bare doc id names an approved project save.
+        if let Ok(media @ MediaName::Bare { .. }) = media_name(name) {
+            match read_media(home, session, &media) {
+                Err(MediaError::NotFound) => {}
+                answered => return media_answer(session, &media, answered),
+            }
+        }
         return ToolResult::ok(listing(&rows, true));
     };
     // #12832: bounded, no symlink, no FIFO; the length is the handle's.
@@ -181,13 +207,55 @@ fn read_named(root: PathBuf, session: &str, name: Option<&str>) -> ToolResult {
         Ok(read) => read,
         Err(e) => return failed(session, &e.to_string()),
     };
-    let text = String::from_utf8_lossy(&bytes);
+    shown(&stored_name(&row), len, &bytes)
+}
+
+/// #12795: read an approved `media/<kind>/<doc-id>.md` under the canonical
+/// project root, the root the save writes under (never `home` alone).
+fn read_media(
+    home: &AssistantHome,
+    session: &str,
+    name: &MediaName,
+) -> Result<ToolResult, MediaError> {
+    let root = match project_root(home) {
+        Ok(root) => root,
+        Err(e) => return Ok(failed(session, &e)),
+    };
+    let (rel, len, bytes) = media_read::read(&root, name, READ_CAP)?;
+    Ok(shown(&rel, len, &bytes))
+}
+
+/// #12795: the tool's answer to a media read; a refusal names only the
+/// relative name and reads nothing.
+fn media_answer(
+    session: &str,
+    name: &MediaName,
+    answered: Result<ToolResult, MediaError>,
+) -> ToolResult {
+    let label = name.label();
+    match answered {
+        Ok(result) => result,
+        Err(MediaError::NotFound) => ToolResult::err(format!(
+            "{READ_SAVED_MARKDOWN_TOOL_NAME}: no saved file `{label}` is in the project."
+        )),
+        Err(MediaError::Refused(reason)) => {
+            tracing::warn!(%session, %reason, "ask: {READ_SAVED_MARKDOWN_TOOL_NAME} refused a media read");
+            ToolResult::err(format!(
+                "{READ_SAVED_MARKDOWN_TOOL_NAME}: `{label}` was not read: {reason}."
+            ))
+        }
+    }
+}
+
+/// The answer for `bytes` of the file shown as `name`, `len` bytes on disk:
+/// cut at [`MAX_READ_BYTES`] and fenced as untrusted.
+fn shown(name: &str, len: u64, bytes: &[u8]) -> ToolResult {
+    let text = String::from_utf8_lossy(bytes);
     let shown = cut(&text, MAX_READ_BYTES);
     let left_out = len.saturating_sub(shown.len() as u64);
     // #12832 (Architect ruling): byte-exact inside the saved-file fence.
     let mut out = format!(
-        "Saved file `{}`, {len} bytes on disk now.\n\n{}",
-        stored_name(&row),
+        "Saved file `{name}`, {len} bytes on disk now.\n\n{}",
         SAVED_FILE_FENCE.wrap_exact(shown),
     );
     if left_out > 0 {
@@ -214,15 +282,16 @@ impl ToolExecutor for ReadSavedMarkdownTool {
                     "Read a markdown file saved in this conversation's files, as it is now: the \
                      author may have edited it since it was saved. Read the saved article before \
                      you revise it, and keep the author's edits. Give the file's name; with no \
-                     name, or a name not saved, the saved names are listed. Never a path. At \
-                     most {MAX_READ_BYTES} bytes are returned."
+                     name, or a name not saved, the saved names are listed. A file the owner \
+                     approved into the project is read by its path `media/<kind>/<doc-id>.md` \
+                     or its doc id; no other path. At most {MAX_READ_BYTES} bytes are returned."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "name": {
                             "type": "string",
-                            "description": "A saved file's name, as save_markdown returned it."
+                            "description": "A saved file's name, as save_markdown returned it, or an approved file's `media/<kind>/<doc-id>.md` path or doc id."
                         }
                     }
                 }
@@ -232,8 +301,8 @@ impl ToolExecutor for ReadSavedMarkdownTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         let name = args.get("name").and_then(Value::as_str).map(str::to_string);
-        let (root, session) = (self.root.clone(), self.session.clone());
-        tokio::task::spawn_blocking(move || read_named(root, &session, name.as_deref()))
+        let (home, root, session) = (self.home.clone(), self.root.clone(), self.session.clone());
+        tokio::task::spawn_blocking(move || read_named(&home, root, &session, name.as_deref()))
             .await
             .unwrap_or_else(|e| ToolResult::err(format!("{READ_SAVED_MARKDOWN_TOOL_NAME}: {e}")))
     }
