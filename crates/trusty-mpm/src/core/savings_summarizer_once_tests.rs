@@ -151,27 +151,8 @@ impl Reader {
 /// Total: 5100 - 300 - 3750 = +1050 tok, $0.0014.
 #[test]
 fn reader_fixture_counts_each_read_and_build_once() {
-    use crate::core::savings::AppendOnce::{AlreadyPresent, Appended};
     let dir = tempfile::tempdir().expect("temp dir");
-    let mut r = Reader::new(dir.path());
-
-    assert_eq!(r.build(A, &REV1, (1_500, 200, 0.0060)), Appended);
-    let (a_rev1, first) = r.open(A, &REV1, FORM_SUMMARY, 400);
-    assert_eq!(first, Appended);
-    // (a) transport retry: same request, same read_id, written once.
-    assert_eq!(
-        r.emit(A, &a_rev1, &REV1, FORM_SUMMARY, REV1.full, 400),
-        AlreadyPresent
-    );
-    // B also triggers a build of rev1: the guard is keyed on doc_version only.
-    assert_eq!(r.build(B, &REV1, (1_600, 210, 0.0064)), AlreadyPresent);
-    assert_eq!(r.open(B, &REV1, FORM_SUMMARY, 400).1, Appended);
-    // (b) follow-up: a new request with its own read_id, a negative row.
-    assert_eq!(r.follow_up(A, &REV1, 300), Appended);
-    assert_eq!(r.open(A, &SMALL, FORM_FULL, SMALL.full).1, Appended);
-    r.day = DAY_2;
-    assert_eq!(r.build(A, &REV2, (1_800, 250, 0.0070)), Appended);
-    assert_eq!(r.open(A, &REV2, FORM_SUMMARY, 500).1, Appended);
+    let r = record_fixture(dir.path());
 
     let text = std::fs::read_to_string(&r.ledger).expect("read");
     let rows: Vec<SummarizerRow> = summarizer_rows(&text).collect();
@@ -222,6 +203,67 @@ fn reader_fixture_counts_each_read_and_build_once() {
         s["days"][1]["net"]["net_usd"].as_f64().expect("f64"),
         0.0027
     ));
+}
+
+/// The reader fixture's calls on a fresh ledger under `root`, each outcome
+/// asserted; shared by [`reader_fixture_counts_each_read_and_build_once`] and
+/// [`a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged`].
+fn record_fixture(root: &Path) -> Reader {
+    use crate::core::savings::AppendOnce::{AlreadyPresent, Appended};
+    let mut r = Reader::new(root);
+
+    assert_eq!(r.build(A, &REV1, (1_500, 200, 0.0060)), Appended);
+    let (a_rev1, first) = r.open(A, &REV1, FORM_SUMMARY, 400);
+    assert_eq!(first, Appended);
+    // (a) transport retry: same request, same read_id, written once.
+    assert_eq!(
+        r.emit(A, &a_rev1, &REV1, FORM_SUMMARY, REV1.full, 400),
+        AlreadyPresent
+    );
+    // B also triggers a build of rev1: the guard is keyed on doc_version only.
+    assert_eq!(r.build(B, &REV1, (1_600, 210, 0.0064)), AlreadyPresent);
+    assert_eq!(r.open(B, &REV1, FORM_SUMMARY, 400).1, Appended);
+    // (b) follow-up: a new request with its own read_id, a negative row.
+    assert_eq!(r.follow_up(A, &REV1, 300), Appended);
+    assert_eq!(r.open(A, &SMALL, FORM_FULL, SMALL.full).1, Appended);
+    r.day = DAY_2;
+    assert_eq!(r.build(A, &REV2, (1_800, 250, 0.0070)), Appended);
+    assert_eq!(r.open(A, &REV2, FORM_SUMMARY, 500).1, Appended);
+    r
+}
+
+/// #13629: a crash after a row and before its key leaves the row with no key,
+/// so the retry writes it again. A duplicate read row and a duplicate build
+/// row, stamped later the same day, must leave every summarizer figure as it
+/// was: the fold counts each `read_id` and each build `doc_version` once.
+#[test]
+fn a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let r = record_fixture(dir.path());
+    let today = chrono::NaiveDate::parse_from_str(DAY_2, "%Y-%m-%d").expect("date");
+    let before = fold_status(dir.path(), GroupBy::Tool, 2, today).summarizer;
+    assert_eq!(before.total.net_tokens, 1_050);
+
+    let text = std::fs::read_to_string(&r.ledger).expect("read");
+    let rows: Vec<SummarizerRow> = summarizer_rows(&text).collect();
+    let read = rows
+        .iter()
+        .find(|row| row.kind == SummarizerKind::Read && row.read_id == "rq-1")
+        .expect("the first read");
+    let build = rows
+        .iter()
+        .find(|row| row.kind == SummarizerKind::Build && row.doc_version == REV2.version)
+        .expect("the rev2 build");
+    for row in [read, build] {
+        let mut retry = row.clone();
+        retry.row.ts = format!("{}T23:59:00Z", &row.row.ts[..10]);
+        append_row(&r.ledger, &retry).expect("append the duplicate");
+    }
+
+    let after = fold_status(dir.path(), GroupBy::Tool, 2, today).summarizer;
+    assert_eq!(after, before);
+    assert_eq!((after.total.reads, after.total.builds), (5, 2));
+    assert!(close(after.total.net_usd, 0.0014));
 }
 
 /// The reader's five forms make rows; `not_ready` and `outline` count
@@ -319,6 +361,38 @@ fn record_once_skips_an_unreadable_key_index() {
         AppendOnce::LedgerUnreadable
     );
     assert!(!ledger.exists(), "no row may be written");
+}
+
+/// #13629, fail-closed: when the row cannot be appended, no key is written and
+/// the error propagates, so a retry records the row once.
+#[test]
+fn a_failed_row_append_writes_no_key_and_a_retry_records_the_row() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = ledger_in(&dir);
+    let index = keys::index_path(&ledger);
+    // The index exists, so the guard never reads the ledger; a directory at
+    // the ledger path then makes `append_row` fail.
+    std::fs::write(&index, "").expect("index");
+    std::fs::create_dir(&ledger).expect("mkdir");
+    let row = read_with_id("rq-1");
+    record_once(&ledger, &row).expect_err("append_row must fail");
+    assert_eq!(
+        std::fs::read_to_string(&index).expect("index"),
+        "",
+        "a key was written for a row that was not"
+    );
+
+    std::fs::remove_dir(&ledger).expect("rmdir");
+    assert_eq!(
+        record_once(&ledger, &row).expect("io"),
+        AppendOnce::Appended
+    );
+    let text = std::fs::read_to_string(&ledger).expect("read");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert_eq!(
+        std::fs::read_to_string(&index).expect("index"),
+        "read rq-1\n"
+    );
 }
 
 /// Point 2: a key the line-per-key index cannot hold is refused before any
