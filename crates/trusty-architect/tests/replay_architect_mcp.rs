@@ -5,7 +5,9 @@
 //! Recorded from the frozen script (Architect freeze `0fbbc81eed`) through
 //! `fixtures/replay/architect_mcp/driver.py`; `reply-second`, `reply-force`
 //! and `reply-identical` from `ed5ef9b910`, where a second reply became a
-//! follow-up (#13503). `examples/replay_port.rs architect_mcp` mirrors the
+//! follow-up (#13503). `list-all`, `list-unread` and `show-queue-fallback`
+//! carry `?` for the bad ts, as `architect-mcp.py` at `68c0cfcddf` prints it
+//! (#13300). `examples/replay_port.rs architect_mcp` mirrors the
 //! driver. `serve-*` are
 //! JSON-RPC sessions on stdin; `serve-malformed` is the malformed-request
 //! recording. Every inbox is the synthetic one `seeds.py` builds.

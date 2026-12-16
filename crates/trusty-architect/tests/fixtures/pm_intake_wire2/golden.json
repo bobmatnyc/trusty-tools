@@ -1,13 +1,13 @@
 {
  "source": {
   "repo": "architect",
-  "sha": "3422ecff70b657b4796d5970f8b4a751b064106e",
+  "sha": "68c0cfcddf890f2b377986d5d0782f130ff309b6",
   "scripts": {
    "pm_intake.py": "77b148a5c6a4b79ba80986a90ab37d33eb6202ab",
-   "pm-digest.py": "40ee4eae9fa926b8b5266d974db92565264e1568",
+   "pm-digest.py": "c33da07f81bc6a2cfa5454c4553ac54f95702767",
    "pm_cursor.py": "fa87788c5d47389a5599b68632e870dc7c03c34d",
    "task_tag.py": "da42b0ba607c8ffc464f3b7d0db93119f16bf6f4",
-   "architect_panel.py": "52282fd6441a9cc976cf416193692d10809d626f"
+   "architect_panel.py": "9c930144189ab3434c8da2a22f84cb5d035274fd"
   }
  },
  "triage": [
@@ -447,7 +447,7 @@
    ],
    "state": null,
    "now": 1800000000.0,
-   "stdout": "DIGEST since 08:00Z (3 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stdout": "DIGEST since 08:00Z (3 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\ntm-alpha      held 1 ack (last: \"second ack\")\n",
    "stderr": "",
    "code": 0,
    "state_after": null
@@ -477,7 +477,7 @@
    ],
    "state": null,
    "now": 1800000000.0,
-   "stdout": "DIGEST since 08:01Z (1 held, 3 woke)\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stdout": "DIGEST since 08:01Z (1 held, 3 woke)\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
    "stderr": "",
    "code": 0,
    "state_after": null
@@ -504,7 +504,7 @@
    ],
    "state": "{\"last_wake\": \"2027-01-15T08:00:02Z\"}",
    "now": 1800000000.0,
-   "stdout": "DIGEST since 08:00Z (1 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stdout": "DIGEST since 08:00Z (1 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
    "stderr": "",
    "code": 0,
    "state_after": "{\"last_wake\": \"2027-01-15T08:00:00Z\"}"
@@ -533,7 +533,7 @@
    ],
    "state": null,
    "now": 1800000000.0,
-   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
+   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
    "stderr": "",
    "code": 0,
    "state_after": null
@@ -562,7 +562,7 @@
    ],
    "state": "{not json",
    "now": 1800000000.0,
-   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
+   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
    "stderr": "",
    "code": 0,
    "state_after": "{not json"
