@@ -10,7 +10,10 @@
 //! +15 s, ack +40 s, next ok shadow start +60 s), `Y` (acked 140 s after the
 //! live row, before the next ok shadow start) and `Z` (acked inside the next
 //! ok shadow cycle). Live `ctx` `f1` sits in the failed slot; live
-//! `question` `q1` and shadow `e1` sit at the window's end edge.
+//! `question` `q1` and shadow `e1` sit at the window's end edge. The
+//! shadow lap log (#11826) bounds the 00:03:00 cycle's PM-intake read to
+//! 00:03:06.990-00:03:13.010 and the 00:04:05 cycle's to
+//! 00:04:09.490-00:04:11.010.
 
 mod common;
 mod sched_support;
@@ -76,6 +79,24 @@ fn phases_row(end: &str) -> String {
     )
 }
 
+/// The shadow lap log's two records (#11826): the 00:03:00 cycle ended in
+/// second 00:03:15 after 10 s, its intake lap after 2 s of laps and before
+/// 3 s; the 00:04:05 cycle ended in second 00:04:20 after 15 s, its intake
+/// lap after 4.5 s and before 10 s.
+const SHADOW_LAPS: [&str; 2] = [
+    r#"{"ts": "2023-11-15T00:03:15Z", "phases": {"panes": 1.0, "pane_scan": 1.0, "events_pm_intake": 0.5, "host": 2.0, "wake": 1.0}, "total": 10.0}"#,
+    r#"{"ts": "2023-11-15T00:04:20Z", "phases": {"panes": 1.5, "pane_scan": 3.0, "events_pm_intake": 0.5, "host": 4.0, "owner_alerts": 2.0, "deps": 1.0, "triage": 2.0, "wake": 1.0}, "total": 15.0}"#,
+];
+
+/// Writes `lines` as the shadow's `local/meta/shadow/poll-phases.jsonl`.
+fn shadow_laps(dir: &Path, lines: &[&str]) -> TestResult {
+    let shadow = layout(dir).shadow_dir();
+    fs::create_dir_all(&shadow)?;
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    fs::write(shadow.join("poll-phases.jsonl"), text)?;
+    Ok(())
+}
+
 /// Writes `inbox/pm-messages.jsonl` and checks each id is the inbox's own
 /// `sha1(line)[:12]`.
 fn messages(dir: &Path) -> TestResult {
@@ -133,6 +154,7 @@ fn fixture(dir: &Path, phases: bool) -> TestResult<parity::Report> {
         let text = phases_row("00:01:55") + &phases_row("00:02:55") + &phases_row("00:03:55");
         fs::write(dir.join("inbox/poll-phases.jsonl"), text)?;
     }
+    shadow_laps(dir, &SHADOW_LAPS)?;
     Ok(parity::load(&l, T0)?)
 }
 
@@ -142,9 +164,10 @@ fn full(rep: &parity::Report) -> String {
 }
 
 /// The brief's case and the ruling's pm_message rule: a poller-only `mcp:*`
-/// `pm_message` whose earliest ack predates the start of the first ok
-/// shadow cycle that started after the message arrived is proven raced and
-/// excluded, with no cap on the ack's distance from the live row.
+/// `pm_message` whose earliest ack predates the recorded PM-intake read of
+/// the first ok shadow cycle to read the queue after the message arrived is
+/// proven raced and excluded, with no cap on the ack's distance from the
+/// live row. #11826: the read is the shadow lap log's intake bound.
 /// Red on 9186fc5eff: `X` was excluded as `inferred` (the label fails), and
 /// `Y` (ack 140 s after the live row, over the old 120 s cap) was counted,
 /// so poller-only was 3 and the summary said `alerts 1`.
@@ -159,19 +182,88 @@ fn race_rules_exclude_a_pm_message_the_ack_beat_to_the_shadow_read() -> TestResu
         "{text}"
     );
     let x = format!(
-        "  alerts poller-only {X}@2023-11-15T00:03:05Z mcp:x: proven: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:03:45Z, before the start 2023-11-15T00:04:05Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n"
+        "  alerts poller-only {X}@2023-11-15T00:03:05Z mcp:x: proven: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:03:45Z, before the PM-intake read 2023-11-15T00:04:09.490Z-2023-11-15T00:04:11.010Z of the shadow cycle starting 2023-11-15T00:04:05Z, the first to read the queue after the arrival, so that read held it as answered\n"
     );
     assert!(text.contains(&x), "{text}");
-    let y = format!(
-        "  alerts poller-only {Y}@2023-11-15T00:00:30Z mcp:y: proven: message arrived 2023-11-15T00:00:40Z; earliest ack or reply 2023-11-15T00:02:50Z, before the start 2023-11-15T00:03:00Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n"
-    );
-    assert!(text.contains(&y), "{text}");
     Ok(())
 }
 
-/// An ack between the start and the end of that shadow cycle is only
-/// inferred: the intake's second is not logged. `Z` stays counted and is
-/// listed as a possible race with its times.
+/// #11826 (a): `Y`'s ack (00:02:50) came before the earliest bound
+/// (00:03:06.990) of the 00:03:00 cycle's `events_pm_intake` lap in the
+/// shadow lap log, so that read held it: proven and excluded.
+/// Red on 823a38d143 only in its evidence: `Y` was proven by the cycle
+/// start, not by a recorded read.
+#[test]
+fn shadow_laps_prove_a_pm_message_the_ack_beat_to_the_intake() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let rep = fixture(dir.path(), true)?;
+    let text = parity::render(&rep);
+    let y = format!(
+        "  alerts poller-only {Y}@2023-11-15T00:00:30Z mcp:y: proven: message arrived 2023-11-15T00:00:40Z; earliest ack or reply 2023-11-15T00:02:50Z, before the PM-intake read 2023-11-15T00:03:06.990Z-2023-11-15T00:03:13.010Z of the shadow cycle starting 2023-11-15T00:03:00Z, the first to read the queue after the arrival, so that read held it as answered\n"
+    );
+    assert!(text.contains(&y), "{text}");
+    assert_eq!(rep.shadow_laps_unreadable, 0, "{rep:?}");
+    Ok(())
+}
+
+/// #11826 (a), the Architect's 2026-12-16 scope ruling: with no recorded
+/// intake read (no shadow lap log, no record `pm_intake`) an ack before the
+/// reading cycle's start no longer proves the race: `X` and `Y` stay counted
+/// and are listed. Red on 823a38d143: both were excluded on the cycle start.
+#[test]
+fn shadow_laps_missing_keep_the_pm_message_counted() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    let l = layout(dir.path());
+    fs::remove_file(l.shadow_dir().join("poll-phases.jsonl"))?;
+    let rep = parity::load(&l, T0)?;
+    let pm = rep.alerts_by_kind.kinds.get("pm_message").copied();
+    assert_eq!(
+        pm.map(|c| c.poller_only),
+        Some(3),
+        "X, Y, Z counted: {rep:?}"
+    );
+    assert!(rep.ack_races.is_empty(), "{:?}", rep.ack_races);
+    let text = parity::render(&rep);
+    for (id, at) in [(X, "00:03:05"), (Y, "00:00:30")] {
+        let head = format!("  possible race: alerts poller-only {id}@2023-11-15T{at}Z mcp:");
+        let line = text.lines().find(|l| l.starts_with(&head));
+        assert!(
+            line.is_some_and(|l| l.ends_with("but its PM-intake read is not logged")),
+            "{id}: {line:?}\n{text}"
+        );
+    }
+    Ok(())
+}
+
+/// #11826 (a) fail-open check: an unreadable shadow lap-log line is counted
+/// and its cycle (00:04:05) proves no read, so `X` stays counted and listed.
+#[test]
+fn shadow_laps_unreadable_line_is_counted_and_proves_nothing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    fixture(dir.path(), true)?;
+    shadow_laps(dir.path(), &[SHADOW_LAPS[0], "{\"ts\": \"x\"}"])?;
+    let rep = parity::load(&layout(dir.path()), T0)?;
+    assert_eq!(rep.shadow_laps_unreadable, 1, "{rep:?}");
+    let raced = |id: &str| {
+        rep.ack_races
+            .iter()
+            .any(|r| r.row.fingerprint.as_deref() == Some(id))
+    };
+    assert!(!raced(X) && raced(Y), "{:?}", rep.ack_races);
+    let text = parity::render(&rep);
+    assert!(
+        text.contains("shadow lap-log lines unreadable (#11826): 1 "),
+        "{text}"
+    );
+    let head = format!("  possible race: alerts poller-only {X}@2023-11-15T00:03:05Z mcp:x: ");
+    assert!(text.contains(&head), "{text}");
+    Ok(())
+}
+
+/// An ack in the second of that shadow cycle's intake read is only
+/// inferred (#11826: the lap log bounds the read to 00:04:09.490-00:04:11.010).
+/// `Z` stays counted and is listed as a possible race with its times.
 /// Red on 9186fc5eff: no listed section.
 #[test]
 fn race_rules_count_and_list_an_ack_inside_the_shadow_cycle() -> TestResult {
@@ -179,7 +271,7 @@ fn race_rules_count_and_list_an_ack_inside_the_shadow_cycle() -> TestResult {
     let rep = fixture(dir.path(), true)?;
     let text = full(&rep);
     let z = format!(
-        "  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, between the start 2023-11-15T00:04:05Z and the end 2023-11-15T00:04:25Z of the first ok shadow cycle after the arrival; the intake second is not logged\n"
+        "  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, in the second of the PM-intake read 2023-11-15T00:04:09.490Z-2023-11-15T00:04:11.010Z of the shadow cycle starting 2023-11-15T00:04:05Z\n"
     );
     assert!(text.contains(&z), "{text}");
     let record: String = text
@@ -543,7 +635,8 @@ fn intake_record_rules_out_a_scheduler_only_row_acked_before_the_read() -> TestR
 }
 
 /// #13397 fail-open: an intake record that does not parse is a missing
-/// record, so `Z` keeps today's rule: a possible race, listed and counted.
+/// record, so `Z` falls back to the lap-log bound (#11826): a possible
+/// race, listed and counted.
 #[test]
 fn intake_record_unreadable_keeps_the_row_listed_and_counted() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -555,7 +648,9 @@ fn intake_record_unreadable_keeps_the_row_listed_and_counted() -> TestResult {
     let text = parity::render(&rep);
     let z = format!("  possible race: alerts poller-only {Z}@2023-11-15T00:03:05Z mcp:z: ");
     assert!(text.contains(&z), "{text}");
-    assert!(text.contains("the intake second is not logged"), "{text}");
+    let span =
+        "in the second of the PM-intake read 2023-11-15T00:04:09.490Z-2023-11-15T00:04:11.010Z";
+    assert!(text.contains(span), "{text}");
     Ok(())
 }
 
@@ -617,6 +712,8 @@ fn intake_record_boundaries_keep_z_listed_and_counted() -> TestResult {
     for c in cases {
         let dir = tempfile::tempdir()?;
         fixture(dir.path(), true)?;
+        // #11826: the record's intake alone, no lap-log fallback.
+        fs::remove_file(layout(dir.path()).shadow_dir().join("poll-phases.jsonl"))?;
         let mut reads = vec![(T0 + 240, read(c.next.0, c.next.1))];
         if let Some((ts, end)) = c.prev {
             reads.push((T0 + 180, read(ts, end)));

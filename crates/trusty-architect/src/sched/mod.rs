@@ -36,9 +36,11 @@ pub mod headroom;
 pub mod logger;
 pub mod parity;
 pub mod parity_ack;
+pub mod parity_intake; // #11826: shadow lap log, read bounds
 pub mod parity_join;
 pub mod parity_kind;
 pub mod parity_live; // #11826: idle adopt, dialog overrun
+pub mod parity_owner; // #11826: poller-only owner_answer relay race
 pub mod parity_pair;
 pub mod parity_race; // #11826: owner_answer race, listed rows
 pub mod plist;
