@@ -8,7 +8,8 @@ Added
   `not finished` with the state. A declined, failed or outcome_unknown key,
   a trusty-code run that ended other than `finished` (failed, cancelled,
   deadline_exceeded, turn_cap_exceeded), or an unknown trusty-code status
-  word prints `no result` or `unknown state` with that state and exits 3;
+  word prints `no result` or `unknown state` with that state and the `ta`
+  process exits 3 (escaping the error for the terminal keeps that status);
   such a run's summary is never printed as its result, and `--status` omits
   `finished` for an unknown word. Both read tm `session_activity` or tcode
   `session.status` only: they dispatch nothing and write no ledger. An

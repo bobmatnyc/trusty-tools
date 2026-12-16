@@ -604,9 +604,16 @@ pub fn replayed_notice(key: &str) -> String {
 /// Why: #13006 — an error message can hold a proposal key or task.
 /// What: rebuilds the error chain with each message escaped line by line by
 /// [`shown`], so the `Caused by:` layout is kept; the original error values,
-/// their `Display` text and every stored string are not changed.
-/// Test: `super::tests::approval_tests::an_error_line_escapes_a_bidi_key`.
+/// their `Display` text and every stored string are not changed. A
+/// [`NoResult`](super::status::NoResult) is returned unchanged.
+/// Test: `super::tests::approval_tests::an_error_line_escapes_a_bidi_key`,
+/// `handoff_result_exits_3_for_no_result_and_0_for_a_finished_key`
+/// (`tests/handoff_cli.rs`).
 pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
+    // #12797: keep the type the binary maps to exit 3; its text is fixed ASCII.
+    if error.is::<super::status::NoResult>() {
+        return error;
+    }
     let mut messages: Vec<String> = error.chain().map(|e| shown_lines(&e.to_string())).collect();
     let mut out = anyhow::Error::msg(messages.pop().unwrap_or_default());
     while let Some(outer) = messages.pop() {
