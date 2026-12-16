@@ -34,8 +34,13 @@ const CUES: [&str; 12] = [
     "remember", "save", "store", "note", "record", "memorize", "memorise", "keep", "jot", "forget",
     "update", "correct",
 ];
-/// Words that make a reply's question an offer to save (#13543).
-const OFFER_CUES: [&str; 6] = ["remember", "save", "store", "note", "memorize", "memorise"];
+/// Words that alone make a reply's question an offer to save to memory (#13543).
+const OFFER_CUES: [&str; 3] = ["remember", "memorize", "memorise"];
+/// #13543: words that make a question a memory offer only beside a
+/// [`MEMORY_WORDS`] word, so "Should I save the draft?" is not one.
+const SAVE_VERBS: [&str; 3] = ["save", "store", "note"];
+/// The memory referents a [`SAVE_VERBS`] word needs in the same question.
+const MEMORY_WORDS: [&str; 2] = ["memory", "memories"];
 /// How many words before a quote opens are read for a cue (#13543).
 const LEAD_REACH: usize = 3;
 /// How many words before a span are read for a negator.
@@ -151,16 +156,22 @@ pub(super) fn pending_save(home: &Path, instance: &str, turn: &AskTurn) -> Optio
     }
 }
 
-/// Whether `reply` asks the owner to confirm a save: one of its sentences
-/// ends in `?` and holds an [`OFFER_CUES`] word.
+/// Whether `reply` asks the owner to confirm a save to memory: one of its
+/// sentences ends in `?` and holds an [`OFFER_CUES`] word, or a
+/// [`SAVE_VERBS`] word and a [`MEMORY_WORDS`] word.
+/// Test: `super::tests::remember_source_tests::a_save_the_draft_offer_and_yes_stores_no_memory`.
 fn offers_save(reply: &str) -> bool {
     reply
         .split_inclusive(['.', '!', '?', '\n'])
         .filter(|sentence| sentence.trim_end().ends_with('?'))
         .any(|sentence| {
-            fold(sentence)
+            let folded = fold(sentence);
+            let words: Vec<&str> = folded
                 .split_whitespace()
-                .any(|word| OFFER_CUES.contains(&word.trim_matches(|c: char| !c.is_alphanumeric())))
+                .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+                .collect();
+            let has = |set: &[&str]| words.iter().any(|word| set.contains(word));
+            has(&OFFER_CUES) || (has(&SAVE_VERBS) && has(&MEMORY_WORDS))
         })
 }
 
