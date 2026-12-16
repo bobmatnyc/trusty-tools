@@ -31,6 +31,8 @@
 //! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
 //! #13461: so does a non-owner console (`chat`) turn; a read-only turn is
 //! never offered `save_markdown`, `read_saved_markdown` or `propose_handoff`.
+//! #12797: nor `handoff_status`, the owner's read of a keyed handoff's state;
+//! it writes nothing, but only the owner may ask after the owner's handoffs.
 //! #12974: the invite read and its private copy are registered for every
 //! instance; the copy writes only after the owner's yes, not by `[grants]`.
 //! #13321: each outside write tool is then put behind [`approved_write::wrap`],
@@ -48,12 +50,16 @@ pub mod approved_write;
 // #13317: the Gmail draft and new Doc or folder tools; same reason.
 #[path = "google_create.rs"]
 pub mod google_create;
+// #12797: the owner's read of a keyed handoff's state; same reason.
+#[path = "handoff_status_tool.rs"]
+pub mod handoff_status_tool;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
 use self::approved_write::WriteClasses;
 use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
+use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
@@ -478,6 +484,8 @@ fn build_registry_with(
         registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
         // #12453 M10: proposes only; `ta approve` dispatches.
         registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+        // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
+        registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
     }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.

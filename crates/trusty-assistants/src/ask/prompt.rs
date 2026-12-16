@@ -16,6 +16,7 @@ use super::config::AskKind;
 use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
+use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use super::tools::{ToolScope, kind_allows, scope_for_turn};
 use super::{
     ABOUT_ME_TOOL_NAME, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin, PROPOSE_HANDOFF_TOOL_NAME,
@@ -316,6 +317,15 @@ pub(super) fn prompt_offering(
              the call, tell the user the request is proposed and awaiting their approval, give the \
              `approve_command` it returned, and say you did not do the work yourself. Never say it \
              was handed off.\n"
+        ));
+    }
+    // #12797: a later turn reads a keyed handoff's state; it never proposes again.
+    if offers(HANDOFF_STATUS_TOOL_NAME) {
+        out.push_str(&format!(
+            "When asked how a proposed or handed-off task stands, call \
+             `{HANDOFF_STATUS_TOOL_NAME}` with its key and give the state and result it returns. \
+             It only reads: never propose the task again to check on it, and never suggest a \
+             command for it.\n"
         ));
     }
     out.push_str(
