@@ -12,3 +12,6 @@ Added
   with a reason and nothing is sent or written; it and an unknown key exit
   non-zero, so a caller can tell nothing was cancelled. A re-run after a
   crash reads the target first and never cancels twice.
+  `ta handoff --result` and the `handoff_status` tool report a cancelled key
+  as `no result` with state `cancelled`, through one shared check; `--result`
+  exits 3 for it, as for a declined or failed key.

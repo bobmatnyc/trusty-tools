@@ -9,7 +9,8 @@
 //! [`crate::handoff::status::status`] over the instance's ledgers and the
 //! target's live state. [`reply`] turns the report into the key, the ledger
 //! word, one plain state word and the result text: the target's output once
-//! finished, `not finished` while pending. An unknown key answers
+//! finished, `not finished` while pending, and #12797: `no result` or
+//! `unknown state` where `ta handoff --result` says so. An unknown key answers
 //! [`NO_SUCH_KEY`]. No session id, socket path or failure reason reaches the
 //! reply. It dispatches nothing and writes nothing; only the owner's (Full
 //! scope) turns are offered it (`crate::ask::tools`).
@@ -23,7 +24,7 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use crate::assistants::AssistantHome;
 use crate::handoff::status::{
-    LedgerState, LiveTargets, StatusQuery, StatusReport, TargetReader, status,
+    LedgerState, LiveTargets, StatusQuery, StatusReport, TargetReader, no_result, status,
 };
 use crate::handoff::{HandoffError, StdioTm, UdsTc};
 
@@ -144,35 +145,27 @@ impl ToolExecutor for HandoffStatusTool {
 
 /// The tool's reply for `report`: `key`, `ledger`, `state` and `result`.
 ///
-/// What: `ledger` is the ledger word. `state` is one plain word: the
-/// ledger's for work never dispatched (`proposed`, `declined`, `failed`,
-/// `uncertain`) or cancelled (`cancelled`, #12797); for dispatched work `finished`, `unavailable` when the
-/// target could not be read, else the target's own word when it is a plain
-/// word ([`plain_word`]). `result` is the target's output once finished, and
-/// [`NOT_FINISHED`] while proposed or running. The handle and the failure
-/// reason are never included.
-/// Test: `crate::ask::tests::handoff_status_tool_tests::the_reply_holds_only_plain_words_and_the_result`.
+/// What: `ledger` is the ledger word. `state` is one plain word
+/// ([`plain_word`]). #12797: when [`no_result`] says the handoff holds no
+/// result (declined, failed, outcome_unknown, a tc run that ended other than
+/// `finished`, an unknown tc word, or cancelled by the owner), `state` is its word and `result` its
+/// headline, `no result` or `unknown state`, as `ta handoff --result`
+/// prints them. Otherwise `state` is `proposed`, `finished`, `unavailable`
+/// when the target could not be read, or the target's own word; `result` is
+/// the output once finished and [`NOT_FINISHED`] while proposed or running.
+/// The handle and the failure reason are never included.
+/// Test: `crate::ask::tests::handoff_status_tool_tests::the_reply_holds_only_plain_words_and_the_result`,
+/// `crate::ask::tests::handoff_status_tool_tests::an_ended_or_unknown_tc_run_reads_as_that_state_not_finished`,
+/// `crate::ask::tests::handoff_status_tool_tests::an_outcome_unknown_key_reads_as_that_state_not_not_finished`,
+/// `crate::ask::tests::handoff_status_tool_tests::a_cancelled_key_reads_as_cancelled_with_no_result`.
 pub fn reply(report: &StatusReport) -> Value {
-    let (state, result) = match report.ledger {
-        Some(LedgerState::Proposed) => ("proposed".to_string(), NOT_FINISHED.to_string()),
-        Some(LedgerState::Declined) => (
-            "declined".to_string(),
-            "declined; it will not run".to_string(),
-        ),
-        Some(LedgerState::Failed) => (
-            "failed".to_string(),
-            "failed; nothing reached the target".to_string(),
-        ),
-        Some(LedgerState::OutcomeUnknown) => (
-            "uncertain".to_string(),
-            format!("{NOT_FINISHED}; it is not known whether the target took it"),
-        ),
-        // #12797: the owner stopped it; it does not run again.
-        Some(LedgerState::Cancelled) => (
-            "cancelled".to_string(),
-            "cancelled; the owner stopped it".to_string(),
-        ),
-        Some(LedgerState::Dispatched) | None => live(report),
+    // #12797: J4's state check decides; this tool keeps no mapping of its own.
+    let (state, result) = match no_result(report) {
+        Some((headline, word)) => (plain_word(word), headline.to_string()),
+        None if report.ledger == Some(LedgerState::Proposed) => {
+            ("proposed".to_string(), NOT_FINISHED.to_string())
+        }
+        None => live(report),
     };
     json!({
         "key": report.key,
@@ -182,7 +175,8 @@ pub fn reply(report: &StatusReport) -> Value {
     })
 }
 
-/// `(state, result)` for dispatched work, from the target's live read.
+/// `(state, result)` for dispatched work that [`no_result`] passed, from
+/// the target's live read.
 fn live(report: &StatusReport) -> (String, String) {
     if report.state_unavailable.is_some() {
         return (
@@ -200,7 +194,8 @@ fn live(report: &StatusReport) -> (String, String) {
                 .unwrap_or_else(|| "finished; the target recorded no output".to_string()),
         ),
         Some(false) => (word, NOT_FINISHED.to_string()),
-        // #12797: tm keeps one session per instance and reports no per-task end.
+        // #12797: only tm reaches here; [`no_result`] takes an unknown tc word.
+        // tm keeps one session per instance and reports no per-task end.
         None => (
             word,
             "no per-task result; the target reports only its session state".to_string(),

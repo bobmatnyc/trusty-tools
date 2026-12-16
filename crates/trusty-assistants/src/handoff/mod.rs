@@ -138,12 +138,20 @@ pub struct HandoffArgs {
 /// `--key <k>` and `--key=<k>` in any order, until `--` or the first other
 /// word. The remaining words, joined with single spaces, are the task, byte
 /// for byte; flags after that point are task text. `--to` is required.
+/// `--status`, `--result`, `--session` or `--resolve` (or its `=` form)
+/// anywhere after the instance, task text included, is
+/// [`HandoffError::MisplacedQuery`]: a request about a handoff never starts one.
 /// Test: `tests::args_tests::the_target_is_required_and_checked`,
-/// `tests::args_tests::task_words_after_the_flags_are_kept_verbatim`.
+/// `tests::args_tests::task_words_after_the_flags_are_kept_verbatim`,
+/// `tests::status_tests::a_reordered_status_request_dispatches_nothing`.
 pub fn parse_args(rest: &[String]) -> Result<HandoffArgs, HandoffError> {
     let Some((instance, mut words)) = rest.split_first() else {
         return Err(HandoffError::Usage);
     };
+    // #12797: `--to tc --status k1` once started a task whose text was `--status k1`.
+    if let Some(word) = words.iter().find(|w| is_query_flag(w.as_str())) {
+        return Err(HandoffError::MisplacedQuery(word.clone()));
+    }
     let (mut target, mut key) = (None, None);
     loop {
         let (flag, value, used) = match words {
@@ -179,6 +187,17 @@ pub fn parse_args(rest: &[String]) -> Result<HandoffArgs, HandoffError> {
         key,
         task: words.join(" "),
     })
+}
+
+/// Whether `word` is `--status`, `--result`, `--session` or `--resolve`,
+/// bare or as `--flag=value` (#12797).
+fn is_query_flag(word: &str) -> bool {
+    ["--status", "--result", "--session", "--resolve"]
+        .iter()
+        .any(|flag| {
+            word.strip_prefix(*flag)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('='))
+        })
 }
 
 /// The `'static` spelling of a flag word already known to be one.
@@ -233,6 +252,13 @@ pub enum HandoffError {
         "the Architect takes only an assistant's proposal: use propose_handoff, then `ta approve`"
     )]
     ArchitectNeedsProposal,
+    /// #12797: a status, result or resolve flag came after other words;
+    /// nothing was dispatched.
+    #[error(
+        "`{0}` must directly follow the instance: ta handoff <instance> \
+         --status|--result <key>, or --resolve <key>; nothing was dispatched"
+    )]
+    MisplacedQuery(String),
     /// A flag was the last word.
     #[error("`{0}` needs a value")]
     MissingValue(&'static str),
