@@ -79,6 +79,7 @@ usage() {
   echo "" >&2
   echo "  <crate-dir>            directory under crates/ (e.g. trusty-search)" >&2
   echo "  <major|minor|patch>    semver component to increment" >&2
+  echo "                         (a prerelease such as 2.0.0-rc.1 plus any bump finalizes to 2.0.0)" >&2
   echo "  --no-changelog         bump the manifest only; leave changelog.d/ alone" >&2
   echo "" >&2
   echo "Reads the package version from crates/<crate-dir>/Cargo.toml, bumps it," >&2
