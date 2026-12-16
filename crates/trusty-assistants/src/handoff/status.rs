@@ -1,0 +1,416 @@
+//! `ta handoff <instance> --status|--result …`: where a handoff stands
+//! (#12797).
+//!
+//! Why: after `ta handoff` or `ta approve --yes` the user holds a key and a
+//! handle, with no way to ask the target how the work is going or what it
+//! produced. Asking must never dispatch work or change a ledger.
+//! What:
+//! - [`parse_status_args`] — `<instance> --status|--result <key>`, or
+//!   `<instance> --status|--result --session <id> --to tm|tc`.
+//! - [`status`] — reads the handoff ledger and the approvals ledger without
+//!   their locks ([`read_unlocked`]), so it creates, locks and writes no
+//!   file; then asks the target, through a [`TargetReader`], for the live
+//!   state of the recorded handle.
+//! - [`LiveTargets`] — the read-only target calls: tm `session_activity`
+//!   (state only; the pane text is never read back) and tc `session.status`
+//!   on the shared `tcode serve` socket. No daemon is started.
+//! - [`render_result`] — the `--result` text: the output, or `not finished`.
+//!
+//! Test: `super::tests::status_tests` — the whole module;
+//! `handoff_status_and_result_read_tc_without_dispatching` (`tests/handoff_cli.rs`).
+
+use async_trait::async_trait;
+use serde::Serialize;
+use serde_json::{Value, json};
+use trusty_code::tui_client::uds_rpc::UdsRpcClient;
+
+use super::approval_gate::shown;
+use super::approvals::{
+    ApprovalRecord, Approvals, Decision, escaped_json, fold_proposals, shown_lines,
+};
+use super::clients::{CallError, StdioTm, ToolAnswer, UdsTc};
+use super::ledger::{Ledger, Outcome, read_unlocked};
+use super::{HandoffError, Target, validate_key};
+use crate::assistants::AssistantHome;
+
+/// The question asked: the live state, or the output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusMode {
+    /// `--status`: one JSON line.
+    Status,
+    /// `--result`: the output, or `not finished`.
+    Result,
+}
+
+/// What `--status` / `--result` addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusQuery {
+    /// A handoff or proposal key in the instance's ledgers.
+    Key(String),
+    /// An existing tm or tc session, by id; no ledger is read.
+    Session { target: Target, id: String },
+}
+
+/// A parsed `ta handoff <instance> --status|--result …` command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusArgs {
+    pub instance: String,
+    pub mode: StatusMode,
+    pub query: StatusQuery,
+}
+
+/// Parse the words after `handoff` for `--status` or `--result`.
+///
+/// What: `<instance> --status|--result <key>`, or the flag followed by
+/// `--session <id>` and `--to tm|tc` in either order. Anything else, or
+/// `--to architect`, is [`HandoffError::Usage`]; an unknown target is
+/// [`HandoffError::UnknownTarget`].
+/// Test: `super::tests::status_tests::status_and_result_arguments_parse`.
+pub fn parse_status_args(rest: &[String]) -> Result<StatusArgs, HandoffError> {
+    let [instance, flag, tail @ ..] = rest else {
+        return Err(HandoffError::Usage);
+    };
+    let mode = match flag.as_str() {
+        "--status" => StatusMode::Status,
+        "--result" => StatusMode::Result,
+        _ => return Err(HandoffError::Usage),
+    };
+    let query = match tail {
+        [key] if !key.starts_with("--") => StatusQuery::Key(key.clone()),
+        [a, x, b, y] => {
+            let (mut id, mut target) = (None, None);
+            for (flag, value) in [(a, x), (b, y)] {
+                match flag.as_str() {
+                    "--session" if id.is_none() && !value.is_empty() => id = Some(value.clone()),
+                    "--to" if target.is_none() => target = Some(Target::parse(value)?),
+                    _ => return Err(HandoffError::Usage),
+                }
+            }
+            match (id, target) {
+                (Some(id), Some(target @ (Target::Tm | Target::Tc))) => {
+                    StatusQuery::Session { target, id }
+                }
+                _ => return Err(HandoffError::Usage),
+            }
+        }
+        _ => return Err(HandoffError::Usage),
+    };
+    Ok(StatusArgs {
+        instance: instance.clone(),
+        mode,
+        query,
+    })
+}
+
+/// Where a key stands in the instance's ledgers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerState {
+    /// An assistant proposed it; the owner has not approved or declined it.
+    Proposed,
+    /// The owner declined it; it never runs.
+    Declined,
+    /// The target took the work.
+    Dispatched,
+    /// Nothing reached the target; a retry with the same key may dispatch.
+    Failed,
+    /// It may or may not have reached the target.
+    OutcomeUnknown,
+}
+
+impl LedgerState {
+    /// The snake_case word, as serialized.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Proposed => "proposed",
+            Self::Declined => "declined",
+            Self::Dispatched => "dispatched",
+            Self::Failed => "failed",
+            Self::OutcomeUnknown => "outcome_unknown",
+        }
+    }
+}
+
+/// What a target reports about one handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveState {
+    /// The target's own state word (tm `state`, tc `status`).
+    pub state: String,
+    /// Whether the work is over; `None` when the target cannot tell (tm keeps
+    /// one durable session per instance and has no per-task end).
+    pub finished: Option<bool>,
+    /// The target's output once finished, as the target reported it.
+    pub output: Option<String>,
+}
+
+/// The read-only target calls `--status` and `--result` make.
+#[async_trait]
+pub trait TargetReader: Send + Sync {
+    /// Read `handle`'s state at `target`. Read-only; an `Err` is the plain
+    /// reason the state is unavailable.
+    async fn read(&self, target: Target, handle: &str) -> Result<LiveState, String>;
+}
+
+/// What `--status` prints and `--result` renders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StatusReport {
+    /// `None` when addressed by `--session`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub target: Target,
+    /// `None` when addressed by `--session`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<LedgerState>,
+    /// The target's handle; `None` until the work is dispatched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    /// When the user marked the key resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
+    /// The target's live state word.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished: Option<bool>,
+    /// Why the target's state could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_unavailable: Option<String>,
+    /// The target's output; only `--result` prints it.
+    #[serde(skip)]
+    pub output: Option<String>,
+}
+
+impl StatusReport {
+    fn bare(target: Target) -> Self {
+        Self {
+            key: None,
+            target,
+            ledger: None,
+            handle: None,
+            resolved_at: None,
+            state: None,
+            finished: None,
+            state_unavailable: None,
+            output: None,
+        }
+    }
+}
+
+/// Report where `query` stands. Dispatches nothing and writes nothing.
+///
+/// What: for a key, folds both ledgers read without their locks; the handoff
+/// ledger's record wins over the proposal's, and a key in neither is
+/// [`HandoffError::UnknownKey`]. For a session id, no ledger is read. When a
+/// handle is known, `reader` is asked once for its live state; a failed read
+/// is `state_unavailable`, never an error. A stopped instance may still be
+/// read. For tm the state is that of the instance's durable session, which
+/// later handoffs share.
+/// Test: `super::tests::status_tests::status_reads_both_ledgers_and_changes_no_byte`,
+/// `super::tests::status_tests::an_unknown_key_is_refused_and_creates_no_file`,
+/// `super::tests::status_tests::a_session_id_is_read_without_any_ledger`,
+/// `super::tests::status_tests::an_unreadable_target_is_reported_not_raised`.
+pub async fn status(
+    home: &AssistantHome,
+    query: &StatusQuery,
+    reader: &dyn TargetReader,
+) -> Result<StatusReport, HandoffError> {
+    let mut report = match query {
+        StatusQuery::Key(key) => from_ledgers(home, &validate_key(key)?)?,
+        StatusQuery::Session { target, id } => StatusReport {
+            handle: Some(id.clone()),
+            ..StatusReport::bare(*target)
+        },
+    };
+    if let Some(handle) = report.handle.clone() {
+        match reader.read(report.target, &handle).await {
+            Ok(live) => {
+                report.state = Some(live.state);
+                report.finished = live.finished;
+                report.output = live.output;
+            }
+            Err(reason) => report.state_unavailable = Some(reason),
+        }
+    }
+    Ok(report)
+}
+
+/// `key`'s record in the handoff ledger, else in the approvals ledger.
+fn from_ledgers(home: &AssistantHome, key: &str) -> Result<StatusReport, HandoffError> {
+    let entry = Ledger::snapshot(&Ledger::path_for(home))?
+        .entries()
+        .remove(key);
+    let records = read_unlocked::<ApprovalRecord>(&Approvals::path_for(home))?;
+    let proposal = fold_proposals(&records).remove(key);
+    let (target, ledger, handle, resolved_at) = match (entry, proposal) {
+        (Some(entry), _) => {
+            let (ledger, handle) = match entry.outcome {
+                Outcome::Dispatched { handle, .. } => (LedgerState::Dispatched, Some(handle)),
+                Outcome::Failed { .. } => (LedgerState::Failed, None),
+                Outcome::OutcomeUnknown { .. } => (LedgerState::OutcomeUnknown, None),
+            };
+            (entry.target, ledger, handle, entry.resolved)
+        }
+        (None, Some(p)) => {
+            let (ledger, handle) = match (p.declined_at, p.decision) {
+                (Some(_), _) => (LedgerState::Declined, None),
+                (None, None) => (LedgerState::Proposed, None),
+                (None, Some(Decision::Dispatched { handle, .. })) => {
+                    (LedgerState::Dispatched, Some(handle))
+                }
+                (None, Some(Decision::Failed { .. })) => (LedgerState::Failed, None),
+                (None, Some(Decision::OutcomeUnknown { .. })) => {
+                    (LedgerState::OutcomeUnknown, None)
+                }
+            };
+            (p.target, ledger, handle, None)
+        }
+        (None, None) => {
+            return Err(HandoffError::UnknownKey {
+                key: key.to_string(),
+            });
+        }
+    };
+    Ok(StatusReport {
+        key: Some(key.to_string()),
+        ledger: Some(ledger),
+        handle,
+        resolved_at,
+        ..StatusReport::bare(target)
+    })
+}
+
+/// The `--result` text, newline-terminated.
+///
+/// What: the output when the target reports the work finished; the first
+/// line `not finished` and a `state:` line when it is not over or was never
+/// dispatched; `result unavailable: …` for a target with no per-task end
+/// (tm); `state unavailable: …` when the target could not be read. Every
+/// line is escaped for the terminal.
+/// Test: `super::tests::status_tests::result_prints_the_output_or_not_finished`.
+pub fn render_result(report: &StatusReport) -> String {
+    let state = shown(report.state.as_deref().unwrap_or_default());
+    let text = match (&report.handle, &report.state_unavailable, report.finished) {
+        (None, _, _) => {
+            let ledger = report.ledger.map_or("unknown", LedgerState::as_str);
+            format!("not finished\nstate: {ledger}")
+        }
+        (Some(_), Some(reason), _) => format!("state unavailable: {}", shown_lines(reason)),
+        (Some(_), None, Some(true)) => match &report.output {
+            Some(output) => shown_lines(output),
+            None => format!("finished; the target recorded no output\nstate: {state}"),
+        },
+        (Some(_), None, Some(false)) => format!("not finished\nstate: {state}"),
+        (Some(_), None, None) => format!(
+            "result unavailable: {} reports no per-task output\nstate: {state}",
+            report.target.as_str()
+        ),
+    };
+    format!("{text}\n")
+}
+
+/// The production [`TargetReader`]: tm over `tm serve --stdio`, tc on the
+/// shared `tcode serve` socket.
+pub struct LiveTargets {
+    pub tm: StdioTm,
+    pub tc: UdsTc,
+}
+
+#[async_trait]
+impl TargetReader for LiveTargets {
+    async fn read(&self, target: Target, handle: &str) -> Result<LiveState, String> {
+        match target {
+            Target::Tm => {
+                // #12797: one pane line is the minimum tm takes; it is never read back.
+                let args = json!({ "session_id": handle, "lines": 1 });
+                let answer = self
+                    .tm
+                    .call("session_activity", args)
+                    .await
+                    .map_err(call_text)?;
+                decode_tm_state(answer)
+            }
+            Target::Tc => {
+                let socket = self.tc.socket().map_err(call_text)?;
+                let answer = UdsRpcClient::new(socket)
+                    .call("session.status", json!({ "session_id": handle }))
+                    .await
+                    .map_err(|e| format!("tcode session.status: {e}"))?;
+                decode_tc_status(&answer)
+            }
+            Target::Architect => {
+                Err("the Architect reports no state for a message it was sent".to_string())
+            }
+        }
+    }
+}
+
+fn call_text(e: CallError) -> String {
+    match e {
+        CallError::NotSent(text) | CallError::Unknown(text) => text,
+    }
+}
+
+/// A tm `session_activity` answer as a [`LiveState`]: its `state` word,
+/// `finished` unknown, no output. An error answer is unavailable.
+/// Test: `super::tests::status_tests::target_answers_decode`.
+pub(crate) fn decode_tm_state(answer: ToolAnswer) -> Result<LiveState, String> {
+    match answer {
+        ToolAnswer::Error(text) => Err(format!("tm session_activity: {text}")),
+        ToolAnswer::Json(v) => v
+            .get("state")
+            .and_then(Value::as_str)
+            .map(|state| LiveState {
+                state: state.to_string(),
+                finished: None,
+                output: None,
+            })
+            .ok_or_else(|| "tm session_activity answered without a state".to_string()),
+    }
+}
+
+/// A tc `session.status` answer as a [`LiveState`].
+///
+/// What: `status` is the state; any status but `created` or `running` is
+/// finished, and then `result.summary` is the output. tcode masks
+/// credentials in that summary before it stores it.
+/// Test: `super::tests::status_tests::target_answers_decode`.
+pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
+    let state = answer
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "tcode session.status answered without a status".to_string())?;
+    let finished = !matches!(state, "created" | "running");
+    let output = answer
+        .get("result")
+        .and_then(|r| r.get("summary"))
+        .and_then(Value::as_str)
+        .filter(|_| finished)
+        .map(str::to_string);
+    Ok(LiveState {
+        state: state.to_string(),
+        finished: Some(finished),
+        output,
+    })
+}
+
+/// `ta handoff <instance> --status|--result …`.
+///
+/// What: parses with [`parse_status_args`], resolves the instance home (an
+/// unknown instance is an error), runs [`status`] over [`LiveTargets`], and
+/// prints one JSON line (`--status`) or [`render_result`] (`--result`).
+/// Test: `handoff_status_and_result_read_tc_without_dispatching`,
+/// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
+pub async fn run(rest: &[String]) -> anyhow::Result<()> {
+    let args = parse_status_args(rest)?;
+    let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
+    let reader = LiveTargets {
+        tm: StdioTm::new("tm"),
+        tc: UdsTc::shared(),
+    };
+    let report = status(&home, &args.query, &reader).await?;
+    match args.mode {
+        StatusMode::Status => println!("{}", escaped_json(&report)?),
+        StatusMode::Result => print!("{}", render_result(&report)),
+    }
+    Ok(())
+}

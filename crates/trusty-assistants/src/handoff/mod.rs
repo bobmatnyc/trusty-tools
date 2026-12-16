@@ -24,6 +24,8 @@
 //!   (#12453 M22).
 //! - `approval_gate`, `proof` — the presence check and the sealed proof
 //!   `ta approve --yes` needs before it dispatches (#13004).
+//! - `status` — `--status` / `--result`: the ledgers and the target's live
+//!   state, read without dispatching or writing (#12797).
 //!
 //! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`.
 
@@ -39,6 +41,8 @@ pub mod decline;
 pub mod ledger;
 // #12453: `ta handoff <instance> --resolve <key>`.
 pub mod resolve;
+// #12797: `ta handoff <instance> --status|--result`, read-only.
+pub mod status;
 // #13006: the nonces `ta handoff verify` has accepted.
 pub mod nonce_store;
 // #13004: the sealed approval proof, platform-neutral.
@@ -197,7 +201,9 @@ pub enum HandoffError {
     /// The command line had no instance.
     #[error(
         "usage: ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n   \
-         or: ta handoff <instance> --resolve <key> [--note <text>]"
+         or: ta handoff <instance> --resolve <key> [--note <text>]\n   \
+         or: ta handoff <instance> --status|--result <key>\n   \
+         or: ta handoff <instance> --status|--result --session <id> --to tm|tc"
     )]
     Usage,
     /// #12453: the instance is stopped; nothing was read, written or sent.

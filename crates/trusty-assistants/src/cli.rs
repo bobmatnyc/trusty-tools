@@ -60,6 +60,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --resolve <key> [--note <text…>]\n                        Mark a handoff dealt with; it is no longer listed as open\n  ",
     env!("TA_BIN_NAME"),
+    " handoff <instance> --status|--result <key>\n                        Show a handoff's state or output; sends nothing\n  ",
+    env!("TA_BIN_NAME"),
     " stop <instance> [--confirm <nonce>]\n                        Stop an instance for good (two steps; no resume verb)\n  ",
     env!("TA_BIN_NAME"),
     " agenda <instance> list|add|done …\n                        Keep an instance's goals and commitments\n  ",
@@ -406,6 +408,12 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
         && flag == "--resolve"
     {
         return crate::cli_lifecycle::run_resolve(id, tail).await;
+    }
+    // #12797: `--status` / `--result` read the ledgers and the target only.
+    if let [_, flag, ..] = rest
+        && (flag == "--status" || flag == "--result")
+    {
+        return crate::handoff::status::run(rest).await;
     }
     let args = parse_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;

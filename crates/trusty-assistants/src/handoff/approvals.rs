@@ -250,49 +250,58 @@ impl Approvals {
     /// latest `decided` line after it. A decision with no proposal is ignored.
     /// Test: `super::tests::approval_tests::a_lost_decision_replays_without_a_second_dispatch`.
     pub fn proposals(&self) -> HashMap<String, Proposal> {
-        let mut out: HashMap<String, Proposal> = HashMap::new();
-        for record in self.log.records() {
-            match record {
-                ApprovalRecord::Proposed {
-                    key,
-                    target,
-                    project_dir,
-                    task,
-                    task_sha256,
-                    architect,
-                    ..
-                } => {
-                    out.entry(key.clone()).or_insert_with(|| Proposal {
-                        target: *target,
-                        project_dir: project_dir.clone(),
-                        task: task.clone(),
-                        task_sha256: task_sha256.clone(),
-                        architect: architect.clone(),
-                        decision: None,
-                        declined_at: None,
-                    });
-                }
-                ApprovalRecord::Decided {
-                    key,
-                    at,
-                    result,
-                    declined,
-                    ..
-                } => {
-                    if let Some(p) = out.get_mut(key) {
-                        p.decision = Some(result.clone());
-                        // #13350: the latest decided line says whether it is declined.
-                        p.declined_at = declined.as_ref().map(|_| at.clone());
-                    }
-                }
-            }
-        }
-        out
+        fold_proposals(self.log.records())
     }
 
     pub(crate) fn append(&mut self, record: ApprovalRecord) -> Result<(), HandoffError> {
         self.log.append(record)
     }
+}
+
+/// Every key's proposal in `records`, folded as [`Approvals::proposals`].
+///
+/// Why: #12797 — `ta handoff --status` folds the file read without its lock,
+/// so asking never creates, locks or writes the approvals ledger.
+/// Test: `super::tests::status_tests::status_reads_both_ledgers_and_changes_no_byte`.
+pub(crate) fn fold_proposals(records: &[ApprovalRecord]) -> HashMap<String, Proposal> {
+    let mut out: HashMap<String, Proposal> = HashMap::new();
+    for record in records {
+        match record {
+            ApprovalRecord::Proposed {
+                key,
+                target,
+                project_dir,
+                task,
+                task_sha256,
+                architect,
+                ..
+            } => {
+                out.entry(key.clone()).or_insert_with(|| Proposal {
+                    target: *target,
+                    project_dir: project_dir.clone(),
+                    task: task.clone(),
+                    task_sha256: task_sha256.clone(),
+                    architect: architect.clone(),
+                    decision: None,
+                    declined_at: None,
+                });
+            }
+            ApprovalRecord::Decided {
+                key,
+                at,
+                result,
+                declined,
+                ..
+            } => {
+                if let Some(p) = out.get_mut(key) {
+                    p.decision = Some(result.clone());
+                    // #13350: the latest decided line says whether it is declined.
+                    p.declined_at = declined.as_ref().map(|_| at.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Lower-case hex SHA-256 of `task`.
@@ -646,7 +655,8 @@ pub fn shown_result<T>(result: anyhow::Result<T>) -> anyhow::Result<T> {
 }
 
 /// `text` escaped by [`shown`] one line at a time, line breaks kept.
-fn shown_lines(text: &str) -> String {
+// #12797: crate-visible so `--result` escapes output the same way.
+pub(crate) fn shown_lines(text: &str) -> String {
     text.split('\n').map(shown).collect::<Vec<_>>().join("\n")
 }
 

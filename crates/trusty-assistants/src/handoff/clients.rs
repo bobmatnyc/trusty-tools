@@ -86,7 +86,8 @@ impl StdioTm {
     /// Call one tm tool. A failure before the request is written is
     /// `NotSent`; a JSON-RPC error answer is `NotSent`; anything else after
     /// the write (timeout, EOF) is `Unknown`.
-    async fn call(&self, tool: &str, args: Value) -> Result<ToolAnswer, CallError> {
+    // #12797: crate-visible for the read-only `--status` call.
+    pub(super) async fn call(&self, tool: &str, args: Value) -> Result<ToolAnswer, CallError> {
         let mut guard = self.client.lock().await;
         if guard.is_none() {
             *guard = Some(connect_stdio(&self.program, &["serve", "--stdio"], "tm").await?);
@@ -252,6 +253,12 @@ impl UdsTc {
             socket: trusty_code::serve::uds::socket_path()
                 .map_err(|e| CallError::NotSent(format!("cannot resolve the tcode socket: {e:#}"))),
         }
+    }
+
+    /// The socket, or why it could not be resolved.
+    // #12797: `--status` reads `session.status` on the same socket.
+    pub(super) fn socket(&self) -> Result<std::path::PathBuf, CallError> {
+        self.socket.clone()
     }
 }
 
