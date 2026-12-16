@@ -11,8 +11,9 @@ use serde_json::json;
 use super::super::approvals::{escaped_json, propose};
 use super::super::clients::ToolAnswer;
 use super::super::status::{
-    LedgerState, LiveState, StatusArgs, StatusMode, StatusQuery, StatusReport, TargetReader,
-    decode_tc_status, decode_tm_state, parse_status_args, render_result, status,
+    EXIT_NO_RESULT, LedgerState, LiveState, StatusArgs, StatusMode, StatusQuery, StatusReport,
+    TargetReader, decode_tc_status, decode_tm_state, has_no_result, parse_status_args,
+    render_result, status,
 };
 use super::super::{Clients, HandoffArgs, HandoffError, Target, handoff, parse_args};
 use super::{FakeArchitect, FakeTc, FakeTm, home};
@@ -479,4 +480,36 @@ fn a_failed_or_unknown_tc_status_carries_no_result() {
         tc(json!({"status": "paused", "result": {"summary": "x"}})),
         Ok(live("paused", None, None))
     );
+}
+
+/// Why: #12797 — `--result` exits `EXIT_NO_RESULT` for a state that holds
+/// no result, and 0 for a result, pending work, tm or an unreadable target.
+/// Test: itself.
+#[test]
+fn only_a_result_or_pending_work_exits_zero() {
+    use LedgerState::{Declined, Dispatched, Failed, OutcomeUnknown, Proposed};
+    assert_ne!(EXIT_NO_RESULT, 0);
+    let at = |l: LiveState| report(Dispatched, Some("h"), Some(l));
+    for r in [
+        report(Declined, None, None),
+        report(Failed, None, None),
+        report(OutcomeUnknown, None, None),
+        at(live("cancelled", Some(true), None)),
+        at(live("paused", None, None)),
+    ] {
+        assert!(has_no_result(&r), "{r:?}");
+    }
+    let mut unreadable = report(Dispatched, Some("h"), None);
+    unreadable.state_unavailable = Some("tcode is down".into());
+    let mut tm = at(live("active", None, None));
+    tm.target = Target::Tm;
+    for r in [
+        report(Proposed, None, None),
+        at(live("running", Some(false), None)),
+        at(live("finished", Some(true), Some("changed 2 files"))),
+        unreadable,
+        tm,
+    ] {
+        assert!(!has_no_result(&r), "{r:?}");
+    }
 }
