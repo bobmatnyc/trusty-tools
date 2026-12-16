@@ -362,7 +362,6 @@ fn a_failed_marker_is_queue_failed_with_its_detail() {
 /// same document version spawn no new child inside it.
 #[test]
 fn a_failed_build_is_not_respawned_inside_the_back_off() {
-    assert!(trusty_summarizer::open::BUILD_BACKOFF >= Duration::from_secs(600));
     let tmp = tempfile::tempdir().unwrap();
     let mut registry = BackendRegistry::with_builtins();
     registry
@@ -382,12 +381,17 @@ fn a_failed_build_is_not_respawned_inside_the_back_off() {
         Ok(())
     };
     let first = r.open(&doc, &chat(), &queue).unwrap();
-    assert_eq!(first.reason.unwrap().kind, "queued");
+    assert_eq!(first.build_queued, Some(true));
     // The child: a plain read, whose build fails.
     let child = r.open(&doc, &OpenOptions::default(), &no_queue).unwrap();
     assert_eq!(child.form, Form::Outline);
     for _ in 0..3 {
         let got = r.open(&doc, &chat(), &queue).unwrap();
+        assert_eq!(
+            spawned.load(Ordering::SeqCst),
+            1,
+            "a failed build respawned"
+        );
         assert_eq!(got.form, Form::NotReady);
         assert_eq!(got.build_queued, Some(false));
         let reason = got.reason.expect("a reason");
@@ -398,11 +402,6 @@ fn a_failed_build_is_not_respawned_inside_the_back_off() {
             reason.message
         );
     }
-    assert_eq!(
-        spawned.load(Ordering::SeqCst),
-        1,
-        "a failed build respawned"
-    );
 }
 
 #[test]

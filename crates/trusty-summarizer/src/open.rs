@@ -48,6 +48,8 @@ const QUEUED_STALE: Duration = Duration::from_secs(15 * 60);
 /// After a failed build, how long no background build of the same document
 /// version is started (#13630: a failing child was respawned on every read).
 pub const BUILD_BACKOFF: Duration = Duration::from_secs(10 * 60);
+// #13630: the critic's floor, checked at compile time.
+const _: () = assert!(BUILD_BACKOFF.as_secs() >= 600);
 
 /// Which answer a read gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
