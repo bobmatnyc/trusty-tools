@@ -26,6 +26,29 @@ use crate::core::savings::{AppendOnce, SavingsRow, TECHNIQUE_SUMMARIZER, append_
 /// The `form` of a read that returned the whole document unchanged.
 pub const FORM_FULL: &str = "full";
 
+/// The `form` of a read that returned the built summary.
+pub const FORM_SUMMARY: &str = "summary";
+
+/// The `form` of a read that returned an outline because a build failed.
+pub const FORM_OUTLINE: &str = "outline";
+
+/// The `form` of a read whose summary was not built yet; it returns an outline.
+pub const FORM_NOT_READY: &str = "not_ready";
+
+/// The `form` of a follow-up (`read --lines`, `find`): its own `read_id`,
+/// `full_tokens = 0`, so its whole return counts against the net.
+pub const FORM_PASSAGE: &str = "passage";
+
+/// #13629: every form the reader writes a row for. `reader_unavailable`
+/// writes no row, so it is not here.
+pub const READ_FORMS: [&str; 5] = [
+    FORM_FULL,
+    FORM_SUMMARY,
+    FORM_OUTLINE,
+    FORM_NOT_READY,
+    FORM_PASSAGE,
+];
+
 /// Longest id a row may carry; a hash or version tag fits, a text does not.
 pub const MAX_ID_LEN: usize = 128;
 
@@ -76,6 +99,9 @@ pub enum SummarizerRowError {
         /// The offending field.
         field: &'static str,
     },
+    /// The form is not one of [`READ_FORMS`].
+    #[error("form must be one of full, summary, outline, not_ready or passage")]
+    UnknownForm,
     /// The figure is negative, not finite, or too large.
     #[error("{field} must be a finite, non-negative number in range")]
     BadAmount {
@@ -126,6 +152,15 @@ pub struct BuildMeasure<'a> {
     pub estimated: bool,
 }
 
+/// #13629: a read's form must be one the reader writes a row for.
+fn read_form(value: &str) -> Result<(), SummarizerRowError> {
+    if READ_FORMS.contains(&value) {
+        Ok(())
+    } else {
+        Err(SummarizerRowError::UnknownForm)
+    }
+}
+
 /// Whether `value` is a short opaque id: no separator, space or other text.
 fn opaque(field: &'static str, value: &str) -> Result<(), SummarizerRowError> {
     let ok = !value.is_empty()
@@ -169,14 +204,16 @@ fn tokens(field: &'static str, value: u64) -> Result<i64, SummarizerRowError> {
 /// the document is a loss, and hiding it would overstate the net.
 /// What: `tokens_saved = full_tokens - returned_tokens` (0 for a pass-through,
 /// negative for a loss), `tokens_before = full_tokens`, `cost_saved_usd` that
-/// delta at `input_per_million`. Refuses any id that is not opaque.
+/// delta at `input_per_million`. Refuses any id that is not opaque and any
+/// form outside [`READ_FORMS`].
 /// Test: `read_row_is_signed_full_minus_returned`,
-/// `read_row_refuses_a_path_title_or_text`.
+/// `read_row_refuses_a_path_title_or_text`,
+/// `read_forms_are_the_readers_five_and_nothing_else`.
 pub fn read_row(m: &ReadMeasure<'_>) -> Result<SummarizerRow, SummarizerRowError> {
     opaque("session_id", m.session_id)?;
     opaque("read_id", m.read_id)?;
     opaque("doc_version", m.doc_version)?;
-    opaque("form", m.form)?;
+    read_form(m.form)?; // #13629
     opaque_or_empty("model_source", m.model_source)?;
     let rate = amount("input_per_million", m.input_per_million)?;
     let full = tokens("full_tokens", m.full_tokens)?;
@@ -251,56 +288,59 @@ pub fn build_row(m: &BuildMeasure<'_>) -> Result<SummarizerRow, SummarizerRowErr
 /// Why: a reader that retries its emit, or two sessions that build the same
 /// summary, must not count it twice. A build is keyed on `doc_version`, not
 /// on the session, because one build serves every later read.
-/// What: under the same `with_exclusive_lock` as `append_row_once`, scans the
-/// summarizer rows for the same kind with the same `read_id` (read) or
-/// `doc_version` (build), and appends only when none is found. An unreadable
-/// ledger writes nothing and returns [`AppendOnce::LedgerUnreadable`].
+/// What: under the same `with_exclusive_lock` as `append_row_once`, checks the
+/// row's key (`read_id` for a read, `doc_version` for a build) against the key
+/// index beside the ledger, never the ledger itself (see [`keys`]). On a miss
+/// it appends the key, then the row. A crash between the two loses the row
+/// and never counts it twice. An unreadable index or ledger writes nothing
+/// and returns [`AppendOnce::LedgerUnreadable`]; an id that is not opaque is
+/// an `InvalidInput` error. Not reentrant: it takes the ledger lock.
 /// Test: `a_retried_read_id_is_written_once`,
 /// `a_second_build_of_one_doc_version_is_written_once`,
-/// `record_once_skips_an_unreadable_ledger`.
+/// `record_once_skips_an_unreadable_ledger`,
+/// `record_once_skips_an_unreadable_key_index`,
+/// `racing_writers_record_one_read_id_once`,
+/// `reader_fixture_counts_each_read_and_build_once`.
 pub fn record_once(ledger: &Path, row: &SummarizerRow) -> std::io::Result<AppendOnce> {
+    // #13629: refuse a key the line-per-key index cannot hold before locking.
+    let key =
+        keys::key_of(row).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let index = keys::index_path(ledger);
     crate::core::home_write_fence::check(ledger); // #8545
+    crate::core::home_write_fence::check(&index);
     if let Some(parent) = ledger.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    trusty_common::file_lock::with_exclusive_lock(ledger, || record_once_locked(ledger, row))?
+    trusty_common::file_lock::with_exclusive_lock(ledger, || {
+        record_once_locked(ledger, &index, &key, row)
+    })?
 }
 
 /// [`record_once`]'s critical section, with the lock held.
-fn record_once_locked(ledger: &Path, row: &SummarizerRow) -> std::io::Result<AppendOnce> {
-    let text = match std::fs::read_to_string(ledger) {
-        Ok(text) => text,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(source) => {
-            tracing::warn!(
-                ledger = %ledger.display(),
-                %source,
-                "could not read the savings ledger; writing no summarizer row"
-            );
-            return Ok(AppendOnce::LedgerUnreadable);
-        }
+fn record_once_locked(
+    ledger: &Path,
+    index: &Path,
+    key: &str,
+    row: &SummarizerRow,
+) -> std::io::Result<AppendOnce> {
+    // #13629: the guard reads the key index only, never the whole ledger.
+    let Some(seen) = keys::load(ledger, index)? else {
+        return Ok(AppendOnce::LedgerUnreadable);
     };
-    if summarizer_rows(&text).any(|seen| same_measurement(&seen, row)) {
+    if keys::contains(&seen, key) {
         tracing::debug!(kind = ?row.kind, "summarizer row already recorded; appending nothing");
         return Ok(AppendOnce::AlreadyPresent);
     }
+    keys::append(index, key)?;
     append_row(ledger, row)?;
     Ok(AppendOnce::Appended)
-}
-
-/// Whether two rows record the same read or the same build.
-fn same_measurement(seen: &SummarizerRow, row: &SummarizerRow) -> bool {
-    seen.kind == row.kind
-        && match row.kind {
-            SummarizerKind::Read => seen.read_id == row.read_id,
-            SummarizerKind::Build => seen.doc_version == row.doc_version,
-        }
 }
 
 /// Every parseable summarizer row in ledger text, in file order.
 fn summarizer_rows(text: &str) -> impl Iterator<Item = SummarizerRow> + '_ {
     text.lines()
-        .filter(|line| !line.trim().is_empty())
+        // #13629: skip the other techniques' lines without parsing them.
+        .filter(|line| line.contains(TECHNIQUE_SUMMARIZER))
         .filter_map(|line| serde_json::from_str::<SummarizerRow>(line).ok())
         .filter(|row| row.row.technique == TECHNIQUE_SUMMARIZER)
 }
@@ -505,6 +545,14 @@ pub fn render_text(report: &SummarizerReport) -> String {
     out
 }
 
+// #13629: the once-guard key index beside the ledger.
+#[path = "savings_summarizer_keys.rs"]
+pub mod keys;
+
 #[cfg(test)]
 #[path = "savings_summarizer_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "savings_summarizer_once_tests.rs"]
+mod once_tests;
