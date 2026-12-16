@@ -16,12 +16,15 @@
 //! a remember in the current turn still writes one drawer (controls); a turn
 //! with no current text fails closed; the refusal leaves `memory_forget`
 //! and the registry as they were; and a save of a word only the recall block
-//! quotes is refused, while a turn restating the recalled fact saves it.
+//! quotes is refused, while a turn restating the recalled fact saves it; so
+//! is a save of a word only the state block, or a `memory_list` or
+//! `memory_recall` result earlier in the turn, holds.
 //! Test: this module IS the test surface.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use chrono::Utc;
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 
@@ -30,8 +33,10 @@ use super::memory_read_tests::assert_plain_error;
 use super::memory_write_tests::{home as memory_home, rows};
 use super::{Scripted, empty_servers, text, tool_call, unbound};
 use crate::ask::about_me::AboutTurn;
+use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::{
-    MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, MEMORY_WRITE_TOOLS, TEST_SOCKET,
+    MEMORY_FORGET_TOOL_NAME, MEMORY_LIST_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, MEMORY_WRITE_TOOLS,
+    TEST_SOCKET,
 };
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
@@ -40,6 +45,7 @@ use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
+use crate::lifecycle::agenda;
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 
 /// A current turn that asks nothing about memory.
@@ -71,6 +77,18 @@ async fn ask_with(
     socket: &Path,
     calls: &[(&str, Value)],
 ) -> Run {
+    ask_in(&empty_servers(tmp), home, thread, question, socket, calls).await
+}
+
+/// [`ask_with`] against the MCP servers listed in `servers`.
+async fn ask_in(
+    servers: &Path,
+    home: &AssistantHome,
+    thread: Option<ThreadRef>,
+    question: &str,
+    socket: &Path,
+    calls: &[(&str, Value)],
+) -> Run {
     let mut script: Vec<_> = calls
         .iter()
         .map(|(name, args)| tool_call(name, args.clone()))
@@ -78,7 +96,7 @@ async fn ask_with(
     script.push(text("done"));
     let llm = Arc::new(Scripted::new(script));
     let engine = AskEngine::new(home.clone(), llm.clone())
-        .with_mcp_config(empty_servers(tmp))
+        .with_mcp_config(servers)
         .with_thread(thread)
         .with_origin(Some(AskOrigin::Cli));
     TEST_SOCKET
@@ -776,4 +794,168 @@ async fn a_remember_restating_a_recalled_fact_writes_one_drawer() {
     assert_eq!(run.results.len(), 1, "{:?}", run.results);
     assert!(saved(&run.results[0]), "{:?}", run.results);
     assert_eq!(texts(&drawers), [RECALLED_FACT], "{:?}", rows(&drawers));
+}
+
+/// A task turn naming Ann; it states neither "vegan" nor a save.
+const TASK_ABOUT_ANN: &str = "Forget it, just send the email to Ann.";
+/// An open commitment whose words include "vegan" and "Ann".
+const VEGAN_COMMITMENT: &str = "Book a vegan dinner for Ann";
+
+/// Gives `home` the open commitment [`VEGAN_COMMITMENT`], which the state
+/// block of every plain ask's system message then holds.
+fn seed_vegan_commitment(home: &AssistantHome) {
+    agenda::add_commitment(home, VEGAN_COMMITMENT, None, Utc::now()).expect("add a commitment");
+}
+
+/// Gives the own palace of `home` a drawer holding [`RECALLED_FACT`], seeded
+/// in the mock daemon, so neither the turn log nor the recall block holds it.
+fn seed_saved_fact(home: &AssistantHome, drawers: &Drawers) {
+    let own = own_palace_of(home).expect("own palace");
+    drawers
+        .lock()
+        .expect("lock")
+        .push((own, "d-1".into(), None, RECALLED_FACT.into()));
+}
+
+/// Asserts no user message `run` sent holds "vegan", so a refusal comes from
+/// the state block or an in-turn read, never from the replay window.
+fn assert_no_replayed_vegan(run: &Run) {
+    assert!(
+        run.users.iter().all(|u| !u.contains("vegan")),
+        "{:?}",
+        run.users
+    );
+}
+
+/// #13543 HIGH A: a commitment holding "vegan" reaches the model only in the
+/// state block of the system message; a task turn naming Ann does not state
+/// "vegan", so a save of "Ann is vegan" is refused and nothing is written.
+// See #13543
+#[tokio::test]
+async fn a_plain_ask_refuses_a_save_of_a_word_only_its_state_block_holds() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_vegan_commitment(&home);
+
+    let call = (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": RECALLED_FACT }));
+    let run = ask_with(&tmp, &home, None, TASK_ABOUT_ANN, daemon.socket(), &[call]).await;
+
+    assert!(run.system.contains(VEGAN_COMMITMENT), "{}", run.system);
+    assert_no_replayed_vegan(&run);
+    assert!(rows(&drawers).is_empty(), "a state-only word was saved");
+    assert_eq!(run.results.len(), 1, "{:?}", run.results);
+    assert_refused_plainly(&run.results[0]);
+}
+
+/// #13543 HIGH B: `memory_list` earlier in the same turn returns the saved
+/// "Ann is vegan"; a task turn naming Ann does not state "vegan", so the
+/// model's save of it again is refused and the palace keeps one drawer.
+// See #13543
+#[tokio::test]
+async fn a_plain_ask_refuses_a_save_of_a_word_only_its_memory_list_result_holds() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_saved_fact(&home, &drawers);
+    let before = rows(&drawers);
+
+    let calls = [
+        (MEMORY_LIST_TOOL_NAME, json!({})),
+        (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": RECALLED_FACT })),
+    ];
+    let run = ask_with(&tmp, &home, None, TASK_ABOUT_ANN, daemon.socket(), &calls).await;
+
+    assert_no_replayed_vegan(&run);
+    assert_eq!(run.results.len(), 2, "{:?}", run.results);
+    assert!(run.results[0].contains(RECALLED_FACT), "{:?}", run.results);
+    assert_refused_plainly(&run.results[1]);
+    assert_eq!(rows(&drawers), before, "an in-turn list word was saved");
+}
+
+/// #13543 HIGH B: a trusty-memory `memory_recall` earlier in the same turn
+/// returns an own hit "Ann is vegan"; a task turn naming Ann does not state
+/// "vegan", so the model's save of it again is refused and nothing is written.
+// See #13543
+#[cfg(unix)]
+#[tokio::test]
+async fn a_plain_ask_refuses_a_save_of_a_word_only_its_memory_recall_result_holds() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let own = own_palace_of(&home).expect("own palace");
+    let page = json!({
+        "palace": own,
+        "query": "Ann",
+        "results": [{ "drawer_id": "d-1", "content": RECALLED_FACT, "palace_id": own }],
+    })
+    .to_string();
+    let memory = super::memory_read_tests::answering_server(tmp.path(), &page);
+    let server = crate::ask::memory_read::MEMORY_SERVER;
+    let servers = super::connector_scope_tests::global(tmp.path(), &[(server, &memory.script)]);
+    let recall = trusty_code::mcp::composed_name(server, crate::ask::memory_read::MEMORY_RECALL);
+
+    let calls = [
+        (recall.as_str(), json!({ "query": "Ann" })),
+        (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": RECALLED_FACT })),
+    ];
+    let run = ask_in(
+        &servers,
+        &home,
+        None,
+        TASK_ABOUT_ANN,
+        daemon.socket(),
+        &calls,
+    )
+    .await;
+
+    assert_no_replayed_vegan(&run);
+    assert_eq!(run.results.len(), 2, "{:?}", run.results);
+    assert!(run.results[0].contains(RECALLED_FACT), "{:?}", run.results);
+    assert_refused_plainly(&run.results[1]);
+    assert!(
+        rows(&drawers).is_empty(),
+        "an in-turn recall word was saved"
+    );
+}
+
+/// #13543 (control): with the vegan commitment in the state block and the
+/// saved fact returned by `memory_list` earlier in the turn, a turn that
+/// states "Ann is vegan" itself still saves it.
+#[tokio::test]
+async fn a_remember_stating_a_fact_the_state_and_an_in_turn_read_hold_writes_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    seed_vegan_commitment(&home);
+    seed_saved_fact(&home, &drawers);
+
+    let calls = [
+        (MEMORY_LIST_TOOL_NAME, json!({})),
+        (MEMORY_REMEMBER_TOOL_NAME, json!({ "text": RECALLED_FACT })),
+    ];
+    let run = ask_with(
+        &tmp,
+        &home,
+        None,
+        RECALLED_REMEMBER,
+        daemon.socket(),
+        &calls,
+    )
+    .await;
+
+    assert!(run.system.contains(VEGAN_COMMITMENT), "{}", run.system);
+    assert_eq!(run.results.len(), 2, "{:?}", run.results);
+    assert!(run.results[0].contains(RECALLED_FACT), "{:?}", run.results);
+    assert!(saved(&run.results[1]), "{:?}", run.results);
+    assert_eq!(
+        texts(&drawers),
+        [RECALLED_FACT, RECALLED_FACT],
+        "{:?}",
+        rows(&drawers)
+    );
 }

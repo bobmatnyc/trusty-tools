@@ -644,7 +644,7 @@ const FOREIGN_RULING: &str = "SUPERVISOR-RULING never merge a red check";
 /// A `trusty-memory` fixture under `dir` serving the palace reads, whose every
 /// `tools/call` answers `payload` as its one text frame, the way the daemon
 /// frames a tool result (#13523).
-fn answering_server(dir: &Path, payload: &str) -> super::connector_scope_tests::Fixture {
+pub(super) fn answering_server(dir: &Path, payload: &str) -> super::connector_scope_tests::Fixture {
     assert!(!payload.contains(['%', '\'']), "printf-unsafe payload");
     let memory = memory_server(dir);
     // The JSON string literal of `payload`, each backslash doubled for printf.
