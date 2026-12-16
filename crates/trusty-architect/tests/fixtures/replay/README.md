@@ -900,10 +900,10 @@ cuts a note with `msg_limits.short` at 120 characters, so the 82-character
 sample note shows whole; only `stdout` changed. Recorded the same way as
 below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
 #12294: freeze `8f07e79e0f` refuses a decision, blocker or action with no
-title or no `summary`/`detail` (`check_item_text`). Ten recordings wrote one
-(`create-options-bad`, `create-options-not-list`, `create-subs-bad-rec`,
-`create-subs-dup`, `create-subs-empty`, `jsonl-set`, `set-allow-id`,
-`set-json-file`, `set-json-stdin`, `set-replace`); they were re-recorded from
+title or no `summary`/`detail` (`check_item_text`). Thirteen recordings wrote one
+(`batch-ok`, `create-options-bad`, `create-options-not-list`, `create-subs-bad-rec`,
+`create-subs-dup`, `create-subs-empty`, `create-subs-ok`, `jsonl-batch`, `jsonl-set`,
+`set-allow-id`, `set-json-file`, `set-json-stdin`, `set-replace`); they were re-recorded from
 that freeze with a `summary` added to the written item, so each still reaches
 the rule it records. `validate-untitled` (new, same freeze) is `validate`'s
 store plus untitled open items, for the `open item has no title` warning.
