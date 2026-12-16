@@ -569,7 +569,7 @@ pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
                 continue;
             }
         };
-        let day = row.row.ts.get(..10).filter(|d| in_window(*d));
+        let day = row.row.ts.get(..10).filter(|d| in_window(d));
         // #13629: a duplicate row from a crash before its key counts once.
         if keys::key_of(&row).is_ok_and(|key| !seen.insert(key)) {
             if day.is_some() {
