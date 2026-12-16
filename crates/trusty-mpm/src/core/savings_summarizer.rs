@@ -351,6 +351,91 @@ fn summarizer_rows(text: &str) -> impl Iterator<Item = SummarizerRow> + '_ {
         .filter(|row| row.row.technique == TECHNIQUE_SUMMARIZER)
 }
 
+/// One summarizer ledger line as [`fold_summarizer`] reads it.
+enum Line {
+    /// A row that parses.
+    Row(Box<SummarizerRow>),
+    /// A summarizer line that does not parse; its day when its `ts` reads.
+    Malformed(Option<String>),
+}
+
+/// Every summarizer line in ledger text, parsed or not, in file order.
+///
+/// Why: the coverage count must see the lines [`summarizer_rows`] drops.
+/// What: a line naming the technique that parses as a row is a `Row`; one
+/// that does not is `Malformed`, unless it is JSON whose `technique` is
+/// another technique. A line that is not JSON at all has no day.
+/// Test: `fold_counts_each_skipped_summarizer_line_by_reason`.
+fn summarizer_lines(text: &str) -> impl Iterator<Item = Line> + '_ {
+    text.lines()
+        .filter(|line| line.contains(TECHNIQUE_SUMMARIZER))
+        .filter_map(|line| match serde_json::from_str::<SummarizerRow>(line) {
+            Ok(row) => {
+                (row.row.technique == TECHNIQUE_SUMMARIZER).then(|| Line::Row(Box::new(row)))
+            }
+            Err(_) => malformed(line),
+        })
+}
+
+/// [`summarizer_lines`] for a line that is not a summarizer row.
+fn malformed(line: &str) -> Option<Line> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Some(Line::Malformed(None));
+    };
+    if value.get("technique").and_then(serde_json::Value::as_str) != Some(TECHNIQUE_SUMMARIZER) {
+        return None;
+    }
+    let day = value
+        .get("ts")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|ts| ts.get(..10))
+        .map(str::to_string);
+    Some(Line::Malformed(day))
+}
+
+/// #13629: whether a parsed row may be folded — a form its kind writes, and
+/// signs that agree with its kind.
+fn foldable(row: &SummarizerRow) -> bool {
+    let tokens = row.row.tokens_saved;
+    let usd = row.row.cost_saved_usd;
+    usd.is_finite()
+        && match row.kind {
+            SummarizerKind::Read => {
+                READ_FORMS.contains(&row.form.as_str())
+                    && ((tokens > 0 && usd >= 0.0)
+                        || (tokens < 0 && usd <= 0.0)
+                        || (tokens == 0 && usd == 0.0))
+            }
+            SummarizerKind::Build => row.form.is_empty() && tokens <= 0 && usd <= 0.0,
+        }
+}
+
+/// Summarizer lines in the window that the fold did not count, by reason.
+///
+/// Why: a row the net leaves out must be visible, not silent (#13629).
+/// What: `malformed` lines do not parse as a row, `invalid` rows carry a
+/// form their kind never writes or signs that contradict their kind, and
+/// `duplicate` rows repeat a `read_id` or build `doc_version` already
+/// counted. Counted rows plus these equal the summarizer lines in the window.
+/// Test: `fold_counts_each_skipped_summarizer_line_by_reason`,
+/// `reader_fixture_reports_each_skipped_summarizer_line`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct SummarizerSkips {
+    /// Lines that do not parse as a summarizer row.
+    pub malformed: u64,
+    /// Rows with an unknown form or signs that contradict their kind.
+    pub invalid: u64,
+    /// Rows whose once-key was already counted.
+    pub duplicate: u64,
+}
+
+impl SummarizerSkips {
+    /// Every skipped line.
+    pub fn total(&self) -> u64 {
+        self.malformed + self.invalid + self.duplicate
+    }
+}
+
 /// The signed summarizer figures for one span.
 ///
 /// Why: the owner reads gain, build cost and loss apart, so a net that is
@@ -392,23 +477,10 @@ impl SummarizerNet {
         self.reads + self.builds
     }
 
-    /// Fold one row; `false` (and nothing added) for a row whose signs
-    /// contradict its kind.
-    fn add(&mut self, row: &SummarizerRow) -> bool {
+    /// Fold one row that [`foldable`] accepted.
+    fn add(&mut self, row: &SummarizerRow) {
         let tokens = row.row.tokens_saved;
         let usd = row.row.cost_saved_usd;
-        let consistent = usd.is_finite()
-            && match row.kind {
-                SummarizerKind::Read => {
-                    (tokens > 0 && usd >= 0.0)
-                        || (tokens < 0 && usd <= 0.0)
-                        || (tokens == 0 && usd == 0.0)
-                }
-                SummarizerKind::Build => tokens <= 0 && usd <= 0.0,
-            };
-        if !consistent {
-            return false;
-        }
         let magnitude = tokens.unsigned_abs();
         match (row.kind, tokens.signum()) {
             (SummarizerKind::Build, _) => {
@@ -434,7 +506,6 @@ impl SummarizerNet {
         self.net_tokens = self.net_tokens.saturating_add(tokens);
         self.net_usd += usd;
         self.estimated |= row.estimated;
-        true
     }
 }
 
@@ -454,12 +525,15 @@ pub struct SummarizerReport {
     pub total: SummarizerNet,
     /// Days in the window that hold a summarizer row, newest first.
     pub days: Vec<SummarizerDay>,
+    /// #13629: summarizer lines in the window the fold did not count.
+    pub skipped: SummarizerSkips,
 }
 
 impl SummarizerReport {
-    /// No summarizer row in the window; the section is then omitted.
+    /// No summarizer line in the window, counted or skipped; the section is
+    /// then omitted.
     pub fn is_empty(&self) -> bool {
-        self.total.rows() == 0
+        self.total.rows() == 0 && self.skipped.total() == 0
     }
 }
 
@@ -468,34 +542,51 @@ impl SummarizerReport {
 /// Why: the signed net must come from a fold no positive-only total shares.
 /// What: groups rows by `ts[..10]`, keeps the days in `days` order (newest
 /// first in `tm savings status`), and sums the same accepted rows into the
-/// total. A row whose signs contradict its kind is skipped with a `warn!`.
-/// Each `read_id` and each build `doc_version` counts once, the first row in
-/// file order, whatever its day; a later row with the same key is a retry
-/// after a crash between row and key (see [`record_once`]).
+/// total. A row with an unknown form or signs that contradict its kind is
+/// skipped with a `warn!`. Each `read_id` and each build `doc_version` counts
+/// once, the first row in file order, whatever its day; a later row with the
+/// same key is a retry after a crash between row and key (see
+/// [`record_once`]). Every line in the window it does not count lands in
+/// `skipped` with its reason (see [`SummarizerSkips`]); a malformed line with
+/// no readable day counts as in the window.
 /// Test: `fixture_net_is_signed_in_total_and_per_day`,
-/// `a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged`.
+/// `a_row_duplicated_by_a_crash_before_its_key_leaves_the_net_unchanged`,
+/// `fold_counts_each_skipped_summarizer_line_by_reason`.
 pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
     let mut by_day: BTreeMap<String, SummarizerNet> = BTreeMap::new();
     let mut total = SummarizerNet::default();
     let mut seen: HashSet<String> = HashSet::new();
-    for row in summarizer_rows(text) {
+    let mut skipped = SummarizerSkips::default();
+    let in_window = |d: &str| days.iter().any(|w| w.as_str() == d);
+    for line in summarizer_lines(text) {
+        let row = match line {
+            Line::Row(row) => row,
+            // #13629: a line the fold cannot read is counted, not silent.
+            Line::Malformed(day) => {
+                if day.as_deref().is_none_or(in_window) {
+                    skipped.malformed += 1;
+                }
+                continue;
+            }
+        };
+        let day = row.row.ts.get(..10).filter(|d| in_window(*d));
         // #13629: a duplicate row from a crash before its key counts once.
         if keys::key_of(&row).is_ok_and(|key| !seen.insert(key)) {
+            if day.is_some() {
+                skipped.duplicate += 1;
+            }
             continue;
         }
-        let Some(day) = row
-            .row
-            .ts
-            .get(..10)
-            .filter(|d| days.iter().any(|w| w.as_str() == *d))
-        else {
+        let Some(day) = day else {
             continue;
         };
-        if by_day.entry(day.to_string()).or_default().add(&row) {
-            total.add(&row);
-        } else {
-            tracing::warn!(kind = ?row.kind, "skipping a summarizer row whose signs contradict its kind");
+        if !foldable(&row) {
+            skipped.invalid += 1; // #13629
+            tracing::warn!(kind = ?row.kind, "skipping a summarizer row with an unknown form or signs that contradict its kind");
+            continue;
         }
+        by_day.entry(day.to_string()).or_default().add(&row);
+        total.add(&row);
     }
     let days = days
         .iter()
@@ -507,7 +598,11 @@ pub fn fold_summarizer(text: &str, days: &[String]) -> SummarizerReport {
             })
         })
         .collect();
-    SummarizerReport { total, days }
+    SummarizerReport {
+        total,
+        days,
+        skipped,
+    }
 }
 
 /// A signed USD figure, `-$0.0012` or `$0.0012`.
@@ -532,8 +627,9 @@ fn net_phrase(net: &SummarizerNet) -> String {
 ///
 /// Why: a report with no summarizer row prints exactly what it printed before.
 /// What: one total line with gain, build, loss and net, then one net line per
-/// day.
-/// Test: `status_text_shows_the_summarizer_line_and_a_daily_loss`.
+/// day, then a coverage line only when the fold skipped a line.
+/// Test: `status_text_shows_the_summarizer_line_and_a_daily_loss`,
+/// `reader_fixture_reports_each_skipped_summarizer_line`.
 pub fn render_text(report: &SummarizerReport) -> String {
     if report.is_empty() {
         return String::new();
@@ -555,6 +651,19 @@ pub fn render_text(report: &SummarizerReport) -> String {
             net_phrase(&day.net),
             day.net.reads,
             day.net.builds
+        );
+    }
+    // #13629: coverage, apart from the opportunity UNDERCOUNTED marker.
+    let s = &report.skipped;
+    if s.total() > 0 {
+        let _ = writeln!(
+            out,
+            "  summarizer coverage: {} rows counted, {} skipped (malformed {}, invalid {}, duplicate {})",
+            t.rows(),
+            s.total(),
+            s.malformed,
+            s.invalid,
+            s.duplicate
         );
     }
     out

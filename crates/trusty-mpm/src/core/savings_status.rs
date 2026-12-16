@@ -92,8 +92,9 @@ pub struct StatusReport {
     pub days: Vec<DayReport>,
     /// `compress` rows with no `tool_type` (old format) inside the window.
     pub unattributed_rows: u64,
-    /// #13629: the summarizer's signed net, total and per day; omitted from
-    /// the JSON when the window holds no summarizer row.
+    /// #13629: the summarizer's signed net, total and per day, and the lines
+    /// it skipped; omitted from the JSON when the window holds no summarizer
+    /// line.
     #[serde(skip_serializing_if = "SummarizerReport::is_empty")]
     pub summarizer: SummarizerReport,
 }
