@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{EnvFn, LiveError, LiveSources, LiveViews, load_projects};
+use super::{EnvFn, LiveError, LiveSources, LiveViews, load_projects, production_views};
 use crate::dashboard::serve::ServeOptions;
 use crate::dashboard::serve::seam::{Exchange, OwnRoute, ViewError, Views};
 
@@ -303,4 +303,27 @@ fn live_views_alerts_answer_and_deferred_routes_404() {
     assert_eq!(views.brief_rows(), Ok("[]".to_owned()));
     assert_eq!(views.check_updates("T01"), Err(not_found));
     assert_eq!(views.doc_sync(dir.path(), false), Ok(None));
+}
+
+#[test]
+fn production_views_annotate_with_the_token_ledger() {
+    // #13508: HOME holds the transcript tree `task_tokens.TRANSCRIPT_BASE`
+    // names, so the production views carry a token ledger: an open task's
+    // `movement.tokens` is an object. Before #13508 it was always null.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (co, store) = checkout(dir.path());
+    let base = dir
+        .path()
+        .join(".trusty-tools/trusty-mpm/claude-config/projects");
+    std::fs::create_dir_all(&base).expect("transcript tree");
+    let env = env_for(dir.path());
+    let opts = ServeOptions::from_checkout(&co, &store, 7890, &*env).expect("options");
+    let src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    let views = production_views(&opts, src).expect("production views");
+    let list = r#"[{"id": "T01", "version": 1, "data": {"kind": "task", "status": "open", "title": "synthetic"}}]"#;
+    let out: serde_json::Value =
+        serde_json::from_str(&views.annotate_items(list.to_owned()).expect("annotate"))
+            .expect("json list");
+    let tokens = &out[0]["data"]["movement"]["tokens"];
+    assert!(tokens.is_object(), "movement.tokens: {tokens}");
 }
