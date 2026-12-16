@@ -48,8 +48,9 @@ const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.
 const NOT_QUOTED: &str = "I couldn't save that, because a saved memory has to quote the owner's \
      own words from this message, so nothing was saved. If the owner asked me to remember it, \
      try again with their exact words.";
-/// The lead of a save in a turn with no owner words, a bare "yes" (#13543): the
-/// model asks the owner to restate the fact, so the save is not silently lost.
+/// The lead of a save in a turn with no owner words, a bare "yes" with no save
+/// pending (#13543): the model asks the owner to restate the fact, so the save
+/// is not silently lost.
 const NO_OWNER_WORDS: &str = "I couldn't save that, because the owner's message was only an \
      approval and holds no fact, so nothing was saved. Please ask the owner to restate the \
      fact in their own words.";
@@ -295,10 +296,18 @@ impl ToolExecutor for OwnMemoryTool {
                 return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
             }
         };
+        // #13543: a bare yes confirms the save the reply before it offered
+        // (owner ruling: soften the yes rule).
+        let pending = if self.name == MEMORY_REMEMBER_TOOL_NAME && turn.current_text().is_none() {
+            remember_source::pending_save(self.home.path(), self.home.id().as_str(), &turn)
+        } else {
+            None
+        };
         // #13543: a save quotes the owner's words of this turn; a refusal runs
         // before the palace is touched, so it is a plain error and nothing is saved.
         if self.name == MEMORY_REMEMBER_TOOL_NAME
-            && let Err(refused) = remember_source::check(&turn, &self.calls.snapshot(), &args)
+            && let Err(refused) =
+                remember_source::check(&turn, pending.as_deref(), &self.calls.snapshot(), &args)
         {
             let lead = if refused.restate {
                 NO_OWNER_WORDS

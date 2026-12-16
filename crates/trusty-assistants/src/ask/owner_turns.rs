@@ -418,17 +418,8 @@ pub(crate) fn owner_turns(
     instance: &str,
     turn: &AskTurn,
 ) -> Result<Vec<String>, String> {
-    let id = AssistantInstanceId::new(instance).map_err(|e| e.to_string())?;
     let stores = home.join(STORES_DIR);
-    let base = ask_thread_id(&id);
-    let key = if turn.thread_id == base {
-        Some(None)
-    } else {
-        turn.thread_id
-            .strip_prefix(&format!("{base}:"))
-            .filter(|k| valid_thread_key(k))
-            .map(Some)
-    };
+    let key = plain_key(instance, turn)?;
     let mut texts = if let Some(key) = key {
         TurnLog::in_stores(&stores)
             .read()
@@ -457,6 +448,51 @@ pub(crate) fn owner_turns(
     };
     texts.extend(turn.owner_text.iter().cloned());
     Ok(texts.iter().map(|t| owner_part(t).to_string()).collect())
+}
+
+/// The window key of `turn`'s plain-ask thread: `Some(None)` for the
+/// instance thread, `Some(Some(key))` for a window thread, `None` for any
+/// other thread. A bad instance id is an error.
+fn plain_key<'a>(instance: &str, turn: &'a AskTurn) -> Result<Option<Option<&'a str>>, String> {
+    let id = AssistantInstanceId::new(instance).map_err(|e| e.to_string())?;
+    let base = ask_thread_id(&id);
+    Ok(if turn.thread_id == base {
+        Some(None)
+    } else {
+        turn.thread_id
+            .strip_prefix(&format!("{base}:"))
+            .filter(|k| valid_thread_key(k))
+            .map(Some)
+    })
+}
+
+/// The owner's last logged question in `turn`'s plain-ask thread and the
+/// reply it got, the question without [`WINDOW_NAME_REQUEST`].
+///
+/// Why: #13543 — a bare yes answers the reply before it, so a save it
+/// confirms is that reply's offer about the owner's previous words.
+/// What: the last `ask-turns.jsonl` record with the thread's window key and
+/// an owner-channel origin, as [`owner_turns`] filters them. `None` for a
+/// thread with no such record and for any thread that is not a plain-ask
+/// thread (a thread file holds one turn, so a yes there has none before it).
+/// An unreadable log is an error.
+/// Test: `crate::ask::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`.
+pub(crate) fn last_exchange(
+    home: &Path,
+    instance: &str,
+    turn: &AskTurn,
+) -> Result<Option<(String, String)>, String> {
+    let Some(key) = plain_key(instance, turn)? else {
+        return Ok(None);
+    };
+    let turns = TurnLog::in_stores(&home.join(STORES_DIR))
+        .read()
+        .map_err(|e| e.to_string())?;
+    Ok(turns
+        .into_iter()
+        .rev()
+        .find(|t| t.thread_key.as_deref() == key && AskOrigin::is_owner_channel(t.origin))
+        .map(|t| (owner_part(&t.question).to_string(), t.answer)))
 }
 
 /// `thr_` and 16 lower-case hex digits, as `threads::thread_id` makes.

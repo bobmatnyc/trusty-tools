@@ -11,16 +11,20 @@
 //! ([`AskTurn::current_text`]), compared after one fixed fold ([`fold`]):
 //! whole words, not behind a negator, and not inside a quote, fence or `>`
 //! line unless the turn asks for a save outside them. Labels and the
-//! drawers a save replaces go through [`super::remember_labels`]. Missing
-//! current text, a missing `text` or a `context` refuses. Nothing is read from
-//! history, so no input channel can lend a word.
+//! drawers a save replaces go through [`super::remember_labels`]. A bare yes
+//! has no current text; it quotes the owner's previous message only when the
+//! reply before it offered a save ([`pending_save`]), and never saves the
+//! yes. No current text and no pending save, a missing `text` or a `context`
+//! refuses. No other history is read, so no input channel can lend a word.
 //! Test: `super::tests::remember_source_tests` and
 //! `super::tests::remember_source_unit_tests`.
+
+use std::path::Path;
 
 use serde_json::Value;
 
 use super::live_state::ToolCallRecord;
-use super::owner_turns::{AskTurn, owner_part};
+use super::owner_turns::{AskTurn, is_approval_word, last_exchange, owner_part};
 use super::remember_labels;
 
 /// Stands in for a quoted, fenced or `>`-quoted region of the owner's text.
@@ -30,6 +34,8 @@ const CUES: [&str; 12] = [
     "remember", "save", "store", "note", "record", "memorize", "memorise", "keep", "jot", "forget",
     "update", "correct",
 ];
+/// Words that make a reply's question an offer to save (#13543).
+const OFFER_CUES: [&str; 6] = ["remember", "save", "store", "note", "memorize", "memorise"];
 /// How many words before a quote opens are read for a cue (#13543).
 const LEAD_REACH: usize = 3;
 /// How many words before a span are read for a negator.
@@ -75,28 +81,87 @@ impl Refused {
 
 /// Whether the save `args` of this turn may run.
 ///
-/// What: `text` ([`quoted_from_owner`]), then the labels
-/// ([`remember_labels::check_labels`]), then `replaces`
+/// What: the owner words are the turn's current text, else `pending`
+/// ([`pending_save`]) on a bare yes; `text` must quote them
+/// ([`quoted_from_owner`]) and on a bare yes is never an approval word. Then
+/// the labels ([`remember_labels::check_labels`]), then `replaces`
 /// ([`remember_labels::check_replaces`]); the first failure refuses, before
 /// the palace is touched. `calls` are the turn's recorded calls, which is how
 /// `replaces` finds the rows a read returned.
-/// Test: `super::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`.
-pub(super) fn check(turn: &AskTurn, calls: &[ToolCallRecord], args: &Value) -> Result<(), Refused> {
+/// Test: `super::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`,
+/// `super::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`.
+pub(super) fn check(
+    turn: &AskTurn,
+    pending: Option<&str>,
+    calls: &[ToolCallRecord],
+    args: &Value,
+) -> Result<(), Refused> {
     // #13543: `context` was free text next to `text`; it has no place here.
     if args.get("context").is_some() || args.get("content").is_some() {
         return Err(Refused::quoted("a save takes `text` only, not context"));
     }
+    // #13543: a bare yes confirms the pending save (owner ruling: soften the
+    // yes rule); with no pending save it has no words to quote.
     let owner = turn
         .current_text()
         .map(owner_part)
+        .or(pending)
         .ok_or_else(|| Refused::restate("no current owner message for this turn"))?;
     let text = args
         .get("text")
         .and_then(Value::as_str)
         .ok_or_else(|| Refused::quoted("`text` is missing or not a string"))?;
+    if turn.current_text().is_none() && is_approval_word(text) {
+        return Err(Refused::quoted(
+            "a pending save saves its own words, never the yes",
+        ));
+    }
     quoted_from_owner(owner, text).map_err(Refused::quoted)?;
     remember_labels::check_labels(args).map_err(Refused::other)?;
     remember_labels::check_replaces(args, owner, calls).map_err(Refused::other)
+}
+
+/// The owner's words a bare yes in `turn` confirms a save of, when a save is
+/// pending.
+///
+/// Why: #13543 owner ruling — "yes" to "Shall I remember that?" must save
+/// the fact, not the word "yes"; a yes to anything else saves nothing.
+/// What: `turn`'s owner message is an approval word ([`is_approval_word`],
+/// the [`super::owner_turns::is_yes`] grammar) and the thread's last logged
+/// reply ([`last_exchange`]) asked a question holding a save word
+/// ([`offers_save`]): the owner's question of that turn is the pending text.
+/// Anything else, an unreadable log included, is `None`.
+/// Test: `super::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`,
+/// `super::tests::remember_source_tests::a_bare_yes_refusal_asks_the_owner_to_restate`.
+pub(super) fn pending_save(home: &Path, instance: &str, turn: &AskTurn) -> Option<String> {
+    if !turn
+        .owner_text()
+        .map(owner_part)
+        .is_some_and(is_approval_word)
+    {
+        return None;
+    }
+    match last_exchange(home, instance, turn) {
+        Ok(Some((question, reply))) if offers_save(&reply) => Some(question),
+        Ok(_) => None,
+        Err(reason) => {
+            tracing::warn!("remember: no pending save, the turn log is unreadable: {reason}");
+            None
+        }
+    }
+}
+
+/// Whether `reply` asks the owner to confirm a save: one of its sentences
+/// ends in `?` and holds an [`OFFER_CUES`] word.
+fn offers_save(reply: &str) -> bool {
+    reply
+        .split_inclusive(['.', '!', '?', '\n'])
+        .filter(|sentence| sentence.trim_end().ends_with('?'))
+        .any(|sentence| {
+            fold(sentence)
+                .split_whitespace()
+                .any(|word| OFFER_CUES.contains(&word.trim_matches(|c: char| !c.is_alphanumeric())))
+        })
 }
 
 /// `Ok` when `text` is a span of `owner`'s own words.

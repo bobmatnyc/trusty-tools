@@ -11,6 +11,9 @@ Fixed
   `tags` and `room` must be short single-token labels; and a `replaces` id must
   come from a read in the same turn and be the save's own slot or a text the
   owner typed, so a drawer that was merely listed is never deleted.
-  An approval word alone (`yes` or `yes <token>`) never sources a save, and the
-  refusal tells the model to ask the owner to restate the fact; a quoted request
-  saves only when a save cue stands just before the quote.
+  A bare `yes` (or `yes <token>`) confirms a pending save: when the reply before
+  it asked whether to save, the owner's previous message is the text the save
+  quotes, and the word `yes` itself is never saved. With no save pending, a bare
+  `yes` saves nothing and the refusal tells the model to ask the owner to restate
+  the fact. A quoted request saves only when a save cue stands just before the
+  quote.
