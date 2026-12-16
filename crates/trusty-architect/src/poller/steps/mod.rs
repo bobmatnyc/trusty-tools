@@ -12,8 +12,12 @@
 
 // #12301 wire-3: the cycle's ledger step: the Rust steps, then the Python remainder.
 pub mod ledger_cycle;
+// #12301 wire-3c: morning_brief and dream, in Rust.
+pub mod ledger_daily;
 // #12301 wire-3b: run_dashboard_updates and stale_tasks, in Rust.
 pub mod ledger_dash;
+// #12301 wire-3c: list_panes and exited_step, in Rust.
+pub mod ledger_exited;
 // #12301 wire-3: the Rust FleetPoll for the ledger steps already ported.
 pub mod ledger_fleet;
 // #12301: the port of fleet-poll-ledger.py; wire-3 runs it from `ledger_cycle`.

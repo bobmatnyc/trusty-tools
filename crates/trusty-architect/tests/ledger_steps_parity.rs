@@ -199,6 +199,8 @@ fn no_env(_: &str) -> Option<String> {
 
 /// The steps still in Python raise through the Rust seam, so a wiring slip
 /// that asked Rust for them fails the step loud instead of skipping it.
+/// #12301 wire-3c: a ported step with no store or tmux seam raises
+/// `RuntimeError`; only `factory_overdue` is still `NotImplementedError`.
 #[test]
 fn rust_fleet_poll_raises_for_the_python_steps() -> R {
     let tmp = tempfile::tempdir()?;
@@ -220,9 +222,11 @@ fn rust_fleet_poll_raises_for_the_python_steps() -> R {
     let failed: Vec<&str> = ran.failures.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(failed, names);
     assert!(
-        ran.failures
-            .iter()
-            .all(|(_, m)| m.contains("NotImplementedError")),
+        ran.failures.iter().all(|(n, m)| if n == "factory_overdue" {
+            m.contains("NotImplementedError")
+        } else {
+            m.contains("RuntimeError: no")
+        }),
         "{:?}",
         ran.failures
     );
