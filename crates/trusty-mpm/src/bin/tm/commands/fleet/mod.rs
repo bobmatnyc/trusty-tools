@@ -20,8 +20,8 @@
 //! Test: `commands::fleet::tests`, `commands::fleet::preflight::tests`,
 //! `commands::fleet::relaunch::tests`, `tests/tm_fleet.rs`.
 
-// #8878 PR2a: `tm fleet bind`.
-mod bind;
+// #8878 PR2a: `tm fleet bind`. #13682: `pub(crate)` for `tm presence local`.
+pub(crate) mod bind;
 mod config;
 mod dashboard_agent;
 // #10033: relaunch refuses inside a Claude Code session.
