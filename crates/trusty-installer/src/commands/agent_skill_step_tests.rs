@@ -57,7 +57,11 @@ fn the_deploy_runs_tm_install_with_auto_setup_skipped_12488() {
 fn the_browser_opt_in_line_names_tm_install_12488() {
     let line = browser_opt_in_line(std::path::Path::new("/bin/dir/tm"));
     assert!(line.starts_with("browser MCP: "), "{line}");
-    assert!(line.contains("run `/bin/dir/tm install`"), "{line}");
+    // #13504: the opt-in flag follows `install`.
+    assert!(
+        line.contains("run `/bin/dir/tm install --install-mcp-servers`"),
+        "{line}"
+    );
     assert!(!line.contains("TM_SKIP_MCP_AUTO_SETUP"), "{line}");
 }
 
