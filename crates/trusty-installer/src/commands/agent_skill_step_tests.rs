@@ -61,6 +61,17 @@ fn the_browser_opt_in_line_names_tm_install_12488() {
     assert!(!line.contains("TM_SKIP_MCP_AUTO_SETUP"), "{line}");
 }
 
+/// #13504: a bare `tm install` no longer builds the browser, so the opt-in
+/// line names the flag that does.
+#[test]
+fn the_browser_opt_in_line_names_the_install_mcp_servers_flag_13504() {
+    let line = browser_opt_in_line(std::path::Path::new("bin/tm"));
+    assert!(
+        line.contains("run `bin/tm install --install-mcp-servers`"),
+        "{line}"
+    );
+}
+
 /// The default `run_env` refuses rather than dropping the environment.
 #[test]
 fn a_runner_without_env_support_refuses_to_run_with_env_12488() {
