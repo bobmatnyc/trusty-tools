@@ -458,7 +458,6 @@ crates/trusty-memory/tests/recall_temporal_rank.rs	RULING_DATED	2
 crates/trusty-mpm/CHANGELOG.md	BRIEF_PATH	14
 crates/trusty-mpm/CHANGELOG.md	EMAIL	1
 crates/trusty-mpm/CHANGELOG.md	HOSTNAME	13
-crates/trusty-mpm/CHANGELOG.md	OPERATOR_PATH	1
 crates/trusty-mpm/CHANGELOG.md	ORG_ALIAS	2
 crates/trusty-mpm/CHANGELOG.md	RULING_DATED	16
 crates/trusty-mpm/Cargo.toml	RULING_DATED	1
