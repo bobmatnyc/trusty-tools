@@ -257,11 +257,22 @@ fn an_anchor_write_behind_an_expansion_is_still_refused_13033() {
     let home = fx.home.display().to_string();
     for command in [
         format!("D={t}/d; echo x > \"${{D:-~/.trusty-mpm/config.toml}}\""), // path-literal: allow (guard input)
-        format!("D={t}/d; echo x > \"${{D-{home}/.trusty-mpm}}/config.toml\""), // path-literal: allow (guard input)
+        format!("D={t}/d; echo x > \"${{D-{home}/.trusty-mpm/architect-launch}}/x.part\""), // path-literal: allow (guard input)
     ] {
         let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
         assert!(reason.contains("trust anchor"), "{command}: {reason}");
     }
-    let command = format!("D={t}/d; echo x > \"${{D:-.claude/settings.json}}\"");
-    assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+    // A relative default is judged where the literal word lands: the same
+    // verdict as writing that word.
+    for word in [".claude/settings.json", ".claude/settings.local.json"] {
+        let defaulted = format!("D={t}/d; echo x > \"${{D:-{word}}}\"");
+        let literal = format!("echo x > {word}");
+        assert_eq!(
+            pm_bash(&fx, &defaulted).is_some(),
+            pm_bash(&fx, &literal).is_some(),
+            "{defaulted} vs {literal}: {:?} / {:?}",
+            pm_bash(&fx, &defaulted),
+            pm_bash(&fx, &literal)
+        );
+    }
 }
