@@ -74,3 +74,44 @@ pub fn shadow_reminder_step(
         Err(e) => (Vec::new(), vec![format!("live reminders ERROR {e}")]),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sched::slot::parse_iso;
+
+    fn ledger(reminder: &str) -> Result<Json, String> {
+        Json::parse(&format!(
+            r#"{{"tasks": [{{"id": "t", "title": "one-shot", "reminders": [{reminder}]}}]}}"#
+        ))
+    }
+
+    fn window(st: &Json) -> Result<Vec<Alert>, String> {
+        let since = parse_iso("2026-11-22T11:04:38Z").ok_or("since")? as f64;
+        let now = parse_iso("2026-11-22T11:05:40Z").ok_or("now")? as f64;
+        Ok(fired_since(st, since, now))
+    }
+
+    #[test]
+    fn shadow_reminder_acked_before_the_look_is_still_raised() -> Result<(), String> {
+        let st = ledger(
+            r#"{"n": 1, "at": "2026-11-22T11:05Z", "every": null, "note": "n", "state": "done", "fired_at": "2026-11-22T11:05Z", "fires": 1}"#,
+        )?;
+        let got: Vec<String> = window(&st)?
+            .into_iter()
+            .filter(|a| a.kind == "reminder")
+            .map(|a| a.fingerprint)
+            .collect();
+        assert_eq!(got, [fingerprint("t#1@2026-11-22T11:05Z")]);
+        Ok(())
+    }
+
+    #[test]
+    fn shadow_reminder_acked_while_pending_is_not_raised() -> Result<(), String> {
+        let st = ledger(
+            r#"{"n": 1, "at": "2026-11-22T11:05Z", "every": null, "note": "n", "state": "done", "fired_at": null, "fires": 0}"#,
+        )?;
+        assert!(window(&st)?.is_empty());
+        Ok(())
+    }
+}
