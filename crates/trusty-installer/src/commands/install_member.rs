@@ -40,6 +40,16 @@ pub(super) struct InstalledBinary {
     /// TCC guidance. Captured before any write on the branch actually
     /// taken (see [`install_one`]).
     pub(super) existed_before: bool,
+    /// #13675: the version installed before this run, `None` when absent.
+    pub(super) previous: Option<String>,
+}
+
+impl InstalledBinary {
+    /// #13675: whether this run placed a build other than the one installed
+    /// before it; the trusty-browser broker restarts only then.
+    pub(super) fn placed_new(&self) -> bool {
+        self.previous.as_deref() != Some(self.version.as_str())
+    }
 }
 
 /// Whether an install failure is a failed integrity check rather than a routine
@@ -260,6 +270,7 @@ pub(super) async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBin
                 path: bin_path,
                 version,
                 existed_before: existed_at_preferred,
+                previous: have.map(|b| b.version),
             })
         }
         // #5518: verification failed — abort this member rather than building
@@ -298,6 +309,11 @@ pub(super) async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBin
             let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
             install_via_cargo(&m.crate_name, bin_path, existed_at_cargo_bin, cargo_step)
                 .await
+                // #13675: the build installed before, for `placed_new`.
+                .map(|b| InstalledBinary {
+                    previous: have.map(|h| h.version),
+                    ..b
+                })
                 .map_err(|e| fallback_error(&outcome, e))
         }
     }
@@ -335,6 +351,7 @@ pub(super) async fn install_via_cargo(
         path: bin_path,
         version,
         existed_before,
+        previous: None,
     })
 }
 

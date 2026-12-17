@@ -487,9 +487,11 @@ async fn install_all(
                     service_enabled,
                     force,
                 };
+                // #13675: the attested gate, so the browser broker restarts
+                // only over binaries the sign step attested.
                 let (service_ok, service_detail) = signer
-                    .sign_then_start(&installed.path, &m.binaries(), || {
-                        install_start::start_member(m, &installed.path, &ctx)
+                    .sign_then_start_attested(&installed.path, &m.binaries(), |attested| {
+                        install_start::start_member(m, &installed, attested, &ctx)
                     })
                     .unwrap_or_else(|why| {
                         // The sign failure itself gates the exit via `with_signing`.

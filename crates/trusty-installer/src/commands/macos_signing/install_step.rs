@@ -229,8 +229,35 @@ impl InstallSigner {
         binaries: &[String],
         start: impl FnOnce() -> T,
     ) -> Result<T, String> {
+        self.sign_then_start_attested(placed, binaries, |_| start())
+    }
+
+    /// [`Self::sign_then_start`], telling `start` whether every binary is
+    /// attested Developer-ID signed.
+    ///
+    /// Why (#13675): `trusty-browser install-service` runs `--no-sign` only
+    /// over binaries this step attested; a `NoIdentity` sign is `Ok` yet
+    /// leaves them ad-hoc, so the gate's `Ok` alone cannot tell.
+    /// What: the same gate; `start(true)` only when each of `binaries` beside
+    /// `placed` has an `AlreadySigned` or `Signed` outcome this run.
+    /// Test: `tests::the_attested_gate_tells_signed_from_no_identity`.
+    pub fn sign_then_start_attested<T>(
+        &mut self,
+        placed: &Path,
+        binaries: &[String],
+        start: impl FnOnce(bool) -> T,
+    ) -> Result<T, String> {
         self.sign_member(placed, binaries)?;
-        Ok(start())
+        let attested = placed.parent().is_some_and(|dir| {
+            !binaries.is_empty()
+                && binaries.iter().all(|n| {
+                    let path = dir.join(n);
+                    self.outcomes
+                        .iter()
+                        .any(|o| o.path == path && o.is_signed())
+                })
+        });
+        Ok(start(attested))
     }
 
     /// Sign every signable binary in `dir` this run has not handled yet.

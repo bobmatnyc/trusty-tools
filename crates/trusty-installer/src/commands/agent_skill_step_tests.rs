@@ -76,6 +76,18 @@ fn the_browser_opt_in_line_names_the_install_mcp_servers_flag_13504() {
     );
 }
 
+/// #13675: tctl places trusty-browser, so the opt-in no longer reads as a
+/// source build.
+#[test]
+fn the_browser_opt_in_line_says_tctl_places_the_binary_13675() {
+    let line = browser_opt_in_line(std::path::Path::new("bin/tm"));
+    assert!(line.contains("server tctl installs"), "{line}");
+    assert!(
+        !line.contains("that builds trusty-browser from source"),
+        "{line}"
+    );
+}
+
 /// The default `run_env` refuses rather than dropping the environment.
 #[test]
 fn a_runner_without_env_support_refuses_to_run_with_env_12488() {

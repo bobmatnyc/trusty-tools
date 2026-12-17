@@ -1,0 +1,3 @@
+Added
+
+- On macOS, when `tctl install` or `tctl upgrade` places a new trusty-browser build, tctl runs `trusty-browser install-service --no-sign` after its own sign step attested both browser binaries, so the `com.trusty.browser` broker restarts on the new binary. An unchanged binary restarts nothing. With no `com.trusty.browser` plist, tctl prints the `trusty-browser install-service` command and runs nothing. A failed `install-service`, or a new binary tctl could not sign, is a `warning:` line naming the next-step command and sets the member's `service_ok` to `false`: `tctl upgrade` exits 2, and the other members are unaffected. Off macOS there is no service step. The browser MCP opt-in line no longer says tm builds trusty-browser from source (Refs #13675).

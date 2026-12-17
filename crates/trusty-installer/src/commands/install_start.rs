@@ -4,8 +4,9 @@
 //! sign gate (`InstallSigner::sign_then_start`): signed first, started only
 //! after a sign that did not fail. Moved out of `install.rs` unchanged
 //! otherwise, which also keeps that file under the SLOC cap.
-//! What: [`start_member`] runs Phase 7 (the trusty-mpm supervisor) or Phase 7b
-//! (a shared daemon's `service install`) and returns `(service_ok, detail)`.
+//! What: [`start_member`] runs Phase 7 (the trusty-mpm supervisor), Phase 7b
+//! (a shared daemon's `service install`) or (#13675) the trusty-browser broker
+//! restart, and returns `(service_ok, detail)`.
 //! Test: `macos_signing::install_step::tests::every_service_start_goes_through_the_sign_gate`;
 //! the bootstrap decisions in `install_tests.rs`.
 
@@ -13,9 +14,11 @@ use std::path::Path;
 
 use trusty_progress::{LiveChecklist, Narrator};
 
+use super::install_member::InstalledBinary;
 use super::install_report::{
     plans_mpm_supervisor_bootstrap, plans_service_bootstrap, InstallOutcome,
 };
+use crate::commands::browser_service;
 use crate::commands::service_bootstrap::bootstrap_member_service;
 use crate::commands::stable_set::StableMember;
 
@@ -45,6 +48,16 @@ impl StartCtx<'_> {
             let _ = self.narr.info(msg);
         }
     }
+
+    /// #13675: one `warning:` note, for a step that left the member not clean
+    /// without failing its install.
+    fn warn(&self, msg: &str) {
+        if self.live {
+            self.checklist.note(&format!("warning: {msg}"));
+        } else {
+            let _ = self.narr.warn(msg);
+        }
+    }
 }
 
 /// Whether [`start_member`] would start anything for `m`; a member with no
@@ -52,6 +65,8 @@ impl StartCtx<'_> {
 pub(super) fn plans_start(m: &StableMember, service_enabled: bool) -> bool {
     (m.crate_name == "trusty-mpm" && plans_mpm_supervisor_bootstrap(m, service_enabled))
         || plans_service_bootstrap(m, service_enabled)
+        // #13675: a failed sign also means the broker was not restarted.
+        || (service_enabled && m.crate_name == browser_service::MEMBER)
 }
 
 /// Bootstrap `m`'s supervisor or service from the binary at `installed`.
@@ -61,8 +76,26 @@ pub(super) fn plans_start(m: &StableMember, service_enabled: bool) -> bool {
 /// source; #8415: a failed plist write or reload fails the install). A shared
 /// daemon gets `<binary> service install` from the CONCRETE path (#2556,
 /// #4964 Phase 0.2), classified by `BootstrapAction::is_failure` (#4470).
+/// #13675: trusty-browser gets `browser_service::restart_broker`, told
+/// whether this run placed a new build and whether the sign gate `attested`
+/// it; a not-restarted broker is a `warning:` and `service_ok: false`.
 /// Anything else is `service_not_attempted`.
-pub(super) fn start_member(m: &StableMember, installed: &Path, ctx: &StartCtx) -> (bool, String) {
+pub(super) fn start_member(
+    m: &StableMember,
+    placed: &InstalledBinary,
+    attested: bool,
+    ctx: &StartCtx,
+) -> (bool, String) {
+    let installed: &Path = &placed.path;
+    if m.crate_name == browser_service::MEMBER && ctx.service_enabled {
+        let step = browser_service::restart_broker(installed, placed.placed_new(), attested);
+        if step.ok && !step.line.is_empty() {
+            ctx.say(false, &step.line);
+        } else if !step.ok {
+            ctx.warn(&step.line);
+        }
+        return (step.ok, step.line);
+    }
     if m.crate_name == "trusty-mpm" {
         if plans_mpm_supervisor_bootstrap(m, ctx.service_enabled) {
             let verdict = crate::commands::plist_bootstrap::supervisor_bootstrap_verdict(
