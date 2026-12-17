@@ -82,7 +82,7 @@ fn main() -> ExitCode {
                 env: &env,
                 environ: &environ,
                 checkout: checkout.as_deref(),
-                // #13693: the il port takes `datg` first, as in il-dashboard-sync.
+                // #13693: the il port takes `datg` first, as #12294 did for the dashboard sync.
                 datg: bootstrap::il_datg_default(exe.as_deref()),
                 archive: me,
             };
@@ -118,7 +118,7 @@ fn main() -> ExitCode {
                 env: &env,
                 environ: &environ,
                 checkout: checkout.as_deref(),
-                // #13693: the il port takes `datg` first, as in il-dashboard-sync.
+                // #13693: the il port takes `datg` first, as #12294 did for the dashboard sync.
                 datg: bootstrap::il_datg_default(exe.as_deref()),
                 dashboard: sibling("trusty-architect-dashboard-db"),
             };

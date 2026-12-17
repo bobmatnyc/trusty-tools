@@ -226,7 +226,7 @@ pub(crate) fn tmux(environ: &[(String, String)], args: &[&str]) -> Option<Ran> {
 }
 
 /// Why: `trusty-architect-il` takes the program name first, so a bare sibling
-/// path fails with its usage line (#13693, as #12294 fixed for il-dashboard-sync).
+/// path fails with its usage line (#13693; #12294 fixed the dashboard sync the same way).
 /// What: the default `datg` argv for a binary at `exe`: the sibling
 /// `trusty-architect-il` followed by `datg`; empty when `exe` has no parent.
 /// `DATG_CMD` overrides still replace this whole argv at the consumer.
