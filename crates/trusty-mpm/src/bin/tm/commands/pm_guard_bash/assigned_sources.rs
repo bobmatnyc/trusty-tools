@@ -13,7 +13,8 @@
 //! (`read`, `mapfile`, `printf -v`, `getopts`, `select`). A `for NAME in
 //! <words>` loop assigns each word. [`opaque_dest`] then judges
 //! each written destination that starts with an expansion: a command
-//! substitution, a `${…}` form other than `${NAME}`, a special parameter, a
+//! substitution, a `${…}` form other than `${NAME}`, `${NAME:?}` or a
+//! `${NAME:-word}` with a literal word (#13033), a special parameter, a
 //! name never assigned, a name with an unreadable or input source, a `mktemp`
 //! name also assigned another value, and a chain past [`MAX_DEPTH`] are
 //! refused. `$HOME` is placed by the trust-anchor rule. #13068: a `~`
@@ -50,7 +51,7 @@
 
 use super::{AnchorWrite, Assigned, MAX_DEPTH, home, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
-use crate::commands::pm_guard_trust_anchor_paths::dequote;
+use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
 
 // #13020 fix round: refusal-only readings beside the lexed sources.
 #[path = "assigned_backstop.rs"]
@@ -164,6 +165,8 @@ impl Assigned {
     }
 
     /// `for NAME in <words>`: each word is a value; no `in` reads `"$@"`.
+    /// #13033: a positional word ([`is_positional`]) is a value the guard
+    /// cannot read, as no `in` is.
     fn add_loop(&mut self, rest: &[&str]) {
         let Some(name) = rest.first().filter(|w| is_shell_name(w)) else {
             return;
@@ -173,7 +176,8 @@ impl Assigned {
             return;
         }
         for word in rest[2..].iter().take_while(|w| !is_separator(w)) {
-            match literal_value(word) {
+            // #13033: `"$@"`, `$*`, `$1` are the caller's arguments, not text.
+            match literal_value(word).filter(|value| !is_positional(value)) {
                 Some(value) => {
                     self.mark_literal(name);
                     self.push_value(name, value);
@@ -292,6 +296,15 @@ impl Assigned {
             return Some((word, Unresolved::Substitution));
         }
         if let Some(braced) = word.strip_prefix("${") {
+            // #13033: `${S:?}` and `${S:-w}` resolve as `${S}` does; a default
+            // that expands is not read.
+            if let Some(param) = braced_param(braced) {
+                let token = format!("${{{}", &braced[..param.len]);
+                if param.default.is_some_and(|w| w.contains(['$', '`'])) {
+                    return Some((token, Unresolved::Expansion));
+                }
+                return self.unresolved_name(param.name, &token, depth);
+            }
             let Some(close) = braced.find('}') else {
                 return Some((word.clone(), Unresolved::Expansion));
             };
@@ -367,6 +380,20 @@ impl Assigned {
             .iter()
             .find_map(|value| self.unresolved_root(value, depth + 1))
     }
+}
+
+/// Whether `value` is a positional parameter: `$@`, `$*`, `$1`..`$9`, or
+/// `${N}`, `${@}`, `${*}` (#13033).
+/// Test: `a_loop_over_all_arguments_is_an_opaque_value_13033`,
+/// `a_loop_over_positional_arguments_is_an_opaque_value_13033`.
+fn is_positional(value: &str) -> bool {
+    let inner = value
+        .strip_prefix("${")
+        .and_then(|v| v.strip_suffix('}'))
+        .or_else(|| value.strip_prefix('$'));
+    inner.is_some_and(|p| {
+        matches!(p, "@" | "*") || (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    })
 }
 
 /// Whether a word ends a builtin's operands or a loop's word list.

@@ -32,7 +32,7 @@ use crate::commands::pm_guard_bash::shell_lex::{Scope, WrappedCommand, wrapped_c
 use crate::commands::pm_guard_bash::{
     UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw, tokenize,
 };
-use crate::commands::pm_guard_trust_anchor_paths::dequote;
+use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
 
 /// The most readings one word may take before the guard stops resolving it.
 const MAX_READINGS: usize = 64;
@@ -242,10 +242,13 @@ impl Assigned {
     /// result, up to [`MAX_DEPTH`] times; a reference left after that stays
     /// as written. A bare `$NAME` is read at every prefix of its name that is
     /// assigned, because the lexer has dropped the quote that may end the
-    /// name (`"$S"v` reaches here as `$Sv`). `${NAME}` is read exactly; any
-    /// other `${…}` form is left as written. `Err` past [`MAX_READINGS`].
+    /// name (`"$S"v` reaches here as `$Sv`). `${NAME}` is read exactly, and
+    /// so are `${NAME:?}` and `${NAME:-word}`, the latter at `word` too
+    /// (#13033); any other `${…}` form is left as written. `Err` past
+    /// [`MAX_READINGS`].
     pub(crate) fn readings(&self, word: &str) -> Result<Vec<String>, UnplaceableWrite> {
-        if self.values.is_empty() || !word.contains('$') {
+        // #13033: a `${NAME:-word}` default is a reading with nothing assigned.
+        if !word.contains('$') || (self.values.is_empty() && !word.contains("${")) {
             return Ok(Vec::new());
         }
         let mut done: Vec<String> = Vec::new();
@@ -281,11 +284,12 @@ impl Assigned {
             let after = &word[at + 1..];
             let mut out = Vec::new();
             if let Some(braced) = after.strip_prefix('{') {
-                if let Some(close) = braced.find('}')
-                    && let Some(values) = self.values.get(&braced[..close])
-                {
-                    let tail = &braced[close + 1..];
-                    out.extend(values.iter().map(|v| format!("{}{v}{tail}", &word[..at])));
+                // #13033: `${S:?}` reads as `$S`; `${S:-w}` as `$S` and as `w`.
+                if let Some(param) = braced_param(braced) {
+                    let tail = &braced[param.len..];
+                    let values = self.values.get(param.name).into_iter().flatten();
+                    let words = values.map(String::as_str).chain(param.default);
+                    out.extend(words.map(|v| format!("{}{v}{tail}", &word[..at])));
                 }
             } else {
                 let run = after
@@ -361,8 +365,8 @@ impl Assigned {
 /// `writes` with each write followed by the same write at every reading of
 /// its words through the command's assignments ([`Assigned::write_readings`]).
 ///
-/// What: returns `writes` unchanged when no written word carries a `$` or the
-/// command assigns nothing literal.
+/// What: returns `writes` unchanged when no written word carries a `$`, or the
+/// command assigns nothing literal and no word carries a `${` (#13033).
 pub(super) fn with_assigned_readings(
     command: &str,
     writes: Vec<AnchorWrite>,
@@ -371,7 +375,8 @@ pub(super) fn with_assigned_readings(
         return Ok(writes);
     }
     let assigned = Assigned::of(command);
-    if assigned.is_empty() {
+    // #13033: a `${NAME:-word}` default is a reading with nothing assigned.
+    if assigned.is_empty() && !writes.iter().any(carries_a_braced_expansion) {
         return Ok(writes);
     }
     let mut out = Vec::with_capacity(writes.len());
@@ -421,13 +426,23 @@ pub(crate) fn assigned_write_readings(command: &str) -> Result<Vec<String>, Unpl
 
 /// Whether any word of `write` carries a `$`.
 fn carries_a_variable(write: &AnchorWrite) -> bool {
+    carries(write, "$")
+}
+
+/// Whether any word of `write` carries a `${` (#13033).
+fn carries_a_braced_expansion(write: &AnchorWrite) -> bool {
+    carries(write, "${")
+}
+
+/// Whether any word of `write` contains `text`.
+fn carries(write: &AnchorWrite, text: &str) -> bool {
     match write {
         AnchorWrite::File(w)
         | AnchorWrite::Source(w)
         | AnchorWrite::Delete(w)
-        | AnchorWrite::IntoUnnamed(w) => w.contains('$'),
+        | AnchorWrite::IntoUnnamed(w) => w.contains(text),
         AnchorWrite::Into { dest, names, .. } => {
-            dest.contains('$') || names.iter().any(|n| n.contains('$'))
+            dest.contains(text) || names.iter().any(|n| n.contains(text))
         }
         AnchorWrite::DirChange(_) | AnchorWrite::Literal(_) => false,
     }

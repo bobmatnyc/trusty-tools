@@ -217,6 +217,9 @@ fn the_architect_may_make_routine_writes_that_cannot_name_the_table() {
         "echo x > \"$D/notes.md\"".to_owned(),
         format!("cp a.txt \"$DEST/{home_name}\""),
         "cd d && rm -rf Users".to_owned(),
+        // #13033: the plain-variable verdict for `${D:-x}` and `${D:?}`.
+        "echo x > \"${D:-x}\"".to_owned(),
+        "echo x > \"${D:?}/notes.md\"".to_owned(),
     ];
     let wrong = mismatches(&fx, &architect_env(&fx), &rows, false);
     assert!(wrong.is_empty(), "denied:\n{}", wrong.join("\n"));
@@ -241,7 +244,13 @@ fn the_architect_is_denied_targets_that_could_name_the_table() {
         "echo x > \"$D/questions$EXT\"",
         "echo x > \"$(printf questions.jsonl)\"",
         "echo x > \"`printf questions.jsonl`\"",
-        "echo x > \"${D:-x}\"",
+        // #13033: `${D:-x}` reads as `$D` or `x`; a default naming the table denies.
+        "echo x > \"${D:-$E/questions.jsonl}\"",
+        "echo x > \"${D:?}/questions.jsonl\"",
+        // #13033 fix round: forms the guard does not read stay any text.
+        "echo x > \"${D:+x}\"",
+        "echo x > \"${D/x/questions.jsonl}\"",
+        "echo x > \"${!D}\"",
         "echo x > \"$1\"",
         "echo x > \"$D\"/questions.{jsonl,x}",
         "echo x > \"$D\"/questions.jsonl.to?n",
