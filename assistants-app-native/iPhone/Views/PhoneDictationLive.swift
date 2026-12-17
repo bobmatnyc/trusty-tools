@@ -15,6 +15,11 @@ enum PhoneDictationLive {
         return draft.isEmpty ? partial : draft + " " + partial
     }
 
+    /// The composer accepts typing only when no live dictated words show.
+    static func composerEditable(partial: String) -> Bool {
+        partial.isEmpty
+    }
+
     /// The composer draws its waveform only in interactive mode; dictation shows words instead.
     static func showsWave(mode: PhoneVoice.Mode) -> Bool {
         mode == .awake

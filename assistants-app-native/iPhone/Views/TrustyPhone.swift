@@ -200,7 +200,7 @@ struct PhoneChat: View {
                 } label: {
                     Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
                 }.accessibilityLabel("Attach files").disabled(importing.contains(key))
-                PhoneDraftEditor(text: shown, editing: $editing) { receive($0, key: key) }
+                PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial)) { receive($0, key: key) }
                     .overlay(alignment: .topLeading) {
                         if shown.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
                             Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
