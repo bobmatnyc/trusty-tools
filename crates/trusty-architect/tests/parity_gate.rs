@@ -128,10 +128,11 @@ fn exit_code(records: &[ShadowRecord], live: &[LiveAlert], min_cycles: u64) -> T
     Ok(execute(&argv, &deps)?.code)
 }
 
-/// One B row at 80% (4 of 5) fails the verdict and makes `parity` exit 1;
-/// the same cycles without the difference exit 0.
+/// One differed cycle in a B row fails the verdict and makes `parity` exit 1,
+/// whatever its match rate; the same cycles without the difference exit 0.
+/// #13660: named for the differed cycle, not the 80% it leaves.
 #[test]
-fn parity_verdict_fails_on_a_step_row_below_threshold() -> TestResult {
+fn parity_verdict_fails_on_a_differed_step_cycle() -> TestResult {
     let (mut records, live) = parity_pass::cycles(5);
     assert_eq!(exit_code(&records, &live, 5)?, 0, "the fixture passes");
     differ_dream(&mut records, 1);
@@ -168,11 +169,12 @@ fn stale_state(records: &mut [ShadowRecord], n: usize) {
 /// (0% not compared) at 90% must fail. #12301: a differed cycle now fails
 /// any row by itself, so the report half uses B rows with none differed,
 /// 19 of 20 compared and 5.0% (not above 5%) not compared: only `meets()`
-/// fails them. If `Row::gate_ok` lost its `meets()` call, both the row
-/// assertion and the report assertion below would go red; cycles, alerts
-/// and wakes all pass, so nothing else can fail the report.
+/// fails them, on 19 < 20 compared. If `Row::gate_ok` lost its `meets()`
+/// call, both the row assertion and the report assertion below would go
+/// red; cycles, alerts and wakes all pass, so nothing else can fail the
+/// report. #13660: the name covers both halves.
 #[test]
-fn step_gate_fails_a_fully_compared_row_below_the_match_rate() {
+fn step_gate_fails_a_row_below_the_match_rate_or_min_compared() {
     let row = Row {
         compared: 120,
         differed: 12,
@@ -323,7 +325,7 @@ fn gate_line_names_every_step_with_no_row_on_a_pass() -> TestResult {
 /// #12301 final ruling (1, 4): over 130 cycles every A row has at least 120
 /// compared except the quiet `dream` (115), which `B state dream` gates. The
 /// verdict passes, `parity` exits 0, and the line names `dream` on state
-/// evidence only and `none` with no gate evidence.
+/// evidence only and the no-row steps (`NO_ROW`) with no gate evidence.
 #[test]
 fn gate_line_names_the_state_evidence_only_steps() -> TestResult {
     let (records, live) = quiet_in("dream", 130);
