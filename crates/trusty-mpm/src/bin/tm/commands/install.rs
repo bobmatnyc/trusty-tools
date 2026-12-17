@@ -51,6 +51,9 @@
 /// reset, each gated by that workspace's OWN resolved harness plan (so an
 /// agent one project's manifest excludes is never resurrected there — the
 /// #2462 cross-warning). Only takes effect when `reset_agents` is `Some`.
+///
+/// `install_mcp_servers` (#13504) lets the MCP auto-setup `cargo install` a
+/// missing trusty-browser; without it the auto-setup builds nothing and says so.
 /// What: resolves `FrameworkPaths::default`, calls [`install_to`], removes a
 /// stale pre-#4752 `instructions/INSTRUCTIONS.md`, deploys agents and skills,
 /// optionally resets the requested agent scope (user-level, then every intact
@@ -62,7 +65,9 @@
 /// `seed_once_artifact_is_not_clobbered_without_force`,
 /// `seed_once_artifact_force_resets_to_shipped_default`,
 /// `install_claude_hooks_is_idempotent`,
-/// `remove_stale_bundled_instructions_deletes_a_leftover`.
+/// `remove_stale_bundled_instructions_deletes_a_leftover`,
+/// `tm_install_runs_cargo_install_only_with_the_flag_13504`,
+/// `cli_parses_install_mcp_servers_opt_in_13504`.
 pub(crate) async fn install(
     force: bool,
     reset_agents: Option<Vec<String>>,

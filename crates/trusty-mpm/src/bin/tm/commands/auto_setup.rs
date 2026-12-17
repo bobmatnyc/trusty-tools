@@ -6,7 +6,9 @@
 //! --locked` (run from a directory outside any workspace, ADR-0043), then
 //! registers it at user scope through the core calls `tm mcp add` uses
 //! (`mcp_config::build_stdio_entry` + `add_server`). An existing entry is never
-//! replaced. [`doctor_rows`] reports each server. Nothing here probes a macOS
+//! replaced. #13504: the `cargo install` runs only under [`CargoInstall::Allowed`]:
+//! `tm install --install-mcp-servers` or a launching `tm fleet init`.
+//! [`doctor_rows`] reports each server. Nothing here probes a macOS
 //! permission. #11587: on macOS [`sign_browser`] then runs `tctl sign
 //! trusty-browser`, which reads the signing identity from the Keychain.
 //! Test: `auto_setup_tests.rs`.
@@ -72,9 +74,9 @@ pub(crate) const SERVERS: [Server; 2] = [
 /// #13504: whether a run may `cargo install` a missing published server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CargoInstall {
-    /// Install it (`tm install`, a launching `tm fleet init`).
+    /// Install it (`tm install --install-mcp-servers`, a launching `tm fleet init`).
     Allowed,
-    /// Never spawn cargo; holds the flag that asked, named in the report line.
+    /// Never spawn cargo; holds why, named in the report line.
     Skipped(&'static str),
 }
 
@@ -86,15 +88,18 @@ impl CargoInstall {
         if launch {
             Self::Allowed
         } else {
-            Self::Skipped("--no-launch")
+            Self::Skipped("--no-launch builds nothing")
         }
     }
 
     /// `tm install`'s choice: `cargo install` only with [`OPT_IN_FLAG`].
     /// Test: `tm_install_runs_cargo_install_only_with_the_flag_13504`.
     pub(crate) fn for_install(opt_in: bool) -> Self {
-        let _ = opt_in;
-        Self::Allowed
+        if opt_in {
+            Self::Allowed
+        } else {
+            Self::Skipped("it is opt-in")
+        }
     }
 }
 
@@ -237,10 +242,10 @@ fn ensure_binary(env: &Env, s: &Server) -> Install {
     if !s.published {
         return Install::Missing(UNPUBLISHED_HOWTO.into());
     }
-    // #13504: a run that only lays out the fleet builds nothing, and says so.
-    if let CargoInstall::Skipped(flag) = env.cargo_install {
+    // #13504: an install that was not asked for never runs, and says so.
+    if let CargoInstall::Skipped(why) = env.cargo_install {
         return Install::Missing(format!(
-            "cargo install not run under {flag}; `tm install` installs it"
+            "cargo install not run ({why}); `tm install {OPT_IN_FLAG}` installs it"
         ));
     }
     let Some(cargo) = &env.cargo else {
