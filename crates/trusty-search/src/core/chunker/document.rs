@@ -35,6 +35,11 @@ const JSON_MAX_WINDOWS: usize = 50;
 /// Maximum lines per plaintext / log chunk. Long paragraphs are split.
 const PLAINTEXT_MAX_LINES: usize = 50;
 
+/// Last 1-based line on which a markdown front-matter closer (`---` or
+/// `...`) may sit. A later closer means the block is not front matter
+/// (#13627); 100 lines covers real front matter and bounds the scan.
+const FRONT_MATTER_MAX_LINES: usize = 100;
+
 /// Structured document chunker dispatcher.
 ///
 /// Why: code-aware chunking is the wrong tool for prose, config, and log
@@ -104,14 +109,21 @@ pub(super) fn document_chunk(
 }
 
 /// Markdown: split on `^#+ ` headings. Each heading + its body becomes one
-/// chunk. Content before the first heading becomes a leading chunk.
+/// chunk. A leading YAML front-matter block becomes its own chunk, headed by
+/// its `title:`. Other content before the first heading becomes a leading
+/// chunk.
 ///
 /// Why: markdown files have strong natural section boundaries; splitting at
-/// headings keeps each chunk topically coherent.
-/// What: walks lines tracking fenced code blocks (so `#` inside a fence is
-/// not treated as a heading), flushes a chunk at each heading boundary.
-/// Test: `test_chunk_markdown_sections` and
-/// `test_chunk_markdown_ignores_hash_in_code_fence`.
+/// headings keeps each chunk topically coherent. A front-matter `title` is
+/// the document's title, so it is indexed where headings are (#13627).
+/// What: emits the front-matter chunk on its real lines (see
+/// `markdown_front_matter`), then walks the remaining lines tracking fenced
+/// code blocks (so `#` inside a fence is not treated as a heading), flushing
+/// a chunk at each heading boundary. Line numbers of later chunks do not move.
+/// Test: `test_chunk_markdown_sections`,
+/// `test_chunk_markdown_ignores_hash_in_code_fence`,
+/// `test_chunk_markdown_golden_without_front_matter`,
+/// `test_chunk_markdown_front_matter_unquoted_title`.
 pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
@@ -121,6 +133,21 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
     let mut section_start = 0usize;
     let mut section_heading: Option<String> = None;
     let mut in_code_fence = false;
+
+    // #13627: the front-matter block is its own chunk covering exactly its
+    // lines; heading detection resumes on the line after the closing `---`.
+    if let Some((close, title)) = markdown_front_matter(&lines) {
+        out.push(document_chunk(
+            file,
+            1,
+            close + 1,
+            lines[..=close].join("\n"),
+            title,
+            "markdown",
+            ChunkType::Docstring,
+        ));
+        section_start = close + 1;
+    }
 
     let flush = |out: &mut Vec<RawChunk>,
                  start: usize,
@@ -145,7 +172,8 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
         ));
     };
 
-    for (i, line) in lines.iter().enumerate() {
+    // #13627: skip the front-matter lines already chunked (0 without one).
+    for (i, line) in lines.iter().enumerate().skip(section_start) {
         let trimmed = line.trim_start();
         // Track fenced code blocks so we don't treat `#` inside code as headings.
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
@@ -190,6 +218,90 @@ pub(super) fn chunk_markdown(file: &str, content: &str) -> Vec<RawChunk> {
         ));
     }
     out
+}
+
+/// Find a leading YAML front-matter block and its `title:` value.
+///
+/// Why: front matter carries a document's title outside any `#` heading;
+/// `chunk_markdown` indexes that title as the block's heading (#13627).
+/// What: returns `(closing_line_index, title)` when line 1 is `---` (a
+/// leading UTF-8 BOM and trailing whitespace ignored), a `---` or `...`
+/// closer sits on line [`FRONT_MATTER_MAX_LINES`] or earlier, and every line
+/// between passes `front_matter_line_is_yaml`. Anything else is not front
+/// matter and returns `None`, so the file chunks as before (#13627: a
+/// leading `---` horizontal rule must not swallow the body). The title is
+/// the first unindented `title:` scalar, with one pair of matching quotes
+/// removed; an empty value is `None`. Only this one key is parsed.
+/// Test: `test_chunk_markdown_front_matter_quoted_title`,
+/// `test_chunk_markdown_front_matter_without_title`,
+/// `test_chunk_markdown_unclosed_front_matter_chunks_as_before`,
+/// `test_chunk_markdown_dashes_not_on_line_one_chunks_as_before`,
+/// `test_chunk_markdown_leading_horizontal_rule_chunks_as_before`,
+/// `test_chunk_markdown_front_matter_dots_crlf_and_bom`,
+/// `test_chunk_markdown_front_matter_closer_line_bound`.
+fn markdown_front_matter(lines: &[&str]) -> Option<(usize, Option<String>)> {
+    if lines.first()?.trim_start_matches('\u{feff}').trim_end() != "---" {
+        return None;
+    }
+    // #13627: stop at the first closer; any non-YAML line before it, or no
+    // closer by line FRONT_MATTER_MAX_LINES, means no front matter.
+    let mut close = None;
+    for (i, line) in lines
+        .iter()
+        .enumerate()
+        .take(FRONT_MATTER_MAX_LINES)
+        .skip(1)
+    {
+        let l = line.trim_end();
+        if l == "---" || l == "..." {
+            close = Some(i);
+            break;
+        }
+        if !front_matter_line_is_yaml(l) {
+            return None;
+        }
+    }
+    let close = close?;
+    let title = lines[1..close]
+        .iter()
+        .find_map(|l| l.strip_prefix("title:"))
+        .map(|v| {
+            let v = v.trim();
+            let unquoted = ['"', '\'']
+                .iter()
+                .find_map(|q| v.strip_prefix(*q)?.strip_suffix(*q));
+            unquoted.unwrap_or(v).trim().to_string()
+        })
+        .filter(|t| !t.is_empty());
+    Some((close, title))
+}
+
+/// Whether one line inside a candidate front-matter block looks like YAML.
+///
+/// Why: a markdown file may open with a `---` horizontal rule; prose before
+/// the next `---` must not be read as front matter (#13627).
+/// What: true for a blank line, a `#` comment, an indented continuation, a
+/// `-` list item, or `key:` / `key: value` where the key is letters, digits,
+/// `_`, `-` or `.`. The caller passes the line with trailing whitespace
+/// already trimmed.
+/// Test: `test_chunk_markdown_leading_horizontal_rule_chunks_as_before`,
+/// `test_chunk_markdown_front_matter_without_title`.
+fn front_matter_line_is_yaml(line: &str) -> bool {
+    let rest = line.trim_start();
+    if rest.is_empty() || rest.starts_with('#') || rest.len() != line.len() {
+        return true;
+    }
+    if line == "-" || line.starts_with("- ") {
+        return true;
+    }
+    let Some((key, value)) = line.split_once(':') else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && (value.is_empty() || value.starts_with([' ', '\t']))
 }
 
 /// YAML: split on top-level keys (lines starting at column 0 with `key:`).
