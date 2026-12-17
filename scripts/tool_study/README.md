@@ -40,7 +40,7 @@ Defined once, in `tool_errors.py`; the same rule for both arms and all three run
 
 An **attempt** is one request by the model to use a target tool:
 - from the capture, every tool call that is not a proxy tool and not `finish_task`; its status comes from its tool result: Claude Code `is_error` with the runner's own refusal text (`RUNNER_DENIAL` in `collect_capture.py`) is a runner refusal that did not reach the server; any other result reached the server, error or not; Trusty Code's result is an error when it carries the text Trusty Code writes for an MCP error; a call with no recorded result has an unknown status;
-- from the proxy metrics (Arm B), every `tool_call` record (it reached the server when it has `upstream_round_trips`), and every `tool_load` the proxy refused whose tool id has no `tool_call` record.
+- from the proxy metrics (Arm B), every `tool_call` record (it reached the server when it has `upstream_round_trips`), and every `tool_load` the proxy refused whose tool id has no `tool_call` record. A refused load is a record with `is_error` true: the proxy answers every load it does not allow with an error, an unknown or unavailable id included (that record carries no `code`), and never an allowed one. A `tool_load` record without a boolean `is_error` makes `tool_choice_errors` `not measured`.
 
 Discovery (`tool_index`, `tool_describe`, `tool_check`, an allowed `tool_load`) is never an attempt. Proxy tool calls in the capture are not attempts, so a proxy failure is counted once, from its record.
 

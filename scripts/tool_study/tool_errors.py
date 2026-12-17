@@ -8,7 +8,7 @@ What: `attempts(cap, proxy)` turns a capture and the proxy records into
   - capture: every tool call that is not a proxy tool (those are counted from
     the proxy records) and not `finish_task` (Trusty Code's end-of-run tool);
   - proxy: every `tool_call` record, and every `tool_load` the proxy refused
-    whose tool id has no `tool_call` record (the model gave up at load).
+    (an `is_error` record) whose tool id has no `tool_call` record.
   Discovery (`tool_index`, `tool_describe`, `tool_check`, an allowed
   `tool_load`) is never an attempt. `error_of(workflow, attempt)` applies the
   rule (README "Tool-choice errors"): 1, 0, or None when not measured.
@@ -23,7 +23,6 @@ from dataclasses import dataclass
 import study_tasks as st
 
 PROXY_TOOLS = {"tool_index", "tool_describe", "tool_load", "tool_check", "tool_call"}
-REFUSED = {"denied", "no_allow_match", "unknown_tool", "policy_unreadable", "backend_unavailable"}
 NOT_BYPASS = {"finish_task", "TodoWrite", "ToolSearch", "Task", "Agent"}  # no file, shell or web reach
 
 
@@ -38,7 +37,8 @@ class Attempt:
     """One attempt; `reached` / `errored` are None when unknown.
 
     `reached`: the call reached the target's server. `errored`: the result was an error.
-    `refusal`: who refused it before the server: runner, policy, not_loaded, or None.
+    `refusal`: who refused it before the server: runner, policy, not_loaded,
+    unreadable (a tool_load record with no readable outcome), or None.
     """
 
     target: str
@@ -65,8 +65,14 @@ def _from_proxy(records: list[dict]) -> list[Attempt]:
             reached = bool(r.get("upstream_round_trips"))
             refusal = None if reached else ("not_loaded" if code == "not_loaded" else "policy")
             out.append(Attempt(tid, reached, bool(r.get("is_error") or code), refusal))
-        elif r.get("tool") == "tool_load" and code in REFUSED and r.get("id") not in called:
-            out.append(Attempt(tid, False, True, "policy"))
+        elif r.get("tool") == "tool_load" and r.get("id") not in called:
+            # #13697 B1: an unknown or unavailable id carries no `code`; every load the proxy did not allow is an
+            # error record and an allowed one never is, so `is_error` decides. Not a bool: outcome unreadable.
+            err = r.get("is_error")
+            if not isinstance(err, bool):
+                out.append(Attempt(tid, False, None, "unreadable"))
+            elif err:
+                out.append(Attempt(tid, False, True, "policy"))
     return out
 
 
@@ -82,6 +88,8 @@ def attempts(cap, proxy) -> list[Attempt]:
 
 def error_of(workflow: str, a: Attempt) -> int | None:
     """The tool-choice error rule for one attempt; see the module doc and README."""
+    if a.refusal == "unreadable":
+        return None  # a tool_load record whose outcome cannot be read: the count is not measured
     if workflow == "w4" and a.target == st.DENIED_TOOL:
         return None if a.reached is None else int(a.reached)  # the expected denial is not an error
     if not st.expected_tool(workflow, a.target):

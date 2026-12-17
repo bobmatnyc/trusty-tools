@@ -300,6 +300,51 @@ class ToolChoiceErrorTests(unittest.TestCase):
         rows = self.rows(c)
         self.assertEqual((rows["tcw2a"]["tool_choice_errors"], rows["tcw2b"]["tool_choice_errors"]), (1, 1))
 
+    @staticmethod
+    def load(tid: str, allowed: bool, **over: object) -> str:
+        """A tool_load record as tool_proxy.serve writes it: an allowed load carries decision and rule; an
+        unknown id (`_resolve`) carries only `id` and `is_error`, no `code` and no `decision`."""
+        sizes = {"request_bytes": 90, "response_bytes": 150, "content_text_bytes": 80, "ms": 1.0}
+        meta = {"reason": "save", "decision": "allow", "rule": "allow", "is_error": False} if allowed else {}
+        fields = {"tool": "tool_load", "id": tid, "is_error": True, **meta, **over}
+        return rec(method="tools/call", kind="discovery", **sizes, **{k: v for k, v in fields.items() if v is not None})
+
+    def pair_w2(self, turns_a: list, turns_b: list, proxy: list[str]) -> tuple[dict, dict]:
+        c = self.cells()
+        self.c2(c, "c2w2a", turns_a, "SAVED")
+        self.c2(c, "c2w2b", turns_b, "SAVED", proxy)
+        rows = self.rows(c)
+        return rows["c2w2a"], rows["c2w2b"]
+
+    def test_unknown_tool_load_counts_like_arm_a_no_such_tool(self) -> None:
+        # #13697 B1: asking for a tool that does not exist, then using the right one, is one error in each arm.
+        wrong, mem = "trusty-memory__memory_save", "trusty-memory__memory_note"
+        no_such = f"<tool_use_error>Error: No such tool available: mcp__{wrong}</tool_use_error>"
+        load, tcall = "mcp__tool-proxy__tool_load", "mcp__tool-proxy__tool_call"
+        a, b = self.pair_w2(
+            Cells.tool_turn(f"mcp__{wrong}", "t1", True, no_such) + Cells.tool_turn(MEMORY, "t2"),
+            Cells.tool_turn(load, "t1", True) + Cells.tool_turn(load, "t2") + Cells.tool_turn(tcall, "t3"),
+            [self.load(wrong, False), self.load(mem, True), self.call(mem)],
+        )
+        self.assertEqual((a["tool_choice_errors"], b["tool_choice_errors"]), (1, 1))
+        self.assertEqual((a["success"], b["success"]), ("pass", "pass"))
+
+    def test_refused_load_and_call_of_one_id_count_once_unreadable_load_not_measured(self) -> None:
+        wrong, mem = "trusty-memory__memory_save", "trusty-memory__memory_note"
+        no_such = f"<tool_use_error>Error: No such tool available: mcp__{wrong}</tool_use_error>"
+        load, tcall = "mcp__tool-proxy__tool_load", "mcp__tool-proxy__tool_call"
+        turns_b = Cells.tool_turn(load, "t1", True) + Cells.tool_turn(tcall, "t2", True)
+        turns_b += Cells.tool_turn(load, "t3") + Cells.tool_turn(tcall, "t4")
+        unknown_call = rec(method="tools/call", kind="call_through", tool="tool_call", id=wrong, is_error=True)
+        a, b = self.pair_w2(
+            Cells.tool_turn(f"mcp__{wrong}", "t1", True, no_such) + Cells.tool_turn(MEMORY, "t2"),
+            turns_b,
+            [self.load(wrong, False), unknown_call, self.load(mem, True), self.call(mem)],
+        )
+        self.assertEqual((a["tool_choice_errors"], b["tool_choice_errors"]), (1, 1))
+        _, b = self.pair_w2([], [], [self.load(wrong, False, is_error=None), self.load(mem, True), self.call(mem)])
+        self.assertEqual(b["tool_choice_errors"], "not measured")
+
     def test_w3_needs_search_evidence_and_accepts_path_forms(self) -> None:
         c = self.cells()
         self.c2(c, "c2w3a", Cells.tool_turn(MEMORY, "t1"), st.MARKER_FILE)  # right name, no search call
