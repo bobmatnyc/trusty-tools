@@ -1107,3 +1107,7 @@ mod cargo_record_tests;
 // #12262, #12278: the trusty-summarizer archive path, incl. the clean-HOME check.
 #[cfg(test)]
 pub(crate) mod summarizer_release_tests;
+
+// #13675: release.yml's trusty-browser block against the installer.
+#[cfg(test)]
+mod browser_release_tests;
