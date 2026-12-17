@@ -551,7 +551,8 @@ impl Ops for Calls {
     }
 }
 
-/// `cutover` refuses on the failing row, names it, and stops nothing.
+/// `cutover` refuses on the failing row, names it and both evidence lists
+/// (#13660), and stops nothing.
 #[test]
 fn cutover_refuses_a_failing_step_row() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -567,6 +568,13 @@ fn cutover_refuses_a_failing_step_row() -> TestResult {
     assert!(
         matches!(e, SchedError::Cutover(ref m)
             if m.contains("parity below") && m.contains("per-step rows failing: B state dream")),
+        "{e}"
+    );
+    // #13660: the refusal carries the same two lists as a pass.
+    assert!(
+        matches!(e, SchedError::Cutover(ref m)
+            if m.contains("; state evidence only (its B row gates the step): ")
+                && m.contains("; no gate evidence (not in the gate): ")),
         "{e}"
     );
     assert!(ops.0.lock().map_err(|e| e.to_string())?.is_empty());

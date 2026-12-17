@@ -223,9 +223,11 @@ pub fn cutover(
             } else {
                 format!("; per-step rows failing: {}", failing.join(", "))
             };
+            // #13660: a refusal names the steps the gate cannot see, as a pass does.
+            let lists = parity_step::evidence_lists(&rep.steps, th);
             return Err(SchedError::Cutover(format!(
                 "parity below the threshold ({} cycles of {} needed, alerts {:.1}% and wakes {:.1}% \
-                 matched of {:.1}% needed{steps}); pass --force to override",
+                 matched of {:.1}% needed{steps}; {lists}); pass --force to override",
                 rep.cycles,
                 th.min_cycles,
                 rep.alert_pct(),
