@@ -45,7 +45,8 @@ pub const RETRY_FROM_FLEET: &str = "tm fleet init --no-launch";
 pub const RETRY_FROM_CONTENT: &str = "tm content update && tm install && tm fleet init --no-launch";
 
 /// The retry when `tm install` could not build or register trusty-browser.
-pub const RETRY_BROWSER_BUILD: &str = "tm install";
+/// #13504: only the opt-in flag builds it.
+pub const RETRY_BROWSER_BUILD: &str = "tm install --install-mcp-servers";
 
 /// The retry when `tm` built trusty-browser but could not sign it.
 pub const RETRY_BROWSER_SIGN: &str = "tctl sign trusty-browser";
@@ -77,6 +78,12 @@ const BROWSER_ROW_FAILED: [&str; 2] = ["skipped: ", "registration FAILED"];
 /// What a skipped [`BROWSER_ROW`] says when the host has no cargo
 /// (`auto_setup`'s `Install::Missing`). #12894: a skip, not a failure.
 const BROWSER_ROW_NO_CARGO: [&str; 2] = ["no `cargo` on PATH", "no cargo on PATH"];
+
+/// What a skipped [`BROWSER_ROW`] says when tm built nothing because nobody
+/// asked (#13504: `tm install` without `--install-mcp-servers`, or
+/// `tm fleet init --no-launch`). A skip, not a failure. Pinned by trusty-mpm's
+/// `tm_install_runs_cargo_install_only_with_the_flag_13504`.
+const BROWSER_ROW_OPT_IN: &str = "skipped: cargo install not run";
 
 /// What a [`BROWSER_ROW`] says when this run built the browser
 /// (`Install::Installed`); tm signs only such a browser.
@@ -170,9 +177,12 @@ fn command_line(program: &Path, args: &[&str]) -> String {
 /// retry, and is not `ok`, unless fleet init's own row shows it rebuilt the
 /// browser; fleet init's failure is named before `tm install`'s (#12443 ruling
 /// 05:00Z). A browser part tm skipped for want of cargo is a `Skipped` info
-/// line and stays `ok` (#12894). Never panics.
+/// line and stays `ok` (#12894), as is one tm skipped because the build was
+/// not asked for (#13504). Never panics.
 /// Test: `fleet_init_step_tests.rs`,
-/// `no_cargo_skips_the_browser_as_info_and_keeps_the_step_ok_12894`.
+/// `no_cargo_skips_the_browser_as_info_and_keeps_the_step_ok_12894`,
+/// `an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504`,
+/// `browser_retries_name_the_opt_in_flag_and_a_build_failure_still_fails_13504`.
 pub fn run_if_mpm_placed(
     placed: &[(String, PathBuf)],
     content: Option<&ContentStepOutcome>,
@@ -246,12 +256,13 @@ pub(crate) fn run_step(
     // #12443 ruling 05:00Z: a browser failure from either run stands unless
     // fleet init rebuilt the browser itself; fleet init's own failure wins.
     // #12894: a no-cargo skip ranks below every failure, so it never hides one.
+    // #13504: an opt-in skip ranks with the no-cargo skip.
     let part = match (init_browser, install_browser) {
         (Browser::Failed(why, again), _) => Some((why, Some(again), &init.command)),
         (Browser::Rebuilt, _) => None,
         (_, Browser::Failed(why, again)) => Some((why, Some(again), &install.command)),
-        (Browser::NoCargo(why), _) => Some((why, None, &init.command)),
-        (_, Browser::NoCargo(why)) => Some((why, None, &install.command)),
+        (Browser::NoCargo(why) | Browser::OptIn(why), _) => Some((why, None, &init.command)),
+        (_, Browser::NoCargo(why) | Browser::OptIn(why)) => Some((why, None, &install.command)),
         _ => None,
     };
     let browser = part.map(|(why, again, from)| browser_line(why, again, from));
@@ -287,13 +298,21 @@ fn browser_line(
             ),
         ),
         // #12894: no cargo is not an error; name what adds the browser later.
-        None => (
-            SetupStatus::Skipped,
-            format!(
-                "{LINE_PREFIX} trusty-browser skipped (optional: {why}); the Architect is set \
-                 up — install Rust, then run `{RETRY_BROWSER_BUILD}` to add the browser"
-            ),
-        ),
+        // #13504: an opt-in skip has cargo, so it needs no Rust advice.
+        None => {
+            let rust = if why.contains(BROWSER_ROW_OPT_IN) {
+                ""
+            } else {
+                "install Rust, then "
+            };
+            (
+                SetupStatus::Skipped,
+                format!(
+                    "{LINE_PREFIX} trusty-browser skipped (optional: {why}); the Architect is \
+                     set up — {rust}run `{RETRY_BROWSER_BUILD}` to add the browser"
+                ),
+            )
+        }
     };
     let line = SetupLine {
         command: from.to_owned(),
@@ -437,6 +456,9 @@ enum Browser {
     /// #12894: the host has no cargo, so tm skipped the optional build; tm's
     /// own line.
     NoCargo(String),
+    /// #13504: tm built nothing because the build was not asked for; tm's
+    /// own line.
+    OptIn(String),
 }
 
 /// Reads the trusty-browser part out of one `tm` run (#12443 ruling 03:43Z).
@@ -444,12 +466,14 @@ enum Browser {
 /// What: the sign error on stderr is `Failed` with [`RETRY_BROWSER_SIGN`]; a
 /// [`BROWSER_ROW`] on stdout naming a failed build or registration is `Failed`
 /// with [`RETRY_BROWSER_BUILD`], unless it names [`BROWSER_ROW_NO_CARGO`],
-/// which is `NoCargo` (#12894); a row saying [`BROWSER_ROW_REBUILT`] is
+/// which is `NoCargo` (#12894), or [`BROWSER_ROW_OPT_IN`], which is `OptIn`
+/// (#13504); a row saying [`BROWSER_ROW_REBUILT`] is
 /// `Rebuilt`; other rows are `Present`; no row is `Silent`.
 /// Test: `a_browser_build_failure_fails_the_step_and_the_architect_is_still_set_up`,
 /// `a_browser_sign_failure_still_sets_up_the_architect`,
 /// `no_browser_warn_when_the_browser_ended_up_set_up`,
-/// `an_unsigned_browser_that_fleet_init_found_present_fails_the_install`.
+/// `an_unsigned_browser_that_fleet_init_found_present_fails_the_install`,
+/// `an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504`.
 fn browser_part(out: &RunOutput) -> Browser {
     if let Some(l) = out
         .stderr
@@ -473,6 +497,8 @@ fn browser_part(out: &RunOutput) -> Browser {
         Some(l) if BROWSER_ROW_NO_CARGO.iter().any(|m| l.contains(m)) => {
             Browser::NoCargo((*l).to_owned())
         }
+        // #13504: exact marker only; a failed build after an opt-in stays `Failed`.
+        Some(l) if l.contains(BROWSER_ROW_OPT_IN) => Browser::OptIn((*l).to_owned()),
         Some(l) => Browser::Failed((*l).to_owned(), RETRY_BROWSER_BUILD),
         None if rows.is_empty() => Browser::Silent,
         None if rows.iter().any(|l| l.contains(BROWSER_ROW_REBUILT)) => Browser::Rebuilt,

@@ -131,8 +131,10 @@ pub(crate) async fn run(action: FleetAction) -> anyhow::Result<()> {
             }
             print!("{}", report.render());
             // See G0b auto-setup: reports its own failures; #11587: only a
-            // failed trusty-browser sign fails init.
-            let signing = crate::commands::auto_setup::run_and_print();
+            // failed trusty-browser sign fails init. #13504: `--no-launch`
+            // runs no `cargo install`.
+            use crate::commands::auto_setup::{CargoInstall, run_and_print};
+            let signing = run_and_print(CargoInstall::for_fleet_init(!no_launch));
             init_verdict(&report, signing)
         }
         FleetAction::Status { dir, json, session } => {
