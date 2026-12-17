@@ -632,6 +632,132 @@ async fn m006_skips_a_file_whose_current_rows_are_not_all_stored() {
     assert_eq!(stored(&fx), before, "every row is kept");
 }
 
+/// The per-row rule: a file whose other current chunk was never stored
+/// still loses the stale row that overlaps a stored current sibling.
+#[tokio::test]
+#[serial_test::parallel]
+async fn m006_drops_a_stale_row_when_another_current_chunk_is_unstored() {
+    let content = format!("{}fn beta() {{\n    2\n}}\n", shifted_fn(2));
+    let fx = fixture(
+        "unstored",
+        Some(WINDOW),
+        &[("src/two.rs", content.as_str())],
+    );
+    let (_, current) = outputs(&fx, "src/two.rs").await;
+    let alpha = current
+        .iter()
+        .find(|c| c.function_name.as_deref() == Some("alpha"))
+        .expect("alpha chunk")
+        .clone();
+    assert!(
+        current
+            .iter()
+            .any(|c| c.function_name.as_deref() == Some("beta")),
+        "precondition: beta is a current chunk"
+    );
+    let old = at_span(&alpha, 1, 3);
+    let old_id = old.id.clone();
+    // beta's current row is never stored.
+    seed(&fx, vec![old, alpha.clone()]).await;
+
+    let report = M006DropSupersededChunks
+        .run_with_switch(&fx.handle, true)
+        .await
+        .expect("M006");
+
+    assert_eq!(report.rows_planned, 1);
+    let held = stored(&fx);
+    assert!(!held.contains(&old_id), "the stale alpha span is deleted");
+    assert!(held.contains(&alpha.id), "the current alpha row stays");
+    assert!(!fx.store.contains(&old_id).await);
+}
+
+/// A failed snapshot save keeps schema 5 and the marker; the retry in the
+/// same process drops no new vector but must still save the snapshot
+/// before it stamps 6.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6() {
+    let (fx, parent, windows) = parent_beside_windows("save-fail").await;
+    let id = fx.handle.id.to_string();
+    super::prune::TEST_FAIL_M006_SAVE
+        .lock()
+        .expect("seam")
+        .push(id.clone());
+    let failed = run_migrations(&fx.handle, &MigrationRegistry::new()).await;
+    super::prune::TEST_FAIL_M006_SAVE
+        .lock()
+        .expect("seam")
+        .retain(|x| *x != id);
+
+    assert!(failed.is_err(), "the failed save must fail the chain");
+    assert_eq!(fx.handle.read_schema_version().await.expect("version"), 5);
+    assert!(fx.corpus.read_m006_plan_sync().expect("plan").is_some());
+
+    run_migrations(&fx.handle, &MigrationRegistry::new())
+        .await
+        .expect("the retry finishes the pass");
+    assert_eq!(
+        fx.handle.read_schema_version().await.expect("version"),
+        CURRENT_SCHEMA_VERSION
+    );
+    let path = crate::core::migration::m005::resolve_hnsw_path(&fx.handle)
+        .await
+        .expect("snapshot path");
+    let on_disk = UsearchStore::load_from(&path)
+        .await
+        .expect("load snapshot")
+        .expect("the retry wrote the snapshot");
+    assert!(!on_disk.contains(&parent).await, "snapshot keeps {parent}");
+    for w in &windows {
+        assert!(on_disk.contains(w).await, "snapshot lost window {w}");
+    }
+}
+
+/// AC4: a pass stopped after the first file's redb delete resumes and
+/// finishes both files.
+#[tokio::test]
+#[serial_test::parallel]
+async fn m006_resumes_after_a_crash_between_two_files_deletes() {
+    let a = long_fn("first_long");
+    let b = long_fn("second_long");
+    let fx = fixture(
+        "two-files",
+        Some(WINDOW),
+        &[("src/a.rs", a.as_str()), ("src/b.rs", b.as_str())],
+    );
+    let mut parents = Vec::new();
+    let mut rows = Vec::new();
+    let mut current = HashSet::new();
+    for path in ["src/a.rs", "src/b.rs"] {
+        let (whole, windows) = outputs(&fx, path).await;
+        parents.push(whole[0].id.clone());
+        current.extend(ids(&windows));
+        rows.extend(whole);
+        rows.extend(windows);
+    }
+    seed(&fx, rows).await;
+    let corpus = Arc::clone(&fx.corpus);
+    let (plan, _) = build_plan(&fx.handle, &corpus, true).await.expect("plan");
+    assert_eq!(plan.stale_count(), 2);
+    plan.store(&corpus).await.expect("store plan");
+    // The crash: the first file's delete committed, the second's did not.
+    corpus
+        .delete_chunks(&[parents[0].clone()])
+        .expect("redb delete");
+
+    M006DropSupersededChunks
+        .run_with_switch(&fx.handle, true)
+        .await
+        .expect("resume");
+
+    assert_eq!(stored(&fx), current);
+    for p in &parents {
+        assert!(!fx.store.contains(p).await, "vector kept for {p}");
+    }
+    assert!(corpus.read_m006_plan_sync().expect("plan").is_none());
+}
+
 /// A file edited between the plan and the delete keeps its rows; its own
 /// re-index replaces them.
 #[tokio::test]

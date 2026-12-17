@@ -24,6 +24,12 @@ use super::{content_hash, M006Report, BATCH_SIZE};
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
 
+/// #12402: test-only fault seam. The M006 snapshot save fails for each index
+/// id listed here.
+#[cfg(test)]
+pub(super) static TEST_FAIL_M006_SAVE: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
 /// Phase B: carry out `plan` on `index` (#12402).
 ///
 /// What: a file whose content no longer hashes to the plan's value was
@@ -117,6 +123,13 @@ async fn finish_stores(
     if report.vectors_dropped > 0 {
         if let Err(e) = indexer.compact_vector_store().await {
             tracing::warn!(index_id = %index.id, "M006: graph compaction failed ({e:#})");
+        }
+        #[cfg(test)]
+        if TEST_FAIL_M006_SAVE
+            .lock()
+            .is_ok_and(|f| f.contains(&index.id.to_string()))
+        {
+            anyhow::bail!("injected M006 snapshot save failure (#12402 test seam)");
         }
         indexer
             .save_vector_store(hnsw_path)
