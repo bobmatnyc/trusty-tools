@@ -121,6 +121,59 @@ pub(crate) fn has_shell_pattern(word: &str) -> bool {
     word.contains(['$', '`', '*', '?', '[', '{'])
 }
 
+/// A `${…}` expansion the guard reads as its variable (#13033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Param<'a> {
+    /// The variable name.
+    pub(crate) name: &'a str,
+    /// The default word of `${NAME-word}` or `${NAME:-word}`.
+    pub(crate) default: Option<&'a str>,
+    /// The bytes the expansion takes after `${`, its closing `}` included.
+    pub(crate) len: usize,
+}
+
+/// The [`Param`] that `text`, which follows a `${`, opens, or `None`.
+///
+/// Why (#13033): `"${D:?}/x"` was read as any text, so it could spell every
+/// trust-anchor name, while `"${D}/x"` passed.
+/// What: `${NAME}`, `${NAME?msg}` and `${NAME:?msg}` expand to the value of
+/// `NAME` or stop the shell, so they read as `NAME`. `${NAME-word}` and
+/// `${NAME:-word}` expand to the value of `NAME` or to `word`, so they carry
+/// `word` as a default. Every other form, and an unclosed one, is `None`.
+/// Nested braces in the word are counted.
+/// Test: `a_required_variable_target_gets_the_plain_variable_verdict_13033`,
+/// `a_defaulted_variable_target_gets_the_plain_variable_verdict_13033`.
+pub(crate) fn braced_param(text: &str) -> Option<Param<'_>> {
+    let mut depth = 1usize;
+    let close = text.char_indices().find_map(|(i, c)| {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(i)
+    })?;
+    let body = &text[..close];
+    let end = body
+        .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+        .unwrap_or(body.len());
+    let name = &body[..end];
+    if !name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let op = &body[end..];
+    let default = if op.is_empty() || op.starts_with('?') || op.starts_with(":?") {
+        None
+    } else {
+        Some(op.strip_prefix(":-").or_else(|| op.strip_prefix('-'))?)
+    };
+    Some(Param {
+        name,
+        default,
+        len: close + 1,
+    })
+}
+
 /// A raw redirect word with its quotes removed, when it lexes to one word.
 /// The redirect scan hands back the word as written (`"$HOME/x"`).
 pub(crate) fn dequote(word: &str) -> String {

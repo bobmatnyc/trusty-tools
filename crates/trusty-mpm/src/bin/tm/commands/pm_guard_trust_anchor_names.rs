@@ -31,7 +31,7 @@ use trusty_mpm::core::architect_launch::ARCHITECT_EXT;
 use trusty_mpm::core::architect_session::SESSION_EXT;
 
 use crate::commands::env_file_grant::GRANT_EXT;
-use crate::commands::pm_guard_trust_anchor_paths::{eq_fold, fold_case};
+use crate::commands::pm_guard_trust_anchor_paths::{braced_param, eq_fold, fold_case};
 
 use super::{Anchors, is_json};
 
@@ -97,10 +97,13 @@ impl Anchors {
     /// which is the home, and a `.` before the last segment name nothing); one
     /// plain variable names nothing; any other pattern is matched against every
     /// anchor component name, folded as APFS compares names, and its literal
-    /// tail is checked for a protected extension.
+    /// tail is checked for a protected extension. #13033: `${NAME:?}` and
+    /// `${NAME:-word}` are one plain variable; the default word is judged as a
+    /// write reading of its own (`assigned_dest.rs`).
     /// Residual: a variable holding an anchor path passes.
     /// Test: `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`,
-    /// `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`.
+    /// `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
+    /// `a_required_variable_target_gets_the_plain_variable_verdict_13033`.
     pub(super) fn could_be_unplaced(&self, spelling: &str) -> bool {
         if self.table_names.is_some() {
             return self.could_be(spelling);
@@ -244,7 +247,8 @@ pub(super) enum Tok {
     Many,
     /// `?` or a `[...]` class: any one character.
     One,
-    /// `$NAME` or `${NAME}`: any text, or no name at all when alone.
+    /// `$NAME`, `${NAME}`, `${NAME:?}` or `${NAME:-word}` (#13033): any
+    /// text, or no name at all when alone.
     Var,
 }
 
@@ -283,8 +287,10 @@ pub(super) fn tokens(word: &str) -> Vec<Tok> {
             '$' => match chars.get(i) {
                 Some('{') => {
                     let end = close(&chars, i + 1, '{', '}');
-                    // A closing `}` sits after the `{` at `i`, so the slice holds.
-                    let plain = chars[end - 1] == '}' && is_ident(&chars[i + 1..end - 1]);
+                    // #13033: `${NAME:?}` and `${NAME:-word}` read as `NAME`;
+                    // the default word is a reading of its own (`assigned_dest.rs`).
+                    let rest: String = chars[i + 1..].iter().collect();
+                    let plain = braced_param(&rest).is_some();
                     i = end;
                     if plain { Tok::Var } else { Tok::Many }
                 }
@@ -330,14 +336,6 @@ pub(super) fn close(chars: &[char], mut i: usize, open: char, shut: char) -> usi
         }
     }
     i
-}
-
-/// Whether `chars` is a shell variable name.
-fn is_ident(chars: &[char]) -> bool {
-    chars
-        .first()
-        .is_some_and(|&c| c == '_' || c.is_ascii_alphabetic())
-        && chars.iter().all(|&c| c == '_' || c.is_ascii_alphanumeric())
 }
 
 /// Whether `pattern` matches all of `name`, letters compared ASCII
