@@ -327,3 +327,62 @@ fn production_views_annotate_with_the_token_ledger() {
     let tokens = &out[0]["data"]["movement"]["tokens"];
     assert!(tokens.is_object(), "movement.tokens: {tokens}");
 }
+
+#[test]
+fn production_views_fill_unattr_pct_from_the_registry() {
+    // #13676: the registry maps two Claude sessions to `tm-alpha`; one turn
+    // of each, one attributed and one not, so the item on `tm-alpha` reads
+    // `unattr_pct` 50 as the Python server does. Before #13676 the shares
+    // were empty and `unattr_pct` was always null.
+    use crate::clock::{Clock, FakeClock};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+
+    const NOW: f64 = 1_795_176_000.0; // 2026-11-20T12:00:00Z
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (co, store) = checkout(dir.path());
+    let cfg = dir.path().join(".trusty-tools/trusty-mpm/claude-config");
+    let proj = cfg.join("projects").join("proj");
+    std::fs::create_dir_all(&proj).expect("transcript tree");
+    let turn = |id: &str| {
+        json!({"type": "assistant", "timestamp": "2026-11-20T11:55:00Z",
+               "message": {"id": id, "usage": {"input_tokens": 10, "output_tokens": 5}}})
+    };
+    let prompt = json!({"type": "user", "timestamp": "2026-11-20T11:50:00Z",
+                        "message": {"content": "Task: zz-T09"}});
+    std::fs::write(
+        proj.join("sess1.jsonl"),
+        format!("{prompt}\n{}\n", turn("m1")),
+    )
+    .expect("sess1");
+    std::fs::write(proj.join("sess2.jsonl"), format!("{}\n", turn("m2"))).expect("sess2");
+    let reg = cfg.join("sessions");
+    std::fs::create_dir_all(&reg).expect("registry");
+    for sid in ["sess1", "sess2"] {
+        let entry = json!({"sessionId": sid, "tmux": "tm-alpha:0.1"});
+        std::fs::write(reg.join(format!("{sid}.json")), entry.to_string()).expect("entry");
+    }
+    let env = env_for(dir.path());
+    let opts = ServeOptions::from_checkout(&co, &store, 7890, &*env).expect("options");
+    let mut src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
+    let clock = Arc::new(FakeClock::new(NOW));
+    let shared: Arc<dyn Clock + Send + Sync> = clock.clone();
+    src.clock = shared;
+    let views = production_views(&opts, src).expect("production views");
+    let list = r#"[{"id": "T01", "version": 1, "data": {"kind": "task", "status": "open", "title": "synthetic", "session": "tm-alpha"}}]"#;
+    // The refresher thread fills the ledger; past the 60 s share cache
+    // (the fake clock) the next annotate folds the filled ledger.
+    let mut pct = Value::Null;
+    for _ in 0..100 {
+        let out: Value =
+            serde_json::from_str(&views.annotate_items(list.to_owned()).expect("annotate"))
+                .expect("json list");
+        pct = out[0]["data"]["movement"]["tokens"]["unattr_pct"].clone();
+        if !pct.is_null() {
+            break;
+        }
+        clock.sleep(Duration::from_secs(61));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(pct, json!(50), "movement.tokens.unattr_pct of tm-alpha");
+}
