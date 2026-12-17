@@ -225,9 +225,24 @@ pub(crate) fn tmux(environ: &[(String, String)], args: &[&str]) -> Option<Ran> {
     run_child(&argv, None, environ, Some(crate::tmux::TMUX_TIMEOUT)).ok()
 }
 
+/// Why: `trusty-architect-il` takes the program name first, so a bare sibling
+/// path fails with its usage line (#13693; #12294 fixed the dashboard sync the same way).
+/// What: the default `datg` argv for a binary at `exe`: the sibling
+/// `trusty-architect-il` followed by `datg`; empty when `exe` has no parent.
+/// `DATG_CMD` overrides still replace this whole argv at the consumer.
+/// Test: `il_datg_default_names_the_datg_program`.
+pub fn il_datg_default(exe: Option<&Path>) -> Vec<String> {
+    exe.and_then(Path::parent).map_or_else(Vec::new, |d| {
+        vec![
+            d.join("trusty-architect-il").to_string_lossy().into_owned(),
+            "datg".to_owned(),
+        ]
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{grant_config, run_child};
+    use super::{grant_config, il_datg_default, run_child};
     use std::time::{Duration, Instant};
 
     fn path_env() -> Vec<(String, String)> {
@@ -359,5 +374,16 @@ mod tests {
             ))
         );
         assert_eq!(grant_config(&|_: &str| None), None);
+    }
+
+    /// #13693: the il-jobs and session defaults name the `datg` program.
+    #[test]
+    fn il_datg_default_names_the_datg_program() {
+        let exe = std::path::Path::new("/b/trusty-architect-session");
+        assert_eq!(
+            il_datg_default(Some(exe)),
+            ["/b/trusty-architect-il", "datg"]
+        );
+        assert!(il_datg_default(None).is_empty());
     }
 }
