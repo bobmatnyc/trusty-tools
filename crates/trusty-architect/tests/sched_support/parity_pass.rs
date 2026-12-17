@@ -27,7 +27,7 @@ pub const INTERVAL: i64 = 60;
 pub fn step_kinds() -> Vec<&'static str> {
     STEP_KINDS
         .iter()
-        .filter(|(s, k, _)| attribute(k) == Attribution::Step(*s))
+        .filter(|(s, k, _)| attribute(k) == Attribution::Step(s))
         .map(|(_, k, _)| *k)
         .collect()
 }
