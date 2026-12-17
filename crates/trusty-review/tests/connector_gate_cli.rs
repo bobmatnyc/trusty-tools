@@ -1,18 +1,19 @@
 //! CLI test (#13701): with no model connector, the reviewing commands refuse
 //! locally and `status` says how to configure one.
 //!
-//! Why: the owner ruling is that review stays off — no search, GitHub or model
-//! request — until the user sets `OPENROUTER_API_KEY` or selects Bedrock with
-//! `TRUSTY_REVIEW_PROVIDER=bedrock`. A unit test on the gate cannot show the
-//! binary wires it in ahead of every client.
+//! Why: the owner ruling is that review stays off until the user sets
+//! `OPENROUTER_API_KEY` or selects Bedrock with `TRUSTY_REVIEW_PROVIDER=bedrock`.
+//! A unit test on the gate cannot show the binary wires it in.
 //! What: runs the built binary with a cleared environment and an empty HOME.
-//! `run`, `compare` and `webhook-listen` must exit 1 with the status naming
-//! both ways to configure. `run` must not print its posting banner, which is
-//! the first thing `cmd_run` does, so no client was built. Proxy variables
-//! point at a closed port, so any HTTP attempt could not succeed silently.
+//! `run`, `compare`, `report` and `webhook-listen` must exit 1 with the status
+//! naming both ways to configure. `run` must not print its posting banner, the
+//! first thing `cmd_run` does, which shows the gate fires before the command
+//! starts. `serve --stdio` must answer `initialize` and return the status for
+//! `tools/call review_pr`. These tests do not count outbound connections.
 //! Test: this file IS the test.
 
-use std::process::{Command, Output};
+use std::io::Write as _;
+use std::process::{Command, Output, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-review");
 
@@ -96,4 +97,61 @@ fn status_names_the_configured_connector() {
         assert!(stdout.contains(want), "{key}: {stdout}");
         assert!(!stdout.contains("sk-or-v1-13701"), "the key must not print");
     }
+}
+
+#[test]
+fn report_without_a_connector_exits_non_zero_naming_both_ways() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manifest = dir.path().join("m.toml");
+    std::fs::write(
+        &manifest,
+        "[report]\ntitle = \"T\"\n\n[[repositories]]\nname = \"A\"\npath = \"/x\"\n",
+    )
+    .expect("manifest");
+    let path = manifest.to_str().expect("utf8 path");
+    let out = run_clean(&["report", "--manifest", path], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
+    assert_names_both_ways(&stderr);
+}
+
+#[test]
+fn serve_stdio_answers_initialize_and_refuses_review_pr() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut child = Command::new(BIN)
+        .args(["serve", "--stdio"])
+        .env_clear()
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("RUST_LOG", "off")
+        .current_dir(home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn serve --stdio");
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"review_pr","arguments":{"owner":"o","repo":"r","pr":1}}}"#;
+        writeln!(stdin, "{init}\n{call}").expect("write requests");
+    } // stdin closed: the loop answers both lines, then exits on EOF.
+    let out = child.wait_with_output().expect("serve output");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let replies: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("JSON-RPC line"))
+        .collect();
+    assert_eq!(replies.len(), 2, "stdout:\n{stdout}");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "trusty-review");
+    let message = replies[1]["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("no model connector"), "{}", replies[1]);
+    assert!(
+        message.contains("TRUSTY_REVIEW_PROVIDER=bedrock"),
+        "{}",
+        replies[1]
+    );
 }

@@ -33,6 +33,92 @@ fn no_key_and_no_explicit_bedrock_resolves_none() {
     assert_eq!(resolve_connector(&fireworks_no_key), None);
 }
 
+/// #13701: an explicit Fireworks selection with its key is a connector, and
+/// every role then defaults to Fireworks, none to Bedrock (HIGH-2).
+#[test]
+fn explicit_fireworks_with_its_key_is_the_connector_for_every_role() {
+    let inputs = ConnectorInputs {
+        fireworks_api_key: "fw-13701",
+        explicit_provider: Some(Provider::Fireworks),
+        ..ConnectorInputs::default()
+    };
+    assert_eq!(resolve_connector(&inputs), Some(Connector::Fireworks));
+    let file = FileModels {
+        reviewer: Some(RoleConfigOverride {
+            provider: Some("fireworks".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let env = RoleEnv {
+        fireworks_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    for role in [&roles.reviewer, &roles.verifier, &roles.summarizer] {
+        assert_eq!(role.provider, Provider::Fireworks);
+    }
+}
+
+/// HIGH-2 (#13701): with only an OpenRouter key and one role set explicitly,
+/// no role lands on the placeholder Bedrock.
+#[test]
+fn openrouter_connector_keeps_every_role_off_bedrock() {
+    let file = FileModels {
+        reviewer: Some(RoleConfigOverride {
+            provider: Some("openrouter".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let env = RoleEnv {
+        openrouter_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    for (name, role) in [
+        ("reviewer", &roles.reviewer),
+        ("verifier", &roles.verifier),
+        ("summarizer", &roles.summarizer),
+    ] {
+        assert_eq!(role.provider, Provider::OpenRouter, "{name}");
+    }
+}
+
+/// HIGH-2 (#13701): an explicit Bedrock on one role moves the other roles
+/// only because it makes Bedrock the connector; an explicit OpenRouter on a
+/// higher layer keeps the connector OpenRouter and the other roles with it.
+#[test]
+fn explicit_bedrock_on_one_role_moves_others_only_as_the_connector() {
+    let verifier_bedrock = FileModels {
+        verifier: Some(RoleConfigOverride {
+            provider: Some("bedrock".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // Bedrock is the connector: every role defaults to it.
+    let roles = RoleModels::resolve(None, &RoleEnv::default(), Some(&verifier_bedrock));
+    assert_eq!(roles.reviewer.provider, Provider::Bedrock);
+    assert_eq!(roles.summarizer.provider, Provider::Bedrock);
+
+    // `--provider openrouter` with the key: the connector is OpenRouter and
+    // the CLI layer outranks the verifier's file-layer Bedrock.
+    let cli = RoleCliOverrides {
+        provider: Some("openrouter".to_string()),
+        ..Default::default()
+    };
+    let env = RoleEnv {
+        openrouter_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(Some(&cli), &env, Some(&verifier_bedrock));
+    assert_eq!(roles.explicit_provider, Some(Provider::OpenRouter));
+    for role in [&roles.reviewer, &roles.verifier, &roles.summarizer] {
+        assert_ne!(role.provider, Provider::Bedrock);
+    }
+}
+
 /// AC1: the provider factory is never reached without a connector.
 #[test]
 fn factory_is_never_called_without_a_connector() {

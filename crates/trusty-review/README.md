@@ -68,16 +68,21 @@ Homebrew provides:
 > prints the resolved posting mode before doing any work.
 >
 > **Model connector (required, #13701):** trusty-review is off until you
-> configure one. With none, `run`, `compare`, `calibrate` and `webhook-listen`
-> exit 1 before any search, GitHub or model call, and the MCP tools return a
+> configure one. With none, `run`, `compare`, `calibrate`, `report` and
+> `webhook-listen` exit 1 before any search, GitHub or model call, and the MCP tools return a
 > "not configured" error. Configure one of:
 >
 > - **OpenRouter:** `export OPENROUTER_API_KEY=<key>`.
 > - **AWS Bedrock:** `export TRUSTY_REVIEW_PROVIDER=bedrock` (the canonical
->   opt-in; `provider = "bedrock"` under `[models.reviewer]` in the config file
->   or `--provider bedrock` select it too), plus AWS credentials for that
->   account. Ambient AWS credentials (`AWS_*`, `~/.aws`, an instance role)
->   alone do not turn review on.
+>   opt-in; `--provider bedrock`, a report manifest's `[inference].provider`,
+>   or `provider = "bedrock"` under `[models.reviewer]` in a file passed with
+>   `--config` select it too), plus AWS credentials for that account. Ambient
+>   AWS credentials (`AWS_*`, `~/.aws`, an instance role) alone do not turn
+>   review on. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set
+>   is honoured too.
+>
+> With a connector set, every role's default provider is that connector's:
+> an OpenRouter key alone moves every role to OpenRouter.
 >
 > `trusty-review status` prints the configured connector, or how to configure
 > one, and exits 1 when none is set.

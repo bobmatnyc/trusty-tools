@@ -165,13 +165,6 @@ impl RoleModels {
         file_models: Option<&FileModels>,
     ) -> Self {
         let manifest_provider = manifest.and_then(|m| m.provider.as_deref());
-        // #13701: the built-in provider follows the user's connector. With only
-        // an OpenRouter key set, Bedrock (ambient AWS) must not be the default.
-        let default_provider = if env.openrouter_key_present {
-            Provider::OpenRouter
-        } else {
-            Provider::Bedrock
-        };
         let explicit_provider = [
             cli_overrides.and_then(|c| c.provider.as_deref()),
             manifest_provider,
@@ -189,6 +182,15 @@ impl RoleModels {
         .into_iter()
         .flatten()
         .find_map(|s| s.parse::<Provider>().ok());
+        // #13701: every role's built-in provider is the connector's provider, so
+        // a role reaches Bedrock only when Bedrock is the connector or that role
+        // names it. With no connector, Bedrock is a placeholder never built.
+        let default_provider = super::connector::connector_from(
+            explicit_provider.as_ref(),
+            env.openrouter_key_present,
+            env.fireworks_key_present,
+        )
+        .map_or(Provider::Bedrock, super::connector::Connector::provider);
         let reviewer = resolve_role(
             cli_overrides.and_then(|c| c.reviewer_model.as_deref()),
             cli_overrides.and_then(|c| c.provider.as_deref()),
@@ -341,6 +343,9 @@ pub struct RoleEnv {
     /// #13701: `OPENROUTER_API_KEY` is set and non-blank. Makes OpenRouter the
     /// built-in provider; the key itself is never held here.
     pub openrouter_key_present: bool,
+    /// #13701: `FIREWORKS_API_KEY` is set and non-blank; with an explicit
+    /// `fireworks` it makes Fireworks every role's built-in provider.
+    pub fireworks_key_present: bool,
 }
 
 /// Per-role model ids a report manifest declares (#6135).
@@ -381,6 +386,8 @@ impl RoleEnv {
             provider: std::env::var("TRUSTY_REVIEW_PROVIDER").ok(),
             authorized_models: std::env::var("TRUSTY_REVIEW_AUTHORIZED_MODELS").ok(),
             openrouter_key_present: std::env::var(trusty_common::env_vars::ENV_OPENROUTER_API_KEY)
+                .is_ok_and(|k| !k.trim().is_empty()),
+            fireworks_key_present: std::env::var("FIREWORKS_API_KEY")
                 .is_ok_and(|k| !k.trim().is_empty()),
         }
     }

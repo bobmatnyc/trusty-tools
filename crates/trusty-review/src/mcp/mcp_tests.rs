@@ -515,7 +515,6 @@ async fn unconfigured_server_makes_zero_provider_requests() {
 
     let mut config = ReviewConfig::load(None);
     config.openrouter_api_key.clear();
-    config.fireworks_api_key.clear();
     config.role_models.explicit_provider = None;
 
     let calls = Arc::new(AtomicUsize::new(0));
@@ -543,7 +542,8 @@ async fn unconfigured_server_makes_zero_provider_requests() {
     );
 
     for tool in ["review_pr", "review_diff", "review_health"] {
-        let resp = dispatch_deferred(make_req(tool, json!({})), rx.clone()).await;
+        let params = json!({ "name": tool, "arguments": {} });
+        let resp = dispatch_deferred(make_req("tools/call", params), rx.clone()).await;
         let err = resp.error.expect("an unconfigured tool call must error");
         assert!(
             err.message.contains(NOT_CONFIGURED_MESSAGE),

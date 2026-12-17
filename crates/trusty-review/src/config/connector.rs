@@ -7,7 +7,7 @@
 //! What: [`resolve_connector`] maps the user's explicit settings to a
 //! [`Connector`] or `None`; [`require_connector`] runs a provider factory only
 //! when one resolves; [`status_report`] is the text `status`, `run`,
-//! `compare`, `webhook-listen` and the MCP tools print. Two connectors count:
+//! `compare`, `webhook-listen`, `report` and the MCP tools print. Two connectors count:
 //! a non-empty `OPENROUTER_API_KEY`, and an explicit Bedrock selection
 //! (`TRUSTY_REVIEW_PROVIDER=bedrock`, or the same `provider` key at the
 //! `--provider` / manifest / `[models.*].provider` layers). Ambient AWS
@@ -30,10 +30,10 @@ configured, so no review runs and no model provider is called.\n\
 Configure one of:\n  \
 - OpenRouter: export OPENROUTER_API_KEY=<key>   (keys: https://openrouter.ai/keys)\n  \
 - AWS Bedrock: export TRUSTY_REVIEW_PROVIDER=bedrock   (or provider = \"bedrock\" under \
-[models.reviewer] in the trusty-review config.toml), with AWS credentials for that account\n\
+[models.reviewer] in a file passed with --config), with AWS credentials for that account\n\
 Ambient AWS credentials alone do not turn review on. Check with: trusty-review status";
 
-/// A model connector the user configured (#13701).
+/// A model connector the user configured explicitly (#13701).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connector {
     /// `OPENROUTER_API_KEY` is set and non-blank.
@@ -95,20 +95,36 @@ impl std::error::Error for NotConfigured {}
 ///
 /// Why: #13701 — review runs only on a connector the user configured.
 /// What: an explicit `bedrock` selection is the Bedrock connector; an explicit
-/// `openrouter` / `fireworks` needs its key; with no explicit provider a
-/// non-blank OpenRouter key is the OpenRouter connector. Nothing else counts:
-/// no AWS variable, profile or instance role is read here.
+/// `fireworks` with its key is the Fireworks connector; otherwise a non-blank
+/// OpenRouter key is the OpenRouter connector. No AWS variable, profile or
+/// instance role is read here.
 /// Test: `connector_tests::no_key_and_no_explicit_bedrock_resolves_none`,
 /// `connector_tests::openrouter_key_resolves_openrouter`,
 /// `connector_tests::explicit_bedrock_resolves_bedrock`.
 pub fn resolve_connector(inputs: &ConnectorInputs<'_>) -> Option<Connector> {
-    let set = |key: &str| !key.trim().is_empty();
-    match &inputs.explicit_provider {
+    connector_from(
+        inputs.explicit_provider.as_ref(),
+        !inputs.openrouter_api_key.trim().is_empty(),
+        !inputs.fireworks_api_key.trim().is_empty(),
+    )
+}
+
+/// The connector rule on its two facts, shared with role resolution (#13701).
+///
+/// What: `Bedrock` when the explicit provider is `bedrock`; `Fireworks` when
+/// it is `fireworks` and that key is present; else `OpenRouter` when its key is
+/// present; else `None`.
+/// Test: `connector_tests::no_key_and_no_explicit_bedrock_resolves_none`,
+/// `connector_tests::explicit_bedrock_resolves_bedrock`.
+pub fn connector_from(
+    explicit_provider: Option<&Provider>,
+    openrouter_key_present: bool,
+    fireworks_key_present: bool,
+) -> Option<Connector> {
+    match explicit_provider {
         Some(Provider::Bedrock) => Some(Connector::Bedrock),
-        Some(Provider::Fireworks) => set(inputs.fireworks_api_key).then_some(Connector::Fireworks),
-        Some(Provider::OpenRouter) | None => {
-            set(inputs.openrouter_api_key).then_some(Connector::OpenRouter)
-        }
+        Some(Provider::Fireworks) if fireworks_key_present => Some(Connector::Fireworks),
+        _ => openrouter_key_present.then_some(Connector::OpenRouter),
     }
 }
 
