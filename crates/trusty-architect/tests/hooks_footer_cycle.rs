@@ -176,7 +176,11 @@ fn a_footer_error_on_the_tenth_turn_fails_open_and_retries() {
     let out = stop(d, &stdin, Some(&state), &broken);
     assert_eq!(out.stdout, "");
     assert_eq!(out.exit, 0);
-    assert!(matches!(out.error, Some(HookError::Footer(_))), "{:?}", out.error);
+    assert!(
+        matches!(out.error, Some(HookError::Footer(_))),
+        "{:?}",
+        out.error
+    );
     assert_eq!(count(&state), Some(EVERY - 1));
     let out = stop(d, &stdin, Some(&state), &ok_footer);
     let v: Value = serde_json::from_str(&out.stdout).expect("json");
@@ -226,7 +230,10 @@ fn stop_hook_active_and_subagents_are_silent() {
             "stop_hook_active",
             serde_json::json!({"transcript_path": path, "stop_hook_active": true}),
         ),
-        ("subagent", serde_json::json!({"transcript_path": path, "agent_id": "a1"})),
+        (
+            "subagent",
+            serde_json::json!({"transcript_path": path, "agent_id": "a1"}),
+        ),
     ] {
         let out = stop(d, &stdin.to_string(), Some(&state), &ok_footer);
         assert_silent(&out, what);

@@ -66,7 +66,10 @@ fn read(path: &Path) -> (u64, Option<String>) {
 }
 
 fn corrupt(path: &Path, why: &str) -> String {
-    format!("dash-footer-stop: {}: {why}; counter reset to 0", path.display())
+    format!(
+        "dash-footer-stop: {}: {why}; counter reset to 0",
+        path.display()
+    )
 }
 
 /// Writes `{"n": <n>}` through a temporary file and a rename.
