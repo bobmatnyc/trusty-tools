@@ -283,7 +283,7 @@ fn reader_follow_up_counts_the_retry_tokens() {
     .unwrap();
     let q = CASES[2].question;
     let got = reader
-        .follow_up(&doc, q, &[], &[root.clone()], FollowUpOptions::default())
+        .follow_up(&doc, q, &[], std::slice::from_ref(&root), FollowUpOptions::default())
         .unwrap();
     assert!(got.text.contains("APNIC"));
     assert_eq!(got.tokens_est, estimate_tokens(&got.text));
