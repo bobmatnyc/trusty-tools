@@ -23,7 +23,8 @@ pub use super::macos_signing::install_step::Attestation;
 pub const MEMBER: &str = super::stack::broker::BROWSER_MEMBER;
 
 /// The launchd label `trusty-browser install-service` owns.
-pub const LABEL: &str = "com.trusty.browser";
+// #13675: from the registry, never a literal (#4919 drift scan).
+pub const LABEL: &str = trusty_common::launchd_labels::BROWSER;
 
 /// The arguments tctl passes to `trusty-browser`.
 ///
