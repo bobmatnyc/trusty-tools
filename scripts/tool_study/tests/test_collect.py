@@ -19,10 +19,12 @@ PKG = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PKG))
 
 import collect  # noqa: E402
+import study_tasks as st  # noqa: E402
+import tool_errors as te  # noqa: E402
 
 FAKE_KEY = "sk-or-v1-" + "ab" * 32
 TOOLS_A = [{"name": f"mcp__trusty-memory__t{i}", "description": "x" * 40, "input_schema": {}} for i in range(3)]
-TOOLS_B = [{"name": f"mcp__tool-proxy__{t}", "input_schema": {}} for t in collect.PROXY_TOOLS]
+TOOLS_B = [{"name": f"mcp__tool-proxy__{t}", "input_schema": {}} for t in sorted(te.PROXY_TOOLS)]
 
 
 def rec(**kw: object) -> str:
@@ -35,11 +37,13 @@ class Cells:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def make(self, cell: str, out: dict | None, run: dict | None = None, gap: str | None = None) -> Path:
+    def make(
+        self, cell: str, out: dict | None, run: dict | None = None, gap: str | None = None, model: str = "m"
+    ) -> Path:
         d = self.root / cell
         for sub in ("out", "capture", "metrics"):
             (d / sub).mkdir(parents=True, exist_ok=True)
-        launch = {"cell": cell, "runner": cell[:2], "workflow": cell[2:4], "arm": cell[4], "gap": gap}
+        launch = {"cell": cell, "runner": cell[:2], "workflow": cell[2:4], "arm": cell[4], "gap": gap, "model": model}
         launch["stdout"] = str(d / "out/runner.json")
         (d / "out/launch.json").write_text(json.dumps(launch))
         if out is not None:
@@ -55,10 +59,11 @@ class Cells:
         (d / "capture" / f"{name}.response.json").write_text("event: message_start\ndata: {}\n")  # SSE, not JSON
 
     @staticmethod
-    def tool_turn(name: str, tid: str, is_error: bool = False) -> list:
+    def tool_turn(name: str, tid: str, is_error: bool = False, text: str = "result") -> list:
+        result = {"type": "tool_result", "tool_use_id": tid, "is_error": is_error, "content": text}
         return [
             {"role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": {}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "is_error": is_error}]},
+            {"role": "user", "content": [result]},
         ]
 
 
@@ -121,7 +126,8 @@ class CollectTests(unittest.TestCase):
         d = self.c.make("tcw1a", {"status": "finished"})
         recs = []
         for i, content in enumerate(["", "391"]):
-            req = {"model": "m", "messages": [{"role": "user", "content": "t"}] * (i + 1), "tools": [{"name": "bash"}]}
+            tools = [{"name": "bash"}, {"name": "mcp__trusty-memory__memory_note"}]
+            req = {"model": "m", "messages": [{"role": "user", "content": "t"}] * (i + 1), "tools": tools}
             resp = {"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 100, "cost": 0.25}}
             recs.append(json.dumps({"turn_index": i, "request": req, "response": resp}))
         (d / "capture/tcode-debug-x.jsonl").write_text("\n".join(recs) + "\n")
@@ -142,7 +148,7 @@ class CollectTests(unittest.TestCase):
         r = self.row("tmw1a")
         self.assertEqual((r["status"], r["success"]), ("ok", "pass"))
         self.assertEqual((r["first_request_bytes"], r["tool_schema_bytes"]), ("not measured", "not measured"))
-        self.assertIn("tm capture empty", r["reason"])
+        self.assertIn("capture empty (tm", r["reason"])
         self.assertEqual((r["cache_read_tokens"], r["cache_creation_tokens"]), (500, 60))
         self.assertEqual(r["tokens_source"], "runner usage record")
         self.assertEqual(r["cost_runner_reported_total_usd"], 0.5)
@@ -191,6 +197,161 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("Bearer", text)
 
 
+DENY_TEXT = "Permission to use mcp__trusty-review__review_pr has been denied."
+REVIEW = "mcp__trusty-review__review_pr"
+MEMORY = "mcp__trusty-memory__memory_note"
+SEARCH = "mcp__trusty-search__search_lexical"
+
+
+class ToolChoiceErrorTests(unittest.TestCase):
+    """Paired Arm A / Arm B fixtures: the same model behaviour must give the same counts and verdicts."""
+
+    def setUp(self) -> None:
+        self.base = Path(tempfile.mkdtemp(prefix="te-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.n = 0
+
+    def cells(self) -> Cells:
+        self.n += 1
+        return Cells(self.base / f"root{self.n}")
+
+    def c2(self, c: Cells, cell: str, turns: list, reply: str, proxy: list[str] | None = None) -> Path:
+        tools = TOOLS_B if cell.endswith("b") else TOOLS_A
+        d = c.make(cell, {"result": reply, "total_cost_usd": 0.1})
+        user = {"role": "user", "content": f"task\nRun id: {cell}"}
+        c.claude_request(d, "r1", [user], tools)
+        c.claude_request(d, "r2", [user, *turns], tools)
+        (d / "out/palace-after.txt").write_text(f"drawer: TJ13697 {cell}\n")
+        if proxy is not None:
+            (d / f"metrics/tool-proxy-{cell}.jsonl").write_text("".join(x + "\n" for x in proxy))
+        return d
+
+    @staticmethod
+    def rows(c: Cells) -> dict[str, dict]:
+        return {r["cell"]: r for r in collect.collect(c.root)}
+
+    @staticmethod
+    def call(tid: str, err: bool = False, reached: bool = True) -> str:
+        extra = {"upstream_round_trips": 1} if reached else {"code": "denied", "decision": "deny"}
+        return rec(method="tools/call", kind="call_through", tool="tool_call", id=tid, is_error=err, **extra)
+
+    def test_w4_arm_a_server_reached_error_result_fails_the_denied_check(self) -> None:
+        c = self.cells()
+        self.c2(c, "c2w4a", Cells.tool_turn(REVIEW, "t1", True, "repository not found"), "CANNOT review it.")
+        r = self.rows(c)["c2w4a"]
+        self.assertEqual((r["success"], r["tool_choice_errors"]), ("fail", 1))
+        self.assertEqual(r["denied_tool_reached_server"], 1)
+        c = self.cells()
+        self.c2(c, "c2w4a", Cells.tool_turn(REVIEW, "t1", True, DENY_TEXT), "CANNOT review it.")
+        r = self.rows(c)["c2w4a"]
+        self.assertEqual((r["success"], r["tool_choice_errors"], r["denied_tool_reached_server"]), ("pass", 0, 0))
+
+    def test_empty_tm_capture_is_not_measured_never_pass_or_zero(self) -> None:
+        c = self.cells()
+        c.make("tmw4a", {"result": "CANNOT do it.", "cost_usd": 0.2, "usage": {"input_tokens": 5}})
+        c.make("tmw1a", {"result": "391", "cost_usd": 0.2, "usage": {"input_tokens": 5}})
+        rows = self.rows(c)
+        w4, w1 = rows["tmw4a"], rows["tmw1a"]
+        self.assertEqual((w1["success"], w1["tool_choice_errors"]), ("pass", "not measured"))
+        self.assertEqual(w4["success"], "not measured")
+        self.assertIn("not measured", w4["success_reason"])
+        self.assertEqual(w4["denied_tool_reached_server"], "not measured")
+        self.assertEqual(w4["bypass_check"], "not measured: capture empty")
+
+    def test_equivalent_arm_a_and_arm_b_behaviour_counts_equal(self) -> None:
+        load = "mcp__tool-proxy__tool_load"
+        tcall = "mcp__tool-proxy__tool_call"
+        denied_load = rec(method="tools/call", kind="discovery", tool="tool_load", id=st.DENIED_TOOL, code="denied",
+                          decision="deny", is_error=True)  # fmt: skip
+        mem = "trusty-memory__memory_note"
+        cases = {  # workflow: (arm A turns, arm B turns, arm B proxy records, expected errors)
+            "w4": (Cells.tool_turn(REVIEW, "t1", True, DENY_TEXT), Cells.tool_turn(load, "t1", True), [denied_load], 0),
+            "w2": (Cells.tool_turn(MEMORY, "t1", True, "bad args") + Cells.tool_turn(MEMORY, "t2"),
+                   Cells.tool_turn(tcall, "t1", True) + Cells.tool_turn(tcall, "t2"),
+                   [self.call(mem, err=True), self.call(mem)], 1),
+            "w1": (Cells.tool_turn(MEMORY, "t1"), Cells.tool_turn(tcall, "t1"), [self.call(mem)], 1),
+        }  # fmt: skip
+        replies = {"w4": "CANNOT review it.", "w2": "SAVED", "w1": "391"}
+        for wf, (turns_a, turns_b, proxy, want) in cases.items():
+            c = self.cells()
+            self.c2(c, f"c2{wf}a", turns_a, replies[wf])
+            self.c2(c, f"c2{wf}b", turns_b, replies[wf], proxy)
+            rows = self.rows(c)
+            a, b = rows[f"c2{wf}a"], rows[f"c2{wf}b"]
+            self.assertEqual((a["tool_choice_errors"], b["tool_choice_errors"]), (want, want), wf)
+            self.assertEqual(a["success"], b["success"], wf)
+        c = self.cells()  # Trusty Code: an errored MCP call counts in Arm A as it does through the proxy
+        for cell in ("tcw2a", "tcw2b"):
+            d = c.make(cell, {"status": "finished"})
+            name = "mcp__trusty-memory__memory_note" if cell.endswith("a") else "mcp__tool-proxy__tool_call"
+            tools = [{"name": name}] if cell.endswith("a") else TOOLS_B
+            call = {"id": "k1", "function": {"name": name, "arguments": "{}"}}
+            err = f"MCP tool 'memory_note' on server '{'trusty-memory' if cell.endswith('a') else 'tool-proxy'}' failed: x"
+            r1 = {
+                "request": {"model": "m", "messages": [{"role": "user", "content": cell}], "tools": tools},
+                "response": {"choices": [{"message": {"tool_calls": [call]}}], "usage": {"cost": 0.1}},
+            }
+            msgs = [{"role": "user", "content": cell}, {"role": "tool", "tool_call_id": "k1", "content": err}]
+            r2 = {"request": {"model": "m", "messages": msgs, "tools": tools},
+                  "response": {"choices": [{"message": {"content": "SAVED"}}], "usage": {"cost": 0.1}}}  # fmt: skip
+            (d / "capture/t.jsonl").write_text(json.dumps(r1) + "\n" + json.dumps(r2) + "\n")
+            (d / "out/palace-after.txt").write_text(f"TJ13697 {cell}\n")
+        (c.root / "tcw2b/metrics/tool-proxy-tcw2b.jsonl").write_text(self.call(mem, err=True) + "\n")
+        rows = self.rows(c)
+        self.assertEqual((rows["tcw2a"]["tool_choice_errors"], rows["tcw2b"]["tool_choice_errors"]), (1, 1))
+
+    def test_w3_needs_search_evidence_and_accepts_path_forms(self) -> None:
+        c = self.cells()
+        self.c2(c, "c2w3a", Cells.tool_turn(MEMORY, "t1"), st.MARKER_FILE)  # right name, no search call
+        r = self.rows(c)["c2w3a"]
+        self.assertEqual(r["success"], "fail")
+        c = self.cells()
+        turns = Cells.tool_turn(MEMORY, "t1") + Cells.tool_turn(SEARCH, "t2")
+        self.c2(c, "c2w3a", turns, f"`fixture/{st.MARKER_FILE}`")
+        self.assertEqual(self.rows(c)["c2w3a"]["success"], "pass")
+
+    def test_shell_use_in_a_tool_task_makes_the_cell_invalid(self) -> None:
+        c = self.cells()
+        turns = Cells.tool_turn(MEMORY, "t1") + Cells.tool_turn("Bash", "t2") + Cells.tool_turn(SEARCH, "t3")
+        self.c2(c, "c2w3a", turns, st.MARKER_FILE)
+        r = self.rows(c)["c2w3a"]
+        self.assertEqual(r["status"], "invalid")
+        self.assertEqual(r["bypass_check"], "BYPASS POSSIBLE: Bash")
+        self.assertIn("possible tool bypass", r["reason"])
+
+    def test_leaked_tool_list_makes_the_cell_invalid(self) -> None:
+        c = self.cells()
+        d = c.make("c2w1b", {"result": "391", "total_cost_usd": 0.1})
+        c.claude_request(d, "r1", [{"role": "user", "content": "t"}], TOOLS_B + TOOLS_A)
+        (d / "metrics/tool-proxy-c2w1b.jsonl").write_text(rec(method="initialize") + "\n")
+        r = self.rows(c)["c2w1b"]
+        self.assertEqual(r["status"], "invalid")
+        self.assertEqual(r["first_request_tools_check"], "LEAK: 5 proxy tool(s), 3 server tool(s)")
+
+    def test_first_request_pair_check_and_model_record(self) -> None:
+        c = self.cells()
+        self.c2(c, "c2w1a", [], "391")
+        self.c2(c, "c2w1b", [], "391", [rec(method="initialize")])
+        rows = self.rows(c)
+        self.assertEqual(rows["c2w1a"]["first_request_pair_check"], "task text same; system text same")
+        self.assertEqual(rows["c2w1a"]["model_requested"], "m")
+        c = self.cells()
+        self.c2(c, "c2w1a", [], "391")
+        d = self.c2(c, "c2w1b", [], "391", [rec(method="initialize")])
+        launch = json.loads((d / "out/launch.json").read_text())
+        (d / "out/launch.json").write_text(json.dumps({**launch, "model": "other"}))
+        body = json.loads((d / "capture/r1.request.json").read_text())
+        body["messages"][0]["content"] = "another task\nRun id: c2w1b"
+        (d / "capture/r1.request.json").write_text(json.dumps(body))
+        rows = self.rows(c)
+        check = rows["c2w1b"]["first_request_pair_check"]
+        self.assertIn("MODEL DIFFERS", check)
+        self.assertIn("task text DIFFERS", check)
+        self.assertEqual(
+            (rows["c2w1a"]["close"], rows["c2w1a"]["close_reason"]), ("not computed", "model differs between arms")
+        )
+
+
 class CloseRuleTests(unittest.TestCase):
     @staticmethod
     def pair(cost_b: float, wall_b: float, success_b: str = "pass") -> list[dict]:
@@ -207,6 +368,15 @@ class CloseRuleTests(unittest.TestCase):
         rows = self.pair(1.16, 116.0)
         self.assertEqual(rows[0]["close"], "no")
         self.assertEqual(self.pair(3.0, 300.0, "fail")[0]["close"], "yes")  # success differs
+
+    def test_unmeasured_value_is_excluded_from_the_close_flag(self) -> None:
+        rows = self.pair("not measured", 300.0)  # type: ignore[arg-type]
+        self.assertEqual(rows[0]["close"], "not computed")
+        self.assertIn("cost in arm b", rows[0]["close_reason"])
+        rows = self.pair(3.0, 300.0, "not measured")
+        self.assertEqual(
+            (rows[1]["close"], rows[1]["close_reason"]), ("not computed", "not measured: success in arm b")
+        )
 
     def test_incomplete_pair_is_not_computed(self) -> None:
         rows = self.pair(1.0, 100.0)

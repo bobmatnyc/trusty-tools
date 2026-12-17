@@ -41,11 +41,15 @@ TC_W4A_GAP = (
     "gap: Trusty Code has no per-tool deny of the mechanism Arm A uses (Claude Code permissions.deny); "
     "no mechanism invented (Architect ruling on #13697)"
 )
-TOOL_LOADING_FILES = {
-    "c2": {"cfg/mcp.json", "cfg/servers.json", "cfg/policy.toml"},
-    "tc": {TC_SERVERS, "cfg/servers.json", "cfg/policy.toml"},
-    "tm": {f"{TM_CONFIG}/settings.json", f"{TM_CONFIG}/.claude.json", "cfg/servers.json", "cfg/policy.toml"},
+# #13697: the only fields the two arms' generated configuration may differ in (diff_proof.py). A field
+# is a dotted key path inside the file; the whole subtree under it may differ. Everything else must match.
+TOOL_LOADING_FIELDS = {
+    "c2": {"cfg/mcp.json": ("mcpServers",)},
+    "tc": {TC_SERVERS: ("servers",)},
+    "tm": {f"{TM_CONFIG}/.claude.json": ("mcpServers",), f"{TM_CONFIG}/settings.json": ("deniedMcpServers",)},
 }
+ARM_B_ONLY_FILES = {"cfg/servers.json", "cfg/policy.toml"}  # the proxy's own inputs
+TM_MODEL = "not passed: tm prompt has no model flag"
 
 
 class SpecError(ValueError):
@@ -101,6 +105,7 @@ class Plan:
     argv: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     gap: str | None = None
+    model: str = ""  # the model the runner was told to use, or why none could be passed
 
 
 def _dumps(obj: object) -> str:
@@ -177,7 +182,7 @@ def build(s: Spec) -> Plan:
     """The whole configuration set of one cell. Pure: reads nothing, writes nothing."""
     c = s.cell_dir
     task = s.task if s.task is not None else study_tasks.task_text(s.workflow, s.cell_id)
-    p = Plan()
+    p = Plan(model=TM_MODEL if s.runner == "tm" else s.model)
     p.files["out/task.txt"] = task + "\n"
     if s.arm == "b":
         p.files["cfg/servers.json"] = _dumps({"mcpServers": {k: v for k, v in server_entries(s).items()}})
@@ -202,7 +207,8 @@ def build(s: Spec) -> Plan:
         p.env["TCODE_DEBUG_TRANSCRIPT"] = f"{c}/capture"
         p.env["TCODE_PERMISSION_MODE"] = "allow-asks"
         p.argv = [str(s.bin_dir / "tcode"), "run-task", str(s.tc_agent), task, "-p", f"{c}/proj", "--no-delegate"]
-        p.argv += ["--json", "--max-turns", "40", "--timeout-seconds", "600"]
+        # #13697: --pm-model sets the top-level agent's model (ModelSelection, crates/trusty-code/src/provider).
+        p.argv += ["--json", "--max-turns", "40", "--timeout-seconds", "600", "--pm-model", s.model]
         if s.arm == "a" and s.workflow == "w4":
             p.gap = TC_W4A_GAP
     else:

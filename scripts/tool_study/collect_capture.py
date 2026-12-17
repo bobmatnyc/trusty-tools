@@ -2,22 +2,33 @@
 
 Why: the collector needs sizes, counts, token figures and timings from files
   whose bodies may hold prompts, replies and header values. Reading happens
-  here; only numbers, tool names and pass/fail evidence leave this module.
-What: `read_claude_capture(dir)` reads the Claude Code body capture
+  here; only numbers, hashes, tool names and pass/fail evidence leave this module.
+What: `read_claude_capture(dir, cell_id)` reads the Claude Code body capture
   (`*.request.json` / `*.response.json`, used by c2 and tm).
-  `read_tcode_capture(dir)` reads the Trusty Code debug transcript (JSONL,
-  one record per model call with `request`, `response`, `usage`).
-  `read_proxy_metrics(path)` reads the proxy's JSONL and raises CellInvalid on
-  a missing, empty or truncated file. Both capture readers return a `Capture`
-  or None when the directory holds no request.
-Test: scripts/tool_study/tests/test_collect.py (`CollectTests`).
+  `read_tcode_capture(dir, cell_id)` reads the Trusty Code debug transcript
+  (JSONL, one record per model call with `request`, `response`, `usage`).
+  Both return a `Capture` (or None when the directory holds no request) whose
+  `calls` lists every tool call with its result status, and whose `first`
+  holds the first request's model, tool names and the sha256 of its system
+  text and task text with the cell id replaced. `read_proxy_metrics(path)`
+  reads the proxy's JSONL and raises CellInvalid on a missing, empty or
+  truncated file.
+Test: scripts/tool_study/tests/test_collect.py (`CollectTests`, `ToolChoiceErrorTests`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# #13697: the text Claude Code writes as the tool result when it refuses a call itself. Unverified
+# against a live run (README "Unverified points"); any other review_pr result counts as reaching the server.
+RUNNER_DENIAL = re.compile(r"haven't granted it yet|Permission to use \S+ has been denied|No such tool available")
+# The result text Trusty Code writes for an MCP error (McpBridgeTool::execute, crates/trusty-code/src/mcp/tool.rs).
+TC_MCP_ERROR = re.compile(r"MCP tool '[^']*' on server '[^']*' (?:reported an error|failed)")
 
 
 class CellInvalid(Exception):
@@ -36,9 +47,33 @@ def _num(obj: dict, *keys: str) -> float | None:
     return None
 
 
+def _text(content: object) -> str:
+    """Text of a message or result `content`: a string, or the `text` of its text blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return ""
+
+
+def _sha(text: str, cell_id: str) -> str:
+    norm = text.replace(cell_id, "<CELL_ID>") if cell_id else text
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass
+class First:
+    """The first request: model, tool names, sha256 (16 hex) of system text and of the first user message."""
+
+    model: str
+    tool_names: list[str]
+    system_sha: str
+    task_sha: str
+
+
 @dataclass
 class Capture:
-    """Figures from one runner capture. `None` means not measured from this source."""
+    """Figures from one runner capture."""
 
     method: str
     model_requests: int = 0
@@ -47,12 +82,16 @@ class Capture:
     tool_count: int = 0
     defer_count: int = 0
     system_bytes: int = 0
-    tool_calls: list[str] = field(default_factory=list)  # names, in order, one per distinct call
-    error_results: list[str] = field(default_factory=list)  # tool names whose result was an error
-    executed_ok: list[str] = field(default_factory=list)  # tool names whose result was not an error
+    first: First | None = None
+    # (tool name as the runner saw it, status): status is ok, error, runner_denied or no_result.
+    calls: list[tuple[str, str]] = field(default_factory=list)
     tokens: dict[str, float] | None = None
     cost_sum: float | None = None
     reply: str | None = None
+
+    @property
+    def tool_calls(self) -> list[str]:
+        return [n for n, _s in self.calls]
 
 
 def _first(requests: list[tuple[str, dict, int]]) -> tuple[dict, int]:
@@ -61,13 +100,18 @@ def _first(requests: list[tuple[str, dict, int]]) -> tuple[dict, int]:
     return req, size
 
 
-def _fill_first(cap: Capture, req: dict, size: int) -> None:
+def _fill_first(cap: Capture, req: dict, size: int, cell_id: str) -> None:
     tools = req.get("tools") or []
     cap.first_request_bytes = size
     cap.tool_schema_bytes = _compact(tools) if tools else 0
     cap.tool_count = len(tools)
     cap.defer_count = sum(1 for t in tools if isinstance(t, dict) and t.get("defer_loading"))
     cap.system_bytes = _compact(req["system"]) if req.get("system") else 0
+    msgs = [m for m in req.get("messages") or [] if isinstance(m, dict)]
+    system = _text(req.get("system")) or "\n".join(_text(m.get("content")) for m in msgs if m.get("role") == "system")
+    user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
+    names = [str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools if isinstance(t, dict)]
+    cap.first = First(str(req.get("model")), names, _sha(system, cell_id), _sha(user, cell_id))
 
 
 def _load_json(path: Path) -> dict:
@@ -80,16 +124,16 @@ def _load_json(path: Path) -> dict:
     return data
 
 
-def read_claude_capture(cap_dir: Path) -> Capture | None:
+def read_claude_capture(cap_dir: Path, cell_id: str = "") -> Capture | None:
     """Claude Code body capture: request files give sizes and the tool calls the history carries."""
     files = sorted(cap_dir.rglob("*.request.json"))
     if not files:
         return None
     reqs = [(f.name, _load_json(f), f.stat().st_size) for f in files]
     cap = Capture(method="request file size; tools compact JSON", model_requests=len(reqs))
-    _fill_first(cap, *_first(reqs))
+    _fill_first(cap, *_first(reqs), cell_id)
     uses: dict[str, str] = {}
-    results: dict[str, bool] = {}
+    results: dict[str, str] = {}
     for _n, req, _s in reqs:
         for msg in req.get("messages") or []:
             content = msg.get("content") if isinstance(msg, dict) else None
@@ -99,10 +143,11 @@ def read_claude_capture(cap_dir: Path) -> Capture | None:
                 if block.get("type") == "tool_use" and block.get("id") not in uses:
                     uses[block.get("id")] = str(block.get("name"))
                 elif block.get("type") == "tool_result":
-                    results[block.get("tool_use_id")] = bool(block.get("is_error"))
-    cap.tool_calls = list(uses.values())
-    cap.error_results = [uses[i] for i, err in results.items() if err and i in uses]
-    cap.executed_ok = [uses[i] for i, err in results.items() if not err and i in uses]
+                    err, text = bool(block.get("is_error")), _text(block.get("content"))
+                    results[block.get("tool_use_id")] = (
+                        "runner_denied" if err and RUNNER_DENIAL.search(text) else "error" if err else "ok"
+                    )
+    cap.calls = [(name, results.get(i, "no_result")) for i, name in uses.items()]
     totals: dict[str, float] = {}
     responses = sorted(cap_dir.rglob("*.response.json"))
     parsed = 0
@@ -123,7 +168,7 @@ def read_claude_capture(cap_dir: Path) -> Capture | None:
     return cap
 
 
-def read_tcode_capture(cap_dir: Path) -> Capture | None:
+def read_tcode_capture(cap_dir: Path, cell_id: str = "") -> Capture | None:
     """Trusty Code debug transcript: request JSON re-serialized compact; cost is the per-request sum."""
     records: list[tuple[str, dict, int]] = []
     for f in sorted(cap_dir.rglob("*.jsonl")):
@@ -137,11 +182,16 @@ def read_tcode_capture(cap_dir: Path) -> Capture | None:
         return None
     reqs = [(n, r.get("request") or {}, _compact(r.get("request") or {})) for n, r, _ in records]
     cap = Capture(method="request compact JSON; tools compact JSON", model_requests=len(reqs))
-    _fill_first(cap, *_first(reqs))
+    _fill_first(cap, *_first(reqs), cell_id)
     tokens: dict[str, float] = {}
     cost = 0.0
     costs = 0
+    calls: dict[str, str] = {}
+    results: dict[str, str] = {}
     for _n, rec, _ in records:
+        for msg in (rec.get("request") or {}).get("messages") or []:
+            if isinstance(msg, dict) and msg.get("role") == "tool" and msg.get("tool_call_id"):
+                results[msg["tool_call_id"]] = "error" if TC_MCP_ERROR.search(_text(msg.get("content"))) else "ok"
         resp = rec.get("response") or {}
         usage = resp.get("usage") or {}
         pairs = (
@@ -162,7 +212,7 @@ def read_tcode_capture(cap_dir: Path) -> Capture | None:
             message = choice.get("message") or {}
             for call in message.get("tool_calls") or []:
                 fn = call.get("function") or {}
-                cap.tool_calls.append(str(fn.get("name")))
+                calls.setdefault(str(call.get("id") or f"#{len(calls)}"), str(fn.get("name")))
                 if fn.get("name") == "finish_task" and cap.reply is None:
                     try:
                         cap.reply = json.loads(fn.get("arguments") or "{}").get("summary")
@@ -170,6 +220,7 @@ def read_tcode_capture(cap_dir: Path) -> Capture | None:
                         pass
             if isinstance(message.get("content"), str) and message["content"].strip():
                 cap.reply = message["content"]
+    cap.calls = [(name, results.get(i, "no_result")) for i, name in calls.items()]
     cap.tokens = tokens or None
     cap.cost_sum = round(cost, 6) if costs == len(records) else None  # a record without cost: not measured
     return cap
@@ -179,8 +230,7 @@ def read_tcode_capture(cap_dir: Path) -> Capture | None:
 class ProxyFigures:
     by_kind: dict[str, int]
     call_through: dict[str, int]
-    calls: list[str]  # tool ids forwarded through tool_call with an upstream round trip
-    codes: list[tuple[str, str]]  # (code, tool id) for error records
+    records: list[dict]  # tools/call records: tool, id, code, is_error, upstream_round_trips (no other field)
     tools_list_bytes: int | None
 
 
@@ -193,9 +243,7 @@ def read_proxy_metrics(path: Path) -> ProxyFigures:
         raise CellInvalid(f"proxy metrics file empty ({path.name})")
     if not raw.endswith(b"\n"):
         raise CellInvalid(f"proxy metrics file truncated: last line has no newline ({path.name})")
-    fig = ProxyFigures(
-        {}, {"count": 0, "request_bytes": 0, "response_bytes": 0, "upstream_round_trips": 0}, [], [], None
-    )
+    fig = ProxyFigures({}, {"count": 0, "request_bytes": 0, "response_bytes": 0, "upstream_round_trips": 0}, [], None)
     for i, line in enumerate(raw.splitlines(), 1):
         try:
             rec = json.loads(line)
@@ -210,8 +258,7 @@ def read_proxy_metrics(path: Path) -> ProxyFigures:
             ct["count"] += 1
             for k in ("request_bytes", "response_bytes", "upstream_round_trips"):
                 ct[k] += int(rec.get(k) or 0)
-            if rec.get("upstream_round_trips"):
-                fig.calls.append(str(rec.get("id")))
-        if rec.get("code"):
-            fig.codes.append((str(rec["code"]), str(rec.get("id"))))
+        if rec.get("method") == "tools/call":
+            keep = ("tool", "id", "code", "is_error", "upstream_round_trips")
+            fig.records.append({k: rec.get(k) for k in keep})
     return fig

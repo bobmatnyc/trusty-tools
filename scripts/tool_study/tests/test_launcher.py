@@ -45,9 +45,14 @@ def run_main(argv: list[str]) -> tuple[int, str, str]:
     return rc, out.getvalue(), err.getvalue()
 
 
+def short_tmp_parent() -> str | None:
+    """#13697: a parent short enough for the sandbox socket path (macOS TMPDIR is too long); None = default."""
+    return "/tmp" if os.path.isdir("/tmp") and os.access("/tmp", os.W_OK) else None
+
+
 class Base(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="ts-")).resolve()
+        self.tmp = Path(tempfile.mkdtemp(prefix="ts-", dir=short_tmp_parent())).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = self.tmp / "r"
         self.root.mkdir()
@@ -228,20 +233,41 @@ class DiffProofTests(Base):
             self.pair(runner, wf)
             clean, lines = diff_proof.prove(self.root, runner + wf)
             self.assertTrue(clean, "\n".join(lines))
-            changed = {ln.split()[4].rstrip(":") for ln in lines if ln.startswith("allowed (tool loading) file")}
-            self.assertTrue(changed <= sc.TOOL_LOADING_FILES[runner], changed)
-            self.assertIn("cfg/policy.toml", changed)
-            self.assertTrue(any(ln.startswith("allowed launch.arm") for ln in lines))
+            allowed = sc.TOOL_LOADING_FIELDS[runner]
+            for ln in lines:
+                if ln.startswith("allowed (tool loading)"):
+                    where, _, key = ln.split()[3].partition(":")
+                    self.assertTrue(where == "launch" or any(key.startswith(f) for f in allowed[where]), ln)
+            self.assertIn("allowed (proxy input) file cfg/policy.toml: only in arm b", lines)
+            self.assertTrue(any(ln.startswith("allowed (tool loading) launch:arm") for ln in lines))
+
+    def test_permissions_or_model_difference_in_a_tool_loading_file_fails(self) -> None:
+        self.pair("tm", "w4")
+        settings_b = self.root / "tmw4b" / sc.TM_CONFIG / "settings.json"
+        data = json.loads(settings_b.read_text())
+        data["permissions"]["deny"] = []
+        settings_b.write_text(json.dumps(data))
+        clean, lines = diff_proof.prove(self.root, "tmw4")
+        self.assertFalse(clean)
+        self.assertTrue(any(ln.startswith("FAIL") and "settings.json:permissions.deny" in ln for ln in lines), lines)
+        self.pair("c2", "w1")
+        mcp_b = self.root / "c2w1b/cfg/mcp.json"
+        mcp_b.write_text(json.dumps({**json.loads(mcp_b.read_text()), "model": "other/model"}))
+        clean, lines = diff_proof.prove(self.root, "c2w1")
+        self.assertFalse(clean)
+        self.assertIn('FAIL cfg/mcp.json:model: a="<absent>" b="other/model"', lines)
 
     def test_injected_model_or_task_difference_fails_the_proof(self) -> None:
         self.pair("c2", "w2")
         launch_b = self.root / "c2w2b/out/launch.json"
         data = json.loads(launch_b.read_text())
         data["argv"][data["argv"].index("--model") + 1] = "other/model"
+        data["model"] = "other/model"
         launch_b.write_text(json.dumps(data))
         clean, lines = diff_proof.prove(self.root, "c2w2")
         self.assertFalse(clean)
-        self.assertTrue(any(ln.startswith("FAIL launch.argv") and "other/model" in ln for ln in lines))
+        self.assertTrue(any(ln.startswith("FAIL launch:argv") and "other/model" in ln for ln in lines))
+        self.assertTrue(any(ln.startswith("FAIL launch:model") for ln in lines))
         self.pair("tm", "w1")
         task_b = self.root / "tmw1b/out/task.txt"
         task_b.write_text(task_b.read_text().replace("17", "18"))
@@ -249,7 +275,17 @@ class DiffProofTests(Base):
             rc = diff_proof.main(["--run-root", str(self.root), "tmw1"])
         self.assertEqual(rc, 1)
         clean, lines = diff_proof.prove(self.root, "tmw1")
-        self.assertTrue(any(ln.startswith("FAIL file out/task.txt") for ln in lines))
+        self.assertTrue(any(ln.startswith("FAIL out/task.txt:<text>") for ln in lines))
+
+    def test_each_runner_records_and_passes_its_model(self) -> None:
+        for runner in sc.RUNNERS:
+            self.assertEqual(self.cell(runner, "a", "w1")[0], 0)
+            launch = json.loads((self.root / f"{runner}w1a/out/launch.json").read_text())
+            if runner == "tm":
+                self.assertEqual(launch["model"], sc.TM_MODEL)
+            else:
+                flag = "--model" if runner == "c2" else "--pm-model"
+                self.assertEqual(launch["argv"][launch["argv"].index(flag) + 1], launch["model"])
 
     def test_gap_pair_fails_the_proof(self) -> None:
         self.pair("tc", "w4")

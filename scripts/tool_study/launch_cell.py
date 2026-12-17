@@ -147,6 +147,7 @@ def write_cell(s: sc.Spec) -> tuple[Path, str | None]:
         "arm": s.arm,
         "workflow": s.workflow,
         "gap": plan.gap,
+        "model": plan.model,
         "argv": plan.argv,
         "env": plan.env,
         "pass_env": list(s.pass_env),

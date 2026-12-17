@@ -3,25 +3,28 @@
 
 Why: a saving measured between Arm A and Arm B means something only when
   nothing but tool loading changed: same task text, model, launch flags,
-  environment names, system settings and project.
+  environment, permissions, limits, system settings and project.
 What: `prove(run_root, pair)` loads `<pair>a` and `<pair>b` (e.g. `c2w2`),
   replaces each arm's cell directory and cell id with placeholders, then
-  compares out/launch.json field by field and every generated file by its
-  normalized text. Each difference is listed. A difference in a tool-loading
-  file of that runner (study_config.TOOL_LOADING_FILES) or in the `arm` field
-  is allowed; any other difference, or a gap on either side, fails the proof.
+  compares out/launch.json and every generated file field by field: a JSON or
+  TOML file is flattened to dotted key paths (a list is one field); any other
+  file is one field, its text. The allowed differences are an explicit list:
+  the launch field `arm`, the fields in study_config.TOOL_LOADING_FIELDS for
+  that runner, and the Arm B-only proxy inputs (study_config.ARM_B_ONLY_FILES).
+  Every other differing field — permissions, model, limits, environment, task
+  or system text — fails the proof and is named. A gap on either side fails.
   The CLI prints the list (and writes it to `--out`), exit 0 on a clean proof,
-  1 on a failed one, 2 on unreadable input. Output names fields and paths and
-  shows config lines; it never reads a capture or the environment.
+  1 on a failed one, 2 on unreadable input. Output names fields and shows
+  config values; it never reads a capture or the environment.
 Test: scripts/tool_study/tests/test_launcher.py (`DiffProofTests`).
 """
 
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,21 +32,46 @@ sys.path.insert(0, str(HERE))
 
 import study_config as sc  # noqa: E402
 
-SKIP_FIELDS = {"files", "cell"}  # compared through the files themselves; cell id is the run id
+SKIP_FIELDS = {"files"}  # the file list is compared through the files themselves
 
 
 def _normalize(text: str, cell_dir: Path, cell_id: str) -> str:
     return text.replace(str(cell_dir), "<CELL>").replace(cell_id, "<CELL_ID>")
 
 
-def _load(run_root: Path, cell_id: str) -> tuple[dict, dict[str, str]]:
+def flatten(obj: object, prefix: str = "") -> dict[str, object]:
+    """Dotted key paths to leaf values; a list, scalar or nested empty object is one leaf."""
+    if isinstance(obj, dict) and not obj:
+        return {prefix: {}} if prefix else {}
+    if isinstance(obj, dict):
+        out: dict[str, object] = {}
+        for k, v in obj.items():
+            out.update(flatten(v, f"{prefix}.{k}" if prefix else str(k)))
+        return out
+    return {prefix: obj}
+
+
+def _fields(rel: str, text: str) -> dict[str, object]:
+    if rel.endswith(".json"):
+        return flatten(json.loads(text))
+    if rel.endswith(".toml"):
+        return flatten(tomllib.loads(text))
+    return {"<text>": text}
+
+
+def _load(run_root: Path, cell_id: str) -> tuple[dict, dict[str, dict[str, object]]]:
     cell_dir = run_root / cell_id
     launch = json.loads((cell_dir / "out/launch.json").read_text(encoding="utf-8"))
     files = {
-        rel: _normalize((cell_dir / rel).read_text(encoding="utf-8"), cell_dir, cell_id) for rel in launch["files"]
+        rel: _fields(rel, _normalize((cell_dir / rel).read_text(encoding="utf-8"), cell_dir, cell_id))
+        for rel in launch["files"]
     }
     norm = json.loads(_normalize(json.dumps(launch), cell_dir, cell_id))
     return norm, files
+
+
+def _allowed(path: str, prefixes: tuple[str, ...]) -> bool:
+    return any(path == p or path.startswith(p + ".") for p in prefixes)
 
 
 def prove(run_root: Path, pair: str) -> tuple[bool, list[str]]:
@@ -51,33 +79,34 @@ def prove(run_root: Path, pair: str) -> tuple[bool, list[str]]:
     runner, _arm, _wf = sc.split_cell_id(pair + "a")
     la, fa = _load(run_root, pair + "a")
     lb, fb = _load(run_root, pair + "b")
-    allowed_files = sc.TOOL_LOADING_FILES[runner]
     lines: list[str] = []
     clean = True
     for side, launch in (("a", la), ("b", lb)):
         if launch.get("gap"):
             clean = False
             lines.append(f"FAIL gap in arm {side}: {launch['gap']}")
-    for key in sorted(set(la) | set(lb)):
-        if key in SKIP_FIELDS or key == "gap" or la.get(key) == lb.get(key):
-            continue
-        ok = key == "arm"
-        clean &= ok
-        lines.append(
-            f"{'allowed' if ok else 'FAIL'} launch.{key}: a={json.dumps(la.get(key))} b={json.dumps(lb.get(key))}"
-        )
+    launch_a = flatten({k: v for k, v in la.items() if k not in SKIP_FIELDS})
+    launch_b = flatten({k: v for k, v in lb.items() if k not in SKIP_FIELDS})
+    compared = [("launch", launch_a, launch_b, ("arm",))]
     for rel in sorted(set(fa) | set(fb)):
-        if fa.get(rel) == fb.get(rel):
-            continue
-        ok = rel in allowed_files
-        clean &= ok
-        tag = "allowed (tool loading)" if ok else "FAIL"
         if rel not in fa or rel not in fb:
-            lines.append(f"{tag} file {rel}: only in arm {'b' if rel not in fa else 'a'}")
+            ok = rel in sc.ARM_B_ONLY_FILES and rel in fb
+            clean &= ok
+            lines.append(
+                f"{'allowed (proxy input)' if ok else 'FAIL'} file {rel}: only in arm {'b' if rel in fb else 'a'}"
+            )
             continue
-        lines.append(f"{tag} file {rel}:")
-        diff = difflib.unified_diff(fa[rel].splitlines(), fb[rel].splitlines(), "arm a", "arm b", lineterm="", n=0)
-        lines += [f"    {d}" for d in diff]
+        compared.append((rel, fa[rel], fb[rel], sc.TOOL_LOADING_FIELDS[runner].get(rel, ())))
+    for where, a, b, allowed in compared:
+        for key in sorted(set(a) | set(b)):
+            if a.get(key, "<absent>") == b.get(key, "<absent>"):
+                continue
+            ok = _allowed(key, allowed)
+            clean &= ok
+            tag = "allowed (tool loading)" if ok else "FAIL"
+            lines.append(
+                f"{tag} {where}:{key}: a={json.dumps(a.get(key, '<absent>'))} b={json.dumps(b.get(key, '<absent>'))}"
+            )
     lines.append(f"RESULT {pair}: {'PASS only tool loading differs' if clean else 'FAIL'}")
     return clean, lines
 
