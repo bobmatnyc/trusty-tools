@@ -144,18 +144,18 @@ fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str
     let gate = Arc::new(Barrier::new(2 * PER_WRITER));
     let mut handles = Vec::new();
     for i in 0..PER_WRITER {
-        let (gate, dash, token) = (Arc::clone(&gate), Arc::clone(dash), token.to_owned());
+        let (g, dash, token) = (Arc::clone(&gate), Arc::clone(dash), token.to_owned());
         handles.push(thread::spawn(move || {
             let body = json!({ "data": { "who": "rust", "n": i }, "if_version": 0 }).to_string();
-            gate.wait();
+            g.wait();
             let (status, v) = req(&dash, "PUT", &format!("/api/{COLL}/r{i:02}"), &body, &token);
             assert_eq!(status, 200, "rust create r{i:02}: {v}");
         }));
-        let (gate, scripts, store) = (Arc::clone(&gate), scripts.to_owned(), store.to_owned());
+        let (g, scripts, store) = (Arc::clone(&gate), scripts.to_owned(), store.to_owned());
         handles.push(thread::spawn(move || {
             let data = json!({ "who": "python", "n": i }).to_string();
             let id = format!("p{i:02}");
-            gate.wait();
+            g.wait();
             let out = py(
                 &scripts,
                 &store,
@@ -202,10 +202,10 @@ fn round(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str, v: u6
     let gate = Arc::new(Barrier::new(2 * RACERS));
     let mut handles: Vec<thread::JoinHandle<bool>> = Vec::new();
     for i in 0..RACERS {
-        let (gate, dash, token) = (Arc::clone(&gate), Arc::clone(dash), token.to_owned());
+        let (g, dash, token) = (Arc::clone(&gate), Arc::clone(dash), token.to_owned());
         handles.push(thread::spawn(move || {
             let body = json!({ "data": { "rust": i }, "if_version": v }).to_string();
-            gate.wait();
+            g.wait();
             let (status, b) = req(
                 &dash,
                 "PATCH",
@@ -216,11 +216,11 @@ fn round(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str, v: u6
             assert!(status == 200 || status == 409, "rust update: {status} {b}");
             status == 200
         }));
-        let (gate, scripts, store) = (Arc::clone(&gate), scripts.to_owned(), store.to_owned());
+        let (g, scripts, store) = (Arc::clone(&gate), scripts.to_owned(), store.to_owned());
         handles.push(thread::spawn(move || {
             let data = json!({ "python": i }).to_string();
             let vs = v.to_string();
-            gate.wait();
+            g.wait();
             let out = py(
                 &scripts,
                 &store,
