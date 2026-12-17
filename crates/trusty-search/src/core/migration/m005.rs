@@ -44,7 +44,7 @@
 //! ordinary ingest and watch paths read through (#6910). Reading raw UTF-8 here
 //! instead failed on every `.docx`, `.pdf` and spreadsheet in the corpus, and
 //! the resulting empty re-chunk made all of their chunks look like orphans:
-//! matsuoka-com fell from 64,517 chunks to 3,526 on its first query after the
+//! an example index fell from 64,517 chunks to 3,526 on its first query after the
 //! 0.54.0 upgrade. A file that still cannot be extracted keeps its vectors.
 //!
 //! Test: `m005::tests`.
@@ -680,7 +680,7 @@ async fn file_is_gone(abs: &std::path::Path) -> bool {
 /// Why (#6910): before this split every id no new chunk claimed was dropped,
 /// which made "M005 could not read this file" indistinguishable from "this file
 /// no longer exists" — and every `.docx`/`.pdf`/`.xlsx` in the corpus took the
-/// first branch, because M005 read them as raw UTF-8. matsuoka-com fell from
+/// first branch, because M005 read them as raw UTF-8. An example index fell from
 /// 64,517 chunks to 3,526 on its first post-upgrade query.
 /// What: an id is retained when [`chunk_id::parse`] resolves its file to one of
 /// `unreadable`. An id that will not parse is treated as claimable — the sweep's
