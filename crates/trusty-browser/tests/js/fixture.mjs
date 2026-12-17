@@ -108,7 +108,9 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     }
     return {id:tab};
   };
-  const accessible = t => t && (t.activeTab || (perms.held && t.origin.startsWith("https:")));
+  // #12639: a loopback http tab is reachable once its `http://<host>/*` pattern is held (any port).
+  const loopback = t => { const u = new URL(t.origin); return u.protocol === "http:" && perms.origins.includes("http://" + u.hostname + "/*"); };
+  const accessible = t => t && (t.activeTab || (perms.held && t.origin.startsWith("https:")) || loopback(t));
   const native = {onMessage:event(), onDisconnect:event(), postMessage(m){sent.push(m);}, disconnect(){this.closed = true;}};
   const chrome = {
     runtime:{id, onConnect:event(), onMessage:event(), onStartup:event(), onInstalled:event(),
