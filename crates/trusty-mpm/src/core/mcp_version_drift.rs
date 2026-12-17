@@ -21,8 +21,9 @@
 //! or now — yields no drift for that server, and an unreadable record is no
 //! record. NEVER A HIDDEN ONE: an existing record is only ever extended, never
 //! replaced by a fresh probe, and a server process that cannot be found keeps
-//! its notice. A probe that times out is neither: it is reported as "could
-//! not verify" ([`super::mcp_version_drift_probe`], #13370). Automatic
+//! its notice. A probe that times out (#13370), or that could not be waited
+//! on or drained (#13377), is neither: it is reported as "could not verify"
+//! ([`super::mcp_version_drift_probe`]). Automatic
 //! restart is out of scope: the notice names the fix.
 //! Test: `mcp_version_drift_tests.rs`.
 
@@ -36,7 +37,8 @@ use serde_json::Value;
 use crate::core::version_staleness::parse_version_triple;
 
 pub use crate::core::mcp_version_drift_probe::{
-    Check, Probe, Unverified, UnverifiedReason, UnverifiedServer, probe_installed_version,
+    Check, Probe, ProbeFailure, Unverified, UnverifiedReason, UnverifiedServer,
+    probe_installed_version,
 };
 use crate::core::mcp_version_drift_probe::{launch_check, now_secs, resolve_unverified};
 
@@ -310,11 +312,12 @@ fn save(dir: &Path, record: &LaunchRecord) -> Result<(), DriftError> {
 /// Probe each server's version now and write a fresh record.
 ///
 /// What: a server whose version cannot be read is left out, so it can never
-/// raise a notice. A server whose probe timed out goes to `unverified`, never
-/// dropped (#13370). Errors: [`DriftError`] for a bad id or a failed write.
+/// raise a notice. A server whose probe timed out (#13370) or failed (#13377)
+/// goes to `unverified`, never dropped. Errors: [`DriftError`] for a bad id or a failed write.
 /// Test: `a_server_unreadable_at_launch_is_not_recorded`,
 /// `an_unwritable_record_dir_is_an_error_not_a_silent_success`,
-/// `a_launch_timeout_is_recorded_unverified_and_reported`.
+/// `a_launch_timeout_is_recorded_unverified_and_reported`,
+/// `a_probe_wait_error_is_reported_in_the_hook_notice`.
 pub fn write_launch_record<R: Into<Probe>>(
     dir: &Path,
     session_id: &str,
@@ -334,21 +337,30 @@ pub fn write_launch_record<R: Into<Probe>>(
     };
     let attempted_at = now_secs();
     for (name, binary) in servers {
-        match probe(binary).into() {
-            Probe::Version(version) => record.servers.push(LaunchedServer {
-                name: name.clone(),
-                binary: binary.clone(),
-                version,
-            }),
-            Probe::Unreadable => {}
+        let (budget_ms, failure) = match probe(binary).into() {
+            Probe::Version(version) => {
+                record.servers.push(LaunchedServer {
+                    name: name.clone(),
+                    binary: binary.clone(),
+                    version,
+                });
+                continue;
+            }
+            Probe::Unreadable => continue,
             // #13370: a launch timeout is kept unverified, never dropped as checked.
-            Probe::TimedOut(budget) => record.unverified.push(UnverifiedServer {
-                name: name.clone(),
-                binary: binary.clone(),
-                attempted_at,
-                budget_ms: u64::try_from(budget.as_millis()).unwrap_or(u64::MAX),
-            }),
-        }
+            Probe::TimedOut(budget) => {
+                (u64::try_from(budget.as_millis()).unwrap_or(u64::MAX), None)
+            }
+            // #13377: so is a launch probe that failed after the spawn.
+            Probe::Failed(failure) => (0, Some(failure)),
+        };
+        record.unverified.push(UnverifiedServer {
+            name: name.clone(),
+            binary: binary.clone(),
+            attempted_at,
+            budget_ms,
+            failure,
+        });
     }
     save(dir, &record)?;
     Ok(record)
@@ -459,7 +471,8 @@ pub fn is_older(running: &str, installed: &str) -> bool {
 /// The servers in `record` whose installed binary now reports a newer version.
 ///
 /// What: `probe` reads the installed version; an unreadable one is no drift,
-/// a timed-out one is [`UnverifiedReason::TimedOut`] (#13370). `refreshed`
+/// a timed-out one is [`UnverifiedReason::TimedOut`] (#13370), a failed one
+/// [`UnverifiedReason::ProbeFailed`] (#13377). `refreshed`
 /// says whether the server's running process started from the binary
 /// installed now; such a server's recorded version is raised to the installed
 /// one and it is no drift. Then the record's unverified servers are re-probed
@@ -467,7 +480,8 @@ pub fn is_older(running: &str, installed: &str) -> bool {
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
 /// `a_reconnected_server_clears_the_notice_and_the_row`,
 /// `a_server_process_that_cannot_be_found_keeps_its_notice`,
-/// `a_probe_timeout_is_reported_not_passed`.
+/// `a_probe_timeout_is_reported_not_passed`,
+/// `a_probe_wait_error_is_reported_in_the_doctor_row`.
 pub fn check_record<R: Into<Probe>>(
     record: &mut LaunchRecord,
     probe: impl Fn(&Path) -> R,
@@ -477,14 +491,20 @@ pub fn check_record<R: Into<Probe>>(
     let claude = record.claude;
     let mut changed = false;
     let mut found = Vec::new();
-    let mut timed_out = Vec::new();
+    let mut unverified = Vec::new();
     for server in &mut record.servers {
-        let installed = match probe(&server.binary) {
-            Probe::Version(v) => v,
+        let read = match probe(&server.binary) {
+            Probe::Version(v) => Ok(v),
             Probe::Unreadable => continue,
             // #13370: a timeout is "could not verify", never "no drift".
-            Probe::TimedOut(budget) => {
-                timed_out.push((server.name.clone(), server.binary.clone(), budget));
+            Probe::TimedOut(budget) => Err(UnverifiedReason::TimedOut(budget)),
+            // #13377: so is a probe that could not be waited on or drained.
+            Probe::Failed(failure) => Err(UnverifiedReason::ProbeFailed(failure)),
+        };
+        let installed = match read {
+            Ok(v) => v,
+            Err(reason) => {
+                unverified.push((server.name.clone(), server.binary.clone(), reason));
                 continue;
             }
         };
@@ -509,8 +529,8 @@ pub fn check_record<R: Into<Probe>>(
         drifts: found,
         unverified: Vec::new(),
     };
-    for (name, binary, budget) in timed_out {
-        check.push_unverified(record, &name, &binary, UnverifiedReason::TimedOut(budget));
+    for (name, binary, reason) in unverified {
+        check.push_unverified(record, &name, &binary, reason);
     }
     changed |= resolve_unverified(record, probe, &refreshed, &mut check);
     (check, changed)

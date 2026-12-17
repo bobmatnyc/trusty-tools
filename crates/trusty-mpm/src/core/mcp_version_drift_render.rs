@@ -8,7 +8,8 @@
 //! it with `tm session restart <name>`. [`notice_json`] is the
 //! `UserPromptSubmit` response; [`doctor_rows`] one `Warn` row per drift.
 //! #13370: a server whose version could not be verified gets its own line and
-//! row, naming the probe budget and the check to run.
+//! row, naming the probe budget and the check to run. #13377: so does one
+//! whose probe failed, naming the failed arm (`Wait`, `PipeHeldOpen`).
 //! Automatic restart is out of scope.
 //! Test: `mcp_version_drift_tests.rs`.
 
@@ -51,7 +52,8 @@ fn drift_line(drift: &Drift) -> String {
 
 /// One line naming an unverified server, why, and what to do.
 ///
-/// Test: `a_probe_timeout_is_reported_not_passed`.
+/// Test: `a_probe_timeout_is_reported_not_passed`,
+/// `a_probe_wait_error_is_reported_in_the_doctor_row`.
 // #13370: a timed-out probe is reported, never passed as "no drift".
 fn unverified_line(u: &Unverified) -> String {
     let fix = fix_for(&u.server, u.session_name.as_deref());
@@ -64,10 +66,17 @@ fn unverified_line(u: &Unverified) -> String {
             u.server,
             budget.as_millis()
         ),
+        // #13377: a failed probe names its arm, never passes silently.
+        UnverifiedReason::ProbeFailed(failure) => format!(
+            "MCP server `{}`: tm could not verify its version: `{bin} --version` {failure}, \
+             so a stale server may go unreported. Check: run `{bin} --version`; if it is \
+             newer than the version the server started with, {fix}.",
+            u.server
+        ),
         UnverifiedReason::LaunchUnknown(installed) => format!(
             "MCP server `{}`: tm could not read the version it launched with (its \
-             `--version` probe timed out) and {installed} is installed now, so it may be \
-             stale. Fix: {fix}.",
+             `--version` probe timed out or failed) and {installed} is installed now, so it \
+             may be stale. Fix: {fix}.",
             u.server
         ),
     }
@@ -138,7 +147,8 @@ pub fn merge_notice(base: Option<Value>, notice: Option<Value>) -> Option<Value>
 ///
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
 /// `equal_versions_raise_no_notice_and_no_row`,
-/// `a_probe_timeout_is_reported_not_passed`.
+/// `a_probe_timeout_is_reported_not_passed`,
+/// `a_probe_wait_error_is_reported_in_the_doctor_row`.
 pub fn doctor_rows(check: &Check) -> Vec<DoctorCheck> {
     let row = |session_name: &Option<String>, session_id: &str, line: String| {
         let session = session_name.as_deref().unwrap_or(session_id);
