@@ -1,6 +1,22 @@
 import SwiftUI
 #if os(iOS)
 import UserNotifications
+import os
+
+/// Why: #13694 needs a per-turn latency table without changing playback.
+/// What: debug-level `voice-timing` log lines, `voice.<event> turn=<id> t_ms=<ms since launch>`.
+/// Read with `log stream --level debug --predicate 'category == "voice-timing"'`.
+/// Test: none; log-only, verified by build.
+enum VoiceTiming {
+    private static let log = Logger(subsystem: LocalIdentifiers.service("voice"), category: "voice-timing")
+    private static let origin = ContinuousClock.now
+
+    static func mark(_ event: String, turn: String?, at instant: ContinuousClock.Instant = .now) {
+        let elapsed = origin.duration(to: instant).components
+        let ms = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+        log.debug("voice.\(event, privacy: .public) turn=\(turn ?? "-", privacy: .public) t_ms=\(ms, privacy: .public)")
+    }
+}
 #endif
 
 enum ReplyPhase { case sending, waiting, receiving }
@@ -328,11 +344,18 @@ final class ChatStore {
             activeTurns[key] = turn
             #if os(iOS)
             lastDeviceInferenceTurn[key] = receipt.bedrock_request == nil ? nil : turn
+            // #13694: submit is the send start; accepted is the receipt.
+            if let start = started[key] { VoiceTiming.mark("submit", turn: turn, at: start) }
+            VoiceTiming.mark("accepted", turn: turn)
             #endif
             onAccepted?(turn)
             messages[key, default: []].append(Message(id: turn + ".user", fromUser: true, text: text,
                                                       attachmentNames: uploaded.map(\.name), submittedAt: submittedAt))
             var timedFirstWord = false
+            #if os(iOS)
+            var timedSpeakable = false
+            var replySoFar = ""
+            #endif
             var observedSteps: [TurnStep] = []
             var pending = ""
             var flushTask: Task<Void, Never>?
@@ -354,6 +377,9 @@ final class ChatStore {
                     case "reply_received":
                         self.activity[key] = "Reply ready"
                         self.streamingReplyText[key] = turn
+                        #if os(iOS)
+                        VoiceTiming.mark("reply_received", turn: turn) // #13694
+                        #endif
                     case "saved": self.activity[key] = "Saved"
                     default: break
                     }
@@ -376,6 +402,15 @@ final class ChatStore {
                         let ms = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
                         let data = Data("\(ms)".utf8)
                         try? data.write(to: URL.cachesDirectory.appending(path: "first-reply-word-ms"), options: .atomic)
+                        VoiceTiming.mark("first_word", turn: turn) // #13694: any alphanumeric chunk
+                    }
+                    // #13694: first stable speakable text, by the Mac ReplySpeech sentence rule.
+                    if !timedSpeakable {
+                        replySoFar += chunk
+                        if replySoFar.range(of: #"[.!?。！？](?=\s)|\n"#, options: .regularExpression) != nil {
+                            timedSpeakable = true
+                            VoiceTiming.mark("first_speakable", turn: turn)
+                        }
                     }
                     #endif
                     let first = self.phase[key] != .receiving
@@ -397,6 +432,9 @@ final class ChatStore {
                     threads[i].name = name
                 }
             }
+            #if os(iOS)
+            VoiceTiming.mark("stream_closed", turn: turn)
+            #endif
             flush()
             if !stopping.contains(key), messages[key]?.last?.replyTurnID == turn {
                 latestCompletedTurn[key] = turn

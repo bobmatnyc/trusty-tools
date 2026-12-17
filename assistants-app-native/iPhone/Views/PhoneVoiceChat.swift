@@ -41,6 +41,7 @@ final class PhoneVoiceChat {
         }
         let submitted = ContinuousClock.now
         await store.send(key, voiceText: words) { [weak self] turn in
+            if let end { VoiceTiming.mark("speech_end", turn: turn, at: end) } // #13694
             guard let self, self.voice.mode == .awake, store.selection == key else { return }
             self.heldTurn = turn
             self.speechEnd = end
@@ -83,13 +84,16 @@ final class PhoneVoiceChat {
         reading = Task {
             do {
                 let speechRequested = ContinuousClock.now
+                VoiceTiming.mark("tts_request", turn: turn, at: speechRequested) // #13694
                 var firstPCM: ContinuousClock.Instant?
                 try await output.speak(message.text, api: store.api) {
                     firstPCM = .now
+                    VoiceTiming.mark("first_pcm", turn: turn)
                     self.voice.setPlayback(active: true, text: message.text)
                     self.voice.setWaiting(false)
                 } onSpeechPlayed: { playedAt in
                     guard self.generation == id else { return }
+                    VoiceTiming.mark("first_audible", turn: turn, at: playedAt) // #13694
                     self.heldTurn = nil
                     if let end = self.speechEnd {
                         func milliseconds(_ time: ContinuousClock.Instant) -> Int64 {
