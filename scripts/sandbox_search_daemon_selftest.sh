@@ -685,10 +685,12 @@ set +e
 OUT26="$(run_launcher --bin "$STUBR" --dir "$DIR26" 2>&1)"
 S26=$?
 set -e
-RAM26="$(cat "$DIR26/home/stub-ram" 2>/dev/null || true)"
+# The launcher pins HOME to <dir>/home; the stub writes its reading there.
+HOME26="$DIR26/home"
+RAM26="$(cat "$HOME26/stub-ram" 2>/dev/null || true)"
 if [ -z "$HOST_RAM" ]; then
   fail ram-probe "the selftest itself could not read host RAM"
-elif [ "$S26" -ne 0 ] || [ ! -f "$DIR26/home/stub-ram" ]; then
+elif [ "$S26" -ne 0 ] || [ ! -f "$HOME26/stub-ram" ]; then
   fail ram-probe "exit $S26 or the stub never ran: $OUT26"
 elif printf '%s' "$OUT26" | grep -qF "could not detect total system RAM"; then
   fail ram-probe "the sandboxed daemon logged the RAM-detection fallback: $(printf '%s\n' "$OUT26" | grep -F "could not detect total system RAM")"
