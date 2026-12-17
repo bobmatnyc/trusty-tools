@@ -300,7 +300,7 @@ fn rust_owned_state_keys_survive_the_rollback_round_trip() -> TestResult {
     assert_eq!(changed_state(&want_json, &loaded), Vec::new(), "{text}");
     assert_eq!(changed_state(&loaded, &want_json), Vec::new(), "{text}");
 
-    // Python: json.load and the script's `!=` see the same values.
+    // On the Python side, json.load and the script's `!=` see the same values.
     let dumped = dir.path().join("python-dump.json");
     let out = Command::new("python3")
         .arg("-I")

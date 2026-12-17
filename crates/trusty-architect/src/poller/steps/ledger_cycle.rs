@@ -54,8 +54,10 @@ use std::sync::Arc;
 use super::ledger_dash::DashDeps;
 use super::ledger_fleet::{LedgerDeps, RustFleetPoll};
 use super::ledger_probe::live_trace;
+// #12301: the step list leaves the port through this module only.
+pub(crate) use super::ledger_run::STEPS;
 use super::ledger_run::{
-    FleetPoll, LedgerRunError, Ran, STEPS, changed_state, load_state, run_steps, shim_state,
+    FleetPoll, LedgerRunError, Ran, changed_state, load_state, run_steps, shim_state,
 };
 use super::ledger_shim::{
     SHIM_ALERT, SHIM_EVERY, SHIM_STEP, ShimRun, run_ledger_shim_argv, shim_argv, shim_state_path,

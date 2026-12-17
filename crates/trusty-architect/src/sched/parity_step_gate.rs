@@ -24,7 +24,7 @@ use super::parity_step::{
     EXITED_KEY, NOT_COMPARED_FLAG_PCT, Row, StepReport, TAP_STEP, alert_rows, line, state_tap_rows,
 };
 use super::parity_step_kinds::STEP_KINDS;
-use crate::poller::steps::ledger_run::STEPS;
+use crate::poller::steps::ledger_cycle::STEPS;
 use crate::poller::steps::ledger_shim::SHIM_STATE_KEYS;
 
 /// 120 (2 h at 60 s, the default `--min-cycles`): an A row with fewer
@@ -91,7 +91,7 @@ pub fn gated(r: &StepReport, th: &Thresholds) -> Vec<Gated> {
                 .find(|(s, k)| *s == step && SHIM_STATE_KEYS.contains(k));
             let evidence = match b {
                 _ if row.compared >= ALERT_EVIDENCE_MIN => Evidence::Gated,
-                Some((_, key)) => Evidence::StateOnly { step, key: *key },
+                Some((_, key)) => Evidence::StateOnly { step, key },
                 None => Evidence::NoGate { step },
             };
             verdict(format!("A alerts {step}"), row, evidence, th)

@@ -470,7 +470,17 @@ fn insufficient_alert_row_fails_with_a_failing_b_row() {
     );
     assert!(
         text.contains(": B state dream; state evidence only")
-            && text.contains("gates the step): morning_brief, dream, exited_step;"),
+            && text.contains(&lists(
+                &["morning_brief", "dream", "exited_step"],
+                &[
+                    "il_cron",
+                    "share_request",
+                    "reminder",
+                    "ctx_watch",
+                    "run_dashboard_updates",
+                    "stale_tasks"
+                ]
+            )),
         "{text}"
     );
 }
