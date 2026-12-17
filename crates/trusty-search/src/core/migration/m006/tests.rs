@@ -532,7 +532,7 @@ async fn m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop(
     plan.store(&corpus).await.expect("store plan");
     // The crash: the redb delete committed, the process died before the rest.
     corpus
-        .delete_chunks(&[parent.clone()])
+        .delete_chunks(std::slice::from_ref(&parent))
         .expect("redb delete");
     assert!(fx.store.contains(&parent).await);
 

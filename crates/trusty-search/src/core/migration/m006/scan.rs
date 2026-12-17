@@ -323,9 +323,11 @@ pub(super) fn stale_ids(stored: &[String], fresh: &HashSet<String>) -> Vec<Strin
         .collect()
 }
 
-/// `((file, type, name), (start, end))` of a named chunk id; `None` for any
-/// other shape.
-fn named_span(id: &str) -> Option<((String, String, String), (usize, usize))> {
+/// `((file, type, name), (start, end))` of a named chunk id.
+type NamedSpan = ((String, String, String), (usize, usize));
+
+/// The [`NamedSpan`] of a named chunk id; `None` for any other shape.
+fn named_span(id: &str) -> Option<NamedSpan> {
     let parsed = chunk_id::parse(id)?;
     match parsed.shape {
         ChunkIdShape::Named {
