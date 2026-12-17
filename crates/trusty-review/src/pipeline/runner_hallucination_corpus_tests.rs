@@ -53,6 +53,10 @@ struct Case {
     /// quotes resolve against the removed (base) lines too (#9188 F).
     #[serde(default)]
     removals: Vec<String>,
+    /// #13652: backtick spans that are fix code, not quotes of the file, by
+    /// ground truth; the resolver reads them as plain text.
+    #[serde(default)]
+    illustrative: Vec<String>,
     forbidden_in_body: Vec<String>,
     expect_survivors: usize,
     /// The verdict the review must end with, as `run --json` prints it.
@@ -179,8 +183,15 @@ fn hallucinations(case: &Case, diff: &str, result: &ReviewResult) -> usize {
         .iter()
         .filter(|f| {
             let removal = case.removals.contains(&f.kind);
+            // #13652: a ground-truth fix span is prose to the resolver.
+            let description = case
+                .illustrative
+                .iter()
+                .fold(f.description.clone(), |d, s| {
+                    d.replace(&format!("`{s}`"), s)
+                });
             case.hallucinated.contains(&f.kind)
-                || !oracle::resolves(&f.file, f.line, &f.description, &lines, removal, &docs)
+                || !oracle::resolves(&f.file, f.line, &description, &lines, removal, &docs)
         })
         .count();
     let prose = case

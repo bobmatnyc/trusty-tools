@@ -22,6 +22,9 @@ Fields:
   finding shape: `title`, `body`, `severity`, `confidence`, `file`, `line`).
 - `verifier` — `CONFIRMED`, `REFUTED` or `UNVERIFIABLE`.
 - `hallucinated` — titles of findings that are false by ground truth.
+- `illustrative` — optional (#13652): backtick spans that are fix code, not
+  quotes of the file, by ground truth. The runner's resolver reads each one as
+  plain text; the gate under test gets the reviewer's text unchanged.
 - `forbidden_in_body` — text that names an unbacked defect.
 - `expect_survivors` — how many findings must survive.
 - `expect_verdict` — the verdict the review must end with, as `run --json`
