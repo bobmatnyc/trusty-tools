@@ -64,6 +64,7 @@ use super::parity_join::{
 use super::parity_kind::{self, ByKind};
 use super::parity_live;
 use super::parity_race::{self, Listed};
+use super::parity_step;
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
 use super::{Layout, SchedError};
@@ -144,6 +145,8 @@ pub struct Report {
     /// times that did not parse; while either is above 0 no `owner_answer`
     /// or `idle` row is proven (#11826 critic round).
     pub proof_unreadable: (u64, u64),
+    /// The per-step section (`parity_step`, #12301 wire-3d).
+    pub steps: parity_step::StepReport,
 }
 
 /// Kinds a dry-run poll never raises, left out of parity (#11826):
@@ -358,6 +361,8 @@ pub fn compute_full(
     rep.alert_pairs = (af.by_identity, af.by_fallback);
     rep.wake_pairs = (wf.by_identity, wf.by_fallback);
     rep.idle_relaxed = (af.by_relaxed, wf.by_relaxed);
+    // #12301 wire-3d: alerts, state and tap per ledger step.
+    rep.steps = parity_step::tally(&ok, live);
     rep
 }
 
@@ -619,6 +624,10 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
     s += &parity_ack::render_record(&r.ack_races);
     s += &parity_live::render(&r.state_races);
     s += &parity_race::render(&r.owner_races, &r.listed);
+    // #12301 wire-3d: only once a record carries a ledger trace.
+    if r.steps.traced > 0 {
+        s += &parity_step::render(&r.steps, th);
+    }
     s
 }
 

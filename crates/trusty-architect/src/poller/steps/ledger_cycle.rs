@@ -29,6 +29,12 @@
 //! cycle also runs
 //! [`SHADOW_TAP`] in Rust, compute only, and logs one
 //! [`super::ledger_trace::tap_line`]; its alerts never join the cycle's.
+//! #12301 wire-3d: a shadow cycle then logs one
+//! `ledger_trace::state_line` (the three keys after the Rust
+//! steps) and, after the Python remainder, one
+//! `ledger_trace::live_line` (`ledger_probe::live_trace`);
+//! the tap line carries the overdue sessions and the count of alert rows
+//! that did not parse. A live cycle logs none of them.
 //! Test: `tests/ledger_cycle.rs` (`each_step_runs_once_rust_or_python`,
 //! `rust_part_calls_only_the_rust_steps`,
 //! `failed_rust_step_alerts_and_the_cycle_goes_on`,
@@ -38,20 +44,23 @@
 //! (`rust_steps_thread_their_state_and_fire_once`,
 //! `live_cycle_never_reaches_the_factory_tap`,
 //! `factory_tap_in_shadow_writes_no_store_and_types_nothing`,
-//! `cycle_merge_keeps_the_rust_state_keys`).
+//! `cycle_merge_keeps_the_rust_state_keys`,
+//! `factory_tap_error_is_the_tap_line_error_and_no_alert`),
+//! `tests/ledger_wire3d.rs` (`shadow_cycle_logs_the_state_and_live_lines`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::ledger_dash::DashDeps;
 use super::ledger_fleet::{LedgerDeps, RustFleetPoll};
+use super::ledger_probe::live_trace;
 use super::ledger_run::{
     FleetPoll, LedgerRunError, Ran, STEPS, changed_state, load_state, run_steps, shim_state,
 };
 use super::ledger_shim::{
     SHIM_ALERT, SHIM_EVERY, SHIM_STEP, ShimRun, run_ledger_shim_argv, shim_argv, shim_state_path,
 };
-use super::ledger_trace::{TapTrace, step_line, tap_line};
+use super::ledger_trace::{TapTrace, live_line, state_line, step_line, tap_line};
 use super::scripts::ScriptSteps;
 use crate::SystemClock;
 use crate::classify::{Alert, alert};
@@ -147,6 +156,11 @@ pub fn ledger_step<T: Tmux + ?Sized>(
     // keys first, so a key the remainder did not return survives.
     run.state.extend(py.state);
     run.log.extend(py.log);
+    // #12301 wire-3d: shadow only, after the remainder wrote its factory stamp.
+    if cfg.shadow {
+        let live = live_trace(&cfg.read_inbox, &cfg.shadow_dir(), now);
+        run.log.push(live_line(&live));
+    }
     steps.set_shim_failing(&run.failing);
     run
 }
@@ -242,6 +256,12 @@ pub fn run_rust_steps(fp: &mut dyn FleetPoll, cfg: &Config, now: f64) -> ShimRun
         && let Some(dir) = shadow.as_deref()
     {
         done = shadow_tap(fp, now, dir);
+        // #12301 wire-3d: the three keys the Rust steps left, for the state parity.
+        if done.is_ok() {
+            done = fp
+                .log(&state_line(&rust_state(&state)))
+                .map_err(LedgerRunError::Log);
+        }
     }
     if let Err(e) = done {
         let detail = format!("ledger steps stopped: {e}");
@@ -285,10 +305,11 @@ fn shadow_tap(fp: &mut dyn FleetPoll, now: f64, dir: &str) -> Result<(), LedgerR
     for &name in &SHADOW_TAP {
         let mut scratch = Json::Obj(Vec::new());
         let ran = run_steps(fp, now, &mut scratch, Some(dir), &[name])?;
-        let alerts = ran
-            .alerts
-            .iter()
-            .filter_map(from_json)
+        let parsed: Vec<Alert> = ran.alerts.iter().filter_map(from_json).collect();
+        // #12301 wire-3d: a row that lacks a field is counted, never dropped silently.
+        let unparsed = (ran.alerts.len() - parsed.len()) as u64;
+        let alerts = parsed
+            .into_iter()
             .map(|a| EventKey {
                 session: a.session,
                 kind: a.kind,
@@ -300,10 +321,26 @@ fn shadow_tap(fp: &mut dyn FleetPoll, now: f64, dir: &str) -> Result<(), LedgerR
             error: ran.failures.first().map(|(_, m)| m.clone()),
             alerts,
             text: fp.take_would_send(),
+            overdue: fp.take_overdue(),
+            unparsed,
         };
         fp.log(&tap_line(&tap)).map_err(LedgerRunError::Log)?;
     }
     Ok(())
+}
+
+/// The `SHIM_STATE_KEYS` `state` has, as JSON values (#12301 wire-3d).
+fn rust_state(state: &Json) -> serde_json::Map<String, serde_json::Value> {
+    super::ledger_shim::SHIM_STATE_KEYS
+        .iter()
+        .filter_map(|k| {
+            let v = state.get(k)?;
+            Some((
+                (*k).to_owned(),
+                crate::inbox::to_json(&crate::pyval::from_json(v)),
+            ))
+        })
+        .collect()
 }
 
 /// One step's alerts into `run.alerts`, its failure into `run.failing`.

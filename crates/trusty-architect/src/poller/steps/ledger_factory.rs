@@ -24,8 +24,9 @@ use crate::il::json::Json;
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::tasks::track::overdue::{self, FactoryRig, Item, OverdueOut};
 
-/// What one tap gave: the alert rows and the `(session, cue)` pairs.
-pub type Tapped = (Vec<Json>, Vec<(String, String)>);
+/// What one tap gave: the alert rows, the `(session, cue)` pairs and the
+/// overdue sessions, one per overdue row (#12301 wire-3d).
+pub type Tapped = (Vec<Json>, Vec<(String, String)>, Vec<String>);
 
 /// `store.list_docs(coll)` as the factory check reads it.
 fn items(store: &PyStore, coll: &str) -> Result<Vec<Item>, PyStoreError> {
@@ -85,10 +86,15 @@ pub fn factory_tap(
     logged: &mut Vec<String>,
 ) -> Tapped {
     match compute(d, checkout, env, now) {
-        Ok(out) => (out.alerts.iter().map(to_json).collect(), out.would_send),
+        Ok(out) => {
+            // #12301 wire-3d: the overdue rows' sessions, as Python's stamp keeps `r[1]`.
+            let overdue = out.overdue.iter().map(|(_, s, _)| s.clone()).collect();
+            let alerts = out.alerts.iter().map(to_json).collect();
+            (alerts, out.would_send, overdue)
+        }
         Err(line) => {
             logged.push(format!("factory tasks ERROR {line}"));
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new())
         }
     }
 }
