@@ -1,2 +1,0 @@
-Changed
-- `tm install` no longer builds the trusty-browser MCP server by default. Before this release it ran `cargo install trusty-browser` whenever the binary was missing; now it runs no `cargo install` unless you pass `tm install --install-mcp-servers`. Without the flag, its report line says the build was skipped and names the flag. A server binary that is already installed is still registered ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))

@@ -6,6 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.0-rc.2] — 2026-12-17
+
+### Added
+
+- The Architect dashboard shows when a decision arrived, `raised Dec 15 16:01` in local time, on an expanded decision's session line. The bundled dashboard store now stamps `created` on a new owner-queue item's first write and keeps it on later writes; an item stored without `created` shows no time ([#13565](https://github.com/bobmatnyc/trusty-tools/issues/13565)).
+- `tm savings status` shows a Trusty Summarizer line in text and JSON: gain, build cost, loss and the signed net in tokens and USD, as a total and per day, with a negative net shown as a loss. Summarizer lines the net does not count are reported beside it by reason (malformed, invalid, duplicate): always in the JSON `summarizer.skipped`, and in the text as a `summarizer coverage: N rows counted, M skipped (…)` line only when M > 0. The savings ledger takes `summarizer` read and build rows (a read written once per `read_id`, a build once per `doc_version`, form one of `full`, `summary`, `outline`, `not_ready` or `passage`, no path, title or text); the once-guards check a small key index, `usage/savings.summarizer-keys`, rather than parsing the ledger on each write, and the net counts each read and build once even if a crash leaves a duplicate row. The existing folds, statusline figure and commit-trailer totals do not count summarizer rows. New `tm savings record read|build` writes one summarizer row, for the document reader to call: `read` takes `--session-id`, `--read-id`, `--doc-version`, `--form`, `--full-tokens`, `--returned-tokens` and `--input-per-million`, `build` takes `--session-id`, `--doc-version`, `--input-tokens`, `--output-tokens` and `--cost-usd`, both with optional `--model-source` and `--estimated`; `--read-id` must be unique across sessions, a repeat writes nothing, and a refused row or unreadable ledger exits non-zero. The day header's `UNDERCOUNTED (N rows dropped)` flag is now its own line, `opportunity ledger: N dry-run rows dropped (day cap); savings totals are not affected`, because the day cap drops dry-run opportunity rows and never savings rows; the JSON `undercounted` and `dropped_rows` fields are unchanged. ([#13629](https://github.com/bobmatnyc/trusty-tools/issues/13629))
+
+### Fixed
+
+- An MCP version probe that could not be waited on (`Wait`) or whose output pipe stayed held open (`PipeHeldOpen`) now raises a could-not-verify finding, naming the failed arm, in the prompt-hook notice and the `tm doctor` row. It was read as an unreadable version and passed in silence; at launch the server was dropped from the record ([#13377](https://github.com/bobmatnyc/trusty-tools/issues/13377)).
+- `tm fleet init --no-launch` no longer runs `cargo install trusty-browser`. It lays out the fleet only and builds nothing. Its report line says the install was skipped under `--no-launch` and that `tm install --install-mcp-servers` installs it. A `tm fleet init` without `--no-launch` still installs the browser as before ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
+- The control-plane tmux backend now names its session `tm_<project>_<n>` and uses that one name to create, type into and kill the session. tmux 3.7 keeps a `:` in a session name and then cannot address it, so starting a session failed there. A start that fails after the session exists now kills that session, unless a session of that name was already running before the start ([#13643](https://github.com/bobmatnyc/trusty-tools/issues/13643))
+- `tm presence local` run from the Architect's `!` shell or Bash tool, where `CLAUDE_PROJECT_DIR` is unset, now takes the project from the one recorded Architect, as `tm fleet bind` does, and runs every identity check against it. It refused with "`CLAUDE_PROJECT_DIR` is unset or empty" ([#13682](https://github.com/bobmatnyc/trusty-tools/issues/13682)).
+
+### Changed
+
+- `tm install` no longer builds the trusty-browser MCP server by default. Before this release it ran `cargo install trusty-browser` whenever the binary was missing; now it runs no `cargo install` unless you pass `tm install --install-mcp-servers`. Without the flag, its report line says the build was skipped and names the flag. A server binary that is already installed is still registered ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
+
 ## [2.0.0-rc.1] — 2026-12-16
 
 ### Added
