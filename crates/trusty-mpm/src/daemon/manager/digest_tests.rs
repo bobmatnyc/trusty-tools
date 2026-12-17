@@ -375,7 +375,7 @@ async fn an_empty_narrative_from_a_thinking_model_warns_and_falls_back_13490() {
 
 // ── #13624: digest prompt budget ─────────────────────────────────────────
 
-use super::super::digest_budget::{MIN_DIGEST_PROMPT_BUDGET_TOKENS, estimate_tokens};
+use super::super::digest_budget::estimate_tokens;
 use super::super::status::rollup_of;
 use crate::daemon::managed_routes::{
     DeliverableStatusCounts, MilestoneStatusCounts, ProjectConfigFlags, ProjectStatusResponse,
@@ -451,9 +451,6 @@ fn an_oversize_portfolio_fits_the_budget_with_a_dropped_line_13624() {
         "must state the dropped count"
     );
     assert!(user.contains("\"project_count\":2000"), "totals cover all");
-    // A budget under the floor is raised to it, and still met.
-    let tiny = build_digest_messages("portfolio", &status, 10);
-    assert!(prompt_tokens(&tiny) <= MIN_DIGEST_PROMPT_BUDGET_TOKENS);
 }
 
 /// Why: #13624 ruling — idle projects shrink to a count before any active
@@ -468,7 +465,7 @@ fn idle_projects_collapse_before_the_oldest_active_is_dropped_13624() {
     projects.push(project("middle", 2, Some(100)));
     projects.push(project("oldest", 2, Some(1000)));
     let status = rollup_of(projects);
-    // A long scope label lifts every budget here above the 1,024-token floor.
+    // A long scope label makes the per-project sizes small next to the base.
     let scope = "x".repeat(4000);
     let full_tokens = prompt_tokens(&build_digest_messages(&scope, &status, 1_000_000));
     let base = prompt_tokens(&build_digest_messages(
@@ -486,7 +483,7 @@ fn idle_projects_collapse_before_the_oldest_active_is_dropped_13624() {
 
     // Room for the three active projects but not for 40 idle ones.
     let budget = base + (3 * p_bytes + 200) / 4;
-    assert!(budget >= MIN_DIGEST_PROMPT_BUDGET_TOKENS && budget < full_tokens);
+    assert!(budget < full_tokens);
     let messages = build_digest_messages(&scope, &status, budget);
     assert!(prompt_tokens(&messages) <= budget);
     let user = messages[1].content.as_deref().unwrap_or_default();
@@ -544,4 +541,30 @@ fn a_configured_digest_budget_is_honoured_13624() {
         state.digest_prompt_budget_tokens(),
     );
     assert!(prompt_tokens(&messages) <= 2000);
+}
+
+/// Why: #13624 critic round — a budget below the fixed-text size is used
+/// exactly, never raised to a floor; the snapshot is cut to fit.
+/// Test: itself.
+#[test]
+fn a_sub_floor_budget_is_used_exactly_with_a_warning_13624() {
+    let projects = (0..50)
+        .map(|i| project(&format!("p{i:02}"), 1, Some(i)))
+        .collect();
+    let status = rollup_of(projects);
+    let system_only = build_digest_messages("portfolio", &rollup_of(vec![]), 1_000_000)[0]
+        .content
+        .as_deref()
+        .unwrap_or_default()
+        .len();
+    // Above the system prompt, below system + totals: the exact budget holds.
+    let budget = estimate_tokens(system_only) + 20;
+    let messages = build_digest_messages("portfolio", &status, budget);
+    assert!(
+        prompt_tokens(&messages) <= budget,
+        "budget {budget} not met"
+    );
+    // Below the system prompt alone: the user message is empty.
+    let messages = build_digest_messages("portfolio", &status, 10);
+    assert_eq!(messages[1].content.as_deref().unwrap_or_default(), "");
 }

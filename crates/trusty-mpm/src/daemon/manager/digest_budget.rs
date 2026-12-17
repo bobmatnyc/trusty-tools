@@ -16,12 +16,6 @@ use serde::Serialize;
 use super::status::{PortfolioStatusResponse, PortfolioTotals};
 use crate::daemon::managed_routes::ProjectStatusResponse;
 
-/// Smallest budget honoured; a lower configured value is raised to this.
-///
-/// Why: the system prompt plus the totals-only snapshot is a fixed ~1.5 KB; a
-/// budget below that could never be met by trimming projects.
-pub const MIN_DIGEST_PROMPT_BUDGET_TOKENS: usize = 1024;
-
 /// Estimated token count of `bytes` bytes of prompt text (bytes / 4, rounded up).
 pub fn estimate_tokens(bytes: usize) -> usize {
     bytes.div_ceil(4)
@@ -62,18 +56,24 @@ fn dropped_line(dropped: usize) -> String {
 /// What: an in-budget snapshot is the compact JSON of `status`, unchanged. Over
 /// budget: idle projects become `idle_projects.count`; then active projects are
 /// dropped oldest `last_activity_at` first (no activity counts as oldest) and a
-/// "N active project(s) dropped" line is appended. A budget under
-/// [`MIN_DIGEST_PROMPT_BUDGET_TOKENS`] is raised to it. Postcondition:
-/// `estimate_tokens(system_bytes + result.len()) <= max(budget, MIN)`.
+/// "N active project(s) dropped" line is appended. The configured budget is used
+/// exactly. When even the fixed text (system prompt + totals with every project
+/// dropped) exceeds it, a `warn!` names the budget and that minimum, and the
+/// user message is cut to the bytes left after the system prompt (empty if the
+/// system prompt alone exceeds the budget). Postcondition:
+/// `estimate_tokens(system_bytes + result.len()) <= budget` whenever the system
+/// prompt alone fits the budget.
 /// Test: `an_oversize_portfolio_fits_the_budget_with_a_dropped_line_13624`,
-/// `idle_projects_collapse_before_the_oldest_active_is_dropped_13624`.
+/// `idle_projects_collapse_before_the_oldest_active_is_dropped_13624`,
+/// `a_sub_floor_budget_is_used_exactly_with_a_warning_13624`.
 pub fn fit_user_message(
     scope: &str,
     status: &PortfolioStatusResponse,
     system_bytes: usize,
     budget_tokens: usize,
 ) -> String {
-    let budget_bytes = budget_tokens.max(MIN_DIGEST_PROMPT_BUDGET_TOKENS) * 4;
+    // #13624: the configured budget is honoured exactly, never raised.
+    let budget_bytes = budget_tokens.saturating_mul(4);
     let prefix = format!("Scope: {scope}\n\nDeterministic status snapshot (JSON):\n");
     let fits = |user: &str| system_bytes + user.len() <= budget_bytes;
 
@@ -133,7 +133,11 @@ pub fn fit_user_message(
         user = render(dropped);
     }
     if !fits(&user) {
-        // Only a very long scope label can reach here; cut at a char boundary.
+        tracing::warn!(
+            budget_tokens,
+            minimum_tokens = estimate_tokens(system_bytes + user.len()),
+            "manager digest prompt budget is below the fixed-text size; truncating the snapshot"
+        );
         let mut cut = budget_bytes.saturating_sub(system_bytes).min(user.len());
         while !user.is_char_boundary(cut) {
             cut -= 1;
