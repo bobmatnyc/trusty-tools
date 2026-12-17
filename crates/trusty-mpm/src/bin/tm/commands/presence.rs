@@ -13,6 +13,8 @@
 //! with `tm fleet bind`. Residual: a Claude Code subagent of the Architect
 //! runs under the same `claude` with the same environment; only the hook,
 //! which sees the payload's `agent_id`, refuses it.
+//! #13682: with `CLAUDE_PROJECT_DIR` unset, the project is the one recorded
+//! Architect ([`with_project_dir`], as `tm fleet bind`); every check still runs.
 //! Test: `presence_tests.rs` beside this file.
 
 use std::path::{Path, PathBuf};
@@ -25,6 +27,7 @@ use trusty_mpm::core::presence_local::{Authenticator, LocalAuthenticator, Presen
 use trusty_mpm::core::twin_identity::ClaudeProcess;
 
 use crate::cli::{DevicesAction, PresenceAction};
+use crate::commands::fleet::bind::with_project_dir;
 use crate::commands::fleet::status::this_session_env;
 use crate::commands::pm_guard_architect_reason::session_binding;
 use crate::commands::pm_guard_trust_anchor::{ANCHOR_ROOT, HookEnv};
@@ -95,7 +98,10 @@ pub(crate) fn run(action: PresenceAction) -> anyhow::Result<()> {
 /// authenticator runs (identity) or before anything is written (the prompt).
 /// Test: `a_pm_calling_presence_local_is_refused_before_any_prompt_8878`,
 /// `a_declined_or_unavailable_prompt_writes_no_grant_8878`,
-/// `presence_local_grants_the_bound_architect_8878`.
+/// `presence_local_grants_the_bound_architect_8878`,
+/// `presence_local_without_claude_project_dir_resolves_the_bound_project_13682`,
+/// `presence_local_without_claude_project_dir_refuses_an_unbound_session_13682`,
+/// `presence_local_refuses_a_claude_project_dir_that_disagrees_with_the_binding_13682`.
 pub(crate) fn local(
     env: &HookEnv,
     config: impl FnOnce() -> MpmConfig,
@@ -103,8 +109,17 @@ pub(crate) fn local(
     source: &KeySource,
     root: &Path,
 ) -> anyhow::Result<PathBuf> {
+    // #13682: a `!` or Bash-tool shell has no `CLAUDE_PROJECT_DIR`; resolve it as `tm fleet bind` does.
+    let config = config();
+    let env = &match with_project_dir(env, &config, "tm presence local") {
+        Ok(env) => env,
+        Err(why) => bail!(
+            "presence unavailable: this session is not the bound Architect ({why}); no prompt \
+             was shown and no grant was written"
+        ),
+    };
     // #8878 PR2a: only the bound Architect; no prompt for anyone else.
-    if let Err(why) = session_binding(env, config) {
+    if let Err(why) = session_binding(env, || config) {
         bail!(
             "presence unavailable: this session is not the bound Architect ({why}); no prompt \
              was shown and no grant was written"

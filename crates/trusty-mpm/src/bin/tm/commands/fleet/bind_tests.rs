@@ -247,7 +247,7 @@ fn claude_project_dir_wins_over_the_recorded_architect_12430() {
         project_dir: Some(fx.cwd.clone().into_os_string()),
         ..unbound(&fx)
     };
-    let kept = with_project_dir(&env, &allowlist(&fx)).expect("kept");
+    let kept = with_project_dir(&env, &allowlist(&fx), "tm fleet bind").expect("kept");
     assert_eq!(kept.project_dir, Some(fx.cwd.clone().into_os_string()));
     let out = bind(
         &env,
