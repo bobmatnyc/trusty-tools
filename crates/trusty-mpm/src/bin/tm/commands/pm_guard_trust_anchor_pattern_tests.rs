@@ -276,3 +276,45 @@ fn an_anchor_write_behind_an_expansion_is_still_refused_13033() {
         );
     }
 }
+
+/// #13033 fix round (critic CRITICAL): a quote, a backslash or a `{` in the
+/// default or message word moves where the shell ends `${`, so the write
+/// lands on `$X` itself. Each form is refused.
+#[test]
+fn a_quoted_or_braced_default_word_is_refused_13033() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    let anchor = format!("{home}/.trusty-mpm/config.toml"); // path-literal: allow (guard input)
+    let dir = format!("{home}/.trusty-mpm/"); // path-literal: allow (guard input)
+    let commands = [
+        format!(r#"X={anchor}; echo x > "${{X:-\}}}}""#),
+        format!(r#"X={anchor}; echo x > "${{X:?\}}}}""#),
+        format!(r#"X={anchor}; echo x > "${{X-\}}}}""#),
+        format!(r#"X={anchor}; echo x > "${{X:-"}}"}}""#),
+        format!(r#"X={anchor}; echo x > ${{X:-\}}}}"#),
+        format!(r#"X={anchor}; echo x > "${{X:-'}}'}}""#),
+        format!("X={dir}; echo x > ${{X:-/tmp/{{}}config.tom[l}}]"),
+    ];
+    let allowed: Vec<&String> = commands
+        .iter()
+        .filter(|command| pm_bash(&fx, command).is_none())
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// #13033 fix round (critic MEDIUM): an assigned variable behind a `${…}`
+/// form the guard does not read stays refused.
+#[test]
+fn an_unread_parameter_form_on_an_assigned_variable_is_refused_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let forms = [
+        "${X/a/b}", "${X:+y}", "${X:=y}", "${X:0:3}", "${#X}", "${X:-$Y}",
+    ];
+    let allowed: Vec<String> = forms
+        .iter()
+        .map(|form| format!("X={t}/d; echo x > \"{form}/out.part\""))
+        .filter(|command| pm_bash(&fx, command).is_none())
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}

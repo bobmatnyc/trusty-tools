@@ -247,6 +247,10 @@ fn the_architect_is_denied_targets_that_could_name_the_table() {
         // #13033: `${D:-x}` reads as `$D` or `x`; a default naming the table denies.
         "echo x > \"${D:-$E/questions.jsonl}\"",
         "echo x > \"${D:?}/questions.jsonl\"",
+        // #13033 fix round: forms the guard does not read stay any text.
+        "echo x > \"${D:+x}\"",
+        "echo x > \"${D/x/questions.jsonl}\"",
+        "echo x > \"${!D}\"",
         "echo x > \"$1\"",
         "echo x > \"$D\"/questions.{jsonl,x}",
         "echo x > \"$D\"/questions.jsonl.to?n",
