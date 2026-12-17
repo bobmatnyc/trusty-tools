@@ -180,6 +180,22 @@ impl<T: Tmux + ?Sized> Tmux for ByRef<'_, T> {
     }
 }
 
+/// Why: the poller's il-cron runs the Rust ports beside this binary when
+/// `DATG_CMD` / `IL_ARCHIVE_CMD` are unset, as `trusty-architect-il-jobs` does.
+/// What: `(datg, archive)` for `dir`: `<dir>/trusty-architect-il datg` and
+/// `<dir>/trusty-architect-il-jobs il-archive`; both empty (fail closed) with no `dir`.
+/// Test: `il_cron_defaults_name_the_datg_program`.
+fn il_cron_defaults(dir: Option<&Path>) -> (Vec<String>, Vec<String>) {
+    let Some(d) = dir else {
+        return (Vec::new(), Vec::new());
+    };
+    let beside = |name: &str| d.join(name).to_string_lossy().into_owned();
+    // #13693: the il port takes the program name (`datg`) first.
+    let datg = vec![beside("trusty-architect-il"), "datg".to_owned()];
+    let archive = vec![beside("trusty-architect-il-jobs"), "il-archive".to_owned()];
+    (datg, archive)
+}
+
 /// [`run_rust_steps`] with this process's environment, clock and home, and
 /// the cycle's `tmux`; the dashboard steps read the host steps' environment
 /// instead (#12301 wire-3b).
@@ -193,15 +209,7 @@ fn process_rust_steps(steps: &ScriptSteps<'_>, cfg: &Config, now: f64, tmux: &dy
     let dir: Option<PathBuf> = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf));
-    let beside = |name: &str| {
-        dir.as_ref()
-            .map(|d| d.join(name).to_string_lossy().into_owned())
-    };
-    // il-cron's defaults are the Rust ports beside this binary, as in `trusty-architect-il-jobs`.
-    let datg = beside("trusty-architect-il").into_iter().collect();
-    let archive = beside("trusty-architect-il-jobs")
-        .map(|j| vec![j, "il-archive".to_owned()])
-        .unwrap_or_default();
+    let (datg, archive) = il_cron_defaults(dir.as_deref());
     let deps = LedgerDeps {
         root: &cfg.root,
         env: &env,
@@ -377,4 +385,19 @@ fn from_json(row: &Json) -> Option<Alert> {
         detail: s("detail")?,
         display: s("display")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::il_cron_defaults;
+    use std::path::Path;
+
+    /// #13693: the poller's default datg names the program; no dir fails closed.
+    #[test]
+    fn il_cron_defaults_name_the_datg_program() {
+        let (datg, archive) = il_cron_defaults(Some(Path::new("/b")));
+        assert_eq!(datg, ["/b/trusty-architect-il", "datg"]);
+        assert_eq!(archive, ["/b/trusty-architect-il-jobs", "il-archive"]);
+        assert_eq!(il_cron_defaults(None), (Vec::new(), Vec::new()));
+    }
 }
