@@ -6,7 +6,8 @@
 //! reminder the live poller fired before the shadow's next cycle never
 //! reached the shadow (MB1595 window 3: the 11:05:01Z reminder).
 //! What: in a shadow run, [`shadow_reminder_step`] reads the ledger (read
-//! only) and, for each reminder in state `fired` whose `fired_at` minute is at
+//! only) and, for each reminder in state `fired` (or a one-time reminder
+//! acked `done`, #13661) whose `fired_at` minute is at
 //! or after the minute of the previous shadow look ([`SEEN_KEY`] in the
 //! state), raises the `reminder` alert the live step raised: fingerprint
 //! `fp("<task>#<n>@<at>")`, detail `<task> #<n>: <note> (due <at>; task:
@@ -15,7 +16,9 @@
 //! cannot be read logs `live reminders ERROR` and keeps the mark, so the next
 //! cycle reads the same window again.
 //! Test: `shadow_reminder_fired_by_the_live_poller_is_raised_once`,
-//! `shadow_reminder_unreadable_ledger_logs_and_keeps_the_window`.
+//! `shadow_reminder_unreadable_ledger_logs_and_keeps_the_window`,
+//! `shadow_reminder_acked_before_the_look_is_still_raised`,
+//! `shadow_reminder_acked_while_pending_is_not_raised`.
 
 use serde_json::{Map, Value};
 
@@ -39,7 +42,10 @@ pub fn fired_since(st: &Json, since: f64, now: f64) -> Vec<Alert> {
     for t in st.arr("tasks") {
         for r in t.arr("reminders") {
             let fired = strptime(r.s("fired_at"), Shape::Minute);
-            if r.s("state") != "fired" || fired.is_none_or(|f| f < floor || f as f64 > now) {
+            // #13661: an ack keeps fired_at, so a one-time reminder acked before this look still counts.
+            let one_shot_done = r.s("state") == "done" && r.s("every").is_empty();
+            let raised = r.s("state") == "fired" || one_shot_done;
+            if !raised || fired.is_none_or(|f| f < floor || f as f64 > now) {
                 continue;
             }
             let (task, n, at) = (t.s("id"), r.i("n").unwrap_or(0), r.s("at"));
