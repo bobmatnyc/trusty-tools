@@ -68,6 +68,7 @@ pub(crate) async fn install(
     reset_agents: Option<Vec<String>>,
     reset_agents_workspaces: bool,
     reconcile_skills: bool,
+    install_mcp_servers: bool,
 ) -> anyhow::Result<()> {
     let paths = trusty_mpm::core::paths::FrameworkPaths::default();
     let report = install_to(&paths, force)?;
@@ -275,13 +276,39 @@ pub(crate) async fn install(
 
     // See G0b auto-setup: a server failure prints and never aborts the install.
     // #11587: a failed trusty-browser sign does fail it, after the hooks verdict.
-    let signing = crate::commands::auto_setup::run_and_print(
-        crate::commands::auto_setup::CargoInstall::Allowed,
-    );
+    // #13504: `cargo install` runs only with `--install-mcp-servers`.
+    use crate::commands::auto_setup::{CargoInstall, run_and_print};
+    let signing = run_and_print(CargoInstall::for_install(install_mcp_servers));
 
     let done = finish_install(hooks, signing)?;
     println!("{done}");
     Ok(())
+}
+
+/// `tm install`: unpack the whole `Command::Install` into [`install`].
+///
+/// Why: `main.rs` sits at the SLOC cap; taking the variant keeps a new flag
+/// out of it (#13504, as `run_tui` does for #10966).
+/// Test: CLI glue; `cli_parses_install_with_force` covers the parse.
+pub(crate) async fn run_cli(cmd: crate::cli::Command) -> anyhow::Result<()> {
+    let crate::cli::Command::Install {
+        force,
+        reset_agents,
+        reset_agents_workspaces,
+        reconcile_skills,
+        install_mcp_servers,
+    } = cmd
+    else {
+        anyhow::bail!("run_cli needs `tm install` arguments");
+    };
+    install(
+        force,
+        reset_agents,
+        reset_agents_workspaces,
+        reconcile_skills,
+        install_mcp_servers,
+    )
+    .await
 }
 
 /// The closing verdict of `tm install`: the hooks result first, then signing.

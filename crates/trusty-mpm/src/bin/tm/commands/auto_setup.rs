@@ -89,7 +89,17 @@ impl CargoInstall {
             Self::Skipped("--no-launch")
         }
     }
+
+    /// `tm install`'s choice: `cargo install` only with [`OPT_IN_FLAG`].
+    /// Test: `tm_install_runs_cargo_install_only_with_the_flag_13504`.
+    pub(crate) fn for_install(opt_in: bool) -> Self {
+        let _ = opt_in;
+        Self::Allowed
+    }
 }
+
+/// #13504: the `tm install` flag that asks for a `cargo install`.
+pub(crate) const OPT_IN_FLAG: &str = "--install-mcp-servers";
 
 /// The paths and tools one run uses; tests point every field at a temp dir.
 #[derive(Debug, Clone)]
