@@ -22,6 +22,8 @@ pub mod m002;
 pub mod m003;
 pub mod m004;
 pub mod m005;
+// #12402: drop chunk rows an earlier chunking left beside the current ones.
+pub mod m006;
 // #7923: shared, loss-free absolute → relative rewrite for M002 and M004.
 mod relativize;
 // #8659: a migration waiting on its index permit is logged and reported.
