@@ -50,6 +50,9 @@
 #                 prefixes, a near-miss prefix and an exported empty value do not
 #     perf-knobs  the idle-evict, rehydrate, query-timeout and sidecar
 #                 idle/startup knobs (#10192) reach the stub with the caller's value
+#     ram-probe   the daemon's RAM probe succeeds on the launcher's PATH: the
+#                 output carries no RAM-detection fallback line and the stub
+#                 reads the host's RAM (#13570)
 #
 # Usage: ./scripts/sandbox_search_daemon_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -651,6 +654,50 @@ if [ "$S25" -eq 1 ] && printf '%s' "$OUT25" | grep -qF "unix-socket limit" \
   pass socket-path-too-long
 else
   fail socket-path-too-long "exit $S25: $OUT25"
+fi
+
+# 20. ram-probe (#13570): the daemon resolves `sysctl` on its PATH to read RAM
+# on macOS (detect_macos_ram_mb, crates/trusty-common/src/machine_tier/detect.rs).
+# The stub runs the same probe on the PATH the launcher gave it and, when the
+# probe fails, prints the daemon's own fallback line (MachineBudget::detect,
+# budget.rs). The launcher output must not carry that line, and the stub must
+# read the RAM the host reads, so the sandbox resolves the host's memory tier.
+STUBR="$TMP_ROOT/stub-ts-ram"
+cat > "$STUBR" <<'STUB_EOF'
+#!/bin/sh
+case "$(uname -s)" in
+  Darwin) ram="$(sysctl -n hw.memsize 2>/dev/null || true)" ;;
+  *) ram="$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]*\).*/\1/p' /proc/meminfo 2>/dev/null || true)" ;;
+esac
+if [ -z "$ram" ]; then
+  echo "WARN machine_tier: could not detect total system RAM — falling back to 8192 MB (Degraded tier)" >&2
+fi
+printf '%s\n' "$ram" > "$HOME/stub-ram"
+STUB_EOF
+chmod +x "$STUBR"
+case "$(uname -s)" in
+  Darwin) HOST_RAM="$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || true)" ;;
+  *) HOST_RAM="$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]*\).*/\1/p' /proc/meminfo 2>/dev/null || true)" ;;
+esac
+DIR26="$TMP_ROOT/case26"
+mkdir -p "$DIR26"
+set +e
+OUT26="$(run_launcher --bin "$STUBR" --dir "$DIR26" 2>&1)"
+S26=$?
+set -e
+# The launcher pins HOME to <dir>/home; the stub writes its reading there.
+HOME26="$DIR26/home"
+RAM26="$(cat "$HOME26/stub-ram" 2>/dev/null || true)"
+if [ -z "$HOST_RAM" ]; then
+  fail ram-probe "the selftest itself could not read host RAM"
+elif [ "$S26" -ne 0 ] || [ ! -f "$HOME26/stub-ram" ]; then
+  fail ram-probe "exit $S26 or the stub never ran: $OUT26"
+elif printf '%s' "$OUT26" | grep -qF "could not detect total system RAM"; then
+  fail ram-probe "the sandboxed daemon logged the RAM-detection fallback: $(printf '%s\n' "$OUT26" | grep -F "could not detect total system RAM")"
+elif [ "$RAM26" != "$HOST_RAM" ]; then
+  fail ram-probe "the sandbox read RAM [$RAM26], the host reads [$HOST_RAM]"
+else
+  pass ram-probe
 fi
 
 echo "sandbox_search_daemon selftest: $PASSED passed, $FAILED failed"

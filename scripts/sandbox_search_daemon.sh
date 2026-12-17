@@ -11,7 +11,7 @@
 #   #8149, #8659, #8686, #8777 and #8958 need a daemon that cannot reach the
 #   live one (`com.trusty.search`, its socket) or its data.
 # What: validates, then runs in the foreground:
-#     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
+#     env -i HOME=<dir>/home PATH=/usr/bin:/bin:/usr/sbin:/sbin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR=<dir>/data TRUSTY_DATA_DIR_OVERRIDE=<dir>/data \
 #            [FASTEMBED_CACHE_DIR=<model cache>] [<KNOBS the caller set>] \
 #            <bin> start --foreground [--no-auto-discover] \
@@ -34,7 +34,7 @@
 #   holding TOKEN, KEY, SECRET, PASSWORD, CREDENTIAL or AUTH. With
 #   TRUSTY_EMBEDDER=python the daemon finds `uv` through TRUSTY_UV_BIN, else
 #   PATH, else /opt/homebrew/bin, /usr/local/bin and <dir>/home's .local/bin
-#   and .cargo/bin; PATH stays /usr/bin:/bin. Its venv (~3 GB on first use)
+#   and .cargo/bin; PATH stays the fixed system dirs. Its venv (~3 GB on first use)
 #   and uv's cache land under <dir>/home, as HOME decides both.
 #   Auto-discovery: `--no-auto-discover` is passed unless `--auto-discover` is
 #   given, which omits it so a live check of #8176 can see the daemon's own
@@ -51,7 +51,7 @@
 #   cannot reload the very keys `env -i` removed.
 #   TRUSTY_SANDBOX=1 (#9178) also tells that loader to read no `.env.local`,
 #   project or $HOME tier, as a second layer behind the refusal above.
-#   Embedder sidecar: with PATH /usr/bin:/bin the daemon finds `trusty-embedderd`
+#   Embedder sidecar: with the fixed system PATH the daemon finds `trusty-embedderd`
 #   only as a sibling of the `--bin` executable or through TRUSTY_EMBEDDERD_BIN.
 #   `--bin` therefore needs a sibling `trusty-embedderd`, or export
 #   TRUSTY_EMBEDDERD_BIN before calling.
@@ -124,7 +124,9 @@ TRUSTY_CHUNKS_IDLE_EVICT_SECS TRUSTY_REHYDRATE_COST_SCALE_UNIT_MS TRUSTY_REHYDRA
 TRUSTY_QUERY_TIMEOUT_SECS TRUSTY_QUERY_EMBED_DEADLINE_MS TRUSTY_BM25_CORPUS_CAP \
 TRUSTY_EMBEDDERD_IDLE_SHUTDOWN_SECS TRUSTY_EMBEDDERD_STARTUP_TIMEOUT_SECS \
 TRUSTY_RESIDENCY TRUSTY_RESIDENCY_PULL_SECS TRUSTY_RESIDENCY_STALE_SECS TRUSTY_RESIDENCY_GRACE_SECS"
-SANDBOX_PATH="/usr/bin:/bin"
+# #13570: /usr/sbin holds macOS `sysctl`, the daemon's RAM probe; without it the
+# daemon falls back to the Degraded tier. System dirs only, never the caller's PATH.
+SANDBOX_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 # #9214: the daemon serves this socket under its data dir; it binds no port.
 SOCKET_NAME="trusty-search.sock"
 SOCKET_WAIT_SECS="${SANDBOX_SOCKET_WAIT_SECS:-60}"
