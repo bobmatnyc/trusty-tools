@@ -161,6 +161,7 @@ async fn listed(state: &Arc<SearchAppState>) -> HashMap<String, (String, Option<
 /// for every git root.
 /// Test: this function.
 #[tokio::test]
+#[serial_test::parallel]
 async fn freshness_and_duplicate_class_reproduce_the_live_table_10534() {
     let base_dir = tempfile::tempdir().expect("tempdir");
     let base = std::fs::canonicalize(base_dir.path()).expect("canonical base");
@@ -263,6 +264,7 @@ fn member(id: &str, root: &Path, kind: RootKind, last: Option<u64>) -> Member {
 /// corpus wins between equal kinds and the other is `same_root`.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn same_root_pair_keeps_the_f7_winner_10534() {
     let root = PathBuf::from("/srv/one-root-10534");
     let members = vec![
@@ -277,6 +279,7 @@ fn same_root_pair_keeps_the_f7_winner_10534() {
 /// Why: `fresh` needs a probe that saw nothing newer than the stamp.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_fresh_when_nothing_changed_since_the_index() {
     let dir = tempfile::tempdir().expect("tempdir");
     plain_dir(dir.path());
@@ -287,6 +290,7 @@ fn freshness_is_fresh_when_nothing_changed_since_the_index() {
 /// Why: a file written after the stamp makes a non-git index `behind`.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_behind_when_a_file_is_newer_than_the_index() {
     let dir = tempfile::tempdir().expect("tempdir");
     plain_dir(dir.path());
@@ -298,6 +302,7 @@ fn freshness_is_behind_when_a_file_is_newer_than_the_index() {
 /// stamp postdates every commit.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_behind_when_head_moved_past_the_indexed_sha() {
     let dir = tempfile::tempdir().expect("tempdir");
     committed_repo(dir.path(), &["lib.rs"]);
@@ -319,6 +324,7 @@ fn freshness_is_behind_when_head_moved_past_the_indexed_sha() {
 /// Why: an unbuilt index has no stamp; a 0 stamp is unset, not the epoch.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_never_indexed_without_a_stamp() {
     let dir = tempfile::tempdir().expect("tempdir");
     for last in [None, Some(0)] {
@@ -330,6 +336,7 @@ fn freshness_is_never_indexed_without_a_stamp() {
 /// Why: a missing root is `root_missing`, whatever its stamp.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_root_missing_for_a_missing_root() {
     let mut m = member("m", Path::new("/gone-10534"), RootKind::Orphaned, Some(1));
     m.presence = Presence::Missing;
@@ -340,6 +347,7 @@ fn freshness_is_root_missing_for_a_missing_root() {
 /// is `unknown`, never `fresh`.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unknown_for_an_unjudged_root() {
     let mut m = member(
         "u",
@@ -355,6 +363,7 @@ fn freshness_is_unknown_for_an_unjudged_root() {
 /// Test: this function.
 #[cfg(unix)]
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unknown_for_an_unreadable_root() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("tempdir");
@@ -370,6 +379,7 @@ fn freshness_is_unknown_for_an_unreadable_root() {
 /// Why: a git that errors (an unborn HEAD) or cannot start reads `unknown`.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unknown_when_git_errors() {
     let unborn = tempfile::tempdir().expect("tempdir");
     git(unborn.path(), &["init", "-q", "-b", "main"], &[]);
@@ -401,6 +411,7 @@ fn freshness_is_unknown_when_git_errors() {
 /// still reads `behind`.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unwatched_for_a_resident_index_with_no_watcher() {
     let dir = tempfile::tempdir().expect("tempdir");
     plain_dir(dir.path());
@@ -420,6 +431,7 @@ fn freshness_is_unwatched_for_a_resident_index_with_no_watcher() {
 /// neither the commit time nor the clean tree says anything changed.
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn a_parked_repo_reset_to_an_older_commit_reads_behind() {
     let dir = tempfile::tempdir().expect("tempdir");
     committed_repo(dir.path(), &["lib.rs"]);
@@ -438,6 +450,7 @@ fn a_parked_repo_reset_to_an_older_commit_reads_behind() {
 /// `unknown`, never `fresh` (HIGH-2).
 /// Test: this function.
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unknown_when_a_probe_bound_is_hit() {
     let dir = tempfile::tempdir().expect("tempdir");
     plain_dir(dir.path());
@@ -481,6 +494,7 @@ fn freshness_is_unknown_when_a_probe_bound_is_hit() {
 /// Test: this function.
 #[cfg(unix)]
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unknown_for_an_unreadable_subdirectory() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("tempdir");
@@ -505,6 +519,7 @@ fn freshness_is_unknown_for_an_unreadable_subdirectory() {
 /// Test: this function.
 #[cfg(unix)]
 #[test]
+#[serial_test::parallel]
 fn freshness_is_unknown_when_only_git_status_fails() {
     let repo = tempfile::tempdir().expect("tempdir");
     committed_repo(repo.path(), &["lib.rs"]);

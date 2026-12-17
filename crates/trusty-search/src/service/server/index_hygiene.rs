@@ -327,7 +327,7 @@ pub(super) fn duplicate_classes(members: &[Member]) -> HashMap<String, Duplicate
 fn is_best(c: &Candidate, live: &[&Member], peer: impl Fn(&Candidate) -> bool) -> bool {
     live.iter()
         .map(|m| &m.candidate)
-        .filter(|o| peer(*o))
+        .filter(|o| peer(o))
         .min_by(|a, b| f7_order(a, b))
         .is_none_or(|best| best.index_id == c.index_id)
 }
