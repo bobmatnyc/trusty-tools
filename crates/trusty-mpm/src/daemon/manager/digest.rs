@@ -28,6 +28,7 @@ use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use trusty_common::inference::{ChatMessage, ChatRequest};
 
+use super::digest_budget::fit_user_message;
 use super::inference::MANAGER_TEMPERATURE;
 use super::status::{PortfolioStatusResponse, load_portfolio_status, rollup_of};
 use crate::daemon::error::DaemonError;
@@ -207,11 +208,15 @@ pub fn deterministic_narrative(scope: &str, status: &PortfolioStatusResponse) ->
 /// Keeping this a pure function makes the prompt testable without a live model and
 /// keeps the handler thin.
 /// What: returns a two-message history — a system instruction and a user message
-/// embedding the scope label plus the pretty-printed [`PortfolioStatusResponse`].
-/// Test: `build_digest_messages_grounds_on_snapshot`.
-pub fn build_digest_messages(scope: &str, status: &PortfolioStatusResponse) -> Vec<ChatMessage> {
-    let snapshot = serde_json::to_string_pretty(status)
-        .unwrap_or_else(|_| "{\"error\":\"snapshot serialization failed\"}".to_string());
+/// embedding the scope label plus the compact-JSON [`PortfolioStatusResponse`],
+/// trimmed by [`fit_user_message`] so the whole prompt fits `budget_tokens`.
+/// Test: `build_digest_messages_grounds_on_snapshot`,
+/// `an_oversize_portfolio_fits_the_budget_with_a_dropped_line_13624`.
+pub fn build_digest_messages(
+    scope: &str,
+    status: &PortfolioStatusResponse,
+    budget_tokens: usize,
+) -> Vec<ChatMessage> {
     let system = "You are the read-only portfolio manager for a software developer running \
          many coding sessions across multiple projects. Given a deterministic status \
          snapshot, write a concise (3-6 sentence) plain-prose narrative of what is going \
@@ -219,7 +224,8 @@ pub fn build_digest_messages(scope: &str, status: &PortfolioStatusResponse) -> V
          activity is concentrated. Use ONLY the numbers in the snapshot — never invent \
          projects, sessions, or counts. Do not use bullet lists or headings; write flowing \
          prose. Do not suggest mutating actions.";
-    let user = format!("Scope: {scope}\n\nDeterministic status snapshot (JSON):\n{snapshot}");
+    // #13624: cap the prompt; the snapshot was uncapped pretty JSON.
+    let user = fit_user_message(scope, status, system.len(), budget_tokens);
     vec![ChatMessage::system(system), ChatMessage::user(user)]
 }
 
@@ -345,7 +351,11 @@ pub async fn digest_op(
     };
 
     // Issue exactly ONE chat call; any failure degrades to the fallback (502).
-    let mut request = ChatRequest::new(model.clone(), build_digest_messages(&scope_label, &scoped));
+    let budget = state.manager_state().digest_prompt_budget_tokens();
+    let mut request = ChatRequest::new(
+        model.clone(),
+        build_digest_messages(&scope_label, &scoped, budget),
+    );
     request.max_tokens = Some(DIGEST_MAX_TOKENS);
     request.temperature = Some(MANAGER_TEMPERATURE);
 
