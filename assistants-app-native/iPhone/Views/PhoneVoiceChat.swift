@@ -9,10 +9,16 @@ final class PhoneVoiceChat {
     private var generation = UUID()
     private(set) var speaking = false
 
+    // #13694: sentences queue here as the reply streams; playback starts at the first one.
+    @ObservationIgnored private let reply = PhoneSpokenReply()
+    @ObservationIgnored private var target: (store: ChatStore, key: ThreadKey)?
+    @ObservationIgnored private var playbackLive = false
+
     init() {
         let capture = PhoneVoice()
         voice = capture
         output = PhoneSpeechOutput(engine: capture.engine, player: capture.player)
+        reply.onStart = { [weak self] turn in self?.beginReading(turn) }
     }
 
     var dialogue: Bool {
@@ -72,24 +78,54 @@ final class PhoneVoiceChat {
         }
     }
 
+    /// Streamed reply text (#13694). Speaks only the turn the server marked with `reply_received`,
+    /// only while it streams, and never a device-Bedrock turn, which keeps its read-at-completion path.
+    func progress(store: ChatStore, key: ThreadKey) {
+        guard voice.mode == .awake, store.selection == key, !store.stopping.contains(key),
+              let turn = store.streamingReplyText[key], store.lastDeviceInferenceTurn[key] != turn,
+              let message = store.messages[key]?.last, message.id == turn,
+              store.isStreaming(message, in: key) else { return }
+        target = (store, key)
+        reply.progress(turn: turn, text: message.text)
+        syncEcho()
+    }
+
+    /// The completed reply: queues what streaming did not, once per turn.
     func read(_ turn: String?, store: ChatStore, key: ThreadKey) {
         guard voice.mode == .awake, let turn, store.selection == key,
               let message = store.messages[key]?.last(where: { $0.replyTurnID == turn }),
               !message.text.isEmpty else { return }
-        if speaking { stopReading() }
+        target = (store, key)
+        reply.finish(turn: turn, text: message.text)
+        syncEcho()
+    }
+
+    /// Echo filtering compares heard words with everything queued for playback so far.
+    private func syncEcho() {
+        if playbackLive { voice.setPlayback(active: true, text: reply.queuedText) }
+    }
+
+    private func beginReading(_ turn: String) {
+        guard let (store, key) = target else { return }
+        if speaking { stopPlayback() }
         let id = UUID()
         generation = id
         speaking = true
         voice.setWaiting(true)
         reading = Task {
             do {
-                let speechRequested = ContinuousClock.now
-                VoiceTiming.mark("tts_request", turn: turn, at: speechRequested) // #13694
+                var speechRequested: ContinuousClock.Instant?
                 var firstPCM: ContinuousClock.Instant?
-                try await output.speak(message.text, api: store.api) {
+                try await output.speak(next: { [weak self] in await self?.reply.next(turn) ?? nil }, api: store.api, onRequest: {
+                    if speechRequested == nil {
+                        speechRequested = .now
+                        VoiceTiming.mark("tts_request", turn: turn) // #13694
+                    }
+                }) {
                     firstPCM = .now
                     VoiceTiming.mark("first_pcm", turn: turn)
-                    self.voice.setPlayback(active: true, text: message.text)
+                    self.playbackLive = true
+                    self.voice.setPlayback(active: true, text: self.reply.queuedText)
                     self.voice.setWaiting(false)
                 } onSpeechPlayed: { playedAt in
                     guard self.generation == id else { return }
@@ -108,7 +144,7 @@ final class PhoneVoiceChat {
                             inferenceRoute: store.lastDeviceInferenceTurn[key] == turn ? "device-bedrock" : "mac-runner",
                             submittedMS: self.utteranceSubmitted.map(milliseconds),
                             acceptedMS: self.turnAccepted.map(milliseconds),
-                            speechRequestedMS: milliseconds(speechRequested),
+                            speechRequestedMS: milliseconds(speechRequested ?? playedAt),
                             firstPCMMS: firstPCM.map(milliseconds), milliseconds: ms, volume: session.outputVolume,
                             outputs: session.currentRoute.outputs.map { $0.portType.rawValue }
                         )
@@ -126,6 +162,7 @@ final class PhoneVoiceChat {
             guard generation == id else { return }
             heldTurn = nil
             speaking = false
+            playbackLive = false
             reading = nil
             voice.setPlayback(active: false, text: "")
             voice.setWaiting(false)
@@ -136,11 +173,18 @@ final class PhoneVoiceChat {
         heldTurn = nil
         speechEnd = nil
         guard speaking || reading != nil else { return }
+        reply.cancel() // #13694: the interrupted turn speaks no further sentence.
+        stopPlayback()
+    }
+
+    private func stopPlayback() {
+        guard speaking || reading != nil else { return }
         generation = UUID()
         reading?.cancel()
         reading = nil
         output.stop()
         speaking = false
+        playbackLive = false
         voice.setPlayback(active: false, text: "")
         voice.setWaiting(false)
     }

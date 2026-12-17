@@ -275,6 +275,9 @@ struct PhoneChat: View {
         .onChange(of: store.completedSpeechTurn[key]) { _, turn in
             voiceChat.read(turn, store: store, key: key)
         }
+        .onChange(of: store.messages[key]?.last?.text) { // #13694: speak while the reply streams
+            voiceChat.progress(store: store, key: key)
+        }
         .onChange(of: store.busy.contains(key)) { _, busy in
             if voiceChat.dialogue {
                 if !voiceChat.speaking { voice.setWaiting(busy || voiceChat.heldTurn != nil) }
