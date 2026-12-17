@@ -464,3 +464,27 @@ fn show_and_list_render_ts_kind_and_sender() {
         "d1e57e6d678e ? a (b) c kind? t\n"
     );
 }
+
+/// #13693: with `DATG_CMD` unset the digest runs `trusty-architect-il datg ...`;
+/// an override still replaces the whole program.
+#[test]
+fn live_status_digest_names_datg_program() {
+    let cmds = super::live_status(&no_env, Some(Path::new("/b"))).expect("default splits");
+    let argv: Vec<&str> = cmds[0].1.iter().map(String::as_str).collect();
+    assert_eq!(
+        argv,
+        [
+            "/b/trusty-architect-il",
+            "datg",
+            "--project",
+            "local/il",
+            "digest"
+        ]
+    );
+    let over = |k: &str| (k == "DATG_CMD").then(|| "mydatg -v".to_owned());
+    let cmds = super::live_status(&over, None).expect("override splits");
+    assert_eq!(
+        cmds[0].1,
+        ["mydatg", "-v", "--project", "local/il", "digest"]
+    );
+}
