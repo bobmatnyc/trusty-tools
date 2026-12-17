@@ -1,0 +1,262 @@
+"""Tests for scripts/tool_study/launch_cell.py and diff_proof.py (#13697).
+
+No runner starts: exec tests run a stub `claude` written into the test's temp
+directory. Run: python3 -m unittest discover -s scripts/tool_study/tests -v
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parent.parent
+REPO = PKG.parent.parent
+sys.path.insert(0, str(PKG))
+
+import diff_proof  # noqa: E402
+import launch_cell  # noqa: E402
+import study_config as sc  # noqa: E402
+
+FAKE_KEY = "sk-or-v1-" + "0f" * 32
+EVENTS: list[tuple] = []
+RECORDING = [False]
+
+
+def _hook(event: str, args: tuple) -> None:
+    if RECORDING[0] and event in ("open", "os.mkdir", "os.rename", "shutil.copyfile", "subprocess.Popen", "os.remove"):
+        EVENTS.append((event, args))
+
+
+sys.addaudithook(_hook)
+
+
+def run_main(argv: list[str]) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = launch_cell.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ts-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "r"
+        self.root.mkdir()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+
+    def common(self, *extra: str) -> list[str]:
+        return [
+            *("--run-root", str(self.root), "--repo", str(REPO), "--bin-dir", str(self.bin)),
+            *("--python", sys.executable, "--model", "anthropic/claude-sonnet-5.5", "--tc-agent", "engineer"),
+            *extra,
+        ]
+
+    def cell(self, runner: str, arm: str, wf: str, *extra: str) -> tuple[int, str, str]:
+        return run_main(["cell", "--runner", runner, "--arm", arm, "--workflow", wf, *self.common(*extra)])
+
+
+class LauncherTests(Base):
+    def test_all_24_cells_stay_under_the_run_root(self) -> None:
+        home = self.tmp / "realhome"
+        for d in (".claude", ".trusty-tools/trusty-mpm", ".config"):
+            (home / d).mkdir(parents=True)
+        before = sorted(str(p) for p in home.rglob("*"))
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        EVENTS.clear()
+        RECORDING[0] = True
+        try:
+            for r in sc.RUNNERS:
+                for a in sc.ARMS:
+                    for w in sc.WORKFLOWS:
+                        rc, out, err = self.cell(r, a, w)
+                        self.assertEqual(rc, 0, err)
+        finally:
+            RECORDING[0] = False
+            os.environ["HOME"] = old or ""
+        self.assertEqual(sorted(str(p) for p in home.rglob("*")), before)
+        spec = launch_cell.make_spec(
+            launch_cell.argparse.Namespace(
+                run_root=str(self.root), sandbox=None, repo=str(REPO), bin_dir=str(self.bin), python=sys.executable,
+                model="m", tc_agent="e", capture_env=None, pass_env=[],
+            ),
+            "c2w9z", "c2", "a", "w9",
+        )  # fmt: skip
+        allowed = spec.executables() | {str(self.bin), "/usr/bin", "/bin"}
+        root = str(self.root)
+
+        def ok(p: str) -> bool:
+            p = os.path.realpath(p)
+            return p == root or p.startswith(root + os.sep)
+
+        for event, args in EVENTS:
+            if event == "open" and isinstance(args[0], int):
+                continue  # an fd (subprocess pipe), not a path
+            if event == "open":
+                path, mode = str(args[0]), str(args[1] or "r")
+                if any(m in mode for m in "wax+"):
+                    self.assertTrue(ok(path), f"write outside run root: {path}")
+                else:
+                    self.assertTrue(ok(path) or path.startswith(str(PKG)), f"read outside: {path}")
+            elif event == "subprocess.Popen":
+                argv = [str(x) for x in args[1]]
+                env = args[3] or {}
+                for tok in argv + [v for k, v in env.items() if k != "PATH"]:
+                    if tok.startswith("/"):
+                        self.assertTrue(ok(tok), f"subprocess path outside run root: {tok}")
+                self.assertEqual(env.get("GIT_CONFIG_NOSYSTEM"), "1")
+            else:
+                for a in args:
+                    if isinstance(a, (str, Path)) and str(a).startswith("/"):
+                        self.assertTrue(ok(str(a)), f"{event} outside run root: {a}")
+        cells = [d.name for d in self.root.iterdir() if (d / "out/launch.json").is_file()]
+        self.assertEqual(len(cells), 24)
+        for f in self.root.rglob("*"):
+            if not f.is_file() or ".git" in f.parts:
+                continue
+            for tok in re.findall(r"(?<![\w.-])/[^\s\"',\]\\]+", f.read_text()):
+                for part in tok.split(":"):
+                    if part.startswith("/"):
+                        self.assertTrue(ok(part) or part in allowed, f"{f.relative_to(self.root)} names {part}")
+            launch = f.name == "launch.json" and json.loads(f.read_text())
+            if launch:
+                for a in launch["argv"]:
+                    self.assertTrue(not a.startswith("/") or ok(a) or a in allowed, a)
+
+    def test_unknown_runner_arm_or_workflow_fails_and_writes_nothing(self) -> None:
+        for bad in (("xx", "a", "w1"), ("c2", "c", "w1"), ("c2", "a", "w5")):
+            rc, _out, err = self.cell(*bad)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("unknown", err)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_relative_paths_sandbox_outside_and_reuse_are_refused(self) -> None:
+        rc, _o, err = run_main(
+            ["cell", "--runner", "c2", "--arm", "a", "--workflow", "w1", *self.common("--sandbox", "/tmp/sb")]
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("under the run root", err)
+        self.assertEqual(self.cell("c2", "a", "w1")[0], 0)
+        rc, _o, err = self.cell("c2", "a", "w1")
+        self.assertEqual(rc, 2)
+        self.assertIn("not empty", err)
+
+    def test_tc_arm_a_denied_cell_is_a_gap(self) -> None:
+        rc, out, _err = self.cell("tc", "a", "w4")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.startswith("GAP tcw4a"))
+        rc, _out, err = run_main(["exec", str(self.root / "tcw4a")])
+        self.assertEqual(rc, 3)
+        self.assertIn("measurement gap", err)
+
+    def test_step0_writes_the_plan_files(self) -> None:
+        rc, out, err = run_main(["step0", *self.common()])
+        self.assertEqual(rc, 0, err)
+        settings = json.loads((self.root / sc.TM_CONFIG / "settings.json").read_text())
+        self.assertEqual(len(settings["deniedMcpServers"]), 4)
+        claude = json.loads((self.root / sc.TM_CONFIG / ".claude.json").read_text())
+        self.assertEqual(list(claude["mcpServers"]), ["tool-proxy"])
+        self.assertIn("s0", claude["mcpServers"]["tool-proxy"]["args"])
+        launch = json.loads((self.root / "out/launch.json").read_text())
+        self.assertEqual(launch["argv"][1:3], ["prompt", f"{self.root}/proj"])
+        self.assertTrue(launch["stdout"].endswith("out/s0.json"))
+        self.assertIn("exec", out)
+
+
+class ExecTests(Base):
+    def stub(self, body: str) -> None:
+        path = self.bin / "claude"
+        path.write_text(f"#!{sys.executable}\nimport json, os, sys\n{body}\n")
+        path.chmod(0o755)
+
+    def test_exec_runs_records_and_never_writes_a_passed_value(self) -> None:
+        self.stub(
+            'print(json.dumps({"result": "391", "total_cost_usd": 0.1, "seen": "FAKE_PROVIDER_KEY" in os.environ}))'
+        )
+        self.assertEqual(self.cell("c2", "a", "w1", "--pass-env", "FAKE_PROVIDER_KEY")[0], 0)
+        os.environ["FAKE_PROVIDER_KEY"] = FAKE_KEY
+        try:
+            rc, out, err = run_main(["exec", str(self.root / "c2w1a")])
+        finally:
+            del os.environ["FAKE_PROVIDER_KEY"]
+        self.assertEqual(rc, 0, err)
+        run = json.loads((self.root / "c2w1a/out/run.json").read_text())
+        self.assertEqual((run["rc"], run["key_prefix_before"], run["key_prefix_after"]), (0, 0, 0))
+        self.assertTrue(json.loads((self.root / "c2w1a/out/runner.json").read_text())["seen"])
+        for f in self.root.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(FAKE_KEY.encode(), f.read_bytes(), str(f))
+        self.assertNotIn(FAKE_KEY, out + err)
+        rc, _out, err = run_main(["exec", str(self.root / "c2w1a")])
+        self.assertEqual(rc, 2)
+        self.assertIn("runs once", err)
+
+    def test_missing_pass_env_key_prefix_rise_and_runner_failure_are_loud(self) -> None:
+        self.stub("sys.exit(0)")
+        self.cell("c2", "a", "w1", "--pass-env", "STUDY_UNSET_NAME")
+        rc, _o, err = run_main(["exec", str(self.root / "c2w1a")])
+        self.assertEqual((rc, "STUDY_UNSET_NAME" in err), (2, True))
+        self.stub("open(os.environ['HOME'] + '/leak', 'w').write('sk-or-')")
+        self.cell("c2", "a", "w2")
+        rc, _o, err = run_main(["exec", str(self.root / "c2w2a")])
+        self.assertEqual(rc, 4)
+        self.assertIn("key-prefix count rose", err)
+        self.stub("sys.exit(7)")
+        self.cell("c2", "a", "w3")
+        rc, _o, err = run_main(["exec", str(self.root / "c2w3a")])
+        self.assertEqual(rc, 7)
+        self.assertIn("runner exited 7", err)
+
+
+class DiffProofTests(Base):
+    def pair(self, runner: str, wf: str) -> None:
+        for arm in ("a", "b"):
+            self.assertEqual(self.cell(runner, arm, wf)[0], 0)
+
+    def test_only_tool_loading_differs_for_each_runner(self) -> None:
+        for runner, wf in (("c2", "w2"), ("tc", "w3"), ("tm", "w4")):
+            self.pair(runner, wf)
+            clean, lines = diff_proof.prove(self.root, runner + wf)
+            self.assertTrue(clean, "\n".join(lines))
+            changed = {ln.split()[4].rstrip(":") for ln in lines if ln.startswith("allowed (tool loading) file")}
+            self.assertTrue(changed <= sc.TOOL_LOADING_FILES[runner], changed)
+            self.assertIn("cfg/policy.toml", changed)
+            self.assertTrue(any(ln.startswith("allowed launch.arm") for ln in lines))
+
+    def test_injected_model_or_task_difference_fails_the_proof(self) -> None:
+        self.pair("c2", "w2")
+        launch_b = self.root / "c2w2b/out/launch.json"
+        data = json.loads(launch_b.read_text())
+        data["argv"][data["argv"].index("--model") + 1] = "other/model"
+        launch_b.write_text(json.dumps(data))
+        clean, lines = diff_proof.prove(self.root, "c2w2")
+        self.assertFalse(clean)
+        self.assertTrue(any(ln.startswith("FAIL launch.argv") and "other/model" in ln for ln in lines))
+        self.pair("tm", "w1")
+        task_b = self.root / "tmw1b/out/task.txt"
+        task_b.write_text(task_b.read_text().replace("17", "18"))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = diff_proof.main(["--run-root", str(self.root), "tmw1"])
+        self.assertEqual(rc, 1)
+        clean, lines = diff_proof.prove(self.root, "tmw1")
+        self.assertTrue(any(ln.startswith("FAIL file out/task.txt") for ln in lines))
+
+    def test_gap_pair_fails_the_proof(self) -> None:
+        self.pair("tc", "w4")
+        clean, lines = diff_proof.prove(self.root, "tcw4")
+        self.assertFalse(clean)
+        self.assertTrue(lines[0].startswith("FAIL gap in arm a"))
+
+
+if __name__ == "__main__":
+    unittest.main()

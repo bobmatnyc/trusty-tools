@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""launch_cell.py — write one study cell's configuration and launch it (#13697).
+
+Why: 24 cells (3 runners x 2 arms x 4 workflows) must run from configuration
+  that lives only under the row's run root, and the two arms of a cell must
+  differ only in tool loading. This is the one place that writes that set.
+What:
+  `cell`    validates the runner, arm and workflow, writes `<run-root>/<cell id>/`
+            (cfg/ home/ proj/ out/ capture/ metrics/), commits proj/ with a fixed
+            date so every cell has the same base commit, writes out/launch.json and
+            prints the launch command. A gap cell is written and marked, not launched.
+  `step0`   the same for step 0 of the run plan, rooted at the run root itself.
+  `fixture` copies the three fixture files into `<sandbox>/fixture/`.
+  `exec`    runs a written cell: counts `sk-or-` occurrences under the cell before
+            and after (counts only), records the clock in out/run.json and exits
+            with the runner's status. Environment values passed by name are read at
+            exec time and never written to a file.
+  Every failure exits non-zero with a message on stderr; a bad argument writes nothing.
+Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import study_config as sc  # noqa: E402
+
+FIXTURE = HERE / "fixture"
+KEY_PREFIX = b"sk-or-"
+SUBDIRS = ("cfg", "home", "proj", "out", "capture", "metrics")
+STEP0_TASK = "Reply with only the word OK."
+GIT_DATE = "2026-12-17T00:00:00Z"
+
+
+def fail(msg: str, code: int = 2) -> int:
+    print(f"launch_cell: {msg}", file=sys.stderr)
+    return code
+
+
+def _abs(value: str, what: str) -> Path:
+    p = Path(value)
+    if not p.is_absolute():
+        raise sc.SpecError(f"{what} must be an absolute path: {value!r}")
+    return p
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def make_spec(args: argparse.Namespace, cell_id: str, runner: str, arm: str, workflow: str) -> sc.Spec:
+    """Validate every path argument; raise SpecError before anything is written."""
+    run_root = _abs(args.run_root, "--run-root")
+    sandbox = _abs(args.sandbox, "--sandbox") if args.sandbox else run_root / "sb"
+    if not _under(sandbox, run_root):  # #13697: every data path stays under the run root
+        raise sc.SpecError(f"--sandbox must lie under the run root: {sandbox}")
+    sock = f"{sandbox}/data/trusty-mpm/trusty-mpm.sock"
+    if len(sock.encode()) > sc.SOCKET_MAX:
+        raise sc.SpecError(
+            f"sandbox socket path is {len(sock.encode())} bytes, over {sc.SOCKET_MAX}; use a shorter root"
+        )
+    repo = _abs(args.repo, "--repo")
+    if not (repo / "scripts/tool_proxy/tool_proxy.py").is_file():
+        raise sc.SpecError(f"--repo has no scripts/tool_proxy/tool_proxy.py: {repo}")
+    for name in [*args.pass_env, *([args.capture_env] if args.capture_env else [])]:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise sc.SpecError(f"not an environment variable name: {name!r}")
+    if runner == "tc" and not args.tc_agent:
+        raise sc.SpecError("Trusty Code cells need --tc-agent")
+    cell_dir = run_root if cell_id == "s0" else run_root / cell_id
+    if cell_dir.exists() and cell_id != "s0" and any(cell_dir.iterdir()):
+        raise sc.SpecError(f"cell directory is not empty: {cell_dir}")
+    if cell_id == "s0" and any((run_root / d).exists() for d in SUBDIRS):
+        raise sc.SpecError(f"step 0 root already holds a cell layout: {run_root}")
+    return sc.Spec(
+        runner=runner,
+        arm=arm,
+        workflow=workflow,
+        cell_id=cell_id,
+        cell_dir=cell_dir,
+        run_root=run_root,
+        sandbox=sandbox,
+        repo=repo,
+        bin_dir=_abs(args.bin_dir, "--bin-dir"),
+        python=_abs(args.python, "--python"),
+        model=args.model,
+        tc_agent=args.tc_agent,
+        capture_env=args.capture_env,
+        pass_env=tuple(args.pass_env),
+        task=STEP0_TASK if cell_id == "s0" else None,
+        tm_timeout=300 if cell_id == "s0" else 600,
+    )
+
+
+def _git_proj(proj: Path, home: Path) -> str:
+    """Commit proj/ with fixed identity and date, no user or system git config; return the commit sha."""
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(home / ".gitconfig-study"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "GIT_AUTHOR_NAME": "study",
+        "GIT_AUTHOR_EMAIL": "study@example.com",
+        "GIT_COMMITTER_NAME": "study",
+        "GIT_COMMITTER_EMAIL": "study@example.com",
+        "GIT_AUTHOR_DATE": GIT_DATE,
+        "GIT_COMMITTER_DATE": GIT_DATE,
+    }
+    for cmd in (["init", "-q", "-b", "main"], ["add", "README.md"], ["commit", "-q", "-m", "study base"]):
+        subprocess.run(["git", "-C", str(proj), *cmd], env=env, check=True, capture_output=True)
+    out = subprocess.run(["git", "-C", str(proj), "rev-parse", "HEAD"], env=env, check=True, capture_output=True)
+    return out.stdout.decode().strip()
+
+
+def write_cell(s: sc.Spec) -> tuple[Path, str | None]:
+    """Write the plan to disk; return (launch.json path, gap reason)."""
+    plan = sc.build(s)
+    c = s.cell_dir
+    for d in SUBDIRS:
+        (c / d).mkdir(parents=True, exist_ok=True)
+    for rel, text in plan.files.items():
+        path = c / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    base = _git_proj(c / "proj", c / "home")
+    (c / "out/base.sha").write_text(base + "\n", encoding="utf-8")
+    stem = "s0" if s.cell_id == "s0" else "runner"
+    launch = {
+        "cell": s.cell_id,
+        "runner": s.runner,
+        "arm": s.arm,
+        "workflow": s.workflow,
+        "gap": plan.gap,
+        "argv": plan.argv,
+        "env": plan.env,
+        "pass_env": list(s.pass_env),
+        "cwd": f"{c}/proj",
+        "stdout": f"{c}/out/{stem}.json",
+        "stderr": f"{c}/out/{stem}.err",
+        "files": sorted(plan.files),
+        "base_sha": base,
+    }
+    path = c / "out/launch.json"
+    path.write_text(json.dumps(launch, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path, plan.gap
+
+
+def launch_command(s: sc.Spec) -> str:
+    return f"{s.python} {HERE / 'launch_cell.py'} exec {s.cell_dir}"
+
+
+def key_prefix_count(root: Path) -> int:
+    """Occurrences of the provider key prefix under root. Counts only; no match is ever read out."""
+    n = 0
+    for dirpath, _dirs, files in os.walk(root):
+        for f in files:
+            n += Path(dirpath, f).read_bytes().count(KEY_PREFIX)
+    return n
+
+
+def run_exec(cell_dir: Path) -> int:
+    """Run one written cell; see the module doc."""
+    launch = json.loads((cell_dir / "out/launch.json").read_text(encoding="utf-8"))
+    if launch["gap"]:
+        return fail(f"{launch['cell']} is a measurement gap and is not launched: {launch['gap']}", 3)
+    if (cell_dir / "out/run.json").exists():
+        return fail(f"{launch['cell']} already ran (out/run.json exists); a cell runs once")
+    missing = [n for n in launch["pass_env"] if n not in os.environ]
+    if missing:
+        return fail(f"environment names not set: {', '.join(missing)}")
+    env = dict(launch["env"])
+    env.update({n: os.environ[n] for n in launch["pass_env"]})
+    before = key_prefix_count(cell_dir)
+    (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
+    start = time.time()
+    with open(launch["stdout"], "wb") as out, open(launch["stderr"], "wb") as err:
+        rc = subprocess.run(launch["argv"], env=env, cwd=launch["cwd"], stdout=out, stderr=err, check=False).returncode
+    end = time.time()
+    after = key_prefix_count(cell_dir)
+    run = {"cell": launch["cell"], "rc": rc, "start": round(start, 3), "end": round(end, 3)}
+    run.update({"wall_s": round(end - start, 3), "key_prefix_before": before, "key_prefix_after": after})
+    (cell_dir / "out/run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
+    print(f"{launch['cell']} rc={rc} wall_s={run['wall_s']} key_prefix before={before} after={after}")
+    if after > before:
+        return fail(f"STOP: key-prefix count rose under {cell_dir} ({before} -> {after})", 4)
+    if rc != 0:
+        return fail(f"{launch['cell']}: runner exited {rc}; see {launch['stderr']}", rc if 0 < rc < 256 else 1)
+    return 0
+
+
+def _add_common(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--run-root", required=True)
+    p.add_argument("--repo", required=True, help="checkout holding scripts/tool_proxy")
+    p.add_argument("--bin-dir", required=True, help="dir with claude, tcode, tm and the four servers")
+    p.add_argument("--python", required=True)
+    p.add_argument("--model", required=True)
+    p.add_argument("--sandbox", help="default <run-root>/sb; must lie under the run root")
+    p.add_argument("--tc-agent")
+    p.add_argument("--capture-env", help="name of the capture switch set to <cell>/capture (c2, tm)")
+    p.add_argument("--pass-env", action="append", default=[], help="name passed from this environment")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="launch_cell.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    cell = sub.add_parser("cell")
+    for flag in ("--runner", "--arm", "--workflow"):
+        cell.add_argument(flag, required=True)
+    _add_common(cell)
+    _add_common(sub.add_parser("step0"))
+    fx = sub.add_parser("fixture")
+    fx.add_argument("--run-root", required=True)
+    fx.add_argument("--sandbox")
+    ex = sub.add_parser("exec")
+    ex.add_argument("cell_dir")
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "exec":
+            return run_exec(_abs(args.cell_dir, "cell_dir"))
+        if args.cmd == "fixture":
+            root = _abs(args.run_root, "--run-root")
+            sb = _abs(args.sandbox, "--sandbox") if args.sandbox else root / "sb"
+            if not _under(sb, root):
+                raise sc.SpecError(f"--sandbox must lie under the run root: {sb}")
+            (sb / "fixture").mkdir(parents=True, exist_ok=True)
+            for f in sorted(FIXTURE.glob("*.txt")):
+                shutil.copyfile(f, sb / "fixture" / f.name)
+            print(sb / "fixture")
+            return 0
+        if args.cmd == "step0":
+            spec = make_spec(args, "s0", "tm", "b", "s0")
+        else:
+            spec = make_spec(
+                args, sc.parse_cell(args.runner, args.arm, args.workflow), args.runner, args.arm, args.workflow
+            )
+        _path, gap = write_cell(spec)
+    except sc.SpecError as exc:
+        return fail(str(exc))
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as exc:
+        return fail(f"{type(exc).__name__}: {exc}", 1)
+    if gap:
+        print(f"GAP {spec.cell_id}: {gap}")
+        return 0
+    print(launch_command(spec))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
