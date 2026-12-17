@@ -76,6 +76,30 @@ async fn withhold_unresolved_withholds_a_survivor_off_its_line() {
     );
 }
 
+/// #13652: a post-verifier withhold names the snippet that is not in the file,
+/// as the gate's own withholds do.
+#[tokio::test]
+async fn withhold_unresolved_names_the_missing_fragment() {
+    let index = LineIndex::from_filtered(&billing().await);
+    let mut result = ReviewResult::new("acme", "api", 7, "t", "u");
+    result.verdict = Verdict::RequestChanges;
+    result.findings = vec![finding(
+        10,
+        "`amounts.iter().sum::<u64>()` overflows before `ledger.reconcile_all()` runs.",
+    )];
+    assert_eq!(withhold_unresolved(&mut result, &index), 1);
+    let w = &result.withheld_findings[0];
+    assert!(
+        w.reason.starts_with(UNRESOLVED_AT_HEAD_REASON),
+        "{}",
+        w.reason
+    );
+    assert_eq!(
+        w.missing_fragment.as_deref(),
+        Some("ledger.reconcile_all()")
+    );
+}
+
 /// #9188 L, failing through L alone: the gate moves a two-line `[code: …]`
 /// range onto a quote spanning three lines and keeps the finding as
 /// re-anchored, but the rewritten range does not contain the whole quote

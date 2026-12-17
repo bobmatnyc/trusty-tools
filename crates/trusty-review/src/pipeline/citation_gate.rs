@@ -376,11 +376,29 @@ fn gate_finding(f: &mut Finding, index: &LineIndex) -> Result<Outcome, GateError
 /// `withhold_unresolved_withholds_a_range_the_gate_rewrote_short`,
 /// `a_moved_removal_finding_resolves_at_the_head`.
 pub fn resolves_at_head(f: &Finding, index: &LineIndex) -> Result<(), String> {
+    unresolved_at_head(f, index).map_or(Ok(()), |(reason, _)| Err(reason))
+}
+
+/// Why `f` does not resolve at the head, and the fragment that failed, or
+/// `None` when it resolves (#13652).
+///
+/// Why: the post-verifier withhold recorded no `missing_fragment`, so a
+/// withheld finding did not name the span that failed.
+/// What: the [`resolves_at_head`] check, keeping the gate's `DropCause`
+/// fragment beside the reason.
+/// Test: `withhold_unresolved_names_the_missing_fragment`.
+pub(crate) fn unresolved_at_head(
+    f: &Finding,
+    index: &LineIndex,
+) -> Option<(String, Option<String>)> {
     match gate_finding(&mut f.clone(), index) {
-        Ok(Outcome::Keep) => Ok(()),
-        Ok(Outcome::Reanchored) => Err("the citation does not hold at the cited line".to_string()),
-        Ok(Outcome::Drop(cause)) => Err(cause.reason.to_string()),
-        Err(error) => Err(error.to_string()),
+        Ok(Outcome::Keep) => None,
+        Ok(Outcome::Reanchored) => Some((
+            "the citation does not hold at the cited line".to_string(),
+            None,
+        )),
+        Ok(Outcome::Drop(cause)) => Some((cause.reason.to_string(), cause.fragment)),
+        Err(error) => Some((error.to_string(), None)),
     }
 }
 

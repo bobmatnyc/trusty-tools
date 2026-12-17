@@ -811,8 +811,9 @@ fn review_schema_requires_a_quote_and_offers_questions() {
 }
 
 /// #10964: the schema tells the reviewer that backticks in `body` quote the
-/// file, and that a payload or fix goes in `suggested_replacement` or is
-/// labelled with a cue the citation checks read.
+/// file, and that a payload is labelled with a cue the citation checks read.
+/// #13652: a fix goes in `suggested_replacement` or in plain words, never in
+/// backticks, as the prompt's "Writing findings" rules say.
 #[test]
 fn review_schema_says_body_backticks_quote_the_file() {
     let schema = review_response_schema().schema;
@@ -820,9 +821,10 @@ fn review_schema_says_body_backticks_quote_the_file() {
     let body = items["body"]["description"].as_str().unwrap_or_default();
     for phrase in [
         "Text in backticks means code copied verbatim from `file`",
+        "never put fix code, replacement code or review-rule text in backticks",
         "suggested_replacement",
+        "describe the fix in plain words",
         "a payload such as",
-        "Fix:",
     ] {
         assert!(body.contains(phrase), "{phrase:?} missing from {body:?}");
     }
