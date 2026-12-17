@@ -32,16 +32,57 @@ const DIGITS_PER_TOKEN: u64 = 3;
 /// A whitespace run that holds a newline.
 const NEWLINE_RUN: u64 = 5;
 
+/// The pieces of a text that [`estimate_from`] weighs.
+///
+/// Why: #13630: the benchmark check stores these counts, not the
+/// third-party text, so an integration test can run the real weights.
+/// Test: `estimate_within_bound_per_format`, `split_matches_estimate_tokens`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct Counts {
+    /// Runs of letters.
+    pub letter_runs: u64,
+    /// Letters past the sixth, summed over all letter runs.
+    pub long_letters: u64,
+    /// Digit runs' tokens: each run's length / 3, rounded up, summed.
+    pub digit_tokens: u64,
+    /// Characters that are neither whitespace, letter nor digit.
+    pub other: u64,
+    /// Whitespace runs that hold a newline.
+    pub newline_runs: u64,
+}
+
 /// Estimated model tokens of `text`.
 ///
 /// Why: the one number `open`, `size`, `summarize` and the read hook
 /// compare with `[read] full_max_tokens`.
-/// What: the piece count in the module docs, rounded up. 0 for empty text;
-/// never more than the character count.
+/// What: [`estimate_from`] over [`count_pieces`]. 0 for empty text; never
+/// more than the character count.
 /// Test: `padding_spaces_cost_nothing`, `long_words_cost_more_than_short`,
 /// `estimate_tracks_a_known_count`, `estimate_never_exceeds_chars`.
 pub fn estimate_tokens(text: &str) -> usize {
-    let mut units: u64 = 0;
+    let tokens = estimate_from(&count_pieces(text));
+    debug_assert!(tokens <= text.chars().count(), "an estimate above chars");
+    tokens
+}
+
+/// Token units of `counts`, by the weights in the module docs, rounded up.
+///
+/// Test: `estimate_within_bound_per_format`, `split_matches_estimate_tokens`.
+pub fn estimate_from(counts: &Counts) -> usize {
+    let units = WORD * counts.letter_runs
+        + LONG_LETTER * counts.long_letters
+        + UNIT * counts.digit_tokens
+        + UNIT * counts.other
+        + NEWLINE_RUN * counts.newline_runs;
+    units.div_ceil(UNIT) as usize
+}
+
+/// Splits `text` into the pieces the module docs describe.
+///
+/// Test: `split_matches_estimate_tokens`.
+// #13630: split from estimate_tokens so the benchmark fixture holds counts only.
+pub fn count_pieces(text: &str) -> Counts {
+    let mut counts = Counts::default();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c.is_whitespace() {
@@ -51,14 +92,15 @@ pub fn estimate_tokens(text: &str) -> usize {
                 chars.next();
             }
             if newline {
-                units += NEWLINE_RUN;
+                counts.newline_runs += 1;
             }
         } else if c.is_alphabetic() {
             let mut len: u64 = 1;
             while chars.next_if(|n| n.is_alphabetic()).is_some() {
                 len += 1;
             }
-            units += WORD + LONG_LETTER * len.saturating_sub(SHORT_WORD);
+            counts.letter_runs += 1;
+            counts.long_letters += len.saturating_sub(SHORT_WORD);
         } else if c.is_numeric() {
             let mut len: u64 = 1;
             while chars
@@ -67,14 +109,12 @@ pub fn estimate_tokens(text: &str) -> usize {
             {
                 len += 1;
             }
-            units += UNIT * len.div_ceil(DIGITS_PER_TOKEN);
+            counts.digit_tokens += len.div_ceil(DIGITS_PER_TOKEN);
         } else {
-            units += UNIT;
+            counts.other += 1;
         }
     }
-    let tokens = units.div_ceil(UNIT) as usize;
-    debug_assert!(tokens <= text.chars().count(), "an estimate above chars");
-    tokens
+    counts
 }
 
 #[cfg(test)]
@@ -103,6 +143,21 @@ mod tests {
         assert_eq!(estimate_tokens("a.b"), 3);
         // Four newlines runs: 1 token.
         assert_eq!(estimate_tokens("\n\n \n\t\n"), 1);
+    }
+
+    #[test]
+    fn split_matches_estimate_tokens() {
+        for s in ["", "the cat", "abcdefghij", "1234567 a.b\n\n", "é_x 4"] {
+            assert_eq!(estimate_tokens(s), estimate_from(&count_pieces(s)), "{s:?}");
+        }
+        let want = Counts {
+            letter_runs: 2,
+            long_letters: 3,
+            digit_tokens: 2,
+            other: 1,
+            newline_runs: 1,
+        };
+        assert_eq!(count_pieces("hello worldwide 1234\n!"), want);
     }
 
     #[test]
