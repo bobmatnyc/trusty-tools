@@ -15,6 +15,8 @@
 //! Test: `tests::hint_*` construct `PlatformInfo` directly and assert the
 //! returned `InstallHint` fields without touching the real filesystem.
 
+use super::privilege::{detect_privilege, privileged_argv, Privilege};
+
 /// The host OS category used for install-hint selection.
 ///
 /// Why: macOS and Linux have different package-manager ecosystems. An explicit
@@ -72,6 +74,8 @@ pub struct PlatformInfo {
     pub pkg_mgr: Option<PkgMgr>,
     /// Whether `npm` is on PATH (drives the Claude Code install route).
     pub npm_available: bool,
+    /// How a root-only package-manager install can run here (#13673).
+    pub privilege: Privilege,
 }
 
 /// Detect the current platform and available package manager.
@@ -81,7 +85,8 @@ pub struct PlatformInfo {
 ///
 /// What: Detects the OS from the compile-time `cfg!(target_os)` macro, then
 /// probes PATH for `brew`, `apt-get`, `dnf`, and `pacman` (in that priority
-/// order) and for `npm`. Returns a `PlatformInfo` with all findings.
+/// order) and for `npm`, and reads the privilege route (effective uid and
+/// `sudo` on PATH). Returns a `PlatformInfo` with all findings.
 ///
 /// Test: Side-effecting (reads PATH); unit-tested indirectly via
 /// `install_hint_for` which takes a `PlatformInfo` as input.
@@ -112,6 +117,7 @@ pub fn detect_platform() -> PlatformInfo {
         os,
         pkg_mgr,
         npm_available,
+        privilege: detect_privilege(),
     }
 }
 
@@ -180,9 +186,11 @@ fn claude_bounded_script_cmd() -> String {
 ///
 /// What:
 /// - `tmux`: macOS + Homebrew → `brew install tmux`; Linux + apt →
-///   `sudo apt-get install -y tmux`; Linux + dnf → `sudo dnf install -y tmux`;
-///   Linux + pacman → `sudo pacman -S tmux`; otherwise `auto_cmd = None` with
-///   platform-appropriate manual note.
+///   `apt-get install -y tmux`; Linux + dnf → `dnf install -y tmux`;
+///   Linux + pacman → `pacman -S tmux`, each prefixed with `sudo` only when
+///   `platform.privilege` is `Sudo`; with `Unavailable`, `auto_cmd = None` and
+///   the manual note names the missing root privilege and the command (#13673);
+///   otherwise `auto_cmd = None` with platform-appropriate manual note.
 /// - `claude`: npm on PATH → `npm install -g @anthropic-ai/claude-code` with a
 ///   30s fetch bound; macOS/Linux without npm → the bounded fetch of
 ///   `https://claude.ai/install.sh`, flagged `remote_script` (#12473);
@@ -194,6 +202,8 @@ fn claude_bounded_script_cmd() -> String {
 ///
 /// Test: `tests::hint_tmux_brew`, `tests::hint_tmux_apt`, `tests::hint_tmux_dnf`,
 /// `tests::hint_tmux_pacman`, `tests::hint_tmux_no_pkg_mgr`,
+/// `tests::hint_tmux_apt_as_root_has_no_sudo`,
+/// `tests::hint_tmux_apt_without_root_or_sudo_names_privilege`,
 /// `tests::hint_claude_npm`, `tests::hint_claude_native_installer`,
 /// `tests::hint_claude_unknown_platform`, `tests::hint_rtk_never_auto_installs`,
 /// `tests::hint_rtk_forbids_rtk_init`.
@@ -214,11 +224,28 @@ pub fn install_hint_for(binary: &str, platform: &PlatformInfo) -> InstallHint {
 }
 
 fn hint_tmux(platform: &PlatformInfo) -> InstallHint {
+    // #13673: Linux package managers need root; `privileged_argv` alone decides
+    // the `sudo` prefix, so root runs them bare and no-sudo gets a clear note.
+    let root_cmd: &[&str] = match &platform.pkg_mgr {
+        Some(PkgMgr::Brew) => &["brew", "install", "tmux"],
+        Some(PkgMgr::Apt) => &["apt-get", "install", "-y", "tmux"],
+        Some(PkgMgr::Dnf) => &["dnf", "install", "-y", "tmux"],
+        Some(PkgMgr::Pacman) => &["pacman", "-S", "tmux"],
+        None => &[],
+    };
     let auto_cmd = match &platform.pkg_mgr {
-        Some(PkgMgr::Brew) => Some("brew install tmux".to_owned()),
-        Some(PkgMgr::Apt) => Some("sudo apt-get install -y tmux".to_owned()),
-        Some(PkgMgr::Dnf) => Some("sudo dnf install -y tmux".to_owned()),
-        Some(PkgMgr::Pacman) => Some("sudo pacman -S tmux".to_owned()),
+        // Homebrew refuses to run as root, so it never takes a `sudo` prefix.
+        Some(PkgMgr::Brew) => Some(root_cmd.join(" ")),
+        Some(_) => match privileged_argv(platform.privilege, root_cmd) {
+            Ok(argv) => Some(argv.join(" ")),
+            Err(missing) => {
+                return InstallHint {
+                    auto_cmd: None,
+                    manual_note: format!("tmux: {missing}"),
+                    remote_script: None,
+                };
+            }
+        },
         None => None,
     };
     let manual_note = match &platform.os {
@@ -297,6 +324,7 @@ mod tests {
             os: Os::MacOs,
             pkg_mgr: Some(PkgMgr::Brew),
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -305,6 +333,7 @@ mod tests {
             os: Os::Linux,
             pkg_mgr: Some(PkgMgr::Apt),
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -313,6 +342,7 @@ mod tests {
             os: Os::Linux,
             pkg_mgr: Some(PkgMgr::Dnf),
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -321,6 +351,7 @@ mod tests {
             os: Os::Linux,
             pkg_mgr: Some(PkgMgr::Pacman),
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -329,6 +360,7 @@ mod tests {
             os: Os::MacOs,
             pkg_mgr: None,
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -337,6 +369,7 @@ mod tests {
             os: Os::MacOs,
             pkg_mgr: Some(PkgMgr::Brew),
             npm_available: true,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -345,6 +378,7 @@ mod tests {
             os: Os::Linux,
             pkg_mgr: None,
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -353,6 +387,7 @@ mod tests {
             os: Os::Unknown,
             pkg_mgr: None,
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -394,6 +429,38 @@ mod tests {
     fn hint_tmux_pacman() {
         let hint = install_hint_for("tmux", &linux_pacman());
         assert_eq!(hint.auto_cmd, Some("sudo pacman -S tmux".to_owned()));
+    }
+
+    /// Why: #13673 — as root in a container with no `sudo`, `sudo apt-get`
+    /// exited 127.
+    /// What: Linux + apt as root runs `apt-get` with no `sudo` prefix.
+    /// Test: This is the test.
+    #[test]
+    fn hint_tmux_apt_as_root_has_no_sudo() {
+        let root = PlatformInfo {
+            privilege: Privilege::Root,
+            ..linux_apt()
+        };
+        let hint = install_hint_for("tmux", &root);
+        assert_eq!(hint.auto_cmd, Some("apt-get install -y tmux".to_owned()));
+    }
+
+    /// Why: #13673 — not root and no `sudo` must not exec `sudo`.
+    /// What: no auto_cmd; the manual note names root and the exact command.
+    /// Test: This is the test.
+    #[test]
+    fn hint_tmux_apt_without_root_or_sudo_names_privilege() {
+        let bare = PlatformInfo {
+            privilege: Privilege::Unavailable,
+            ..linux_apt()
+        };
+        let hint = install_hint_for("tmux", &bare);
+        assert_eq!(hint.auto_cmd, None);
+        assert_eq!(
+            hint.manual_note,
+            "tmux: installing this needs root privileges, but tctl is not running \
+             as root and `sudo` is not on PATH; run `apt-get install -y tmux` as root"
+        );
     }
 
     /// Why: macOS without a detected package manager → no auto_cmd but the

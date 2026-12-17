@@ -11,6 +11,7 @@
 use super::exec_heartbeat::run_captured_with_heartbeat;
 use super::hints::{install_hint_for, Os, PkgMgr, PlatformInfo};
 use super::phase::{run_prereq_phase_with, PrereqPhaseConfig};
+use super::privilege::Privilege;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ fn linux_apt_no_npm() -> PlatformInfo {
         os: Os::Linux,
         pkg_mgr: Some(PkgMgr::Apt),
         npm_available: false,
+        privilege: Privilege::Sudo,
     }
 }
 
