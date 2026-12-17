@@ -1,0 +1,130 @@
+//! M006 phase B: delete the planned rows in the order redb, memory, BM25,
+//! vectors, graph (#12402).
+//!
+//! Why: the durable rows go first so a stop leaves nothing in memory that redb
+//! lost, and the vector drop reads the corpus so a resumed pass removes the
+//! vectors of rows an earlier run already deleted. Every failure is an `Err`:
+//! the runner then keeps schema 5 and the plan marker.
+//! What: [`apply_plan`] stamps the durable graph-dirty mark, then per batch
+//! deletes each unchanged file's stale ids under that file's write lock, sweeps
+//! the batch's ids out of the vector store, and finally compacts and saves the
+//! snapshot and rebuilds the symbol graph.
+//! Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
+//! `a_failed_redb_delete_keeps_schema_5_and_the_marker`,
+//! `a_failed_vector_drop_keeps_schema_5_and_the_marker`,
+//! `m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop`,
+//! `m006_leaves_a_file_edited_since_the_plan`.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+
+use super::plan::M006Plan;
+use super::{content_hash, M006Report, BATCH_SIZE};
+use crate::core::indexer::CodeIndexer;
+use crate::core::registry::IndexHandle;
+
+/// Phase B: carry out `plan` on `index` (#12402).
+///
+/// What: a file whose content no longer hashes to the plan's value was
+/// written since the plan; its rows are left to that write's own supersede
+/// (#12315), and only its ids redb already lost are swept. Holds each file's
+/// write lock (#8959) across the re-read and the delete, so an `index_file`
+/// of that file cannot interleave. One indexer read guard spans the deletes,
+/// never nested: a queued writer on tokio's fair lock would block a second
+/// read. Polls the #3049 cancel flag per batch.
+pub(super) async fn apply_plan(
+    index: &IndexHandle,
+    plan: &M006Plan,
+    report: &mut M006Report,
+) -> Result<()> {
+    let cancel = crate::service::reindex::index_cancel_flag(&index.id);
+    // Resolved before the guard below: the resolver reads the indexer too.
+    let hnsw_path = super::super::m005::resolve_hnsw_path(index)
+        .await
+        .context("M006: could not resolve the HNSW snapshot path")?;
+    let office_cap = index.size_caps.office;
+    let indexer = index.indexer.read().await;
+    let roots = indexer.chunk_roots();
+    {
+        // #8959: the durable stale mark lands before any row leaves, so a
+        // stop at any later point still rebuilds the graph at the next load.
+        // Held across the deletes so the quiet-window ticker does not rebuild
+        // mid-pass; dropped before the rebuild below.
+        let _graph_write = if indexer.skip_kg {
+            None
+        } else {
+            Some(
+                indexer
+                    .begin_graph_write()
+                    .await
+                    .context("M006: could not mark the symbol graph stale")?,
+            )
+        };
+        for (n, batch) in plan.files.chunks(BATCH_SIZE).enumerate() {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(super::cancelled(index, "delete"));
+            }
+            let mut sweep: Vec<String> = Vec::new();
+            for file in batch {
+                sweep.extend(file.stale.iter().cloned());
+                let _path_lock = indexer.lock_path_for_write(&file.path).await;
+                let abs = roots.resolve_absolute(&file.path);
+                let now = crate::core::extract::read_content_with_cap(&abs, office_cap).await;
+                if !matches!(&now, Ok(text) if content_hash(text) == file.content_hash) {
+                    report.files_changed += 1;
+                    tracing::warn!(index_id = %index.id, file = %file.path, "M006: file changed since the plan; its own re-index replaces its rows");
+                    continue;
+                }
+                indexer
+                    .drop_superseded_rows(&file.stale)
+                    .await
+                    .with_context(|| {
+                        format!("M006: delete the superseded rows of '{}'", file.path)
+                    })?;
+                report.files_pruned += 1;
+            }
+            report.vectors_dropped += indexer
+                .drop_rows_absent_from_corpus(&sweep)
+                .await
+                .context("M006: drop the vectors of the deleted rows")?;
+            tracing::info!(
+                index_id = %index.id,
+                batch = n + 1,
+                batches = plan.files.len().div_ceil(BATCH_SIZE),
+                files_pruned = report.files_pruned,
+                vectors_dropped = report.vectors_dropped,
+                "M006: deleting superseded rows"
+            );
+        }
+    }
+    finish_stores(index, &indexer, &hnsw_path, report).await
+}
+
+/// Persist the vector removals and rebuild the symbol graph (#12402).
+///
+/// What: with any vector dropped, compacts the graph (best effort, as M005
+/// does, #9450) and saves the snapshot; a failed save is an `Err`, since
+/// the next load would bring the dropped vectors back. The symbol graph is
+/// then rebuilt from the corpus; a failed rebuild leaves the durable dirty
+/// mark, which the load heal and the rebuild ticker act on.
+async fn finish_stores(
+    index: &IndexHandle,
+    indexer: &CodeIndexer,
+    hnsw_path: &Path,
+    report: &M006Report,
+) -> Result<()> {
+    if report.vectors_dropped > 0 {
+        if let Err(e) = indexer.compact_vector_store().await {
+            tracing::warn!(index_id = %index.id, "M006: graph compaction failed ({e:#})");
+        }
+        indexer
+            .save_vector_store(hnsw_path)
+            .await
+            .context("M006: could not save the HNSW snapshot after the vector drop")?;
+    }
+    if !indexer.skip_kg {
+        let _ = indexer.rebuild_symbol_graph_now().await;
+    }
+    Ok(())
+}

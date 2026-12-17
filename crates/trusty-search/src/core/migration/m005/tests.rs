@@ -804,7 +804,8 @@ async fn m005_never_advances_the_schema_over_missing_chunks() {
     };
     let chunks = corpus.load_all_chunks().expect("reload").len();
     let version = fx.handle.read_schema_version().await.expect("read version");
-    assert_eq!(version, super::super::M005_TARGET_VERSION);
+    // #12402: the production chain continues through M006.
+    assert_eq!(version, super::super::CURRENT_SCHEMA_VERSION);
     assert_eq!(
         chunks,
         fresh_chunk_count(&fx.root),
@@ -925,7 +926,8 @@ async fn m005_waits_for_the_index_permit_before_clearing_the_corpus() {
     );
     assert_eq!(
         fx.handle.read_schema_version().await.expect("version"),
-        super::super::M005_TARGET_VERSION
+        // #12402: the production chain continues through M006.
+        super::super::CURRENT_SCHEMA_VERSION
     );
 }
 
@@ -1059,7 +1061,8 @@ async fn m005_stops_before_the_clear_when_a_delete_signals_cancel() {
     );
     assert_eq!(
         fx.handle.read_schema_version().await.expect("version"),
-        super::super::M005_TARGET_VERSION
+        // #12402: the production chain continues through M006.
+        super::super::CURRENT_SCHEMA_VERSION
     );
 }
 

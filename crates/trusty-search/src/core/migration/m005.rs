@@ -739,7 +739,8 @@ fn text_hash(text: &str) -> [u8; 32] {
 /// names, through the shared resolver and its write guard.
 /// Test: `m005_rewrites_the_registry_named_snapshot_not_the_repo_copy` in
 /// `m005::registry_layout_8438_tests`.
-async fn resolve_hnsw_path(index: &IndexHandle) -> Result<std::path::PathBuf> {
+// #12402: M006 saves its snapshot to the same path.
+pub(super) async fn resolve_hnsw_path(index: &IndexHandle) -> Result<std::path::PathBuf> {
     crate::service::storage_layout::handle_file(index, crate::service::storage_layout::HNSW_FILE)
         .await
         .context("M005: could not resolve the hnsw path")
