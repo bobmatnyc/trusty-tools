@@ -105,6 +105,9 @@ they serve. These are not:
   workflow, which of them block a merge, and which have a self-test
 - [ci-gates.md](ci-gates.md) — required contexts, merge states, and the jobs
   that gate nothing
+- [architect-poller-parity-runbook.md](architect-poller-parity-runbook.md) —
+  the Architect poller's shadow parity run, its verdict and the cutover
+  drill (#12301)
 - [install-checkpoint.md](install-checkpoint.md) — installing a trusty-mpm build on a
   machine with live sessions: checkpoint, git-rev install, daemon restart,
   session relaunch, rollback

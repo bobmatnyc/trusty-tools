@@ -33,7 +33,8 @@
 //! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
-//! against [`Thresholds`] (default 120 cycles and 95% for alerts and wakes).
+//! against [`Thresholds`] (default 120 cycles and 95% for alerts and wakes),
+//! and every per-step row (#12301 wire-3e).
 //! [`load`] reads the files from a [`Layout`] since a time; [`render`]
 //! prints it, [`render_by_kind`] adds the per-kind section. Rows with no
 //! readable timestamp are counted in `unread`.
@@ -620,6 +621,8 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "verdict: {verdict} (identity plus fallback; needs at least {} cycles and {:.1}% for alerts and for wakes)\n",
         th.min_cycles, th.min_match_pct,
     );
+    // #12301 wire-3e: the per-step rows are part of the verdict.
+    s += &parity_step::gate_line(&r.steps, th);
     // #11826 follow-up A: every excluded and listed row, never capped.
     s += &parity_ack::render_record(&r.ack_races);
     s += &parity_live::render(&r.state_races);
@@ -671,11 +674,16 @@ impl Report {
         pct(&self.wakes)
     }
 
-    /// PASS: at least `th.min_cycles` joined cycles, and both the alert and
-    /// the wake match (identity plus fallback) at least `th.min_match_pct`.
+    /// PASS: at least `th.min_cycles` joined cycles, both the alert and the
+    /// wake match (identity plus fallback) at least `th.min_match_pct`, and
+    /// every per-step row passes `parity_step::StepReport::passes`.
+    /// Test: `parity_verdict_fails_on_a_step_row_below_threshold`,
+    /// `parity_verdict_fails_with_fewer_than_min_cycles`.
     pub fn passes(&self, th: &Thresholds) -> bool {
         self.cycles >= th.min_cycles
             && self.alert_pct() >= th.min_match_pct
             && self.wake_pct() >= th.min_match_pct
+            // #12301 wire-3e: the per-step rows count by default.
+            && self.steps.passes(th)
     }
 }

@@ -3,6 +3,9 @@
 //! through [`FakeRunner`].
 #![allow(dead_code)]
 
+// #12301 wire-3e: shadow cycles that pass the whole parity verdict.
+pub mod parity_pass;
+
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
