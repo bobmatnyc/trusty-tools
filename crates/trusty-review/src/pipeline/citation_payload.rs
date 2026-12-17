@@ -9,9 +9,10 @@
 //! quote or an illustration. A span is an illustration only on an explicit
 //! cue: a cue phrase ([`BEFORE_CUES`]) ending the prose before it in the same
 //! clause, an imperative fix verb ([`CLAUSE_CUES`]) opening that clause, the
-//! `new` span of "replace `old` with `new`", the word `instead` right after
-//! it, or text equal to the finding's own `suggested_replacement` or to a
-//! span its `suggestion` quotes. Absence from the file never makes a span an
+//! `new` span of a clause-opening "replace `old` with `new`", the word
+//! `instead` right after it, or text equal to the finding's own
+//! `suggested_replacement` or to a span its `suggestion` quotes. Absence from
+//! the file never makes a span an
 //! illustration; the checks still need a verified file quote to place the
 //! finding.
 //! Test: the `#10964` and `#13652` sections of `citation_gate_tests.rs`;
@@ -225,6 +226,12 @@ fn ends_with_cue(head: &str) -> bool {
 /// and the span ("Use. `x`").
 /// Test: `split_backtick_spans_reads_only_explicit_cues`.
 fn clause_cued(prose: &str, text_start: bool) -> bool {
+    clause_opens_with(prose, text_start, CLAUSE_CUES)
+}
+
+/// Whether `prose` ends with one of `cues` that opens its clause, under the
+/// rule [`clause_cued`] states (#13652).
+fn clause_opens_with(prose: &str, text_start: bool, cues: &[&str]) -> bool {
     let lower = prose.to_lowercase();
     let tokens = clause_tokens(&lower);
     for gap in 0..=MAX_GAP_WORDS.min(tokens.len()) {
@@ -232,7 +239,7 @@ fn clause_cued(prose: &str, text_start: bool) -> bool {
         if skipped.iter().any(|(_, w)| !GAP_WORDS.contains(w)) {
             return false;
         }
-        for cue in CLAUSE_CUES {
+        for cue in cues {
             let n = cue.split(' ').count();
             let Some(at) = head.len().checked_sub(n) else {
                 continue;
@@ -287,16 +294,14 @@ fn opens_clause(before: &str, text_start: bool) -> bool {
 
 /// Whether span `i` is the `new` of "replace `old` with `new`": the prose
 /// before it is the word `with`, and the prose before the previous span ends
-/// with the word `replace` (#13652). The `old` span stays a file quote.
+/// with a `replace` that opens its clause, as [`clause_cued`] reads a fix verb
+/// (#13652). The `old` span stays a file quote; a mid-clause "replace" ("these
+/// lines replace `a` with `b`") exempts no span.
+/// Test: `a_mid_clause_fix_verb_before_an_absent_span_still_withholds`.
 fn replace_with(segments: &[&str], i: usize) -> bool {
-    if i < 3 || !segments[i - 1].trim().eq_ignore_ascii_case("with") {
-        return false;
-    }
-    segments[i - 3]
-        .trim_end()
-        .to_lowercase()
-        .strip_suffix("replace")
-        .is_some_and(|rest| !rest.ends_with(|c: char| c.is_alphanumeric()))
+    i >= 3
+        && segments[i - 1].trim().eq_ignore_ascii_case("with")
+        && clause_opens_with(segments[i - 3], i == 3, &["replace"])
 }
 
 /// Whether the prose right after a span opens with `instead` ("use `x`
@@ -373,6 +378,10 @@ mod tests {
         );
         let s = spans("`x = 1` use `y = 2`; switch `z = 3` with `w = 4`.");
         assert_eq!(s.file, vec!["x = 1", "y = 2", "z = 3", "w = 4"]);
+        // A mid-clause "replace" cues neither span.
+        let s = spans("These lines replace `x = 1` with `y = 2` first.");
+        assert_eq!(s.file, vec!["x = 1", "y = 2"]);
+        assert!(s.illustrative.is_empty());
     }
 
     /// #13306: a fenced block yields its code as one file span; the language

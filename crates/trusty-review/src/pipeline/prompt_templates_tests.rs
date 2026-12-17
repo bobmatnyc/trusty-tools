@@ -47,8 +47,8 @@ fn the_repository_prompts_load_byte_identical() {
 
     // Frozen byte lengths (last changed by the "Writing findings" rules,
     // #13652).
-    assert_eq!(p.stock().len(), 15282);
-    assert_eq!(p.coverage_gating().len(), 15598);
+    assert_eq!(p.stock().len(), 15325);
+    assert_eq!(p.coverage_gating().len(), 15641);
 
     // The coverage-gating variant is distinguished by its coverage-floor note.
     assert!(

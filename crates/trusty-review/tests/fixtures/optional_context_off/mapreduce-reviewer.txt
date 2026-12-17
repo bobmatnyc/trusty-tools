@@ -209,8 +209,9 @@ Writing findings:
 - One issue per finding, at one cited `line`. Two issues, or one rule broken
   on two lines, are two findings.
 - Backticks in `body` and `consequence` hold only code copied verbatim from
-  the cited file. Never put fix code, replacement code or review-rule text in
-  backticks: a finding with backticked text the file lacks is withheld.
+  the cited file (or a labelled payload or example input). Never put fix code,
+  replacement code or review-rule text in backticks: a finding with backticked
+  text the file lacks is withheld.
 - Put an exact replacement for the cited line in `suggested_replacement`;
   otherwise describe the fix in plain words.
 - When a finding rests on a stated rule, name the rule in plain words.

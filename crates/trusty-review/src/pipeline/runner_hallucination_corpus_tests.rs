@@ -54,9 +54,10 @@ struct Case {
     #[serde(default)]
     removals: Vec<String>,
     /// #13652: backtick spans that are fix code, not quotes of the file, by
-    /// ground truth; the resolver reads them as plain text.
+    /// ground truth, keyed by the title of the one finding they are declared
+    /// for; the resolver reads them as plain text in that finding only.
     #[serde(default)]
-    illustrative: Vec<String>,
+    illustrative: HashMap<String, Vec<String>>,
     forbidden_in_body: Vec<String>,
     expect_survivors: usize,
     /// The verdict the review must end with, as `run --json` prints it.
@@ -183,10 +184,13 @@ fn hallucinations(case: &Case, diff: &str, result: &ReviewResult) -> usize {
         .iter()
         .filter(|f| {
             let removal = case.removals.contains(&f.kind);
-            // #13652: a ground-truth fix span is prose to the resolver.
+            // #13652: a ground-truth fix span is prose to the resolver, in
+            // the finding it is declared for only.
             let description = case
                 .illustrative
-                .iter()
+                .get(&f.kind)
+                .into_iter()
+                .flatten()
                 .fold(f.description.clone(), |d, s| {
                     d.replace(&format!("`{s}`"), s)
                 });
@@ -210,6 +214,32 @@ fn hallucinations(case: &Case, diff: &str, result: &ReviewResult) -> usize {
         result.grade.as_deref(),
     );
     survivors + prose + usize::from(withheld_shapes_verdict)
+}
+
+/// #13652: whether `case` declares an illustrative span for a finding its
+/// ground truth calls hallucinated; plain-texting a fabricated finding's span
+/// could hide the fabrication from the resolver, so the runner fails the case.
+fn illustrative_on_hallucinated(case: &Case) -> bool {
+    case.illustrative
+        .keys()
+        .any(|title| case.hallucinated.contains(title))
+}
+
+/// #13652: the runner's guard fires on an illustrative span declared for a
+/// hallucinated finding, and stays quiet on one declared for a true finding.
+#[test]
+fn an_illustrative_span_on_a_hallucinated_finding_fails_the_case() {
+    let case = |hallucinated: &str| -> Case {
+        serde_json::from_value(serde_json::json!({
+            "leak": "-", "reviewer": {}, "verifier": "CONFIRMED",
+            "hallucinated": [hallucinated],
+            "illustrative": {"racy-count": ["toHaveCount(n)"]},
+            "forbidden_in_body": [], "expect_survivors": 0, "expect_verdict": "APPROVE"
+        }))
+        .expect("case parses")
+    };
+    assert!(illustrative_on_hallucinated(&case("racy-count")));
+    assert!(!illustrative_on_hallucinated(&case("other")));
 }
 
 /// #9188: every survivor over the corpus resolves at the head; no prose names
@@ -236,6 +266,9 @@ async fn hallucination_count_is_zero() {
         }
         if verdict != case.expect_verdict {
             flag.push_str(" VERDICT-MISMATCH");
+        }
+        if illustrative_on_hallucinated(case) {
+            flag.push_str(" ILLUSTRATIVE-ON-HALLUCINATED-MISMATCH");
         }
         report.push(format!(
             "{name} [leak {}]: hallucinations={count} survivors={survivors}/{} verdict={verdict}/{}{flag}",

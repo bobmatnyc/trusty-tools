@@ -1267,7 +1267,8 @@ fn a_clause_opening_fix_span_does_not_withhold_a_placed_quote() {
 
 /// #13652 fail-open guard: a fix verb in mid-clause cues nothing, so an
 /// absent span after it still withholds, naming the span; so does an absent
-/// `old` span of "replace `old` with `new`".
+/// `old` span of "replace `old` with `new`", and an absent `new` span when
+/// "replace" sits mid-clause.
 #[test]
 fn a_mid_clause_fix_verb_before_an_absent_span_still_withholds() {
     for (body, fragment) in [
@@ -1278,6 +1279,11 @@ fn a_mid_clause_fix_verb_before_an_absent_span_still_withholds() {
         (
             "Replace `rows.count().toBe(3)` with `toHaveCount(3)`.",
             "rows.count().toBe(3)",
+        ),
+        // A mid-clause "replace" exempts no `new` span either.
+        (
+            "These lines replace `.count()).toBe(3)` with `toHaveCount(9)` first.",
+            "toHaveCount(9)",
         ),
     ] {
         let mut findings = vec![spec_finding(7, COUNT_QUOTE, body)];
