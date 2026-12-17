@@ -1,13 +1,39 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Speech-bubble face mark beside the assistant name (24 pt header, 58 pt welcome).
+// #13695: replaces the orange waveform mark; drawn on a 48-unit grid.
 struct TrustyMark: View {
     var size: CGFloat = 30
     var body: some View {
-        Image(systemName: "waveform").font(.system(size: size * 0.48, weight: .semibold))
-            .foregroundStyle(Foundry.inverse).frame(width: size, height: size)
-            .background(Foundry.accent.gradient, in: .rect(cornerRadius: size * 0.34))
-            .accessibilityHidden(true)
+        Canvas { context, bounds in
+            context.scaleBy(x: bounds.width / 48, y: bounds.height / 48)
+            var bubble = Path()
+            bubble.move(to: CGPoint(x: 24, y: 2))
+            bubble.addCurve(to: CGPoint(x: 2, y: 22.5), control1: CGPoint(x: 10, y: 2), control2: CGPoint(x: 2, y: 10))
+            bubble.addCurve(to: CGPoint(x: 9, y: 37.5), control1: CGPoint(x: 2, y: 29), control2: CGPoint(x: 4.5, y: 34))
+            bubble.addLine(to: CGPoint(x: 7.7, y: 44))
+            bubble.addCurve(to: CGPoint(x: 10.2, y: 46), control1: CGPoint(x: 7.4, y: 45.5), control2: CGPoint(x: 8.8, y: 46.6))
+            bubble.addLine(to: CGPoint(x: 19.2, y: 42.4))
+            bubble.addQuadCurve(to: CGPoint(x: 24, y: 43), control: CGPoint(x: 21.5, y: 43))
+            bubble.addCurve(to: CGPoint(x: 46, y: 22.5), control1: CGPoint(x: 38, y: 43), control2: CGPoint(x: 46, y: 35))
+            bubble.addCurve(to: CGPoint(x: 24, y: 2), control1: CGPoint(x: 46, y: 10), control2: CGPoint(x: 38, y: 2))
+            bubble.closeSubpath()
+            let colors = Gradient(colors: [Color(red: 0.918, green: 0.475, blue: 0.247),
+                                           Color(red: 0.702, green: 0.220, blue: 0.035)])
+            context.fill(bubble, with: .linearGradient(colors, startPoint: CGPoint(x: 11.7, y: 2), endPoint: CGPoint(x: 35.4, y: 46)))
+            var face = Path()
+            for x: CGFloat in [17, 31] {
+                face.move(to: CGPoint(x: x, y: 16))
+                face.addLine(to: CGPoint(x: x, y: 20))
+            }
+            face.move(to: CGPoint(x: 15, y: 27))
+            face.addCurve(to: CGPoint(x: 33, y: 27), control1: CGPoint(x: 19, y: 34), control2: CGPoint(x: 29, y: 34))
+            context.stroke(face, with: .color(Color(red: 1, green: 0.973, blue: 0.918)),
+                           style: StrokeStyle(lineWidth: 4.4, lineCap: .round))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
