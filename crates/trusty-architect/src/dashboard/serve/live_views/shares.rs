@@ -12,6 +12,8 @@
 //! `registry_names_stay_unexpanded_and_a_missing_dir_is_empty`,
 //! `share_cache_holds_for_sixty_seconds_of_the_threaded_now`,
 //! `no_registry_keys_every_share_by_its_session_id`,
+//! `promotion_folds_by_the_registry_read_at_promotion`,
+//! `annotate_with_a_registry_runs_no_tmux_or_tm` (live_views/tests.rs),
 //! `production_views_fill_unattr_pct_from_the_registry` (live_views/tests.rs).
 //!
 //! [`Movement`]: crate::tasks::track::annotate::Movement
@@ -70,8 +72,10 @@ pub(super) fn registry_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathB
 
 /// Why: `names` must be the oracle's `session_names()` with no tmux probe.
 /// What: `{sessionId: tmux session}` from the registry at `dir`, with an
-/// empty live list so a name is never expanded; no dir is `{}`.
-/// Test: `registry_names_stay_unexpanded_and_a_missing_dir_is_empty`.
+/// empty live list so a name is never expanded; no dir is `{}`. It takes
+/// no tmux or tm runner, by design: the dashboard path must not spawn one.
+/// Test: `registry_names_stay_unexpanded_and_a_missing_dir_is_empty`,
+/// `annotate_with_a_registry_runs_no_tmux_or_tm` (live_views/tests.rs).
 pub(super) fn registry(dir: Option<&Path>) -> BTreeMap<String, String> {
     // #13676: `live = &[]`: no `tmux` and no `tm` call on the dashboard path.
     dir.map(|d| session_names(d, &[])).unwrap_or_default()
@@ -98,13 +102,14 @@ pub(super) fn fold(
     out
 }
 
-/// A share map computed by [`ShareCache::offer`] and not yet handed out.
+/// The raw `session_share` [`ShareCache::offer`] took, not yet folded.
 struct Pending {
     /// The `now` it was computed at; it becomes the cache stamp.
     at: f64,
     /// The ledger generation and the hour of `at` it was computed for.
     key: (u64, i64),
-    shares: Shares,
+    /// `{Claude session id: (units, unattributed units, turns)}`.
+    share: BTreeMap<String, (f64, f64, i64)>,
 }
 
 /// The cache stamp, the cached map and the offered one.
@@ -117,13 +122,15 @@ struct State {
 /// Why: `token_shares` reads the ledger, but [`Movement`] asks for shares
 /// while the views hold the ledger lock, so the closure cannot lock it.
 /// What: the views call [`Self::offer`] with the ledger and the `now` they
-/// already threaded; when the 60 s stamp is stale it computes the fold and
-/// holds it. [`Self::shares`] (the `shares` closure, called only when the
-/// movement recomputes, as Python's) promotes a held map, stamping it with
-/// its `now`, and answers the cached one. A held map is recomputed when the
-/// ledger generation or the hour of `now` moved, so a promoted map is the
-/// one Python would compute at that call.
-/// Test: `share_cache_holds_for_sixty_seconds_of_the_threaded_now`.
+/// already threaded; when the 60 s stamp is stale it takes the ledger's
+/// raw 7-day `session_share` and holds it. [`Self::shares`] (the `shares`
+/// closure, called only when the movement recomputes, as Python's) folds a
+/// held share by the registry read at that call, caches it stamped with
+/// the held `now`, and answers the cached map. A held share is retaken when
+/// the ledger generation or the hour of `now` moved, so a promoted map is
+/// the one Python would compute at that call.
+/// Test: `share_cache_holds_for_sixty_seconds_of_the_threaded_now`,
+/// `promotion_folds_by_the_registry_read_at_promotion`.
 ///
 /// [`Movement`]: crate::tasks::track::annotate::Movement
 pub(super) struct ShareCache {
@@ -149,7 +156,7 @@ impl ShareCache {
         registry(self.dir.as_deref())
     }
 
-    /// Holds the fold of `ledger` at `now` when the stamp is 60 s old.
+    /// Holds `ledger`'s raw share at `now` when the stamp is 60 s old.
     pub(super) fn offer(&self, ledger: &TokenLedger, now: f64) {
         let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if now - s.at < SHARE_TTL_S {
@@ -160,20 +167,22 @@ impl ShareCache {
         if s.pending.as_ref().is_some_and(|p| p.key == key) {
             return;
         }
-        let share = ledger.session_share(SHARE_WINDOW_S, Some(now));
         s.pending = Some(Pending {
             at: now,
             key,
-            shares: fold(&share, &self.names()),
+            share: ledger.session_share(SHARE_WINDOW_S, Some(now)),
         });
     }
 
-    /// The `shares` closure: promotes a held map, then the cached one.
+    /// The `shares` closure: folds and caches a held share, then answers
+    /// the cached map.
     pub(super) fn shares(&self) -> Shares {
         let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = s.pending.take() {
+            // #13676: fold at promotion, so the registry is read when the
+            // oracle's `token_shares` reads it.
             s.at = p.at;
-            s.shares = p.shares;
+            s.shares = fold(&p.share, &self.names());
         }
         s.shares.clone()
     }

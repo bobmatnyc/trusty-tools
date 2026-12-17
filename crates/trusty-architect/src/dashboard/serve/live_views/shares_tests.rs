@@ -159,3 +159,22 @@ fn no_registry_keys_every_share_by_its_session_id() {
         assert_eq!(cache.names(), BTreeMap::new());
     }
 }
+
+#[test]
+fn promotion_folds_by_the_registry_read_at_promotion() {
+    // #13676: `token_shares` reads the registry when it is called, so a
+    // share offered while sid `sess1` ran in tmux `a` and handed out after
+    // it moved to `b` is keyed `b`, the name `names()` answers then.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let led = ledger(tmp.path());
+    let dir = tmp.path().join("sessions");
+    register(&dir, "sess1", "a:0");
+    let cache = ShareCache::new(Some(dir.clone()));
+    cache.offer(&led, NOW);
+    register(&dir, "sess1", "b:0");
+    assert_eq!(
+        cache.shares(),
+        BTreeMap::from([("b".to_owned(), (35.0, 35.0))])
+    );
+    assert_eq!(cache.names().get("sess1").map(String::as_str), Some("b"));
+}

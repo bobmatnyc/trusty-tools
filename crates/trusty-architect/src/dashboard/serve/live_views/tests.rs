@@ -4,10 +4,20 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
-use super::{EnvFn, LiveError, LiveSources, LiveViews, load_projects, production_views};
-use crate::dashboard::serve::ServeOptions;
+use serde_json::{Value, json};
+
+use super::{
+    EnvFn, KeyRunner, LiveError, LiveSources, LiveViews, PaneTmuxFn, ProjectsTmuxFn, load_projects,
+    production_views,
+};
+use crate::clock::{Clock, FakeClock};
 use crate::dashboard::serve::seam::{Exchange, OwnRoute, ViewError, Views};
+use crate::dashboard::serve::{ServeOptions, TmuxProbe};
+use crate::dashboard::views::pane::TmuxRun;
+use crate::dashboard::views::projects::TmuxOutcome;
 
 /// An environment with only `HOME` set, to `home`.
 fn env_for(home: &Path) -> EnvFn {
@@ -328,20 +338,16 @@ fn production_views_annotate_with_the_token_ledger() {
     assert!(tokens.is_object(), "movement.tokens: {tokens}");
 }
 
-#[test]
-fn production_views_fill_unattr_pct_from_the_registry() {
-    // #13676: the registry maps two Claude sessions to `tm-alpha`; one turn
-    // of each, one attributed and one not, so the item on `tm-alpha` reads
-    // `unattr_pct` 50 as the Python server does. Before #13676 the shares
-    // were empty and `unattr_pct` was always null.
-    use crate::clock::{Clock, FakeClock};
-    use serde_json::{Value, json};
-    use std::time::Duration;
+/// 2026-11-20T12:00:00Z: the registry fixture's transcript hour.
+const REG_NOW: f64 = 1_795_176_000.0;
 
-    const NOW: f64 = 1_795_176_000.0; // 2026-11-20T12:00:00Z
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (co, store) = checkout(dir.path());
-    let cfg = dir.path().join(".trusty-tools/trusty-mpm/claude-config");
+/// #13676: a checkout under `dir` whose HOME holds two transcripts (one
+/// attributed turn in `sess1`, one unattributed in `sess2`, 35 units each)
+/// and a registry naming both `tm-alpha`; the options and sources share ONE
+/// fake clock at [`REG_NOW`], which is returned too.
+fn registry_fixture(dir: &Path) -> (ServeOptions, LiveSources, Arc<FakeClock>) {
+    let (co, store) = checkout(dir);
+    let cfg = dir.join(".trusty-tools/trusty-mpm/claude-config");
     let proj = cfg.join("projects").join("proj");
     std::fs::create_dir_all(&proj).expect("transcript tree");
     let turn = |id: &str| {
@@ -350,11 +356,8 @@ fn production_views_fill_unattr_pct_from_the_registry() {
     };
     let prompt = json!({"type": "user", "timestamp": "2026-11-20T11:50:00Z",
                         "message": {"content": "Task: zz-T09"}});
-    std::fs::write(
-        proj.join("sess1.jsonl"),
-        format!("{prompt}\n{}\n", turn("m1")),
-    )
-    .expect("sess1");
+    let sess1 = format!("{prompt}\n{}\n", turn("m1"));
+    std::fs::write(proj.join("sess1.jsonl"), sess1).expect("sess1");
     std::fs::write(proj.join("sess2.jsonl"), format!("{}\n", turn("m2"))).expect("sess2");
     let reg = cfg.join("sessions");
     std::fs::create_dir_all(&reg).expect("registry");
@@ -362,27 +365,86 @@ fn production_views_fill_unattr_pct_from_the_registry() {
         let entry = json!({"sessionId": sid, "tmux": "tm-alpha:0.1"});
         std::fs::write(reg.join(format!("{sid}.json")), entry.to_string()).expect("entry");
     }
-    let env = env_for(dir.path());
-    let opts = ServeOptions::from_checkout(&co, &store, 7890, &*env).expect("options");
-    let mut src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
-    let clock = Arc::new(FakeClock::new(NOW));
+    let env = env_for(dir);
+    let clock = Arc::new(FakeClock::new(REG_NOW));
     let shared: Arc<dyn Clock + Send + Sync> = clock.clone();
+    let mut opts = ServeOptions::from_checkout(&co, &store, 7890, &*env).expect("options");
+    // `AnnotatingViews` reads `now` from `opts.clock`, the views from `src.clock`.
+    opts.clock = Arc::clone(&shared);
+    let mut src = LiveSources::from_checkout(&opts, &co, env).expect("sources");
     src.clock = shared;
-    let views = production_views(&opts, src).expect("production views");
+    (opts, src, clock)
+}
+
+/// #13676: `unattr_pct` of an open task on `tm-alpha`. The refresher thread
+/// fills the ledger; each round moves the fake clock past the 60 s share
+/// cache. The wait is bounded by 10 s of real time.
+fn unattr_pct_of_tm_alpha(views: &Arc<dyn Views>, clock: &FakeClock) -> Value {
     let list = r#"[{"id": "T01", "version": 1, "data": {"kind": "task", "status": "open", "title": "synthetic", "session": "tm-alpha"}}]"#;
-    // The refresher thread fills the ledger; past the 60 s share cache
-    // (the fake clock) the next annotate folds the filled ledger.
-    let mut pct = Value::Null;
-    for _ in 0..100 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
         let out: Value =
             serde_json::from_str(&views.annotate_items(list.to_owned()).expect("annotate"))
                 .expect("json list");
-        pct = out[0]["data"]["movement"]["tokens"]["unattr_pct"].clone();
-        if !pct.is_null() {
-            break;
+        let pct = out[0]["data"]["movement"]["tokens"]["unattr_pct"].clone();
+        if !pct.is_null() || Instant::now() >= deadline {
+            return pct;
         }
         clock.sleep(Duration::from_secs(61));
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(pct, json!(50), "movement.tokens.unattr_pct of tm-alpha");
+}
+
+#[test]
+fn production_views_fill_unattr_pct_from_the_registry() {
+    // #13676: the registry maps both Claude sessions to `tm-alpha`, so the
+    // item on `tm-alpha` reads `unattr_pct` 50 (35 of 70 units) as the
+    // Python server does. Before #13676 the shares were empty: null.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (opts, src, clock) = registry_fixture(dir.path());
+    let views = production_views(&opts, src).expect("production views");
+    assert_eq!(
+        unattr_pct_of_tm_alpha(&views, &clock),
+        json!(50),
+        "movement.tokens.unattr_pct of tm-alpha"
+    );
+}
+
+#[test]
+fn annotate_with_a_registry_runs_no_tmux_or_tm() {
+    // #13676: every tmux and tm runner seam of the production views is a
+    // recording fake; filling `unattr_pct` from the registry calls none.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut opts, mut src, clock) = registry_fixture(dir.path());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = Arc::clone(&calls);
+    let probe: TmuxProbe = Arc::new(move || {
+        c.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    opts.tmux = probe;
+    let c = Arc::clone(&calls);
+    let pane: PaneTmuxFn = Arc::new(move |_args: &[&str]| {
+        c.fetch_add(1, Ordering::SeqCst);
+        TmuxRun::Failed
+    });
+    let c = Arc::clone(&calls);
+    let projects: ProjectsTmuxFn = Arc::new(move |_args: &[&str]| {
+        c.fetch_add(1, Ordering::SeqCst);
+        TmuxOutcome::Failed
+    });
+    let c = Arc::clone(&calls);
+    let tm: KeyRunner = Arc::new(move |_root: &str| {
+        c.fetch_add(1, Ordering::SeqCst);
+        (None, String::new())
+    });
+    (src.pane_tmux, src.projects_tmux, src.key_runner) = (pane, projects, tm);
+    let views = production_views(&opts, src).expect("production views");
+    calls.store(0, Ordering::SeqCst); // count `annotate_items` only
+    assert_eq!(
+        unattr_pct_of_tm_alpha(&views, &clock),
+        json!(50),
+        "the registry path ran"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "tmux or tm runner calls");
 }
