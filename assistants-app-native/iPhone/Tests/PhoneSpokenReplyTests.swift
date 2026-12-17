@@ -4,7 +4,7 @@ import XCTest
 /// Why: #13694 speaks a streaming reply sentence by sentence; order, once-only and cancel must hold.
 /// What: drives `PhoneSpeechPassages` and `PhoneSpokenReply` with the synthetic final-answer chunks
 /// from the #13694 voice-relay fixture (spoken-reply-13694.json, cases long, short and split).
-/// Test: the methods below.
+/// Test: the methods below, plus `testStopBeforeTheFirstSentenceSilencesTheTurn` through `PhoneVoiceChat`.
 @MainActor final class PhoneSpokenReplyTests: XCTestCase {
     private static let long = ["Dr.", " Lee paid 3.", "50 dollars.", " Next up is lunch.", " Bring a coat."]
     private static let fixture: [(chunks: [String], spoken: [String])] = [
@@ -66,6 +66,16 @@ import XCTest
         XCTAssertEqual(starts, 1)
         let again = await reply.next("t1")
         XCTAssertNil(again)
+    }
+
+    func testStopBeforeTheFirstSentenceSilencesTheTurn() async {
+        // Mute, standby or barge-in while the reply has no complete sentence yet.
+        let chat = PhoneVoiceChat()
+        chat.reply.progress(turn: "t1", text: "Dr.")
+        chat.stopReading()
+        chat.reply.progress(turn: "t1", text: Self.long.joined())
+        let spoken = await chat.reply.next("t1")
+        XCTAssertNil(spoken, "a stopped turn must not speak after unmute or wake")
     }
 
     func testCancelStopsQueuedSentences() async {

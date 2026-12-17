@@ -10,7 +10,7 @@ final class PhoneVoiceChat {
     private(set) var speaking = false
 
     // #13694: sentences queue here as the reply streams; playback starts at the first one.
-    @ObservationIgnored private let reply = PhoneSpokenReply()
+    @ObservationIgnored let reply = PhoneSpokenReply() // internal for PhoneSpokenReplyTests
     @ObservationIgnored private var target: (store: ChatStore, key: ThreadKey)?
     @ObservationIgnored private var playbackLive = false
 
@@ -172,8 +172,8 @@ final class PhoneVoiceChat {
     func stopReading() {
         heldTurn = nil
         speechEnd = nil
-        guard speaking || reading != nil else { return }
-        reply.cancel() // #13694: the interrupted turn speaks no further sentence.
+        // #13694: the interrupted turn speaks no further sentence, even before its first one is queued.
+        reply.cancel()
         stopPlayback()
     }
 
