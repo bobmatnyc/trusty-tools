@@ -6,7 +6,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.18.0] — 2026-12-17
+
+### Added
+
+- On macOS, when `tctl install` or `tctl upgrade` places a new trusty-browser build, tctl runs `trusty-browser install-service --no-sign` after its own sign step, so the `com.trusty.browser` broker restarts on the new binary. It runs when the sign step attested both browser binaries, and also when the host has no Developer ID identity and neither binary could be signed. A sign step that failed, or one that attested only one of the two binaries, runs nothing. An unchanged binary restarts nothing. With no `com.trusty.browser` plist, tctl prints the `trusty-browser install-service` command (with `--no-sign` on a host with no identity) and runs nothing. A failed `install-service`, or a new binary that was only partly attested, is a `warning:` line naming the next-step command, which carries `--no-sign` on a host with no identity, and sets the member's `service_ok` to `false`. Both `tctl upgrade` and bare `tctl install` then exit 2, and the install footer names the failure, although trusty-browser is optional. Off macOS there is no service step. The browser MCP opt-in line no longer says tm builds trusty-browser from source (Refs #13675).
+- `tctl install` exits 2 when any member that is not soft installed but its service step failed (`service_ok: false`), required or optional, and the footer names that member's service line. Before, an optional member's failed service step exited 0. This affects trusty-browser, trusty-console and trusty-events (a failed `service install`) and trusty-analyze (a failed eviction of its retired service). A missing optional release and other optional install failures still skip as before (Refs #13675).
+- trusty-browser is a stable-set member. `tctl install trusty-browser` (or `trusty-browser-mcp`) installs it into the cargo bin dir tm's auto-setup checks, a bare `tctl install` and the picker's `all` include it, and `tctl status`, `tctl updates` and `tctl upgrade` report it with its version. It is an optional, non-daemon member: `tctl start|stop|restart` never touch the `com.trusty.browser` service that `trusty-browser install-service` owns, `tctl config` forwards no verb to it, and `doctor --self-check` probes it with `--version` (Refs #13675, #12503).
+- `tctl stack doctor` reports the trusty-browser broker under a new `brokers` key, with a connect probe of `~/.trusty/browser/operator.sock`. The broker is not a daemon member: it gets no HTTP probe, no lifecycle control and no `tctl up` entry, and the daemon `members` table is unchanged. A missing binary (`not_installed`), a binary whose `trusty-browser install-service` never ran (`not_configured`) and a non-macOS host (`n/a`) leave the verdict alone; a configured broker that refuses the connect reads `down` and degrades the verdict like any `down` member. `tctl stack doctor trusty-browser` shows the broker row alone (Refs #13675).
+
+### Fixed
+
+- `tctl install` on macOS prints at most one Full Disk Access line: FDA is needed only for trusty-search index roots on external or network volumes, with a pointer to the release-workflow FDA section. It no longer prints grant or remove/re-add steps, on a fresh install or a reinstall. `install.sh` drops its unconditional FDA box for one conditional sentence, and its FDA link now targets that section (#12587).
+- `tctl install` now checks for python3 3.9 or newer before it installs anything when trusty-mpm is selected and the service step runs. `tm fleet init` creates the Architect's Intent Ledger with python3, so a host without it used to get every binary placed and then fail in that step. A missing or older python3 now stops the install with one line naming python3 and how to install it, exit 3, and nothing placed; a python3 that does not answer within 10 s stops it the same way (#13349).
+- `tctl install` no longer prefixes the Linux tmux auto-install with `sudo` when it runs as root, so a root shell with no `sudo` binary (for example `debian:stable`) installs tmux instead of failing with `sudo: not found`. When it is neither root nor has `sudo` on PATH, it runs nothing and says that root is needed and which command to run as root (#13673).
+
+### Changed
+
+- `tctl install` no longer builds trusty-browser-mcp unless you ask for it. tm's `tm install` and `tm fleet init --no-launch` now skip the `cargo install trusty-browser` source build by default, and `tctl install` reports that skip as an optional info line naming `tm install --install-mcp-servers`, then finishes successfully. A real browser build failure still fails the step. Every browser retry line now names `tm install --install-mcp-servers`, the command that builds it (#13504).
+
+### Documentation
+
+- Replace the real signing identity in the `expected_team_id` doc comment with placeholders (refs [#13223](https://github.com/bobmatnyc/trusty-tools/issues/13223))
+
 ## [0.17.8] — 2026-12-09
+
+### Breaking
+
+- trusty-installer 0.17.8 ships a public-API break under the internal numbering policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.8.txt` ([#8699](https://github.com/bobmatnyc/trusty-tools/issues/8699))
 
 ### Fixed
 

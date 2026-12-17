@@ -1,2 +1,0 @@
-Fixed
-- An unexpected exception in a read op is now `BrowserDisconnected` with reason `worker_exception` and the op as `site`, never a bare `BrowserDisconnected`; in `page_capture_network` the site names the capture step (`netcapture.auto_attach`, `netcapture.teardown`, …). Chrome's error text is still never relayed. A capture now ends the tab's debugger turn even when a teardown command throws, so later commands on that tab no longer wait on a turn that never ends, and it puts back Chrome's own `chrome.debugger.detach` once no capture runs (#13580).
