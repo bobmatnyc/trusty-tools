@@ -43,6 +43,7 @@ fn stop_with(
         cwd: dir,
         owner_name: owner,
         footer,
+        cycle: None,
     };
     run(stdin.as_bytes(), &ctx)
 }
@@ -114,6 +115,7 @@ fn every_error_arm_prints_nothing_and_exits_zero() {
             cwd: d,
             owner_name: "Ann",
             footer: &footer,
+            cycle: None,
         };
         let e = assert_fail_open(&run(&stdin, &ctx), name);
         assert!(want(&e), "{name}: {e:?}");
@@ -319,6 +321,7 @@ fn footer_line_error_fails_open_without_output() {
                 cwd: d,
                 owner_name: "Ann",
                 footer: &footer,
+                cycle: None,
             };
             let out = run(payload(path).as_bytes(), &ctx);
             if want_ok {
