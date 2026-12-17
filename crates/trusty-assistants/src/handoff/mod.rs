@@ -17,7 +17,13 @@
 //!   [`TmSessionUse::Replaced`] and printed. A stopped or errored session is
 //!   REPORTED as a failure, because it is resumable and replacing it would
 //!   orphan it.
-//! - tc: `task.run`; the returned `session_id` is the handle.
+//! - tc: `task.run`; the returned `session_id` is the handle. #13648: a new
+//!   tc key mints a managed session id (a UUID), stores it in its intent row
+//!   before the dispatch and sends it as `managed_session_id`; tcode echoes
+//!   it as the handle and keeps the session, result included, across a
+//!   restart. A replay of a key that is not dispatched reads tcode by that
+//!   id first (`session.status`, then `session.create` in the handoff's
+//!   project) and runs only when tcode holds no run under it.
 //! - `ledger` — the jsonl ledger; `clients` — the client boundary.
 //! - `approvals` — pending proposals and `ta approve` (#12453).
 //! - `architect` — the Architect target, reached only through `ta approve`
@@ -312,14 +318,20 @@ pub enum HandoffError {
         source: std::io::Error,
     },
     /// Nothing was dispatched; a retry with the same key may dispatch.
+    /// #13648: for a key with a stored managed session id, the retry reads
+    /// tcode by that id first and runs only when tcode holds no run.
     #[error("handoff `{key}` to {} failed: {detail}", target.as_str())]
     Failed {
         key: String,
         target: Target,
         detail: String,
     },
-    /// The work may or may not have been dispatched. Never success; the key
-    /// will not dispatch again.
+    /// The work may or may not have been dispatched. Never success. A key
+    /// with no stored managed session id will not dispatch again. #13648: a
+    /// tc key with one is read at tcode by that id on a retry with the same
+    /// key: a run there is recorded as dispatched, and only an id with no
+    /// run is run, under the same id. With no `project_dir` the key stays
+    /// unknown and tcode is not called.
     #[error(
         "handoff `{key}` to {}: outcome_unknown — {detail}; check the target before retrying with a new key",
         target.as_str()
@@ -362,9 +374,17 @@ pub struct Clients<'a> {
 /// or unknown key as [`HandoffError::OutcomeUnknown`], and retry a failed
 /// one; append and sync the intent (no dispatch if that fails); dispatch;
 /// append the completion. Only a recorded [`Outcome::Dispatched`] returns
-/// `Ok`.
+/// `Ok`. #13648: a known tc key with a managed id, failed or unknown, is
+/// read at tcode by that id first: a session there is recorded as
+/// dispatched (`replayed`, nothing sent); none is retried under the same
+/// id; an unreadable tcode is [`HandoffError::Failed`] with nothing written.
+/// An unknown key on an instance with no `project_dir` stays
+/// [`HandoffError::OutcomeUnknown`], and tcode is not called.
 /// Test: `tests::flow_tests` — the whole module;
-/// `tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
+/// `tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`,
+/// `tests::managed_tests::a_replay_after_a_lost_reply_reads_first_and_runs_once`,
+/// `tests::managed_tests::memory_down_refuses_keeps_the_id_and_never_runs_unmanaged`,
+/// `tests::restart_tests::an_outcome_unknown_retry_with_no_project_stays_unknown_and_calls_no_tcode`.
 pub async fn handoff(
     home: &AssistantHome,
     args: &HandoffArgs,
@@ -401,6 +421,8 @@ pub async fn handoff_with_proof(
     };
     let target = args.target;
     let mut ledger = Ledger::open(&Ledger::path_for(home)).await?;
+    // #13648: the tc managed session id; `adopted` when tcode already holds it.
+    let (mut managed, mut adopted) = (None, false);
     if let Some(entry) = ledger.entries().remove(&key) {
         if entry.target != target || entry.task != args.task {
             return Err(HandoffError::KeyConflict { key });
@@ -409,7 +431,7 @@ pub async fn handoff_with_proof(
         if entry.cancel_recorded() {
             return Err(HandoffError::Cancelled { key });
         }
-        match entry.outcome {
+        let unknown = match entry.outcome {
             Outcome::Dispatched { handle, tm_session } => {
                 return Ok(HandoffReport {
                     key,
@@ -419,44 +441,75 @@ pub async fn handoff_with_proof(
                     replayed: true,
                 });
             }
-            Outcome::OutcomeUnknown { error } => {
+            Outcome::OutcomeUnknown { error } => Some(error),
+            Outcome::Failed { .. } => None,
+        };
+        // #13648: a key keeps its first intent's id; a row with none (written
+        // before #13648) keeps the unmanaged path.
+        managed = entry.managed_session_id;
+        if let Some(id) = &managed {
+            // #13648: read first, and it must stay: tcode's `task.run` on a
+            // Finished managed session adopts it and starts a SECOND run.
+            let failed = |detail| HandoffError::Failed {
+                key: key.clone(),
+                target,
+                detail,
+            };
+            let project = project_dir(home).map_err(|e| failed(e.to_string()))?;
+            // #13648: with no project_dir the read cannot find the run, so an
+            // unknown key stays unknown and tcode is not called.
+            if let (None, Some(detail)) = (&project, unknown) {
                 return Err(HandoffError::OutcomeUnknown {
-                    key,
+                    key: key.clone(),
                     target,
-                    detail: error,
+                    detail,
                 });
             }
-            Outcome::Failed { .. } => {}
+            adopted = clients
+                .tc
+                .session_exists(id, project.as_deref(), &args.task)
+                .await
+                .map_err(|e| {
+                    let (CallError::NotSent(detail) | CallError::Unknown(detail)) = e;
+                    failed(detail)
+                })?;
+        } else if let Some(detail) = unknown {
+            return Err(HandoffError::OutcomeUnknown {
+                key,
+                target,
+                detail,
+            });
         }
+    } else if target == Target::Tc {
+        // #13648: minted once per key, before the intent is written.
+        managed = Some(uuid::Uuid::new_v4().to_string());
     }
-    ledger.append(LedgerRecord::Intent {
-        v: ledger::LEDGER_RECORD_VERSION,
-        key: key.clone(),
-        at: ledger::now(),
-        target,
-        task: args.task.clone(),
-    })?;
-    let result = match target {
-        Target::Tm => dispatch_tm(home, &ledger, clients.tm, &args.task).await,
-        Target::Tc => {
-            let project = project_dir(home);
-            match project {
-                Ok(project) => clients
-                    .tc
-                    .task_run(&args.task, project.as_deref())
-                    .await
-                    .map(|handle| (handle, None)),
-                Err(e) => Err(CallError::NotSent(e.to_string())),
-            }
+    let result = match (&managed, adopted) {
+        // #13648: tcode holds the run already; record it and send nothing.
+        (Some(id), true) => Ok((id.clone(), None)),
+        _ => {
+            ledger.append(LedgerRecord::Intent {
+                v: ledger::LEDGER_RECORD_VERSION,
+                key: key.clone(),
+                at: ledger::now(),
+                target,
+                task: args.task.clone(),
+                managed_session_id: managed.clone(),
+            })?;
+            dispatch(home, &ledger, &clients, args, proof, managed.as_deref()).await
         }
-        // #12453 M22: `args.task` is the full message `approve` composed.
-        // #13006: the proof sealed over exactly that text rides beside it.
-        Target::Architect => clients
-            .architect
-            .send(&architect::sender(home.id()), &args.task, proof)
-            .await
-            .map(|handle| (handle, None)),
     };
+    // #13648: tcode answered under another id; keep it as the handle.
+    if let (Ok((handle, _)), Some(id), false) = (&result, &managed, adopted)
+        && handle != id
+    {
+        tracing::warn!(
+            key = %key,
+            handle = %handle,
+            "tcode answered task.run under another session id than managed session `{id}`; \
+             this tcode is too old to honour managed_session_id (#13648)"
+        );
+    }
     let outcome = match result {
         Ok((handle, tm_session)) => Outcome::Dispatched { handle, tm_session },
         Err(CallError::NotSent(error)) => Outcome::Failed { error },
@@ -474,7 +527,7 @@ pub async fn handoff_with_proof(
             target,
             handle,
             tm_session,
-            replayed: false,
+            replayed: adopted,
         }),
         (Outcome::Dispatched { handle, .. }, Err(e)) => Err(HandoffError::CompletionNotRecorded {
             key,
@@ -492,6 +545,35 @@ pub async fn handoff_with_proof(
             target,
             detail: error,
         }),
+    }
+}
+
+/// Send `args.task` to its target; tc carries `managed` (#13648).
+async fn dispatch(
+    home: &AssistantHome,
+    ledger: &Ledger,
+    clients: &Clients<'_>,
+    args: &HandoffArgs,
+    proof: Option<&str>,
+    managed: Option<&str>,
+) -> Result<(String, Option<TmSessionUse>), CallError> {
+    match args.target {
+        Target::Tm => dispatch_tm(home, ledger, clients.tm, &args.task).await,
+        Target::Tc => {
+            let project = project_dir(home).map_err(|e| CallError::NotSent(e.to_string()))?;
+            clients
+                .tc
+                .task_run(&args.task, project.as_deref(), managed)
+                .await
+                .map(|handle| (handle, None))
+        }
+        // #12453 M22: `args.task` is the full message `approve` composed.
+        // #13006: the proof sealed over exactly that text rides beside it.
+        Target::Architect => clients
+            .architect
+            .send(&architect::sender(home.id()), &args.task, proof)
+            .await
+            .map(|handle| (handle, None)),
     }
 }
 

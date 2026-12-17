@@ -60,7 +60,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --resolve <key> [--note <text…>]\n                        Mark a handoff dealt with; it is no longer listed as open\n  ",
     env!("TA_BIN_NAME"),
-    " handoff <instance> --status|--result <key>\n                        Show a handoff's state or output; sends nothing\n  ",
+    " handoff <instance> --status|--result <key>\n                        Show a handoff's state or output; starts no run\n                        --result exits 0 result, 1 unknown key, 3 no result,\n                        4 state unavailable\n  ",
     env!("TA_BIN_NAME"),
     " stop <instance> [--confirm <nonce>]\n                        Stop an instance for good (two steps; no resume verb)\n  ",
     env!("TA_BIN_NAME"),
@@ -160,6 +160,13 @@ pub fn run_to_completion() -> Result<()> {
     {
         eprintln!("Error: {missing}");
         std::process::exit(i32::from(crate::handoff::status::EXIT_NO_RESULT));
+    }
+    // #13648: `ta handoff --result` could not read the target's state.
+    if let Err(e) = &result
+        && let Some(unread) = e.downcast_ref::<crate::handoff::status::StateUnavailable>()
+    {
+        eprintln!("Error: {unread}");
+        std::process::exit(i32::from(crate::handoff::status::EXIT_STATE_UNAVAILABLE));
     }
     result
 }

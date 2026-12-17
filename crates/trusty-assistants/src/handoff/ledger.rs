@@ -45,6 +45,10 @@ pub enum LedgerRecord {
         at: String,
         target: Target,
         task: String,
+        /// #13648: the tc managed session id (a UUID) this key dispatches
+        /// under; `None` on tm, Architect and rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed_session_id: Option<String>,
     },
     /// Written after the dispatch returned.
     Done {
@@ -130,6 +134,8 @@ pub struct LedgerEntry {
     pub notify_text: Option<String>,
     /// #12797: when the finished turn was posted; terminal.
     pub notified: Option<String>,
+    /// #13648: the managed session id the key's first intent carried.
+    pub managed_session_id: Option<String>,
 }
 
 impl LedgerEntry {
@@ -540,7 +546,8 @@ fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<
 
 /// Fold `records` per key.
 ///
-/// What: a key's target and task come from its first intent; its outcome is
+/// What: a key's target, task and (#13648) managed session id come from its
+/// first intent; its outcome is
 /// its latest completion, or [`Outcome::OutcomeUnknown`] with
 /// [`NO_COMPLETION`] when an intent is the last completion-bearing record
 /// for it. A `Resolved` record sets `resolved`; a later intent clears it.
@@ -558,7 +565,11 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
     for record in records {
         match record {
             LedgerRecord::Intent {
-                key, target, task, ..
+                key,
+                target,
+                task,
+                managed_session_id,
+                ..
             } => {
                 let open = Outcome::OutcomeUnknown {
                     error: NO_COMPLETION.to_string(),
@@ -577,6 +588,7 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
                         cancelled: None,
                         notify_text: None,
                         notified: None,
+                        managed_session_id: managed_session_id.clone(),
                     });
             }
             LedgerRecord::Done { key, result, .. } => {

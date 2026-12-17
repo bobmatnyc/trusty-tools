@@ -10,7 +10,8 @@
 //! - [`status`] — reads the handoff ledger and the approvals ledger without
 //!   their locks ([`read_unlocked`]), so it creates, locks and writes no
 //!   file; then asks the target, through a [`TargetReader`], for the live
-//!   state of the recorded handle.
+//!   state of the recorded handle. #13648: a tc key not dispatched yet is
+//!   read by its stored managed session id, with `session.status` alone.
 //! - [`LiveTargets`] — the read-only target calls: tm `session_activity`
 //!   (state only; the pane text is never read back) and tc `session.status`
 //!   on the shared `tcode serve` socket. No daemon is started.
@@ -20,16 +21,19 @@
 //! Test: `super::tests::status_tests` — the whole module;
 //! `handoff_status_and_result_read_tc_without_dispatching` (`tests/handoff_cli.rs`).
 
+use std::path::PathBuf;
+
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{Value, json};
+use trusty_code::tui_client::EngineError;
 use trusty_code::tui_client::uds_rpc::UdsRpcClient;
 
 use super::approval_gate::shown;
 use super::approvals::{
     ApprovalRecord, Approvals, Decision, escaped_json, fold_proposals, shown_lines,
 };
-use super::clients::{CallError, StdioTm, ToolAnswer, UdsTc};
+use super::clients::{CallError, StdioTm, TC_SESSION_NOT_FOUND, ToolAnswer, UdsTc};
 use super::ledger::{Ledger, Outcome, read_unlocked};
 use super::{HandoffError, Target, validate_key};
 use crate::assistants::AssistantHome;
@@ -218,14 +222,23 @@ pub async fn status(
     query: &StatusQuery,
     reader: &dyn TargetReader,
 ) -> Result<StatusReport, HandoffError> {
-    let mut report = match query {
-        StatusQuery::Key(key) => from_ledgers(home, &validate_key(key)?)?,
-        StatusQuery::Session { target, id } => StatusReport {
-            handle: Some(id.clone()),
-            ..StatusReport::bare(*target)
-        },
+    let (mut report, managed) = match query {
+        StatusQuery::Key(key) => {
+            let key = validate_key(key)?;
+            let report = from_ledgers(home, &key)?;
+            (report, managed_id(home, &key)?)
+        }
+        StatusQuery::Session { target, id } => (
+            StatusReport {
+                handle: Some(id.clone()),
+                ..StatusReport::bare(*target)
+            },
+            None,
+        ),
     };
-    if let Some(handle) = report.handle.clone() {
+    // #13648: a tc key not dispatched yet is read by its managed id; the
+    // ledger keeps its own state and the report no handle.
+    if let Some(handle) = report.handle.clone().or(managed) {
         match reader.read(report.target, &handle).await {
             Ok(live) => {
                 report.state = Some(live.state);
@@ -236,6 +249,17 @@ pub async fn status(
         }
     }
     Ok(report)
+}
+
+/// #13648: `key`'s managed session id, for a tc key with one whose ledger
+/// state is not cancelled.
+fn managed_id(home: &AssistantHome, key: &str) -> Result<Option<String>, HandoffError> {
+    let entry = Ledger::snapshot(&Ledger::path_for(home))?
+        .entries()
+        .remove(key);
+    Ok(entry
+        .filter(|e| e.target == Target::Tc && !e.cancel_recorded())
+        .and_then(|e| e.managed_session_id))
 }
 
 /// `key`'s record in the handoff ledger, else in the approvals ledger, read
@@ -303,6 +327,23 @@ pub const EXIT_NO_RESULT: u8 = 3;
 #[derive(Debug, thiserror::Error)]
 #[error("no result: the handoff's state is printed above")]
 pub struct NoResult;
+
+/// The process exit status of a `--result` that printed `state unavailable`
+/// (#13648).
+pub const EXIT_STATE_UNAVAILABLE: u8 = 4;
+
+/// `--result` printed `state unavailable: …`: the target could not be read,
+/// so no result can be claimed (#13648).
+#[derive(Debug, thiserror::Error)]
+#[error("state unavailable: the handoff's target could not be read")]
+pub struct StateUnavailable;
+
+/// Whether `--result` for `report` printed `state unavailable` and so exits
+/// [`EXIT_STATE_UNAVAILABLE`] (#13648).
+/// Test: `handoff_result_exits_nonzero_when_the_state_is_unavailable` (`tests/handoff_cli.rs`).
+pub fn is_state_unavailable(report: &StatusReport) -> bool {
+    no_result(report).is_none() && report.handle.is_some() && report.state_unavailable.is_some()
+}
 
 /// tcode's status word for a run that ended with its result.
 const TC_DONE: &str = "finished";
@@ -409,12 +450,26 @@ impl TargetReader for LiveTargets {
 }
 
 /// tc `session.status` for `handle` on `socket`, decoded; read-only.
+///
+/// What: `session.status` alone; it never creates a session. `-32007` is an
+/// `Err` naming the state unknown to tcode. tcode restores a `session.*` id
+/// from its boot project only, so after a restart a run finished in another
+/// project reads as unknown too (#13658).
+/// Test: `super::tests::restart_tests::with_no_record_a_status_read_sends_nothing_more_and_the_replay_runs_once`,
+/// `super::tests::restart_tests::a_read_then_an_allowed_retry_of_an_outcome_unknown_key_runs_the_task_once`.
 // #12797: shared with the runner's finish check (`super::notify`).
-pub(crate) async fn read_tc(socket: std::path::PathBuf, handle: &str) -> Result<LiveState, String> {
+// See #13648
+pub(crate) async fn read_tc(socket: PathBuf, handle: &str) -> Result<LiveState, String> {
     let answer = UdsRpcClient::new(socket)
         .call("session.status", json!({ "session_id": handle }))
         .await
-        .map_err(|e| format!("tcode session.status: {e}"))?;
+        .map_err(|e| match e {
+            EngineError::Rpc {
+                code: TC_SESSION_NOT_FOUND,
+                ..
+            } => format!("unknown to tcode: session `{handle}` (tcode session.status: {e})"),
+            e => format!("tcode session.status: {e}"),
+        })?;
     decode_tc_status(&answer)
 }
 
@@ -480,8 +535,14 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// unknown instance is an error), runs [`status`] over [`LiveTargets`], and
 /// prints one JSON line (`--status`) or [`render_result`] (`--result`).
 /// #12797: a `--result` that printed no result returns [`NoResult`], which
-/// the binary maps to exit status [`EXIT_NO_RESULT`]; `--status` exits 0.
+/// the binary maps to exit status [`EXIT_NO_RESULT`]; #13648: one that
+/// printed `state unavailable` returns [`StateUnavailable`], mapped to
+/// [`EXIT_STATE_UNAVAILABLE`]. `--status <key>` exits 0; `--status
+/// --session <id>` whose state could not be read prints its JSON line and
+/// returns [`StateUnavailable`] too (#13648).
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
+/// `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
+/// `handoff_status_of_an_unreadable_session_exits_4`,
 /// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     let args = parse_status_args(rest)?;
@@ -492,12 +553,26 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     };
     let report = status(&home, &args.query, &reader).await?;
     match args.mode {
-        StatusMode::Status => println!("{}", escaped_json(&report)?),
+        StatusMode::Status => {
+            println!("{}", escaped_json(&report)?);
+            // #13648: a session id has no ledger state to fall back on, so an
+            // unreadable target claims nothing; `--status <key>` exits 0.
+            if matches!(args.query, StatusQuery::Session { .. })
+                && report.state_unavailable.is_some()
+            {
+                std::io::Write::flush(&mut std::io::stdout())?;
+                return Err(StateUnavailable.into());
+            }
+        }
         StatusMode::Result => {
             print!("{}", render_result(&report));
             std::io::Write::flush(&mut std::io::stdout())?;
             if has_no_result(&report) {
                 return Err(NoResult.into());
+            }
+            // #13648: an unreadable target is not a result; it exited 0.
+            if is_state_unavailable(&report) {
+                return Err(StateUnavailable.into());
             }
         }
     }

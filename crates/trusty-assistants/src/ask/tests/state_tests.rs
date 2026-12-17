@@ -34,6 +34,7 @@ fn intent(key: &str, task: &str) -> LedgerRecord {
         at: "2026-12-01T00:00:00Z".into(),
         target: Target::Tc,
         task: task.into(),
+        managed_session_id: None,
     }
 }
 
