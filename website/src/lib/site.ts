@@ -191,7 +191,7 @@ export const INSTALL_OPTIONS: InstallOption[] = [
 	}
 ];
 
-/** The ten `stable_set.rs` members, in order. `tctl install` skips trusty-events. */
+/** The twelve `stable_set.rs` members, in order. `tctl install` skips trusty-events. */
 export const STABLE_SET = [
 	'trusty-search',
 	'trusty-memory',
@@ -206,6 +206,8 @@ export const STABLE_SET = [
 	'trusty-architect',
 	// #12262: a CLI the agents call; installed before trusty-mpm.
 	'trusty-summarizer',
+	// #13675: the browser broker and MCP server tm sets up; installed before trusty-mpm.
+	'trusty-browser',
 	'trusty-mpm',
 	// #5805: the control plane installs itself, and is last in the Rust order.
 	'trusty-installer'
