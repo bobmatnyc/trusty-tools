@@ -8,13 +8,13 @@ use super::*;
 
 const EXE: &str = "/bin/dir/trusty-browser";
 
-/// macOS, a plist, a new binary tctl attested: the one case that runs.
+/// macOS, a plist, a new binary tctl attested: a case that runs.
 fn facts() -> Facts {
     Facts {
         macos: true,
         placed_new: true,
         plist: true,
-        attested: true,
+        signing: Attestation::Attested,
     }
 }
 
@@ -30,28 +30,42 @@ fn run_with(f: Facts, answer: Result<(), String>) -> (Step, u32) {
     (step, calls.get())
 }
 
+/// Every sign-step result the plan can see.
+const SIGNINGS: [Attestation; 4] = [
+    Attestation::Attested,
+    Attestation::NoIdentity,
+    Attestation::Partial {
+        host_identity: true,
+    },
+    Attestation::Partial {
+        host_identity: false,
+    },
+];
+
 /// Why (#13675): the broker restarts on a new binary and on nothing else.
 /// What: every `Facts` combination maps to its plan: off macOS `Skip`; no
-/// plist `Hint`; unchanged `Skip`; unattested `Unsigned`; else `Run`.
+/// plist `Hint`; unchanged `Skip`; partly attested `Unsigned`; attested or
+/// (owner ruling "Restart with --no-sign") no identity `Run`.
 /// Test: This is the test.
 #[test]
 fn plan_runs_only_for_a_new_attested_binary_with_a_plist() {
     for macos in [false, true] {
         for plist in [false, true] {
             for placed_new in [false, true] {
-                for attested in [false, true] {
+                for signing in SIGNINGS {
                     let f = Facts {
                         macos,
                         placed_new,
                         plist,
-                        attested,
+                        signing,
                     };
-                    let want = match (macos, plist, placed_new, attested) {
+                    let partial = matches!(signing, Attestation::Partial { .. });
+                    let want = match (macos, plist, placed_new, partial) {
                         (false, ..) => Plan::Skip,
                         (true, false, ..) => Plan::Hint,
                         (true, true, false, _) => Plan::Skip,
-                        (true, true, true, false) => Plan::Unsigned,
-                        (true, true, true, true) => Plan::Run,
+                        (true, true, true, true) => Plan::Unsigned,
+                        (true, true, true, false) => Plan::Run,
                     };
                     assert_eq!(plan(f), want, "{f:?}");
                 }
@@ -97,27 +111,38 @@ fn an_unchanged_binary_runs_nothing() {
 /// Why (#13675): tctl never installs the broker service the operator did
 /// not ask for, but names the command that does.
 /// What: no plist, new binary or not, runs nothing; the clean line names
-/// `<exe> install-service`.
+/// `<exe> install-service`, with `--no-sign` (#13675) when the host has no
+/// identity and the binaries are not attested, the one form that works there.
 /// Test: This is the test.
 #[test]
 fn no_plist_prints_the_next_step_and_runs_nothing() {
     for placed_new in [false, true] {
-        let (step, calls) = run_with(
-            Facts {
-                plist: false,
-                placed_new,
-                ..facts()
-            },
-            Ok(()),
-        );
-        assert_eq!(calls, 0);
-        assert!(step.ok);
-        assert!(
-            step.line
-                .contains("run `/bin/dir/trusty-browser install-service`"),
-            "{}",
-            step.line
-        );
+        for signing in SIGNINGS {
+            let (step, calls) = run_with(
+                Facts {
+                    plist: false,
+                    placed_new,
+                    signing,
+                    ..facts()
+                },
+                Ok(()),
+            );
+            assert_eq!(calls, 0);
+            assert!(step.ok);
+            let no_sign = matches!(
+                signing,
+                Attestation::NoIdentity
+                    | Attestation::Partial {
+                        host_identity: false
+                    }
+            );
+            let want = if no_sign {
+                "run `/bin/dir/trusty-browser install-service --no-sign`"
+            } else {
+                "run `/bin/dir/trusty-browser install-service`"
+            };
+            assert!(step.line.contains(want), "{signing:?}: {}", step.line);
+        }
     }
 }
 
@@ -150,29 +175,60 @@ fn a_failed_install_service_is_never_reported_clean() {
     );
 }
 
-/// Why (#13675): a binary tctl could not sign would run ad-hoc under launchd,
-/// where a Keychain prompt hangs the broker; the step registers nothing.
-/// What: `attested: false` runs nothing, is `ok: false`, and names
-/// `install-service`.
+/// Why (#13675, owner ruling "Restart with --no-sign"): on a host with no
+/// Developer ID identity every browser upgrade left the broker on the old
+/// binary and named an `install-service` that refuses there.
+/// What: `NoIdentity` runs `install-service --no-sign` once; `Ok` is a clean
+/// restart, `Err` is `ok: false` naming `install-service --no-sign`.
 /// Test: This is the test.
 #[test]
-fn an_unsigned_new_binary_is_not_registered() {
-    let (step, calls) = run_with(
-        Facts {
-            attested: false,
-            ..facts()
-        },
-        Ok(()),
-    );
-    assert_eq!(calls, 0);
-    assert!(!step.ok);
-    assert!(step.line.contains("NOT restarted"), "{}", step.line);
+fn a_no_identity_host_restarts_the_broker_with_no_sign() {
+    let no_identity = Facts {
+        signing: Attestation::NoIdentity,
+        ..facts()
+    };
+    let (step, calls) = run_with(no_identity, Ok(()));
+    assert_eq!(calls, 1);
+    assert!(step.ok);
+    assert!(step.line.contains("restarted the"), "{}", step.line);
+
+    let (step, calls) = run_with(no_identity, Err("exited with exit status: 1".into()));
+    assert_eq!(calls, 1);
+    assert!(!step.ok, "a failed restart must not be clean");
     assert!(
         step.line
-            .contains("next: run `/bin/dir/trusty-browser install-service`"),
+            .contains("next: run `/bin/dir/trusty-browser install-service --no-sign`"),
         "{}",
         step.line
     );
+}
+
+/// Why (#13675): a partial attestation of the two browser binaries (one
+/// missing, or one signed and one not) registers nothing, as before.
+/// What: `Partial` runs nothing and is `ok: false`; the next step carries
+/// `--no-sign` only on a host with no identity.
+/// Test: This is the test.
+#[test]
+fn a_partly_attested_new_binary_is_not_registered() {
+    for (host_identity, next) in [
+        (true, "next: run `/bin/dir/trusty-browser install-service`"),
+        (
+            false,
+            "next: run `/bin/dir/trusty-browser install-service --no-sign`",
+        ),
+    ] {
+        let (step, calls) = run_with(
+            Facts {
+                signing: Attestation::Partial { host_identity },
+                ..facts()
+            },
+            Ok(()),
+        );
+        assert_eq!(calls, 0);
+        assert!(!step.ok);
+        assert!(step.line.contains("NOT restarted"), "{}", step.line);
+        assert!(step.line.contains(next), "{}", step.line);
+    }
 }
 
 /// Why (#13675): launchd exists only on macOS; `install-service` refuses

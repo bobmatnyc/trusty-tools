@@ -56,10 +56,17 @@ pub struct BinarySigning {
     pub detail: String,
 }
 
+impl SignStatus {
+    /// Whether the outcome is an attested Developer ID signature.
+    pub fn is_attested(self) -> bool {
+        matches!(self, SignStatus::AlreadySigned | SignStatus::Signed)
+    }
+}
+
 impl BinarySigning {
     /// Whether the binary carries an attested Developer ID signature now.
     pub fn is_signed(&self) -> bool {
-        matches!(self.status, SignStatus::AlreadySigned | SignStatus::Signed)
+        self.status.is_attested()
     }
 
     /// The report line for this binary.
@@ -82,6 +89,25 @@ impl BinarySigning {
             SignStatus::Failed => format!("error: {name}: NOT signed ({path}): {}", self.detail),
         }
     }
+}
+
+/// How the sign step left every binary of one member (#13675).
+///
+/// Why: `trusty-browser install-service --no-sign` runs over binaries tctl
+/// attested, and (owner ruling "Restart with --no-sign") over binaries a host
+/// with no Developer ID identity could not sign; a partial result runs nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attestation {
+    /// Every binary carries an attested Developer ID signature.
+    Attested,
+    /// No identity is configured and every binary reported `NoIdentity`.
+    NoIdentity,
+    /// Neither: a binary is missing, or the binaries ended unevenly.
+    /// `host_identity` says whether a Developer ID identity is configured.
+    Partial {
+        /// A Developer ID identity is configured on this host.
+        host_identity: bool,
+    },
 }
 
 /// Whether `display` (`codesign -dvv` output) shows a Developer ID signature
@@ -232,32 +258,47 @@ impl InstallSigner {
         self.sign_then_start_attested(placed, binaries, |_| start())
     }
 
-    /// [`Self::sign_then_start`], telling `start` whether every binary is
-    /// attested Developer-ID signed.
+    /// [`Self::sign_then_start`], telling `start` the member's [`Attestation`].
     ///
-    /// Why (#13675): `trusty-browser install-service` runs `--no-sign` only
-    /// over binaries this step attested; a `NoIdentity` sign is `Ok` yet
-    /// leaves them ad-hoc, so the gate's `Ok` alone cannot tell.
-    /// What: the same gate; `start(true)` only when each of `binaries` beside
-    /// `placed` has an `AlreadySigned` or `Signed` outcome this run.
-    /// Test: `tests::the_attested_gate_tells_signed_from_no_identity`.
+    /// Why (#13675): a `NoIdentity` sign is `Ok` yet leaves the binaries
+    /// ad-hoc, so the gate's `Ok` alone cannot tell it from an attested one.
+    /// What: the same gate; a `Failed` sign is `Err` and `start` never runs.
+    /// Otherwise `Attested` when each of `binaries` beside `placed` has an
+    /// `AlreadySigned` or `Signed` outcome this run, `NoIdentity` when each
+    /// has a `NoIdentity` one, else `Partial`.
+    /// Test: `tests::the_attested_gate_tells_signed_from_no_identity`,
+    /// `tests::a_failed_browser_sign_never_restarts_the_broker`.
     pub fn sign_then_start_attested<T>(
         &mut self,
         placed: &Path,
         binaries: &[String],
-        start: impl FnOnce(bool) -> T,
+        start: impl FnOnce(Attestation) -> T,
     ) -> Result<T, String> {
         self.sign_member(placed, binaries)?;
-        let attested = placed.parent().is_some_and(|dir| {
-            !binaries.is_empty()
-                && binaries.iter().all(|n| {
-                    let path = dir.join(n);
-                    self.outcomes
-                        .iter()
-                        .any(|o| o.path == path && o.is_signed())
-                })
-        });
-        Ok(start(attested))
+        // #13675: one status per binary; a missing outcome is `Partial`.
+        let statuses: Option<Vec<SignStatus>> = placed
+            .parent()
+            .filter(|_| !binaries.is_empty())
+            .and_then(|dir| {
+                binaries
+                    .iter()
+                    .map(|n| {
+                        let path = dir.join(n);
+                        self.outcomes
+                            .iter()
+                            .find(|o| o.path == path)
+                            .map(|o| o.status)
+                    })
+                    .collect()
+            });
+        let attestation = match statuses {
+            Some(s) if s.iter().all(|st| st.is_attested()) => Attestation::Attested,
+            Some(s) if s.iter().all(|st| *st == SignStatus::NoIdentity) => Attestation::NoIdentity,
+            _ => Attestation::Partial {
+                host_identity: self.identity.is_some(),
+            },
+        };
+        Ok(start(attestation))
     }
 
     /// Sign every signable binary in `dir` this run has not handled yet.

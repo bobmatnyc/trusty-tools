@@ -77,18 +77,19 @@ pub(super) fn plans_start(m: &StableMember, service_enabled: bool) -> bool {
 /// daemon gets `<binary> service install` from the CONCRETE path (#2556,
 /// #4964 Phase 0.2), classified by `BootstrapAction::is_failure` (#4470).
 /// #13675: trusty-browser gets `browser_service::restart_broker`, told
-/// whether this run placed a new build and whether the sign gate `attested`
-/// it; a not-restarted broker is a `warning:` and `service_ok: false`.
+/// whether this run placed a new build and how the sign gate left it; a
+/// not-restarted broker is a `warning:` and `service_ok: false`, which fails
+/// the install (`InstallReport::build`) though the member is optional.
 /// Anything else is `service_not_attempted`.
 pub(super) fn start_member(
     m: &StableMember,
     placed: &InstalledBinary,
-    attested: bool,
+    signing: browser_service::Attestation,
     ctx: &StartCtx,
 ) -> (bool, String) {
     let installed: &Path = &placed.path;
     if m.crate_name == browser_service::MEMBER && ctx.service_enabled {
-        let step = browser_service::restart_broker(installed, placed.placed_new(), attested);
+        let step = browser_service::restart_broker(installed, placed.placed_new(), signing);
         if step.ok && !step.line.is_empty() {
             ctx.say(false, &step.line);
         } else if !step.ok {

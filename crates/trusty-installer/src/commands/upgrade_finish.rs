@@ -49,8 +49,8 @@ pub(super) async fn finish_member(
         // #13675: "Restart on change" — the broker runs the new binary.
         let placed_new = c.installed.as_deref() != Some(applied.as_str());
         signer
-            .sign_then_start_attested(&bin_path, &binaries, |attested| {
-                browser_service::restart_broker(&bin_path, placed_new, attested)
+            .sign_then_start_attested(&bin_path, &binaries, |signing| {
+                browser_service::restart_broker(&bin_path, placed_new, signing)
             })
             .map_err(not_signed)?
     } else {

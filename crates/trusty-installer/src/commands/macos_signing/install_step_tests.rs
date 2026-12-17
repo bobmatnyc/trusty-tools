@@ -380,31 +380,79 @@ fn a_failed_sign_never_starts_the_service() {
     assert_eq!(ran.get(), 0, "the service must not start");
 }
 
-/// Why (#13675): tctl runs `trusty-browser install-service --no-sign` only
-/// over binaries its own sign step attested; a `NoIdentity` sign is `Ok` too,
-/// so the gate must say which one it was.
-/// What: with an identity both browser binaries sign and `start` gets `true`;
-/// with none, `start` runs and gets `false`; with the MCP sibling missing it
-/// gets `false`.
+/// Why (#13675): tctl runs `trusty-browser install-service --no-sign` over
+/// attested binaries, and (owner ruling "Restart with --no-sign") over a
+/// no-identity host's unsigned ones; a `NoIdentity` sign is `Ok` too, so the
+/// gate must say which one it was, and a partial result must not pass as
+/// either.
+/// What: with an identity both browser binaries sign: `Attested`; with none:
+/// `NoIdentity`; a missing MCP sibling, or one binary already signed beside
+/// one with no identity: `Partial`, carrying whether the host has an identity.
 /// Test: This is the test.
 #[cfg(unix)]
 #[test]
 fn the_attested_gate_tells_signed_from_no_identity() {
     let member: Vec<String> = vec!["trusty-browser".into(), "trusty-browser-mcp".into()];
-    let gate = |identity: Option<&str>, names: &[&str]| {
+    let gate = |identity: Option<&str>, names: &[&str], marked: Option<&str>| {
         let f = fake("never-matches");
         let bin = bin_dir(names);
+        if let Some(name) = marked {
+            std::fs::write(
+                bin.path().join(format!("{name}.signed")),
+                "com.trusty.browser",
+            )
+            .expect("marker");
+        }
         let mut signer = InstallSigner::with_codesign(&f.codesign, identity);
         signer.sign_then_start_attested(&bin.path().join("trusty-browser"), &member, |a| a)
     };
     let both = ["trusty-browser", "trusty-browser-mcp"];
-    assert_eq!(gate(Some(IDENTITY), &both), Ok(true));
-    assert_eq!(gate(None, &both), Ok(false), "NoIdentity is not attested");
+    assert_eq!(gate(Some(IDENTITY), &both, None), Ok(Attestation::Attested));
+    assert_eq!(gate(None, &both, None), Ok(Attestation::NoIdentity));
     assert_eq!(
-        gate(Some(IDENTITY), &["trusty-browser"]),
-        Ok(false),
+        gate(Some(IDENTITY), &["trusty-browser"], None),
+        Ok(Attestation::Partial {
+            host_identity: true
+        }),
         "a missing MCP sibling is not attested"
     );
+    assert_eq!(
+        gate(None, &["trusty-browser"], None),
+        Ok(Attestation::Partial {
+            host_identity: false
+        }),
+        "a missing MCP sibling is not NoIdentity either"
+    );
+    assert_eq!(
+        gate(None, &both, Some("trusty-browser")),
+        Ok(Attestation::Partial {
+            host_identity: false
+        }),
+        "one signed, one not, is a partial attestation"
+    );
+}
+
+/// Why (#13675): only a host with NO identity restarts the broker over
+/// unsigned binaries; a sign that FAILED with an identity configured must
+/// never reach `install-service`, `--no-sign` or not.
+/// What: the fake fails to sign `trusty-browser-mcp`; the gate is `Err`
+/// naming it, and the broker restart closure never runs.
+/// Test: This is the test.
+#[cfg(unix)]
+#[test]
+fn a_failed_browser_sign_never_restarts_the_broker() {
+    let f = fake("trusty-browser-mcp");
+    let bin = bin_dir(&["trusty-browser", "trusty-browser-mcp"]);
+    let mut signer = InstallSigner::with_codesign(&f.codesign, Some(IDENTITY));
+    let member: Vec<String> = vec!["trusty-browser".into(), "trusty-browser-mcp".into()];
+    let ran = std::cell::Cell::new(0);
+    let why = signer
+        .sign_then_start_attested(&bin.path().join("trusty-browser"), &member, |_| {
+            ran.set(ran.get() + 1)
+        })
+        .expect_err("a failed sign must refuse the restart");
+    assert!(why.starts_with("trusty-browser-mcp: NOT signed: "), "{why}");
+    assert_eq!(ran.get(), 0, "install-service must not run");
 }
 
 /// Why (#11587, code-critic on PR #12137): the gate proves nothing if a call
