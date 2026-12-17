@@ -34,9 +34,10 @@ const DASHBOARD_PATHS: [&str; 3] = [
 
 /// The Architect dashboard's routes for this console.
 ///
-/// Why: #12717 PR2 — the plan answers these paths 404 with the feature off
-/// or no config, and they must never reach the proxy, which would answer
-/// `400 unknown daemon` instead.
+/// Why: #12717 PR2 — these paths answer 404 when no dashboard is mounted
+/// (`ARCHITECT_PROJECT_DIR` unset, or a build without the default
+/// `architect-dashboard` feature), and they must never reach the proxy,
+/// which would answer `400 unknown daemon` instead.
 /// What: with the `architect-dashboard` feature and a mount in `state`, the
 /// mounted dashboard (`architect_dashboard::mounted`); otherwise a JSON 404
 /// on [`DASHBOARD_PATHS`].
