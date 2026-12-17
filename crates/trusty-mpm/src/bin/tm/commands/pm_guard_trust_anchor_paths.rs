@@ -139,20 +139,19 @@ pub(crate) struct Param<'a> {
 /// What: `${NAME}`, `${NAME?msg}` and `${NAME:?msg}` expand to the value of
 /// `NAME` or stop the shell, so they read as `NAME`. `${NAME-word}` and
 /// `${NAME:-word}` expand to the value of `NAME` or to `word`, so they carry
-/// `word` as a default. Every other form, and an unclosed one, is `None`.
-/// Nested braces in the word are counted.
+/// `word` as a default. The expansion ends at the first `}`, as bash ends it.
+/// #13033 fix round (critic CRITICAL): `None`, which every caller reads as an
+/// expansion it does not evaluate, when the word holds a character
+/// ([`UNREAD_IN_WORD`]) that can move where a shell ends `${`, or when a `}`
+/// that opens nothing follows it. A quote or backslash removed before this
+/// runs (`"${X:-"}"}"` reaches here as `${X:-}}`) leaves that stray `}`.
+/// Every other form, and an unclosed one, is `None`.
 /// Test: `a_required_variable_target_gets_the_plain_variable_verdict_13033`,
-/// `a_defaulted_variable_target_gets_the_plain_variable_verdict_13033`.
+/// `a_defaulted_variable_target_gets_the_plain_variable_verdict_13033`,
+/// `a_quoted_or_braced_default_word_is_refused_13033`.
 pub(crate) fn braced_param(text: &str) -> Option<Param<'_>> {
-    let mut depth = 1usize;
-    let close = text.char_indices().find_map(|(i, c)| {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-        (depth == 0).then_some(i)
-    })?;
+    // #13033 fix round: bash ends `${` at the first `}`, nesting aside.
+    let close = text.find('}')?;
     let body = &text[..close];
     let end = body
         .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
@@ -162,15 +161,45 @@ pub(crate) fn braced_param(text: &str) -> Option<Param<'_>> {
         return None;
     }
     let op = &body[end..];
-    let default = if op.is_empty() || op.starts_with('?') || op.starts_with(":?") {
-        None
+    let (word, default) = if op.is_empty() {
+        ("", None)
+    } else if let Some(msg) = op.strip_prefix(":?").or_else(|| op.strip_prefix('?')) {
+        (msg, None)
     } else {
-        Some(op.strip_prefix(":-").or_else(|| op.strip_prefix('-'))?)
+        let word = op.strip_prefix(":-").or_else(|| op.strip_prefix('-'))?;
+        (word, Some(word))
     };
+    // #13033 fix round: fail closed where the shell may end `${` elsewhere.
+    if word.contains(UNREAD_IN_WORD) || stray_close(&text[close + 1..]) {
+        return None;
+    }
     Some(Param {
         name,
         default,
         len: close + 1,
+    })
+}
+
+/// Characters a default or message word may not hold (#13033 fix round): each
+/// can quote, escape, nest or expand, so the shell may end `${` past the
+/// first `}`.
+const UNREAD_IN_WORD: [char; 7] = ['{', '}', '\\', '\'', '"', '$', '`'];
+
+/// Whether `tail` holds a `}` that closes no `{` opened in it (#13033 fix
+/// round): the trace of a quoted or escaped `}` inside the `${…}` before it.
+fn stray_close(tail: &str) -> bool {
+    let mut depth = 0usize;
+    tail.chars().any(|c| match c {
+        '{' => {
+            depth += 1;
+            false
+        }
+        '}' if depth == 0 => true,
+        '}' => {
+            depth -= 1;
+            false
+        }
+        _ => false,
     })
 }
 
