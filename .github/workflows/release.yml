@@ -627,6 +627,27 @@ jobs:
             AL2023_NO_DEFAULT="false"
             AL2023_FEATURES=""
 
+          elif [[ "$CRATE" == "trusty-browser" ]]; then
+            # #13675: tctl installs trusty-browser from this archive; without a
+            # block the tag green-skipped and shipped no assets (v0.11.0, v0.12.0).
+            # Two [[bin]] targets, both shipped, in trusty-common CRATE_BINARIES
+            # order: `trusty-browser` (broker/CLI, the formula's `--version`
+            # target) and `trusty-browser-mcp`. The Chrome extension is embedded
+            # with include_bytes! (src/assets.rs), so the archive needs no extra
+            # files. No UI build, no ORT, no OpenSSL (bundled SQLite and ring,
+            # as trusty-mpm), so the glibc-2.17 zigbuild Linux legs and no AL2023
+            # asset. This workflow does not sign: the installer signs the
+            # binaries as com.trusty.browser (macos_signing BROWSER_SET).
+            CARGO_PKG="trusty-browser"
+            BINARIES="trusty-browser trusty-browser-mcp"
+            SKIP_UI_BUILD="false"
+            CARGO_FEATURES=""
+            NO_DEFAULT_FEATURES="false"
+            NATIVE_LINUX_LINK="false"
+            AL2023_VARIANT="false"
+            AL2023_NO_DEFAULT="false"
+            AL2023_FEATURES=""
+
           # ── Library-only crates — GREEN-SKIP, never an error ─────────────────
           # The branches ABOVE are the authoritative ALLOWLIST of binary-producing
           # crates that ship a standalone distributable binary. Anything that does
@@ -663,6 +684,7 @@ jobs:
             echo "Binary-producing crates (built + released): trusty-search, trusty-memory,"
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
+            echo "  trusty-browser (+ trusty-browser-mcp),"
             echo "  trusty-installer (+ tctl alias)."
             echo "  trusty-architect (37 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"

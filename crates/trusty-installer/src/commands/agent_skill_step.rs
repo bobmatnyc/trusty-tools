@@ -488,12 +488,17 @@ fn command_line(tm: &Path) -> String {
 /// Why: the deploy skips tm's MCP auto-setup, so the operator needs the
 /// command that runs it.
 /// What: names `<tm> install --install-mcp-servers` with the skip variable
-/// unset — the tm entry point whose auto-setup builds the browser (#13504).
+/// unset — the tm entry point whose auto-setup registers the browser MCP
+/// (#13504). #13675: tctl places trusty-browser itself, so the opt-in builds
+/// from source only when that binary is absent.
 /// Test: `the_browser_opt_in_line_names_tm_install_12488`,
-/// `the_browser_opt_in_line_names_the_install_mcp_servers_flag_13504`.
+/// `the_browser_opt_in_line_names_the_install_mcp_servers_flag_13504`,
+/// `the_browser_opt_in_line_says_tctl_places_the_binary_13675`.
 pub fn browser_opt_in_line(tm: &Path) -> String {
+    // #13675: tctl installs trusty-browser now; tm only builds it when absent.
     format!(
-        "browser MCP: not set up (a separate opt-in that builds trusty-browser from source); \
+        "browser MCP: not set up (a separate opt-in that registers the trusty-browser MCP \
+         server tctl installs, and builds it from source only when it is absent); \
          to set it up, run `{} {}`",
         tm.display(),
         // #13504: a bare `tm install` builds nothing.

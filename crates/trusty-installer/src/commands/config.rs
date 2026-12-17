@@ -309,8 +309,8 @@ mod tests {
     /// real daemon from the fan-out would silently stop reporting its config,
     /// which reads as "that member has no config" rather than as a bug.
     /// What: asserts the whole stable set partitions into every member except
-    /// trusty-installer, trusty-architect (#12265) and trusty-summarizer
-    /// (#12262), plus exactly those three skipped.
+    /// trusty-installer, trusty-architect (#12265), trusty-summarizer
+    /// (#12262) and trusty-browser (#13675), plus exactly those four skipped.
     /// Test: This is the test.
     #[test]
     fn fan_out_over_the_whole_set_skips_only_the_installer() {
@@ -319,15 +319,17 @@ mod tests {
         // #12265: trusty-architect's sched CLI rejects `config`, so it is
         // skipped too and never reaches the spawn list.
         // #12262: the summarizer CLI has no `config` verb, same treatment.
+        // #13675: trusty-browser has no `config` verb either.
         assert_eq!(
             skipped,
             vec![
                 "trusty-architect".to_owned(),
                 "trusty-summarizer".to_owned(),
+                "trusty-browser".to_owned(),
                 "trusty-installer".to_owned()
             ]
         );
-        assert_eq!(forward.len(), all.len() - 3);
+        assert_eq!(forward.len(), all.len() - 4);
         let names: Vec<&str> = forward.iter().map(|m| m.crate_name.as_str()).collect();
         assert_eq!(
             names,
@@ -341,7 +343,7 @@ mod tests {
                 "trusty-console",
                 "trusty-mpm",
             ],
-            "the fan-out must lose the control plane, trusty-architect and trusty-summarizer, nothing else"
+            "the fan-out must lose the control plane, trusty-architect, trusty-summarizer and trusty-browser, nothing else"
         );
     }
 

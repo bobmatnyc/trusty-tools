@@ -420,7 +420,8 @@ pub const STACK_VERSION: &str = "2.0.0";
 /// trusty-memory, trusty-analyze, trusty-review, tga (binary `tga`,
 /// non-daemon), trusty-events (the event bus daemon, #10042),
 /// trusty-console (daemon), trusty-architect (non-daemon, #12265),
-/// trusty-summarizer (CLI, non-daemon, #12262), trusty-mpm (the orchestrator,
+/// trusty-summarizer (CLI, non-daemon, #12262), trusty-browser (browser
+/// broker + MCP server, non-daemon, #13675), trusty-mpm (the orchestrator,
 /// process-managed via its own `start`/`stop` verbs), and trusty-installer
 /// itself, LAST. Library crates resolve as cargo dependencies and are not
 /// listed.
@@ -443,7 +444,8 @@ pub const STACK_VERSION: &str = "2.0.0";
 /// = trusty-mpm + its runtime deps trusty-search + trusty-memory +
 /// trusty-review — a from-scratch install on a Tier-1 platform must always be
 /// able to bring these up. OPTIONAL = trusty-analyze, trusty-events,
-/// trusty-architect, trusty-console, trusty-summarizer, tga, trusty-installer
+/// trusty-architect, trusty-console, trusty-summarizer, trusty-browser, tga,
+/// trusty-installer
 /// — members that may lack a prebuilt for a given platform on a host with no
 /// Rust toolchain to fall back to; their absence must not fail the run or
 /// print a scary FAILED/exit-2 verdict. trusty-installer is
@@ -474,7 +476,8 @@ pub const STACK_VERSION: &str = "2.0.0";
 /// `tests::required_vs_optional_classification`,
 /// `tests::the_architect_is_a_default_member_12443`,
 /// `tests::internal_flag_is_only_trusty_events`,
-/// `tests::summarizer_is_an_optional_cli_member_before_mpm`.
+/// `tests::summarizer_is_an_optional_cli_member_before_mpm`,
+/// `tests::browser_is_an_installable_cli_member_13675`.
 pub fn stable_set() -> Vec<StableMember> {
     vec![
         StableMember::new("trusty-search", "trusty-search", true, true),
@@ -501,6 +504,13 @@ pub fn stable_set() -> Vec<StableMember> {
         // daemon; OPTIONAL like tga; before trusty-mpm, whose agents use it.
         // #12262: its CLI has no `config` verb, so no contract verb is forwarded.
         StableMember::new("trusty-summarizer", "trusty-summarizer", false, false)
+            .without_contract_verbs(),
+        // #13675: the browser broker + MCP server tm auto-setup installs. Not a
+        // daemon: its broker is Unix-socket only (an HTTP probe reads `down`)
+        // and `trusty-browser install-service` owns `com.trusty.browser`, so
+        // `tctl start|stop|restart` must never touch it. OPTIONAL; no `config`
+        // verb, so no contract verb is forwarded.
+        StableMember::new("trusty-browser", "trusty-browser", false, false)
             .without_contract_verbs(),
         StableMember::new("trusty-mpm", "trusty-mpm", true, true),
         // #5805: the control plane installs itself. Last, non-daemon, OPTIONAL
@@ -788,6 +798,8 @@ mod tests {
                 "trusty-architect",
                 // #12262: the summarizer CLI, before the agents that call it.
                 "trusty-summarizer",
+                // #13675: the browser broker + MCP server, before `tm`.
+                "trusty-browser",
                 "trusty-mpm",
                 "trusty-installer",
             ]
@@ -829,6 +841,61 @@ mod tests {
                 .iter()
                 .any(|m| m.crate_name == "trusty-summarizer"),
             "a bare `tctl install` must place the summarizer: {bare:?}"
+        );
+    }
+
+    /// Why (#13675, #12503): tm auto-setup installs trusty-browser, but with
+    /// no stable-set row `tctl install trusty-browser` failed with `unknown
+    /// member(s)` and `status`/`updates`/`upgrade` never showed it.
+    /// What: both of its binary names resolve through the install selection
+    /// path with no unknowns; the row is a non-daemon with no lifecycle
+    /// strategy (its launchd broker belongs to `trusty-browser
+    /// install-service`), OPTIONAL, not soft, not internal, forwards no
+    /// contract verb, sorts before trusty-mpm, and a bare `tctl install`
+    /// selects it.
+    /// Test: This is the test.
+    #[test]
+    fn browser_is_an_installable_cli_member_13675() {
+        for name in ["trusty-browser", "trusty-browser-mcp"] {
+            let sel = select_members_transitive(&[name.to_owned()]);
+            assert!(sel.unknown.is_empty(), "`tctl install {name}`: {sel:?}");
+            let names: Vec<&str> = sel.members.iter().map(|m| m.crate_name.as_str()).collect();
+            assert_eq!(names, ["trusty-browser"], "`tctl install {name}`");
+        }
+        let set = stable_set();
+        let pos = |c: &str| {
+            set.iter()
+                .position(|m| m.crate_name == c)
+                .unwrap_or_else(|| panic!("{c} must be a stable-set member"))
+        };
+        let browser = &set[pos("trusty-browser")];
+        assert_eq!(browser.binary, "trusty-browser");
+        assert!(
+            !browser.daemon,
+            "the broker is Unix-socket only, never HTTP-probed"
+        );
+        assert_eq!(
+            browser.manage,
+            ManageStrategy::None,
+            "never touch com.trusty.browser"
+        );
+        assert!(
+            !browser.required,
+            "OPTIONAL: its absence must not fail the run"
+        );
+        let StableMember { soft, internal, .. } = browser;
+        assert!(!soft && !internal, "{browser:?}");
+        assert!(
+            !browser.forwards_contract_verbs(),
+            "it has no `config` verb"
+        );
+        assert!(pos("trusty-browser") < pos("trusty-mpm"));
+        assert!(
+            select_members_transitive(&[])
+                .members
+                .iter()
+                .any(|m| m.crate_name == "trusty-browser"),
+            "a bare `tctl install` must place trusty-browser"
         );
     }
 
@@ -1067,10 +1134,11 @@ mod tests {
         }
     }
 
-    /// Why (#12265, #12262): `trusty-architect-sched` and `trusty-summarizer`
-    /// reject `config`; forwarding it made bare `tctl config` exit 2.
-    /// What: asserts those two, and only those two, forward no contract verb
-    /// besides the control plane.
+    /// Why (#12265, #12262, #13675): `trusty-architect-sched`,
+    /// `trusty-summarizer` and `trusty-browser` reject `config`; forwarding it
+    /// made bare `tctl config` exit 2.
+    /// What: asserts those three, and only those three, forward no contract
+    /// verb besides the control plane.
     /// Test: This is the test.
     #[test]
     fn the_architect_forwards_no_contract_verb() {
@@ -1080,11 +1148,13 @@ mod tests {
             .map(|m| m.crate_name)
             .collect();
         // #12262: the summarizer CLI has no `config` verb either.
+        // #13675: nor does trusty-browser (crates/trusty-browser/src/cli.rs).
         assert_eq!(
             non_forwarding,
             vec![
                 "trusty-architect".to_owned(),
-                "trusty-summarizer".to_owned()
+                "trusty-summarizer".to_owned(),
+                "trusty-browser".to_owned()
             ]
         );
     }
@@ -1564,6 +1634,8 @@ mod tests {
             "trusty-console",
             // #12262: a host with no prebuilt for it still installs the stack.
             "trusty-summarizer",
+            // #13675: an optional browser tool; its absence fails nothing.
+            "trusty-browser",
             "tga",
             // #12443: a default member, OPTIONAL so a host with no prebuilt
             // for it skips it and still installs the stack.

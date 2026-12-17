@@ -863,6 +863,11 @@ fn summary_errors_agree_with_all_ok_across_selection_shapes() {
                 },
             ],
         ),
+        // #13675: a non-gating member's failed service step fails the run.
+        (
+            "mixed, optional member's service failure",
+            vec![outcome("a", true, "installed"), service_failed("b", false)],
+        ),
     ];
 
     let (mut verdicts_ok, mut verdicts_failed) = (0, 0);
@@ -887,6 +892,46 @@ fn summary_errors_agree_with_all_ok_across_selection_shapes() {
         "the table must exercise both verdicts, not pass vacuously: \
          {verdicts_ok} ok / {verdicts_failed} failed"
     );
+}
+
+/// Why (#13675, fail-open guard): trusty-browser is optional, so its
+/// `service_ok: false` (the broker NOT restarted, still on the old binary)
+/// fell outside the gating split: bare `tctl install` exited 0 with
+/// `all_ok: true` while `tctl upgrade` exited 2 for the same state.
+/// What: a required clean row plus a browser row with `ok: true, service_ok:
+/// false` is not clean, exits 2, and the footer error names the browser's
+/// service line; a soft member's failed service step still never gates.
+/// Test: This is the test.
+#[test]
+fn an_optional_browser_left_on_the_old_binary_fails_the_install_13675() {
+    let line = "trusty-browser: the com.trusty.browser broker was NOT restarted and still \
+                runs the previous binary";
+    let browser = InstallOutcome {
+        service_ok: false,
+        service_detail: line.to_owned(),
+        ..optional_outcome("trusty-browser", true, "installed")
+    };
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        browser.clone(),
+    ]);
+    assert!(!report.all_ok, "a broker on the old binary is not clean");
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines.errors.iter().any(|l| l.contains("NOT restarted")),
+        "{lines:?}"
+    );
+    assert!(lines.skipped.is_empty(), "{lines:?}");
+
+    let soft = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            soft: true,
+            ..browser
+        },
+    ]);
+    assert!(soft.all_ok, "#10042: a soft member never gates the run");
 }
 
 /// Why: #2566 review — a binary can install cleanly (`ok: true`) while its

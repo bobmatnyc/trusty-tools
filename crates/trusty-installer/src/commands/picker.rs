@@ -43,6 +43,8 @@ pub fn member_description(crate_name: &str) -> &'static str {
         "trusty-architect" => "the Architect's job scheduler and Intent Ledger tools",
         // #12262: the summarizer CLI joined the stable set.
         "trusty-summarizer" => "file summaries, outlines and line-range reads for agents",
+        // #13675: the browser broker + MCP server joined the stable set.
+        "trusty-browser" => "lets local agents drive your own Chrome through paired grants",
         "trusty-mpm" => "multi-session process manager and agent orchestrator",
         "trusty-installer" => "the tctl control plane itself (installs/upgrades the stack)",
         _ => "trusty-* component",

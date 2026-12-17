@@ -436,31 +436,9 @@ async fn summarizer_archive_installs_into_a_clean_home() {
 /// Test: This is the test.
 #[test]
 fn release_yml_summarizer_block_matches_the_installer() {
-    let yml = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../.github/workflows/release.yml"
-    ))
-    .expect("read release.yml");
-    let start = yml
-        .find(r#"elif [[ "$CRATE" == "trusty-summarizer" ]]; then"#)
-        .expect("release.yml has a trusty-summarizer block");
-    let block = &yml[start..];
-    // The block ends at the next branch of the `if` chain.
-    let end = block
-        .lines()
-        .skip(1)
-        .find(|l| l.trim_start().starts_with("elif ") || l.trim() == "else")
-        .and_then(|l| block.find(l))
-        .expect("the trusty-summarizer block ends");
-    let block = &block[..end];
-    let value = |key: &str| -> String {
-        block
-            .lines()
-            .find_map(|l| l.trim().strip_prefix(&format!("{key}=\"")))
-            .and_then(|v| v.strip_suffix('"'))
-            .unwrap_or_else(|| panic!("{key} in the trusty-summarizer block"))
-            .to_owned()
-    };
+    let yml = release_yml();
+    let block = ReleaseBlock::of(&yml, CRATE);
+    let value = |key: &str| block.value(key);
     assert_eq!(value("CARGO_PKG"), CRATE);
     let bins: Vec<String> = value("BINARIES")
         .split_whitespace()
@@ -490,4 +468,54 @@ fn release_yml_summarizer_block_matches_the_installer() {
         !glibc::ORT_CRATES.contains(&CRATE),
         "no AL2023 asset is built, so the installer must never request one"
     );
+}
+
+/// `.github/workflows/release.yml`, read from the workspace.
+pub(crate) fn release_yml() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../.github/workflows/release.yml"
+    ))
+    .expect("read release.yml")
+}
+
+/// One crate's `elif [[ "$CRATE" == "<crate>" ]]` block of release.yml.
+///
+/// Why (#13675): the summarizer and browser drift tests read the same block
+/// shape; one parser keeps them from drifting apart.
+/// What: the text from the crate's `elif` line to the next `elif` or `else`.
+pub(crate) struct ReleaseBlock<'a> {
+    krate: &'a str,
+    text: &'a str,
+}
+
+impl<'a> ReleaseBlock<'a> {
+    /// The block for `krate`; panics, naming it, when release.yml has none.
+    pub(crate) fn of(yml: &'a str, krate: &'a str) -> Self {
+        let start = yml
+            .find(&format!(r#"elif [[ "$CRATE" == "{krate}" ]]; then"#))
+            .unwrap_or_else(|| panic!("release.yml has a {krate} block"));
+        let block = &yml[start..];
+        // The block ends at the next branch of the `if` chain.
+        let end = block
+            .lines()
+            .skip(1)
+            .find(|l| l.trim_start().starts_with("elif ") || l.trim() == "else")
+            .and_then(|l| block.find(l))
+            .unwrap_or_else(|| panic!("the {krate} block ends"));
+        Self {
+            krate,
+            text: &block[..end],
+        }
+    }
+
+    /// The quoted value of `KEY="…"` in the block; panics when absent.
+    pub(crate) fn value(&self, key: &str) -> String {
+        self.text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(&format!("{key}=\"")))
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("{key} in the {} block", self.krate))
+            .to_owned()
+    }
 }

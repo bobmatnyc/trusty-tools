@@ -33,6 +33,8 @@ fn outcome(member: &str, ok: bool, detail: &str) -> UpgradeOutcome {
         detail: detail.to_owned(),
         shadow_ok: true,
         shadow_detail: String::new(),
+        service_ok: true,
+        service_detail: String::new(),
         installed: None,
         applied: None,
         size_bytes: 0,
@@ -85,6 +87,8 @@ fn applied_report_all_ok_reflects_shadow_failure() {
                             /x/.local/bin/tm, but the shell resolves `tm` to \
                             /x/.cargo/bin/tm (0.19.26)"
                 .to_owned(),
+            service_ok: true,
+            service_detail: String::new(),
             installed: Some("0.19.26".to_owned()),
             applied: Some("0.19.29".to_owned()),
             size_bytes: 0,
@@ -949,4 +953,33 @@ async fn a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter() {
         e.to_string().contains("trusty-summarizer-convert"),
         "the error must name the converter: {e:#}"
     );
+}
+
+/// Why (#13675): a broker that still runs the old trusty-browser after
+/// `tctl upgrade` placed a new one must not read as a clean upgrade, and it
+/// must not fail the other members' rows.
+/// What: a trusty-browser outcome with `service_ok: false` beside a clean
+/// member keeps both `ok`, flips `all_ok` and exits 2; the same report with
+/// the step clean is `all_ok`.
+/// Test: This is the test.
+#[test]
+fn a_broker_left_on_the_old_binary_is_not_clean_13675() {
+    let browser = |service_ok| UpgradeOutcome {
+        service_ok,
+        service_detail: "trusty-browser: the com.trusty.browser broker was NOT restarted"
+            .to_owned(),
+        ..outcome("trusty-browser", true, "upgraded 0.12.0 → 0.13.0")
+    };
+    let report = UpgradeReport::applied(
+        vec![candidate()],
+        vec![outcome("tga", true, ""), browser(false)],
+    );
+    assert!(report.members.iter().all(|m| m.ok), "no member row fails");
+    assert!(!report.all_ok, "a broker on the old binary is not clean");
+    assert_eq!(report.exit_code(), 2);
+    let clean = UpgradeReport::applied(
+        vec![candidate()],
+        vec![outcome("tga", true, ""), browser(true)],
+    );
+    assert!(clean.all_ok);
 }
