@@ -226,26 +226,39 @@ fn candidate_files_selects_overlapping_spans_of_one_symbol() {
     );
 }
 
-/// A file is planned only when one current output is wholly stored.
+/// Per row: a stale id goes only when a stored fresh id of the same symbol
+/// overlaps it; fresh, unparseable and positional ids always stay.
 #[test]
 #[serial_test::parallel]
-fn stale_ids_needs_one_complete_output() {
-    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
-    let stored: Vec<String> = vec!["p".into(), "w1".into(), "w2".into()];
+fn stale_ids_deletes_only_rows_a_stored_current_sibling_replaces() {
+    let fresh: HashSet<String> = [
+        "a.rs::Function::f::84::107",
+        "a.rs::Function::g::1::9",
+        "a.rs::Function::h::50::60",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let stored: Vec<String> = vec![
+        // stale parent; its fresh window is stored: deleted
+        "a.rs::Function::f::84::114".into(),
+        "a.rs::Function::f::84::107".into(),
+        // stale span of g with no overlap with g's stored fresh span: kept
+        "a.rs::Function::g::20::30".into(),
+        "a.rs::Function::g::1::9".into(),
+        // stale span of h; h's fresh id is not stored: kept
+        "a.rs::Function::h::48::58".into(),
+        // positional and unparseable ids: kept
+        "a.rs:1:200".into(),
+        "not an id".into(),
+    ];
     assert_eq!(
-        stale_ids(&stored, &[set(&["w1", "w2"])]),
-        Some(vec!["p".to_string()])
+        stale_ids(&stored, &fresh),
+        vec!["a.rs::Function::f::84::114".to_string()]
     );
-    assert_eq!(stale_ids(&stored, &[set(&["w1", "w3"])]), None);
-    assert_eq!(
-        stale_ids(&stored, &[set(&[])]),
-        None,
-        "an empty output deletes nothing"
-    );
-    assert_eq!(
-        stale_ids(&stored, &[set(&["p"]), set(&["w1", "w3"])]),
-        Some(vec!["w2".to_string()]),
-        "an id of any current output is kept"
+    assert!(
+        stale_ids(&stored, &HashSet::new()).is_empty(),
+        "no fresh row, no delete"
     );
 }
 
@@ -605,18 +618,19 @@ async fn an_unknown_window_fails_and_deletes_nothing() {
     assert_eq!(stored(&fx), ids(&current));
 }
 
-/// A file whose current chunking is not wholly stored keeps every row.
+/// A stale row with no stored current sibling is kept: here the stored
+/// rows are the whole function and an old span, and none of the windows
+/// that replace them is stored.
 #[tokio::test]
 #[serial_test::parallel]
-async fn m006_skips_a_file_whose_current_rows_are_not_all_stored() {
+async fn m006_keeps_a_stale_row_with_no_stored_current_sibling() {
     let content = long_fn("bind_temp_beside");
     let fx = fixture(
-        "partial",
+        "no-sibling",
         Some(WINDOW),
         &[("src/place.rs", content.as_str())],
     );
     let (whole, _windows) = outputs(&fx, "src/place.rs").await;
-    // The whole row and an overlapping old span, but none of the windows.
     let old = at_span(&whole[0], 1, 30);
     let rows = vec![whole[0].clone(), old];
     let before = ids(&rows);
@@ -627,7 +641,6 @@ async fn m006_skips_a_file_whose_current_rows_are_not_all_stored() {
         .await
         .expect("M006");
 
-    assert_eq!(report.files_skipped, 1);
     assert_eq!(report.rows_planned, 0);
     assert_eq!(stored(&fx), before, "every row is kept");
 }

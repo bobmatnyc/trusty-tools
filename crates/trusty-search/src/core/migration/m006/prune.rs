@@ -109,18 +109,24 @@ pub(super) async fn apply_plan(
 
 /// Persist the vector removals and rebuild the symbol graph (#12402).
 ///
-/// What: with any vector dropped, compacts the graph (best effort, as M005
-/// does, #9450) and saves the snapshot; a failed save is an `Err`, since
-/// the next load would bring the dropped vectors back. The symbol graph is
-/// then rebuilt from the corpus; a failed rebuild leaves the durable dirty
-/// mark, which the load heal and the rebuild ticker act on.
+/// What: compacts the graph (best effort, as M005 does, #9450) and saves the
+/// snapshot on every pass that had a plan, not only one that dropped a
+/// vector this run: a retry after a failed save drops nothing new, yet the
+/// snapshot on disk still holds the vectors the failed run removed in
+/// memory. A failed save is an `Err`, so the marker stays and the stamp
+/// stays 5. The symbol graph is then rebuilt from the corpus; a failed
+/// rebuild leaves the durable dirty mark, which the load heal and the
+/// rebuild ticker act on.
+/// Test: `a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6`.
 async fn finish_stores(
     index: &IndexHandle,
     indexer: &CodeIndexer,
     hnsw_path: &Path,
     report: &M006Report,
 ) -> Result<()> {
-    if report.vectors_dropped > 0 {
+    // #12402: save whenever the pass had a plan; `vectors_dropped` counts
+    // only this run, and a retry after a failed save drops nothing.
+    if report.rows_planned > 0 {
         if let Err(e) = indexer.compact_vector_store().await {
             tracing::warn!(index_id = %index.id, "M006: graph compaction failed ({e:#})");
         }

@@ -84,7 +84,7 @@ impl Migration for M006DropSupersededChunks {
 ///
 /// What: `candidates` files had overlapping rows of one symbol; `files_planned`
 /// held stale rows (`rows_planned` in all); `files_skipped` were gone from
-/// disk or had no current chunking wholly stored; `files_pruned` had their
+/// disk; `files_pruned` had their
 /// stale rows deleted; `files_changed` were edited between plan and delete;
 /// `vectors_dropped` vectors left the store. All 0 when nothing was to do.
 /// Test: `a_second_m006_run_is_a_no_op`.

@@ -7,9 +7,9 @@ Fixed
   holding overlapping rows of one symbol, and deletes exactly the rows the
   current chunker no longer produces, from the corpus, BM25, the vector store
   and the symbol graph. No chunk is re-embedded; current rows keep their
-  vectors. A file whose current chunking is not fully stored keeps every row
-  (a reindex rebuilds it). A failed delete, an unreadable file or an unknown
-  embedder window leaves the index at schema 5, and the next start resumes the
-  pass. The pass holds the index's reindex permit while it runs. Out of
+  vectors. A row is deleted only when a stored current row of the same
+  symbol overlaps it; any other row is kept. A failed delete or snapshot
+  save, an unreadable file or an unknown embedder window leaves the index at
+  schema 5, and the next start resumes the pass. The pass holds the index's reindex permit while it runs. Out of
   scope: rows of a renamed symbol are not candidates; `reindex --force`
   removes them (Refs #12402).
