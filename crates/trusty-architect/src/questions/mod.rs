@@ -112,7 +112,7 @@ impl ExactTarget {
     ///
     /// Why: tmux 3.7 keeps a `.` in a session name and reads `=tm-x.y` as
     /// session `tm-x`, pane `y`; the trailing `:` ends the session part
-    /// (#13643, EVO rehearsal on 3.7b). Other names keep the bare form the
+    /// (#13643, tmux 3.7b). Other names keep the bare form the
     /// frozen scripts send, so the rc, bootstrap and questions goldens hold.
     /// What: `=` makes the match exact, so a name that is a prefix of another
     /// session never reaches that session. A `:` in a name is not

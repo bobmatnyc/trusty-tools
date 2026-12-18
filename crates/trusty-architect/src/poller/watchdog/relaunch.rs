@@ -34,7 +34,7 @@ pub const RELAUNCH_TIMEOUT: Duration = Duration::from_secs(300);
 /// whitespace.
 ///
 /// Why: tmux 3.7 keeps a `:` in a session name, and no `-t` form reaches such
-/// a session afterwards (#13643, EVO rehearsal on 3.7b); tmux 3.6 rewrites
+/// a session afterwards (#13643, tmux 3.7b); tmux 3.6 rewrites
 /// `:` and `.`, so the stored name differs from the one asked for.
 /// What: the one rule for `poll_config` and [`ScriptRelauncher`].
 /// Test: `poll_config_reads_the_shipped_names`,
