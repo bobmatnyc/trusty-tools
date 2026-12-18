@@ -431,8 +431,8 @@ async fn summarizer_archive_installs_into_a_clean_home() {
 /// What: parses release.yml's trusty-summarizer block; asserts `BINARIES`
 /// equals [`RELEASE_BINARIES`] and the installer's `installed_binaries` set,
 /// that `CARGO_DIR` is the worker workspace (which pins its own toolchain)
-/// and the build step runs cargo there, and that no AL2023 asset is built
-/// while the installer never routes the crate to one.
+/// and the build step runs cargo there, and (#13712) that the AL2023
+/// load-dynamic asset is built while the installer routes the crate to it.
 /// Test: This is the test.
 #[test]
 fn release_yml_summarizer_block_matches_the_installer() {
@@ -463,10 +463,12 @@ fn release_yml_summarizer_block_matches_the_installer() {
         "the build step must run cargo in matrix.cargo_dir"
     );
 
-    assert_eq!(value("AL2023_VARIANT"), "false");
+    // #13712: the AL2023 asset exists, and the installer routes to it.
+    assert_eq!(value("AL2023_VARIANT"), "true");
+    assert_eq!(value("AL2023_FEATURES"), "trusty-summarizer/load-dynamic");
     assert!(
-        !glibc::ORT_CRATES.contains(&CRATE),
-        "no AL2023 asset is built, so the installer must never request one"
+        glibc::ORT_CRATES.contains(&CRATE),
+        "the AL2023 asset is built, so a low-glibc host must be routed to it"
     );
 }
 

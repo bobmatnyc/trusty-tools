@@ -339,6 +339,16 @@ daemon = ["server"]
 # `MemoryMcpService` descriptor. Its Rust types are out of the 1.x contract;
 # only the feature name is frozen (ADR-0066 D7).
 mcp-schema = ["dep:trusty-mcp"]
+# #13712: the AL2023 release asset (glibc 2.34). Forwards
+# `trusty-common/embedder-load-dynamic`, as trusty-search's `load-dynamic`
+# does, so the binary dlopen()s `ORT_DYLIB_PATH` instead of linking the
+# glibc-2.38 prebuilt ORT archive. Additive on purpose: `embedder-bundled-ort`
+# stays on the unconditional trusty-common edge so `--no-default-features`
+# consumers (trusty-mpm, trusty-assistants) keep linking ORT. With both on,
+# `ort/load-dynamic` sets `ort-sys/disable-linking`, whose build script returns
+# before it downloads or links the archive. Build:
+# `cargo build -p trusty-memory --features load-dynamic`.
+load-dynamic = ["trusty-common/embedder-load-dynamic"]
 # #9271: test-only seams of the engine, outside the ADR-0066 D1.4 frozen names.
 # `embedder-test-support` exposes `engine::retrieval::seed_shared_embedder_with_mock`
 # and the mock-embedder hooks; `memory-core-test-support` exposes the format-0
