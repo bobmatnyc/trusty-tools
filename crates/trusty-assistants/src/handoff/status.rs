@@ -560,7 +560,6 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
             // too; it exited 0 while `--result` exited non-zero.
             if report.state_unavailable.is_some() {
                 std::io::Write::flush(&mut std::io::stdout())?;
-                return Err(StateUnavailable.into());
             }
         }
         StatusMode::Result => {
