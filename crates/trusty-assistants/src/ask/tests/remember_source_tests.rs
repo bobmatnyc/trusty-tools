@@ -763,3 +763,50 @@ async fn a_yes_to_an_offer_never_saves_a_fact_only_a_tool_result_holds() {
     assert_eq!(fixture.texts(), [TOOL_ONLY_FACT]);
     assert!(results.iter().any(|r| saved(r)), "{results:?}");
 }
+
+/// #13543 owner ruling (2026-12-18): a bare yes to an offer built only from a
+/// tool result stores nothing, forgets nothing, and the refusal tells the
+/// model to ask the owner to restate the fact.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_yes_to_a_tool_sourced_offer_saves_nothing_and_asks_to_restate() {
+    let tool_sourced: &[(&str, &str)] = &[(
+        "What did the gym email say?",
+        "It says your locker is 42. Shall I remember that?",
+    )];
+    let save = json!({ "text": TOOL_ONLY_FACT });
+    let (fixture, results) = run_after_tool("yes", TOOL_ONLY_FACT, save, tool_sourced).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+    assert!(!results.iter().any(|r| saved(r)), "{results:?}");
+    assert!(
+        results
+            .iter()
+            .any(|r| r.contains("ask the owner to restate")),
+        "{results:?}"
+    );
+}
+
+/// #13543 owner ruling (2026-12-18): a bare yes to an offer about the owner's
+/// words stores exactly those words, once. An older logged request and the
+/// yes itself are not the pending offer's words, so neither is stored.
+#[tokio::test]
+async fn a_yes_saves_only_the_pending_offers_own_words() {
+    let past: &[(&str, &str)] = &[
+        (PAST_VEGAN, "Noted."),
+        (
+            "My daughter is Ann.",
+            "Nice to know. Shall I remember that your daughter is Ann?",
+        ),
+    ];
+    let calls = [
+        remember(json!({"text": "my daughter is Ann"})),
+        remember(json!({"text": "Ann is vegan"})),
+        remember(json!({"text": "yes"})),
+    ];
+    let (fixture, results) = run("yes", &calls, past).await;
+    assert_eq!(fixture.texts(), ["my daughter is Ann"]);
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+    assert!(saved(&results[0]), "{results:?}");
+    assert!(!saved(&results[1]) && !saved(&results[2]), "{results:?}");
+}
