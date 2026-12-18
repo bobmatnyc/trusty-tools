@@ -91,12 +91,14 @@ pub enum Socket {
 ///
 /// Why: tmux 3.7 keeps them, and splits a `-t` target at the first `:`, so a
 /// raw name cannot be targeted (#13643). One spelling for create and target
-/// gives the same stored name on both versions. Only the questions calls on
-/// [`TmuxCli`] apply it: they create the session they target. [`ExactTarget`]
+/// gives the same stored name on both versions. Only the questions session
+/// gets it: `rc::Options::session`, `start`'s `Vars` and the [`TmuxCli`]
+/// calls, since that code creates the session it targets. [`ExactTarget`]
 /// keeps a live name as listed (the Python `=<session>:` parity).
 /// Test: `questions_session_maps_colon_and_dot_to_underscore_13643`,
+/// `questions_session_name_is_mapped_at_every_call_site_13643`,
 /// `pane_matches_python_goldens`.
-fn tmux_session_name(name: &str) -> String {
+pub(crate) fn tmux_session_name(name: &str) -> String {
     name.replace([':', '.'], "_")
 }
 
