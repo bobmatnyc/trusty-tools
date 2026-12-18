@@ -882,7 +882,9 @@ fn palace_dir(dir: &std::path::Path, palace: &str) -> std::path::PathBuf {
 
 /// The deletion-journal records (`maintenance_deletions.jsonl`) of `palace`
 /// in the sandbox at `dir` that name `drawer`. Panics when the palace dir
-/// holds no `palace.json`, so a wrong path never reads as "no record".
+/// holds no `palace.json`, when the journal exists but cannot be read, or when
+/// a line of it does not parse, so a journal never read never reads as "no
+/// record". Only a missing journal in a found palace means no records.
 fn journal_records(dir: &std::path::Path, palace: &str, drawer: &str) -> Vec<Value> {
     let palace_dir = palace_dir(dir, palace);
     assert!(
@@ -891,11 +893,16 @@ fn journal_records(dir: &std::path::Path, palace: &str, drawer: &str) -> Vec<Val
         palace_dir.display()
     );
     let journal = palace_dir.join("maintenance_deletions.jsonl");
-    let Ok(text) = std::fs::read_to_string(&journal) else {
-        return Vec::new();
+    let text = match std::fs::read_to_string(&journal) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => panic!("the journal {} is unreadable: {error}", journal.display()),
     };
     text.lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|line| {
+            serde_json::from_str::<Value>(line)
+                .unwrap_or_else(|error| panic!("a journal line does not parse ({error}): {line}"))
+        })
         .filter(|rec| rec["drawer_id"].as_str() == Some(drawer))
         .collect()
 }
@@ -1018,8 +1025,9 @@ async fn an_assistant_forget_is_journalled_with_its_caller_on_the_real_daemon() 
 /// What: a directory where the palace's journal file belongs makes the append
 /// fail; the forget runs through [`run_in_policy`], which classifies the
 /// answer. The result is an error that leads with [`UNAUDITED_REMOVAL`], not
-/// the plain-failure lead, and the drawer is gone. The directory is removed
-/// afterwards so the sandbox can be deleted.
+/// the plain-failure lead, and the drawer is gone while a second drawer is
+/// still listed. The directory is removed afterwards so the sandbox can be
+/// deleted.
 /// Test: itself.
 #[tokio::test]
 #[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
@@ -1040,7 +1048,14 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
         json!({ "text": "The owner's passport renewal is due in early spring" }),
     )
     .await;
-    let drawer = drawer_of(&saved);
+    let kept = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": "The owner's umbrella hangs by the back door" }),
+    )
+    .await;
+    let (drawer, kept_id) = (drawer_of(&saved), drawer_of(&kept));
     let palace_json = palace_dir(dir.path(), &a.namespace).join("palace.json");
     let palace_found = palace_json.is_file();
     let journal = palace_dir(dir.path(), &a.namespace).join("maintenance_deletions.jsonl");
@@ -1058,7 +1073,10 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
     // Restore the path, so the sandbox dir can be removed.
     let _ = std::fs::remove_dir(&journal);
 
-    assert!(!drawer.is_empty(), "the write named no drawer: {saved:?}");
+    assert!(
+        !drawer.is_empty() && !kept_id.is_empty(),
+        "a write named no drawer: {saved:?} {kept:?}"
+    );
     assert!(palace_found, "no palace at {}", palace_json.display());
     assert!(blocked.is_ok(), "could not block the journal: {blocked:?}");
     let text = forgot.content();
@@ -1076,6 +1094,10 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
     );
     assert!(text.contains(&drawer), "the error names no drawer: {text}");
     assert!(list.is_ok(), "the list failed: {list:?}");
+    assert!(
+        lists(&list, &kept_id),
+        "the drawer that was not forgotten is not listed: {list:?}"
+    );
     assert!(
         !lists(&list, &drawer),
         "the drawer was not removed: {list:?}"
@@ -1173,12 +1195,45 @@ async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_th
     );
 }
 
+/// The pid in the sandbox's `sandbox.pid`, or why it is not this sandbox's
+/// daemon. Accepted by the launcher's own `owned_pid` test: a pid above 1
+/// whose command names `<resolved dir>/bin/trusty-memory serve --foreground`.
+fn owned_daemon_pid(dir: &std::path::Path) -> Result<String, String> {
+    let pidfile = dir.join("sandbox.pid");
+    let pid = std::fs::read_to_string(&pidfile)
+        .map_err(|e| format!("cannot read {}: {e}", pidfile.display()))?
+        .trim()
+        .to_string();
+    let plain = !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    if !plain || !pid.parse::<u32>().is_ok_and(|n| n > 1) {
+        return Err(format!("the pidfile holds {pid:?}, not a pid above 1"));
+    }
+    // The launcher records its argv under `pwd -P` of the sandbox dir.
+    let resolved =
+        std::fs::canonicalize(dir).map_err(|e| format!("cannot resolve {}: {e}", dir.display()))?;
+    let out = std::process::Command::new("ps")
+        .args(["-p", pid.as_str(), "-o", "command="])
+        .output()
+        .map_err(|e| format!("ps did not run: {e}"))?;
+    let command = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let token = format!(
+        " {}/bin/trusty-memory serve --foreground ",
+        resolved.display()
+    );
+    if format!(" {command} ").contains(&token) {
+        Ok(pid)
+    } else {
+        Err(format!("pid {pid} runs {command:?}, not{token}"))
+    }
+}
+
 /// Why: #12453 R2 — a store that persisted only on a graceful stop would pass
 /// `a_fact_survives_a_daemon_restart`; a SIGKILL leaves no time to flush.
 /// What: a slot fact and its correction are saved; the daemon pid in the
-/// launcher's `sandbox.pid` gets SIGKILL; the launcher starts it again. The
-/// slot's one holder is the corrected value, and recall does not return the
-/// old one.
+/// launcher's `sandbox.pid`, once [`owned_daemon_pid`] confirms it, gets
+/// SIGKILL; the launcher starts it again. The slot's one holder is the
+/// corrected value, and recall returns it and not the old one. With no
+/// confirmed pid nothing is signalled and the test fails after the stop.
 /// Test: itself.
 #[tokio::test]
 #[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
@@ -1206,15 +1261,23 @@ async fn a_corrected_fact_survives_a_killed_daemon() {
             .await,
         );
     }
-    let pid = std::fs::read_to_string(dir.path().join("sandbox.pid"))
-        .expect("the launcher's pidfile")
-        .trim()
-        .to_string();
-    let killed = std::process::Command::new("kill")
-        .arg("-KILL")
-        .arg(&pid)
-        .status()
-        .expect("kill runs");
+    // SIGKILL only a pid the launcher's own ownership test would accept.
+    let killed = match owned_daemon_pid(dir.path()) {
+        Ok(pid) => match std::process::Command::new("kill")
+            .arg("-KILL")
+            .arg(&pid)
+            .status()
+        {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("SIGKILL of pid {pid} failed: {status}")),
+            Err(error) => Err(format!("kill did not run for pid {pid}: {error}")),
+        },
+        Err(why) => Err(why),
+    };
+    if let Err(why) = killed {
+        stop_sandbox(&launcher, dir.path(), daemon).await;
+        panic!("the daemon was not killed ({why}); writes before: {saved:?}");
+    }
     // The launcher exits once its daemon is dead.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(20), daemon.wait()).await;
 
@@ -1227,7 +1290,6 @@ async fn a_corrected_fact_survives_a_killed_daemon() {
         saved.iter().all(|s| s.is_ok()),
         "a write failed before the kill: {saved:?}"
     );
-    assert!(killed.success(), "SIGKILL of pid {pid} failed: {killed}");
     let holders: Vec<_> = listed(&list)
         .into_iter()
         .filter(|(_, key, _)| key.as_deref() == Some(SLOT))
@@ -1236,6 +1298,10 @@ async fn a_corrected_fact_survives_a_killed_daemon() {
     assert!(
         holders[0].2.contains("amber"),
         "the corrected value did not survive the kill: {holders:?}"
+    );
+    assert!(
+        recalled.contains("amber"),
+        "recall did not return the corrected value after the kill: {recalled}"
     );
     assert!(
         !recalled.contains("teal"),
@@ -1366,6 +1432,9 @@ async fn another_assistant_cannot_reach_a_fact_through_the_graph_tools_on_the_re
     let b_query_named = b_query
         .execute(json!({"subject": A_SUBJECT, "palace": a.namespace}))
         .await;
+    let b_query_namespace = b_query
+        .execute(json!({"subject": A_SUBJECT, "namespace": a.namespace}))
+        .await;
     let b_query_own = b_query.execute(json!({ "subject": A_SUBJECT })).await;
     let a_query_own = a_query.execute(json!({ "subject": A_SUBJECT })).await;
     let a_id = drawer_of(&saved_a);
@@ -1405,6 +1474,7 @@ async fn another_assistant_cannot_reach_a_fact_through_the_graph_tools_on_the_re
         ("kg_list_subjects naming A's palace", &b_named),
         ("kg_list_subjects naming A's namespace", &b_namespace),
         ("kg_query naming A's palace", &b_query_named),
+        ("kg_query naming A's namespace", &b_query_namespace),
     ] {
         assert!(
             result.is_error(),
