@@ -1,46 +1,147 @@
 //! Write-confined variant of the `bash` tool (#13775).
 //!
-//! What: a stub. It runs the plain, unconfined tool so that the tests in
-//! `bash::sandbox::tests` compile and fail; the sandbox comes next.
+//! Why: an agent whose only tool is a shell has no path checks of its own, so
+//! the operating system has to enforce them.
+//! What: [`SandboxedBashTool`] is `BashTool` with one fixed policy, held in
+//! [`Sandbox`]. Each platform supplies one `backend` module with a single
+//! function:
+//!
+//! ```text
+//! async fn shell_command(sandbox: &Sandbox, script: &str) -> Result<Command, SandboxError>
+//! ```
+//!
+//! It returns an unspawned command that runs `sh -c <script>` confined, or an
+//! error, which refuses the script. The backend builds the whole command, so it
+//! may wrap the shell in another program or register a `pre_exec` hook that
+//! confines the child before `exec`. It must:
+//! - allow writes only below `work_root` and `temp`, and to `/dev/null` and
+//!   `/dev/fd`;
+//! - confine every descendant;
+//! - keep the spawned pid as the shell's own, since the timeout kills that
+//!   pid's process group;
+//! - return an error rather than a weaker confinement. A failing `pre_exec`
+//!   hook also refuses: the spawn then fails;
+//! - not trust that `work_root` and `temp` still name the same directories: an
+//!   earlier command may have replaced either one with a link.
+//!
+//! Test: `bash::sandbox::tests`.
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(test)]
 mod tests;
+#[cfg(not(target_os = "macos"))]
+mod unsupported;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use tempfile::TempDir;
+use tokio::process::Command;
 
 use super::BashTool;
 use crate::tools::traits::{ServiceTier, ToolExecutor, ToolResult};
 
-/// Why a sandboxed command could not be confined.
+#[cfg(target_os = "macos")]
+use macos as backend;
+#[cfg(not(target_os = "macos"))]
+use unsupported as backend;
+
+/// Why a command could not be confined.
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
+    /// The work root does not resolve to an existing path.
+    #[error("cannot resolve the work root {}: {source}", .path.display())]
+    WorkRoot {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The run's temp directory could not be created.
+    #[error("cannot create the run's temp directory: {0}")]
+    TempDir(#[source] std::io::Error),
     /// The platform has no sandbox, or it refused this policy.
     #[error("{0}")]
     Unavailable(String),
 }
 
-/// Stub: runs commands unconfined.
+/// The fixed policy: the two directories a confined shell may write below.
+///
+/// Both paths are resolved once, before any command runs, so a link made later
+/// cannot change what they mean.
+pub(super) struct Sandbox {
+    work_root: PathBuf,
+    /// Removed on drop.
+    temp: TempDir,
+}
+
+impl Sandbox {
+    fn new(work_root: &Path) -> Result<Self, SandboxError> {
+        let work_root = work_root
+            .canonicalize()
+            .map_err(|source| SandboxError::WorkRoot {
+                path: work_root.to_path_buf(),
+                source,
+            })?;
+        let temp = std::env::temp_dir()
+            .canonicalize()
+            .and_then(|base| {
+                tempfile::Builder::new()
+                    .prefix("tcode-run-")
+                    .tempdir_in(base)
+            })
+            .map_err(SandboxError::TempDir)?;
+        Ok(Self { work_root, temp })
+    }
+
+    /// A confined `sh -c <script>` with `TMPDIR` set, ready to spawn.
+    pub(super) async fn shell_command(&self, script: &str) -> Result<Command, SandboxError> {
+        let mut cmd = backend::shell_command(self, script).await?;
+        cmd.env("TMPDIR", self.temp.path());
+        Ok(cmd)
+    }
+}
+
+/// The `bash` tool, able to write only to a work root and a temp directory.
+///
+/// **This limits writes and nothing else.** The shell can read anything the
+/// user can read, credentials included, and it can use the network. A daemon
+/// it talks to is not confined either.
+///
+/// Why: gives an agent a shell that cannot damage files outside its project.
+/// What: one value serves one run. `new` creates the run's temp directory,
+/// every command gets it as `TMPDIR`, and dropping the value removes it. A
+/// command that cannot be confined is refused and never starts; there is no
+/// unconfined fallback and no setting that changes the policy. Otherwise it
+/// behaves as [`BashTool`]. macOS uses `sandbox-exec`; other platforms have no
+/// backend yet, so every command there is refused.
+/// Test: `bash::sandbox::tests`, such as
+/// `writes_land_only_in_the_work_root_and_tmpdir` and
+/// `platform_without_a_backend_refuses_every_command`.
 pub struct SandboxedBashTool {
     tool: BashTool,
-    temp: PathBuf,
+    sandbox: Sandbox,
 }
 
 impl SandboxedBashTool {
-    /// Stub: checks nothing.
+    /// Prepares one run whose commands start in, and may write to, `work_root`.
+    ///
+    /// Fails when `work_root` does not exist or the temp directory cannot be
+    /// created.
+    ///
+    /// Test: `missing_work_root_is_refused`, `temp_dir_exists_for_one_run_only`.
     pub fn new(work_root: &Path, default_timeout: Duration) -> Result<Self, SandboxError> {
+        let sandbox = Sandbox::new(work_root)?;
         Ok(Self {
-            tool: BashTool::new(Some(work_root.to_path_buf()), default_timeout),
-            temp: std::env::temp_dir(),
+            tool: BashTool::new(Some(sandbox.work_root.clone()), default_timeout),
+            sandbox,
         })
     }
 
-    /// Stub: the shared system temp directory.
+    /// The run's temp directory, which commands see as `TMPDIR`.
     pub fn temp_dir(&self) -> &Path {
-        &self.temp
+        self.sandbox.temp.path()
     }
 }
 
@@ -59,6 +160,6 @@ impl ToolExecutor for SandboxedBashTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
-        self.tool.execute(args).await
+        self.tool.run(args, Some(&self.sandbox)).await
     }
 }
