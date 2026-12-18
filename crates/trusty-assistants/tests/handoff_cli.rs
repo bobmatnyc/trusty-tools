@@ -762,3 +762,168 @@ async fn handoff_cancel_of_an_unreadable_tc_key_sends_and_writes_nothing() {
     let _ = stop.send(());
     server.await.expect("server");
 }
+
+/// #13601: the rows of key `k1`, dispatched to tc as `tc-sess-7`.
+const K1_ROWS: [&str; 2] = [
+    r#"{"kind":"intent","v":1,"key":"k1","at":"2026-12-01T00:00:00Z","target":"tc","task":"build it"}"#,
+    r#"{"kind":"done","v":1,"key":"k1","at":"2026-12-01T00:00:01Z","result":{"outcome":"dispatched","handle":"tc-sess-7"}}"#,
+];
+
+/// Write `body` as the instance's handoff ledger; returns the stores dir.
+fn seed_ledger(env: &Env, body: &str) -> PathBuf {
+    let stores = env.home.path().join("trusty-agents/e2e/stores");
+    std::fs::create_dir_all(&stores).expect("stores");
+    std::fs::write(stores.join("handoffs.jsonl"), body).expect("ledger");
+    stores
+}
+
+/// The file names in `dir`, sorted.
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .expect("read dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out
+}
+
+/// A mock tcode on the env's socket that knows `tc-sess-7` as running, so a
+/// read that fell back past a bad ledger would answer; returns the mock and
+/// its stop handle.
+fn serve_k1_tcode(
+    env: &Env,
+) -> (
+    CancelTcode,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let mock = CancelTcode::default();
+    mock.statuses
+        .lock()
+        .expect("statuses")
+        .insert("tc-sess-7".to_string(), "running".to_string());
+    let listener = trusty_common::uds::bind_hardened(&env.tc_socket()).expect("bind mock tcode");
+    let router = Arc::new(RpcRouter::new().fallback(mock.clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    (mock, stop, server)
+}
+
+/// #13601: `--status` and `--result` for `k1` both exit 1 with `want` on
+/// stderr and nothing on stdout, and neither tcode nor tm is called.
+fn assert_unreadable_ledger(env: &Env, mock: &CancelTcode, want: &str) {
+    for flag in ["--status", "--result"] {
+        let out = tokio::task::block_in_place(|| env.handoff(&["e2e", flag, "k1"]));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{flag}: stderr: {stderr}");
+        assert!(stderr.contains(want), "{flag}: {stderr}");
+        assert!(out.stdout.is_empty(), "{flag}: {out:?}");
+    }
+    let methods = mock.methods.lock().expect("methods").clone();
+    assert!(methods.is_empty(), "tcode called: {methods:?}");
+    assert!(!env.tm_log().exists(), "tm never ran");
+}
+
+/// Why: #13601 — a ledger line that is not JSON makes `--status` and
+/// `--result` report the ledger corrupt and exit 1; they read no target,
+/// dispatch nothing and change no ledger byte (no quarantine file either).
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_and_result_of_a_corrupt_ledger_exit_1_and_change_nothing() {
+    let env = Env::new();
+    let body = format!("{}\n{}\n{{not json\n", K1_ROWS[0], K1_ROWS[1]);
+    let stores = seed_ledger(&env, &body);
+    let (mock, stop, server) = serve_k1_tcode(&env);
+
+    assert_unreadable_ledger(&env, &mock, "line 3 is corrupt");
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+    assert_eq!(names(&stores), ["handoffs.jsonl"]);
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #13601 — a partial ledger: a record cut short, with later writes
+/// after it, is corrupt; `--status` and `--result` exit 1, read no target,
+/// dispatch nothing and change no ledger byte.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_and_result_of_a_truncated_record_exit_1_and_change_nothing() {
+    let env = Env::new();
+    let cut = &K1_ROWS[1][..40];
+    let body = format!("{}\n{cut}\n{}\n", K1_ROWS[0], K1_ROWS[1]);
+    let stores = seed_ledger(&env, &body);
+    let (mock, stop, server) = serve_k1_tcode(&env);
+
+    assert_unreadable_ledger(&env, &mock, "line 2 is corrupt");
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+    assert_eq!(names(&stores), ["handoffs.jsonl"]);
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #13601 — a ledger the process may not read makes `--status` and
+/// `--result` report it unusable and exit 1; they read no target, dispatch
+/// nothing and change no ledger byte. Skipped where the process reads a
+/// mode-000 file anyway (root).
+/// Test: itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_and_result_of_an_unreadable_ledger_exit_1_and_change_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new();
+    let body = format!("{}\n{}\n", K1_ROWS[0], K1_ROWS[1]);
+    let stores = seed_ledger(&env, &body);
+    let path = stores.join("handoffs.jsonl");
+    let mode = |m| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m));
+    mode(0o000).expect("chmod");
+    if std::fs::read(&path).is_ok() {
+        eprintln!("skipped: this process reads mode-000 files");
+        return;
+    }
+    let (mock, stop, server) = serve_k1_tcode(&env);
+
+    assert_unreadable_ledger(&env, &mock, "could not be used");
+    mode(0o600).expect("chmod back");
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+    assert_eq!(names(&stores), ["handoffs.jsonl"]);
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #13601 — with no tcode socket at the real resolved path, `--status`
+/// and `--result` for a dispatched tc key report the state unavailable and
+/// exit 4; nothing is dispatched, no socket is created and no ledger byte
+/// changes.
+/// Test: itself.
+#[test]
+fn handoff_status_and_result_with_the_tcode_socket_missing_exit_4() {
+    let env = Env::new();
+    let body = format!("{}\n{}\n", K1_ROWS[0], K1_ROWS[1]);
+    let stores = seed_ledger(&env, &body);
+    let socket = env.tc_socket();
+    assert!(!socket.exists(), "no tcode socket");
+
+    let status = env.handoff(&["e2e", "--status", "k1"]);
+    let stderr = String::from_utf8_lossy(&status.stderr);
+    assert_eq!(status.status.code(), Some(4), "stderr: {stderr}");
+    assert!(stderr.contains("state unavailable"), "{stderr}");
+    let shown: Value = serde_json::from_slice(&status.stdout).expect("one JSON report");
+    assert_eq!(shown["ledger"], "dispatched", "{shown}");
+    assert!(shown["state_unavailable"].is_string(), "{shown}");
+    assert!(shown.get("state").is_none(), "no state claimed: {shown}");
+
+    let result = env.handoff(&["e2e", "--result", "k1"]);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(4), "{result:?}");
+    assert!(text.starts_with("state unavailable: "), "{text}");
+
+    assert!(!socket.exists(), "no socket was created");
+    assert!(!env.tm_log().exists(), "tm never ran");
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+    assert_eq!(names(&stores), ["handoffs.jsonl"]);
+}
