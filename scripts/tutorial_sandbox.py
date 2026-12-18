@@ -93,8 +93,14 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   and no process outlived the run does stdout get its one line:
     Checked on tm <version|n/a>, <OS name> <OS version> <arch>
   where the version is `tm --version` of a `tm` installed inside the root.
-  --plan prints which fences would run on --platform, with each one's expected exit, and
-  runs nothing.
+  Skip (#13251): `<!-- tutorial-skip: <reason> -->`, placed as tutorial-exit is, marks a step
+  run by hand: it never runs, counts as neither passed nor failed, and the transcript lists it
+  (status "skipped-marker", skip_reason). Setup: `<!-- tutorial-setup: <reason> -->`, placed
+  the same way, marks a sandbox stand-in for work a skipped step does by hand. It runs and
+  counts as any step; --plan and the transcript label it (kind "setup", setup_reason). The
+  site drops it with its fence. Setup with tutorial-exit is allowed: the stand-in declares its
+  exit. tutorial-skip with tutorial-exit or tutorial-setup is refused (exit 2).
+  --plan prints each fence's verdict (run, setup, skip) on --platform; runs nothing.
 Usage: tutorial_sandbox.py TUTORIAL.md --platform mac|linux --out DIR
          [--pass-env NAME]... [--set-env NAME=VALUE]... [--watch PATH]... [--step-timeout S]
          [--max-output BYTES] [--keep] [--plan]
@@ -124,11 +130,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import tutorial_steps as steps  # noqa: E402
-from tutorial_steps import (  # noqa: E402
-    MIN_SECRET_LEN, PRELUDE, PROFILE, Block, FenceError, StepResult, diff_snapshots, home_relative,
-    judge, os_label, parse_blocks, parse_set_env, read_envdump, record, redact, scrub_runner,
-    secret_values, snapshot, step_output,
-)
+from tutorial_steps import (MIN_SECRET_LEN, PRELUDE, PROFILE, Block, FenceError,  # noqa: E402
+    StepResult, diff_snapshots, home_relative, judge, os_label, parse_blocks, parse_set_env,
+    read_envdump, record, redact, scrub_runner, secret_values, snapshot, step_output, plan_lines)
 
 DONE = "__TS_DONE__"
 # The tm state files are tm's config (core/config.rs), the project
@@ -139,12 +143,9 @@ STATIC_WATCH = ["~/.cargo/bin", "~/.local/bin", "/usr/local/bin", "~/.config/tru
 
 
 def default_watch() -> list[str]:
-    """The default host-check watch list; tm's state files come from install_paths.
-
-    Resolved against the real (password-database) home, not the session HOME, and
-    listed as `~/...` like the static entries. Imported here: the Linux container ships
-    only tutorial_steps.py and never reaches this (--platform linux has no host check).
-    """
+    """The default host-check watch list; tm's state files come from install_paths, resolved
+    against the real (password-database) home and listed as `~/...`. Imported here: the Linux
+    container ships only tutorial_steps.py and never reaches this (no host check there)."""
     import install_paths  # scripts/lib, on sys.path above
     home = str(real_home())
     mpm = install_paths.resolve_with(os.environ.get, home).mpm_dir()
@@ -455,16 +456,12 @@ def run(args: argparse.Namespace) -> int:
         blocks = parse_blocks(args.tutorial.read_text())
     except FenceError as exc:
         raise Refusal(f"{args.tutorial}: {exc}") from exc
-    runnable = [b for b in blocks if b.platform in (None, args.platform)]
+    runnable = [b for b in blocks if b.platform in (None, args.platform) and not b.skip]
     if not runnable:
         raise Refusal(f"{args.tutorial}: no ```bash step to run on --platform "
                       f"{args.platform}; nothing would be checked")
     if args.plan:
-        for b in blocks:
-            verdict = "run" if b in runnable else "skip"
-            exits = ",".join(map(str, b.expect_exit or (0,)))
-            print(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] "
-                  f"exit {exits} {b.heading}")
+        print("\n".join(plan_lines(blocks, args.platform)))
         return 0
     check_host(args)
     try:
@@ -499,6 +496,8 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb
             base = record(b, "")
             if b.platform not in (None, args.platform):
                 base.status = "skipped-platform"
+            elif b.skip:
+                base.status = "skipped-marker"  # #13251: run by hand, never here
             elif failed is not None:
                 base.status = "not-run"
             else:
