@@ -14,8 +14,9 @@
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin:/usr/sbin:/sbin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR=<dir>/data TRUSTY_DATA_DIR_OVERRIDE=<dir>/data \
 #            [FASTEMBED_CACHE_DIR=<model cache>] [<KNOBS the caller set>] \
+#            [<the seam of a Second start mode>] \
 #            <bin> start --foreground [--no-auto-discover] \
-#                  --data-dir <dir>/data
+#                  --data-dir <dir>/data [--socket PATH]
 #   No other variable reaches the daemon: no token, no API key, no OPENROUTER*,
 #   ANTHROPIC*, GITHUB* or SLACK* name. KNOBS (pass through only when the
 #   caller exported them): TRUSTY_WARMBOOT_MAX_INDEXES, TRUSTY_MAX_RESIDENT_INDEXES,
@@ -85,6 +86,30 @@
 #   waits up to 5 s more. It reports success only when the process is dead; on
 #   failure it keeps sandbox.pid and says why. It never uses pkill, killall, a
 #   name match or launchctl.
+#   Second start (#13505): two opt-in modes start a second daemon on a --dir
+#   whose first daemon this script started. Each records its pid in
+#   <dir>/sandbox.second.pid, takes the same --data-dir, leaves the first
+#   daemon's socket alone and refuses while sandbox.second.pid names a live
+#   daemon of the dir. A plain start on that dir is still refused.
+#     --standby adds TRUSTY_SEARCH_TEST_ASSUME_LAUNCHD_SUPERVISED=1 and needs a
+#       live daemon in sandbox.pid. The daemon then stands by behind it (#10358,
+#       #13062: SIGTERM ends the standby with exit 0) instead of refusing.
+#     --console-socket PATH adds
+#       TRUSTY_SEARCH_TEST_PRODUCTION_DATA_DIR=<dir>/data/trusty-search and
+#       passes `--socket PATH`. The daemon treats <dir>/data/trusty-search as the
+#       production data dir, so a socket other than its own is refused before
+#       the lock (#12840), naming the holder's pid and socket. No live first
+#       daemon is needed; without one the refusal says no daemon holds the lock.
+#   Both seams are named TEST in trusty-search and announce themselves on
+#   stderr. Both modes need --dir. Production locations, for these modes: the
+#   real home's `Library/Application Support/trusty-search`,
+#   `.local/share/trusty-search` and `.trusty-search`, and
+#   $XDG_DATA_HOME/trusty-search; they hold the production data dir and
+#   socket. --dir must not be or lie inside one. PATH must be absolute, have no
+#   `.` or `..` segment, not exist yet, lie under --dir (its nearest existing
+#   ancestor resolved too) and not under a production location.
+#   `--stop DIR` stops sandbox.second.pid first, then sandbox.pid;
+#   `--stop DIR --standby` stops sandbox.second.pid only.
 #   Limit: the launcher cannot isolate the OS Keychain or secure-store credential
 #   tiers; it relies on trusty-search not reading them (see #9121).
 #   Output names variables and the paths this script chose; it prints a value
@@ -92,17 +117,23 @@
 #
 # Usage: scripts/sandbox_search_daemon.sh [--bin PATH] [--dir DIR]
 #                                         [--model-cache PATH] [--auto-discover]
+#                                         [--standby | --console-socket PATH]
 #                                         [--dry-run]
-#        scripts/sandbox_search_daemon.sh --stop DIR
+#        scripts/sandbox_search_daemon.sh --stop DIR [--standby]
 #   --bin PATH          the trusty-search binary (default: on PATH)
 #   --dir DIR           an existing sandbox directory (default: a new `mktemp -d`);
 #                       must not be, or resolve to, the real home
 #   --model-cache PATH  an existing fastembed cache directory to reuse
 #   --auto-discover     omit --no-auto-discover (default: it is passed); the
 #                       scan stays inside <dir>/home, see Auto-discovery above
+#   --standby           a second daemon that stands by behind the live one of
+#                       --dir; see Second start above
+#   --console-socket PATH  a second daemon on PATH, refused as #12840; see
+#                       Second start above
 #   --dry-run           print the exact env and argv, then exit 0; creates and
 #                       starts nothing
-#   --stop DIR          stop the daemon recorded in DIR/sandbox.pid
+#   --stop DIR          stop the daemons recorded in DIR/sandbox.second.pid and
+#                       DIR/sandbox.pid; with --standby, the first only
 # Exit: the daemon's status; 1 on a refusal; 2 on a usage error.
 #
 # Test: scripts/sandbox_search_daemon_selftest.sh.
@@ -140,7 +171,8 @@ usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "usage: scripts/sandbox_search_daemon.sh [--bin PATH] [--dir DIR]" >&2
   echo "                                        [--model-cache PATH] [--auto-discover] [--dry-run]" >&2
-  echo "       scripts/sandbox_search_daemon.sh --stop DIR" >&2
+  echo "                                        [--standby | --console-socket PATH]" >&2
+  echo "       scripts/sandbox_search_daemon.sh --stop DIR [--standby]" >&2
   exit 2
 }
 
@@ -248,11 +280,11 @@ terminate_owned() {
   return 1
 }
 
-# stop_recorded DIR: terminate the pid in DIR/sandbox.pid. The pidfile is
-# removed, and 0 returned, only once that process is dead.
+# stop_recorded DIR [NAME]: terminate the pid in DIR/NAME (default sandbox.pid).
+# The pidfile is removed, and 0 returned, only once that process is dead.
 stop_recorded() {
   local dir="$1" pidfile pid
-  pidfile="$dir/sandbox.pid"
+  pidfile="$dir/${2:-sandbox.pid}"
   [ -f "$pidfile" ] || { echo "sandbox_search_daemon: no $pidfile" >&2; return 1; }
   pid=""
   read -r pid < "$pidfile" || true
@@ -260,7 +292,7 @@ stop_recorded() {
   [ "$pid" -gt 1 ] || { echo "sandbox_search_daemon: refused: pid '$pid'; nothing signalled" >&2; return 1; }
   if ! is_alive "$pid"; then
     rm -f "$pidfile"
-    echo "sandbox_search_daemon: pid $pid already dead; removed sandbox.pid"
+    echo "sandbox_search_daemon: pid $pid already dead; removed ${2:-sandbox.pid}"
     return 0
   fi
   terminate_owned "$pid" "$dir" || return 1
@@ -274,6 +306,9 @@ MODEL_CACHE=""
 STOP_DIR=""
 AUTO_DISCOVER=0
 DRY_RUN=0
+STANDBY=0
+CONSOLE_SOCKET=""
+CONSOLE=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bin) [ "$#" -ge 2 ] || usage; BIN="$2"; shift 2 ;;
@@ -281,6 +316,9 @@ while [ "$#" -gt 0 ]; do
     --model-cache) [ "$#" -ge 2 ] || usage; MODEL_CACHE="$2"; shift 2 ;;
     --stop) [ "$#" -ge 2 ] || usage; STOP_DIR="$2"; shift 2 ;;
     --auto-discover) AUTO_DISCOVER=1; shift ;;
+    # #13505: the two Second start modes; see the header.
+    --standby) STANDBY=1; shift ;;
+    --console-socket) [ "$#" -ge 2 ] || usage; CONSOLE=1; CONSOLE_SOCKET="$2"; shift 2 ;;
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -293,8 +331,18 @@ if [ -n "$STOP_DIR" ]; then
   resolve "$STOP_DIR"
   STOP_RESOLVED="$RESOLVED"
   [ -n "$STOP_RESOLVED" ] || die "--stop is not an existing directory: $STOP_DIR"
-  stop_recorded "$STOP_RESOLVED" || exit 1
+  # #13505: the second daemon goes first; --standby stops it alone.
+  if [ -f "$STOP_RESOLVED/sandbox.second.pid" ] || [ "$STANDBY" -eq 1 ]; then
+    stop_recorded "$STOP_RESOLVED" sandbox.second.pid || exit 1
+  fi
+  [ "$STANDBY" -eq 1 ] || stop_recorded "$STOP_RESOLVED" || exit 1
   exit 0
+fi
+[ "$STANDBY" -eq 0 ] || [ "$CONSOLE" -eq 0 ] || { echo "sandbox_search_daemon: --standby and --console-socket are exclusive" >&2; usage; }
+SECOND=$((STANDBY + CONSOLE))
+if [ "$SECOND" -eq 1 ] && [ -z "$DIR" ]; then
+  echo "sandbox_search_daemon: --standby and --console-socket need --dir" >&2
+  usage
 fi
 
 if [ -z "$BIN" ]; then
@@ -359,6 +407,41 @@ if [ "${SANDBOX#<}" = "$SANDBOX" ]; then
   done
 fi
 
+# #13505: a Second start mode reaches no production location; see the header.
+if [ "$SECOND" -eq 1 ]; then
+  PROD_DIRS=()
+  for h in "$REAL_HOME" "$REAL_HOME_RESOLVED"; do
+    PROD_DIRS+=("$h/Library/Application Support/trusty-search" "$h/.local/share/trusty-search" "$h/.trusty-search")
+  done
+  case "${XDG_DATA_HOME:-}" in /*) PROD_DIRS+=("$XDG_DATA_HOME/trusty-search") ;; esac
+  for p in "${PROD_DIRS[@]}"; do
+    resolve "$p"
+    [ -z "$RESOLVED" ] || PROD_DIRS+=("$RESOLVED")
+  done
+  for p in "${PROD_DIRS[@]}"; do
+    case "$SANDBOX/" in "$p"/*) die "--dir is, or lies inside, the production location $p" ;; esac
+  done
+fi
+if [ "$CONSOLE" -eq 1 ]; then
+  sock="$CONSOLE_SOCKET"
+  case "$sock" in /*) ;; *) die "--console-socket must be an absolute path: $sock" ;; esac
+  case "/$sock/" in */./*|*/../*) die "--console-socket has a . or .. segment: $sock" ;; esac
+  [ ! -e "$sock" ] && [ ! -L "$sock" ] || die "--console-socket already exists: $sock"
+  # The --dir spelling the caller gave becomes the resolved one (/tmp is /private/tmp on macOS).
+  case "$sock" in "${DIR%/}"/*) sock="$SANDBOX/${sock#"${DIR%/}"/}" ;; esac
+  case "$sock" in "$SANDBOX"/*) ;; *) die "--console-socket is not under --dir $SANDBOX: $sock" ;; esac
+  anc="${sock%/*}"
+  while [ ! -e "$anc" ] && [ ! -L "$anc" ]; do anc="${anc%/*}"; done
+  resolve "$anc"
+  case "$RESOLVED/" in "$SANDBOX"/*) ;; *) die "--console-socket resolves outside --dir: $anc is $RESOLVED" ;; esac
+  for p in "${PROD_DIRS[@]}"; do
+    case "$sock/" in "$p"/*) die "--console-socket lies inside the production location $p" ;; esac
+    case "$RESOLVED/" in "$p"/*) die "--console-socket resolves inside the production location $p" ;; esac
+  done
+  [ "${#sock}" -le 103 ] || die "--console-socket is ${#sock} bytes, over the 103-byte unix-socket limit: $sock"
+  CONSOLE_SOCKET="$sock"
+fi
+
 # The model cache: --model-cache wins, then an exported FASTEMBED_CACHE_DIR.
 [ -n "$MODEL_CACHE" ] || MODEL_CACHE="${FASTEMBED_CACHE_DIR:-}"
 if [ -n "$MODEL_CACHE" ]; then
@@ -400,6 +483,15 @@ if [ "$AUTO_DISCOVER" -eq 1 ]; then
 else
   ARGV=("$BIN" start --foreground --no-auto-discover --data-dir "$SANDBOX/data/trusty-search")
 fi
+# #13505: each Second start mode adds one trusty-search test seam, no credential.
+PIDFILE="$SANDBOX/sandbox.pid"
+if [ "$STANDBY" -eq 1 ]; then
+  ENV_WORDS+=("TRUSTY_SEARCH_TEST_ASSUME_LAUNCHD_SUPERVISED=1")
+elif [ "$CONSOLE" -eq 1 ]; then
+  ENV_WORDS+=("TRUSTY_SEARCH_TEST_PRODUCTION_DATA_DIR=$SANDBOX/data/trusty-search")
+  ARGV+=(--socket "$CONSOLE_SOCKET")
+fi
+[ "$SECOND" -eq 0 ] || PIDFILE="$SANDBOX/sandbox.second.pid"
 SOCKET="$SANDBOX/data/trusty-search/$SOCKET_NAME"
 # #10989: sun_path holds 104 bytes on macOS (108 on Linux) with the NUL; the
 # daemon refuses a longer path (SocketPathTooLong). 103 usable bytes, both OSes.
@@ -434,16 +526,29 @@ mkdir -p "$SANDBOX/home" "$SANDBOX/data"
 
 # #9214: a socket file left by an earlier run must not pass for ours, but a
 # live sandbox daemon of this dir owns its socket; refuse rather than unlink it.
-if [ -f "$SANDBOX/sandbox.pid" ]; then
+# recorded_live NAME: succeeds when <dir>/NAME names a live daemon of this dir; sets $prev.
+recorded_live() {
   prev=""
-  read -r prev < "$SANDBOX/sandbox.pid" || true
-  if is_alive "$prev" && owned_pid "$prev" "$SANDBOX"; then
+  [ -f "$SANDBOX/$1" ] || return 1
+  read -r prev < "$SANDBOX/$1" || true
+  is_alive "$prev" && owned_pid "$prev" "$SANDBOX"
+}
+if [ "$SECOND" -eq 0 ]; then
+  if recorded_live sandbox.pid; then
     die "pid $prev is a running sandbox daemon of this dir; stop it with --stop $SANDBOX first"
+  fi
+else
+  # #13505: one second daemon at a time; the first daemon's socket stays its own.
+  if recorded_live sandbox.second.pid; then
+    die "pid $prev is a running second daemon of this dir; stop it with --stop $SANDBOX --standby first"
+  fi
+  if [ "$STANDBY" -eq 1 ] && ! recorded_live sandbox.pid; then
+    die "--standby needs a running sandbox daemon of this dir in $SANDBOX/sandbox.pid; start one without --standby first"
   fi
 fi
 # #9214: a daemon of <dir>/data that sandbox.pid does not record still owns
 # its socket; unlink only a file nothing accepts on.
-if [ -e "$SOCKET" ] || [ -L "$SOCKET" ]; then
+if [ "$SECOND" -eq 0 ] && { [ -e "$SOCKET" ] || [ -L "$SOCKET" ]; }; then
   accepts=0
   socket_accepts "$SOCKET" || accepts=$?
   case "$accepts" in
@@ -464,7 +569,7 @@ teardown() {
     dead=0
     wait "$CHILD" 2>/dev/null || true
   fi
-  if [ "$dead" -eq 0 ]; then rm -f "$SANDBOX/sandbox.pid"; fi
+  if [ "$dead" -eq 0 ]; then rm -f "$PIDFILE"; fi
 }
 trap teardown EXIT
 trap 'teardown; exit 130' INT
@@ -474,7 +579,15 @@ trap 'teardown; exit 143' TERM
 cd "$SANDBOX/home"
 env -i "${ENV_WORDS[@]}" "${ARGV[@]}" &
 CHILD=$!
-echo "$CHILD" > "$SANDBOX/sandbox.pid"
+echo "$CHILD" > "$PIDFILE"
+if [ "$SECOND" -eq 1 ]; then
+  # #13505: the first daemon serves $SOCKET; this one's outcome is its exit status.
+  echo "sandbox_search_daemon: started second pid $CHILD, recorded in $PIDFILE (stop with: scripts/sandbox_search_daemon.sh --stop $SANDBOX --standby)"
+  STATUS=0
+  wait "$CHILD" || STATUS=$?
+  echo "sandbox_search_daemon: second pid $CHILD exited $STATUS"
+  exit "$STATUS"
+fi
 echo "sandbox_search_daemon: started pid $CHILD (stop with: scripts/sandbox_search_daemon.sh --stop $SANDBOX)"
 
 # #9214: the socket is the daemon's only listener; its appearance is readiness.
