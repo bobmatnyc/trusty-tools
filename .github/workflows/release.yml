@@ -2194,6 +2194,8 @@ jobs:
   # GUARDS:
   #   - Runs ONLY on real tag pushes (dry_run != 'true').
   #   - Runs ONLY when the HOMEBREW_TAP_ENABLED repository variable is 'true'.
+  #   - Runs ONLY for a stable version: a pre-release (version contains '-',
+  #     e.g. 2.0.0-rc.2) never touches the tap (#13578).
   #   - HOMEBREW_TAP_TOKEN secret must be a PAT with `repo` scope on
   #     bobmatnyc/homebrew-trusty.
   #
@@ -2210,9 +2212,13 @@ jobs:
     # Until both are configured the job is skipped silently.
     # release.result may be 'success' or 'failure' (if softprops errored); only
     # skip on cancel/skip to avoid tap diverging from a partially-uploaded release.
+    # See #13578: never bump the Homebrew formula for a pre-release
+    # (a version containing '-', the same test as the release job's
+    # "Detect prerelease" step). Pinned by generate-homebrew-formula-selftest.sh.
     if: >-
       needs.setup.outputs.bundled != 'true' &&
       needs.setup.outputs.dry_run != 'true' &&
+      !contains(needs.setup.outputs.version, '-') &&
       vars.HOMEBREW_TAP_ENABLED == 'true' &&
       needs.release.result == 'success'
     timeout-minutes: 10
