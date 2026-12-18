@@ -205,6 +205,8 @@ async fn another_index_id_is_refused_even_when_warm() {
         .await
         .expect("b's own read");
     std::fs::remove_file(f.tmp.path().join("args")).expect("reset");
+    // #13630: b's own read also asks whether b holds the file; count from here.
+    let warmed = methods(&calls).len();
     let a = f.server(&daemon, Some("a"), &f.reader);
     let e = read(&a, json!({ "path": "doc.md", "index_id": "b" }))
         .await
@@ -216,7 +218,9 @@ async fn another_index_id_is_refused_even_when_warm() {
         .expect_err("b's document from a");
     assert!(e.contains("outside the index's roots"), "{e}");
     assert!(f.reader_args().is_none(), "the reader ran");
-    assert!(methods(&calls).iter().all(|m| m == "search.index.status"));
+    assert!(methods(&calls)[warmed..]
+        .iter()
+        .all(|m| m == "search.index.status"));
 }
 
 #[tokio::test]

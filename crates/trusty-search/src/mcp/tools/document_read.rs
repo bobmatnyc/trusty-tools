@@ -9,7 +9,8 @@
 //! refusal; an `index_id` other than the pin is a refusal (the explicit-id
 //! precedence of [`McpServer::resolve_index_id`] does not apply here, and
 //! there is no parent fallback). The path's real path (symlinks resolved)
-//! must lie under one of the index's roots, read from `search.index.status`.
+//! must lie under one of the index's roots, read from `search.index.status`,
+//! and the index must hold it (`search.index.file.status`), as for search.
 //! The read itself runs `trusty-summarizer open --root <root>... <path>` as a
 //! child process: the summarizer crate links ONNX Runtime in a way that
 //! conflicts with this one, and its key stays in its own process. When the
@@ -24,7 +25,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{types::DispatchError, McpServer};
-use crate::service::rpc::reads::METHOD_INDEX_STATUS;
+use crate::service::rpc::reads::{METHOD_INDEX_FILE_STATUS, METHOD_INDEX_STATUS};
 
 /// The tool name.
 pub(super) const TOOL: &str = "document_read";
@@ -80,6 +81,8 @@ async fn read(server: &McpServer, args: &Value) -> Result<Value, DispatchError> 
     let roots = index_roots(&status);
     let real = check_in_roots(Path::new(path), &roots)
         .map_err(|why| DispatchError::InvalidParams(format!("{TOOL} refused: {why}")))?;
+    // #13630: under a root is not enough; the pinned index must hold the file.
+    ensure_indexed(server, index_id, &real).await?;
     let bin = server
         .summarizer_bin
         .clone()
@@ -173,6 +176,35 @@ fn check_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
     } else {
         Err(format!("{} is outside the index's roots", real.display()))
     }
+}
+
+/// Refuses `real` unless the pinned index holds it.
+///
+/// Why (#13630): a file under the root that gitignore or an exclude glob
+/// keeps out of the index (`.env.local`, `.git/config`) is one search never
+/// returns; the read must apply the same check.
+/// What: asks `search.index.file.status` about the canonical real path. The
+/// daemon maps it to its stored key against every root, so additional roots
+/// count. Only `present: true` passes; a failed lookup refuses with its own
+/// error, and any other answer refuses with one wording whatever the disk holds.
+/// Test: `a_file_the_index_does_not_hold_is_refused`,
+/// `a_failed_membership_lookup_refuses_the_read`.
+async fn ensure_indexed(
+    server: &McpServer,
+    index_id: &str,
+    real: &Path,
+) -> Result<(), DispatchError> {
+    let shown = real.display().to_string();
+    let params = serde_json::json!({ "index_id": index_id, "body": { "path": shown } });
+    let status = server
+        .call_scoped(METHOD_INDEX_FILE_STATUS, params, Some(index_id))
+        .await?;
+    if status.get("present").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err(DispatchError::InvalidParams(format!(
+        "{TOOL} refused: {shown} is not in index '{index_id}'"
+    )))
 }
 
 /// Runs the summarizer's `open`; any failure to get an answer is
