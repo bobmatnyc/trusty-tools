@@ -38,7 +38,8 @@
 //! (including a Q2 verb run by `xargs`), and an identity that cannot be
 //! established are each a deny. An arming directory that does not resolve
 //! fences the `twin/` tree only, not every write. The caller reads stdin before
-//! the bypass variables, so an unreadable payload denies.
+//! the bypass variables, so neither one decides an unreadable payload: #13758
+//! allows and logs it in a stamped PM or agent session, and denies it otherwise.
 //! Limit: after a `cd`, a relative path cannot be placed, so `cd X && cp Y .`
 //! is denied for every session but the Architect's main thread: `.` could be
 //! `~/.trusty-mpm`, and the guard does not evaluate the `cd`. Spell the

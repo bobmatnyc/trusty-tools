@@ -334,7 +334,8 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// payload that is empty, unreadable, still open at the read deadline, or not a
 /// JSON object DENIES in the Architect's session (#7975): Claude Code always
 /// sends `PreToolUse` one, so its absence says nothing about whether the call is
-/// safe. #13758: a PM or agent session allows it and logs the reason. The decision
+/// safe. #13758: a session stamped as a PM allows it and logs the reason; one
+/// with no stamp, or whose log line cannot be written, denies. The decision
 /// is computed purely from the static tool classification — never a daemon
 /// call — so a down daemon can never hard-block a tool call.
 /// What: returns `Ok(())` (ALLOW, no stdout) for every short-circuit or an
@@ -342,8 +343,8 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// fires a best-effort audit POST to `<url>/hooks` (tight timeout, result
 /// ignored — audit only, never gating) and prints the
 /// `hookSpecificOutput.permissionDecision = "deny"` JSON to stdout, then
-/// returns. An unreadable payload (allowed with a log line outside the
-/// Architect's session, #13758), or one naming no classifiable tool call,
+/// returns. An unreadable payload (allowed with a log line in a
+/// PM or agent session, #13758), or one naming no classifiable tool call,
 /// decides and EXITS the process instead of returning — via
 /// `hook_stdin::read_stdin_payload_or_deny` and
 /// `hook_stdin::guarded_tool_name_or_deny`. `url` is used only for the audit
@@ -355,13 +356,15 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// unit tests.
 pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::Result<()> {
     // #8878 (ruling Q5, D8): stdin is read FIRST, ahead of Guards 2 and 3, so
-    // the hard floor binds both bypasses and an unreadable payload denies
-    // under them too. The floor is the ONLY set of rules they no longer lift;
+    // the hard floor binds both bypasses. Neither bypass changes the answer to
+    // an unreadable payload: #13758 decides it from the launch stamp alone (see
+    // below). The floor is the ONLY set of rules they no longer lift;
     // every other rule below still sits after them.
     // #7975: fail CLOSED. The guard runs on `PreToolUse` only, where Claude Code
     // always sends a JSON object on stdin, so a payload that did not read or
     // parse is a delivery fault, never "nothing to guard".
-    // #13758: closed in the Architect's session only; a PM or agent call runs, logged.
+    // #13758: a call in a session stamped as a PM runs, once its log line is
+    // written; the Architect's, or one with no stamp, stays closed.
     let payload = read_stdin_payload_or_deny(url).await;
     // #10641: the failure arms judge this payload against the recovery allowlist.
     crate::commands::pm_guard_refusal::record_payload(&payload);

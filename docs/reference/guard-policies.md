@@ -11,7 +11,7 @@ In a PM or agent Claude Code session a guard that fails (it panics, errors, or, 
 | Id | Rule | Binds | Absolute | Architect core limit | Source | Summary |
 |---|---|---|---|---|---|---|
 | GP-000 | `policy-lookup-miss` | PM, Architect, Agent | yes | the guard stays on | #10641 (owner ruling D29) | A refusal named no policy-table entry, so the guard denies rather than allows. |
-| GP-001 | `unreadable-payload` | Architect | yes | the guard stays on | #7975, #13758 | In the Architect's session a PreToolUse payload that is empty, unreadable, truncated or not a JSON object is denied; in a PM or agent session the call runs and the guard logs the reason on stderr. |
+| GP-001 | `unreadable-payload` | Architect | yes | the guard stays on | #7975, #13758 | A PreToolUse payload that is empty, unreadable, truncated or not a JSON object is denied in the Architect's session and in one with no profile stamp; in a stamped PM or agent session the call runs once the guard has logged the reason on stderr, and is denied when that line cannot be written. |
 | GP-002 | `unclassifiable-payload` | PM, Architect, Agent | no | the guard stays on | #7975 | A payload without a string tool_name and an object tool_input is denied. |
 | GP-003 | `guard-failure` | Architect | yes | the guard stays on | #10600, #10641, #12435 | In the Architect's session a guard run that panics or errors before deciding refuses the call, bar the recovery allowlist; a PM or agent call runs. |
 | GP-004 | `unclassifiable-command` | PM, Architect, Agent | yes | the guard stays on | #6660, #9001 | A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes) is denied. |

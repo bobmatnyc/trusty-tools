@@ -125,12 +125,17 @@ fn unreadable_state_names_each_gp_001_state() {
     }
 }
 
+/// The launch stamp a PM session and its agents carry.
+fn pm_stamp() -> Option<&'static OsStr> {
+    Some(OsStr::new(PM_PROFILE_ID))
+}
+
 /// 🔴 REGRESSION (#13758): a PM or agent session allows, with one line.
 #[test]
-fn an_open_session_allows_an_unreadable_payload_and_logs_it() {
+fn a_pm_stamp_allows_an_unreadable_payload_and_logs_it() {
     for (err, state) in gp_001_errors() {
         let mut log = Vec::new();
-        assert!(allow_unreadable_and_log(FailMode::Open, &err, &mut log));
+        assert!(allow_unreadable_and_log(pm_stamp(), &err, Some(&mut log)));
         let text = String::from_utf8(log).expect("utf8 log");
         assert_eq!(text.lines().count(), 1, "{text}");
         assert!(text.contains("GP-001"), "{text}");
@@ -138,13 +143,23 @@ fn an_open_session_allows_an_unreadable_payload_and_logs_it() {
     }
 }
 
-/// #13758 scope: the Architect's session refuses and logs no allow.
+/// #13758 scope: the Architect's session, and one whose stamp is missing or
+/// names no PM, refuses and logs no allow.
 #[test]
-fn a_closed_session_refuses_an_unreadable_payload_and_logs_nothing() {
-    for (err, _) in gp_001_errors() {
-        let mut log = Vec::new();
-        assert!(!allow_unreadable_and_log(FailMode::Closed, &err, &mut log));
-        assert!(log.is_empty(), "{}", String::from_utf8_lossy(&log));
+fn any_other_stamp_refuses_an_unreadable_payload_and_logs_nothing() {
+    for stamp in [
+        None,
+        Some(""),
+        Some("other"),
+        Some("architect"),
+        Some("supervisor"),
+    ] {
+        for (err, _) in gp_001_errors() {
+            let mut log = Vec::new();
+            let allowed = allow_unreadable_and_log(stamp.map(OsStr::new), &err, Some(&mut log));
+            assert!(!allowed, "{stamp:?} {err:?}");
+            assert!(log.is_empty(), "{}", String::from_utf8_lossy(&log));
+        }
     }
 }
 
@@ -167,10 +182,11 @@ impl std::io::Write for FailingLog {
 fn a_failed_log_write_refuses_the_unreadable_payload() {
     for (err, _) in gp_001_errors() {
         assert!(!allow_unreadable_and_log(
-            FailMode::Open,
+            pm_stamp(),
             &err,
-            &mut FailingLog
+            Some(&mut FailingLog)
         ));
+        assert!(!allow_unreadable_and_log(pm_stamp(), &err, None));
     }
 }
 

@@ -5,11 +5,13 @@
 //! unreadable, truncated or not a JSON object) and lets the call run with a
 //! log line, in PM and agent sessions only; a session stamped as the Architect
 //! keeps refusing.
-//! What: drives the real binary with each GP-001 input in an unstamped PM
-//! session, a `pm`-stamped agent session and the Architect's two stamps. A PM
+//! What: drives the real binary with each GP-001 input in a `pm`-stamped PM
+//! session, a `pm`-stamped agent session, a session with no PM stamp and the
+//! Architect's two stamps. A PM
 //! or agent run must exit 0 with an empty stdout and exactly one stderr line
 //! naming GP-001 and the input state, and no payload byte in that line. The
-//! Architect runs must print the GP-001 deny and no allow line. A payload that
+//! Architect and unstamped runs must print the GP-001 deny and no allow line,
+//! and so must a PM run whose stderr cannot take the line. A payload that
 //! parsed but names no tool call (GP-002) must still deny in a PM or agent
 //! session.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_unreadable_allow_13758::`.
@@ -29,12 +31,16 @@ const PAYLOAD_MARKER: &str = "SECRET-MARKER-13758";
 /// Which session the guard runs in, by its launch environment.
 #[derive(Clone, Copy, Debug)]
 enum Session {
-    /// A PM session: no profile stamp, no sub-agent marker.
+    /// A PM session: the `pm` profile stamp, no sub-agent marker.
     Pm,
     /// An agent thread of a PM session.
     Agent,
     /// The Architect, under its current or legacy profile stamp.
     Architect(&'static str),
+    /// No profile stamp, with or without the sub-agent marker.
+    Unstamped { agent: bool },
+    /// A stamp that names no known profile.
+    Unknown(&'static str),
 }
 
 /// What one guard run printed.
@@ -57,13 +63,21 @@ fn guard_command(cwd: &std::path::Path, session: Session) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     match session {
-        Session::Pm => {}
+        Session::Pm => {
+            command.env("TRUSTY_MPM_SESSION_PROFILE", "pm");
+        }
+        Session::Unstamped { agent } => {
+            command.env_remove("TRUSTY_MPM_SESSION_PROFILE");
+            if agent {
+                command.env("CLAUDE_MPM_SUB_AGENT", "1");
+            }
+        }
         Session::Agent => {
             command
                 .env("TRUSTY_MPM_SESSION_PROFILE", "pm")
                 .env("CLAUDE_MPM_SUB_AGENT", "1");
         }
-        Session::Architect(stamp) => {
+        Session::Architect(stamp) | Session::Unknown(stamp) => {
             command.env("TRUSTY_MPM_SESSION_PROFILE", stamp);
         }
     }
@@ -274,6 +288,65 @@ fn an_architect_session_still_refuses_unreadable_input_13758() {
         let run = run_with_stdin(Session::Architect(stamp), Stdio::null());
         assert_refused(&run, &format!("{stamp}: stdin at /dev/null"));
     }
+}
+
+/// 🔴 REGRESSION (#13758): a missing stamp names no PM or agent session, so
+/// the GP-001 deny stays; so does an unknown or empty one.
+#[test]
+fn a_session_with_no_pm_stamp_refuses_unreadable_input_13758() {
+    for session in [
+        Session::Unstamped { agent: false },
+        Session::Unstamped { agent: true },
+        Session::Unknown(""),
+        Session::Unknown("other"),
+    ] {
+        for (case, bytes, _) in closed_stdin_cases() {
+            let run = run_with_bytes(session, &bytes);
+            assert_refused(&run, &format!("{session:?}: {case}"));
+        }
+    }
+}
+
+/// Run the PM-stamped guard on garbage stdin under `/bin/sh`, with `redirect`
+/// applied to its stderr.
+fn run_pm_with_stderr(redirect: &str) -> Run {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut command = Command::new("/bin/sh");
+    common::isolate_spawned_tm(&mut command, common::tm_spawn_home());
+    common::socket::aim(&mut command, UNREACHABLE_DAEMON);
+    let script = format!("echo garbage | \"$TM\" hook --pm-guard {redirect}");
+    let output = command
+        .args(["-c", &script])
+        .env("TM", common::tm_bin())
+        .env("TRUSTY_MPM_SESSION_PROFILE", "pm")
+        .env_remove("TRUSTY_MPM_DISABLE_HOOKS")
+        .env_remove("TRUSTY_MPM_PM_UNRESTRICTED")
+        .current_dir(dir.path())
+        .output()
+        .expect("run tm hook --pm-guard under sh");
+    Run {
+        status: output.status,
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// 🔴 REGRESSION (#13758 criterion 2): with fd 2 closed the line goes nowhere,
+/// so the call is refused.
+#[test]
+fn a_pm_session_with_stderr_closed_refuses_unreadable_input_13758() {
+    // The same harness with stderr open allows, so the deny is the closed fd's.
+    let open = run_pm_with_stderr("");
+    assert_allowed_and_logged(&open, "not-a-json-object", "stderr open");
+    assert_refused(&run_pm_with_stderr("2>&-"), "stderr closed");
+}
+
+/// 🔴 REGRESSION (#13758 criterion 2): the other stderrs that lose the line.
+#[test]
+fn a_pm_session_with_an_unwritable_stderr_refuses_unreadable_input_13758() {
+    assert_refused(&run_pm_with_stderr("2>/dev/null"), "stderr discarded");
+    // Every write to a read-only fd 2 fails with `EBADF`.
+    assert_refused(&run_pm_with_stderr("2</etc/hosts"), "stderr read-only");
 }
 
 /// 🔴 #13758 preserve: a payload the guard READ but cannot classify (GP-002)

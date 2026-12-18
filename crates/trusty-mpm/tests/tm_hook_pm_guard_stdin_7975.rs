@@ -15,8 +15,8 @@
 //! deadline — its only denied target is its LAST argument, so only a read that
 //! consumed the whole payload reaches it — and a parsed payload naming no
 //! guarded operation still allows.
-//! #13758: the unreadable-payload cases run in the Architect's session, the
-//! only one still refusing them; the PM and agent allow is pinned in
+//! #13758: the unreadable-payload cases run in the Architect's session,
+//! which still refuses them; the PM and agent allow is pinned in
 //! `tm_hook_pm_guard_unreadable_allow_13758.rs`.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_stdin_7975::`.
 
@@ -55,13 +55,13 @@ fn guard_command_against(cwd: &std::path::Path, url: &str) -> Command {
     command
 }
 
-/// The Architect's launch stamp (#13758: only it still refuses GP-001 input).
+/// The Architect's launch stamp (#13758: it still refuses GP-001 input).
 const ARCHITECT_STAMP: &str = "architect";
 
 /// [`guard_command`] stamped with the Architect's profile.
 ///
 /// Why (#13758): a PM or agent session now allows an unreadable payload with a
-/// log line, so the GP-001 deny these tests pin binds only the Architect.
+/// log line, so the GP-001 deny these tests pin needs the Architect's stamp.
 fn architect_guard_command(cwd: &std::path::Path) -> Command {
     let mut command = guard_command(cwd);
     command.env("TRUSTY_MPM_SESSION_PROFILE", ARCHITECT_STAMP);
@@ -192,7 +192,7 @@ fn assert_payload_failure_denied(stdout: &str, case: &str) {
 
 #[test]
 fn pm_guard_denies_an_empty_stdin_payload() {
-    // #13758: the GP-001 deny binds the Architect's session only.
+    // #13758: a PM or agent session allows and logs these.
     assert_payload_failure_denied(&run_with_bytes_as_architect(b""), "empty stdin");
     assert_payload_failure_denied(
         &run_with_bytes_as_architect(b" \n\t"),
