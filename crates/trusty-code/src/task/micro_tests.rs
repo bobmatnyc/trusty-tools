@@ -25,6 +25,10 @@ use crate::session::{Session, SessionRegistry, SessionStatus};
 use crate::task::mock_llm::{MOCK_LLM_ECHO, MOCK_LLM_ENV, MOCK_LLM_ENV_LOCK};
 use crate::task::{TaskRunParams, spawn_task_run};
 
+/// The meter, dropped turns, compaction, overflow and endings.
+#[path = "micro_context_tests.rs"]
+mod context;
+
 /// A tm-managed session id, as `TM_MANAGED_SESSION_ID` carries it.
 const MANAGED: &str = "0b8f6a52-1c3d-4e5f-8a9b-0c1d2e3f4a5b";
 /// The refusal the stub `tm` answers a `Bash` call with.
