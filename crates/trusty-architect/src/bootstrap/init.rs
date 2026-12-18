@@ -200,6 +200,7 @@ fn hook(
     out: &mut String,
     err: &mut String,
 ) -> Result<(), Stop> {
+    // #13643: a dotted watch-set name lists as `=<s>:`, not as pane `y` of `tm-x`.
     let target = ExactTarget::session(s);
     let pane = tmux(
         d.environ,

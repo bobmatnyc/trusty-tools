@@ -5,6 +5,7 @@
 //! `session-relaunch.sh` and runs it as a subprocess; nothing here
 //! reimplements it (#9779).
 //! What: [`ScriptRelauncher::relaunch`] fails with no tmux call when the
+//! session is not a tmux session name (#13643) or the
 //! script is not installed (the `fleet_poll_watchdog.py` guard); re-lists
 //! panes and aborts when a live Architect pane exists; creates the detached
 //! session in the Architect root when it is missing; runs
@@ -13,6 +14,7 @@
 //! Test: `test_relaunch_aborts_when_live`,
 //! `test_relaunch_creates_missing_session`, `test_relaunch_fails_on_script_error`,
 //! `test_relaunch_without_the_script_never_touches_tmux`,
+//! `test_relaunch_refuses_a_colon_session_name_13643`,
 //! `system_runner_reports_exit_codes_and_timeouts`.
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,19 @@ use crate::tmux::Tmux;
 
 /// How long `session-relaunch.sh` may run.
 pub const RELAUNCH_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Whether `name` can name a session this crate creates: no `:`, `.` or
+/// whitespace.
+///
+/// Why: tmux 3.7 keeps a `:` in a session name, and no `-t` form reaches such
+/// a session afterwards (#13643, EVO rehearsal on 3.7b); tmux 3.6 rewrites
+/// `:` and `.`, so the stored name differs from the one asked for.
+/// What: the one rule for `poll_config` and [`ScriptRelauncher`].
+/// Test: `poll_config_reads_the_shipped_names`,
+/// `test_relaunch_refuses_a_colon_session_name_13643`.
+pub(crate) fn is_session_name(name: &str) -> bool {
+    !name.contains(|c: char| c == ':' || c == '.' || c.is_whitespace())
+}
 
 /// How a script run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +150,10 @@ impl ScriptRelauncher<'_> {
 
 impl Relauncher for ScriptRelauncher<'_> {
     fn relaunch(&self) -> Relaunch {
+        // #13643: refuse before any tmux call; a `:` session cannot be reached once made.
+        if !is_session_name(&self.session) {
+            return Relaunch::Failed(format!("{:?} is not a tmux session name", self.session));
+        }
         if !self.script.is_file() {
             let name = self
                 .script

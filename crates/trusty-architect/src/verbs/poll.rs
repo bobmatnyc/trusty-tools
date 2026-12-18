@@ -70,7 +70,8 @@ pub fn poll_config(
         ("ARCHITECT_SESSION", &supervisor),
         ("ARCHITECT_POLL_SESSION", &poll_session),
     ] {
-        if value.contains(|c: char| c == ':' || c == '.' || c.is_whitespace()) {
+        // #13643: the same rule the relauncher applies before `new-session`.
+        if !crate::poller::watchdog::relaunch::is_session_name(value) {
             return Err(VerbError::Usage(format!(
                 "{name}={value:?} is not a tmux session name"
             )));
