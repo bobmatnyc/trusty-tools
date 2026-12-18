@@ -628,13 +628,22 @@ fn ledger_writer_refuses_over_16kb_naming_largest_items() -> R {
 /// `session` write (the op that hit the bar live) that grows the store and is
 /// refused. Returns the refusal and asserts nothing was written.
 fn refused_session_write(answered: usize) -> Result<LedgerError, Box<dyn std::error::Error>> {
+    let items = (1..=16)
+        .map(|i| big_item(i, if i <= answered { "answered" } else { "open" }))
+        .collect();
+    refused_session_write_over(items, Vec::new(), answered)
+}
+
+/// [`refused_session_write`] over a store holding `items` and `tasks`.
+fn refused_session_write_over(
+    items: Vec<Value>,
+    tasks: Vec<Value>,
+    answered: usize,
+) -> Result<LedgerError, Box<dyn std::error::Error>> {
     let s = Store::new()?;
     let mut st = s.state();
-    st["items"] = json!(
-        (1..=16)
-            .map(|i| big_item(i, if i <= answered { "answered" } else { "open" }))
-            .collect::<Vec<_>>()
-    );
+    st["items"] = json!(items);
+    st["tasks"] = json!(tasks);
     fs::write(&s.paths.state, serde_json::to_string(&st)? + "\n")?;
     let mut log = read(&s.paths.log);
     for i in 1..=answered {
@@ -686,10 +695,33 @@ fn ledger_writer_size_refusal_says_when_no_record_is_prunable() -> R {
         "{msg}"
     );
     assert!(
-        msg.contains("close <id> it, then prune") && msg.contains("largest: th-D"),
+        msg.contains("finish an open record and run close <id>, then prune")
+            && msg.contains("largest: th-D"),
         "{msg}"
     );
     assert!(!msg.contains("prunable now"), "{msg}");
+    Ok(())
+}
+
+/// #12622 criterion C1: done items and done tasks on disk are what `prune`
+/// archives, though the writer's own prune already dropped them from the
+/// refused write; the refusal counts and names them.
+#[test]
+fn ledger_writer_size_refusal_counts_the_done_records_on_disk() -> R {
+    let mut items: Vec<Value> = (1..=16).map(|i| big_item(i, "open")).collect();
+    items.extend(["th-D21", "th-D22"].map(|id| {
+        json!({"id": id, "kind": "question", "status": "done", "goal": "th-G01",
+            "title": "q", "opts": [], "answer": "a", "outcome": "merged", "esc": null})
+    }));
+    let tasks = ["th-T01", "th-T02", "th-T03", "th-T04"].map(|id| {
+        json!({"id": id, "goal": "th-G01", "title": "t", "status": "done", "to": "",
+            "outcome": "merged"})
+    });
+    let msg = refused_session_write_over(items, Vec::from(tasks), 0)?.to_string();
+    let want = "prunable now: 6 done or answered (th-D21 done, th-D22 done, \
+        th-T01 done, th-T02 done, th-T03 done, +1 more)";
+    assert!(msg.contains(want), "{msg}");
+    assert!(!msg.contains("prune frees nothing"), "{msg}");
     Ok(())
 }
 
@@ -739,6 +771,35 @@ fn ledger_writer_round_trips_ids_allocated_past_ff_and_9z() -> R {
     let shown = writer::show(&s.store(), false)?;
     let gone = !shown.contains("th-Tf") && !shown.contains("th-Da0");
     assert!(gone, "{shown}");
+    Ok(())
+}
+
+/// #12622 criterion A: from `next.T = "ff"` and `next.D = "9z"` the writer
+/// allocates across the carry (`ff` to `fg`, `9z` to `a0`), leaves the
+/// counters past it, and updates and closes an id from either side.
+#[test]
+fn ledger_writer_allocates_across_ff_and_9z() -> R {
+    let s = Store::new()?;
+    let mut st = s.state();
+    st["next"]["T"] = json!("ff");
+    st["next"]["D"] = json!("9z");
+    fs::write(&s.paths.state, serde_json::to_string(&st)? + "\n")?;
+    let d = json!({"op": "add", "kind": "D", "title": "q", "goal": "th-G01"});
+    let resp = s.ok(json!([task("t1"), task("t2"), d, d]))?;
+    assert_eq!(writer::render_ids(&resp), "th-Tff, th-Tfg, th-D9z, th-Da0");
+    assert_eq!(s.ids("tasks"), ["th-Tff", "th-Tfg"]);
+    assert_eq!(s.ids("items"), ["th-D9z", "th-Da0"]);
+    assert_eq!(
+        (&s.state()["next"]["T"], &s.state()["next"]["D"]),
+        (&json!("fh"), &json!("a1"))
+    );
+    s.ok(json!([{"op": "update", "id": "th-Tff", "title": "renamed"}]))?;
+    assert_eq!(s.state()["tasks"][0]["title"], json!("renamed"));
+    s.ok(json!([{"op": "update", "id": "th-Da0", "answer": "yes"}]))?;
+    assert!(writer::show(&s.store(), true)?.contains("ANSWERED th-Da0"));
+    s.ok(json!([{"op": "close", "id": "th-Tff", "outcome": "merged"}]))?;
+    assert_eq!(s.ids("tasks"), ["th-Tfg"]);
+    assert!(read(&s.paths.archive).contains("\"id\":\"th-Tff\""));
     Ok(())
 }
 
