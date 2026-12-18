@@ -6,10 +6,11 @@ use trusty_architect::ledger::rpc::{ShowRequest, StoreRef};
 
 use super::{show, size_warnings};
 
-/// #12622 criterion C: `show` answers `warnings` beside an unchanged `text`:
-/// empty at or under the 8 KB bar, the writer's size line past it.
+/// #12622: `show`, the body the daemon serves as `mpm.dbatg.show`, answers
+/// exactly `{text}` on both sides of the 8 KB bar, `text` unchanged; the
+/// size warning is computed by the client (`show_with_warnings` for MCP).
 #[test]
-fn dbatg_show_carries_size_warnings_beside_unchanged_text() {
+fn dbatg_show_answers_text_only_on_both_sides_of_the_size_bar() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = std::fs::canonicalize(tmp.path()).expect("canonical");
     let paths = init_store(
@@ -35,16 +36,20 @@ fn dbatg_show_carries_size_warnings_beside_unchanged_text() {
             brief,
         };
         std::fs::write(&paths.state, &body).expect("reset");
-        let under = show(&req).expect("show under the bar");
-        assert!(under.warnings.is_empty(), "{:?}", under.warnings);
+        let under = serde_json::to_value(show(&req).expect("show under the bar")).expect("json");
         // Trailing spaces pad the store to 9000 B; JSON ignores them.
         std::fs::write(&paths.state, format!("{body:<9000}")).expect("pad");
-        let over = show(&req).expect("show past the bar");
-        assert_eq!(over.text, under.text, "brief={brief}: text changed");
-        assert_eq!(
-            over.warnings,
-            vec!["SIZE: state.json 9000 B over the 8192 B bar; run prune".to_owned()]
-        );
+        let over = serde_json::to_value(show(&req).expect("show past the bar")).expect("json");
+        for reply in [&under, &over] {
+            let keys: Vec<&str> = reply
+                .as_object()
+                .expect("object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(keys, vec!["text"], "brief={brief}: {reply}");
+        }
+        assert_eq!(over["text"], under["text"], "brief={brief}: text changed");
     }
 }
 

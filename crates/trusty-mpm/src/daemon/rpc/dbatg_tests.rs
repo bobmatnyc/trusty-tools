@@ -161,30 +161,35 @@ async fn dbatg_methods_round_trip_over_the_daemon_socket() {
     assert_eq!(init.error.map(|e| e.code), Some(CODE_UNPROCESSABLE));
 }
 
-/// #12622 criterion C: `mpm.dbatg.show` answers `warnings` beside `text`:
-/// an empty array under the 8 KB bar, the size line past it.
+/// #12622: the `mpm.dbatg.show` reply stays exactly `{text}` on both sides of
+/// the 8 KB bar, so a client built before #12622 (whose `TextResponse`
+/// refuses unknown fields) still reads it; the size warning is the client's.
 #[tokio::test(flavor = "multi_thread")]
-async fn dbatg_show_answers_size_warnings_over_the_daemon_socket() {
+async fn dbatg_show_reply_stays_text_only_over_the_daemon_socket() {
+    use trusty_architect::ledger::rpc::TextResponse;
     let f = fixture().await;
     let params = json!({"store": {"project": f.root, "session": "pm-a"}});
-    let under = call(&f.socket, "mpm.dbatg.show", params.clone())
-        .await
-        .result
-        .expect("show under the bar");
-    assert_eq!(under["warnings"], json!([]), "{under}");
     let state = f.root.join(".trusty-mpm/dbatg/pm-a/state.json");
     let body = std::fs::read_to_string(&state).expect("state");
+    let mut texts = Vec::new();
     // Trailing spaces pad the store to 9000 B; JSON ignores them.
-    std::fs::write(&state, format!("{:<9000}", body.trim_end())).expect("pad");
-    let over = call(&f.socket, "mpm.dbatg.show", params)
-        .await
-        .result
-        .expect("show past the bar");
-    assert_eq!(over["text"], under["text"]);
-    assert_eq!(
-        over["warnings"],
-        json!(["SIZE: state.json 9000 B over the 8192 B bar; run prune"])
-    );
+    for padded in [body.trim_end().to_owned(), format!("{:<9000}", body.trim_end())] {
+        std::fs::write(&state, &padded).expect("write state");
+        let reply = call(&f.socket, "mpm.dbatg.show", params.clone())
+            .await
+            .result
+            .expect("show");
+        let keys: Vec<&str> = reply
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, vec!["text"], "{reply}");
+        let old: TextResponse = serde_json::from_value(reply).expect("an old client's type");
+        texts.push(old.text);
+    }
+    assert_eq!(texts[0], texts[1], "text changed past the bar");
 }
 
 /// The single-writer rule across the two write paths: the daemon method and
