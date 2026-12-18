@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::test_daemon::{methods, recording_daemon, MockDaemon};
+use super::test_daemon::{last_params, methods, recording_daemon, refusal, MockDaemon};
 use super::tests::req;
 use super::{error_codes, McpServer};
 
@@ -56,17 +56,36 @@ impl Fixture {
         Some(text.lines().map(str::to_string).collect())
     }
 
-    /// A mock daemon whose index `id`'s status names its root.
+    /// A mock daemon whose index `id`'s status names its root, and whose
+    /// `search.index.file.status` holds only that root's `doc.md` (by real
+    /// path), the way a gitignored or excluded file is absent from an index.
     async fn daemon(&self) -> (MockDaemon, super::test_daemon::Calls) {
-        let roots: Vec<(String, String)> = ["a", "b"]
+        let roots: Vec<(String, String, String)> = ["a", "b"]
             .iter()
-            .map(|i| (i.to_string(), self.root(i).display().to_string()))
+            .map(|i| {
+                let held = self.root(i).join("doc.md").canonicalize().expect("real");
+                (
+                    i.to_string(),
+                    self.root(i).display().to_string(),
+                    held.display().to_string(),
+                )
+            })
             .collect();
         recording_daemon(move |method, params| {
             let id = params["index_id"].as_str().unwrap_or_default();
-            match (method, roots.iter().find(|(i, _)| i == id)) {
-                ("search.index.status", Some((_, root))) => {
+            match (method, roots.iter().find(|(i, _, _)| i == id)) {
+                ("search.index.status", Some((_, root, _))) => {
                     Ok(json!({ "index_id": id, "root_path": root, "roots": [root] }))
+                }
+                ("search.index.file.status", Some((_, _, held))) => {
+                    let path = params["body"]["path"].as_str().unwrap_or_default();
+                    let present = path == held;
+                    Ok(json!({
+                        "index_id": id,
+                        "path": path,
+                        "present": present,
+                        "chunk_count": usize::from(present),
+                    }))
                 }
                 _ => Ok(json!({})),
             }
@@ -186,6 +205,8 @@ async fn another_index_id_is_refused_even_when_warm() {
         .await
         .expect("b's own read");
     std::fs::remove_file(f.tmp.path().join("args")).expect("reset");
+    // #13630: b's own read also asks whether b holds the file; count from here.
+    let warmed = methods(&calls).len();
     let a = f.server(&daemon, Some("a"), &f.reader);
     let e = read(&a, json!({ "path": "doc.md", "index_id": "b" }))
         .await
@@ -197,7 +218,9 @@ async fn another_index_id_is_refused_even_when_warm() {
         .expect_err("b's document from a");
     assert!(e.contains("outside the index's roots"), "{e}");
     assert!(f.reader_args().is_none(), "the reader ran");
-    assert!(methods(&calls).iter().all(|m| m == "search.index.status"));
+    assert!(methods(&calls)[warmed..]
+        .iter()
+        .all(|m| m == "search.index.status"));
 }
 
 #[tokio::test]
@@ -218,6 +241,84 @@ async fn paths_outside_the_index_are_refused_symlinks_included() {
             .expect_err("an escape");
         assert!(e.contains("outside the index's roots"), "{path}: {e}");
     }
+    assert!(f.reader_args().is_none(), "the reader ran");
+}
+
+/// #13630 (critic HIGH): a file under the pinned index's root that the index
+/// does not hold (gitignored, glob-excluded, or never indexed) is refused
+/// before the reader runs. The index is asked about the real path, so a
+/// symlink or `..` form reaches no more than the plain path does.
+#[tokio::test]
+async fn a_file_the_index_does_not_hold_is_refused() {
+    let f = Fixture::new();
+    let (daemon, calls) = f.daemon().await;
+    let server = f.server(&daemon, Some("a"), &f.reader);
+    let a = f.root("a");
+    std::fs::write(a.join(".env.local"), "TOKEN=x\n").expect("env");
+    std::fs::create_dir(a.join(".git")).expect(".git");
+    std::fs::write(a.join(".git").join("config"), "[core]\n").expect("config");
+    std::fs::write(a.join("notes.md"), "# never indexed\n").expect("notes");
+    std::fs::create_dir(a.join("sub")).expect("sub");
+    std::os::unix::fs::symlink(a.join(".env.local"), a.join("alias.md")).expect("link");
+    let env_real = a.join(".env.local").canonicalize().expect("real");
+    for path in [
+        ".env.local".to_string(),
+        env_real.display().to_string(),
+        ".git/config".to_string(),
+        "notes.md".to_string(),
+        "alias.md".to_string(),
+        "sub/../.env.local".to_string(),
+    ] {
+        let e = read(&server, json!({ "path": path }))
+            .await
+            .expect_err("a file the index does not hold was served");
+        assert!(e.contains("is not in index 'a'"), "{path}: {e}");
+    }
+    assert!(f.reader_args().is_none(), "the reader ran");
+    // The last form, `sub/../.env.local`, was asked about by its real path.
+    let asked = last_params(&calls, "search.index.file.status").expect("the index was asked");
+    assert_eq!(
+        asked,
+        json!({ "index_id": "a", "body": { "path": env_real.display().to_string() } })
+    );
+}
+
+/// #13630: a membership lookup that fails, or answers without `present`,
+/// refuses the read; it never falls through to an unchecked read.
+#[tokio::test]
+async fn a_failed_membership_lookup_refuses_the_read() {
+    let f = Fixture::new();
+    let root = f.root("a").display().to_string();
+    let (daemon, calls) = recording_daemon(move |method, _params| match method {
+        "search.index.status" => Ok(json!({ "index_id": "a", "root_path": root, "roots": [root] })),
+        _ => Err(refusal(
+            500,
+            &json!({ "error": "file_status_failed", "message": "corpus read failed" }),
+        )),
+    })
+    .await;
+    let server = f.server(&daemon, Some("a"), &f.reader);
+    let resp = server
+        .dispatch(req("document_read", json!({ "path": "doc.md" })))
+        .await;
+    assert!(resp.result.is_none(), "{:?}", resp.result);
+    assert!(resp.error.is_some(), "a failed lookup answered no error");
+    assert_eq!(
+        methods(&calls),
+        ["search.index.status", "search.index.file.status"]
+    );
+    // A reply with no `present` is no proof the index holds the file.
+    let root = f.root("a").display().to_string();
+    let (daemon, _calls) = recording_daemon(move |method, _params| match method {
+        "search.index.status" => Ok(json!({ "index_id": "a", "root_path": root, "roots": [root] })),
+        _ => Ok(json!({})),
+    })
+    .await;
+    let server = f.server(&daemon, Some("a"), &f.reader);
+    let e = read(&server, json!({ "path": "doc.md" }))
+        .await
+        .expect_err("a lookup with no answer was treated as held");
+    assert!(e.contains("is not in index 'a'"), "{e}");
     assert!(f.reader_args().is_none(), "the reader ran");
 }
 
