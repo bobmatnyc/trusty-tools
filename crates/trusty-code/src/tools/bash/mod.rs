@@ -13,6 +13,7 @@
 //! exit, timeout-kill, cwd honoring, stdout/stderr truncation, registry
 //! registration, and dispatch.
 
+mod sandbox;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,8 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::tools::traits::{ServiceTier, ToolExecutor, ToolResult};
+
+pub use sandbox::{SandboxError, SandboxedBashTool};
 
 /// Maximum bytes captured from stdout or stderr before truncation.
 pub(crate) const MAX_OUTPUT_BYTES: usize = 100 * 1024; // 100 KB
