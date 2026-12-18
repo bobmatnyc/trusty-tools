@@ -457,6 +457,67 @@ async fn a_failed_emulation_reset_is_retried() {
     broker.close().await;
 }
 
+/// #13605: a reset the worker answers `TabNotFound` is dropped, never re-sent:
+/// the tab is closed, so a retry can never succeed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reset_of_a_closed_tab_is_not_retried() {
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    emulate(&mut a, &mut worker, A_EARLY_LEASE).await;
+    clock.set(5000.0 + 60.0);
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_emulate")));
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    send_json(
+        &mut worker,
+        &format!(r#"{{"id":"{id}","ok":false,"error":"TabNotFound","tab":7}}"#),
+    )
+    .await;
+    // Three watcher periods: a re-queued record would be sent again in one.
+    let again = tokio::time::timeout(Duration::from_secs(3), recv_json(&mut worker)).await;
+    assert!(
+        again.is_err(),
+        "a closed tab's reset was sent again: {}",
+        again.map(|c| wire(&c)).unwrap_or_default()
+    );
+    broker.close().await;
+}
+
+/// #13605: a reset refused twice waits out a backoff on the lease clock
+/// before the next attempt, instead of retrying every watcher period.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_twice_refused_emulation_reset_backs_off() {
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    emulate(&mut a, &mut worker, A_EARLY_LEASE).await;
+    clock.set(5000.0 + 60.0);
+    refuse_next(&mut worker, "Unavailable", "").await;
+    refuse_next(&mut worker, "Unavailable", "").await;
+    // The lease clock stands still, so the backoff holds the third attempt.
+    let early = tokio::time::timeout(Duration::from_secs(3), recv_json(&mut worker)).await;
+    assert!(
+        early.is_err(),
+        "the reset was retried inside its backoff: {}",
+        early.map(|c| wire(&c)).unwrap_or_default()
+    );
+    clock.set(5000.0 + 120.0);
+    let retry = tokio::time::timeout(Duration::from_secs(5), expect_reset(&mut worker)).await;
+    assert!(retry.is_ok(), "the reset was not retried after its backoff");
+    broker.close().await;
+}
+
 /// Select fails closed: while a refused reset is pending, a new lease on the
 /// tab is refused before any `page_tab` probe, and its claim is dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
