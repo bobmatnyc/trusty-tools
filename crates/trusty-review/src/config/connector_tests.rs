@@ -60,6 +60,58 @@ fn explicit_fireworks_with_its_key_is_the_connector_for_every_role() {
     }
 }
 
+/// #13701: `[models.reviewer] provider = "fireworks"` with its key and no role
+/// model never sends a Bedrock-format id to Fireworks.
+///
+/// Why: the role layer pairs Fireworks with the Bedrock built-in ids, because
+/// no tier maps to Fireworks. What runs is decided one step later, by the
+/// `resolve_provider_and_model` call every `build_provider` makes; this pins
+/// both steps and asserts the provider that runs can serve each id.
+#[test]
+fn per_role_fireworks_config_runs_each_role_on_a_provider_that_serves_its_model() {
+    use crate::llm::models::{
+        DEFAULT_REVIEWER_MODEL, DEFAULT_SUMMARIZER_MODEL, DEFAULT_VERIFIER_MODEL,
+    };
+    let file = FileModels {
+        reviewer: Some(RoleConfigOverride {
+            provider: Some("fireworks".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let env = RoleEnv {
+        fireworks_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    for (name, role, model) in [
+        ("reviewer", &roles.reviewer, DEFAULT_REVIEWER_MODEL),
+        ("verifier", &roles.verifier, DEFAULT_VERIFIER_MODEL),
+        ("summarizer", &roles.summarizer, DEFAULT_SUMMARIZER_MODEL),
+    ] {
+        // Role layer: the connector's provider, the built-in Bedrock id.
+        assert_eq!(
+            (&role.provider, role.model.as_str()),
+            (&Provider::Fireworks, model),
+            "{name}: role-layer pair"
+        );
+        // Execution layer: the id's own shape routes it before any call.
+        let (ran_on, ran_model) =
+            crate::llm::resolve_provider_and_model(&role.model, &role.provider)
+                .unwrap_or_else(|e| panic!("{name}: resolution failed: {e}"));
+        assert_eq!(
+            (&ran_on, ran_model.as_str()),
+            (&Provider::Bedrock, model),
+            "{name}: the pair build_provider constructs"
+        );
+        assert_eq!(
+            trusty_common::inference::shape_mismatch(ran_on.provider_id(), &ran_model),
+            None,
+            "{name}: {ran_model:?} would be sent to {ran_on}, which cannot serve it"
+        );
+    }
+}
+
 /// HIGH-2 (#13701): with only an OpenRouter key and one role set explicitly,
 /// no role lands on the placeholder Bedrock.
 #[test]
