@@ -9,7 +9,9 @@ Fixed
   calls succeeded but no message search did, such as a channel summary, keeps
   its text and still gets the no-message-search line after it. The Slack check
   now also runs when the reply ends in a not-saved line or already holds a
-  no-Slack line copied from history, and that line is never added twice.
-  Which sentences count as a Slack result is unchanged, and such a turn is
+  no-Slack line copied from history, and that line is never added twice. A
+  copied no-Slack line is not itself a Slack result, so a reply whose only
+  Slack words are such a copy keeps its text. Which other sentences count as
+  a Slack result is unchanged, and a turn with a Slack result is
   still left out of the turn log
   ([#13309](https://github.com/bobmatnyc/trusty-tools/issues/13309)).

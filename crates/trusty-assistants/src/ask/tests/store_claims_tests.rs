@@ -858,6 +858,80 @@ fn a_search_count_already_holding_the_search_line_keeps_one() {
     }
 }
 
+/// A true mail summary with no Slack wording (#13309).
+const MAIL_Q: &str = "Summarise my unread mail.";
+const MAIL_A: &str =
+    "You have two new emails: the Acme invoice is due Friday, and Dana moved the review to 3pm.";
+
+/// Why: #13309 — a model can copy the search line from replayed history, and
+/// that line reads as a Slack search count; the true content beside it must
+/// still reach the owner.
+/// What: a mail summary and a copied search line, with no call and with a
+/// failed search, in a mail turn and a Slack turn, is unchanged and the guard
+/// reports no claim.
+#[test]
+fn true_content_beside_a_copied_search_line_is_kept() {
+    let reply = format!("{MAIL_A}\n\n{NO_SLACK_SEARCH}");
+    for question in [MAIL_Q, SLACK_COUNT_Q] {
+        for calls in [vec![], vec![slack_search(false)]] {
+            let (answer, slack) = qualified(&reply, question, &calls, true);
+            assert_eq!(answer, reply, "{question}");
+            assert!(!slack, "{question}");
+        }
+    }
+}
+
+/// Why: #13309 — the no-Slack line copied from history, alone or before a
+/// copied search line, is no Slack claim either.
+/// What: a mail summary and the copied line or lines, with no call and with a
+/// failed search, is unchanged and the guard reports no claim.
+#[test]
+fn true_content_beside_a_copied_no_slack_line_is_kept() {
+    for tail in [
+        NO_SLACK.to_string(),
+        format!("{NO_SLACK}\n\n{NO_SLACK_SEARCH}"),
+    ] {
+        let reply = format!("{MAIL_A}\n\n{tail}");
+        for calls in [vec![], vec![slack_search(false)]] {
+            let (answer, slack) = qualified(&reply, MAIL_Q, &calls, true);
+            assert_eq!(answer, reply, "{tail}");
+            assert!(!slack, "{tail}");
+        }
+    }
+}
+
+/// Why: #13309 — reading a copied guard line as blank must not hide a real
+/// Slack claim elsewhere in the same reply.
+/// What: a mail summary with a Slack failure sentence and a copied guard line,
+/// in a mail turn, with no call and with a failed search, is replaced by the
+/// no-Slack line, and the guard reports it.
+#[test]
+fn a_copied_guard_line_does_not_hide_a_slack_failure_claim() {
+    for line in [NO_SLACK, NO_SLACK_SEARCH] {
+        let reply =
+            format!("{MAIL_A} The Slack call failed, so I could not check your DMs.\n\n{line}");
+        for calls in [vec![], vec![slack_search(false)]] {
+            let (answer, slack) = qualified(&reply, MAIL_Q, &calls, true);
+            assert_eq!(answer, NO_SLACK, "{line}");
+            assert!(slack, "{line}");
+        }
+    }
+}
+
+/// Why: #13309 — after other Slack calls succeeded, a copied search line by
+/// itself is no search count, so the turn is no unbacked claim.
+/// What: a mail summary and a copied search line, with a channel list that
+/// succeeded and a search that failed, is unchanged and the guard reports no
+/// claim.
+#[test]
+fn a_copied_search_line_alone_is_no_search_count() {
+    let calls = [slack_search(false), slack_call("slack_list_channels", true)];
+    let reply = format!("{MAIL_A}\n\n{NO_SLACK_SEARCH}");
+    let (answer, slack) = qualified(&reply, MAIL_Q, &calls, true);
+    assert_eq!(answer, reply);
+    assert!(!slack, "{answer}");
+}
+
 /// The #13230 owner phrasings, each with a reply claiming a save in words
 /// the #13178 reply patterns missed. Every owner request here was missed too.
 const PHRASINGS_13230: [(&str, &str); 8] = [

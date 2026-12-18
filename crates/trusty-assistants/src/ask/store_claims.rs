@@ -267,7 +267,8 @@ fn store_request(question: &str) -> bool {
 /// Slack in it, so a count that only the question ties to Slack is no Slack
 /// claim; an answer sentence naming Slack still is (#13309 case 4). A
 /// sentence that cannot be sliced counts as a search count, so the check
-/// fails closed.
+/// fails closed. A copy of either guard line is read as blank
+/// ([`without_guard_lines`]).
 /// Test: `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
 /// `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
 /// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
@@ -289,11 +290,13 @@ fn unbacked_slack_result(
     }
     let slack_ok = calls.iter().any(|c| c.ok && c.name.starts_with(&prefix));
     // #13309: inline code may name Slack; result words stay read outside it.
-    let named = blanked(answer, &QUOTES);
+    let named = without_guard_lines(answer, blanked(answer, &QUOTES));
+    // #13309: a copy of the guard's own line is no Slack claim.
+    let own = without_guard_lines(answer, own.to_string());
     // #13526: a question naming Slack makes a Slack turn only if Slack was in it.
     let slack_in_turn = slack_offered || calls.iter().any(|c| c.name.starts_with(&prefix));
     let slack_turn = slack_in_turn && SLACK_NAMED.is_match(question);
-    let mut claims = sentences(own).filter_map(|range| {
+    let mut claims = sentences(&own).filter_map(|range| {
         // #13309: a sentence that cannot be read is a claim, so it is never kept.
         let (Some(words), Some(names)) = (own.get(range.clone()), named.get(range)) else {
             return Some(true);
@@ -421,6 +424,43 @@ fn blanked(text: &str, spans: &Regex) -> String {
     own
 }
 
+/// `text` with every copy of [`NO_SLACK_CALL`] or [`NO_SLACK_SEARCH`] in
+/// `answer` blanked at the same offsets, its sentence ends kept.
+///
+/// Why: #13309 — a model can copy the guard's own line from replayed history,
+/// and [`NO_SLACK_SEARCH`] reads as a Slack search count; the copy must not
+/// replace the true content beside it.
+/// What: `text` is `answer` with spans already blanked, byte for byte. Each
+/// byte of a copy becomes a space except `.`, `!`, `?` and newline, so
+/// [`sentences`] splits the text where it split it before. A copy whose ends
+/// are not char boundaries of `text` stays, so it still counts.
+/// Test: `super::tests::store_claims_tests::true_content_beside_a_copied_search_line_is_kept`,
+/// `super::tests::store_claims_tests::true_content_beside_a_copied_no_slack_line_is_kept`,
+/// `super::tests::store_claims_tests::a_copied_guard_line_does_not_hide_a_slack_failure_claim`,
+/// `super::tests::store_claims_tests::a_copied_search_line_alone_is_no_search_count`.
+fn without_guard_lines(answer: &str, mut text: String) -> String {
+    for line in [NO_SLACK_CALL, NO_SLACK_SEARCH] {
+        let blank: String = line
+            .chars()
+            .map(|c| {
+                if matches!(c, '.' | '!' | '?' | '\n') {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        for (start, _) in answer.match_indices(line) {
+            let end = start + line.len();
+            // #13309: fail closed — a copy that cannot be blanked still counts.
+            if text.is_char_boundary(start) && text.is_char_boundary(end) {
+                text.replace_range(start..end, &blank);
+            }
+        }
+    }
+    text
+}
+
 /// [`checked_for`] with no owner request, for the tests that check a bare
 /// answer.
 #[cfg(test)] // #13178: the asks call `qualified` with the request.
@@ -531,7 +571,8 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
 /// The second value is true when the guard found an unbacked Slack claim
 /// ([`unbacked_slack_result`]): it replaced the answer by [`NO_SLACK_CALL`],
-/// added [`NO_SLACK_SEARCH`], or found a no-Slack line already in it.
+/// added [`NO_SLACK_SEARCH`], or found a no-Slack line already beside the
+/// claim. A copied guard line alone is no claim, so it reports false.
 /// #13309 — a plain-ask turn the guard gave its
 /// no-Slack line stays out of the turn log, read from the guard's own
 /// decision, never from the text. #13526: `slack_offered` is
