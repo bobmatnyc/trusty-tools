@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.43.0] — 2026-12-18
+
+### Fixed
+
+- `review_pr` resolves a parked index whose id differs from the repository name, such as `trusty-tools-4e2cf878` for `bobmatnyc/trusty-tools`, instead of returning a DEGRADED diff-only review. Only parked indexes the daemon files under the repository's identity count; with several, the session's pinned index wins, then the one named after the repository, then the smallest id. A miss now names the repository identity and the registered and parked index ids it compared, and an unreadable parked listing is still a miss (Refs #13736).
+
+### Changed
+
+- trusty-review is off until the user configures a model connector: a non-empty `OPENROUTER_API_KEY`, or the explicit Bedrock opt-in `TRUSTY_REVIEW_PROVIDER=bedrock` (also `--provider bedrock`, a report manifest's `[inference].provider`, or `provider = "bedrock"` in `[models.*]` of a file passed with `--config`). With neither, `run`, `compare`, `calibrate`, `report` and `webhook-listen` exit 1 before any search, GitHub or model call, and print how to configure one; `serve --stdio` still answers `initialize`, skips the verifier liveness call, and `review_pr`, `review_diff` and `review_health` return the same "not configured" error. A new `trusty-review status` command prints the configured connector, or how to configure one (Refs #13701).
+- With a connector configured, every role's default provider is that connector's provider. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set stays a connector. A host with only `OPENROUTER_API_KEY` set now runs every role on OpenRouter instead of Bedrock (Refs #13701).
+- UPGRADE NOTE: deployments that reach Bedrock only through ambient AWS credentials (`AWS_*` variables, `~/.aws`, SSO or an instance role) turn off on upgrade until they set `TRUSTY_REVIEW_PROVIDER=bedrock` (Refs #13701).
+
 ## [0.42.5] — 2026-12-17
 
 ### Fixed
