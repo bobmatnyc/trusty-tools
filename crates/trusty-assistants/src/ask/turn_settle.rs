@@ -65,8 +65,8 @@ pub(crate) fn settle_turn_saves(
     settled_saves(answer, question, home, calls, slack_offered).0
 }
 
-/// [`settle_turn_saves`], and whether the claim guard replaced the answer by
-/// its no-Slack line ([`store_claims::qualified`], #13309).
+/// [`settle_turn_saves`], and whether the claim guard found an unbacked
+/// Slack claim and gave the answer a no-Slack line ([`store_claims::qualified`], #13309).
 /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
 /// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`.
 pub(crate) fn settled_saves(
@@ -100,7 +100,7 @@ pub(super) fn answered(answer: String, calls: &[ToolCallRecord]) -> AskOutcome {
 ///
 /// Why: replay and recall must never feed a later ask an answer built on a
 /// failed model call or on a Slack result no Slack call backs.
-/// What: true when the claim guard replaced the answer by its no-Slack line
+/// What: true when the claim guard gave the answer a no-Slack line
 /// (`slack`), or a call in `turn` failed that is not the engine's own read
 /// ([`engine_read_at`]) and that no later call of the same tool name
 /// succeeded. Read from the call records and the guard's decision, never
@@ -281,7 +281,7 @@ impl AskEngine {
     }
 
     /// The settle chain of a plain ask's `answer`, after its model loop: the
-    /// settled answer and whether the claim guard replaced it by its no-Slack line.
+    /// settled answer and whether the claim guard gave it a no-Slack line.
     ///
     /// Why: #13419 — a plain chat ask spent 50 s after its model reply with
     /// no step named; the thread ask's chain was already timed.

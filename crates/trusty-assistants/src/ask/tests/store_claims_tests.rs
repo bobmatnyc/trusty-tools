@@ -22,7 +22,7 @@ use crate::ask::invite::COPY_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET};
-use crate::ask::store_claims::{checked, checked_for};
+use crate::ask::store_claims::{checked, checked_for, qualified};
 use crate::ask::web_search::WEB_SEARCH_TOOL_NAME;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
@@ -737,16 +737,16 @@ fn a_message_count_in_a_slack_turn_gets_the_no_slack_line() {
 
 /// Why: #13309 — a successful channel list backs no search count, so a
 /// failed search beside it leaves "returned 5 messages" unbacked.
-/// What: a search count after a failed search and an ok channel list is
-/// replaced by the search line, not the no-Slack line; a non-search Slack
-/// result after the ok list, and the count after an ok search, are unchanged.
+/// What: a search count after a failed search and an ok channel list keeps
+/// its text and gets the search line, not the no-Slack line; a non-search
+/// Slack result after the ok list, and the count after an ok search, are
+/// unchanged.
 #[test]
 fn a_slack_search_count_needs_a_successful_slack_search() {
     let calls = [slack_search(false), slack_call("slack_list_channels", true)];
     let reply = "Slack search returned 5 messages.";
     let answer = checked_for(reply, SLACK_COUNT_Q, &calls);
-    assert!(!answer.contains("5 messages"), "{answer}");
-    assert_eq!(answer, NO_SLACK_SEARCH);
+    assert_eq!(answer, format!("{reply}\n\n{NO_SLACK_SEARCH}"));
     assert!(!answer.contains(NO_SLACK), "{answer}");
     let listed = "Slack returned 12 channels; #launch is the busiest.";
     assert_eq!(
@@ -755,6 +755,107 @@ fn a_slack_search_count_needs_a_successful_slack_search() {
     );
     let searched = [slack_call("slack_list_channels", true), slack_search(true)];
     assert_eq!(checked_for(reply, SLACK_COUNT_Q, &searched), reply);
+}
+
+/// Why: #13309 — a successful channel or thread read backs its summary; only
+/// the message count in it lacks a search, so the summary must still reach
+/// the owner.
+/// What: each read summary keeps its whole text, gets the search line after
+/// it, and the guard reports the line.
+#[test]
+fn a_channel_summary_after_a_successful_slack_read_keeps_its_text() {
+    for (tool, question, reply) in [
+        (
+            "slack_read_channel",
+            "Summarise the Slack channel #launch",
+            "#launch has 12 messages since Monday; the launch moved to Friday and Dana owns the \
+             checklist.",
+        ),
+        (
+            "slack_read_thread",
+            "Summarise the Slack thread about the demo",
+            "The demo thread had no messages after Tuesday; the last one says the room is booked.",
+        ),
+    ] {
+        let (answer, slack) = qualified(reply, question, &[slack_call(tool, true)], true);
+        assert_eq!(answer, format!("{reply}\n\n{NO_SLACK_SEARCH}"), "{tool}");
+        assert!(slack, "{tool}: {answer}");
+    }
+}
+
+/// Why: #13309 — a model can copy a save line from replayed history; the
+/// Slack check must still run on an answer ending in one.
+/// What: an unbacked Slack count before a copied save line, with no call and
+/// with a failed search, is replaced by the no-Slack line, and the guard
+/// reports it.
+#[test]
+fn a_slack_claim_before_a_copied_save_line_is_still_replaced() {
+    for tail in [
+        NOT_SAVED.to_string(),
+        NOT_REMEMBERED.to_string(),
+        format!("{NO_SLACK}\n\n{NOT_SAVED}"),
+    ] {
+        let reply = format!("{SLACK_COUNT_A}\n\n{tail}");
+        for calls in [vec![], vec![slack_search(false)]] {
+            let (answer, slack) = qualified(&reply, SLACK_COUNT_Q, &calls, true);
+            assert_eq!(answer, NO_SLACK, "{tail}");
+            assert!(slack, "{tail}");
+        }
+    }
+}
+
+/// Why: #13309 — a model can copy a no-Slack line from replayed history; the
+/// copy must not stop the guard from replacing an unbacked Slack claim.
+/// What: an unbacked Slack count beside a copied no-Slack or search line,
+/// with no call and with a failed search, is replaced by the no-Slack line,
+/// and the guard reports it.
+#[test]
+fn a_slack_claim_beside_a_copied_no_slack_line_is_still_replaced() {
+    for tail in [
+        NO_SLACK.to_string(),
+        NO_SLACK_SEARCH.to_string(),
+        format!("{NO_SLACK}\n\n{NOT_SAVED}"),
+    ] {
+        let reply = format!("{SLACK_COUNT_A}\n\n{tail}");
+        for calls in [vec![], vec![slack_search(false)]] {
+            let (answer, slack) = qualified(&reply, SLACK_COUNT_Q, &calls, true);
+            assert_eq!(answer, NO_SLACK, "{tail}");
+            assert!(slack, "{tail}");
+        }
+    }
+}
+
+/// Why: #13309 — a search count before a copied save line still lacks its
+/// search, so it still gets the search line.
+/// What: the count and the copied save line are kept, the search line follows
+/// them once, and the guard reports it.
+#[test]
+fn a_search_count_before_a_copied_save_line_gets_the_search_line_after_it() {
+    let calls = [slack_search(false), slack_call("slack_list_channels", true)];
+    for save in [NOT_SAVED, NOT_REMEMBERED] {
+        let reply = format!("Slack search returned 5 messages.\n\n{save}");
+        let (answer, slack) = qualified(&reply, SLACK_COUNT_Q, &calls, true);
+        assert_eq!(answer, format!("{reply}\n\n{NO_SLACK_SEARCH}"), "{save}");
+        assert!(slack, "{save}");
+    }
+}
+
+/// Why: #13309 — an answer that already holds the search line, copied or
+/// settled once, must not show it twice.
+/// What: such an answer, with or without a save line after the search line,
+/// is unchanged, and the guard still reports the unbacked count.
+#[test]
+fn a_search_count_already_holding_the_search_line_keeps_one() {
+    let calls = [slack_search(false), slack_call("slack_list_channels", true)];
+    for reply in [
+        format!("Slack search returned 5 messages.\n\n{NO_SLACK_SEARCH}"),
+        format!("Slack search returned 5 messages.\n\n{NO_SLACK_SEARCH}\n\n{NOT_SAVED}"),
+    ] {
+        let (answer, slack) = qualified(&reply, SLACK_COUNT_Q, &calls, true);
+        assert_eq!(answer, reply);
+        assert_eq!(answer.matches(NO_SLACK_SEARCH).count(), 1, "{answer}");
+        assert!(slack, "{reply}");
+    }
 }
 
 /// The #13230 owner phrasings, each with a reply claiming a save in words

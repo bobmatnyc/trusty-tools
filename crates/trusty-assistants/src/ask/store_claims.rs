@@ -21,13 +21,13 @@
 //! is read for one reply shape only: "already stored" ([`ALREADY_STORED`])
 //! answering a store request ([`store_request`]) with no save.
 //! #13309: an answer with a sentence stating a Slack result or failure
-//! ([`SLACK_RESULT`]) and no successful `slack-mcp` call is replaced by
-//! [`NO_SLACK_CALL`]; one with a search count and no successful
-//! `slack_search_messages` is replaced by [`NO_SLACK_SEARCH`].
-//! #13526: with no Slack tool offered ([`slack_offered`]) or called, only an
-//! answer sentence naming Slack gets either line; its place is the answer's
-//! last paragraph, before a closing `thread-name:` line
-//! ([`super::writing::append_note`]).
+//! ([`SLACK_RESULT`]) and no successful `slack-mcp` call is replaced, whole,
+//! by [`NO_SLACK_CALL`]. An answer with a search count, after other Slack
+//! calls succeeded but no `slack_search_messages` did, keeps its text and gets
+//! [`NO_SLACK_SEARCH`] as its last paragraph, before a closing `thread-name:`
+//! line ([`super::writing::append_note`]). #13526: with no Slack tool offered
+//! ([`slack_offered`]) or called, only an answer sentence naming Slack is a
+//! Slack claim.
 //! Test: `super::tests::store_claims_tests` — the whole module.
 
 use std::borrow::Cow;
@@ -61,7 +61,7 @@ pub const NOT_REMEMBERED: &str = "Not stored: I didn't actually remember any fac
 pub const NO_SLACK_CALL: &str =
     "No Slack tool ran successfully in this turn; nothing in this reply came from Slack.";
 
-/// The whole answer in place of one stating a Slack search count when other
+/// The line appended to an answer stating a Slack search count when other
 /// Slack calls succeeded but no `slack_search_messages` call did (#13309).
 pub const NO_SLACK_SEARCH: &str = "No Slack message search ran successfully in this turn; no \
      search result in this reply came from Slack.";
@@ -253,8 +253,8 @@ fn store_request(question: &str) -> bool {
         || (!q.ends_with('?') && !QUESTION_OPENING.is_match(q) && STORE_VERB.is_match(q))
 }
 
-/// The line that replaces an `answer` stating a Slack result that `calls`
-/// does not back, if any.
+/// The line an `answer` stating a Slack result that `calls` does not back
+/// gets, if any.
 ///
 /// What: a sentence is a Slack claim when it states a result ([`SLACK_RESULT`])
 /// or a count ([`SLACK_SEARCH`]) and names Slack ([`SLACK_NAMED`]), or states
@@ -479,12 +479,20 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// does not name (`web_search`), backs no acknowledgement.
 /// #13309: an answer stating a Slack result or failure with no successful
 /// `slack-mcp` call ([`unbacked_slack_result`]) is replaced, whole, by
-/// [`NO_SLACK_CALL`], and one stating a search count with only other Slack
-/// calls succeeding by [`NO_SLACK_SEARCH`]. That check runs first and no
-/// other line is added, so no part of the answer, its closing thread-name
-/// line included, reaches the owner beside an unbacked Slack result.
+/// [`NO_SLACK_CALL`]; no other line is added, so no part of it, its closing
+/// thread-name line included, reaches the owner. One stating a search count
+/// with only other Slack calls succeeding keeps its text and gets
+/// [`NO_SLACK_SEARCH`] before any save line, so a save line still ends the
+/// answer; an answer already holding a no-Slack line gets no second one. The
+/// Slack check runs before the early return for an answer already ending in
+/// a save line; such an answer gets the search line after it.
 /// Test: `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
 /// `super::tests::store_claims_tests::a_mixed_reply_with_an_unbacked_slack_claim_is_replaced_whole`,
+/// `super::tests::store_claims_tests::a_slack_claim_before_a_copied_save_line_is_still_replaced`,
+/// `super::tests::store_claims_tests::a_slack_claim_beside_a_copied_no_slack_line_is_still_replaced`,
+/// `super::tests::store_claims_tests::a_channel_summary_after_a_successful_slack_read_keeps_its_text`,
+/// `super::tests::store_claims_tests::a_search_count_before_a_copied_save_line_gets_the_search_line_after_it`,
+/// `super::tests::store_claims_tests::a_search_count_already_holding_the_search_line_keeps_one`,
 /// `super::tests::store_claims_tests::both_asks_qualify_a_slack_result_with_no_slack_call`,
 /// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
 /// `super::tests::store_claims_tests::a_slack_result_after_a_successful_slack_call_is_unchanged`,
@@ -521,14 +529,17 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::store_claims_tests::a_save_claim_is_backed_by_a_file_save_but_a_memory_claim_is_not`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
 /// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
-/// The second value is true when the guard replaced the answer by
-/// [`NO_SLACK_CALL`] or [`NO_SLACK_SEARCH`]: #13309 — a plain-ask turn the
-/// guard gave its no-Slack line stays out of the turn log, read from the
-/// guard's own decision, never from the text. #13526: `slack_offered` is
+/// The second value is true when the guard found an unbacked Slack claim
+/// ([`unbacked_slack_result`]): it replaced the answer by [`NO_SLACK_CALL`],
+/// added [`NO_SLACK_SEARCH`], or found a no-Slack line already in it.
+/// #13309 — a plain-ask turn the guard gave its
+/// no-Slack line stays out of the turn log, read from the guard's own
+/// decision, never from the text. #13526: `slack_offered` is
 /// whether the turn's registry held a `slack-mcp` tool ([`unbacked_slack_result`]).
 /// Test: `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`,
 /// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
 /// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`,
+/// `super::tests::store_claims_tests::a_search_count_already_holding_the_search_line_keeps_one`,
 /// `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
 /// `super::tests::final_message_tests::a_slack_turn_count_is_replaced_name_line_and_all`.
 pub(crate) fn qualified<'a>(
@@ -541,13 +552,20 @@ pub(crate) fn qualified<'a>(
     // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
     let kept = super::writing::split_name(answer).0.trim_end();
     let own = own_words(answer);
-    // #13309: an unbacked Slack result is replaced, not followed by the line,
-    // and before any branch below can return the answer as it is.
-    if let Some(line) = unbacked_slack_result(answer, &own, question, calls, slack_offered) {
-        return (Cow::Borrowed(line), true);
+    // #13309: the Slack check runs before either early return can skip it.
+    let unbacked = unbacked_slack_result(answer, &own, question, calls, slack_offered);
+    // #13309: a Slack claim with no Slack call behind it is replaced whole.
+    if unbacked == Some(NO_SLACK_CALL) {
+        return (Cow::Borrowed(NO_SLACK_CALL), true);
     }
+    // #13309: a search count keeps its text; a copied no-Slack line is not repeated.
+    let slack =
+        unbacked.filter(|_| !kept.contains(NO_SLACK_CALL) && !kept.contains(NO_SLACK_SEARCH));
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
-        return (Cow::Borrowed(answer), false);
+        return match slack {
+            Some(note) => (Cow::Owned(super::writing::with_note(answer, note)), true),
+            None => (Cow::Borrowed(answer), unbacked.is_some()),
+        };
     }
     // #13230: the write results decide, read by `stored`, never the owner's phrasing.
     let succeeded = |names: &[&str]| {
@@ -576,8 +594,12 @@ pub(crate) fn qualified<'a>(
     } else {
         None
     };
-    match line {
-        Some(note) => (Cow::Owned(super::writing::with_note(answer, note)), false),
-        None => (Cow::Borrowed(answer), false),
+    if line.is_none() && slack.is_none() {
+        return (Cow::Borrowed(answer), unbacked.is_some());
     }
+    let mut out = answer.to_string();
+    for note in [slack, line].into_iter().flatten() {
+        super::writing::append_note(&mut out, note);
+    }
+    (Cow::Owned(out), unbacked.is_some())
 }
