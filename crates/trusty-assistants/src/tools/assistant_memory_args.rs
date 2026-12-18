@@ -295,3 +295,8 @@ impl WritePlan {
 const PLAIN_REPLY: &str = " Tell the owner in plain words what you saved, once. \
      Do not mention drawers, ids, slots, palaces or tools unless the owner asks for details; the \
      ids are in this result.";
+
+// #13549: declared here, not in `assistant_memory.rs`, for its SLOC cap.
+#[cfg(test)]
+#[path = "assistant_memory_cross_palace_tests.rs"]
+mod cross_palace_tests;

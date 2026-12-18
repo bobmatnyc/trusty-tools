@@ -88,7 +88,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaem
                     let hits: Vec<_> = rows
                         .iter()
                         .filter(|r| r.0 == palace)
-                        .map(|r| json!({"drawer_id": r.1, "content": r.3}))
+                        .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     Ok(json!({ "results": hits }))
                 }
