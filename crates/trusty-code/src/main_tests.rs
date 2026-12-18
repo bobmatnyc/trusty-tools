@@ -139,6 +139,8 @@ fn run_task_help_states_the_limits_of_micro_mode() {
         "can read any file the user can read",
         "can use the network",
         "ask a service outside the sandbox",
+        "check its config and hooks before you run git there",
+        "Build output must go inside the project",
         "permissions, ownership, attributes or timestamps",
         "kernel 6.2",
         "no trusty-mpm guard",
