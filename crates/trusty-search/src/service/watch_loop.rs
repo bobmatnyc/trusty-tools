@@ -26,10 +26,9 @@ use tokio::task::JoinHandle;
 
 use crate::core::file_events::FileEventKind;
 use crate::service::indexed_files::IndexedFiles;
-use crate::service::walker::{
-    path_in_skipped_dir, rel_path_is_credential, should_skip_path_with_caps,
-};
+use crate::service::walker::{rel_path_is_credential, should_skip_path_with_caps};
 use crate::service::watch_rescan::RescanFollowUp;
+use crate::service::watch_scope::event_in_skipped_dir;
 // #7434: which root a watch covers, and its slot in the index's root table.
 use crate::service::watch_roots::WatchedRoot;
 use crate::service::watcher::{FileWatcher, WatchEvent};
@@ -514,13 +513,15 @@ pub async fn handle_modified_in_root(
     // don't go stale. The per-mode `is_allowed_for_mode` filter still
     // gates the docs out of `mode=code` results, so this only widens
     // text-mode coverage.
-    if path_in_skipped_dir(path) || should_skip_path_with_caps(path, caps) {
+    // #13721: the skip-dir test is root-relative too, so an index rooted under
+    // `.claude/worktrees/<id>` is not skipped by its own path.
+    let rel = watcher_relative_path(watched.canonical(), watched.raw(), path);
+    if event_in_skipped_dir(path, Path::new(&rel)) || should_skip_path_with_caps(path, caps) {
         tracing::debug!(?path, "skip excluded file");
         return None;
     }
     // #10273: the credential rule is judged root-relative, as the walk does;
     // a hidden segment of the root itself must not count.
-    let rel = watcher_relative_path(watched.canonical(), watched.raw(), path);
     if Path::new(&rel).is_relative() && rel_path_is_credential(Path::new(&rel)) {
         tracing::debug!(?path, "skip credential path");
         return None;

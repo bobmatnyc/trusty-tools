@@ -1,0 +1,16 @@
+Fixed
+
+- The file watcher no longer asks the operating system for events under
+  directories that are never indexed. For each index root it now watches the
+  root's top-level directories one by one and skips `.claude`, `.git`,
+  `.worktrees`, `.venv`, `__pycache__`, `node_modules` and `target`; the root
+  level itself is polled every 2 s. On macOS this stops fseventsd from
+  carrying events for agent worktrees, build output and dependency trees. A
+  new top-level directory is picked up by the poll, and a reconcile covers the
+  moment its watch is added. Changes to files directly in the root now arrive
+  up to 2 s late (Refs #13721).
+- A save under an index rooted inside `.claude/worktrees/<id>` is indexed
+  again: the watcher judged excluded directory names against the whole path,
+  so the root's own `.claude` segment dropped every save. Watcher events under
+  a nested `.worktrees/` directory are now dropped; what a full reindex admits
+  is unchanged (Refs #13721).

@@ -9,7 +9,8 @@
 //! background thread; events are translated into [`WatchEvent`] and forwarded
 //! through an `UnboundedSender` so the consumer can `await` them in a tokio
 //! task. The debouncer is held inside the returned struct — dropping it stops
-//! the watcher cleanly.
+//! the watcher cleanly. The OS watches only the root's non-excluded top-level
+//! directories; a poll covers the root level (#13721, `service::split_watcher`).
 //!
 //! Test: `modified_event_emitted_within_one_second` and
 //! `removed_event_emitted_on_delete` below. Each re-saves a file in a
@@ -19,16 +20,17 @@
 //! (`Flag::Rescan`) handling is covered by
 //! `crate::service::watch_rescan_tests`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use notify::{Event, EventHandler, RecommendedWatcher, RecursiveMode, Watcher, WatcherKind};
+use notify::{Event, RecursiveMode, Watcher};
 use notify_debouncer_mini::{
     new_debouncer_opt, Config as DebouncerConfig, DebounceEventResult, Debouncer,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::service::split_watcher::SplitRootWatcher;
 use crate::service::watcher_start::{start_bounded, WATCHER_START_BOUND};
 
 /// Debounce window for filesystem change coalescing. Long enough to absorb
@@ -122,67 +124,33 @@ pub(crate) fn classify_debounced(path: PathBuf) -> WatchEvent {
     }
 }
 
-/// `notify` watcher that forwards every raw event through [`tag_rescan`] on its
-/// way to the debouncer.
+/// Filesystem watcher over one index root with a 500ms debounce window.
 ///
-/// Why: `notify_debouncer_mini` constructs its own watcher via the `T: Watcher`
-/// type parameter of `new_debouncer_opt` and never exposes the raw event
-/// stream, so wrapping the watcher is the only seam at which `Flag::Rescan` can
-/// be read. Delegating to `RecommendedWatcher` keeps exactly one OS watch per
-/// root — a second watcher would double this daemon's FSEvents streams.
-///
-/// What: a newtype over `RecommendedWatcher` whose `new` wraps the debouncer's
-/// own event handler; every other trait method delegates unchanged.
-struct RescanTapWatcher {
-    inner: RecommendedWatcher,
-}
-
-impl Watcher for RescanTapWatcher {
-    fn new<F: EventHandler>(mut handler: F, config: notify::Config) -> notify::Result<Self> {
-        let inner = RecommendedWatcher::new(
-            move |res: notify::Result<Event>| handler.handle_event(res.map(tag_rescan)),
-            config,
-        )?;
-        Ok(Self { inner })
-    }
-
-    fn watch(&mut self, path: &Path, recursive_mode: RecursiveMode) -> notify::Result<()> {
-        self.inner.watch(path, recursive_mode)
-    }
-
-    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
-        self.inner.unwatch(path)
-    }
-
-    fn configure(&mut self, option: notify::Config) -> notify::Result<bool> {
-        self.inner.configure(option)
-    }
-
-    fn kind() -> WatcherKind {
-        RecommendedWatcher::kind()
-    }
-}
-
-/// Recursive filesystem watcher with a 500ms debounce window.
-///
-/// Owns the underlying `Debouncer<RescanTapWatcher>` so that dropping the
-/// `FileWatcher` (or calling [`Self::stop`]) terminates the OS watch.
+/// Owns the underlying `Debouncer<SplitRootWatcher>` so that dropping the
+/// `FileWatcher` (or calling [`Self::stop`]) terminates the OS watch and the
+/// root-level poll.
 pub struct FileWatcher {
-    _debouncer: Debouncer<RescanTapWatcher>,
+    // #13721: was `RescanTapWatcher`; `SplitRootWatcher` keeps its rescan tap.
+    _debouncer: Debouncer<SplitRootWatcher>,
 }
 
 impl FileWatcher {
-    /// Begin watching `root_path` recursively, within a time bound.
+    /// Begin watching `root_path`, within a time bound.
     ///
     /// Why: `FSEventStreamStart` can block forever when fseventsd does not
-    /// answer; the caller must get control back (#9339).
-    /// What: each debounced event is mapped into a [`WatchEvent`] and pushed
-    /// to `tx`; a dropped receiver makes the send a no-op. The start itself
-    /// runs through `start_bounded` with `WATCHER_START_BOUND` (5 s): one that
+    /// answer; the caller must get control back (#9339). Excluded top-level
+    /// directories must never reach the OS (#13721).
+    /// What: the OS watches each non-excluded top-level directory of the root
+    /// recursively and a poll covers the root level (see
+    /// `service::split_watcher`). Each debounced event is mapped into a
+    /// [`WatchEvent`] and pushed to `tx`; a dropped receiver makes the send a
+    /// no-op. The start itself, every per-directory OS watch included, runs
+    /// through `start_bounded` with `WATCHER_START_BOUND` (5 s): one that
     /// outlives the bound returns an error, never a watcher, and the late
     /// watcher is shut down on its own thread when it arrives.
     /// Test: `a_root_whose_start_timed_out_is_not_reported_as_watched`,
-    /// `modified_event_emitted_within_one_second`.
+    /// `modified_event_emitted_within_one_second`,
+    /// `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`.
     pub fn start(root_path: PathBuf, tx: UnboundedSender<WatchEvent>) -> Result<Self> {
         // #9339: bound the start; an unanswered FSEventStreamStart is a
         // reported error, not a hang.
@@ -194,7 +162,7 @@ impl FileWatcher {
 
     /// The start itself; may block on fseventsd (#9339).
     fn start_unbounded(root_path: PathBuf, tx: UnboundedSender<WatchEvent>) -> Result<Self> {
-        let mut debouncer: Debouncer<RescanTapWatcher> = new_debouncer_opt(
+        let mut debouncer: Debouncer<SplitRootWatcher> = new_debouncer_opt(
             DebouncerConfig::default().with_timeout(Duration::from_millis(DEBOUNCE_MS)),
             move |res: DebounceEventResult| match res {
                 Ok(events) => {
@@ -210,9 +178,8 @@ impl FileWatcher {
         )
         .context("create notify debouncer")?;
 
-        debouncer
-            .watcher()
-            .watch(&root_path, RecursiveMode::Recursive)
+        // #13721: `SplitRootWatcher::watch` splits the root; the mode is unused.
+        Watcher::watch(debouncer.watcher(), &root_path, RecursiveMode::Recursive)
             .with_context(|| format!("watch path {}", root_path.display()))?;
 
         Ok(Self {

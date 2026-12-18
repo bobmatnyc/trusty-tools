@@ -147,7 +147,19 @@ an inline status tag. Source paths are cited where known.
 **FR-IDX-4 — File watching** ✅
 - *Vision:* Edits on disk update the index without a manual reindex.
 - *Current:* `notify` + `notify-debouncer-mini` (500 ms debounce) drive a watch
-  loop per index (`src/service/watcher.rs`, `watch_loop.rs`).
+  loop per index root (`src/service/watcher.rs`, `watch_loop.rs`). The
+  operating system watches each top-level directory of the root, recursively,
+  except `.claude`, `.git`, `.worktrees`, `.venv`, `__pycache__`,
+  `node_modules` and `target`, which it is never asked about. The root itself
+  is not handed to the operating system: a poll reads its direct entries every
+  2 s (`src/service/split_watcher.rs`, `watch_scope.rs`, #13721).
+- *Limits:* (a) A change to a file directly in the root, or a new top-level
+  directory, arrives up to 2 s late. (b) When a top-level directory appears or
+  disappears, the watch list changes and macOS recreates its event stream;
+  events in that moment are lost, so a full reconcile of the tree runs after
+  each change. (c) An excluded name below the top level (a `target/` inside a
+  crate) is still delivered by the operating system and dropped afterwards, as
+  before. File-name patterns (`exclude_globs`) are not applied at the watcher.
 - *Gap:* None material.
 
 ### 4.2 Lexical search — BM25 (`src/core/bm25.rs` → `trusty_common::bm25`, `src/service/grep.rs`)
