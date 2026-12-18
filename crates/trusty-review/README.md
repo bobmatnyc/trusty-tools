@@ -79,10 +79,15 @@ Homebrew provides:
 >   `--config` select it too), plus AWS credentials for that account. Ambient
 >   AWS credentials (`AWS_*`, `~/.aws`, an instance role) alone do not turn
 >   review on. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set
->   is honoured too.
+>   is a connector too, but name a Fireworks model for each role: the
+>   built-in role models are Bedrock ids.
 >
 > With a connector set, every role's default provider is that connector's:
-> an OpenRouter key alone moves every role to OpenRouter.
+> an OpenRouter key alone moves every role to OpenRouter. Under a connector
+> other than Bedrock, a run in which any role's model id would run on Bedrock
+> (a `us.` or `bedrock/` id) exits 1 naming each such role, unless that role
+> sets `provider = "bedrock"` itself; name a model the connector serves, or
+> set `TRUSTY_REVIEW_PROVIDER=bedrock`.
 >
 > `trusty-review status` prints the configured connector, or how to configure
 > one, and exits 1 when none is set.
