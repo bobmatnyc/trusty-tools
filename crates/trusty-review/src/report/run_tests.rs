@@ -539,6 +539,25 @@ fn preflight_rejects_a_blank_openrouter_key() {
     }
 }
 
+/// Why: #13701 — a report with no model connector must refuse before any
+/// provider is built; the manifest's explicit Bedrock still opts in.
+/// What: strips every connector from a loaded config and asserts the refusal
+/// names the status; then opts in through the explicit provider layer.
+/// Test: this test itself.
+#[test]
+fn report_preflight_refuses_without_a_connector() {
+    let mut config = ReviewConfig::load(None);
+    config.openrouter_api_key.clear();
+    config.role_models.explicit_provider = None;
+    let err = preflight_connector(&config).expect_err("no connector must refuse");
+    assert!(
+        format!("{err}").contains(crate::config::connector::NOT_CONFIGURED_MESSAGE),
+        "{err}"
+    );
+    config.role_models.explicit_provider = Some(Provider::Bedrock);
+    preflight_connector(&config).expect("explicit Bedrock opts in");
+}
+
 /// Why: #6135 — the report states which models ran, and that record starts
 /// here. All three roles are resolved, not only the reviewer the synthesis pass
 /// builds, so the manifest's whole declared selection is attributed.

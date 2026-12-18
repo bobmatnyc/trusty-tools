@@ -189,6 +189,8 @@ fn step_kind_table_matches_the_alert_calls_in_src() -> TestResult {
 fn shared_kinds_are_unattributed() {
     assert_eq!(attribute("reminder"), Attribution::Unattributed);
     assert_eq!(attribute("ledger_shim"), Attribution::Unattributed);
+    // #11826: the headline excludes ctxwatch; the step gate does too.
+    assert_eq!(attribute("ctxwatch"), Attribution::Unattributed);
     assert_eq!(
         attribute("session_exited"),
         Attribution::Step("exited_step")

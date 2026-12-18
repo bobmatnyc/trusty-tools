@@ -31,9 +31,11 @@ use super::platform::{TARGET_LINUX_ARM64, TARGET_LINUX_X86_64};
 /// Crates whose native `x86_64-unknown-linux-gnu` asset bundles ONNX Runtime and
 /// therefore carries a high glibc floor.
 ///
-/// Why: Only these crates ship a portable `x86_64-linux-al2023` fallback asset;
-/// every other crate's Linux asset is a glibc-2.17-baseline zigbuild (issue
-/// #2037) that runs everywhere, so it needs no glibc-aware routing.
+/// Why: Only these crates ship a portable `x86_64-linux-al2023` fallback asset.
+/// Most other crates' Linux assets are glibc-2.17-baseline zigbuilds (issue
+/// #2037), but not all: #13712: trusty-memory and trusty-summarizer bundle ORT,
+/// build natively on ubuntu-24.04 and need glibc 2.38/2.39 with no fallback
+/// asset. `glibc_need` refuses such an asset on an older host before install.
 ///
 /// Why (#13712): trusty-memory and trusty-summarizer bundle the same prebuilt
 /// ORT archive, so their native Linux assets carry the 2.39 floor too and

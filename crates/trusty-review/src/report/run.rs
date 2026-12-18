@@ -146,6 +146,9 @@ pub async fn run_report(config_path: Option<&Path>, req: &ReportRequest) -> Resu
         .with_context(|| format!("failed to load manifest {}", req.manifest.display()))?;
     let declared = manifest.inference.as_ref().map(|i| i.as_role_layer());
     let config = ReviewConfig::from_env_and_manifest(config_path, None, declared.as_ref());
+    // #13701: no model connector, no report — before attribution, any walk and
+    // any provider. The manifest's `[inference].provider` counts as explicit.
+    preflight_connector(&config)?;
     let attribution = resolve_attribution(
         &config,
         match &declared {
@@ -590,6 +593,19 @@ fn preflight_inference_credential(config: &ReviewConfig) -> Result<()> {
     // credential for the provider the resolution landed on.
     let (provider, _) = resolve_provider_and_model(&role.model, &role.provider)?;
     credential_rule(provider, &config.openrouter_api_key)
+}
+
+/// Refuse the report when no model connector is configured (#13701).
+///
+/// Why: a report runs inference; with no connector it must not reach any
+/// provider, and the ambient AWS chain is not a connector.
+/// What: `Err` carrying `NOT_CONFIGURED_MESSAGE` when none resolves.
+/// Test: `run_tests::report_preflight_refuses_without_a_connector`.
+fn preflight_connector(config: &ReviewConfig) -> Result<()> {
+    config
+        .require_connector(None)
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }
 
 /// Resolve every role and record what will run (#6135).

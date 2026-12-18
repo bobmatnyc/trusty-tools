@@ -607,6 +607,8 @@ impl AgentLoop {
         perf: &mut PerfCollector,
     ) -> Result<AgentOutput, AgentLoopError> {
         let schemas = self.tool_definitions();
+        // #13698: the compaction note names only tools this run registered.
+        transcript.sync_registered_tools(&self.registry);
         // #8238: latched by `final_message::nudge_once` — see its docs for why
         // the ask for a closing message is one-shot.
         let mut nudged = false;

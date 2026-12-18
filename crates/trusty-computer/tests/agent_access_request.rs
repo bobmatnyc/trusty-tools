@@ -6,10 +6,11 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use common::dialog::Answer;
+use common::dialog::{Answer, Hold};
 use common::rig::{BUNDLE, Conn, Rig, WINDOW, call, pid};
 use serde_json::{Value, json};
 use trusty_computer::consent::{
@@ -319,13 +320,14 @@ fn agent_request_cannot_widen_the_operator_grant() {
 
 #[test]
 fn lockout_or_a_second_request_during_the_dialog_grants_nothing() {
-    let rig = Rig::new();
+    // #13718: the dialog is held open until the lockout lands, not slept past.
+    let rig = Rig::with_dialog_timeout(Duration::from_secs(30));
     let before = grant_count(&rig);
-    // The fake answers Allow after 300 ms, inside the rig's 500 ms timeout.
-    rig.dialog.set(Answer::Hang(Duration::from_millis(300)));
+    let hold = Hold::new();
+    rig.dialog.set(Answer::Hold(Arc::clone(&hold)));
     let agent = rig.server.agent.clone();
     let first = thread::spawn(move || Conn::open(&agent).send(&request(json!({}))));
-    thread::sleep(Duration::from_millis(100));
+    hold.wait_entered();
     let second = Conn::open(&rig.server.agent).send(&request(json!({})));
     assert_eq!(second["code"], "request_pending", "{second}");
     assert_eq!(
@@ -334,6 +336,7 @@ fn lockout_or_a_second_request_during_the_dialog_grants_nothing() {
         "the rig's grant dialog and one request"
     );
     assert_eq!(rig.op(&json!({"op": "lockout"}))["ok"], true);
+    hold.release();
     let first: Value = first.join().expect("request thread");
     assert_eq!(first["code"], "locked_out", "{first}");
     assert!(

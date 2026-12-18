@@ -1,0 +1,62 @@
+Internet Engineering Task Force (IETF)                     D. Hardt, Ed.
+Request for Comments: 6749                                     Microsoft
+Obsoletes: 5849                                             October 2012
+Category: Standards Track
+ISSN: 2070-1721
+
+
+                 The OAuth 2.0 Authorization Framework
+
+Abstract
+
+   The OAuth 2.0 authorization framework enables a third-party
+   application to obtain limited access to an HTTP service, either on
+   behalf of a resource owner by orchestrating an approval interaction
+   between the resource owner and the HTTP service, or by allowing the
+   third-party application to obtain access on its own behalf.  This
+   specification replaces and obsoletes the OAuth 1.0 protocol described
+   in RFC 5849.
+
+Status of This Memo
+
+   This is an Internet Standards Track document.
+
+   This document is a product of the Internet Engineering Task Force
+   (IETF).  It represents the consensus of the IETF community.  It has
+   received public review and has been approved for publication by the
+   Internet Engineering Steering Group (IESG).  Further information on
+   Internet Standards is available in Section 2 of RFC 5741.
+
+   Information about the current status of this document, any errata,
+   and how to provide feedback on it may be obtained at
+   http://www.rfc-editor.org/info/rfc6749.
+
+Copyright Notice
+[...]
+
+
+Appendix C.  Acknowledgements
+
+   The initial OAuth 2.0 protocol specification was edited by David
+   Recordon, based on two previous publications: the OAuth 1.0 community
+   specification [RFC5849], and OAuth WRAP (OAuth Web Resource
+   Authorization Profiles) [OAuth-WRAP].  Eran Hammer then edited many
+   of the intermediate drafts that evolved into this RFC.  The Security
+   Considerations section was drafted by Torsten Lodderstedt, Mark
+   McGloin, Phil Hunt, Anthony Nadalin, and John Bradley.  The section
+   on use of the "application/x-www-form-urlencoded" media type was
+   drafted by Julian Reschke.  The ABNF section was drafted by Michael
+   B. Jones.
+
+   The OAuth 1.0 community specification was edited by Eran Hammer and
+   authored by Mark Atwood, Dirk Balfanz, Darren Bounds, Richard M.
+   Conlan, Blaine Cook, Leah Culver, Breno de Medeiros, Brian Eaton,
+   Kellan Elliott-McCrea, Larry Halff, Eran Hammer, Ben Laurie, Chris
+   Messina, John Panzer, Sam Quigley, David Recordon, Eran Sandler,
+   Jonathan Sergent, Todd Sieling, Brian Slesinsky, and Andy Smith.
+
+   The OAuth WRAP specification was edited by Dick Hardt and authored by
+   Brian Eaton, Yaron Y. Goland, Dick Hardt, and Allen Tom.
+
+   This specification is the work of the OAuth Working Group, which
+   includes dozens of active and dedicated participants.  In particular,

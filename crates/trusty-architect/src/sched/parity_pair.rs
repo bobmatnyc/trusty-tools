@@ -48,7 +48,7 @@ pub fn same_identity(a: &EventKey, b: &EventKey) -> bool {
 }
 
 /// True for `token_watch.py`'s fallback label `<project>:<first 8 hex of sid>`.
-fn is_fallback_label(session: &str) -> bool {
+pub fn is_fallback_label(session: &str) -> bool {
     session.rsplit_once(':').is_some_and(|(project, sid)| {
         !project.is_empty()
             && sid.len() == 8

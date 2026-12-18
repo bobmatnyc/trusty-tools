@@ -85,6 +85,11 @@ pub struct RoleModels {
     /// #10757: set when the config file declares `[models] authorized` but it
     /// cannot be parsed and no env list overrides it; `compare` must refuse.
     pub authorized_models_error: Option<AuthorizedModelsError>,
+    /// The first parseable provider an explicit layer named — `--provider`,
+    /// manifest, `TRUSTY_REVIEW_PROVIDER`, or any `[models.*].provider`.
+    /// `None` when every role took the built-in default. #13701: only an
+    /// explicit `bedrock` here turns the Bedrock connector on.
+    pub explicit_provider: Option<Provider>,
 }
 
 /// A `[models] authorized` key that is present but unparseable (#10757).
@@ -160,6 +165,32 @@ impl RoleModels {
         file_models: Option<&FileModels>,
     ) -> Self {
         let manifest_provider = manifest.and_then(|m| m.provider.as_deref());
+        let explicit_provider = [
+            cli_overrides.and_then(|c| c.provider.as_deref()),
+            manifest_provider,
+            env.provider.as_deref(),
+            file_models
+                .and_then(|f| f.reviewer.as_ref())
+                .and_then(|r| r.provider.as_deref()),
+            file_models
+                .and_then(|f| f.verifier.as_ref())
+                .and_then(|r| r.provider.as_deref()),
+            file_models
+                .and_then(|f| f.summarizer.as_ref())
+                .and_then(|r| r.provider.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|s| s.parse::<Provider>().ok());
+        // #13701: every role's built-in provider is the connector's provider, so
+        // a role reaches Bedrock only when Bedrock is the connector or that role
+        // names it. With no connector, Bedrock is a placeholder never built.
+        let default_provider = super::connector::connector_from(
+            explicit_provider.as_ref(),
+            env.openrouter_key_present,
+            env.fireworks_key_present,
+        )
+        .map_or(Provider::Bedrock, super::connector::Connector::provider);
         let reviewer = resolve_role(
             cli_overrides.and_then(|c| c.reviewer_model.as_deref()),
             cli_overrides.and_then(|c| c.provider.as_deref()),
@@ -170,7 +201,7 @@ impl RoleModels {
             file_models.and_then(|f| f.reviewer.as_ref()),
             |p| ModelTier::Analysis.resolve(p.provider_id()),
             crate::llm::models::DEFAULT_REVIEWER_MODEL,
-            Provider::Bedrock,
+            default_provider.clone(),
             0.3,
             4096,
         );
@@ -194,7 +225,7 @@ impl RoleModels {
             // #11527: a different model family from the reviewer, not the tier.
             cross_family_verifier_default,
             crate::llm::models::DEFAULT_VERIFIER_MODEL,
-            Provider::Bedrock,
+            default_provider.clone(),
             1.0,
             128,
         );
@@ -208,7 +239,7 @@ impl RoleModels {
             file_models.and_then(|f| f.summarizer.as_ref()),
             |p| ModelTier::Classification.resolve(p.provider_id()),
             crate::llm::models::DEFAULT_SUMMARIZER_MODEL,
-            Provider::Bedrock,
+            default_provider,
             0.0,
             4096,
         );
@@ -227,6 +258,7 @@ impl RoleModels {
                 file_models,
             ),
             authorized_models_error: None,
+            explicit_provider,
         };
         // #11527: surface a reviewer/verifier pair that shares one model.
         if let Some(message) = roles.same_model_warning() {
@@ -308,6 +340,12 @@ pub struct RoleEnv {
     pub provider: Option<String>,
     /// `TRUSTY_REVIEW_AUTHORIZED_MODELS` — comma-separated slugs (#10757).
     pub authorized_models: Option<String>,
+    /// #13701: `OPENROUTER_API_KEY` is set and non-blank. Makes OpenRouter the
+    /// built-in provider; the key itself is never held here.
+    pub openrouter_key_present: bool,
+    /// #13701: `FIREWORKS_API_KEY` is set and non-blank; with an explicit
+    /// `fireworks` it makes Fireworks every role's built-in provider.
+    pub fireworks_key_present: bool,
 }
 
 /// Per-role model ids a report manifest declares (#6135).
@@ -347,6 +385,10 @@ impl RoleEnv {
             summarizer_model: std::env::var("TRUSTY_REVIEW_SUMMARIZER_MODEL").ok(),
             provider: std::env::var("TRUSTY_REVIEW_PROVIDER").ok(),
             authorized_models: std::env::var("TRUSTY_REVIEW_AUTHORIZED_MODELS").ok(),
+            openrouter_key_present: std::env::var(trusty_common::env_vars::ENV_OPENROUTER_API_KEY)
+                .is_ok_and(|k| !k.trim().is_empty()),
+            fireworks_key_present: std::env::var("FIREWORKS_API_KEY")
+                .is_ok_and(|k| !k.trim().is_empty()),
         }
     }
 }

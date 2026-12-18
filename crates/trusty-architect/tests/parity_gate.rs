@@ -264,12 +264,14 @@ fn quiet_dream() -> (Vec<ShadowRecord>, Vec<LiveAlert>) {
 
 /// The steps with no A row, with their reasons, as the no gate evidence
 /// list prints them (#12301).
-const NO_ROW: [&str; 2] = ["reminder", "run_dashboard_updates"];
+const NO_ROW: [&str; 3] = ["reminder", "ctx_watch", "run_dashboard_updates"];
 
 /// One step of the no gate evidence list with its reason.
 fn no_gate(step: &str) -> String {
     match step {
         "reminder" => "reminder (alert kind reminder unattributed, no B row)".to_owned(),
+        // #11826: ctxwatch is unattributed like the headline's exclusion.
+        "ctx_watch" => "ctx_watch (alert kind ctxwatch unattributed, no B row)".to_owned(),
         "run_dashboard_updates" => "run_dashboard_updates (no alert kind, no B row)".to_owned(),
         s => format!("{s} (A row under 120 compared, no B row)"),
     }
@@ -382,9 +384,10 @@ fn gate_line_names_the_no_gate_evidence_steps() -> TestResult {
     let text = parity::render_with(&rep, &th(20));
     assert!(
         text.contains("step gate (#12301): PASS")
+            // #11826 R3: ctx_watch is unattributed, so it is listed too.
             && text.contains(&lists(
                 &[],
-                &["share_request", "reminder", "run_dashboard_updates"]
+                &["share_request", "reminder", "ctx_watch", "run_dashboard_updates"]
             )),
         "{text}"
     );
@@ -420,10 +423,18 @@ fn differed_cycle_in_a_no_gate_evidence_step_fails_the_gate() -> TestResult {
     assert!(!rep.passes(&th(20)));
     let text = parity::render_with(&rep, &th(20));
     assert!(
-        text.contains("step gate (#12301): FAIL, 1 of 12 per-step rows fail")
+        text.contains("step gate (#12301): FAIL, 1 of 11 per-step rows fail")
             && text.contains(&format!(
                 ": A alerts share_request; {}",
-                lists(&[], &["share_request", "reminder", "run_dashboard_updates"])
+                lists(
+                    &[],
+                    &[
+                        "share_request",
+                        "reminder",
+                        "ctx_watch",
+                        "run_dashboard_updates"
+                    ]
+                )
             )),
         "{text}"
     );
