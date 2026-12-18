@@ -329,6 +329,8 @@ pub fn eval_config(verifier_model: &str) -> ReviewConfig {
             reviewer_max_tokens_configured: None,
             authorized_models: Vec::new(),
             authorized_models_error: None,
+            // #13701: the eval harness selects Bedrock explicitly.
+            explicit_provider: Some(Provider::Bedrock),
         },
         github_app_id: None,
         github_app_private_key: None,

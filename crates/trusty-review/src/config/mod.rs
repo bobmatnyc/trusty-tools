@@ -13,6 +13,10 @@
 //! Test: `RoleModels` precedence resolution is covered by unit tests in this
 //! module; `ReviewConfig` env-loading is covered by `test_config_from_env`.
 
+// #13701: review is off until the user configures a model connector.
+pub mod connector;
+#[cfg(test)]
+mod connector_tests;
 pub mod constants;
 pub mod context;
 pub mod index_resolver;
@@ -42,6 +46,7 @@ pub use index_resolver::{
 };
 pub use mapreduce::{DiffStats, MapMode, MapReduceConfig, ReviewPath, select_review_mode};
 
+pub use connector::{Connector, NotConfigured};
 pub use context::{ContextConfig, ContextFileConfig, InvocationSurface};
 pub use repo_config::find_repo_config_path;
 pub use review_template::ReviewFileConfig;

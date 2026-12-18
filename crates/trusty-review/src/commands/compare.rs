@@ -67,7 +67,8 @@ pub struct CompareArgs {
     #[arg(long, value_name = "REF", requires = "base")]
     pub head: Option<String>,
 
-    /// Provider backend for bare model ids: `bedrock` (default) or `openrouter`.
+    /// Provider backend for bare model ids: `bedrock` or `openrouter`. `bedrock`
+    /// is the explicit Bedrock opt-in (#13701).
     #[arg(long, value_name = "PROVIDER")]
     pub provider: Option<String>,
 

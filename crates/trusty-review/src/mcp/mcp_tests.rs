@@ -497,3 +497,58 @@ async fn stdio_serve_tools_list_returns_three_tools() {
         "serve --stdio tools/list must return 4 tools (review_pr, review_diff, review_health, console_metrics)"
     );
 }
+
+/// AC3 (#13701): a registered but unconfigured server makes zero provider
+/// requests, still answers `initialize`, and every review tool returns the
+/// same not-configured error.
+///
+/// Why: with no model connector the background build — the provider factory
+/// and the verifier liveness call inside it — must never run.
+/// What: strips every connector from a loaded config, hands
+/// `build_if_configured` a factory that counts its calls, feeds the outcome to
+/// the deferred dispatcher, and calls `initialize` plus the three tools.
+/// Test: this test; no network.
+#[tokio::test]
+async fn unconfigured_server_makes_zero_provider_requests() {
+    use crate::config::connector::{NOT_CONFIGURED_MESSAGE, build_if_configured};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut config = ReviewConfig::load(None);
+    config.openrouter_api_key.clear();
+    config.role_models.explicit_provider = None;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let built = build_if_configured(config, move |_config, _connector| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        async move { Err::<AppState, anyhow::Error>(anyhow::anyhow!("factory reached")) }
+    })
+    .await;
+    let reason = built.err().expect("no connector must refuse the build");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "provider factory was reached"
+    );
+    assert_eq!(reason, NOT_CONFIGURED_MESSAGE);
+
+    let (tx, rx) = tokio::sync::watch::channel::<DeferredStateValue>(None);
+    tx.send(Some(Err(reason))).unwrap();
+
+    let init = dispatch_deferred(make_req("initialize", json!({})), rx.clone()).await;
+    assert!(
+        init.result.is_some(),
+        "initialize must answer with no connector"
+    );
+
+    for tool in ["review_pr", "review_diff", "review_health"] {
+        let params = json!({ "name": tool, "arguments": {} });
+        let resp = dispatch_deferred(make_req("tools/call", params), rx.clone()).await;
+        let err = resp.error.expect("an unconfigured tool call must error");
+        assert!(
+            err.message.contains(NOT_CONFIGURED_MESSAGE),
+            "{tool} must return the not-configured status, got: {}",
+            err.message
+        );
+    }
+}

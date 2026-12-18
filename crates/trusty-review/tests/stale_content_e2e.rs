@@ -48,6 +48,9 @@ fn run_at(home: &Path, cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> Outp
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("AWS_EC2_METADATA_DISABLED", "true")
+        // #13701: review is off without a connector, and that gate runs before
+        // the content check. Opt in to Bedrock so these cases reach the check.
+        .env("TRUSTY_REVIEW_PROVIDER", "bedrock")
         // Tracing off, as a REPL or a quiet wrapper would set it: the remedy
         // must not depend on a log line.
         .env("RUST_LOG", "off")
