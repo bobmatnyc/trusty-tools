@@ -16,14 +16,20 @@
 //! are lost. Both watchers feed the debouncer's one handler. For the same
 //! reason `watch` sends one rescan sentinel once the start has armed its
 //! children: an edit under a child armed early is lost while later children
-//! are armed.
+//! are armed. A removal the OS reports for an armed top-level directory is
+//! noted, and the next poll event re-arms that directory, because inotify
+//! drops its watch with the deleted directory and a recreated one is unwatched.
+//! A re-arm that fails is logged at warn and still sends the rescan sentinel.
 //! Test: `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
 //! `root_level_edit_arrives_through_the_poll`,
 //! `a_new_top_level_directory_is_rearmed_and_rescanned`,
 //! `a_new_excluded_top_level_directory_is_not_armed`,
 //! `a_root_inside_claude_worktrees_is_watched_and_indexed`,
 //! `a_start_sends_one_rescan_with_no_file_change`,
-//! `a_file_written_before_start_is_indexed_by_the_start_rescan`.
+//! `a_file_written_before_start_is_indexed_by_the_start_rescan`,
+//! `a_recreated_top_level_directory_is_rearmed`,
+//! `only_a_removed_top_level_path_is_noted`,
+//! `a_failed_rearm_rescans_and_stays_unarmed`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -51,6 +57,21 @@ struct OsArm {
     armed: HashSet<PathBuf>,
 }
 
+/// Top-level directories the OS half reported removed, waiting for the poll
+/// thread to re-arm them (#13721).
+///
+/// Why: the OS callback cannot re-arm. A `watch` from it blocks on its own
+/// thread, and the `os` mutex is held by the poll thread while that thread
+/// waits on the OS thread. This set has its own mutex, held only for a set
+/// operation and never across a call into `notify`, so the OS callback can
+/// take it without a lock cycle.
+/// What: `root` mirrors `OsArm::root`; `removed` holds direct children of it.
+#[derive(Default)]
+struct TopRemovals {
+    root: Option<PathBuf>,
+    removed: HashSet<PathBuf>,
+}
+
 /// A watcher that watches a root's non-excluded top-level children through the
 /// OS and polls the root level itself (#13721).
 ///
@@ -65,6 +86,8 @@ pub(crate) struct SplitRootWatcher {
     // Declared first so it drops first: the poll stops before the OS half goes.
     poll: PollWatcher,
     os: Arc<Mutex<OsArm>>,
+    /// #13721: removals of top-level directories the OS half reported.
+    removals: Arc<Mutex<TopRemovals>>,
     /// Set when teardown starts; a re-arm already running checks it.
     closed: Arc<AtomicBool>,
     /// #13721: sends the rescan sentinel through the debouncer's handler.
@@ -83,8 +106,16 @@ impl Watcher for SplitRootWatcher {
         // #13721: `watch` signals the end of the start through this.
         let start_handler = Arc::clone(&handler);
         let rescan: Box<dyn Fn() + Send + Sync> = Box::new(move || send_rescan(&start_handler));
+        let removals = Arc::new(Mutex::new(TopRemovals::default()));
+        let os_removals = Arc::clone(&removals);
         let watcher = RecommendedWatcher::new(
-            move |res: notify::Result<Event>| lock(&os_handler).handle_event(res.map(tag_rescan)),
+            move |res: notify::Result<Event>| {
+                // #13721: note a removed top-level directory for the poll's re-arm.
+                if let Ok(event) = &res {
+                    note_top_level_removal(&os_removals, event);
+                }
+                lock(&os_handler).handle_event(res.map(tag_rescan))
+            },
             config,
         )?;
         let os = Arc::new(Mutex::new(OsArm {
@@ -95,13 +126,17 @@ impl Watcher for SplitRootWatcher {
         let closed = Arc::new(AtomicBool::new(false));
         let poll_os = Arc::downgrade(&os);
         let poll_closed = Arc::clone(&closed);
+        let poll_removals = Arc::clone(&removals);
         let poll = PollWatcher::new(
-            move |res: notify::Result<Event>| on_poll_event(&poll_os, &poll_closed, &handler, res),
+            move |res: notify::Result<Event>| {
+                on_poll_event(&poll_os, &poll_closed, &poll_removals, &handler, res)
+            },
             notify::Config::default().with_poll_interval(ROOT_POLL_INTERVAL),
         )?;
         Ok(Self {
             poll,
             os,
+            removals,
             closed,
             rescan,
         })
@@ -131,6 +166,8 @@ impl Watcher for SplitRootWatcher {
         self.poll.watch(&root, RecursiveMode::NonRecursive)?;
         let children =
             os_watch_list(&root).map_err(|e| notify::Error::io(e).add_path(root.clone()))?;
+        // #13721: before any child is armed, so a removal during the start is noted.
+        lock(&self.removals).root = Some(root.clone());
         let mut guard = lock(&self.os);
         let arm = &mut *guard;
         arm.root = Some(root);
@@ -168,6 +205,8 @@ impl Watcher for SplitRootWatcher {
             }
             arm.root = None;
         }
+        // #13721: nothing is left to re-arm.
+        *lock(&self.removals) = TopRemovals::default();
         self.poll.unwatch(&root)
     }
 
@@ -197,10 +236,14 @@ impl Drop for SplitRootWatcher {
 /// unreadable or dangling top-level entry) recurs on every scan, so it is
 /// logged at debug rather than sent on as a watcher warning. Never called with
 /// `handler` held: the OS backend's thread takes `handler` to deliver, and a
-/// re-arm waits on that thread.
+/// re-arm waits on that thread. #13721: every poll event, the root's own entry
+/// included, first re-arms the top-level directories the OS half reported
+/// removed (`rearm_removed`); `removals` is released before any call into
+/// `notify`.
 fn on_poll_event<F: EventHandler>(
     os: &Weak<Mutex<OsArm>>,
     closed: &AtomicBool,
+    removals: &Mutex<TopRemovals>,
     handler: &Mutex<F>,
     res: notify::Result<Event>,
 ) {
@@ -219,6 +262,11 @@ fn on_poll_event<F: EventHandler>(
             return;
         }
         let arm = &mut *guard;
+        // #13721: take the set and release its lock before re-arming.
+        let removed = std::mem::take(&mut lock(removals).removed);
+        for child in &removed {
+            changed |= rearm_removed(arm, child);
+        }
         if let Some(root) = arm.root.clone() {
             event.paths.retain(|path| {
                 // The root's own entry only reports its directory mtime.
@@ -254,22 +302,54 @@ fn send_rescan<F: EventHandler>(handler: &Mutex<F>) {
     lock(handler).handle_event(Ok(rescan));
 }
 
+/// Note the top-level directories a removal event from the OS half names
+/// (#13721).
+///
+/// Why: inotify drops its watch when the watched directory is deleted, so a
+/// directory recreated under the same name is unwatched while still recorded
+/// as armed. The removal event is the one signal that this happened.
+/// What: runs on the OS backend's thread. For an `EventKind::Remove` event,
+/// records each path whose parent is the root in `removals`. Takes only the
+/// `removals` mutex, never `os`.
+/// Test: `only_a_removed_top_level_path_is_noted`.
+fn note_top_level_removal(removals: &Mutex<TopRemovals>, event: &Event) {
+    if !matches!(event.kind, EventKind::Remove(_)) {
+        return;
+    }
+    let mut guard = lock(removals);
+    let TopRemovals { root, removed } = &mut *guard;
+    let Some(root) = root.as_deref() else { return };
+    for path in &event.paths {
+        if path.parent() == Some(root) {
+            removed.insert(path.clone());
+        }
+    }
+}
+
+/// Re-arm one top-level directory the OS half reported removed (#13721);
+/// report whether a rescan is needed.
+///
+/// What: a directory still recorded as armed is unwatched (inotify already
+/// dropped it; FSEvents still holds the path) and forgotten, then
+/// `sync_child` arms it again if it exists. A rescan is needed when it was
+/// armed or a re-arm was attempted.
+/// Test: `a_recreated_top_level_directory_is_rearmed`.
+fn rearm_removed(arm: &mut OsArm, child: &Path) -> bool {
+    let was_armed = arm.armed.remove(child);
+    if was_armed {
+        let _ = arm.watcher.unwatch(child);
+    }
+    sync_child(arm, child) || was_armed
+}
+
 /// Bring one top-level child's OS watch in line with the disk; report whether
-/// the OS watch list changed.
+/// a rescan is needed (the OS watch list changed, or a re-arm failed).
 fn sync_child(arm: &mut OsArm, child: &Path) -> bool {
     let wanted = is_os_watchable(child);
     let armed = arm.armed.contains(child);
     if wanted && !armed {
-        match arm.watcher.watch(child, RecursiveMode::Recursive) {
-            Ok(()) => {
-                arm.armed.insert(child.to_path_buf());
-                true
-            }
-            Err(err) => {
-                tracing::debug!(?err, ?child, "re-arm of a new top-level directory failed");
-                false
-            }
-        }
+        let result = arm.watcher.watch(child, RecursiveMode::Recursive);
+        record_rearm(&mut arm.armed, child, result)
     } else if !wanted && armed {
         // A failed unwatch means the backend already dropped it (inotify does
         // on delete); the stream was still recreated on FSEvents.
@@ -279,6 +359,32 @@ fn sync_child(arm: &mut OsArm, child: &Path) -> bool {
     } else {
         false
     }
+}
+
+/// Record the result of arming one top-level directory after the start;
+/// report whether a rescan is needed, which is always (#13721).
+///
+/// Why: a failed re-arm used to be logged at debug and sent no rescan, so the
+/// directory's files were never indexed live and nothing said why.
+/// What: `Ok` records `child` as armed. `Err` is logged at warn with the
+/// directory and the error, and `child` is left unrecorded, so the next poll
+/// event for it tries again. Either way the caller sends one rescan, so the
+/// reconcile indexes what is on disk.
+/// Test: `a_failed_rearm_rescans_and_stays_unarmed`.
+fn record_rearm(armed: &mut HashSet<PathBuf>, child: &Path, result: notify::Result<()>) -> bool {
+    match result {
+        Ok(()) => {
+            armed.insert(child.to_path_buf());
+        }
+        Err(err) => {
+            tracing::warn!(
+                dir = %child.display(),
+                error = %err,
+                "could not watch a top-level directory; a later poll event for it retries"
+            );
+        }
+    }
+    true
 }
 
 #[cfg(test)]

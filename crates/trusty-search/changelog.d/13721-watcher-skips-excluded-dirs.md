@@ -17,3 +17,8 @@ Fixed
   so the root's own `.claude` segment dropped every save. Watcher events under
   a nested `.worktrees/` directory are now dropped; what a full reindex admits
   is unchanged (Refs #13721).
+- On Linux, a watched top-level directory that is deleted and recreated (a
+  branch switch, `rm -rf d && mkdir d`) is watched again at the next
+  root-level poll, followed by one reconcile. A top-level directory that
+  cannot be watched is now logged as a warning and still reconciled, and the
+  watch is retried later (Refs #13721).

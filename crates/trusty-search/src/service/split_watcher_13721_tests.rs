@@ -298,23 +298,31 @@ async fn a_new_excluded_top_level_directory_is_not_armed() {
     );
 }
 
-/// Why: criterion 2 end to end — an index rooted at `.claude/worktrees/<id>`
-/// is watched, and the watch loop indexes its saves rather than dropping them
-/// on the root's own path.
-/// What: a watch loop over `<tmp>/.claude/worktrees/x`; re-saving `src/a.rs`
-/// lands it in the index.
-/// Test: this test.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_root_inside_claude_worktrees_is_watched_and_indexed() {
-    let (_dir, base) = canonical_tempdir();
-    let root = base.join(".claude").join("worktrees").join("x");
+/// Whether `rel` is in `indexer`'s indexed file set.
+async fn is_indexed(indexer: &Arc<RwLock<CodeIndexer>>, rel: &str) -> bool {
+    let files = indexer.read().await.indexed_file_set().await;
+    files.is_ok_and(|files| files.iter().any(|f| f == rel))
+}
+
+/// Run a watch loop over `root` and require that a file written after the
+/// start reconcile has finished is indexed (#13721).
+///
+/// Why: the start rescan reconciles the root once, so a file written right
+/// after the start can be indexed by that walk with no watcher event at all.
+/// What: `src/early.rs` is written before the start. The start rescan's
+/// reconcile walks the root into a list before it indexes anything, so once
+/// `src/early.rs` is indexed that walk can no longer see a new file. The start
+/// sends one rescan and nothing here changes a top-level entry, so no later
+/// rescan follows. Only then is `src/late.rs` written, re-saved once per
+/// debounce window; it is indexed only if the watcher delivers its event.
+async fn assert_a_save_after_start_is_indexed(root: &Path, name: &str) {
     fs::create_dir_all(root.join("src")).expect("src");
-    let name = "claude-worktree-watch-13721";
-    let indexer = Arc::new(RwLock::new(CodeIndexer::new(name, root.clone())));
+    fs::write(root.join("src").join("early.rs"), "fn early() {}\n").expect("early");
+    let indexer = Arc::new(RwLock::new(CodeIndexer::new(name, root.to_path_buf())));
     let tracker = IndexedFiles::new();
     let _task = start_until_ready("watch loop", || {
         spawn_watch_loop(
-            &root,
+            root,
             IndexId::new(name),
             Arc::clone(&indexer),
             tracker.clone(),
@@ -322,27 +330,59 @@ async fn a_root_inside_claude_worktrees_is_watched_and_indexed() {
         )
     });
 
-    let file = root.join("src").join("a.rs");
-    let indexed = {
+    let reconciled = {
         let indexer = Arc::clone(&indexer);
-        await_watch_condition(
-            |generation| {
-                fs::write(&file, format!("fn a_{generation}() {{}}\n")).expect("write");
-            },
+        await_watch_condition_within(
+            START_RESCAN_BUDGET,
+            |_| {},
             move || {
                 let indexer = Arc::clone(&indexer);
-                async move {
-                    let files = indexer.read().await.indexed_file_set().await;
-                    files.is_ok_and(|files| files.iter().any(|f| f == "src/a.rs"))
-                }
+                async move { is_indexed(&indexer, "src/early.rs").await }
             },
         )
         .await
     };
-    assert!(
-        indexed,
-        "a save under a root inside .claude/worktrees was not indexed"
-    );
+    assert!(reconciled, "the start reconcile did not finish for {name}");
+
+    let file = root.join("src").join("late.rs");
+    let indexed = {
+        let indexer = Arc::clone(&indexer);
+        await_watch_condition(
+            |generation| {
+                fs::write(&file, format!("fn late_{generation}() {{}}\n")).expect("write");
+            },
+            move || {
+                let indexer = Arc::clone(&indexer);
+                async move { is_indexed(&indexer, "src/late.rs").await }
+            },
+        )
+        .await
+    };
+    assert!(indexed, "a save after the start was not indexed for {name}");
+}
+
+/// Why: criterion 2 end to end — an index rooted at `.claude/worktrees/<id>`
+/// is watched, and the watch loop indexes its saves rather than dropping them
+/// on the root's own path.
+/// What: a watch loop over `<tmp>/.claude/worktrees/x`; a save made after the
+/// start reconcile finished is indexed (`assert_a_save_after_start_is_indexed`).
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_root_inside_claude_worktrees_is_watched_and_indexed() {
+    let (_dir, base) = canonical_tempdir();
+    let root = base.join(".claude").join("worktrees").join("x");
+    assert_a_save_after_start_is_indexed(&root, "claude-worktree-watch-13721").await;
+}
+
+/// Why: criterion 2 for the other worktree layout, `.worktrees/<id>`.
+/// What: as `a_root_inside_claude_worktrees_is_watched_and_indexed`, for a
+/// root at `<tmp>/.worktrees/x`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_root_inside_dot_worktrees_is_watched_and_indexed() {
+    let (_dir, base) = canonical_tempdir();
+    let root = base.join(".worktrees").join("x");
+    assert_a_save_after_start_is_indexed(&root, "dot-worktree-watch-13721").await;
 }
 
 /// Why: arming each top-level child recreates the FSEvents stream, so edits
@@ -370,8 +410,8 @@ async fn a_start_sends_one_rescan_with_no_file_change() {
     );
 }
 
-/// Why: the Architect's criterion — an edit made during the start, for which
-/// no watcher event is ever delivered, is still indexed.
+/// Why: an edit made during the start, for which no watcher event is ever
+/// delivered, is still indexed.
 /// What: `src/early.rs` is written before the watch loop starts, so no event
 /// can exist for it; nothing is written afterwards. The start's rescan runs
 /// the reconcile, which indexes it within [`START_RESCAN_BUDGET`]. Setup as in
@@ -414,5 +454,143 @@ async fn a_file_written_before_start_is_indexed_by_the_start_rescan() {
     assert!(
         indexed,
         "a file written before the start was not indexed by the start rescan"
+    );
+}
+
+/// Wait until the wall clock is at least one second past `path`'s mtime, so a
+/// change made next moves the poll's whole-second mtime forward. Bounded at
+/// five seconds; an mtime in the future ends the wait at the bound.
+async fn wait_past_mtime_second(path: &Path) {
+    let mtime = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .expect("mtime");
+    for _ in 0..100 {
+        let elapsed = std::time::SystemTime::now().duration_since(mtime);
+        if elapsed.is_ok_and(|d| d >= Duration::from_secs(1)) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Why: inotify drops its watch when an armed top-level directory is deleted;
+/// a directory recreated under the same name must be watched again, or its
+/// files are never indexed live.
+/// What: `d` is armed and the start rescan drained. Once the clock is past the
+/// whole-second mtimes the poll compares, `d` is removed and recreated and
+/// `d/f.rs` written. Either `Modified(d/f.rs)` or a `Rescan` must arrive, and
+/// then a new file `d/g.rs` must arrive as `Modified`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recreated_top_level_directory_is_rearmed() {
+    let (_dir, root) = canonical_tempdir();
+    let dir = root.join("d");
+    fs::create_dir(&dir).expect("d");
+    fs::write(dir.join("x.rs"), "fn x() {}\n").expect("x");
+    let (_watcher, rx) = start(&root);
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no start Rescan arrived"
+    );
+    wait_past_mtime_second(&root).await;
+    wait_past_mtime_second(&dir).await;
+    saw(&rx, |_| false).await;
+
+    fs::remove_dir_all(&dir).expect("remove d");
+    fs::create_dir(&dir).expect("recreate d");
+    let first = dir.join("f.rs");
+    fs::write(&first, "fn f() {}\n").expect("f");
+    let healed = {
+        let (first, rx) = (first.clone(), Arc::clone(&rx));
+        let write_to = first.clone();
+        await_watch_condition(
+            move |generation| {
+                fs::write(&write_to, format!("fn f{generation}() {{}}\n")).expect("rewrite f");
+            },
+            move || {
+                let (first, rx) = (first.clone(), Arc::clone(&rx));
+                async move {
+                    saw(&rx, |event| {
+                        *event == WatchEvent::Rescan || is_modified(event, &first)
+                    })
+                    .await
+                }
+            },
+        )
+        .await
+    };
+    assert!(
+        healed,
+        "neither Modified(d/f.rs) nor a Rescan arrived after d was recreated"
+    );
+
+    let later = dir.join("g.rs");
+    let delivered = {
+        let (later, rx) = (later.clone(), Arc::clone(&rx));
+        let write_to = later.clone();
+        await_watch_condition(
+            move |generation| {
+                fs::write(&write_to, format!("fn g{generation}() {{}}\n")).expect("write g");
+            },
+            move || {
+                let (later, rx) = (later.clone(), Arc::clone(&rx));
+                async move { saw(&rx, |event| is_modified(event, &later)).await }
+            },
+        )
+        .await
+    };
+    assert!(
+        delivered,
+        "a later edit under the recreated d was not delivered"
+    );
+}
+
+/// Why: only a removal of a direct child of the root can leave a stale entry
+/// in the armed set; deletions deeper down must not queue re-arms.
+/// What: a removal of `/r/d` is noted; a removal of `/r/d/x.rs` and a
+/// modification of `/r/e` are not.
+/// Test: this test.
+#[test]
+fn only_a_removed_top_level_path_is_noted() {
+    let root = PathBuf::from("/r");
+    let removals = std::sync::Mutex::new(TopRemovals {
+        root: Some(root.clone()),
+        removed: HashSet::new(),
+    });
+    let removal = |path: &str| {
+        Event::new(EventKind::Remove(notify::event::RemoveKind::Any)).add_path(PathBuf::from(path))
+    };
+    note_top_level_removal(&removals, &removal("/r/d"));
+    note_top_level_removal(&removals, &removal("/r/d/x.rs"));
+    note_top_level_removal(
+        &removals,
+        &Event::new(EventKind::Modify(notify::event::ModifyKind::Any)).add_path(root.join("e")),
+    );
+    let noted = std::mem::take(&mut lock(&removals).removed);
+    assert_eq!(noted, HashSet::from([root.join("d")]));
+}
+
+/// Why: a failed re-arm used to send no rescan and say nothing above debug,
+/// so the directory's files were never indexed live.
+/// What: an `Err` result asks for a rescan and leaves the directory unarmed,
+/// so a later poll event retries it; a later `Ok` records it.
+/// Test: this test.
+#[test]
+fn a_failed_rearm_rescans_and_stays_unarmed() {
+    let dir = PathBuf::from("/r/d");
+    let mut armed = HashSet::new();
+    let refused = Err(notify::Error::generic("refused"));
+    assert!(
+        record_rearm(&mut armed, &dir, refused),
+        "a failed re-arm must request a rescan"
+    );
+    assert!(
+        !armed.contains(&dir),
+        "a failed re-arm was recorded as armed"
+    );
+    assert!(record_rearm(&mut armed, &dir, Ok(())), "an arm must rescan");
+    assert!(
+        armed.contains(&dir),
+        "a later successful re-arm was not recorded"
     );
 }

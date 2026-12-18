@@ -162,14 +162,24 @@ an inline status tag. Source paths are cited where known.
   events in that moment are lost, so a full reconcile of the tree runs after
   each change. (c) An excluded name below the top level (a `target/` inside a
   crate) is still delivered by the operating system and dropped afterwards, as
-  before. File-name patterns (`exclude_globs`) are not applied at the watcher.
+  before. File-name patterns (`exclude_globs`) do not narrow the operating
+  system's watch list; the indexer applies them to each event after delivery.
   (d) Each top-level directory added or removed costs one full reconcile of
   that root. (e) The root-level poll compares modification times at one-second
   resolution, so two edits to the same root-level file within one second can
   go unseen until the next change. (f) A re-arm that hangs in the operating
   system's file-event service stalls that root's root-level poll; it does not
   block shutdown. (g) A top-level directory whose name is not valid UTF-8 is
-  not watched by the operating system watcher.
+  not watched by the operating system watcher. (h) On Linux a watched
+  top-level directory that is deleted and recreated loses its watch; the
+  removal is noted, and the next root-level poll event re-arms the directory
+  and runs a full reconcile. That poll event comes when the root's or the
+  directory's modification time moves to a later second. If the delete and
+  the recreate fall in the same second as both previous modification times,
+  no poll event comes, and the directory stays unwatched until an entry is
+  added to or removed from it, or another root-level entry changes, in a
+  later second. A failed re-arm is logged as a warning, runs a full
+  reconcile, and is retried on the next poll event for that directory.
 - *Gap:* None material.
 
 ### 4.2 Lexical search — BM25 (`src/core/bm25.rs` → `trusty_common::bm25`, `src/service/grep.rs`)
