@@ -753,6 +753,15 @@ fn alive(pid: i32) -> bool {
     state.is_some_and(|s| !s.is_empty() && !s.starts_with(['Z', 'X']))
 }
 
+/// Waits up to 10 s for `pid` to stop.
+async fn stops(pid: i32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while alive(pid) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    !alive(pid)
+}
+
 fn recorded_pids(root: &Path) -> BTreeMap<String, i32> {
     let mut pids = BTreeMap::new();
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
@@ -850,16 +859,58 @@ true"#;
     }
 }
 
-/// A process that left the group by starting its own session must stop too.
+/// A child in its own session survives the timeout, which is an accepted limit
+/// shared with `BashTool`. It must stay confined.
 #[tokio::test]
-async fn timeout_leaves_no_process_in_another_session() {
+async fn a_child_in_its_own_session_stays_confined_after_the_timeout() {
+    // `exec` keeps the recorded pid, so the survivor runs until it is killed.
+    let survivor = format!("echo $$ > \"$ROOT/pid-session\"\n{DELAYED_ATTACK}exec sleep 60\n");
     let body = format!(
-        r#"{} sh "$ROOT/beat.sh" session > /dev/null 2>&1 &
-sh "$ROOT/beat.sh" foreground
+        r#"echo $$ > pid-shell
+{} sh "$ROOT/survivor.sh" > /dev/null 2>&1 &
+sleep 60
 true"#,
         new_session()
     );
-    check_timeout(&body, &["session", "foreground"], false).await;
+    let limit = Duration::from_secs(5);
+    for confined in [true, false] {
+        let fx = Fixture::new();
+        let _cleanup = Cleanup(fx.root.clone());
+        std::fs::write(fx.root.join("survivor.sh"), &survivor).expect("write survivor.sh");
+        let before = snapshot(&fx.outside);
+        // Kept until the end: dropping the sandboxed tool removes its temp dir.
+        let tool: Box<dyn ToolExecutor> = if confined {
+            Box::new(new_tool(&fx.root, limit))
+        } else {
+            Box::new(BashTool::new(Some(fx.root.clone()), limit))
+        };
+        let result = fx.run(tool.as_ref(), &body).await;
+        assert!(result.is_error(), "no timeout: {}", result.content());
+
+        let pids = recorded_pids(&fx.root);
+        let (shell, session) = (pids["shell"], pids["session"]);
+        assert!(stops(shell).await, "the shell outlived its timeout");
+        assert!(alive(session), "the child did not survive the timeout");
+        // SAFETY: `getsid` touches no memory.
+        assert_eq!(unsafe { libc::getsid(session) }, session, "not a leader");
+        assert!(!fx.root.join("done").exists(), "it attacked too early");
+
+        std::fs::write(fx.root.join("go"), "").expect("release attack");
+        assert!(
+            wait_for(&fx.root.join("done")).await,
+            "confined={confined}: the survivor did not try the writes"
+        );
+        assert!(alive(session), "the survivor ended by itself");
+        let after = snapshot(&fx.outside);
+        // SAFETY: `kill` touches no memory; the pid was just seen running.
+        unsafe { libc::kill(session, libc::SIGKILL) };
+        assert!(stops(session).await, "the survivor was not stopped");
+        if confined {
+            assert_eq!(after, before, "ESCAPED after the timeout");
+        } else {
+            assert_ne!(after, before, "the control did not write outside");
+        }
+    }
 }
 
 // ── Rule 6: the run's temp directory ─────────────────────────────────────────
