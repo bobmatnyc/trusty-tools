@@ -858,6 +858,21 @@ fn a_search_count_already_holding_the_search_line_keeps_one() {
     }
 }
 
+/// Why: #13309 — a copied no-Slack line is not the search line; it must not
+/// hide a search count that lacks a successful search.
+/// What: a search count beside a copied no-Slack line, after an ok channel
+/// list and a failed search, keeps its text, gets the search line once, and
+/// the guard reports it.
+#[test]
+fn a_search_count_beside_a_copied_no_slack_line_still_gets_the_search_line() {
+    let calls = [slack_search(false), slack_call("slack_list_channels", true)];
+    let reply = format!("Slack search returned 5 messages.\n\n{NO_SLACK}");
+    let (answer, slack) = qualified(&reply, SLACK_COUNT_Q, &calls, true);
+    assert_eq!(answer, format!("{reply}\n\n{NO_SLACK_SEARCH}"));
+    assert_eq!(answer.matches(NO_SLACK_SEARCH).count(), 1, "{answer}");
+    assert!(slack, "{answer}");
+}
+
 /// A true mail summary with no Slack wording (#13309).
 const MAIL_Q: &str = "Summarise my unread mail.";
 const MAIL_A: &str =

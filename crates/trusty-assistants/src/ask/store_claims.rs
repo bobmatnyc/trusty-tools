@@ -581,6 +581,7 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
 /// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`,
 /// `super::tests::store_claims_tests::a_search_count_already_holding_the_search_line_keeps_one`,
+/// `super::tests::store_claims_tests::a_search_count_beside_a_copied_no_slack_line_still_gets_the_search_line`,
 /// `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
 /// `super::tests::final_message_tests::a_slack_turn_count_is_replaced_name_line_and_all`.
 pub(crate) fn qualified<'a>(
@@ -599,9 +600,8 @@ pub(crate) fn qualified<'a>(
     if unbacked == Some(NO_SLACK_CALL) {
         return (Cow::Borrowed(NO_SLACK_CALL), true);
     }
-    // #13309: a search count keeps its text; a copied no-Slack line is not repeated.
-    let slack =
-        unbacked.filter(|_| !kept.contains(NO_SLACK_CALL) && !kept.contains(NO_SLACK_SEARCH));
+    // #13309: a search count keeps its text; only the very line it would add is not repeated.
+    let slack = unbacked.filter(|note| !kept.contains(*note));
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
         return match slack {
             Some(note) => (Cow::Owned(super::writing::with_note(answer, note)), true),
