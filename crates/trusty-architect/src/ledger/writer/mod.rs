@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use outbox::OutboxLine;
-pub use show::{minute, render_ids, render_prune, show};
+pub use show::{minute, render_ids, render_prune, show, show_warning};
 
 use self::journal::{
     append_notice, complete, file_len, notice, read_lossy, reconcile_archive, recover, remove,
@@ -42,7 +42,7 @@ use self::journal::{
 use crate::clock::Clock;
 use crate::error::LedgerError;
 use crate::ledger::limits::{SIZE_REFUSE, SIZE_WARN, SizeVerdict, check_writable, size_verdict};
-use crate::ledger::model::{ArchiveLine, Archived, Extra, LogLine, State};
+use crate::ledger::model::{ArchiveLine, Archived, Extra, ItemStatus, LogLine, State, TaskStatus};
 use crate::ledger::ops::{self, Context, Now};
 use crate::ledger::rpc::{BatchEvent, BatchRequest, BatchResponse, Op};
 use crate::ledger::store::{StorePaths, lock, write_atomic};
@@ -303,12 +303,8 @@ impl Commit<'_> {
             gone.extend(ops::prune_state(&mut st, answered, 24.0, false, now.unix));
             text = st.to_json()?;
             if size_verdict(self.old, text.len() as u64) == SizeVerdict::Refuse {
-                return Err(bad(format!(
-                    // #12622: name the next step, not only the state.
-                    "state.json would be {} B (> {SIZE_REFUSE} B bar); largest: {}; close <id> the finished ones, then prune, or shorten items",
-                    text.len(),
-                    largest(&st)
-                )));
+                // #12622: name what prune can free now, never an open record to close.
+                return Err(bad(size_refusal(&st, text.len())));
             }
         }
         let mut archive = String::new();
@@ -468,6 +464,63 @@ fn nothing_to_prune(st: &State) -> String {
         "nothing to prune: {open} open items and tasks; largest: {}; close <id> to free space",
         largest(st)
     )
+}
+
+/// How many prunable ids a size refusal names before it gives a count.
+const NAMED: usize = 5;
+
+/// The size-bar refusal (LDG-2.8.5), after the writer's own prune.
+/// Why: naming the three largest records pointed at open records nobody
+/// could close yet (#12622).
+/// What: the would-be size and the bar; then the done and answered records
+/// `prune --answered-hours 0` archives now (at most [`NAMED`] ids, then a
+/// count); or, when there are none, that prune frees nothing, the next step
+/// and the largest records to shorten.
+/// Test: `ledger_writer_size_refusal_names_the_prunable_records`,
+/// `ledger_writer_size_refusal_says_when_no_record_is_prunable`,
+/// `ledger_writer_refuses_over_16kb_naming_largest_items`.
+fn size_refusal(st: &State, size: usize) -> String {
+    let head = format!("state.json would be {size} B (> {SIZE_REFUSE} B bar)");
+    let ready = prunable(st);
+    if ready.is_empty() {
+        return format!(
+            "{head}; no record is done or answered, so prune frees nothing; finish an open record, close <id> it, then prune, or shorten the largest: {}",
+            largest(st)
+        );
+    }
+    let mut named: Vec<String> = ready
+        .iter()
+        .take(NAMED)
+        .map(|(id, status)| format!("{id} {status}"))
+        .collect();
+    if ready.len() > NAMED {
+        named.push(format!("+{} more", ready.len() - NAMED));
+    }
+    format!(
+        "{head}; prunable now: {} done or answered ({}); run prune --answered-hours 0 to archive them, or close <id> an open record, then prune",
+        ready.len(),
+        named.join(", ")
+    )
+}
+
+/// The records `prune` archives with no age limit: done or answered items
+/// and done tasks, with their status, in store order (#12622).
+fn prunable(st: &State) -> Vec<(&str, &'static str)> {
+    let items = st.items.iter().filter_map(|i| {
+        if i.status == ItemStatus::Done {
+            Some((i.id.as_str(), "done"))
+        } else if i.status == ItemStatus::Answered {
+            Some((i.id.as_str(), "answered"))
+        } else {
+            None
+        }
+    });
+    let tasks = st
+        .tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Done)
+        .map(|t| (t.id.as_str(), "done"));
+    items.chain(tasks).collect()
 }
 
 fn largest(st: &State) -> String {
