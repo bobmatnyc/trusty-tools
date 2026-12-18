@@ -239,10 +239,13 @@ async fn hide_retired_filters_before_the_limit() {
 /// Why (#13432 criterion 4): the hide must hold on every lister branch the
 /// handler has (tag, room, wing) and on a palace read back from disk, where
 /// the marker comes from the stored row, not the in-memory write.
-/// What: a retired slot drawer and its replacement in the Backend room with a
-/// shared tag. Before and after the palace handle is released and reopened,
-/// the tag-, room- and default-wing-scoped lists with `hide_retired: true`
-/// show the replacement only and echo the flag.
+/// What: a retired slot drawer (importance 0.9) and its replacement (0.3) in
+/// the Backend room with a shared tag. Before and after the palace handle is
+/// released and reopened, the tag-, room- and default-wing-scoped lists with
+/// `hide_retired: true` show the replacement only and echo the flag. With
+/// `limit: 1` each scope's default list returns the retired drawer and its
+/// hidden list the replacement, so every lister branch filters before the
+/// limit.
 /// Test: this test.
 #[tokio::test]
 async fn hide_retired_holds_for_tag_and_room_scopes_after_a_reopen() {
@@ -254,7 +257,7 @@ async fn hide_retired_holds_for_tag_and_room_scopes_after_a_reopen() {
             OLD,
             RoomType::Backend,
             &["hr-scope"],
-            0.5,
+            0.9,
             Some(SLOT),
         )
         .await;
@@ -263,7 +266,7 @@ async fn hide_retired_holds_for_tag_and_room_scopes_after_a_reopen() {
             NEW,
             RoomType::Backend,
             &["hr-scope"],
-            0.5,
+            0.3,
             Some(SLOT),
         )
         .await;
@@ -300,8 +303,22 @@ async fn hide_retired_holds_for_tag_and_room_scopes_after_a_reopen() {
             assert_eq!(reply["hide_retired"], json!(true), "{round} {args}");
             let mut plain = args.clone();
             plain["hide_retired"] = json!(false);
-            let full = ids(&list(&state, plain).await);
+            let full = ids(&list(&state, plain.clone()).await);
             assert!(full.contains(&old.to_string()), "{round} {args}: {full:?}");
+
+            // The retired drawer ranks first in this scope...
+            plain["limit"] = json!(1);
+            let first = ids(&list(&state, plain).await);
+            assert_eq!(first, vec![old.to_string()], "{round} {args} limit 1");
+            // ...so a lister given the caller's limit would return nothing.
+            let mut limited = args.clone();
+            limited["limit"] = json!(1);
+            let page = list(&state, limited).await;
+            assert_eq!(
+                ids(&page),
+                vec![new.to_string()],
+                "{round} {args} limit 1: {page:#}"
+            );
         }
     }
 }
