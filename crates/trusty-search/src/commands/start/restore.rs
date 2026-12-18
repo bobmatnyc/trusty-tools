@@ -797,6 +797,11 @@ fn prune_and_persist_dedup_outcome(outcome: &crate::service::warm_boot::DedupOut
     );
 }
 
+// #13752: a boot restore parked by its deadline runs the schema chain.
+#[cfg(test)]
+#[path = "restore_13752_tests.rs"]
+mod tests_13752;
+
 #[cfg(test)]
 mod tests {
     use super::*;
