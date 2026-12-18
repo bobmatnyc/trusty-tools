@@ -44,7 +44,7 @@
 //! `step_parity_compares_the_tap_with_the_factory_check`,
 //! `step_parity_tap_errors_are_differences`,
 //! `step_parity_section_renders_rates_and_flags`,
-//! `parity_verdict_fails_on_a_step_row_below_threshold`.
+//! `parity_verdict_fails_on_a_differed_step_cycle`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -137,7 +137,7 @@ impl Row {
     /// (#12301 wire-3e ruling: a step below the threshold, or with more than
     /// 5% of its cycles not compared, fails the gate).
     /// What: [`Row::meets`] and a not-compared share at most [`NOT_COMPARED_FLAG_PCT`].
-    /// Test: `step_gate_fails_a_fully_compared_row_below_the_match_rate`,
+    /// Test: `step_gate_fails_a_row_below_the_match_rate_or_min_compared`,
     /// `parity_verdict_fails_when_a_row_is_over_five_percent_not_compared`.
     pub fn gate_ok(&self, th: &Thresholds) -> bool {
         self.meets(th) && self.not_compared_pct() <= NOT_COMPARED_FLAG_PCT
@@ -192,7 +192,7 @@ impl StepReport {
     /// default (#12301 wire-3e).
     /// What: no row of [`gated`] fails; a report with no ledger trace has
     /// no compared B or C row, so it fails.
-    /// Test: `parity_verdict_fails_on_a_step_row_below_threshold`,
+    /// Test: `parity_verdict_fails_on_a_differed_step_cycle`,
     /// `parity_verdict_fails_when_no_cycle_carries_a_ledger_trace`.
     pub fn passes(&self, th: &Thresholds) -> bool {
         self.failing(th).is_empty()

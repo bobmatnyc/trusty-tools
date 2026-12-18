@@ -677,7 +677,7 @@ impl Report {
     /// PASS: at least `th.min_cycles` joined cycles, both the alert and the
     /// wake match (identity plus fallback) at least `th.min_match_pct`, and
     /// every per-step row passes `parity_step::StepReport::passes`.
-    /// Test: `parity_verdict_fails_on_a_step_row_below_threshold`,
+    /// Test: `parity_verdict_fails_on_a_differed_step_cycle`,
     /// `parity_verdict_fails_with_fewer_than_min_cycles`.
     pub fn passes(&self, th: &Thresholds) -> bool {
         self.cycles >= th.min_cycles
