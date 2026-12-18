@@ -219,6 +219,12 @@ impl BashTool {
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
+            // #13775: a sandbox set up in the child reports its failure here.
+            Err(e) if sandbox.is_some() => {
+                return ToolResult::err(format!(
+                    "bash: command refused, cannot start it sandboxed: {e}"
+                ));
+            }
             Err(e) => {
                 return ToolResult::err(format!("bash: failed to spawn command: {e}"));
             }

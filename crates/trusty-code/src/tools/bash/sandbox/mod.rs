@@ -20,17 +20,20 @@
 //! - keep the spawned pid as the shell's own, since the timeout kills that
 //!   pid's process group;
 //! - return an error rather than a weaker confinement. A failing `pre_exec`
-//!   hook also refuses: the spawn then fails;
+//!   hook also refuses: the spawn then fails, and `BashTool` reports it as a
+//!   refusal;
 //! - not trust that `work_root` and `temp` still name the same directories: an
 //!   earlier command may have replaced either one with a link.
 //!
 //! Test: `bash::sandbox::tests`.
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(test)]
 mod tests;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
 
 use std::path::{Path, PathBuf};
@@ -44,9 +47,11 @@ use tokio::process::Command;
 use super::BashTool;
 use crate::tools::traits::{ServiceTier, ToolExecutor, ToolResult};
 
+#[cfg(target_os = "linux")]
+use linux as backend;
 #[cfg(target_os = "macos")]
 use macos as backend;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use unsupported as backend;
 
 /// Why a command could not be confined.
@@ -74,6 +79,9 @@ pub(super) struct Sandbox {
     work_root: PathBuf,
     /// Removed on drop.
     temp: TempDir,
+    /// The same directories, held open.
+    #[cfg(target_os = "linux")]
+    writable: linux::Writable,
 }
 
 impl Sandbox {
@@ -92,7 +100,12 @@ impl Sandbox {
                     .tempdir_in(base)
             })
             .map_err(SandboxError::TempDir)?;
-        Ok(Self { work_root, temp })
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            writable: linux::Writable::open(&work_root, temp.path())?,
+            work_root,
+            temp,
+        })
     }
 
     /// A confined `sh -c <script>` with `TMPDIR` set, ready to spawn.
@@ -105,19 +118,24 @@ impl Sandbox {
 
 /// The `bash` tool, able to write only to a work root and a temp directory.
 ///
-/// **This limits writes and nothing else.** The shell can read anything the
-/// user can read, credentials included, and it can use the network. A daemon
-/// it talks to is not confined either.
+/// **This limits file writes and nothing else:**
+/// - The shell can read anything the user can read, credentials included, and
+///   it can use the network.
+/// - A command can ask a service outside the sandbox to write for it.
+/// - On Linux, changing the permissions, ownership, attributes or timestamps of
+///   files outside is not blocked.
 ///
 /// Why: gives an agent a shell that cannot damage files outside its project.
 /// What: one value serves one run. `new` creates the run's temp directory,
 /// every command gets it as `TMPDIR`, and dropping the value removes it. A
 /// command that cannot be confined is refused and never starts; there is no
 /// unconfined fallback and no setting that changes the policy. Otherwise it
-/// behaves as [`BashTool`]. macOS uses `sandbox-exec`; other platforms have no
-/// backend yet, so every command there is refused.
+/// behaves as [`BashTool`]. macOS uses `sandbox-exec`. Linux uses Landlock and
+/// needs kernel 6.2 or newer with Landlock enabled. Other platforms refuse every
+/// command.
 /// Test: `bash::sandbox::tests`, such as
-/// `writes_land_only_in_the_work_root_and_tmpdir` and
+/// `writes_land_only_in_the_work_root_and_tmpdir`,
+/// `a_kernel_without_landlock_refuses_the_command` and
 /// `platform_without_a_backend_refuses_every_command`.
 pub struct SandboxedBashTool {
     tool: BashTool,

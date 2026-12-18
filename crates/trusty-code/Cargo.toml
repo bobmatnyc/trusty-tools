@@ -222,6 +222,11 @@ tempfile = { workspace = true }
 # bridge onto that adapter. The AWS stack is pulled in transitively by
 # `bedrock-client`.
 
+# #13775: the Linux sandbox of `tools::bash::sandbox`. Part of it runs between
+# `fork` and `exec`: read `linux.rs::enforce` before changing the version.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "=0.4.8"
+
 [dev-dependencies]
 # Async test runtime (events, build_info, perf async tests, tools tests).
 # test-util enables Tokio's paused clock (`tokio::time::pause`) used by
