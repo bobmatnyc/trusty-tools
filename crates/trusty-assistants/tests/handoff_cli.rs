@@ -655,7 +655,7 @@ async fn handoff_result_exits_3_for_no_result_and_0_for_a_finished_key() {
 
 /// Why: #13648 — `--result` for a known key whose target cannot be read
 /// printed `state unavailable: …` and exited 0, so a script read it as a
-/// result. It keeps the text and exits 4; `--status` still exits 0.
+/// result. It keeps the text and exits 4; #13604: `--status` exits 4 too.
 /// Test: itself.
 #[test]
 fn handoff_result_exits_nonzero_when_the_state_is_unavailable() {
@@ -683,7 +683,7 @@ fn handoff_result_exits_nonzero_when_the_state_is_unavailable() {
         String::from_utf8_lossy(&out.stderr)
     );
     let status = env.handoff(&["e2e", "--status", "k1"]);
-    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    assert_eq!(status.status.code(), Some(4), "{status:?}");
 }
 
 /// Why: #13648 — after a tcode restart `session.status` answers `-32007`.

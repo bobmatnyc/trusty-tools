@@ -70,3 +70,65 @@ fn task_words_after_the_flags_are_kept_verbatim() {
     let args = parse_args(&words(&["izzie", "--to", "tc", "fix", "--key", "x"])).expect("parse");
     assert_eq!((args.key, args.task.as_str()), (None, "fix --key x"));
 }
+
+/// Why: #13604 — `--help` says every word after `--` is task text, yet a
+/// standalone `--status`, `--result`, `--session` or `--resolve` there was
+/// refused. After `--` it is task text; before `--` it is still refused, and
+/// a `--` taken as the value of `--key` ends no options.
+/// Test: itself.
+#[test]
+fn a_query_word_after_the_terminator_is_task_text() {
+    for word in [
+        "--status",
+        "--result",
+        "--session",
+        "--resolve",
+        "--status=k1",
+    ] {
+        let parts = [
+            "izzie", "--to", "tc", "--key", "k9", "--", "fix", word, "k1",
+        ];
+        let args = parse_args(&words(&parts)).expect("after `--` it is task text");
+        assert_eq!(
+            (args.target, args.key.as_deref()),
+            (Target::Tc, Some("k9")),
+            "{word}"
+        );
+        assert_eq!(args.task, format!("fix {word} k1"));
+    }
+    let parts = ["izzie", "--to", "tc", "--key", "--", "--status", "k1"];
+    let err = parse_args(&words(&parts)).expect_err("the key value `--` ends no options");
+    assert!(
+        matches!(&err, HandoffError::MisplacedQuery(w) if w == "--status"),
+        "{err:?}"
+    );
+}
+
+/// Why: #13604 — the refusal named the wrong form for `--session` (it told
+/// the user to put it right after the instance) and named no way to send
+/// the word as task text. It now names the flag as typed, the form it
+/// belongs to, and the `--` route.
+/// Test: itself.
+#[test]
+fn a_misplaced_query_word_names_its_form_and_the_workaround() {
+    let refusal = |parts: &[&str]| parse_args(&words(parts)).expect_err("refused").to_string();
+    assert_eq!(
+        refusal(&["izzie", "--to", "tc", "--status", "k1"]),
+        "`--status` must directly follow the instance: ta handoff <instance> \
+         --status|--result <key>, or --resolve <key>; to send it as task text, \
+         put it after `--`; nothing was dispatched"
+    );
+    let session = "`--session` goes after --status or --result: ta handoff <instance> \
+                   --status|--result --session <id> --to tm|tc; to send it as task text, \
+                   put it after `--`; nothing was dispatched";
+    assert_eq!(refusal(&["izzie", "--session", "s1", "--status"]), session);
+    assert_eq!(
+        refusal(&["izzie", "--to", "tc", "--session", "s1"]),
+        session
+    );
+    let typed = refusal(&["izzie", "--to", "tc", "--session=s1"]);
+    assert!(
+        typed.starts_with("`--session=s1` goes after --status or --result"),
+        "{typed}"
+    );
+}

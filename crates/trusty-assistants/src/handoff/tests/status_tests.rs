@@ -362,13 +362,14 @@ fn target_answers_decode() {
 }
 
 /// Why: #12797 — a status, result, session or resolve word anywhere after
-/// the instance never starts a task: `ta handoff` refuses it, `task.run` is
-/// never called and no ledger byte changes.
+/// the instance and before `--` never starts a task: `ta handoff` refuses
+/// it, `task.run` is never called and no ledger byte changes. #13604: after
+/// `--` it is task text (`args_tests`).
 /// Test: itself.
 #[tokio::test]
 async fn a_reordered_status_request_dispatches_nothing() {
     let (_root, home) = home();
-    let forms: [(&[&str], &str); 8] = [
+    let forms: [(&[&str], &str); 7] = [
         (&["izzie", "--to", "tc", "--status", "k1"], "--status"),
         (&["izzie", "--to", "tc", "--result", "k1"], "--result"),
         (
@@ -382,7 +383,6 @@ async fn a_reordered_status_request_dispatches_nothing() {
             &["izzie", "--to", "tc", "build", "it", "--status", "k1"],
             "--status",
         ),
-        (&["izzie", "--to", "tm", "--", "--result", "k1"], "--result"),
     ];
     let (tm, tc, architect) = (
         FakeTm::default(),
