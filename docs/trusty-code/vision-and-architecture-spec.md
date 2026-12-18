@@ -634,6 +634,8 @@ An agent signals completion by **calling the `finish_task` tool** (not returning
 | **Parity / Benchmark** | ✓ | — | — | unified-diff only | — | Cross-model comparison research |
 | **Daily-Driver** | — | ✓ | ✓ | per-model optimized | ✓ | Production; real coding work (DEFAULT) |
 
+**Micro** (#13775) is a third mode outside this comparison: a solo agent with one sandboxed `bash` tool and a short prompt. It is selected the same way, but a request for `micro` fails instead of running another mode, and a session cannot enter or leave it.
+
 **Selection mechanism (three-tier, highest to lowest precedence):**
 
 1. **Environment variable** (escape hatch): `TRUSTY_CODE_MODE=parity` or `daily-driver`. Overrides all.

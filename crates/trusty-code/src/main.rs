@@ -228,7 +228,8 @@ enum Command {
         models: trusty_code::provider::ModelSelection,
 
         /// Override the top-level loop's turn cap for this run only (#8128).
-        /// Falls back to `TCODE_MAX_TURNS`, then the loop's built-in 8. Raise
+        /// Falls back to `TCODE_MAX_TURNS`, then the loop's built-in 8, or
+        /// 40 in micro mode. Raise
         /// it for a multi-step delivery task. Applies to both execution
         /// paths. Must be at least 1.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
@@ -240,10 +241,24 @@ enum Command {
         legacy_in_process: bool,
 
         /// Per-call `HarnessMode` override (#2059, vision spec §5.9):
-        /// `daily-driver` or `parity`. Passed as `task.run`'s `mode` param
-        /// (thin-client path only — ignored under `--legacy-in-process`,
-        /// which has no mode concept). `TRUSTY_CODE_MODE` still overrides
-        /// this per the resolution precedence in `crate::mode`'s docs.
+        /// `daily-driver`, `parity` or `micro`. Passed as `task.run`'s `mode`
+        /// param (thin-client path only; `--legacy-in-process` always runs
+        /// `daily-driver` and refuses `micro`). `TRUSTY_CODE_MODE` still
+        /// overrides this, but a run that asks for `micro` fails instead of
+        /// running another mode.
+        ///
+        /// `micro` (#13775) runs AGENT alone with a short prompt and one tool,
+        /// `bash`, in a sandbox that can write only in the project and in one
+        /// temp directory per run. AGENT must have `bash` and no permission
+        /// rule for another tool. The sandbox limits file writes only. The
+        /// shell can read any file the user can read, credentials included,
+        /// and can use the network. A command can ask a service outside the
+        /// sandbox to write for it. On Linux, changing the permissions,
+        /// ownership, attributes or timestamps of outside files is not
+        /// blocked. macOS uses sandbox-exec; Linux needs Landlock on kernel
+        /// 6.2 or newer; elsewhere the run is refused. A run started from the
+        /// command line has no trusty-mpm guard: only a session managed by
+        /// trusty-mpm checks each command with it.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
 
@@ -623,6 +638,8 @@ async fn main() -> Result<()> {
                     max_turns,
                     models.pm_provider,
                     models.engineer_provider,
+                    // #13775: this path refuses micro mode.
+                    mode.as_deref(),
                 )
                 .await
             } else {

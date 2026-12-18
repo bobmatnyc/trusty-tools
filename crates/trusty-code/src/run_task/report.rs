@@ -14,6 +14,7 @@
 
 use serde_json::json;
 
+use crate::mode::HarnessMode;
 use crate::perf::TokenUsage;
 use crate::run_task::recorder::TurnRecord;
 
@@ -144,6 +145,8 @@ impl RunReport {
     pub fn render_json(&self) -> String {
         let value = json!({
             "status": self.status_str(),
+            // #13775: this path runs no other mode.
+            "mode": HarnessMode::DailyDriver.as_str(),
             // Build provenance is read from compile-time constants rather than
             // carried on `RunReport`: the binary rendering the report is by
             // construction the binary that produced the run, so threading a
@@ -186,9 +189,10 @@ impl RunReport {
     pub fn render_human(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
-            "tcode run-task: agent={} status={}\n",
+            "tcode run-task: agent={} status={} mode={}\n",
             self.agent,
-            self.status_str()
+            self.status_str(),
+            HarnessMode::DailyDriver.as_str()
         ));
         out.push_str(&format!(
             "build: {} ({} {})\n",

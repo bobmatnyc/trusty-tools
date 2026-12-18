@@ -26,6 +26,7 @@
 //! [`mock_llm`]: crate::task::mock_llm
 
 pub mod executor;
+mod micro;
 #[cfg(test)]
 mod micro_tests;
 pub mod mock_llm;

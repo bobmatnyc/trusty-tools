@@ -19,10 +19,11 @@ use crate::provider::{CachePlacement, RequestOverrides};
 ///
 /// What: a forced placement wins in every mode, since an operator set it for
 /// this run. With none, the pair table's placement
-/// (`crate::provider::PairCapabilities::cache`) when the mode is
-/// `DailyDriver`, else [`CachePlacement::NONE`] — the #2156 gate unchanged.
+/// (`crate::provider::PairCapabilities::cache`), except in `Parity`, which gets
+/// [`CachePlacement::NONE`] (the #2156 gate).
 /// Test: `agent_loop::cache_placement_tests::default_placement_follows_the_pair_table`,
-/// `agent_loop::cache_placement_tests::forced_placement_applies_to_every_pair_and_mode`.
+/// `agent_loop::cache_placement_tests::forced_placement_applies_to_every_pair_and_mode`,
+/// `task::micro_tests::micro_requests_are_cached_like_daily_driver_ones`.
 pub(crate) fn placement_for(
     model: &str,
     mode: HarnessMode,
@@ -32,7 +33,7 @@ pub(crate) fn placement_for(
         return forced;
     }
     // #12699: the row's placement, so Ergo gets its one system cache point.
-    if mode == HarnessMode::DailyDriver {
+    if mode != HarnessMode::Parity {
         crate::provider::pair_capabilities(model).cache
     } else {
         CachePlacement::NONE
