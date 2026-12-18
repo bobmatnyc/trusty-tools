@@ -10,7 +10,8 @@
 //! A write (`init`, a batch verb) to a store other than this process's own,
 //! known session and launch directory is refused with exit 2 before anything
 //! is sent (LDG-3.6), so the daemon being up or down changes nothing; a read
-//! (`show`) may name any store. A transport failure (no daemon, or a dropped
+//! (`show`) may name any store; its size warning goes to stderr (#12622). A
+//! transport failure (no daemon, or a dropped
 //! response) runs the same body in-process with the same `request_id`, so a
 //! batch the daemon already committed is answered from its log record, never
 //! applied twice; `init` falls back only when the daemon's code registry is
@@ -27,13 +28,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use trusty_architect::ledger::LedgerError;
 use trusty_architect::ledger::rpc::{
-    BatchRequest, BatchResponse, InitRequest, InitResponse, Op, ShowRequest, StoreRef, TextResponse,
+    BatchRequest, BatchResponse, InitRequest, InitResponse, Op, ShowRequest, StoreRef,
 };
 use trusty_architect::ledger::store::resolve_project;
 use trusty_architect::ledger::writer::{render_ids, render_prune};
 use trusty_common::uds::send_framed_request;
 use trusty_common::uds::server::{CODE_METHOD_NOT_FOUND, JSONRPC_VERSION, RpcResponse};
-use trusty_mpm::core::dbatg;
+use trusty_mpm::core::dbatg::{self, ShowResponse};
 
 use crate::cli::{DbatgArgs, DbatgVerb};
 
@@ -44,10 +45,24 @@ mod tests;
 /// How long a daemon call may take; the writer's own lock wait is 10 s.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// What a verb printed, and its failure (exit code, message).
+/// What a verb printed, its warnings, and its failure (exit code, message).
 pub(crate) struct Outcome {
     pub stdout: String,
+    /// #12622: `show`'s size warnings, for stderr; empty for every other verb.
+    pub warnings: Vec<String>,
     pub error: Option<(i32, String)>,
+}
+
+/// What [`run`] prints on stderr for `out`: one `dbatg: ` line per warning,
+/// then the failure's message.
+/// Test: `dbatg_cli_show_warns_on_stderr_past_the_size_bar_only`.
+pub(crate) fn stderr_text(out: &Outcome) -> String {
+    let error = out.error.iter().map(|(_, msg)| msg);
+    out.warnings
+        .iter()
+        .chain(error)
+        .map(|line| format!("dbatg: {line}\n"))
+        .collect()
 }
 
 /// The process facts a verb runs against.
@@ -95,13 +110,9 @@ pub(crate) async fn run(args: DbatgArgs) -> i32 {
         eprintln!("dbatg: cannot write stdout: {e}");
         return 1;
     }
-    match out.error {
-        None => 0,
-        Some((code, msg)) => {
-            eprintln!("dbatg: {msg}");
-            code
-        }
-    }
+    // #12622: warnings go to stderr, so stdout stays the prototype's bytes.
+    eprint!("{}", stderr_text(&out));
+    out.error.map_or(0, |(code, _)| code)
 }
 
 /// The registry an in-process `init` may write: this process's own, but only
@@ -128,19 +139,26 @@ fn fail(e: &LedgerError) -> Failure {
 
 /// Runs one verb; see the module doc.
 pub(crate) async fn execute(args: DbatgArgs, ctx: Ctx<'_>) -> Outcome {
-    match verb(args, ctx).await {
+    let mut warnings = Vec::new();
+    match verb(args, ctx, &mut warnings).await {
         Ok(stdout) => Outcome {
             stdout,
+            warnings,
             error: None,
         },
         Err(e) => Outcome {
             stdout: String::new(),
+            warnings,
             error: Some(e),
         },
     }
 }
 
-async fn verb(args: DbatgArgs, ctx: Ctx<'_>) -> Result<String, Failure> {
+async fn verb(
+    args: DbatgArgs,
+    ctx: Ctx<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<String, Failure> {
     let session = args
         .session
         .or_else(|| ctx.own_session.clone())
@@ -186,10 +204,12 @@ async fn verb(args: DbatgArgs, ctx: Ctx<'_>) -> Result<String, Failure> {
         }
         DbatgVerb::Show { brief } => {
             let req = ShowRequest { store, brief };
-            let out: TextResponse = call(&ctx.socket, "mpm.dbatg.show", &req, None, || {
+            let out: ShowResponse = call(&ctx.socket, "mpm.dbatg.show", &req, None, || {
                 dbatg::show(&req)
             })
             .await?;
+            // #12622: the size warning is returned for stderr, never added to stdout.
+            warnings.extend(out.warnings);
             return Ok(out.text + "\n");
         }
         DbatgVerb::Batch { file } => {
