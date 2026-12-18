@@ -28,10 +28,9 @@ use crate::core::file_events::FileEventKind;
 use crate::service::indexed_files::IndexedFiles;
 use crate::service::walker::{rel_path_is_credential, should_skip_path_with_caps};
 use crate::service::watch_rescan::RescanFollowUp;
-use crate::service::watch_scope::event_in_skipped_dir;
 // #7434: which root a watch covers, and its slot in the index's root table.
 use crate::service::watch_roots::WatchedRoot;
-use crate::service::watcher::{FileWatcher, WatchEvent};
+use crate::service::watcher::{host_watch_mode, FileWatcher, WatchEvent};
 use crate::service::watcher_teardown::{
     drop_bounded_async, drop_bounded_blocking, WatcherGuard, WATCHER_TEARDOWN_BOUND,
 };
@@ -513,10 +512,11 @@ pub async fn handle_modified_in_root(
     // don't go stale. The per-mode `is_allowed_for_mode` filter still
     // gates the docs out of `mode=code` results, so this only widens
     // text-mode coverage.
-    // #13721: the skip-dir test is root-relative too, so an index rooted under
-    // `.claude/worktrees/<id>` is not skipped by its own path.
+    // #13721: root-relative skip test on FSEvents only; elsewhere main's.
     let rel = watcher_relative_path(watched.canonical(), watched.raw(), path);
-    if event_in_skipped_dir(path, Path::new(&rel)) || should_skip_path_with_caps(path, caps) {
+    if host_watch_mode().skips_event(path, Path::new(&rel))
+        || should_skip_path_with_caps(path, caps)
+    {
         tracing::debug!(?path, "skip excluded file");
         return None;
     }

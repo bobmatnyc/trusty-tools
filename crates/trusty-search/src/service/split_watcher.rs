@@ -5,7 +5,7 @@
 //! it, excluded subtrees included. Watching only the non-excluded top-level
 //! children stops that delivery at the source. `FileWatcher` uses this watcher
 //! on FSEvents (macOS) only; every other backend keeps one recursive watch on
-//! the root (`watcher::watch_mode_for`, owner ruling 2026-12-18).
+//! the root (`watcher::watch_mode_for`, see #13721).
 //! What: [`SplitRootWatcher`] is the `T: Watcher` that
 //! `notify_debouncer_mini::new_debouncer_opt` builds. Its `watch(root)` polls
 //! `root` at depth 1 every [`ROOT_POLL_INTERVAL`] (`notify::PollWatcher`,
@@ -24,14 +24,14 @@
 //! `root_level_edit_arrives_through_the_poll`,
 //! `a_new_top_level_directory_is_rearmed_and_rescanned`,
 //! `a_new_excluded_top_level_directory_is_not_armed`,
-//! `a_root_inside_claude_worktrees_is_watched_and_indexed`,
+//! `a_save_under_a_claude_worktrees_root_is_indexed_on_fsevents_only`,
 //! `a_start_sends_one_rescan_with_no_file_change`,
 //! `a_file_written_before_start_is_indexed_by_the_start_rescan`,
 //! `a_recreated_top_level_directory_is_rearmed`,
 //! `a_renamed_and_recreated_top_level_directory_is_rearmed`,
 //! `a_renamed_top_level_directory_is_watched_under_its_new_name`,
-//! `a_top_level_directory_moved_out_of_the_root_is_silent`,
-//! `a_top_level_directory_renamed_to_an_excluded_name_is_silent`,
+//! `a_directory_moved_out_of_the_root_is_silent_on_fsevents_and_a_sibling_edit_arrives`,
+//! `a_rename_to_an_excluded_name_is_silent_on_fsevents_and_a_sibling_edit_arrives`,
 //! `only_a_removed_top_level_path_is_noted`,
 //! `a_rename_or_modify_of_a_top_level_path_is_not_noted`,
 //! `a_failed_rearm_rescans_and_stays_unarmed`.

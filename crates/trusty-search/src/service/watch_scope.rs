@@ -8,11 +8,13 @@
 //! What: [`os_watch_list`] names the top-level children whose subtrees a
 //! root's OS watch covers; [`is_excluded_top_level`] is the name test that
 //! list and the root-level poll share; [`event_in_skipped_dir`] is the
-//! consumer's skip test, judged relative to the root.
+//! consumer's skip test in the split (FSEvents) mode, judged relative to the
+//! root.
 //! Test: `watch_list_skips_each_excluded_name_and_keeps_the_rest`,
 //! `watch_list_ignores_the_roots_own_path`,
 //! `skip_check_is_root_relative_and_still_skips_nested_build_dirs`,
-//! `nested_worktrees_is_dropped_by_the_watcher_but_not_by_the_walker`.
+//! `nested_worktrees_is_dropped_by_the_watcher_but_not_by_the_walker`,
+//! `the_skip_test_follows_the_watch_mode`.
 
 use std::ffi::OsStr;
 use std::io;
@@ -85,7 +87,8 @@ pub(crate) fn is_os_watchable(child: &Path) -> bool {
     is_real_dir && child.to_str().is_some() && !child.file_name().is_some_and(is_excluded_top_level)
 }
 
-/// Whether the consumer drops a watcher event for `path` (#13721).
+/// Whether the consumer drops a watcher event for `path` in the split mode
+/// (#13721); other backends keep the whole-path test (`WatchMode::skips_event`).
 ///
 /// Why: the old check scanned every component of the ABSOLUTE event path, so
 /// an index rooted under `.claude/worktrees/<id>` dropped every save.

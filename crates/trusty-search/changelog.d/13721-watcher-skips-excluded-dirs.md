@@ -19,8 +19,9 @@ Fixed
   queue-overflow rescan could fill such an index's in-memory chunks, which
   search and status then reported; it is now refused and counted like a
   per-file watcher save, and no retry is scheduled (Refs #13721).
-- A save under an index rooted inside `.claude/worktrees/<id>` is indexed
-  again: the watcher judged excluded directory names against the whole path,
-  so the root's own `.claude` segment dropped every save. Watcher events under
-  a nested `.worktrees/` directory are now dropped; what a full reindex admits
-  is unchanged (Refs #13721).
+- On macOS a save under an index rooted inside `.claude/worktrees/<id>` is
+  indexed again: the watcher judged excluded directory names against the
+  whole path, so the root's own `.claude` segment dropped every save. On macOS
+  watcher events under a nested `.worktrees/` directory are now dropped; what
+  a full reindex admits is unchanged. Linux and every other platform keep the
+  watcher's skip-directory handling unchanged (Refs #13721).

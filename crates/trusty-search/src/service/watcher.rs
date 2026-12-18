@@ -33,6 +33,8 @@ use notify_debouncer_mini::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::service::split_watcher::SplitRootWatcher;
+use crate::service::walker::path_in_skipped_dir;
+use crate::service::watch_scope::event_in_skipped_dir;
 use crate::service::watcher_start::{start_bounded, WATCHER_START_BOUND};
 
 /// Debounce window for filesystem change coalescing. Long enough to absorb
@@ -182,18 +184,41 @@ pub(crate) enum WatchMode {
 ///
 /// Why: FSEvents builds its stream from the watched path list alone, so the
 /// only way to keep an excluded directory out of fseventsd is to leave it off
-/// that list. inotify needs no split and the split's re-arm paths leak and
-/// drop watches there, so by owner ruling (2026-12-18) every backend other
-/// than FSEvents keeps the single recursive watch.
+/// that list. inotify needs no split, and the split's re-arm paths leak and
+/// drop watches there, so every backend other than FSEvents keeps the single
+/// recursive watch (see #13721).
 /// What: `WatcherKind::Fsevent` gives [`WatchMode::Split`]; every other kind,
 /// inotify, kqueue and the poll backend included, gives
-/// [`WatchMode::SingleRecursive`]. `FileWatcher::start` calls it with
-/// `RecommendedWatcher::kind()`; nothing else chooses the mode.
+/// [`WatchMode::SingleRecursive`]. Only [`host_watch_mode`] calls it with the
+/// host's backend; nothing else chooses the mode.
 /// Test: `watch_mode_splits_on_fsevents_only`.
 pub(crate) fn watch_mode_for(kind: WatcherKind) -> WatchMode {
     match kind {
         WatcherKind::Fsevent => WatchMode::Split,
         _ => WatchMode::SingleRecursive,
+    }
+}
+
+/// The watch mode of this host's OS backend (#13721): the mode
+/// `FileWatcher::start` watches with and the event consumer's skip test follows.
+pub(crate) fn host_watch_mode() -> WatchMode {
+    watch_mode_for(RecommendedWatcher::kind())
+}
+
+impl WatchMode {
+    /// Whether the event consumer drops a watcher event for `path` (#13721).
+    ///
+    /// Why: off FSEvents the consumer keeps main's skip-dir handling.
+    /// What: `Split` judges `rel`, the root-relative path
+    /// (`watch_scope::event_in_skipped_dir`); `SingleRecursive` keeps main's
+    /// whole-path `walker::path_in_skipped_dir`.
+    /// Test: `the_skip_test_follows_the_watch_mode`,
+    /// `the_consumer_skips_dirs_as_main_did_off_fsevents`.
+    pub(crate) fn skips_event(self, path: &Path, rel: &Path) -> bool {
+        match self {
+            WatchMode::Split => event_in_skipped_dir(path, rel),
+            WatchMode::SingleRecursive => path_in_skipped_dir(path),
+        }
     }
 }
 
@@ -236,7 +261,10 @@ impl FileWatcher {
     /// Test: `a_root_whose_start_timed_out_is_not_reported_as_watched`,
     /// `modified_event_emitted_within_one_second`,
     /// `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
-    /// `watch_mode_splits_on_fsevents_only`.
+    /// `watch_mode_splits_on_fsevents_only`,
+    /// `file_watcher_start_builds_the_single_recursive_backend_off_fsevents`,
+    /// `file_watcher_off_fsevents_delivers_excluded_churn_and_no_start_rescan`,
+    /// `file_watcher_off_fsevents_sends_no_rescan_for_a_new_directory`.
     pub fn start(root_path: PathBuf, tx: UnboundedSender<WatchEvent>) -> Result<Self> {
         // #9339: bound the start; an unanswered FSEventStreamStart is a
         // reported error, not a hang.
@@ -249,7 +277,7 @@ impl FileWatcher {
     /// The start itself; may block on fseventsd (#9339).
     fn start_unbounded(root_path: PathBuf, tx: UnboundedSender<WatchEvent>) -> Result<Self> {
         // #13721: the one place the mode is chosen.
-        let backend = match watch_mode_for(RecommendedWatcher::kind()) {
+        let backend = match host_watch_mode() {
             WatchMode::SingleRecursive => WatchBackend::SingleRecursive {
                 _debouncer: debounced_watch::<RescanTapWatcher>(&root_path, tx)?,
             },
@@ -270,8 +298,8 @@ impl FileWatcher {
 ///
 /// What: each debounced event is classified and sent to `tx`. #13721: for
 /// `SplitRootWatcher` the recursive mode is unused; its `watch` splits the
-/// root itself.
-fn debounced_watch<W: Watcher>(
+/// root itself. Tests build the split through it on any host.
+pub(crate) fn debounced_watch<W: Watcher>(
     root_path: &Path,
     tx: UnboundedSender<WatchEvent>,
 ) -> Result<Debouncer<W>> {
@@ -332,8 +360,8 @@ mod tests {
         path.file_name().and_then(|n| n.to_str()) == Some(name)
     }
 
-    /// Why: #13721 by owner ruling 2026-12-18 — the per-folder split runs on
-    /// FSEvents only; inotify and every other backend keep one recursive watch.
+    /// Why: #13721 — the per-folder split runs on FSEvents only; inotify and
+    /// every other backend keep one recursive watch.
     /// What: `Fsevent` selects `Split`; each other kind selects
     /// `SingleRecursive`.
     /// Test: this test.
@@ -353,6 +381,24 @@ mod tests {
                 "{kind:?} must keep the single recursive watch"
             );
         }
+    }
+
+    /// Why: #13721 — off FSEvents `FileWatcher::start` must build main's
+    /// single recursive watch, with no split and no root-level poll watcher.
+    /// What: starts a `FileWatcher` and checks its backend: `SingleRecursive`
+    /// (a `RescanTapWatcher`, no `PollWatcher`) off FSEvents, `Split` on it.
+    /// Test: this test.
+    #[test]
+    fn file_watcher_start_builds_the_single_recursive_backend_off_fsevents() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        // #9466: a real start can overrun the 5 s bound on a loaded host; retry it.
+        let watcher = start_until_ready("file watcher", || {
+            FileWatcher::start(dir.path().to_path_buf(), tx.clone())
+        });
+        let single = matches!(watcher._backend, WatchBackend::SingleRecursive { .. });
+        let fsevents = RecommendedWatcher::kind() == WatcherKind::Fsevent;
+        assert_eq!(single, !fsevents, "fsevents: {fsevents}");
     }
 
     /// Modifying a file inside the watched root produces a `Modified` event.

@@ -136,40 +136,105 @@ fn nested_worktrees_is_dropped_by_the_watcher_but_not_by_the_walker() {
     );
 }
 
-/// Why: criterion 2 on the consumer's save path, and the nested exclusions on
-/// the same path. Fails before #13721: the absolute-path skip check matched
-/// the root's own `.claude` segment and dropped `src/a.rs`.
-/// What: four saves under a root at `.claude/worktrees/x`; only `src/a.rs` is
-/// indexed — `node_modules/`, a nested `target/` and a nested `.worktrees/`
-/// are not.
+/// Why: #13721 — the split mode judges the root-relative path; the single
+/// recursive mode keeps main's whole-path test, on every host.
+/// What: for a nested `.worktrees/` save and a save under a root inside
+/// `.claude/worktrees/`, `SingleRecursive` answers as `path_in_skipped_dir`
+/// (keep, drop) and `Split` the reverse (drop, keep).
 /// Test: this test.
-#[tokio::test]
-async fn a_save_under_a_root_inside_claude_worktrees_is_indexed() {
-    let (_dir, base) = canonical_tempdir();
-    let root = base.join(".claude").join("worktrees").join("x");
-    let id = IndexId::new("claude-worktree-root-13721");
-    let indexer = Arc::new(RwLock::new(CodeIndexer::new(
-        "claude-worktree-root-13721",
-        root.clone(),
-    )));
+#[test]
+fn the_skip_test_follows_the_watch_mode() {
+    use crate::service::watcher::WatchMode;
+    let nested = (
+        Path::new("/r/crates/y/.worktrees/w/src/b.rs"),
+        Path::new("crates/y/.worktrees/w/src/b.rs"),
+    );
+    let under_claude = (
+        Path::new("/r/.claude/worktrees/x/src/a.rs"),
+        Path::new("src/a.rs"),
+    );
+    for (path, rel) in [nested, under_claude] {
+        assert_eq!(
+            WatchMode::SingleRecursive.skips_event(path, rel),
+            path_in_skipped_dir(path),
+            "{path:?}"
+        );
+    }
+    assert!(!WatchMode::SingleRecursive.skips_event(nested.0, nested.1));
+    assert!(WatchMode::SingleRecursive.skips_event(under_claude.0, under_claude.1));
+    assert!(WatchMode::Split.skips_event(nested.0, nested.1));
+    assert!(!WatchMode::Split.skips_event(under_claude.0, under_claude.1));
+}
+
+/// Save every `rels` file under `root` through the consumer's save path and
+/// return the indexed file set, sorted.
+async fn indexed_after_saves(root: &Path, name: &str, rels: &[&str]) -> Vec<String> {
+    let id = IndexId::new(name);
+    let indexer = Arc::new(RwLock::new(CodeIndexer::new(name, root.to_path_buf())));
     let tracker = IndexedFiles::new();
-    for rel in [
-        "src/a.rs",
-        "node_modules/m.rs",
-        "crates/y/target/z.rs",
-        "crates/y/.worktrees/w/src/b.rs",
-    ] {
+    for rel in rels {
         let path = root.join(rel);
         let parent = path.parent().expect("parent");
         std::fs::create_dir_all(parent).expect("dirs");
         std::fs::write(&path, "fn saved() {}\n").expect("write");
-        handle_modified(&path, &id, &root, &root, &indexer, &tracker).await;
+        handle_modified(&path, &id, root, root, &indexer, &tracker).await;
     }
-    let files = indexer
+    let mut files = indexer
         .read()
         .await
         .indexed_file_set()
         .await
         .expect("file set");
-    assert_eq!(files, vec!["src/a.rs".to_string()], "indexed: {files:?}");
+    files.sort();
+    files
+}
+
+/// Why: #13721 — off FSEvents the consumer keeps main's skip-dir handling;
+/// on FSEvents it judges the root-relative path. Fails at the commit that ran
+/// the root-relative test on every backend: on inotify (a) dropped
+/// `b.rs` and (b) indexed `src/a.rs`.
+/// What: through the consumer's save path, (a) a root `<tmp>/r` saving
+/// `src/a.rs` and a nested `crates/y/.worktrees/w/src/b.rs`, and (b) a root
+/// at `<tmp>/.claude/worktrees/x` saving `src/a.rs`, `node_modules/m.rs` and
+/// `crates/y/target/z.rs`. Off FSEvents, as on main: (a) indexes both files,
+/// (b) indexes nothing. On FSEvents: (a) indexes only `src/a.rs`, (b) only
+/// `src/a.rs`.
+/// Test: this test.
+#[tokio::test]
+async fn the_consumer_skips_dirs_as_main_did_off_fsevents() {
+    use crate::service::watcher::{watch_mode_for, WatchMode};
+    use notify::Watcher;
+    let split = watch_mode_for(notify::RecommendedWatcher::kind()) == WatchMode::Split;
+    let (_dir, base) = canonical_tempdir();
+
+    let nested = "crates/y/.worktrees/w/src/b.rs";
+    let a = indexed_after_saves(
+        &base.join("r"),
+        "nested-worktrees-13721",
+        &["src/a.rs", nested],
+    )
+    .await;
+    let want_a = if split {
+        vec!["src/a.rs".to_string()]
+    } else {
+        vec![nested.to_string(), "src/a.rs".to_string()]
+    };
+    assert_eq!(a, want_a, "(a) nested .worktrees, split {split}");
+
+    let root = base.join(".claude").join("worktrees").join("x");
+    let b = indexed_after_saves(
+        &root,
+        "claude-worktree-root-13721",
+        &["src/a.rs", "node_modules/m.rs", "crates/y/target/z.rs"],
+    )
+    .await;
+    let want_b = if split {
+        vec!["src/a.rs".to_string()]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(
+        b, want_b,
+        "(b) root inside .claude/worktrees, split {split}"
+    );
 }
