@@ -6,8 +6,8 @@
 //! ask-side check on it, so a foreign drawer never reaches the assistant.
 //! What: [`is_hit_list`] says which reads return recall hits; [`keep_own`]
 //! keeps the hits whose `palace_id` is the own palace and drops every other,
-//! failing closed on a result it cannot read. #13549: [`own_page`] applies the
-//! same filter to a bound `memory_recall_deep` (`tools::assistant_memory`).
+//! failing closed on a result it cannot read. #13549: [`held_page`] applies the
+//! same filter to the bound recalls (`tools::assistant_memory`).
 //! Test: `super::tests::memory_read_tests` — the #13523 tests; `tests` — the
 //! #13549 tests.
 
@@ -76,22 +76,28 @@ pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'sta
     Ok((page.to_string(), dropped))
 }
 
-/// `page`, a recall result of the bound memory tool `tool`, with own hits only.
+/// `page`, the result of the bound memory tool `tool`, with only the hits of
+/// `held`; unchanged when `held` is `None`.
 ///
-/// Why: #13549 — the bound deep recall returned every hit the daemon sent.
-/// What: [`keep_own`]'s filter on a parsed page. The dropped counts, never
-/// hit content, are logged at warn; a page it cannot read is an error that
-/// carries none of its text.
+/// Why: #13549 — the bound recalls returned every hit the daemon sent.
+/// What: [`keep_own`]'s filter on a parsed page, with `held`, the palace the
+/// call requested, as the own one (`assistant_memory::args::held_palace`). The
+/// dropped counts, never hit content, are logged at warn; a page it cannot
+/// read is an error that carries none of its text.
 /// Test: `tests::a_bound_deep_recall_returns_only_own_palace_hits`,
-/// `tests::a_bound_deep_recall_without_a_hits_array_is_an_error`.
-pub(crate) fn own_page(tool: &str, own: &str, mut page: Value) -> anyhow::Result<Value> {
-    let dropped = filter_page(own, &mut page).map_err(anyhow::Error::msg)?;
+/// `tests::a_bound_deep_recall_without_a_hits_array_is_an_error`,
+/// `crate::tools::assistant_memory::args::cross_palace_tests::plain_recall_with_the_setting_off_returns_own_hits_only`.
+pub(crate) fn held_page(tool: &str, held: Option<&str>, mut page: Value) -> anyhow::Result<Value> {
+    let Some(held) = held else {
+        return Ok(page);
+    };
+    let dropped = filter_page(held, &mut page).map_err(anyhow::Error::msg)?;
     if dropped != Dropped::default() {
         tracing::warn!(
             tool = %tool,
             foreign = dropped.foreign,
             unattributed = dropped.unattributed,
-            "#13549: bound memory recall dropped hits not from the own palace"
+            "#13549: bound memory recall dropped hits not from the requested palace"
         );
     }
     Ok(page)

@@ -228,7 +228,7 @@ impl ToolExecutor for BoundMemory {
             json!({"query":{"type":"string"},"top_k":{"type":"integer","minimum":1,"maximum":50},"room":{"type":"string"},"wing":{"type":"string"},"across_palaces":{"type":"boolean","description":"Query all palaces when Settings enables cross-palace reads."}})
         };
         if !write {
-            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant; other palaces require cross-palace reads enabled, and memory_recall_deep leaves their hits out."});
+            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant's own palace, returning only its own memories. With cross-palace reads enabled in Settings, a read may name another palace, and memory_recall_all or across_palaces reads several."});
         }
         json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that, in plain words, with no drawer, id, slot or palace unless the owner asks for details. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
     }
@@ -514,7 +514,7 @@ async fn call(
             .unwrap_or(json!(policy.namespace))
     };
     let slot = args.get("fact_key").is_some();
-    let mut result = rpc(socket, method, args, timeout).await?;
+    let result = rpc(socket, method, args, timeout).await?;
     if method == "memory_remember" {
         anyhow::ensure!(
             result.get("status").and_then(Value::as_str) == Some("stored"),
@@ -539,10 +539,9 @@ async fn call(
             "{NOT_IN_PALACE}: {result}"
         );
     }
-    if method == "memory_recall_deep" {
-        // #13549: another palace's hits never reach the assistant.
-        result = crate::ask::own_hits::own_page(method, &policy.namespace, result)?;
-    }
+    // #13549: only an explicit cross-palace read returns another palace's hits.
+    let held = args::held_palace(policy, method, &namespace);
+    let result = crate::ask::own_hits::held_page(method, held, result)?;
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
 }
 
