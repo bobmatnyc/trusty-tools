@@ -528,7 +528,9 @@ pub(crate) fn read_unlocked<R: JsonlRecord>(path: &Path) -> Result<Vec<R>, Hando
     let mut line = 0;
     while let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') {
         line += 1;
-        records.push(parse_line(path, line, &raw[offset..offset + len])?);
+        if let Ok(record) = parse_line(path, line, &raw[offset..offset + len]) {
+            records.push(record);
+        }
         offset += len + 1;
     }
     Ok(records)
