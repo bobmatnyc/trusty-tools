@@ -42,7 +42,7 @@ use self::journal::{
 use crate::clock::Clock;
 use crate::error::LedgerError;
 use crate::ledger::limits::{SIZE_REFUSE, SIZE_WARN, SizeVerdict, check_writable, size_verdict};
-use crate::ledger::model::{ArchiveLine, Archived, Extra, ItemStatus, LogLine, State, TaskStatus};
+use crate::ledger::model::{ArchiveLine, Archived, Extra, ItemStatus, LogLine, State};
 use crate::ledger::ops::{self, Context, Now};
 use crate::ledger::rpc::{BatchEvent, BatchRequest, BatchResponse, Op};
 use crate::ledger::store::{StorePaths, lock, write_atomic};
@@ -239,7 +239,7 @@ impl<'a> Writer<'a> {
             now: &now,
             session,
             loaded_v: st.v,
-            old: raw.len() as u64,
+            raw: &raw,
         };
         commit.run(self.faults, st, events, gone, &answered, &req.request_id)
     }
@@ -280,7 +280,8 @@ struct Commit<'a> {
     now: &'a Now,
     session: &'a str,
     loaded_v: u64,
-    old: u64,
+    /// `state.json` as read under the lock.
+    raw: &'a str,
 }
 
 impl Commit<'_> {
@@ -294,17 +295,19 @@ impl Commit<'_> {
         request_id: &str,
     ) -> Result<BatchResponse, LedgerError> {
         let now = self.now;
+        let old = self.raw.len() as u64;
         st.v += 1;
         let ses = st.session.get_or_insert_with(Default::default);
         ses.written_at = Some(now.minute.clone());
         ses.written_epoch = Some(now.epoch);
         let mut text = st.to_json()?;
-        if size_verdict(self.old, text.len() as u64) == SizeVerdict::Refuse {
+        if size_verdict(old, text.len() as u64) == SizeVerdict::Refuse {
             gone.extend(ops::prune_state(&mut st, answered, 24.0, false, now.unix));
             text = st.to_json()?;
-            if size_verdict(self.old, text.len() as u64) == SizeVerdict::Refuse {
-                // #12622: name what prune can free now, never an open record to close.
-                return Err(bad(size_refusal(&st, text.len())));
+            if size_verdict(old, text.len() as u64) == SizeVerdict::Refuse {
+                // #12622: count from the store on disk; the prune above is discarded.
+                let ready = prunable(self.raw, answered, now.unix)?;
+                return Err(bad(size_refusal(&ready, &st, text.len())));
             }
         }
         let mut archive = String::new();
@@ -342,7 +345,7 @@ impl Commit<'_> {
                 + "\n");
         }
         let mut warnings = Vec::new();
-        if text.len() as u64 > SIZE_WARN && SIZE_WARN >= self.old {
+        if text.len() as u64 > SIZE_WARN && SIZE_WARN >= old {
             let warning = format!(
                 "state.json {} B > {SIZE_WARN} B bar; largest: {}",
                 text.len(),
@@ -472,19 +475,19 @@ const NAMED: usize = 5;
 /// The size-bar refusal (LDG-2.8.5), after the writer's own prune.
 /// Why: naming the three largest records pointed at open records nobody
 /// could close yet (#12622).
-/// What: the would-be size and the bar; then the done and answered records
-/// `prune --answered-hours 0` archives now (at most [`NAMED`] ids, then a
-/// count); or, when there are none, that prune frees nothing, the next step
-/// and the largest records to shorten.
+/// What: the would-be size and the bar; then `ready`, the [`prunable`]
+/// records (at most [`NAMED`] ids, then a count); or, when there are none,
+/// that prune frees nothing, the next step and the largest records of the
+/// refused state `st` to shorten.
 /// Test: `ledger_writer_size_refusal_names_the_prunable_records`,
+/// `ledger_writer_size_refusal_counts_the_done_records_on_disk`,
 /// `ledger_writer_size_refusal_says_when_no_record_is_prunable`,
 /// `ledger_writer_refuses_over_16kb_naming_largest_items`.
-fn size_refusal(st: &State, size: usize) -> String {
+fn size_refusal(ready: &[(String, &str)], st: &State, size: usize) -> String {
     let head = format!("state.json would be {size} B (> {SIZE_REFUSE} B bar)");
-    let ready = prunable(st);
     if ready.is_empty() {
         return format!(
-            "{head}; no record is done or answered, so prune frees nothing; finish an open record, close <id> it, then prune, or shorten the largest: {}",
+            "{head}; no record is done or answered, so prune frees nothing; finish an open record and run close <id>, then prune, or shorten the largest: {}",
             largest(st)
         );
     }
@@ -497,30 +500,37 @@ fn size_refusal(st: &State, size: usize) -> String {
         named.push(format!("+{} more", ready.len() - NAMED));
     }
     format!(
-        "{head}; prunable now: {} done or answered ({}); run prune --answered-hours 0 to archive them, or close <id> an open record, then prune",
+        "{head}; prunable now: {} done or answered ({}); run prune --answered-hours 0 to archive them, or finish an open record and run close <id>, then prune",
         ready.len(),
         named.join(", ")
     )
 }
 
-/// The records `prune` archives with no age limit: done or answered items
-/// and done tasks, with their status, in store order (#12622).
-fn prunable(st: &State) -> Vec<(&str, &'static str)> {
-    let items = st.items.iter().filter_map(|i| {
-        if i.status == ItemStatus::Done {
-            Some((i.id.as_str(), "done"))
-        } else if i.status == ItemStatus::Answered {
-            Some((i.id.as_str(), "answered"))
-        } else {
-            None
-        }
-    });
-    let tasks = st
-        .tasks
-        .iter()
-        .filter(|t| t.status == TaskStatus::Done)
-        .map(|t| (t.id.as_str(), "done"));
-    items.chain(tasks).collect()
+/// The records `prune --answered-hours 0` archives from `raw`, the store as
+/// on disk, with their status, in store order (#12622).
+/// Why: the writer's own prune already dropped done records from the
+/// refused state, and that drop is discarded with the write.
+/// What: [`ops::prune_state`] at 0 hours, without `require_outcome`, over a
+/// fresh parse of `raw`.
+/// Test: `ledger_writer_size_refusal_counts_the_done_records_on_disk`.
+///
+/// # Errors
+/// [`State::from_json`]'s error when `raw` does not parse.
+fn prunable(
+    raw: &str,
+    answered: &BTreeMap<String, f64>,
+    now: f64,
+) -> Result<Vec<(String, &'static str)>, LedgerError> {
+    let mut disk = State::from_json(raw)?;
+    let gone = ops::prune_state(&mut disk, answered, 0.0, false, now);
+    Ok(gone
+        .into_iter()
+        .map(|a| match a {
+            Archived::Item(i) if i.status == ItemStatus::Answered => (i.id, "answered"),
+            Archived::Item(i) => (i.id, "done"),
+            Archived::Task(t) => (t.id, "done"),
+        })
+        .collect())
 }
 
 fn largest(st: &State) -> String {
