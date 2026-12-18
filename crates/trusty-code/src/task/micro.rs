@@ -182,9 +182,10 @@ fn prompt(work_root: &Path) -> String {
 
 /// The id of a session's top-level agent on its events and permission checks.
 ///
-/// Why: trusty-mpm's guard reads an agent id other than `pm-<session>` as a
-/// delegated agent, and a micro agent does a delegated writer's work, so it must
-/// be judged as one. Every other mode keeps `pm-<session>`.
+/// Why: `PmGuard` sends trusty-mpm an agent identity for every id except
+/// `pm-<session>`, and trusty-mpm judges a call that carries one as a delegated
+/// agent's. A micro agent does a delegated writer's work, so it needs another
+/// id. Every other mode keeps `pm-<session>`.
 /// Test: `tm_sees_a_micro_call_as_a_delegated_writers`.
 pub(super) fn top_agent_id(mode: HarnessMode, session_id: &str) -> String {
     match mode {
