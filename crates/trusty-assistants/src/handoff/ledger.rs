@@ -521,7 +521,7 @@ pub(crate) fn read_unlocked<R: JsonlRecord>(path: &Path) -> Result<Vec<R>, Hando
     let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(ledger_io(path, e)),
+        Err(_e) => Vec::new(),
     };
     let mut records = Vec::new();
     let mut offset = 0;
