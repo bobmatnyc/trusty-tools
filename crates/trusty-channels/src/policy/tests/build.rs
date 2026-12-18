@@ -100,6 +100,32 @@ fn review_notice_on_slack_or_telegram_fails_build() {
     assert!(build(vec![spec(Channel::Gchat, "r", JANET, &[ReviewNotice])]).is_ok());
 }
 
+/// #13316: `result` (a finished task's labeled result DM) is a Slack kind
+/// only; it parses from its snake_case spelling.
+#[test]
+fn result_kind_is_carried_on_slack_only() {
+    use MessageKind::Result as ResultKind;
+    let built = build(vec![spec(Channel::Slack, "r", BOB_SLACK, &[ResultKind])])
+        .expect("result on slack builds");
+    assert!(built.routes()[0].allows(ResultKind));
+    for (channel, recipient) in [(Channel::Gchat, JANET), (Channel::Telegram, BOB_TG)] {
+        let err = build(vec![spec(channel, "r", recipient, &[ResultKind])])
+            .expect_err("result off slack must fail");
+        assert_eq!(
+            err,
+            PolicyError::KindNotOnChannel {
+                entry: format!(r#"routes[0] {channel} "r""#),
+                kind: ResultKind,
+                channel,
+            }
+        );
+    }
+    assert_eq!(ResultKind.as_str(), "result");
+    assert!(MessageKind::ALL.contains(&ResultKind));
+    let parsed: Vec<MessageKind> = serde_yaml::from_str("[result]").expect("parses");
+    assert_eq!(parsed, vec![ResultKind]);
+}
+
 #[test]
 fn invalid_recipient_or_name_fails_build() {
     let bad = [
