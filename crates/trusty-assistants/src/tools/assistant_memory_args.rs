@@ -141,12 +141,40 @@ pub(super) fn arguments(
         &["palace", "query", "q", "top_k", "room", "wing"]
     };
     map.retain(|key, _| permitted.contains(&key.as_str()));
+    if method == "memory_list" {
+        // #13432: an assistant never lists a retired drawer; the model cannot opt out.
+        map.insert("hide_retired".into(), json!(true));
+    }
     if remember {
         map.remove("allow_secret_like");
         map.insert("force".into(), json!(true));
         fact_slot(map)?;
     }
     Ok((method.into(), args))
+}
+
+/// The first `trusty-memory` release whose `memory_list` honours
+/// `hide_retired` and echoes it (#13432).
+// #13432: the release step must confirm this is the trusty-memory version that ships the argument.
+pub(crate) const HIDE_RETIRED_SINCE: &str = "1.2.0";
+
+/// Whether `reply`, a `memory_list` answer, confirms it hid retired drawers.
+///
+/// Why: #13432 — an older `trusty-memory` ignores `hide_retired` and lists
+/// retired drawers, so a reply without the echo must not reach the assistant.
+/// What: `Ok` only when `reply` carries `"hide_retired": true`; a missing,
+/// false or non-boolean echo is an error naming [`HIDE_RETIRED_SINCE`].
+/// Test: `crate::ask::tests::memory_write_tests::an_owner_list_without_the_daemon_echo_shows_no_memory`,
+/// `crate::ask::tests::memory_forget_tests::forget_labels_without_the_daemon_echo_show_no_memory`,
+/// `crate::ask::tests::memory_read_tests::a_wrapped_list_without_the_daemon_echo_shows_no_memory`.
+pub(crate) fn hid_retired(reply: &Value) -> Result<(), String> {
+    if reply.get("hide_retired") == Some(&Value::Bool(true)) {
+        return Ok(());
+    }
+    Err(format!(
+        "trusty-memory did not confirm hide_retired on memory_list, so retired memories may be \
+         listed; the assistant needs trusty-memory {HIDE_RETIRED_SINCE} or newer"
+    ))
 }
 
 /// How long a corrected fact stays current when the model names no expiry.

@@ -8,7 +8,7 @@ use std::sync::Arc;
 // #12453 M47: the argument contract, split out for the SLOC cap.
 #[path = "assistant_memory_args.rs"]
 pub(crate) mod args;
-use args::{NOT_IN_PALACE, arguments};
+use args::{NOT_IN_PALACE, arguments, hid_retired};
 
 fn operation(name: &str) -> &str {
     name.rsplit("__").next().unwrap_or(name)
@@ -530,6 +530,10 @@ async fn call(
                 .and_then(Value::as_str)
                 .unwrap_or("unknown")
         );
+    }
+    if method == "memory_list" {
+        // #13432: fail closed; a daemon that did not hide retired drawers is never shown.
+        hid_retired(&result).map_err(anyhow::Error::msg)?;
     }
     if method == "memory_forget" {
         // #12453 M47: the palace is forced to the own one, so a drawer of
