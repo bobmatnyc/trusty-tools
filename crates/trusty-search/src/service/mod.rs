@@ -31,7 +31,8 @@ pub mod index_budget;
 pub mod index_identity;
 pub mod indexed_files;
 pub mod lazy_loader;
-pub(crate) mod lazy_restore;
+// #13752: public so the binary's boot restore reuses the schema-chain gate.
+pub mod lazy_restore;
 // #8270: the daemon reopens its stderr log after a newsyslog rotation.
 #[cfg(unix)]
 pub mod log_reopen;

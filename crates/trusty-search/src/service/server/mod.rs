@@ -240,6 +240,9 @@ mod tests_12365;
 // #12810: a lazy load that outlasts the deadline never latches failed.
 #[cfg(test)]
 mod tests_12810;
+// #13752: a lazily loaded index runs its schema chain before it serves.
+#[cfg(test)]
+mod lazy_schema_chain_13752_tests;
 // #13387: a cold load past the query deadline answers `index_loading`.
 #[cfg(test)]
 mod tests_13387;

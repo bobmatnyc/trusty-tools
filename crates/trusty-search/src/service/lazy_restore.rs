@@ -16,6 +16,9 @@
 
 use std::sync::Arc;
 
+use crate::core::migration::m005::M005Cancelled;
+use crate::core::migration::m006::M006Cancelled;
+use crate::core::migration::{run_migrations_exclusive, MigrationError, MigrationRegistry};
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::persistence::PersistedIndex;
 use crate::service::persistence_loader::build_indexer_from_entry;
@@ -33,11 +36,13 @@ use crate::service::SearchAppState;
 /// has since disappeared the restore simply skips the index (consistent with the
 /// warm-boot skip behaviour for non-colocated indexes).
 /// What: builds the indexer via `build_indexer_from_entry`, derives warm-boot
-/// stages from on-disk artifacts, constructs an `IndexHandle`, and registers it
-/// in `state.registry`. Idempotent if the index is already registered. After
+/// stages from on-disk artifacts, constructs an `IndexHandle`, runs its schema
+/// chain (#13752; a chain a delete cancelled registers nothing), and registers
+/// it in `state.registry`. Idempotent if the index is already registered. After
 /// registering it clears the id's failed mark and consumes its cold entry
 /// (#12810). The handle registers with its activity clock stamped (#13265).
 /// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
+/// `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
 /// `on_demand_registration_clears_a_stale_failed_mark`,
 /// `a_just_restored_non_member_is_not_parked_by_the_next_sweep`, and the
 /// lazy-warmboot integration test scenario.
@@ -324,6 +329,11 @@ pub(crate) async fn restore_index_on_demand(
             entry.office_file_max_bytes,
         ),
     };
+    // #13752: the chain runs before registration, so a request meanwhile gets
+    // `index_loading` and nothing of the chain holds the permit once it serves.
+    if !run_schema_chain_before_serving(&handle).await {
+        return;
+    }
     let registered = state.registry.register(handle);
     // #12810: registration settles the id. Drop any stale failed mark, and
     // consume the cold entry here: a restore detached past its deadline has no
@@ -344,4 +354,55 @@ pub(crate) async fn restore_index_on_demand(
         )
         .await;
     }
+}
+
+/// Run `handle`'s schema-migration chain before a late restore registers it.
+///
+/// Why (#13752): the boot chain walks only the indexes resident at boot, so a
+/// cold-parked index, and an index whose boot restore was parked by its
+/// deadline and registered later, was served at its stored schema. A chain
+/// spawned detached after registration (843973f45d) held the per-index permit
+/// while the index served, and a config PATCH right after the load got 409.
+/// What: a no-op under `TRUSTY_DISABLE_MIGRATIONS=1`, as on boot. Otherwise
+/// the boot path's `run_migrations_exclusive` (permit, then teardown read).
+/// A failure follows the boot rule: `run_migrations` has recorded
+/// `migration_error`, and the index registers at its current schema. A chain a
+/// delete cancelled returns `false`, and the caller registers nothing. Callers:
+/// the lazy load here and the parked boot restore (`restore_one_index`).
+/// Test: `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
+/// `a_cancelled_chain_registers_nothing_and_the_next_load_finishes_it`,
+/// `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`,
+/// `a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves`,
+/// `a_parked_restore_whose_chain_fails_registers_with_migration_error`.
+pub async fn run_schema_chain_before_serving(handle: &IndexHandle) -> bool {
+    if std::env::var("TRUSTY_DISABLE_MIGRATIONS").as_deref() == Ok("1") {
+        return true;
+    }
+    let registry = MigrationRegistry::new();
+    match run_migrations_exclusive(handle, &registry).await {
+        Ok(()) => true,
+        Err(e) if cancelled_by_delete(&e) => {
+            tracing::warn!(
+                index_id = %handle.id,
+                "schema chain stopped for a delete; not registering ({e:#})"
+            );
+            false
+        }
+        Err(e) => {
+            tracing::warn!(
+                index_id = %handle.id,
+                "schema migration failed (index kept at current schema): {e:#}"
+            );
+            true
+        }
+    }
+}
+
+/// Whether `e` is the #3049 cancel checkpoint of M005 or M006, not a fault.
+fn cancelled_by_delete(e: &MigrationError) -> bool {
+    let MigrationError::Apply { source, .. } = e else {
+        return false;
+    };
+    source.downcast_ref::<M005Cancelled>().is_some()
+        || source.downcast_ref::<M006Cancelled>().is_some()
 }
