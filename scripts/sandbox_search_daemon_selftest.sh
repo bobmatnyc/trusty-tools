@@ -53,6 +53,18 @@
 #     ram-probe   the daemon's RAM probe succeeds on the launcher's PATH: the
 #                 output carries no RAM-detection fallback line and the stub
 #                 reads the host's RAM (#13570)
+#     standby     (#13505) with a live stub first daemon, a plain start is still
+#                 refused; --standby passes only the supervision seam beyond the
+#                 allowlist and the default argv, records sandbox.second.pid,
+#                 and leaves the first daemon, its pidfile and socket alone;
+#                 one second daemon at a time; `--stop DIR --standby` stops
+#                 only it; --standby with no live first daemon refuses
+#     console     (#13505) --console-socket passes only the production-dir seam
+#                 beyond the allowlist and appends `--socket PATH`; a socket
+#                 outside --dir, through a symlink out, relative, with `..`,
+#                 present already, or in a production location refuses, as
+#                 does --dir inside one; both modes need --dir and exclude
+#                 each other
 #
 # Usage: ./scripts/sandbox_search_daemon_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -699,6 +711,173 @@ elif [ "$RAM26" != "$HOST_RAM" ]; then
 else
   pass ram-probe
 fi
+
+# 21-24 (#13505): the two Second start modes, against a live stub first daemon.
+# start_holder DIR: a HOLD stub as DIR's first daemon, recorded in sandbox.pid,
+# bound to DIR's socket; its HOME is under DIR, never the caller's.
+start_holder() {
+  mkdir -p "$1/data/trusty-search" "$1/hold-home"
+  cp "$HOLD" "$1/holder"
+  HOME="$1/hold-home" TRUSTY_DATA_DIR="$1/data/trusty-search" "$1/holder" --data-dir "$1/data/trusty-search" &
+  DECOY_PID=$!
+  sleep 0.3
+  echo "$DECOY_PID" > "$1/sandbox.pid"
+}
+# dry_env OUT: the env names a dry run printed, space-separated.
+dry_env() { printf '%s\n' "$1" | sed -n 's/^  \([A-Z_]*\)=.*/\1/p' | tr '\n' ' '; }
+stub_env() { grep -vxE 'PWD|OLDPWD|SHLVL|_' "$1/home"/stub-env-names | tr '\n' ' '; }
+
+# 21. standby: a plain second start is still refused; --standby passes the
+# supervision seam and the default argv, records sandbox.second.pid, and leaves
+# the first daemon, its pidfile and its socket alone.
+DIR27="$TMP_ROOT/case27"
+start_holder "$DIR27"
+SOCK27="$DIR27/data/trusty-search/trusty-search.sock"
+expect_refusal plain-second-refused 1 "pid $DECOY_PID is a running sandbox daemon of this dir" \
+  --bin "$STUB" --dir "$DIR27"
+set +e
+OUT27D="$(run_launcher --bin "$STUB" --dir "$DIR27" --standby --dry-run 2>&1)"
+S27D=$?
+OUT27="$(run_launcher --bin "$STUB" --dir "$DIR27" --standby 2>&1)"
+S27=$?
+set -e
+WANT27D="${WANT1}TRUSTY_SEARCH_TEST_ASSUME_LAUNCHD_SUPERVISED "
+WANT27="HOME PATH RUST_LOG TRUSTY_DATA_DIR TRUSTY_DATA_DIR_OVERRIDE TRUSTY_EMBED_INFLIGHT TRUSTY_REDB_CACHE_MB TRUSTY_SANDBOX TRUSTY_SEARCH_TEST_ASSUME_LAUNCHD_SUPERVISED "
+ARGS27="$(tr '\n' ' ' < "$DIR27/home"/stub-args 2>/dev/null || true)"
+if [ "$S27D" -ne 0 ] || [ "$(dry_env "$OUT27D")" != "$WANT27D" ]; then
+  fail standby-env "dry run exit $S27D, env [$(dry_env "$OUT27D")], want [$WANT27D]"
+elif ! printf '%s' "$OUT27D" | grep -qxF "  TRUSTY_SEARCH_TEST_ASSUME_LAUNCHD_SUPERVISED=1"; then
+  fail standby-env "the supervision seam is not =1: $OUT27D"
+elif [ "$S27" -ne 0 ] || [ "$(stub_env "$DIR27")" != "$WANT27" ]; then
+  fail standby-env "run exit $S27, stub saw [$(stub_env "$DIR27")], want [$WANT27]: $OUT27"
+elif leaks "$OUT27D$OUT27"; then
+  fail standby-env "a fake secret value reached the output"
+else
+  pass standby-env
+fi
+if [ "$ARGS27" = "start --foreground --no-auto-discover --data-dir $DIR27/data/trusty-search " ] \
+    && printf '%s' "$OUT27" | grep -qF "recorded in $DIR27/sandbox.second.pid" \
+    && [ ! -e "$DIR27/sandbox.second.pid" ] && [ "$(cat "$DIR27/sandbox.pid")" = "$DECOY_PID" ] \
+    && kill -0 "$DECOY_PID" 2>/dev/null && [ -S "$SOCK27" ]; then
+  pass standby-argv
+else
+  fail standby-argv "argv [$ARGS27], exit $S27: $OUT27"
+fi
+
+# 22. standby-guards: one live second daemon at a time; `--stop DIR --standby`
+# stops it alone; --standby with no live first daemon refuses.
+cp "$IGNORE" "$DIR27/second"
+"$DIR27/second" --data-dir "$DIR27/data/trusty-search" &
+SECOND_PID=$!
+sleep 0.3
+echo "$SECOND_PID" > "$DIR27/sandbox.second.pid"
+expect_refusal standby-one-at-a-time 1 "pid $SECOND_PID is a running second daemon of this dir" \
+  --bin "$STUB" --dir "$DIR27" --standby
+cp "$HOLD" "$DIR27/second-hold"
+kill -KILL "$SECOND_PID" 2>/dev/null || true
+wait "$SECOND_PID" 2>/dev/null || true
+HOME="$DIR27/hold-home" "$DIR27/second-hold" --data-dir "$DIR27/data/trusty-search" &
+SECOND_PID=$!
+sleep 0.3
+echo "$SECOND_PID" > "$DIR27/sandbox.second.pid"
+set +e
+OUT28="$(run_launcher --stop "$DIR27" --standby 2>&1)"
+S28=$?
+set -e
+if [ "$S28" -eq 0 ] && ! kill -0 "$SECOND_PID" 2>/dev/null && [ ! -e "$DIR27/sandbox.second.pid" ] \
+    && kill -0 "$DECOY_PID" 2>/dev/null && [ -f "$DIR27/sandbox.pid" ]; then
+  pass stop-standby-only
+else
+  fail stop-standby-only "exit $S28: $OUT28"
+fi
+kill "$SECOND_PID" 2>/dev/null || true
+kill "$DECOY_PID" 2>/dev/null || true
+DECOY_PID=""
+DIR29="$TMP_ROOT/case29"
+mkdir -p "$DIR29"
+expect_refusal standby-needs-first 1 "--standby needs a running sandbox daemon of this dir" \
+  --bin "$STUB" --dir "$DIR29" --standby
+
+# 23. console: the production-dir seam names <dir>/data/trusty-search and
+# --socket the given path (spelled through --dir, resolved); a live first
+# daemon does not block it.
+DIR30="$TMP_ROOT/case30"
+start_holder "$DIR30"
+CSOCK30="$DIR30/console/trusty-search.sock"
+set +e
+OUT30D="$(run_launcher --bin "$STUB" --dir "$DIR30" --console-socket "$CSOCK30" --dry-run 2>&1)"
+S30D=$?
+OUT30="$(run_launcher --bin "$STUB" --dir "$DIR30" --console-socket "$CSOCK30" 2>&1)"
+S30=$?
+set -e
+WANT30D="${WANT1}TRUSTY_SEARCH_TEST_PRODUCTION_DATA_DIR "
+WANT30="HOME PATH RUST_LOG TRUSTY_DATA_DIR TRUSTY_DATA_DIR_OVERRIDE TRUSTY_EMBED_INFLIGHT TRUSTY_REDB_CACHE_MB TRUSTY_SANDBOX TRUSTY_SEARCH_TEST_PRODUCTION_DATA_DIR "
+ARGS30="$(tr '\n' ' ' < "$DIR30/home"/stub-args 2>/dev/null || true)"
+if [ "$S30D" -ne 0 ] || [ "$(dry_env "$OUT30D")" != "$WANT30D" ] \
+    || ! printf '%s' "$OUT30D" | grep -qxF "  TRUSTY_SEARCH_TEST_PRODUCTION_DATA_DIR=$DIR30/data/trusty-search"; then
+  fail console-env "dry run exit $S30D, env [$(dry_env "$OUT30D")], want [$WANT30D]: $OUT30D"
+elif [ "$S30" -ne 0 ] || [ "$(stub_env "$DIR30")" != "$WANT30" ]; then
+  fail console-env "run exit $S30, stub saw [$(stub_env "$DIR30")], want [$WANT30]: $OUT30"
+elif leaks "$OUT30D$OUT30"; then
+  fail console-env "a fake secret value reached the output"
+else
+  pass console-env
+fi
+if [ "$ARGS30" = "start --foreground --no-auto-discover --data-dir $DIR30/data/trusty-search --socket $CSOCK30 " ] \
+    && [ ! -e "$DIR30/sandbox.second.pid" ] && kill -0 "$DECOY_PID" 2>/dev/null \
+    && [ -S "$DIR30/data/trusty-search/trusty-search.sock" ]; then
+  pass console-argv
+else
+  fail console-argv "argv [$ARGS30], exit $S30: $OUT30"
+fi
+kill "$DECOY_PID" 2>/dev/null || true
+DECOY_PID=""
+
+# 24. console-refusals: a socket outside --dir, through a symlink out of it,
+# relative, with `..`, already present, or in a production location, refuses
+# before anything starts; so does --dir inside a production location. The
+# production rule is shown through XDG_DATA_HOME (the real home's locations
+# share it), and the real production socket path is refused whatever exists.
+DIR31="$TMP_ROOT/case31"
+mkdir -p "$DIR31" "$TMP_ROOT/outside"
+ln -s "$TMP_ROOT/outside" "$DIR31/out"
+: > "$DIR31/taken.sock"
+expect_refusal console-outside-dir 1 "is not under --dir" \
+  --bin "$STUB" --dir "$DIR31" --console-socket "$TMP_ROOT/outside/c.sock" --dry-run
+expect_refusal console-symlink-out 1 "resolves outside --dir" \
+  --bin "$STUB" --dir "$DIR31" --console-socket "$DIR31/out/c.sock" --dry-run
+expect_refusal console-relative 1 "must be an absolute path" \
+  --bin "$STUB" --dir "$DIR31" --console-socket "rel/c.sock" --dry-run
+expect_refusal console-dotdot 1 "has a . or .. segment" \
+  --bin "$STUB" --dir "$DIR31" --console-socket "$DIR31/../outside/c.sock" --dry-run
+expect_refusal console-exists 1 "already exists" \
+  --bin "$STUB" --dir "$DIR31" --console-socket "$DIR31/taken.sock" --dry-run
+expect_refusal second-needs-dir 2 "need --dir" --bin "$STUB" --standby --dry-run
+expect_refusal second-exclusive 2 "are exclusive" \
+  --bin "$STUB" --dir "$DIR31" --standby --console-socket "$DIR31/c.sock" --dry-run
+expect_refusal console-real-production 1 "refused:" --bin "$STUB" --dir "$DIR31" \
+  --console-socket "$HOME/Library/Application Support/trusty-search/trusty-search.sock" --dry-run
+XDG31="$TMP_ROOT/xdg"
+mkdir -p "$XDG31/trusty-search/sb"
+# expect_xdg <name> <needle> <launcher args...>: a dry run with XDG_DATA_HOME=$XDG31.
+expect_xdg() {
+  local name="$1" needle="$2" out status
+  shift 2
+  set +e
+  out="$(env -i PATH="$PATH" XDG_DATA_HOME="$XDG31" bash "$LAUNCHER" "$@" 2>&1)"
+  status=$?
+  set -e
+  if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -qF -- "$needle" \
+      && ! printf '%s' "$out" | grep -qF "argv:"; then
+    pass "$name"
+  else
+    fail "$name" "exit $status, want 1 with '$needle': $out"
+  fi
+}
+expect_xdg console-production-socket "lies inside the production location $XDG31/trusty-search" \
+  --bin "$STUB" --dir "$XDG31" --console-socket "$XDG31/trusty-search/trusty-search.sock" --dry-run
+expect_xdg standby-production-dir "lies inside, the production location $XDG31/trusty-search" \
+  --bin "$STUB" --dir "$XDG31/trusty-search/sb" --standby --dry-run
 
 echo "sandbox_search_daemon selftest: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
