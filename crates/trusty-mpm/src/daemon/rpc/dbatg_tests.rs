@@ -161,6 +161,32 @@ async fn dbatg_methods_round_trip_over_the_daemon_socket() {
     assert_eq!(init.error.map(|e| e.code), Some(CODE_UNPROCESSABLE));
 }
 
+/// #12622 criterion C: `mpm.dbatg.show` answers `warnings` beside `text`:
+/// an empty array under the 8 KB bar, the size line past it.
+#[tokio::test(flavor = "multi_thread")]
+async fn dbatg_show_answers_size_warnings_over_the_daemon_socket() {
+    let f = fixture().await;
+    let params = json!({"store": {"project": f.root, "session": "pm-a"}});
+    let under = call(&f.socket, "mpm.dbatg.show", params.clone())
+        .await
+        .result
+        .expect("show under the bar");
+    assert_eq!(under["warnings"], json!([]), "{under}");
+    let state = f.root.join(".trusty-mpm/dbatg/pm-a/state.json");
+    let body = std::fs::read_to_string(&state).expect("state");
+    // Trailing spaces pad the store to 9000 B; JSON ignores them.
+    std::fs::write(&state, format!("{:<9000}", body.trim_end())).expect("pad");
+    let over = call(&f.socket, "mpm.dbatg.show", params)
+        .await
+        .result
+        .expect("show past the bar");
+    assert_eq!(over["text"], under["text"]);
+    assert_eq!(
+        over["warnings"],
+        json!(["SIZE: state.json 9000 B over the 8192 B bar; run prune"])
+    );
+}
+
 /// The single-writer rule across the two write paths: the daemon method and
 /// the in-process body (the CLI fallback) race on one store, and no add is
 /// lost.

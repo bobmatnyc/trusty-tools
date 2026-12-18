@@ -29,6 +29,10 @@ use trusty_architect::ledger::{Code, LedgerError, Registration, State, StorePath
 
 use crate::core::session_ref_publish::scan_for_credentials;
 
+#[cfg(test)]
+#[path = "dbatg_tests.rs"]
+mod tests;
+
 /// The `mpm.dbatg.*` methods the daemon serves (#9758).
 pub const METHODS: &[&str] = &["mpm.dbatg.init", "mpm.dbatg.batch", "mpm.dbatg.show"];
 

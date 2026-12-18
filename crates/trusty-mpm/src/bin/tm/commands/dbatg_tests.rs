@@ -7,7 +7,7 @@ use clap::Parser;
 use serde_json::Value;
 use trusty_architect::ledger::init_store;
 
-use super::{Ctx, Outcome, execute, fallback_registry};
+use super::{Ctx, Outcome, execute, fallback_registry, stderr_text};
 use crate::cli::{Cli, Command, DbatgArgs, DbatgVerb};
 
 /// A project with store `pm-a` (code `th`) and goal `th-G01`.
@@ -241,6 +241,37 @@ async fn dbatg_cli_fallback_init_writes_only_the_daemons_registry() {
     let registry = std::fs::read_to_string(&daemons).expect("registry");
     assert!(registry.contains("\"tc\""), "{registry}");
     assert!(root.join(".trusty-mpm/dbatg/pm-c/state.json").exists());
+}
+
+/// #12622 criterion C: past the 8 KB bar `show` (plain, `--brief`, and on
+/// another session's store) prints the size line on stderr and stdout
+/// unchanged; under the bar stderr is empty.
+#[tokio::test]
+async fn dbatg_cli_show_warns_on_stderr_past_the_size_bar_only() {
+    let (_dir, root) = project();
+    let path = root.join(".trusty-mpm/dbatg/pm-a/state.json");
+    let body = std::fs::read_to_string(&path)
+        .expect("state")
+        .trim_end()
+        .to_owned();
+    let line = "dbatg: SIZE: state.json 9000 B over the 8192 B bar; run prune\n";
+    let cases: [(Option<&str>, &[&str]); 3] = [
+        (Some("pm-a"), &["show"]),
+        (Some("pm-a"), &["show", "--brief"]),
+        (Some("pm-b"), &["--session", "pm-a", "show", "--brief"]),
+    ];
+    for (own, argv) in cases {
+        std::fs::write(&path, &body).expect("reset");
+        let under = offline(&root, own, argv, "").await;
+        assert_eq!(under.error, None, "{argv:?}");
+        assert_eq!(stderr_text(&under), "", "{argv:?}: warned under the bar");
+        // Trailing spaces pad the store to 9000 B; JSON ignores them.
+        std::fs::write(&path, format!("{body:<9000}")).expect("pad");
+        let over = offline(&root, own, argv, "").await;
+        assert_eq!(over.error, None, "{argv:?}");
+        assert_eq!(over.stdout, under.stdout, "{argv:?}: stdout changed");
+        assert_eq!(stderr_text(&over), line, "{argv:?}");
+    }
 }
 
 /// The fallback registry is this process's only for its own default socket.

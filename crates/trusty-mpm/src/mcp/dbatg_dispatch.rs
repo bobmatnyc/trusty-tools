@@ -101,4 +101,39 @@ mod tests {
         assert!(err.ends_with("(exit 2)"), "{err}");
         assert!(try_dispatch("session_list", &json!({})).await.is_none());
     }
+
+    /// #12622 criterion C: `show` carries `warnings` as `batch` does: an
+    /// empty array under the 8 KB bar, the size line past it, same `text`.
+    #[tokio::test]
+    async fn dbatg_tool_show_carries_size_warnings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let paths = init_store(
+            &root.join("codes.json"),
+            &root,
+            "pm-a",
+            "th",
+            "2026-10-21T09:00Z",
+            &|_| true,
+        )
+        .expect("init");
+        let show = json!({"op": "show", "store": {"project": root, "session": "pm-a"}});
+        let under = try_dispatch("dbatg", &show)
+            .await
+            .expect("routed")
+            .expect("read");
+        assert_eq!(under["warnings"], json!([]), "{under}");
+        let body = std::fs::read_to_string(&paths.state).expect("state");
+        // Trailing spaces pad the store to 9000 B; JSON ignores them.
+        std::fs::write(&paths.state, format!("{:<9000}", body.trim_end())).expect("pad");
+        let over = try_dispatch("dbatg", &show)
+            .await
+            .expect("routed")
+            .expect("read");
+        assert_eq!(over["text"], under["text"]);
+        assert_eq!(
+            over["warnings"],
+            json!(["SIZE: state.json 9000 B over the 8192 B bar; run prune"])
+        );
+    }
 }
