@@ -4,7 +4,7 @@ dashboard_harness.py, #10571; bodies moved verbatim).
 Why: dashboard_harness.py and dashboard_fleet.py both read transcripts and inbox files through the same bounded
 helpers; one module keeps them in one place and keeps both files under the 500-SLOC cap.
 What: WINDOW_S, ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TEXT_MAX, TAIL_BYTES; _iso, one_line, tail_lines,
-tail_json and read_json; encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698). dashboard_harness.py re-exports every name.
+tail_json and read_json; file_loc (moved here for #13273); encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698). dashboard_harness.py re-exports every name.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_concurrency.py
 """
 import json
@@ -81,6 +81,38 @@ def read_json(path):
         return r if isinstance(r, dict) else None
     except (OSError, ValueError):
         return None
+
+
+_loc_cache = {}   # path -> ((mtime_ns, size), loc)
+
+
+def file_loc(path):
+    """Physical line count of the file's current contents (blank and comment lines included), cached by mtime+size.
+    Empty file -> 0; missing, unreadable or binary (NUL byte) -> None (the UI shows an em dash, never a fake 0)."""
+    try:
+        st = os.stat(path)
+        if not os.path.isfile(path):
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        hit = _loc_cache.get(path)
+        if hit and hit[0] == key:
+            return hit[1]
+        n, last = 0, b"\n"
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                if b"\0" in chunk:
+                    n = None
+                    break
+                n += chunk.count(b"\n")
+                last = chunk[-1:]
+        if n is not None and last != b"\n":
+            n += 1
+    except OSError:
+        return None
+    if len(_loc_cache) > 4096:
+        _loc_cache.clear()
+    _loc_cache[path] = (key, n)
+    return n
 
 
 class HarnessCache:

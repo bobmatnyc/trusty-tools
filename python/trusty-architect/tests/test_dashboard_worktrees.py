@@ -31,6 +31,7 @@ from test_dashboard_store import serve  # noqa: E402
 
 LIVE = os.path.join(ROOT, "templates", "dashboard", "live.html")
 INDEX = os.path.join(ROOT, "templates", "dashboard", "index.html")
+ARCH = os.environ.get("ARCHITECT_SESSION") or "tm-architect"   # the Architect's own tmux session, never a fleet row
 
 PORCELAIN = """worktree /srv/user/projects/app
 HEAD 1111111111111111111111111111111111111111
@@ -404,6 +405,66 @@ class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
         snap = self.harness(0)
         self.assertEqual(snap["sessions"][0]["worktrees"], [])
         self.assertTrue(snap["worktrees_partial"])
+
+
+class TestShownNamesFallback(unittest.TestCase):
+    """#13273: with dashboard-live.json and dashboard-feed.json both absent, GET /api/harness and build() still list the fleet and its worktrees."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        t = os.path.realpath(self._tmp.name)
+        self.inbox, self.proj = os.path.join(t, "inbox"), os.path.join(t, "projects")
+        os.makedirs(self.inbox)
+        os.makedirs(self.proj)
+        self.dirs = {n: os.path.join(t, n) for n in ("tm-a", "tm-b", ARCH, fl.POLLER)}
+        for d in self.dirs.values():
+            os.makedirs(d)
+        page = os.path.join(t, "index.html")
+        open(page, "w").write("<html><head></head><body></body></html>")
+        self.srv = serve.DashboardServer(0, ds.Store(os.path.join(t, "q")), page, projects={}, inbox=self.inbox, claude_projects=self.proj)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def test_http_snapshot_lists_tmux_sessions_and_their_worktrees_without_live_or_feed(self):
+        real, asked = fl.collect_worktrees, []
+
+        def run(cmd, **k):
+            asked.append(cmd[2])
+            return Res(0, PORCELAIN)
+        with mock.patch.object(dh, "pane_cwds", lambda *a, **k: dict(self.dirs)), mock.patch.object(dh, "tmux_sessions", lambda *a, **k: set(self.dirs)), \
+                mock.patch.object(dh, "collect_worktrees", lambda names, pane, rec: real(names, pane, rec, run, budget_s=5)):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_address[1]}/api/harness", timeout=5) as r:
+                snap = json.loads(r.read())
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a", "tm-b"])   # the Architect and its poller are not fleet sessions
+        self.assertEqual(sorted(asked), sorted([self.dirs["tm-a"], self.dirs["tm-b"]]))
+        for s in snap["sessions"]:
+            self.assertEqual(len(s["worktrees"]), 5)
+            self.assertEqual(s["status"], "waiting")
+        self.assertEqual(snap["sources"]["fleet"], "ok")
+        self.assertEqual(snap["sources"]["live"], "missing")
+
+    def test_build_uses_poll_state_when_tmux_cannot_be_asked(self):
+        json.dump({"sessions": {"tm-a": "%1", ARCH: "%0"}}, open(os.path.join(self.inbox, "poll-state.json"), "w"))
+        snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux=None, worktrees={"tm-a": fl.parse_worktrees(PORCELAIN)})
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a"])
+        self.assertEqual(len(snap["sessions"][0]["worktrees"]), 5)
+        self.assertEqual(snap["sources"]["fleet"], "ok")
+
+    def test_an_unreadable_fallback_is_reported_not_shown_as_a_healthy_empty_fleet(self):
+        snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux=None)
+        self.assertEqual(snap["sessions"], [])
+        self.assertEqual(snap["sources"]["fleet"], "missing")
+
+    def test_present_files_stay_authoritative(self):
+        self.assertEqual(dh.shown_names({"tm-x": {}}, None, ["tm-a"]), ["tm-x"])
+        self.assertEqual(dh.shown_names(None, {"sessions": {"tm-y": {}}}, ["tm-a"]), ["tm-y"])
+        self.assertEqual(dh.shown_names({}, {"sessions": {}}, ["tm-a"]), ["tm-a"])
+        json.dump({"tm-x": {"state": "idle", "idle_min": 1}}, open(os.path.join(self.inbox, "dashboard-live.json"), "w"))
+        snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux={"tm-a", "tm-x"})
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-x"])
+        self.assertNotIn("fleet", snap["sources"])
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
