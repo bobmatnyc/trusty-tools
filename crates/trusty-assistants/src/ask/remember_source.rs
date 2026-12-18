@@ -89,14 +89,16 @@ impl Refused {
 /// What: the owner words are the turn's current text, else `pending`
 /// ([`pending_save`]) on a bare yes; `text` must quote them
 /// ([`quoted_from_owner`]) and is never an approval word on a bare yes or
-/// when one opens the owner's message. Then
+/// when one opens the owner's message; on a bare yes, text the pending words
+/// lack refuses as a restate. Then
 /// the labels ([`remember_labels::check_labels`]), then `replaces`
 /// ([`remember_labels::check_replaces`]); the first failure refuses, before
 /// the palace is touched. `calls` are the turn's recorded calls, which is how
 /// `replaces` finds the rows a read returned.
 /// Test: `super::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`,
 /// `super::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`,
-/// `super::tests::remember_source_tests::an_approval_word_opening_the_message_is_never_the_saved_text`.
+/// `super::tests::remember_source_tests::an_approval_word_opening_the_message_is_never_the_saved_text`,
+/// `super::tests::remember_source_tests::a_yes_to_a_tool_sourced_offer_saves_nothing_and_asks_to_restate`.
 pub(super) fn check(
     turn: &AskTurn,
     pending: Option<&str>,
@@ -128,7 +130,16 @@ pub(super) fn check(
             "a save saves the owner's words, never the approval word",
         ));
     }
-    quoted_from_owner(owner, text).map_err(Refused::quoted)?;
+    // #13543 owner ruling 2026-12-18: words the pending offer's owner message lacks
+    // (an offer built from a tool result) are the owner's to restate.
+    let pending_path = turn.current_text().is_none();
+    quoted_from_owner(owner, text).map_err(|why| {
+        if pending_path {
+            Refused::restate(why)
+        } else {
+            Refused::quoted(why)
+        }
+    })?;
     remember_labels::check_labels(args).map_err(Refused::other)?;
     remember_labels::check_replaces(args, owner, calls).map_err(Refused::other)
 }

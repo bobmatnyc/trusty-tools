@@ -20,7 +20,9 @@ Fixed
   previous message is the text the save quotes, and the approval word itself is
   never saved, nor is one that opens a longer message.
   A `yes` to an offer such as "Should I save the draft?" stores no
-  memory. With no save pending, a bare
+  memory. A `yes` saves only the owner's own words of the one pending offer: an
+  offer whose fact only a tool result held saves nothing, and the refusal tells
+  the model to ask the owner to restate it. With no save pending, a bare
   `yes` saves nothing and the refusal tells the model to ask the owner to restate
   the fact. A quoted request saves only when a save cue stands just before the
   quote.
