@@ -356,21 +356,25 @@ pub(crate) async fn restore_index_on_demand(
     }
 }
 
-/// Run `handle`'s schema-migration chain before the lazy load registers it.
+/// Run `handle`'s schema-migration chain before a late restore registers it.
 ///
 /// Why (#13752): the boot chain walks only the indexes resident at boot, so a
-/// cold-parked index was served at its stored schema. A chain spawned detached
-/// after registration (843973f45d) held the per-index permit while the index
-/// served, and a config PATCH right after the load got 409.
+/// cold-parked index, and an index whose boot restore was parked by its
+/// deadline and registered later, was served at its stored schema. A chain
+/// spawned detached after registration (843973f45d) held the per-index permit
+/// while the index served, and a config PATCH right after the load got 409.
 /// What: a no-op under `TRUSTY_DISABLE_MIGRATIONS=1`, as on boot. Otherwise
 /// the boot path's `run_migrations_exclusive` (permit, then teardown read).
 /// A failure follows the boot rule: `run_migrations` has recorded
 /// `migration_error`, and the index registers at its current schema. A chain a
-/// delete cancelled returns `false`, and the caller registers nothing.
+/// delete cancelled returns `false`, and the caller registers nothing. Callers:
+/// the lazy load here and the parked boot restore (`restore_one_index`).
 /// Test: `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
 /// `a_cancelled_chain_registers_nothing_and_the_next_load_finishes_it`,
-/// `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`.
-async fn run_schema_chain_before_serving(handle: &IndexHandle) -> bool {
+/// `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`,
+/// `a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves`,
+/// `a_parked_restore_whose_chain_fails_registers_with_migration_error`.
+pub async fn run_schema_chain_before_serving(handle: &IndexHandle) -> bool {
     if std::env::var("TRUSTY_DISABLE_MIGRATIONS").as_deref() == Ok("1") {
         return true;
     }
@@ -380,7 +384,7 @@ async fn run_schema_chain_before_serving(handle: &IndexHandle) -> bool {
         Err(e) if cancelled_by_delete(&e) => {
             tracing::warn!(
                 index_id = %handle.id,
-                "lazy-load: schema chain stopped for a delete; not registering ({e:#})"
+                "schema chain stopped for a delete; not registering ({e:#})"
             );
             false
         }

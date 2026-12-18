@@ -282,8 +282,12 @@ pub(crate) fn try_locate_moved_root(
 /// a panic so the daemon can still serve the remaining indexes.
 /// #4846: `relocation` carries the boot's shared candidate set instead of this
 /// function triggering a fresh tracked-root walk per entry.
-/// Test: covered by the warm-boot integration tests and the
-/// `restore_moved_colocated_index_*` unit tests in `start.rs`.
+/// #13752: a restore the boot parked past its deadline runs the schema chain
+/// before it registers; one that finished in time is left to the boot spawn.
+/// Test: covered by the warm-boot integration tests, the
+/// `restore_moved_colocated_index_*` unit tests in `start.rs`,
+/// `a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves` and
+/// `a_parked_restore_whose_chain_fails_registers_with_migration_error`.
 pub(crate) async fn restore_one_index(
     state: &SearchAppState,
     embedder: &Arc<dyn crate::core::Embedder>,
@@ -557,6 +561,14 @@ pub(crate) async fn restore_one_index(
             entry.office_file_max_bytes,
         ),
     };
+    // #13752: a cold entry here means the boot parked this restore past its
+    // deadline; it registers after the boot migration spawn, so it runs the
+    // schema chain first, as a lazy load does.
+    if state.cold_store.contains(&id)
+        && !crate::service::lazy_restore::run_schema_chain_before_serving(&handle).await
+    {
+        return;
+    }
     let registered = state.registry.register(handle);
     // #4390: an embed pass interrupted before it committed leaves the corpus
     // silently short its most recent vectors, and warm boot reports `Ready`
