@@ -879,5 +879,87 @@ expect_xdg console-production-socket "lies inside the production location $XDG31
 expect_xdg standby-production-dir "lies inside, the production location $XDG31/trusty-search" \
   --bin "$STUB" --dir "$XDG31/trusty-search/sb" --standby --dry-run
 
+# 25. real-home-production (#13505): the launcher finds the real home through
+# dscl (macOS) or getent (Linux). Stubs for both, first on PATH, name a home
+# under the temp root, so the real-home production locations are exercised
+# without reading or creating anything under the caller's home. A --dir inside
+# each location, and a --console-socket inside each (with --dir the directory
+# above the stub home), refuse with the production message; a --dir elsewhere
+# in the stub home is the control that the stub is in effect.
+FAKEHOME_ROOT="$TMP_ROOT/rh"
+FAKEHOME="$FAKEHOME_ROOT/h2"
+FAKEBIN="$TMP_ROOT/rh-bin"
+mkdir -p "$FAKEHOME/elsewhere" "$FAKEBIN"
+printf '#!/bin/sh\necho "NFSHomeDirectory: %s"\n' "$FAKEHOME" > "$FAKEBIN/dscl"
+printf '#!/bin/sh\necho "stubuser:x:1:1::%s:/bin/sh"\n' "$FAKEHOME" > "$FAKEBIN/getent"
+chmod +x "$FAKEBIN/dscl" "$FAKEBIN/getent"
+# fakehome_run <launcher args...>: a launcher run whose real-home lookup names $FAKEHOME.
+fakehome_run() { env -i PATH="$FAKEBIN:$PATH" bash "$LAUNCHER" "$@" 2>&1; }
+RH_LOCS=("Library/Application Support/trusty-search" ".local/share/trusty-search" ".trusty-search")
+set +e
+RH_CTRL="$(fakehome_run --bin "$STUB" --dir "$FAKEHOME/elsewhere" --standby --dry-run)"
+RH_CTRL_S=$?
+set -e
+if [ "$RH_CTRL_S" -ne 0 ] || ! printf '%s' "$RH_CTRL" | grep -qF "argv:"; then
+  fail real-home-production "control: a --dir in the stub home outside the locations did not pass: exit $RH_CTRL_S: $RH_CTRL"
+else
+  RH_BAD=""
+  for loc in "${RH_LOCS[@]}"; do
+    mkdir -p "$FAKEHOME/$loc"
+    set +e
+    out="$(fakehome_run --bin "$STUB" --dir "$FAKEHOME/$loc" --standby --dry-run)"
+    st=$?
+    set -e
+    if [ "$st" -ne 1 ] || ! printf '%s' "$out" | grep -qF "lies inside, the production location $FAKEHOME/$loc"; then
+      RH_BAD="$RH_BAD dir[$loc]: exit $st: $out;"
+    fi
+    set +e
+    out="$(fakehome_run --bin "$STUB" --dir "$FAKEHOME_ROOT" --console-socket "$FAKEHOME/$loc/c.sock" --dry-run)"
+    st=$?
+    set -e
+    if [ "$st" -ne 1 ] || ! printf '%s' "$out" | grep -qF "lies inside the production location $FAKEHOME/$loc"; then
+      RH_BAD="$RH_BAD socket[$loc]: exit $st: $out;"
+    fi
+  done
+  if [ -z "$RH_BAD" ]; then
+    pass real-home-production
+  else
+    fail real-home-production "$RH_BAD"
+  fi
+fi
+
+# 26. stop-plain-second (#13505): a plain `--stop DIR` with a live first and a
+# live second daemon recorded stops both, the second first, and removes both
+# pidfiles.
+DIR33="$TMP_ROOT/case33"
+start_holder "$DIR33"
+FIRST33="$DECOY_PID"
+cp "$HOLD" "$DIR33/second-hold"
+HOME="$DIR33/hold-home" "$DIR33/second-hold" --data-dir "$DIR33/data/trusty-search" &
+SECOND33=$!
+sleep 0.3
+echo "$SECOND33" > "$DIR33/sandbox.second.pid"
+set +e
+OUT33="$(run_launcher --stop "$DIR33" 2>&1)"
+S33=$?
+set -e
+sleep 0.3
+DECOY_PID=""
+L2_33="$(printf '%s\n' "$OUT33" | grep -nF "stopped pid $SECOND33" | head -1 | cut -d: -f1 || true)"
+L1_33="$(printf '%s\n' "$OUT33" | grep -nF "stopped pid $FIRST33" | head -1 | cut -d: -f1 || true)"
+if [ "$S33" -ne 0 ]; then
+  fail stop-plain-second "exit $S33: $OUT33"
+elif kill -0 "$FIRST33" 2>/dev/null || kill -0 "$SECOND33" 2>/dev/null; then
+  fail stop-plain-second "a daemon is still alive after --stop: $OUT33"
+elif [ -e "$DIR33/sandbox.pid" ] || [ -e "$DIR33/sandbox.second.pid" ]; then
+  fail stop-plain-second "a pidfile is left behind: $OUT33"
+elif [ -z "$L1_33" ] || [ -z "$L2_33" ] || [ "$L2_33" -ge "$L1_33" ]; then
+  fail stop-plain-second "the second was not reported stopped before the first [$L2_33 / $L1_33]: $OUT33"
+else
+  pass stop-plain-second
+fi
+# A launcher that left a daemon running must not outlive the case.
+kill -KILL "$FIRST33" "$SECOND33" 2>/dev/null || true
+
 echo "sandbox_search_daemon selftest: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
