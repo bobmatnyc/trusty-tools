@@ -30,7 +30,9 @@
 //! ([`super::parity_race`], #11826); `idle` and `dialog`
 //! rows the live state proves raced are kept in `state_races`
 //! ([`super::parity_live`]). `idle` pairs on the
-//! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
+//! screen hash, since-epochs within 300 s; `idle_relaxed` counts those;
+//! `relaxed` counts each [`super::parity_relax`] rule, with the strict
+//! numbers printed beside (#11826 read B). The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
 //! against [`Thresholds`] (default 120 cycles and 95% for alerts and wakes),
@@ -52,7 +54,7 @@
 //! `window8_ack_raced_pm_messages_are_excluded_with_a_proof_record`,
 //! `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
 
@@ -60,11 +62,12 @@ use super::cutover::Thresholds;
 use super::parity_ack::{self, AckRace};
 use super::parity_intake;
 use super::parity_join::{
-    CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join,
+    CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join_with,
 };
-use super::parity_kind::{self, ByKind};
+use super::parity_kind::{self, ByKind, unraised_row};
 use super::parity_live;
 use super::parity_race::{self, Listed};
+use super::parity_relax::{self, Relax, RelaxReport};
 use super::parity_step;
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
@@ -113,6 +116,8 @@ pub struct Report {
     pub ctxwatch_excluded: u64,
     /// Alert and wake `idle` pairs made on (session, kind, screen hash).
     pub idle_relaxed: (u64, u64),
+    /// Strict counts, each relaxed rule's count, relaxed-only rows (#11826).
+    pub relaxed: RelaxReport,
     /// [`UNRAISED`] alerts and wakes on either side, per kind, left out
     /// (#11826).
     pub unraised_excluded: [u64; 4],
@@ -209,34 +214,28 @@ pub fn compute_with(
     compute_full(records, live, &wakes, live_haiku)
 }
 
-/// `<kind> <side> <id>@<at> <session>`, `-` for a missing id or session.
-fn unraised_row(kind: &str, e: &Event, live_side: bool) -> String {
-    let side = if live_side {
-        "poller-only"
-    } else {
-        "scheduler-only"
-    };
-    let id = e.key.as_ref().map_or("-", |k| k.fingerprint.as_str());
-    let session = match (&e.key, &e.sk) {
-        (Some(k), _) if !k.session.is_empty() => k.session.as_str(),
-        (_, Some((s, _))) if !s.is_empty() => s.as_str(),
-        _ => "-",
-    };
-    let at = crate::classify::alerts::iso(e.ts as f64);
-    format!("{kind} {side} {id}@{at} {session}")
-}
-
 fn key_event(ts: i64, interval: i64, key: EventKey) -> Event {
     Event::keyed(ts, interval, key)
 }
 
 /// The report from records, live alerts, live rule wakes and live Haiku
-/// wake times; see the module doc.
+/// wake times; see the module doc. No Architect transcript is known.
 pub fn compute_full(
     records: &[ShadowRecord],
     live: &[LiveAlert],
     live_wakes: &[LiveWake],
     live_haiku: &[i64],
+) -> Report {
+    compute_sids(records, live, live_wakes, live_haiku, &BTreeSet::new())
+}
+
+/// [`compute_full`], `sids` the Architect's transcript ids (#11826 R2).
+pub fn compute_sids(
+    records: &[ShadowRecord],
+    live: &[LiveAlert],
+    live_wakes: &[LiveWake],
+    live_haiku: &[i64],
+    sids: &BTreeSet<String>,
 ) -> Report {
     let mut rep = Report::default();
     let ok: Vec<&ShadowRecord> = records.iter().filter(|r| r.ok).collect();
@@ -349,14 +348,22 @@ pub fn compute_full(
     [rep.il_cron_excluded, rep.ctxwatch_excluded] = [excluded[0], excluded[1]];
     rep.unraised_excluded = [excluded[2], excluded[3], excluded[4], excluded[5]];
     rep.unraised_rows = unraised_rows;
-    let both = |s: &[Event], l: &[Event]| -> (Joined, Joined) {
-        (join(s, l, &in_scope, false), join(s, l, &in_scope, true))
+    // #11826 critic: identity-only and per-kind are strict; relaxed apart.
+    let none = BTreeSet::new();
+    let all = |s: &[Event], l: &[Event]| -> [Joined; 3] {
+        let j = |f, r, ids| join_with(s, l, &in_scope, f, r, ids);
+        [
+            j(false, Relax::NONE, &none),
+            j(true, Relax::NONE, &none),
+            j(true, Relax::ALL, sids),
+        ]
     };
-    let (ai, af) = both(&sa, &la);
-    let (wi, wf) = both(&sw, &lw);
+    let ([ai, afs, af], [wi, wfs, wf]) = (all(&sa, &la), all(&sw, &lw));
     rep.idle_folded = (af.folded.0 + wf.folded.0, af.folded.1 + wf.folded.1);
-    rep.alerts_by_kind = parity_kind::tally(&sa, &la, &af, &in_scope);
-    rep.wakes_by_kind = parity_kind::tally(&sw, &lw, &wf, &in_scope);
+    rep.alerts_by_kind = parity_kind::tally(&sa, &la, &afs, &in_scope);
+    rep.wakes_by_kind = parity_kind::tally(&sw, &lw, &wfs, &in_scope);
+    let (a, w) = ((&sa[..], &la[..], &afs, &af), (&sw[..], &lw[..], &wfs, &wf));
+    rep.relaxed = parity_relax::report(a, w, &in_scope);
     (rep.alerts_identity, rep.alerts) = (ai.counts, af.counts);
     (rep.wakes_identity, rep.wakes) = (wi.counts, wf.counts);
     rep.alert_pairs = (af.by_identity, af.by_fallback);
@@ -397,8 +404,11 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     let mut unread = 0;
     let mut live = Vec::new();
     let mut ids: HashMap<String, EventKey> = HashMap::new();
+    let mut sids = BTreeSet::new();
     for line in read_lines(&layout.alerts()) {
         let row: Option<Value> = serde_json::from_str(&line).ok();
+        // #11826 R2: the Architect's own transcripts, from its token rows.
+        sids.extend(row.as_ref().and_then(parity_relax::architect_sid));
         let parsed = row.as_ref().and_then(|v| {
             let raw_ts = v["ts"].as_str()?;
             let key = ShadowAlert {
@@ -489,7 +499,7 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
             None => unread += 1,
         }
     }
-    let mut rep = compute_full(&records, &live, &wakes, &haiku);
+    let mut rep = compute_sids(&records, &live, &wakes, &haiku, &sids);
     rep.unread = unread;
     // #11826 fix round: the ack time is the earliest ack or reply row.
     let inbox = layout.root.join("inbox");
@@ -579,6 +589,8 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "idle re-alerts folded into the previous one (a transient screen, within {} polls): shadow {}, live {}\n",
         FALLBACK_CYCLES, r.idle_folded.0, r.idle_folded.1
     );
+    // #11826 read B: each relaxed rule's count; strict beside relaxed.
+    s += &parity_relax::summary(&r.alerts, &r.wakes, &r.relaxed);
     s += &format!("live rows unread: {}\n", r.unread);
     s += &format!("haiku-path wakes excluded: {}\n", r.haiku_excluded);
     s += &format!(

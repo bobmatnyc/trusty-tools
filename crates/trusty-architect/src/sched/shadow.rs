@@ -340,9 +340,17 @@ pub const LIVE_OFFSETS_SEEDED: &str = "shadow_live_offsets_seeded";
 /// Sets `pm_offset` and `events_offset` in the dry run's own `state` to the
 /// current end of the live `pm-messages.jsonl` and `events.jsonl`, once
 /// (marked by [`LIVE_OFFSETS_SEEDED`]), so the first read of the live queues
-/// is not a catch-up burst (MB1595). It only stats the live files; every
-/// write goes to `state`, in the scratch dir, through a temp file and rename.
-fn seed_live_offsets(state: &std::path::Path, live: &std::path::Path) -> Result<(), SchedError> {
+/// is not a catch-up burst (MB1595). With `keep_copied` (a fresh copy of the
+/// live `poll-state.json`), an offset the copy carries, at or below the end,
+/// is kept: it is the live poller's own cursor (#11826). It only stats the
+/// live files; every write goes to `state`, through a temp file and rename.
+/// Test: `shadow_plan_seeds_live_offsets_at_the_current_end_once`,
+/// `shadow_restart_keeps_the_live_cursor_for_a_message_the_live_poller_has_not_read`.
+fn seed_live_offsets(
+    state: &std::path::Path,
+    live: &std::path::Path,
+    keep_copied: bool,
+) -> Result<(), SchedError> {
     use serde_json::{Map, Value};
     use std::io::{Error, ErrorKind};
     // D64: only a missing file is an empty state; a bad one is an error and stays as it is.
@@ -369,7 +377,17 @@ fn seed_live_offsets(state: &std::path::Path, live: &std::path::Path) -> Result<
             Err(e) => Err(SchedError::io(what(), e)),
         }
     };
+    // #11826: a reseed to the end dropped a message that arrived after the
+    // live poller's last read and before the restarted shadow's first cycle.
+    let offset = |doc: &Map<String, Value>, key: &str, end: u64| {
+        let copied = doc.get(key).and_then(Value::as_u64);
+        copied.filter(|o| keep_copied && *o <= end).unwrap_or(end)
+    };
     let (pm, events) = (end("pm-messages.jsonl")?, end("events.jsonl")?);
+    let (pm, events) = (
+        offset(&doc, "pm_offset", pm),
+        offset(&doc, "events_offset", events),
+    );
     doc.insert("pm_offset".to_owned(), pm.into());
     doc.insert("events_offset".to_owned(), events.into());
     doc.insert(LIVE_OFFSETS_SEEDED.to_owned(), Value::Bool(true));
@@ -464,7 +482,10 @@ pub fn plan_with_seed(
     // cycle re-alerted everything the live state lacked: seed at a daemon
     // start (or when absent), then keep.
     let state = dir.join(DRY_RUN_STATE);
-    seed_file(&layout.root.join("inbox/poll-state.json"), &state, fresh)?;
+    let live_state = layout.root.join("inbox/poll-state.json");
+    // #11826: a fresh copy carries the live poller's queue cursors.
+    let copied = fresh && live_state.is_file();
+    seed_file(&live_state, &state, fresh)?;
     // #12294: the svc_probe state and gh_limit stamp too, so the dry run reads its own copies.
     let lookup = |k: &str| {
         env.iter()
@@ -495,7 +516,7 @@ pub fn plan_with_seed(
             token::StateError::Shape { what, detail } => SchedError::Parse { what, detail },
         })?;
     }
-    seed_live_offsets(&state, &layout.root.join("inbox"))?;
+    seed_live_offsets(&state, &layout.root.join("inbox"), copied)?;
     let stdout = dir.join("last-stdout.txt");
     std::fs::write(&stdout, b"")
         .map_err(|e| SchedError::io(format!("write {}", stdout.display()), e))?;
