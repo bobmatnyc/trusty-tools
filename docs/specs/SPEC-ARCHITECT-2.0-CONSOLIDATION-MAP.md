@@ -303,10 +303,10 @@ One row per file. 240 rows. Test, fixture and test-data files follow in the next
 | `runtime_selftest.py` | job (stays a script) | new job runtime-selftest (proposed; poller subprocess step today) | Checks the live system for failures; runs as a job, rewritten per port as Python dies. |
 | `saas-poll.py` | job (stays a script) | new job saas-poll (proposed) | Network poll of vendor balances; plain script, no state in Rust. |
 | `sandbox_root.py` | job (stays a script) | test aid (no job) | Test sandbox for the Python that stays. |
-| `secondary-guard.py` | Rust module | architect::guards::secondary | Rust target already named: tm hook --secondary-guard. |
-| `secondary-guard.sh` | Rust module | architect::guards::secondary | Rust target already named: tm hook --secondary-guard. |
-| `secondary_audit.py` | Rust module | architect::guards::secondary | Rust target already named: tm hook --secondary-guard. |
-| `secondary_users.py` | Rust module | architect::guards::secondary | Rust target already named: tm hook --secondary-guard. |
+| `secondary-guard.py` | Rust module | architect::guards::secondary | Rust target already named: the `trusty-architect-secondary-guard` bin. |
+| `secondary-guard.sh` | Rust module | architect::guards::secondary | Rust target already named: the `trusty-architect-secondary-guard` bin. |
+| `secondary_audit.py` | Rust module | architect::guards::secondary | Rust target already named: the `trusty-architect-secondary-guard` bin. |
+| `secondary_users.py` | Rust module | architect::guards::secondary | Rust target already named: the `trusty-architect-secondary-guard` bin. |
 | `secret-run.py` | job (stays a script) | on demand (no job) | Credential tools; port spec keeps them out of the 2.0 line. |
 | `secrets_bridge.py` | job (stays a script) | on demand (no job) | Credential tools; port spec keeps them out of the 2.0 line. |
 | `secrets_console.py` | job (stays a script) | on demand (no job) | Credential tools; port spec keeps them out of the 2.0 line. |
