@@ -19,6 +19,9 @@
 //! are armed. A removal the OS reports for an armed top-level directory is
 //! noted, and the next poll event re-arms that directory, because inotify
 //! drops its watch with the deleted directory and a recreated one is unwatched.
+//! A rename away is noted the same way, since inotify's watch follows the
+//! moved inode; that re-arm skips the `unwatch`, which could remove the watch
+//! the moved directory's new name shares.
 //! A re-arm that fails is logged at warn and still sends the rescan sentinel.
 //! Test: `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
 //! `root_level_edit_arrives_through_the_poll`,
@@ -28,7 +31,9 @@
 //! `a_start_sends_one_rescan_with_no_file_change`,
 //! `a_file_written_before_start_is_indexed_by_the_start_rescan`,
 //! `a_recreated_top_level_directory_is_rearmed`,
+//! `a_renamed_and_recreated_top_level_directory_is_rearmed`,
 //! `only_a_removed_top_level_path_is_noted`,
+//! `only_a_renamed_away_top_level_path_is_noted`,
 //! `a_failed_rearm_rescans_and_stays_unarmed`.
 
 use std::collections::HashSet;
@@ -65,11 +70,14 @@ struct OsArm {
 /// waits on the OS thread. This set has its own mutex, held only for a set
 /// operation and never across a call into `notify`, so the OS callback can
 /// take it without a lock cycle.
-/// What: `root` mirrors `OsArm::root`; `removed` holds direct children of it.
+/// What: `root` mirrors `OsArm::root`; `removed` and `renamed` hold direct
+/// children of it that were deleted or renamed away.
 #[derive(Default)]
 struct TopRemovals {
     root: Option<PathBuf>,
     removed: HashSet<PathBuf>,
+    /// #13721: renamed away; the old watch may now serve the new name.
+    renamed: HashSet<PathBuf>,
 }
 
 /// A watcher that watches a root's non-excluded top-level children through the
@@ -238,8 +246,8 @@ impl Drop for SplitRootWatcher {
 /// `handler` held: the OS backend's thread takes `handler` to deliver, and a
 /// re-arm waits on that thread. #13721: every poll event, the root's own entry
 /// included, first re-arms the top-level directories the OS half reported
-/// removed (`rearm_removed`); `removals` is released before any call into
-/// `notify`.
+/// removed (`rearm_removed`) or renamed away (`rearm_renamed`); `removals` is
+/// released before any call into `notify`.
 fn on_poll_event<F: EventHandler>(
     os: &Weak<Mutex<OsArm>>,
     closed: &AtomicBool,
@@ -262,10 +270,19 @@ fn on_poll_event<F: EventHandler>(
             return;
         }
         let arm = &mut *guard;
-        // #13721: take the set and release its lock before re-arming.
-        let removed = std::mem::take(&mut lock(removals).removed);
+        // #13721: take the sets and release their lock before re-arming.
+        let (removed, renamed) = {
+            let mut noted = lock(removals);
+            (
+                std::mem::take(&mut noted.removed),
+                std::mem::take(&mut noted.renamed),
+            )
+        };
         for child in &removed {
             changed |= rearm_removed(arm, child);
+        }
+        for child in renamed.difference(&removed) {
+            changed |= rearm_renamed(arm, child);
         }
         if let Some(root) = arm.root.clone() {
             event.paths.retain(|path| {
@@ -309,19 +326,31 @@ fn send_rescan<F: EventHandler>(handler: &Mutex<F>) {
 /// directory recreated under the same name is unwatched while still recorded
 /// as armed. The removal event is the one signal that this happened.
 /// What: runs on the OS backend's thread. For an `EventKind::Remove` event,
-/// records each path whose parent is the root in `removals`. Takes only the
-/// `removals` mutex, never `os`.
-/// Test: `only_a_removed_top_level_path_is_noted`.
+/// records each path whose parent is the root in `removed`; for a rename-from
+/// event (`Modify(Name(From))`, inotify's `MOVE_SELF` on an armed directory),
+/// in `renamed`. Any other kind, an mtime or content change of the directory
+/// included, is ignored. Takes only the `removals` mutex, never `os`.
+/// Test: `only_a_removed_top_level_path_is_noted`,
+/// `only_a_renamed_away_top_level_path_is_noted`.
 fn note_top_level_removal(removals: &Mutex<TopRemovals>, event: &Event) {
-    if !matches!(event.kind, EventKind::Remove(_)) {
-        return;
-    }
+    use notify::event::{ModifyKind, RenameMode};
+    let removal = match event.kind {
+        EventKind::Remove(_) => true,
+        // #13721: `mv d d.old && mkdir d` leaves the watch on the moved inode.
+        EventKind::Modify(ModifyKind::Name(RenameMode::From)) => false,
+        _ => return,
+    };
     let mut guard = lock(removals);
-    let TopRemovals { root, removed } = &mut *guard;
+    let TopRemovals {
+        root,
+        removed,
+        renamed,
+    } = &mut *guard;
     let Some(root) = root.as_deref() else { return };
+    let noted = if removal { removed } else { renamed };
     for path in &event.paths {
         if path.parent() == Some(root) {
-            removed.insert(path.clone());
+            noted.insert(path.clone());
         }
     }
 }
@@ -339,6 +368,24 @@ fn rearm_removed(arm: &mut OsArm, child: &Path) -> bool {
     if was_armed {
         let _ = arm.watcher.unwatch(child);
     }
+    sync_child(arm, child) || was_armed
+}
+
+/// Re-arm one top-level directory the OS half reported renamed away
+/// (#13721); report whether a rescan is needed.
+///
+/// Why: inotify keeps the watch on the moved inode, so a directory recreated
+/// under the old name is unwatched while still recorded as armed. The old
+/// watch descriptor is also the one the new name gets when the poll arms it,
+/// so `unwatch(child)` could remove the new name's watch.
+/// What: `child` is forgotten without an `unwatch`, then `sync_child` arms it
+/// again if it exists. inotify gives the new directory its own descriptor,
+/// and the moved tree's events take the new name once the poll arms it,
+/// before or after this call. A rescan is needed when it was armed or a
+/// re-arm was attempted.
+/// Test: `a_renamed_and_recreated_top_level_directory_is_rearmed`.
+fn rearm_renamed(arm: &mut OsArm, child: &Path) -> bool {
+    let was_armed = arm.armed.remove(child);
     sync_child(arm, child) || was_armed
 }
 

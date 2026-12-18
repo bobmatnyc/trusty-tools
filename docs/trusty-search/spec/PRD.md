@@ -171,8 +171,8 @@ an inline status tag. Source paths are cited where known.
   system's file-event service stalls that root's root-level poll; it does not
   block shutdown. (g) A top-level directory whose name is not valid UTF-8 is
   not watched by the operating system watcher. (h) On Linux a watched
-  top-level directory that is deleted and recreated loses its watch; the
-  removal is noted, and the next root-level poll event re-arms the directory
+  top-level directory that is deleted, or renamed away, and recreated loses
+  its watch; the removal or rename is noted, and the next root-level poll event re-arms the directory
   and runs a full reconcile. That poll event comes when the root's or the
   directory's modification time moves to a later second. If the delete and
   the recreate fall in the same second as both previous modification times,

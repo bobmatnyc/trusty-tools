@@ -545,6 +545,85 @@ async fn a_recreated_top_level_directory_is_rearmed() {
     );
 }
 
+/// Wait, re-saving `path` once per debounce window, for `Modified(path)`.
+async fn modified_arrives(rx: &Rx, path: &Path) -> bool {
+    let (path, rx) = (path.to_path_buf(), Arc::clone(rx));
+    let write_to = path.clone();
+    await_watch_condition(
+        move |generation| {
+            fs::write(&write_to, format!("fn w{generation}() {{}}\n")).expect("write");
+        },
+        move || {
+            let (path, rx) = (path.clone(), Arc::clone(&rx));
+            async move { saw(&rx, |event| is_modified(event, &path)).await }
+        },
+    )
+    .await
+}
+
+/// Why: inotify reports a rename of an armed top-level directory as
+/// `MOVE_SELF` and keeps the watch on the moved inode, so after
+/// `mv d d.old && mkdir d` the new `d` was never watched; the moved tree must
+/// also keep delivering under its new name.
+/// What: `d/sub/x.rs` is armed and the start rescan drained. Once the clock is
+/// past the whole-second mtimes, `d` is renamed to `d.old`, `d` recreated and
+/// `d/f.rs` written. `Modified(d/f.rs)` or a `Rescan` must arrive, then a new
+/// `d/g.rs` must arrive as `Modified`, then a new `d.old/h.rs` must arrive as
+/// `Modified` with that exact path once the poll has armed `d.old`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renamed_and_recreated_top_level_directory_is_rearmed() {
+    let (_dir, root) = canonical_tempdir();
+    let dir = root.join("d");
+    fs::create_dir_all(dir.join("sub")).expect("d/sub");
+    fs::write(dir.join("sub").join("x.rs"), "fn x() {}\n").expect("x");
+    let (_watcher, rx) = start(&root);
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no start Rescan arrived"
+    );
+    wait_past_mtime_second(&root).await;
+    wait_past_mtime_second(&dir).await;
+    saw(&rx, |_| false).await;
+
+    let moved = root.join("d.old");
+    fs::rename(&dir, &moved).expect("rename d");
+    fs::create_dir(&dir).expect("recreate d");
+    let first = dir.join("f.rs");
+    fs::write(&first, "fn f() {}\n").expect("f");
+    let healed = {
+        let (first, rx) = (first.clone(), Arc::clone(&rx));
+        let write_to = first.clone();
+        await_watch_condition(
+            move |generation| {
+                fs::write(&write_to, format!("fn f{generation}() {{}}\n")).expect("rewrite f");
+            },
+            move || {
+                let (first, rx) = (first.clone(), Arc::clone(&rx));
+                async move {
+                    saw(&rx, |event| {
+                        *event == WatchEvent::Rescan || is_modified(event, &first)
+                    })
+                    .await
+                }
+            },
+        )
+        .await
+    };
+    assert!(
+        healed,
+        "neither Modified(d/f.rs) nor a Rescan arrived after d was renamed and recreated"
+    );
+    assert!(
+        modified_arrives(&rx, &dir.join("g.rs")).await,
+        "a later edit under the recreated d was not delivered"
+    );
+    assert!(
+        modified_arrives(&rx, &moved.join("h.rs")).await,
+        "an edit under the renamed d.old was not delivered under its new path"
+    );
+}
+
 /// Why: only a removal of a direct child of the root can leave a stale entry
 /// in the armed set; deletions deeper down must not queue re-arms.
 /// What: a removal of `/r/d` is noted; a removal of `/r/d/x.rs` and a
@@ -555,7 +634,7 @@ fn only_a_removed_top_level_path_is_noted() {
     let root = PathBuf::from("/r");
     let removals = std::sync::Mutex::new(TopRemovals {
         root: Some(root.clone()),
-        removed: HashSet::new(),
+        ..TopRemovals::default()
     });
     let removal = |path: &str| {
         Event::new(EventKind::Remove(notify::event::RemoveKind::Any)).add_path(PathBuf::from(path))
@@ -568,6 +647,46 @@ fn only_a_removed_top_level_path_is_noted() {
     );
     let noted = std::mem::take(&mut lock(&removals).removed);
     assert_eq!(noted, HashSet::from([root.join("d")]));
+}
+
+/// Why: a rename away is the one other way an armed top-level directory's
+/// watch leaves its name (inotify `MOVE_SELF`); an ordinary change to the
+/// directory must not cause a re-arm.
+/// What: `Modify(Name(From))` on `/r/d` is noted as renamed; the same on
+/// `/r/d/x.rs`, and a metadata, content, any-kind or `Name(Any)` modify of
+/// `/r/e`, are noted nowhere.
+/// Test: this test.
+#[test]
+fn only_a_renamed_away_top_level_path_is_noted() {
+    use notify::event::{DataChange, MetadataKind, ModifyKind, RenameMode};
+    let root = PathBuf::from("/r");
+    let removals = std::sync::Mutex::new(TopRemovals {
+        root: Some(root.clone()),
+        ..TopRemovals::default()
+    });
+    let modify =
+        |kind: ModifyKind, path: PathBuf| Event::new(EventKind::Modify(kind)).add_path(path);
+    let renamed_from = ModifyKind::Name(RenameMode::From);
+    note_top_level_removal(&removals, &modify(renamed_from, root.join("d")));
+    note_top_level_removal(
+        &removals,
+        &modify(renamed_from, root.join("d").join("x.rs")),
+    );
+    for kind in [
+        ModifyKind::Metadata(MetadataKind::WriteTime),
+        ModifyKind::Metadata(MetadataKind::Any),
+        ModifyKind::Data(DataChange::Any),
+        ModifyKind::Any,
+        ModifyKind::Name(RenameMode::Any),
+    ] {
+        note_top_level_removal(&removals, &modify(kind, root.join("e")));
+    }
+    let mut guard = lock(&removals);
+    assert_eq!(
+        std::mem::take(&mut guard.renamed),
+        HashSet::from([root.join("d")])
+    );
+    assert!(guard.removed.is_empty(), "a rename was noted as a removal");
 }
 
 /// Why: a failed re-arm used to send no rescan and say nothing above debug,
