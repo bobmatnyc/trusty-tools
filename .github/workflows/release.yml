@@ -325,8 +325,8 @@ jobs:
       # Until #5682 the single `al2023_variant` flag answered both "does this
       # crate need native GNU-ABI linking?" and "does this crate also want an
       # AL2023-container asset?". Those are different questions: trusty-memory
-      # bundles ORT (so it needs the first) but ships no AL2023 asset (so it
-      # does not want the second). Conflating them left trusty-memory on
+      # bundles ORT (so it needs the first) but shipped no AL2023 asset until
+      # #13712 (so it did not want the second). Conflating them left trusty-memory on
       # zigbuild, and BOTH its Linux legs failed to link for five consecutive
       # tag pushes over 40 days.
       #
@@ -394,22 +394,20 @@ jobs:
             # verified in run 31883156657 (trusty-memory-v0.23.0). Both Linux
             # legs therefore need the runner's real GCC/libstdc++.
             #
-            # NATIVE_LINUX_LINK is set INDEPENDENTLY of AL2023_VARIANT: this
-            # crate needs native GNU-ABI linking, but it exposes no
-            # `load-dynamic` feature path (its trusty-common dependency hardcodes
-            # embedder-bundled-ort), so there is no AL2023 load-dynamic build to
-            # publish. Enabling AL2023_VARIANT here would fail the build.
-            # An AL2023 variant is a separate follow-up requiring a crate-level
-            # feature change, deliberately NOT bundled into this fix.
+            # #13712: AL2023 assets, the trusty-search pattern. The crate's
+            # additive `load-dynamic` feature dlopen()s ORT, so the AL2023 legs
+            # (and, as for trusty-search, the aarch64 gnu leg) keep default
+            # features: `--no-default-features` would drop `server` and with it
+            # the binary.
             CARGO_PKG="trusty-memory"
             BINARIES="trusty-memory"
             SKIP_UI_BUILD="true"
             CARGO_FEATURES=""
             NO_DEFAULT_FEATURES="false"
             NATIVE_LINUX_LINK="true"
-            AL2023_VARIANT="false"
+            AL2023_VARIANT="true"
             AL2023_NO_DEFAULT="false"
-            AL2023_FEATURES=""
+            AL2023_FEATURES="load-dynamic"
 
           elif [[ "$CRATE" == "trusty-analyze" ]]; then
             # Binaries: trusty-analyze
@@ -615,7 +613,9 @@ jobs:
             # Bundles ORT: its fastembed dependency enables
             # `ort-download-binaries-rustls-tls` (#12262), the prebuilt GNU-ABI ONNX
             # Runtime archive trusty-memory links (#5682), so both Linux legs
-            # link natively. No `load-dynamic` feature, so no AL2023 asset.
+            # link natively. #13712: AL2023 assets, the trusty-search pattern,
+            # via the crate's additive `load-dynamic` feature. The feature is
+            # package-qualified because cargo selects two packages here.
             # #12470: the archive carries the PDF/Office converter worker
             # `trusty-summarizer-convert` beside the CLI. Its workspace,
             # workers/summarizer-convert, pins Rust 1.98.1 (above the 1.94
@@ -628,9 +628,9 @@ jobs:
             CARGO_FEATURES=""
             NO_DEFAULT_FEATURES="false"
             NATIVE_LINUX_LINK="true"
-            AL2023_VARIANT="false"
+            AL2023_VARIANT="true"
             AL2023_NO_DEFAULT="false"
-            AL2023_FEATURES=""
+            AL2023_FEATURES="trusty-summarizer/load-dynamic"
 
           elif [[ "$CRATE" == "trusty-browser" ]]; then
             # #13675: tctl installs trusty-browser from this archive; without a
@@ -739,7 +739,8 @@ jobs:
       #    uses the load-dynamic feature set, same as the AL2023 variant below,
       #    since bundled-ort has no aarch64 build-time binary to download)
       #
-      # AL2023 variant (crates with AL2023_VARIANT=true: trusty-search, trusty-analyze):
+      # AL2023 variant (crates with AL2023_VARIANT=true: trusty-search, trusty-analyze,
+      #   and since #13712 trusty-memory and trusty-summarizer):
       #   { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu,  variant: al2023   }
       #   (built inside an amazonlinux:2023 container; named …-x86_64-linux-al2023)
       #
@@ -1518,6 +1519,43 @@ jobs:
           done
           exit "${STATUS}"
 
+      # #13712: an asset whose binary needs a newer glibc than its name promises
+      # installs and then dies with `GLIBC_2.38 not found`. Fail the leg when
+      # the highest GLIBC_ symbol version exceeds the asset's declared floor:
+      # al2023 2.34 (the container's glibc), linux-zigbuild 2.17 (ZIG_GLIBC),
+      # standard Linux NATIVE_GLIBC_FLOOR (the ubuntu-24.04 runners' 2.39, the
+      # trusty-installer `NATIVE_LINUX_GLIBC_FLOOR`). The runner's own objdump
+      # reads its own architecture, so the arm64 legs need no cross binutils.
+      - name: Check highest GLIBC_ symbol against the asset floor (Linux)
+        if: contains(matrix.target, 'linux')
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          NATIVE_GLIBC_FLOOR="2.39"
+          case "${VARIANT}" in
+            al2023)         FLOOR="2.34" ;;
+            linux-zigbuild) FLOOR="2.17" ;;
+            *)              FLOOR="${NATIVE_GLIBC_FLOOR}" ;;
+          esac
+          STATUS=0
+          for BIN in ${{ join(matrix.binaries, ' ') }}; do
+            BIN_PATH="target/${TARGET}/release/${BIN}"
+            SYMS="$(objdump -T "${BIN_PATH}")" || { echo "::error::objdump failed on ${BIN_PATH}"; exit 1; }
+            MAX="$(grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' <<<"${SYMS}" | sed 's/^GLIBC_//' | sort -uV | tail -n 1 || true)"
+            if [[ -z "${MAX}" ]]; then
+              echo "::error::${BIN}: no GLIBC_ symbol versions found; cannot verify the ${FLOOR} floor."
+              STATUS=1
+            elif [[ "$(printf '%s\n%s\n' "${MAX}" "${FLOOR}" | sort -V | tail -n 1)" != "${FLOOR}" ]]; then
+              echo "::error::${BIN} (${VARIANT}, ${TARGET}) needs GLIBC_${MAX}, above the asset floor ${FLOOR} (#13712)."
+              STATUS=1
+            else
+              echo "OK: ${BIN} (${VARIANT}, ${TARGET}) max GLIBC_${MAX} <= ${FLOOR}."
+            fi
+          done
+          exit "${STATUS}"
+
       # ── Strip + package ──────────────────────────────────────────────────────
       # Strips each binary to reduce asset size, packages them into a .tar.gz
       # alongside LICENSE and README.md, and computes a .sha256 checksum.
@@ -1586,9 +1624,14 @@ jobs:
           # build-time binary to download; see file-header comment).
           # The exact --features flag varies by crate:
           #   trusty-search:  --no-default-features --features load-dynamic
+          #   trusty-memory:  --features load-dynamic (#13712, additive)
+          #   trusty-summarizer: --features trusty-summarizer/load-dynamic (#13712)
           #   (trusty-analyze's AL2023 build uses default features, no ORT, no note)
           # matrix.cargo_features holds the correct value for this matrix entry.
           LOAD_DYNAMIC_BUILD_FEATURES="${{ matrix.cargo_features }}"
+          # #13712: name --no-default-features only for the builds that pass it.
+          NO_DEFAULT_FLAG=""
+          [[ "${{ matrix.no_default_features }}" == "true" ]] && NO_DEFAULT_FLAG="--no-default-features "
           if [[ "${LOAD_DYNAMIC_BUILD_FEATURES}" == *"load-dynamic"* ]]; then
             case "${TARGET}" in
               aarch64-*) ORT_ARCH="aarch64"; ORT_NUPKG_RID="arm64" ;;
@@ -1598,7 +1641,7 @@ jobs:
               printf 'Linux load-dynamic ORT build (portable across glibc versions)\n'
               printf '===============================================================\n'
               printf 'This binary was compiled with:\n'
-              printf '  --no-default-features --features %s\n' "${LOAD_DYNAMIC_BUILD_FEATURES}"
+              printf '  %s--features %s\n' "${NO_DEFAULT_FLAG}" "${LOAD_DYNAMIC_BUILD_FEATURES}"
               printf '\n'
               printf 'It does NOT bundle ONNX Runtime static libraries; instead it dlopen()s\n'
               printf 'libonnxruntime.so at startup.\n'
