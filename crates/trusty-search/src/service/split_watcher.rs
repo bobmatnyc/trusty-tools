@@ -20,7 +20,15 @@
 //! are armed. A removal the OS reports for an armed top-level directory is
 //! noted, and the next poll event re-arms that directory by path.
 //! A re-arm that fails is logged at warn and still sends the rescan sentinel.
+//! #13721: the OS half's raw callback drops the Architect's churn paths
+//! (`watch_scope::is_noise_path`) before the debouncer sees them, and a root
+//! inside a directory another split watcher already OS-watches arms nothing:
+//! it is fed from that watcher's stream (`SplitRootWatcher::attach_to_host`).
 //! Test: `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
+//! `a_root_nested_in_a_watched_directory_arms_nothing_and_still_gets_events`,
+//! `architect_noise_paths_are_dropped_while_a_sibling_edit_arrives`,
+//! `excluded_events_never_reach_the_raw_handler`,
+//! `a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept`,
 //! `root_level_edit_arrives_through_the_poll`,
 //! `a_new_top_level_directory_is_rearmed_and_rescanned`,
 //! `a_new_excluded_top_level_directory_is_not_armed`,
@@ -42,12 +50,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use notify::event::Flag;
 use notify::{
     Event, EventHandler, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode, Watcher,
     WatcherKind,
 };
 
-use crate::service::watch_scope::{is_excluded_top_level, is_os_watchable, os_watch_list};
+use crate::service::watch_scope::{
+    is_excluded_top_level, is_noise_path, is_os_watchable, os_watch_list,
+};
 use crate::service::watcher::{rescan_sentinel_path, tag_rescan};
 
 /// How often the root level is polled (#13721). A change to a file directly
@@ -60,6 +71,42 @@ struct OsArm {
     /// The canonical root, set by `watch`; `None` before it and after `unwatch`.
     root: Option<PathBuf>,
     armed: HashSet<PathBuf>,
+    /// #13721: set when the root rides on another watcher's OS stream; such a
+    /// watcher arms nothing of its own.
+    guest: bool,
+}
+
+/// Delivers one raw event to a watcher's debouncer handler.
+type Sink = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// A host's OS half and the guest list its OS callback feeds (#13721).
+type Host = (Arc<Mutex<OsArm>>, Arc<Mutex<Vec<Guest>>>);
+
+/// A root nested inside a directory another split watcher OS-watches, fed
+/// from that watcher's stream (#13721). `sink` dies with the nested watcher.
+struct Guest {
+    root: PathBuf,
+    sink: Weak<dyn Fn(Event) + Send + Sync>,
+}
+
+/// One live split watcher, as the nesting check sees it (#13721).
+struct Live {
+    os: Weak<Mutex<OsArm>>,
+    guests: Weak<Mutex<Vec<Guest>>>,
+    closed: Arc<AtomicBool>,
+}
+
+/// Every split watcher in this process that armed OS watches (#13721).
+///
+/// Lock order: `LIVE`, then a watcher's `os`; it is never taken while an `os`
+/// or `guests` mutex is held.
+static LIVE: Mutex<Vec<Live>> = Mutex::new(Vec::new());
+
+/// What a nested watcher holds of its host (#13721): the host's OS half, kept
+/// alive while the nested root needs its stream, and the nested root's sink.
+struct HostLink {
+    _os: Arc<Mutex<OsArm>>,
+    _sink: Sink,
 }
 
 /// Top-level directories the OS half reported removed, waiting for the poll
@@ -98,6 +145,12 @@ pub(crate) struct SplitRootWatcher {
     closed: Arc<AtomicBool>,
     /// #13721: sends the rescan sentinel through the debouncer's handler.
     rescan: Box<dyn Fn() + Send + Sync>,
+    /// #13721: nested roots fed from this watcher's OS stream.
+    guests: Arc<Mutex<Vec<Guest>>>,
+    /// #13721: hands one raw event to the debouncer's handler.
+    deliver: Sink,
+    /// #13721: `Some` when this root rides on another watcher's stream.
+    _host: Option<HostLink>,
 }
 
 /// Lock `m`; a poisoned lock still holds valid data here.
@@ -112,14 +165,37 @@ impl Watcher for SplitRootWatcher {
         // #13721: `watch` signals the end of the start through this.
         let start_handler = Arc::clone(&handler);
         let rescan: Box<dyn Fn() + Send + Sync> = Box::new(move || send_rescan(&start_handler));
+        let deliver_handler = Arc::clone(&handler);
+        let deliver: Sink = Arc::new(move |event: Event| {
+            lock(&deliver_handler).handle_event(Ok(event));
+        });
         let removals = Arc::new(Mutex::new(TopRemovals::default()));
         let os_removals = Arc::clone(&removals);
+        let guests: Arc<Mutex<Vec<Guest>>> = Arc::new(Mutex::new(Vec::new()));
+        let os_guests = Arc::clone(&guests);
+        let closed = Arc::new(AtomicBool::new(false));
+        let os_closed = Arc::clone(&closed);
         let watcher = RecommendedWatcher::new(
             move |res: notify::Result<Event>| {
-                // #13721: note a removed top-level directory for the poll's re-arm.
                 if let Ok(event) = &res {
+                    // #13721: note a removed top-level directory for the poll's re-arm.
                     note_top_level_removal(&os_removals, event);
+                    // #13721: nested roots get their paths before this root's filter.
+                    forward_to_guests(&os_guests, event);
                 }
+                // #13721: kept alive for nested roots after this watcher closed.
+                if os_closed.load(Ordering::SeqCst) {
+                    return;
+                }
+                let root = lock(&os_removals).root.clone();
+                // #13721: noise is dropped here, before the debouncer.
+                let res = match res {
+                    Ok(event) => match drop_noise(root.as_deref(), event) {
+                        Some(event) => Ok(event),
+                        None => return,
+                    },
+                    Err(err) => Err(err),
+                };
                 lock(&os_handler).handle_event(res.map(tag_rescan))
             },
             config,
@@ -128,14 +204,22 @@ impl Watcher for SplitRootWatcher {
             watcher,
             root: None,
             armed: HashSet::new(),
+            guest: false,
         }));
-        let closed = Arc::new(AtomicBool::new(false));
         let poll_os = Arc::downgrade(&os);
         let poll_closed = Arc::clone(&closed);
         let poll_removals = Arc::clone(&removals);
+        let poll_guests = Arc::clone(&guests);
         let poll = PollWatcher::new(
             move |res: notify::Result<Event>| {
-                on_poll_event(&poll_os, &poll_closed, &poll_removals, &handler, res)
+                on_poll_event(
+                    &poll_os,
+                    &poll_closed,
+                    &poll_removals,
+                    &poll_guests,
+                    &handler,
+                    res,
+                )
             },
             notify::Config::default().with_poll_interval(ROOT_POLL_INTERVAL),
         )?;
@@ -145,6 +229,9 @@ impl Watcher for SplitRootWatcher {
             removals,
             closed,
             rescan,
+            guests,
+            deliver,
+            _host: None,
         })
     }
 
@@ -159,9 +246,12 @@ impl Watcher for SplitRootWatcher {
     /// reconciles the root once. A start that fails returns before the send. A
     /// root with no OS-watched child (poll only) sends nothing: no stream was
     /// recreated.
+    /// #13721: a root inside a directory another live split watcher already
+    /// OS-watches arms nothing; it rides on that stream (`attach_to_host`).
     /// Test: `a_start_sends_one_rescan_with_no_file_change`,
     /// `a_file_written_before_start_is_indexed_by_the_start_rescan`,
-    /// `a_new_excluded_top_level_directory_is_not_armed`.
+    /// `a_new_excluded_top_level_directory_is_not_armed`,
+    /// `a_root_nested_in_a_watched_directory_arms_nothing_and_still_gets_events`.
     fn watch(&mut self, root: &Path, _mode: RecursiveMode) -> notify::Result<()> {
         // A missing root fails here, as the single recursive watch did.
         let root = root
@@ -170,10 +260,14 @@ impl Watcher for SplitRootWatcher {
         // Poll first: a child created after the listing below is then a
         // Create the poll reports, and the re-arm adds it.
         self.poll.watch(&root, RecursiveMode::NonRecursive)?;
-        let children =
-            os_watch_list(&root).map_err(|e| notify::Error::io(e).add_path(root.clone()))?;
         // #13721: before any child is armed, so a removal during the start is noted.
         lock(&self.removals).root = Some(root.clone());
+        // #13721: prune the nested watch; the host's stream already covers it.
+        if self.attach_to_host(&root) {
+            return Ok(());
+        }
+        let children =
+            os_watch_list(&root).map_err(|e| notify::Error::io(e).add_path(root.clone()))?;
         let mut guard = lock(&self.os);
         let arm = &mut *guard;
         arm.root = Some(root);
@@ -194,19 +288,29 @@ impl Watcher for SplitRootWatcher {
         // events the stream recreations dropped during the start.
         let armed_any = !arm.armed.is_empty();
         drop(guard);
+        // #13721: a root started later inside one of these directories rides on them.
+        lock(&LIVE).push(Live {
+            os: Arc::downgrade(&self.os),
+            guests: Arc::downgrade(&self.guests),
+            closed: Arc::clone(&self.closed),
+        });
         if armed_any {
             (self.rescan)();
         }
         Ok(())
     }
 
+    /// Stop watching `root`. #13721: a nested root leaves its host's stream;
+    /// roots nested in this one lose theirs (`FileWatcher` never unwatches).
     fn unwatch(&mut self, root: &Path) -> notify::Result<()> {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         {
             let mut guard = lock(&self.os);
             unwatch_all(&mut guard);
             guard.root = None;
+            guard.guest = false;
         }
+        self._host = None;
         // #13721: nothing is left to re-arm.
         *lock(&self.removals) = TopRemovals::default();
         self.poll.unwatch(&root)
@@ -223,8 +327,127 @@ impl Watcher for SplitRootWatcher {
 
 impl Drop for SplitRootWatcher {
     fn drop(&mut self) {
-        // Fields drop after this: `poll` first, then the OS half.
+        // Fields drop after this: `poll` first, then the OS half. #13721: a
+        // nested root may keep the OS half alive; `closed` stops this root's
+        // delivery and takes it out of the nesting check.
         self.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+impl SplitRootWatcher {
+    /// Ride on the OS stream of a live split watcher that already watches a
+    /// directory holding `root`; report whether it did (#13721).
+    ///
+    /// Why: a second stream over the same tree doubles fseventsd's work for
+    /// every event in it.
+    /// What: finds a host whose armed directories include `root` or one of
+    /// its ancestors (`find_host`), registers a [`Guest`] whose sink drops
+    /// noise judged from `root` itself, marks this watcher a guest (no OS
+    /// watch, no re-arm), keeps the host's OS half alive through
+    /// [`HostLink`], then sends one rescan for events missed before the
+    /// registration. A root with no host returns `false` and is watched as
+    /// before. A host that closes later keeps streaming for its guests with
+    /// its watch list fixed; a root started before its enclosing root keeps
+    /// its own watches.
+    /// Test: `a_root_nested_in_a_watched_directory_arms_nothing_and_still_gets_events`,
+    /// `a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept`.
+    fn attach_to_host(&mut self, root: &Path) -> bool {
+        let Some((host_os, host_guests)) = find_host(root) else {
+            return false;
+        };
+        let (deliver, own_root) = (Arc::clone(&self.deliver), root.to_path_buf());
+        let sink: Sink = Arc::new(move |event: Event| {
+            if let Some(event) = drop_noise(Some(own_root.as_path()), event) {
+                deliver(tag_rescan(event));
+            }
+        });
+        lock(&host_guests).push(Guest {
+            root: root.to_path_buf(),
+            sink: Arc::downgrade(&sink),
+        });
+        {
+            let mut arm = lock(&self.os);
+            arm.root = Some(root.to_path_buf());
+            arm.guest = true;
+        }
+        self._host = Some(HostLink {
+            _os: host_os,
+            _sink: sink,
+        });
+        (self.rescan)();
+        true
+    }
+}
+
+/// The OS half and guest list of a live, open split watcher that has armed
+/// `root` or an ancestor of it (#13721).
+///
+/// What: snapshots [`LIVE`] (dropping dead and closed entries) and releases
+/// it before locking any watcher's `os`, so a host busy re-arming delays this
+/// start only.
+fn find_host(root: &Path) -> Option<Host> {
+    let live: Vec<Host> = {
+        let mut guard = lock(&LIVE);
+        guard.retain(|l| l.os.strong_count() > 0 && !l.closed.load(Ordering::SeqCst));
+        guard
+            .iter()
+            .filter_map(|l| Some((l.os.upgrade()?, l.guests.upgrade()?)))
+            .collect()
+    };
+    live.into_iter().find(|(os, _)| covers(&lock(os), root))
+}
+
+/// Whether `arm`, a watcher that arms OS watches itself, watches `root` or an
+/// ancestor of it (#13721).
+fn covers(arm: &OsArm, root: &Path) -> bool {
+    !arm.guest && arm.armed.iter().any(|dir| root.starts_with(dir))
+}
+
+/// Hand `event` to every nested root it concerns (#13721).
+///
+/// What: runs on the host's OS thread, before the host's own noise filter.
+/// Each guest gets the event's paths under its root; a rescan event goes to
+/// every guest whole. Guests whose watcher is gone are dropped from the list.
+fn forward_to_guests(guests: &Mutex<Vec<Guest>>, event: &Event) {
+    let mut guard = lock(guests);
+    guard.retain(|g| g.sink.strong_count() > 0);
+    for guest in guard.iter() {
+        let Some(sink) = guest.sink.upgrade() else {
+            continue;
+        };
+        if event.need_rescan() {
+            sink(event.clone());
+            continue;
+        }
+        let paths: Vec<PathBuf> = event
+            .paths
+            .iter()
+            .filter(|p| p.starts_with(&guest.root))
+            .cloned()
+            .collect();
+        if !paths.is_empty() {
+            let mut nested = event.clone();
+            nested.paths = paths;
+            sink(nested);
+        }
+    }
+}
+
+/// Drop the noise paths of a raw event, judged from `root` (#13721).
+///
+/// What: removes every path `watch_scope::is_noise_path` names. An event left
+/// with no path is dropped whole (`None`) unless it carries `Flag::Rescan`.
+/// With no root yet, the event passes unchanged.
+fn drop_noise(root: Option<&Path>, mut event: Event) -> Option<Event> {
+    let Some(root) = root else {
+        return Some(event);
+    };
+    let before = event.paths.len();
+    event.paths.retain(|p| !is_noise_path(root, p));
+    if before > 0 && event.paths.is_empty() && !event.need_rescan() {
+        None
+    } else {
+        Some(event)
     }
 }
 
@@ -241,11 +464,13 @@ impl Drop for SplitRootWatcher {
 /// re-arm waits on that thread. #13721: every poll event, the root's own entry
 /// included, first re-arms the top-level directories the OS half reported
 /// removed (`rearm_removed`); `removals` is released before any call into
-/// `notify`.
+/// `notify`. A nested root (`OsArm::guest`) arms nothing; a watch-list change
+/// sends the rescan to every nested root riding on this stream too.
 fn on_poll_event<F: EventHandler>(
     os: &Weak<Mutex<OsArm>>,
     closed: &AtomicBool,
     removals: &Mutex<TopRemovals>,
+    guests: &Mutex<Vec<Guest>>,
     handler: &Mutex<F>,
     res: notify::Result<Event>,
 ) {
@@ -281,7 +506,10 @@ fn on_poll_event<F: EventHandler>(
                 if path.file_name().is_some_and(is_excluded_top_level) {
                     return false;
                 }
-                changed |= sync_child(arm, path);
+                // #13721: a nested root rides on its host and arms nothing.
+                if !arm.guest {
+                    changed |= sync_child(arm, path);
+                }
                 true
             });
         }
@@ -291,6 +519,9 @@ fn on_poll_event<F: EventHandler>(
         // #13721: the watch-list change recreated the FSEvents stream; the
         // reconcile this triggers covers the gap and the new directory.
         send_rescan(handler);
+        // #13721: the gap hit every nested root riding on this stream too.
+        let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        forward_to_guests(guests, &rescan);
     }
     if !event.paths.is_empty() {
         lock(handler).handle_event(Ok(event));

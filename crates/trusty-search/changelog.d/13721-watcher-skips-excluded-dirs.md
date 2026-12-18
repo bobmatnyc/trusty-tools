@@ -25,3 +25,15 @@ Fixed
   watcher events under a nested `.worktrees/` directory are now dropped; what
   a full reindex admits is unchanged. Linux and every other platform keep the
   watcher's skip-directory handling unchanged (Refs #13721).
+- On macOS the watcher drops the Architect's churn files as soon as the
+  operating system reports them, before the 500 ms debounce: everything under
+  `local/cache/`, files in `local/meta/` whose name starts with `sched.alive`,
+  and files in `inbox/` whose name starts with `statusline-usage.json` (temp
+  and rename siblings included). The paths are judged relative to each index
+  root, so `local/cache2/` is kept, and a root configured at or below one of
+  these paths keeps its own events. A full reindex still admits these files
+  (Refs #13721).
+- On macOS a root that sits inside a directory another index already watches
+  no longer opens its own operating-system watches; it is fed from the
+  enclosing root's event stream. A root watched before its enclosing root
+  keeps its own watches until it restarts (Refs #13721).

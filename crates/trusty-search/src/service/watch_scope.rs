@@ -9,7 +9,8 @@
 //! root's OS watch covers; [`is_excluded_top_level`] is the name test that
 //! list and the root-level poll share; [`event_in_skipped_dir`] is the
 //! consumer's skip test in the split (FSEvents) mode, judged relative to the
-//! root.
+//! root; [`is_noise_path`] is the split watcher's raw-callback drop of the
+//! Architect's churn files.
 //! Test: `watch_list_skips_each_excluded_name_and_keeps_the_rest`,
 //! `watch_list_ignores_the_roots_own_path`,
 //! `skip_check_is_root_relative_and_still_skips_nested_build_dirs`,
@@ -107,6 +108,49 @@ pub(crate) fn event_in_skipped_dir(path: &Path, rel: &Path) -> bool {
         || rel
             .components()
             .any(|c| c.as_os_str() == WATCHER_ONLY_SKIP_DIR)
+}
+
+/// Root-relative directories whose whole tree is watcher noise (#13721): the
+/// Architect's cache.
+const NOISE_DIRS: &[&str] = &["local/cache"];
+
+/// Root-relative `(directory, file-name prefix)` pairs that are watcher noise
+/// (#13721): the Architect's liveness file and statusline cache, plus the
+/// temp and rename siblings their writers create next to them.
+const NOISE_FILES: &[(&str, &str)] = &[
+    ("local/meta", "sched.alive"),
+    ("inbox", "statusline-usage.json"),
+];
+
+/// Whether a raw watcher event for `path` under `root` is noise the split
+/// watcher drops before the debouncer (#13721).
+///
+/// Why: these paths are rewritten every few seconds and are never source;
+/// each event they produce is fseventsd work and debounce-queue work.
+/// What: judged on `path` relative to `root`, component by component, so
+/// `local/cache2/` is kept when `local/cache/` is dropped. A path outside
+/// `root`, and `root` itself, are never noise: a root the user configured is
+/// judged from its own top, so a root at `<x>/local/cache` keeps its events.
+/// Test: `architect_noise_paths_are_dropped_while_a_sibling_edit_arrives`,
+/// `excluded_events_never_reach_the_raw_handler`,
+/// `a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept`.
+pub(crate) fn is_noise_path(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    if rel.as_os_str().is_empty() {
+        return false;
+    }
+    if NOISE_DIRS.iter().any(|dir| rel.starts_with(Path::new(dir))) {
+        return true;
+    }
+    NOISE_FILES.iter().any(|(dir, prefix)| {
+        rel.parent() == Some(Path::new(dir))
+            && rel
+                .file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| name.starts_with(prefix))
+    })
 }
 
 #[cfg(test)]

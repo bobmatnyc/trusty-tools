@@ -163,7 +163,11 @@ an inline status tag. Source paths are cited where known.
   and a reconcile runs; one that cannot be watched is logged as a warning, the
   reconcile still runs, and the next poll event for it retries. On macOS the
   watch loop judges excluded directory names relative to the root and also
-  drops events under a nested `.worktrees/`. On Linux (inotify) and every
+  drops events under a nested `.worktrees/`. Also on macOS the watcher drops
+  `local/cache/`, `local/meta/sched.alive*` and `inbox/statusline-usage.json*`
+  (relative to each root) in the raw event callback, before the debounce; and
+  a root inside a directory another root's watcher already watches opens no
+  watches of its own and is fed from that stream. On Linux (inotify) and every
   other backend nothing changes from before #13721: one recursive watch on the
   root, no root-level poll, no re-arm, no reconcile when the watch starts, and
   the watch loop's skip-directory check is the whole-path check it was.
