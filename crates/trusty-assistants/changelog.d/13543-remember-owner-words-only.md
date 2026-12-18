@@ -11,10 +11,15 @@ Fixed
   `tags` and `room` must be short single-token labels; and a `replaces` id must
   come from a read in the same turn and be the save's own slot or a text the
   owner typed, so a drawer that was merely listed is never deleted.
-  A bare `yes` (or `yes <token>`) confirms a pending save: when the reply before
+  A message that is only a fenced block or `>` lines is data too; only a
+  message that is one `"…"` quotation counts as the owner's words.
+  A bare approval (`yes`, `y`, `ok`, `okay`, `approve`, `approved` or `sure`,
+  with trailing punctuation, or `yes <token>` such as `Yes, please.`) confirms a
+  pending save: when the reply before
   it asked whether to remember something (or to save it to memory), the owner's
-  previous message is the text the save quotes, and the word `yes` itself is
-  never saved. A `yes` to an offer such as "Should I save the draft?" stores no
+  previous message is the text the save quotes, and the approval word itself is
+  never saved, nor is one that opens a longer message.
+  A `yes` to an offer such as "Should I save the draft?" stores no
   memory. With no save pending, a bare
   `yes` saves nothing and the refusal tells the model to ask the owner to restate
   the fact. A quoted request saves only when a save cue stands just before the

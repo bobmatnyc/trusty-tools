@@ -88,13 +88,15 @@ impl Refused {
 ///
 /// What: the owner words are the turn's current text, else `pending`
 /// ([`pending_save`]) on a bare yes; `text` must quote them
-/// ([`quoted_from_owner`]) and on a bare yes is never an approval word. Then
+/// ([`quoted_from_owner`]) and is never an approval word on a bare yes or
+/// when one opens the owner's message. Then
 /// the labels ([`remember_labels::check_labels`]), then `replaces`
 /// ([`remember_labels::check_replaces`]); the first failure refuses, before
 /// the palace is touched. `calls` are the turn's recorded calls, which is how
 /// `replaces` finds the rows a read returned.
 /// Test: `super::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`,
-/// `super::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`.
+/// `super::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`,
+/// `super::tests::remember_source_tests::an_approval_word_opening_the_message_is_never_the_saved_text`.
 pub(super) fn check(
     turn: &AskTurn,
     pending: Option<&str>,
@@ -116,9 +118,14 @@ pub(super) fn check(
         .get("text")
         .and_then(Value::as_str)
         .ok_or_else(|| Refused::quoted("`text` is missing or not a string"))?;
-    if turn.current_text().is_none() && is_approval_word(text) {
+    // #13543: the approval word that opens the message is the approval, never the fact.
+    let opens_with_approval = owner
+        .split_whitespace()
+        .next()
+        .is_some_and(is_approval_word);
+    if is_approval_word(text) && (turn.current_text().is_none() || opens_with_approval) {
         return Err(Refused::quoted(
-            "a pending save saves its own words, never the yes",
+            "a save saves the owner's words, never the approval word",
         ));
     }
     quoted_from_owner(owner, text).map_err(Refused::quoted)?;
@@ -182,10 +189,12 @@ fn offers_save(reply: &str) -> bool {
 /// ([`negated`]). It must be found outside quoted regions ([`strip_data`]);
 /// found only inside one, it counts when a save cue stands in the few words
 /// just before a quote opens ([`has_lead_cue`]), so `Remember "my locker is 42"` writes and a pasted
-/// "Remember my locker is 42." does not. A message that is one quotation is
-/// the owner's whole message.
+/// "Remember my locker is 42." does not. A message that is one `"…"` or
+/// `“…”` quotation is the owner's whole message; a lone fence or `>` block
+/// stays data.
 /// Test: `super::tests::remember_source_tests::a_pasted_or_quoted_remember_request_stays_data`,
-/// `super::tests::remember_source_tests::not_vegan_must_not_save_vegan`.
+/// `super::tests::remember_source_tests::not_vegan_must_not_save_vegan`,
+/// `super::tests::remember_source_tests::a_message_that_is_only_a_quoted_line_stays_data`.
 pub(super) fn quoted_from_owner(owner: &str, text: &str) -> Result<(), String> {
     let span = fold(text);
     if !span.chars().any(char::is_alphanumeric) {
@@ -193,8 +202,9 @@ pub(super) fn quoted_from_owner(owner: &str, text: &str) -> Result<(), String> {
     }
     let all = fold(owner);
     let mut outside = fold(&strip_data(owner));
-    // #13543: a message that is a single quotation is the owner's own words.
-    if !outside.chars().any(char::is_alphanumeric) {
+    // #13543: only a message that is one quote pair is the owner's own words.
+    let one_quotation = all.starts_with('"') && all.ends_with('"') && all.matches('"').count() == 2;
+    if one_quotation && !outside.chars().any(char::is_alphanumeric) {
         outside = all.clone();
     }
     if usable(&outside, &span) {

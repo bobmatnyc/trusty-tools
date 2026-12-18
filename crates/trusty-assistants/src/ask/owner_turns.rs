@@ -375,17 +375,32 @@ pub fn is_yes(text: &str, id: &str) -> bool {
     }
 }
 
-/// Whether `text` is an approval word alone: `yes`, or `yes` plus one token.
+/// The words that alone approve a proposal (#13543).
+const APPROVAL_WORDS: [&str; 7] = ["yes", "y", "ok", "okay", "approve", "approved", "sure"];
+
+/// Whether `text` is an approval word alone: one [`APPROVAL_WORDS`] word, or
+/// `yes` plus one token.
 ///
 /// Why: #13543 — an approval message grants a proposed action; it carries no
 /// fact to save, so it must never become the quoted source of a memory save.
-/// What: the grammar of [`is_yes`], asked with the text's own second word as
-/// the id, so `yes` and `yes <one token>` match and nothing else does.
-/// Test: `crate::ask::tests::remember_source_tests::an_approval_word_alone_never_sources_a_save`.
+/// What: compared case-insensitively, word by word, each word without its
+/// trailing `.`, `!` or `,`; so `ok`, `Sure!`, `Yes, please.` and
+/// `yes wa-1234567890` match, and `Remember yes` does not.
+/// Test: `crate::ask::tests::remember_source_tests::an_approval_word_alone_never_sources_a_save`,
+/// `crate::ask::tests::remember_source_tests::an_approval_word_other_than_yes_never_saves_itself`,
+/// `crate::ask::tests::remember_source_tests::a_yes_please_never_saves_the_yes`.
 pub(crate) fn is_approval_word(text: &str) -> bool {
-    let text = text.trim();
-    let text = text.strip_suffix(['.', '!']).unwrap_or(text).trim_end();
-    is_yes(text, text.split_whitespace().nth(1).unwrap_or_default())
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(['.', '!', ',']))
+        .filter(|word| !word.is_empty())
+        .collect();
+    match words.as_slice() {
+        [word] => APPROVAL_WORDS.contains(word),
+        ["yes", _] => true,
+        _ => false,
+    }
 }
 
 /// The owner's texts in `turn`'s thread, oldest first, then
