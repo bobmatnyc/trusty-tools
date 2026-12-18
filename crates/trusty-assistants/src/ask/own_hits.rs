@@ -108,3 +108,8 @@ pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'sta
     );
     Ok((page.to_string(), dropped))
 }
+
+// #13549: kept out of `ask/tests/` so it adds no line to that module's list.
+#[cfg(test)]
+#[path = "own_hits_tests.rs"]
+mod tests;
