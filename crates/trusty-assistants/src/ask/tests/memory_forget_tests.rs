@@ -932,8 +932,9 @@ async fn a_confirmed_correction_states_its_completion_once() {
     assert_plain(&answer);
 }
 
-/// Two queued forgets of `ids` in one turn, each also asking (wrongly) to see
-/// retired drawers, against `socket`; the notice above the pending line.
+/// Two queued forgets of `ids` in one turn against `socket`; the notice above
+/// the pending line. The forget schema takes only `drawer_id` and refuses
+/// any other property, so the model has no way to ask for retired drawers.
 async fn ask_which(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
@@ -942,19 +943,14 @@ async fn ask_which(
 ) -> String {
     let calls: Vec<_> = ids
         .iter()
-        .map(|id| {
-            (
-                "memory_forget",
-                json!({"drawer_id": id, "hide_retired": false}),
-            )
-        })
+        .map(|id| ("memory_forget", json!({"drawer_id": id})))
         .collect();
     let (_, answer) = ask(tmp, home, "Forget my test marker", socket, &calls).await;
     above_pending(&answer).to_string()
 }
 
-/// Why: #13432 criterion 1 — the forget labels list hides retired drawers,
-/// whatever the model's forget call carries.
+/// Why: #13432 criterion 1 — the forget labels list hides retired drawers on
+/// its own; the model's forget call cannot change that.
 #[tokio::test]
 async fn forget_labels_hide_retired_whatever_the_model_asks() {
     let tmp = tempfile::tempdir().expect("tempdir");

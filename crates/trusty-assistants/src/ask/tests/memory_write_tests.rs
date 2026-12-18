@@ -884,7 +884,9 @@ async fn an_ask_in_a_new_thread_recalls_from_the_palace_not_the_turn_log() {
 }
 
 /// Why: #13432 criterion 1 — the owner list tool always asks the daemon to
-/// hide retired drawers, even when the model asks to see them.
+/// hide retired drawers, even when the model asks to see them. The model's
+/// `hide_retired: false` is refused by the strict list schema before any
+/// call reaches the daemon; the list that does reach it asks to hide.
 #[tokio::test]
 async fn an_owner_list_hides_retired_whatever_the_model_asks() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -895,6 +897,7 @@ async fn an_owner_list_hides_retired_whatever_the_model_asks() {
     let calls = [
         ("memory_remember", json!({"text": "Parking spot is B12"})),
         ("memory_list", json!({"hide_retired": false})),
+        ("memory_list", json!({})),
     ];
 
     let (_, results) = ask(
@@ -907,8 +910,13 @@ async fn an_owner_list_hides_retired_whatever_the_model_asks() {
     )
     .await;
 
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert!(
+        results[1].contains("unexpected property 'hide_retired'"),
+        "the strict list schema took the model's opt-out: {results:?}"
+    );
     assert_eq!(lists.hide_retired(), vec![json!(true)], "{results:?}");
-    assert!(results[1].contains("Parking spot is B12"), "{results:?}");
+    assert!(results[2].contains("Parking spot is B12"), "{results:?}");
 }
 
 /// Why: #13432 criterion 3 — a daemon older than `hide_retired` ignores it
