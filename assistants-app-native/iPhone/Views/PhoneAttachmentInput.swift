@@ -19,6 +19,8 @@ private extension NSItemProvider {
 struct PhoneDraftEditor: UIViewRepresentable {
     @Binding var text: String
     @Binding var editing: Bool
+    /// #13703: read-only while live dictation words show, so typed keys are never dropped.
+    var readOnly = false
     let receive: ([NSItemProvider]) -> Void
     @ScaledMetric(relativeTo: .body) private var pointSize: CGFloat = 17
 
@@ -65,7 +67,8 @@ struct PhoneDraftEditor: UIViewRepresentable {
         view.receive = receive
         if view.font?.pointSize != pointSize { view.font = .systemFont(ofSize: pointSize) }
         if view.text != text && view.markedTextRange == nil { view.text = text }
-        if !editing && view.isFirstResponder { view.resignFirstResponder() }
+        if view.isEditable == readOnly { view.isEditable = !readOnly }
+        if (!editing || readOnly) && view.isFirstResponder { view.resignFirstResponder() }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }

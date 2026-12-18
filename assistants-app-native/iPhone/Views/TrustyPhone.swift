@@ -171,6 +171,9 @@ struct PhoneChat: View {
         let objects = store.attachments[key] ?? []
         let voice = voiceChat.voice
         let capturing = voice.listening && (voice.mode == .awake || voice.mode == .dictation)
+        // #13703: live dictated words display after the draft; dictation never writes store.drafts.
+        let shown = Binding(get: { PhoneDictationLive.composerText(draft: draft.wrappedValue, partial: voice.partial) },
+                            set: { if voice.partial.isEmpty { draft.wrappedValue = $0 } })
         return VStack(alignment: .leading, spacing: 4) {
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
@@ -197,9 +200,9 @@ struct PhoneChat: View {
                 } label: {
                     Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
                 }.accessibilityLabel("Attach files").disabled(importing.contains(key))
-                PhoneDraftEditor(text: draft, editing: $editing) { receive($0, key: key) }
+                PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial)) { receive($0, key: key) }
                     .overlay(alignment: .topLeading) {
-                        if draft.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
+                        if shown.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
                             Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
                                 .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                         }
@@ -236,7 +239,7 @@ struct PhoneChat: View {
         }
         .padding(5)
         .background {
-            if capturing {
+            if capturing && PhoneDictationLive.showsWave(mode: voice.mode) {
                 PhoneInputWave(level: voice.level, active: voice.detectsVoice,
                                scrolling: voice.mode == .dictation)
                     .padding(.horizontal, 12).padding(.vertical, 8)
