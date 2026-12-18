@@ -305,6 +305,15 @@ mod tests {
         Ok(())
     }
 
+    /// #13643: an `ARCH_Q_SESSION` holding `:` or `.` must not split the
+    /// `-t` target; the name is spelled as tmux 3.6 stores it.
+    #[test]
+    fn exact_target_maps_colon_and_dot_to_underscore_13643() {
+        assert_eq!(ExactTarget::session("q:a.b").as_target(), "=q_a_b");
+        assert_eq!(ExactTarget::active_window("q:a.b").as_target(), "=q_a_b:");
+        assert_eq!(ExactTarget::session("tm-q").as_target(), "=tm-q");
+    }
+
     #[test]
     fn a_path_tmux_always_carries_its_socket() {
         let argv = |t: &TmuxCli| -> Vec<String> {
