@@ -17,9 +17,17 @@ Fixed
   so the root's own `.claude` segment dropped every save. Watcher events under
   a nested `.worktrees/` directory are now dropped; what a full reindex admits
   is unchanged (Refs #13721).
-- On Linux, a watched top-level directory that is deleted or renamed away and
-  recreated (a branch switch, `rm -rf d && mkdir d`, `mv d d.old && mkdir d`)
-  is watched again at the next root-level poll event, followed by one
-  reconcile. A top-level directory that
+- On Linux, when a watched top-level directory is deleted or renamed, or a
+  top-level directory appears or disappears, the next root-level poll event
+  rebuilds the root's whole watch list and runs one reconcile. A directory
+  deleted or renamed away and recreated (a branch switch, `rm -rf d && mkdir
+  d`, `mv d d.old && mkdir d`) is watched again, a renamed directory is
+  watched under its new name, and a directory moved out of the root or to an
+  excluded name stops reporting under its old name. A directory deleted or
+  moved out of the root and recreated in the same second as the previous
+  change, or deleted or renamed out of the root or to an excluded name and
+  recreated when the poll sees the change before the operating system's
+  delete or rename report is read, stays unwatched until the next root-level
+  change. A top-level directory that
   cannot be watched is now logged as a warning and still reconciled, and the
   watch is retried later (Refs #13721).

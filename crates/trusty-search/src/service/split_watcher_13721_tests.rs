@@ -624,6 +624,181 @@ async fn a_renamed_and_recreated_top_level_directory_is_rearmed() {
     );
 }
 
+/// Whether `event` names a path strictly inside `dir` (not `dir` itself, which
+/// the root-level poll reports when `dir` is renamed away).
+fn is_inside(event: &WatchEvent, dir: &Path) -> bool {
+    match event {
+        WatchEvent::Modified(p) | WatchEvent::Removed(p) => p != dir && p.starts_with(dir),
+        WatchEvent::Rescan => false,
+    }
+}
+
+/// [`modified_arrives`], also reporting whether any event drained meanwhile
+/// named a path inside `stale`.
+async fn modified_arrives_none_inside(rx: &Rx, path: &Path, stale: &Path) -> (bool, bool) {
+    let leaked = Arc::new(AtomicBool::new(false));
+    let (path, stale, rx, flag) = (
+        path.to_path_buf(),
+        stale.to_path_buf(),
+        Arc::clone(rx),
+        Arc::clone(&leaked),
+    );
+    let write_to = path.clone();
+    let arrived = await_watch_condition(
+        move |generation| {
+            fs::write(&write_to, format!("fn w{generation}() {{}}\n")).expect("write");
+        },
+        move || {
+            let (path, stale, rx, flag) = (
+                path.clone(),
+                stale.clone(),
+                Arc::clone(&rx),
+                Arc::clone(&flag),
+            );
+            async move {
+                saw(&rx, |event| {
+                    if is_inside(event, &stale) {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    is_modified(event, &path)
+                })
+                .await
+            }
+        },
+    )
+    .await;
+    (arrived, leaked.load(Ordering::SeqCst))
+}
+
+/// Why: T2 of #13721 — inotify's watches follow the moved inode, so after
+/// `mv d e` the tree could keep reporting under `d/...`, or lose the watch on
+/// `e` itself when `d` is unwatched after `e` is armed.
+/// What: `d/sub/x.rs` is armed and the start rescan drained. `d` is renamed
+/// to `e` and the `Rescan` of the next poll cycle awaited. A new file directly
+/// in `e` and one in `e/sub` must each arrive as `Modified` under `e/...`, and
+/// no event drained meanwhile may name a path inside `d`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renamed_top_level_directory_is_watched_under_its_new_name() {
+    let (_dir, root) = canonical_tempdir();
+    let dir = root.join("d");
+    fs::create_dir_all(dir.join("sub")).expect("d/sub");
+    fs::write(dir.join("sub").join("x.rs"), "fn x() {}\n").expect("x");
+    let (_watcher, rx) = start(&root);
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no start Rescan arrived"
+    );
+    saw(&rx, |_| false).await;
+
+    let renamed = root.join("e");
+    fs::rename(&dir, &renamed).expect("rename d");
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no Rescan arrived after d was renamed to e"
+    );
+    let (top, top_leaked) = modified_arrives_none_inside(&rx, &renamed.join("t.rs"), &dir).await;
+    assert!(top, "a new file directly in e was not delivered under e");
+    let (deep, deep_leaked) =
+        modified_arrives_none_inside(&rx, &renamed.join("sub").join("y.rs"), &dir).await;
+    assert!(deep, "a new file in e/sub was not delivered under e/sub");
+    assert!(
+        !top_leaked && !deep_leaked,
+        "an event under the old name d arrived after the rename"
+    );
+}
+
+/// Rewrite and add files in the moved tree `moved` for [`SILENCE`]; report
+/// whether any event named a path inside `moved` or inside its old name
+/// `stale`.
+async fn moved_tree_leaks(rx: &Rx, moved: &Path, stale: &Path) -> bool {
+    let (moved, stale, rx) = (moved.to_path_buf(), stale.to_path_buf(), Arc::clone(rx));
+    let write_in = moved.clone();
+    await_watch_condition_within(
+        SILENCE,
+        move |generation| {
+            fs::write(
+                write_in.join("sub").join("x.rs"),
+                format!("fn x{generation}() {{}}\n"),
+            )
+            .expect("rewrite x");
+            fs::write(write_in.join(format!("n{generation}.rs")), "fn n() {}\n").expect("add");
+        },
+        move || {
+            let (moved, stale, rx) = (moved.clone(), stale.clone(), Arc::clone(&rx));
+            async move {
+                saw(&rx, |event| {
+                    is_inside(event, &moved) || is_inside(event, &stale)
+                })
+                .await
+            }
+        },
+    )
+    .await
+}
+
+/// Rename the armed top-level directory `root/d` to `to`, then require that
+/// the moved tree is silent and that a sibling edit still arrives (#13721).
+///
+/// What: `d/sub/x.rs` and `s/k.rs` are armed and the start rescan drained.
+/// `d` is renamed to `to` and the `Rescan` of the next poll cycle awaited. For
+/// [`SILENCE`] the moved tree is written to (`moved_tree_leaks`) with no event
+/// naming a path inside `d` or `to`; then an edit to `s/k.rs` must arrive as
+/// `Modified`, so a watcher that delivers nothing fails.
+async fn assert_a_tree_moved_away_is_silent(root: &Path, to: &Path) {
+    let dir = root.join("d");
+    fs::create_dir_all(dir.join("sub")).expect("d/sub");
+    fs::write(dir.join("sub").join("x.rs"), "fn x() {}\n").expect("x");
+    fs::create_dir(root.join("s")).expect("s");
+    let sibling = root.join("s").join("k.rs");
+    fs::write(&sibling, "fn k() {}\n").expect("k");
+    let (_watcher, rx) = start(root);
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no start Rescan arrived"
+    );
+    saw(&rx, |_| false).await;
+
+    fs::rename(&dir, to).expect("rename d");
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no Rescan arrived after d was renamed away"
+    );
+    assert!(
+        !moved_tree_leaks(&rx, to, &dir).await,
+        "an event from the moved-away tree arrived"
+    );
+    assert!(
+        modified_arrives(&rx, &sibling).await,
+        "a sibling edit was not delivered after d was renamed away"
+    );
+}
+
+/// Why: T3 of #13721 — a top-level directory moved out of the root must stop
+/// delivering; inotify's watches follow the moved inode and would keep
+/// reporting it under the stale name `d/...`.
+/// What: `d` is moved to a sibling temporary directory; see
+/// `assert_a_tree_moved_away_is_silent`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_top_level_directory_moved_out_of_the_root_is_silent() {
+    let (_dir, root) = canonical_tempdir();
+    let (_outside_dir, outside) = canonical_tempdir();
+    assert_a_tree_moved_away_is_silent(&root, &outside.join("d")).await;
+}
+
+/// Why: T3 of #13721 — a top-level directory renamed to an excluded name must
+/// stop delivering, as an excluded directory is never watched.
+/// What: `d` is renamed to `node_modules`; see
+/// `assert_a_tree_moved_away_is_silent`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_top_level_directory_renamed_to_an_excluded_name_is_silent() {
+    let (_dir, root) = canonical_tempdir();
+    let excluded = root.join("node_modules");
+    assert_a_tree_moved_away_is_silent(&root, &excluded).await;
+}
+
 /// Why: only a removal of a direct child of the root can leave a stale entry
 /// in the armed set; deletions deeper down must not queue re-arms.
 /// What: a removal of `/r/d` is noted; a removal of `/r/d/x.rs` and a

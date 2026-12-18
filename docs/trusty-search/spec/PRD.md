@@ -170,16 +170,33 @@ an inline status tag. Source paths are cited where known.
   go unseen until the next change. (f) A re-arm that hangs in the operating
   system's file-event service stalls that root's root-level poll; it does not
   block shutdown. (g) A top-level directory whose name is not valid UTF-8 is
-  not watched by the operating system watcher. (h) On Linux a watched
-  top-level directory that is deleted, or renamed away, and recreated loses
-  its watch; the removal or rename is noted, and the next root-level poll event re-arms the directory
-  and runs a full reconcile. That poll event comes when the root's or the
-  directory's modification time moves to a later second. If the delete and
-  the recreate fall in the same second as both previous modification times,
-  no poll event comes, and the directory stays unwatched until an entry is
-  added to or removed from it, or another root-level entry changes, in a
-  later second. A failed re-arm is logged as a warning, runs a full
-  reconcile, and is retried on the next poll event for that directory.
+  not watched by the operating system watcher. (h) On Linux the operating
+  system watches a directory by inode: a watched top-level directory that is
+  deleted loses its watch, and one that is renamed keeps its watches, which
+  still report its old name. When the operating system reports such a
+  deletion or rename, or the poll sees a top-level directory appear or
+  disappear, the next root-level poll event rebuilds the root's whole watch
+  list: every watch is removed, the root is listed again, each non-excluded
+  directory is watched, and one full reconcile runs. A renamed directory is
+  then watched under its new name, and a directory renamed out of the root or
+  to an excluded name delivers nothing more. Until that poll event, edits
+  under a renamed directory are reported under its old name; the reconcile
+  corrects the index. The poll event comes when the root's or the
+  directory's modification time moves to a later second, or a top-level
+  entry appears or disappears. If a directory is deleted, or moved out of
+  the root, and recreated under its old name in the same second as both
+  previous modification times, no poll event comes. A directory deleted, or
+  renamed out of the root or to an excluded name, and recreated under its old
+  name is also left waiting when the poll reads the change before the
+  operating system's deletion or rename report is read, which needs that
+  report to be delayed past a poll scan. In both cases the recreated directory stays
+  unwatched, and a renamed-away tree keeps reporting under the old name,
+  until an entry is added to or removed from that directory, or another
+  root-level entry changes, in a later second. A directory that cannot be
+  watched during a rebuild is logged as a warning, the reconcile still runs,
+  and the next poll event for that directory rebuilds again. On macOS no
+  rename report is recorded; a top-level directory that appears, disappears
+  or is deleted changes only its own watch, as before.
 - *Gap:* None material.
 
 ### 4.2 Lexical search — BM25 (`src/core/bm25.rs` → `trusty_common::bm25`, `src/service/grep.rs`)
