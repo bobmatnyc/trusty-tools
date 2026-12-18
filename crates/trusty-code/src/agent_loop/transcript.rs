@@ -27,7 +27,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::llm::{ChatMessage, ChatResponse, ToolCall};
-use crate::tools::USE_SKILL_TOOL_NAME;
+use crate::tools::{RECALL_SESSION_TOOL_NAME, ToolRegistry, USE_SKILL_TOOL_NAME};
 
 use super::compaction::{CompactionConfig, should_compact, summarize_span};
 use super::goals::GoalSlots;
@@ -145,6 +145,9 @@ pub struct Transcript {
     /// read-only via [`Self::compaction_events`] and, from there, onto
     /// `session::TranscriptRecord.compaction_events`.
     threshold_compaction_events: u32,
+    /// (#13698) Whether the current run registers `recall_session`; the
+    /// compaction note names that tool only when this is `true`.
+    recall_tool_registered: bool,
 }
 
 impl Transcript {
@@ -170,7 +173,23 @@ impl Transcript {
             cadence_last_fire_turn: 0,
             cadence_fire_count: 0,
             threshold_compaction_events: 0,
+            recall_tool_registered: false,
         }
+    }
+
+    /// Record which tools the current run registers (#13698).
+    ///
+    /// Why: the compaction note must name only tools the run can call; a note
+    /// naming an unregistered `recall_session` drew "no schema registered"
+    /// failures.
+    /// What: sets the flag [`flush_span`] reads from
+    /// `tools.contains(RECALL_SESSION_TOOL_NAME)`. `AgentLoop` calls it once at
+    /// the start of every run, so a persistent session transcript follows the
+    /// registry of the run that is sending it.
+    /// Test: `agent_loop::tests::cadence::compaction_note_omits_unregistered_recall_tool`,
+    /// `agent_loop::tests::cadence::compaction_note_names_registered_recall_tool`.
+    pub(super) fn sync_registered_tools(&mut self, tools: &ToolRegistry) {
+        self.recall_tool_registered = tools.contains(RECALL_SESSION_TOOL_NAME);
     }
 
     /// Append the assistant turn from a model response.
@@ -295,10 +314,10 @@ impl Transcript {
                 compacted_span.push((entry.message.clone(), entry.cadence_turn_range));
                 continue;
             }
-            flush_span(&mut out, &mut compacted_span);
+            flush_span(&mut out, &mut compacted_span, self.recall_tool_registered);
             out.push(entry.message.clone());
         }
-        flush_span(&mut out, &mut compacted_span);
+        flush_span(&mut out, &mut compacted_span, self.recall_tool_registered);
 
         let goals_text = self.goals.lock().ok().and_then(|g| g.render());
         if let Some(text) = goals_text {
@@ -732,10 +751,17 @@ fn turn_group_end(entries: &[TranscriptEntry], group_start: usize) -> usize {
 /// one cadence fire once the continuous-budget-enforcement loop has run more
 /// than once on the same turn). A span with no tagged entries (the threshold
 /// path, or #2070 pre-#2346 behaviour) gets no pointer appended — byte-
-/// identical to before this ticket. Clears `span` either way.
+/// identical to before this ticket. Clears `span` either way. (#13698) The
+/// `; use recall_session to retrieve` clause is appended only when
+/// `recall_registered` is `true`; without it the pointer names no tool.
 /// Test: `transcript::tests::to_messages_collapses_compacted_span` (no
-/// pointer, threshold path unchanged); `cadence::tests::summary_references_turn_range`.
-fn flush_span(out: &mut Vec<ChatMessage>, span: &mut Vec<(ChatMessage, Option<(usize, usize)>)>) {
+/// pointer, threshold path unchanged); `cadence::tests::summary_references_turn_range`,
+/// `cadence::tests::summary_omits_recall_session_when_not_registered`.
+fn flush_span(
+    out: &mut Vec<ChatMessage>,
+    span: &mut Vec<(ChatMessage, Option<(usize, usize)>)>,
+    recall_registered: bool,
+) {
     if span.is_empty() {
         return;
     }
@@ -746,9 +772,14 @@ fn flush_span(out: &mut Vec<ChatMessage>, span: &mut Vec<(ChatMessage, Option<(u
     let end = span.iter().filter_map(|(_, r)| r.map(|(_, e)| e)).max();
     if let (Some(start), Some(end)) = (start, end) {
         text.push_str(&format!(
-            " — full detail preserved in session memory (turns {start}-{end}); \
-             use recall_session to retrieve"
+            " — full detail preserved in session memory (turns {start}-{end})"
         ));
+        // #13698: name the recall tool only when this run registered it.
+        if recall_registered {
+            text.push_str("; use ");
+            text.push_str(RECALL_SESSION_TOOL_NAME);
+            text.push_str(" to retrieve");
+        }
     }
 
     out.push(ChatMessage::system(text));
