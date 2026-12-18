@@ -80,7 +80,10 @@ def _runner_output(launch: dict) -> dict:
 
 
 def _usage_record(cell: Path, out: dict) -> dict | None:
-    """Runner usage record: `usage` in the runner output, else out/usage.json (stager-written, tm)."""
+    """Runner usage record: `usage` in the runner output, else out/usage.json, which only a stager can write.
+
+    `tm prompt --json` prints no token count (#13697: PromptResult, crates/trusty-mpm/src/bin/tm/commands/prompt_run.rs).
+    """
     if isinstance(out.get("usage"), dict):
         return out["usage"]
     alt = cell / "out/usage.json"
@@ -172,6 +175,9 @@ def cell_row(cell: Path) -> dict:
         row.update({k: cap.tokens.get(v, NM) for k, v in TOKEN_KEYS.items()}, tokens_source="capture")
     elif usage:
         row.update({k: usage.get(v, NM) for k, v in TOKEN_KEYS.items()}, tokens_source="runner usage record")
+    else:
+        why = (cap.tokens_gap or "no token count in any response") if cap else "capture empty"
+        notes.append(f"tokens {NM}: no usage in the runner output; {why}")
     reply = cap.reply if runner == "tc" and cap else out.get("result")
     palace = cell / "out/palace-after.txt"
     s = te.summary(wf, cap, proxy)

@@ -33,7 +33,9 @@ SERVERS = {  # launch lines tm uses (builtin_server_entry, crates/trusty-mpm/src
 }
 CLAUDE_DENIED = "mcp__trusty-review__review_pr"
 SOCKET_MAX = 100  # sun_path is 104 bytes on macOS, 108 on Linux
-TM_CONFIG = "home/.trusty-tools/trusty-mpm/claude-config"
+TM_CONFIG_UNDER_HOME = ".trusty-tools/trusty-mpm/claude-config"
+TM_CONFIG = f"home/{TM_CONFIG_UNDER_HOME}"
+TM_CONFIG_FILES = (".claude.json", "settings.json")
 TC_SERVERS = "home/.trusty-tools/mcp/servers.toml"
 # #13697: Architect ruling — the deny is one mechanism per arm. Arm A uses Claude Code's
 # permissions.deny; Trusty Code has no such per-tool deny, so its Arm A w4 cell is a gap.
@@ -148,6 +150,17 @@ def mcp_servers(s: Spec) -> dict[str, dict]:
     """Arm A: four servers direct; Arm B: the proxy only. `alwaysLoad` in both so no arm defers schemas."""
     entries = server_entries(s) if s.arm == "a" else {"tool-proxy": proxy_entry(s)}
     return {k: {**v, "alwaysLoad": True} for k, v in entries.items()}
+
+
+def tm_launch_home(env: dict[str, str]) -> Path:
+    """The home `tm` writes and reads its launch files under, for the environment it is started with."""
+    # #13697: mirrors resolve_launch_home, crates/trusty-mpm/src/core/launch_home.rs; tm refuses where this raises.
+    if env.get("TRUSTY_SANDBOX") != "1":
+        return Path(env["HOME"])
+    data = Path(env.get("TRUSTY_DATA_DIR_OVERRIDE", ""))
+    if not data.is_absolute() or len(data.parts) < 3:
+        raise SpecError(f"TRUSTY_SANDBOX=1 needs an absolute TRUSTY_DATA_DIR_OVERRIDE below a sandbox dir: {data}")
+    return data.parent / "home"
 
 
 def _toml_list(items: list[str]) -> str:

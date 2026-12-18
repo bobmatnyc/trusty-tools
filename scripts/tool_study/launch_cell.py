@@ -15,10 +15,11 @@ What:
             and after (counts only), prints each entry the scan did not read,
             records the clock in out/run.json and exits with the runner's status.
             Environment values passed by name are read at exec time and never
-            written to a file.
+            written to a file. A tm cell's two config files are first copied to
+            the home tm resolves for that environment (`stage_tm_config`).
   `final-scan` repeats the count on a run cell once the daemons have stopped; it writes nothing.
   Every failure exits non-zero with a message on stderr; a bad argument writes nothing.
-Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`, `KeyScanTests`).
+Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`, `StageTests`, `KeyScanTests`).
 """
 
 from __future__ import annotations
@@ -280,6 +281,26 @@ def run_final_scan(cell_dir: Path) -> int:
     return 0
 
 
+def stage_tm_config(cell_dir: Path, env: dict[str, str]) -> None:
+    """Put this cell's two tm config files under the home tm resolves from `env`; a no-op when that is the cell home.
+
+    Why: cells of one row share the sandbox home, and tm and Claude Code add keys to both files during a run (#13697).
+    What: replaces each file whole, so no key of an earlier cell stays and a symlink there is not written through.
+      Both files are read first: a missing one raises instead of leaving the earlier cell's copy in place.
+    Test: `StageTests` in scripts/tool_study/tests/test_launcher.py.
+    """
+    src = cell_dir / sc.TM_CONFIG
+    dst = sc.tm_launch_home(env) / sc.TM_CONFIG_UNDER_HOME
+    if dst.resolve() == src.resolve():
+        return
+    texts = {name: (src / name).read_bytes() for name in sc.TM_CONFIG_FILES}
+    dst.mkdir(parents=True, exist_ok=True)
+    for name, text in texts.items():
+        tmp = dst / f"{name}.study-tmp"
+        tmp.write_bytes(text)
+        os.replace(tmp, dst / name)
+
+
 def _write_run(path: Path, run: dict) -> None:
     """Replace out/run.json in one step, so a kill leaves the old or the new record, never a part."""
     tmp = path.with_suffix(".json.tmp")
@@ -294,7 +315,8 @@ def run_exec(cell_dir: Path) -> int:
     What: out/run.json is created, exclusively, after the before scan and before the launch; its presence refuses
       a second exec. It is written again when the runner ends and after the after scan. `after_scan` is
       `not finished`, `ok` or `failed: <error>`; `key_prefix_after` is present only with `ok`.
-    Test: `RunRecordTests` in scripts/tool_study/tests/test_launcher.py.
+      The tm config is staged before the before scan, so a failed copy launches nothing and leaves no record.
+    Test: `StageTests` and `RunRecordTests` in scripts/tool_study/tests/test_launcher.py.
     """
     run_path = cell_dir / "out/run.json"
     launch = json.loads((cell_dir / "out/launch.json").read_text(encoding="utf-8"))
@@ -308,6 +330,8 @@ def run_exec(cell_dir: Path) -> int:
         return fail(f"environment names not set: {', '.join(missing)}")
     env = dict(launch["env"])
     env.update({n: os.environ[n] for n in launch["pass_env"]})
+    if launch["runner"] == "tm":
+        stage_tm_config(cell_dir, env)
     before, not_read_before = _report_scan("before", cell_dir)
     (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
     start = time.time()

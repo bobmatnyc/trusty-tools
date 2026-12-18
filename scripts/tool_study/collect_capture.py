@@ -86,6 +86,7 @@ class Capture:
     # (tool name as the runner saw it, status): status is ok, error, runner_denied or no_result.
     calls: list[tuple[str, str]] = field(default_factory=list)
     tokens: dict[str, float] | None = None
+    tokens_gap: str = ""  # why `tokens` is None
     cost_sum: float | None = None
     reply: str | None = None
 
@@ -124,6 +125,40 @@ def _load_json(path: Path) -> dict:
     return data
 
 
+def _response_usage(raw: bytes) -> dict | None:
+    """The `usage` of one captured response, or None when the body does not hold the final counts.
+
+    What: a JSON message gives its `usage`. A streamed (SSE) body gives the input counts in `message_start` and the
+      running totals in each `message_delta`, so a later value replaces an earlier one; without `message_stop` the
+      stream was cut and its counts are partial (#13697).
+    Test: `test_streamed_tm_responses_*` in scripts/tool_study/tests/test_collect.py.
+    """
+    try:
+        body = json.loads(raw)
+        return body["usage"] if isinstance(body, dict) and isinstance(body.get("usage"), dict) else None
+    except ValueError:
+        pass
+    usage: dict = {}
+    seen: set[str] = set()
+    for line in raw.splitlines():
+        if not line.startswith(b"data:"):
+            continue
+        try:
+            event = json.loads(line[5:])
+        except ValueError:
+            return None
+        if not isinstance(event, dict):
+            return None
+        kind = str(event.get("type"))
+        holder = event.get("message") if kind == "message_start" else event if kind == "message_delta" else None
+        if isinstance(holder, dict) and isinstance(holder.get("usage"), dict):
+            usage.update({k: v for k, v in holder["usage"].items() if v is not None})
+            seen.add(kind)
+        elif kind == "message_stop":
+            seen.add(kind)
+    return usage if seen == {"message_start", "message_delta", "message_stop"} else None
+
+
 def read_claude_capture(cap_dir: Path, cell_id: str = "") -> Capture | None:
     """Claude Code body capture: request files give sizes and the tool calls the history carries."""
     files = sorted(cap_dir.rglob("*.request.json"))
@@ -148,23 +183,17 @@ def read_claude_capture(cap_dir: Path, cell_id: str = "") -> Capture | None:
                         "runner_denied" if err and RUNNER_DENIAL.search(text) else "error" if err else "ok"
                     )
     cap.calls = [(name, results.get(i, "no_result")) for i, name in uses.items()]
-    totals: dict[str, float] = {}
     responses = sorted(cap_dir.rglob("*.response.json"))
-    parsed = 0
-    for f in responses:
-        try:
-            usage = json.loads(f.read_bytes()).get("usage")
-        except (ValueError, AttributeError):
-            continue  # #13697: a streamed (SSE) body is not JSON; counted as unparsed below, never as zero
-        if not isinstance(usage, dict):
-            continue
-        parsed += 1
+    usages = [u for f in responses if (u := _response_usage(f.read_bytes())) is not None]
+    # #13697: a sum over some of the requests, or a count some response lacks, is never shown as a total.
+    if len(usages) == len(responses) == len(reqs):
+        cap.tokens = {}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
-            v = _num(usage, k)
-            if v is not None:
-                totals[k] = totals.get(k, 0) + v
-    # Tokens from the capture only when every model request has a parsed usage; else the usage record is used.
-    cap.tokens = totals if responses and parsed == len(reqs) else None
+            values = [_num(u, k) for u in usages]
+            if None not in values:
+                cap.tokens[k] = sum(values)
+    else:
+        cap.tokens_gap = f"{len(reqs)} requests, {len(responses)} responses, {len(usages)} with final usage"
     return cap
 
 

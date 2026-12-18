@@ -186,8 +186,8 @@ class LauncherTests(Base):
 
 
 class ExecTests(Base):
-    def stub(self, body: str) -> None:
-        path = self.bin / "claude"
+    def stub(self, body: str, name: str = "claude") -> None:
+        path = self.bin / name
         path.write_text(f"#!{sys.executable}\nimport json, os, sys\n{body}\n")
         path.chmod(0o755)
 
@@ -228,6 +228,129 @@ class ExecTests(Base):
         rc, _o, err = run_main(["exec", str(self.root / "c2w3a")])
         self.assertEqual(rc, 7)
         self.assertIn("runner exited 7", err)
+
+    # The stub reads the settings where tm does: resolve_launch_home, crates/trusty-mpm/src/core/launch_home.rs.
+    TM_STUB = (
+        "from pathlib import Path\n"
+        "e = os.environ\n"
+        "home = Path(e['TRUSTY_DATA_DIR_OVERRIDE']).parent / 'home' if e.get('TRUSTY_SANDBOX') == '1' "
+        "else Path(e['HOME'])\n"
+        "f = home / '.trusty-tools/trusty-mpm/claude-config/settings.json'\n"
+        "s = json.loads(f.read_text()) if f.is_file() else None\n"
+        "print(json.dumps({'home': str(home), 'denied': None if s is None else len(s.get('deniedMcpServers', []))}))"
+    )
+
+    def tm_seen(self, cell: str) -> dict:
+        rc, _out, err = run_main(["exec", str(self.root / cell)])
+        self.assertEqual(rc, 0, err)
+        return json.loads((self.root / cell / "out/runner.json").read_text())
+
+    def test_sandboxed_tm_reads_its_own_cell_settings_at_the_home_tm_resolves(self) -> None:
+        self.stub(self.TM_STUB, "tm")
+        for arm in ("b", "a"):
+            self.assertEqual(self.cell("tm", arm, "w1")[0], 0)
+        self.assertEqual(self.tm_seen("tmw1b"), {"home": f"{self.root}/sb/home", "denied": 4})
+        self.assertEqual(self.tm_seen("tmw1a"), {"home": f"{self.root}/sb/home", "denied": 0})
+
+    def test_unsandboxed_tm_and_non_tm_cells_stage_nothing(self) -> None:
+        self.stub(self.TM_STUB, "tm")
+        self.stub('print(json.dumps({"result": "391"}))')
+        self.assertEqual(self.cell("c2", "b", "w1")[0], 0)
+        self.assertEqual(self.cell("tm", "b", "w2")[0], 0)
+        launch_path = self.root / "tmw2b/out/launch.json"
+        launch = json.loads(launch_path.read_text())
+        del launch["env"]["TRUSTY_SANDBOX"]
+        launch_path.write_text(json.dumps(launch))
+        self.assertEqual(run_main(["exec", str(self.root / "c2w1b")])[0], 0)
+        self.assertEqual(self.tm_seen("tmw2b"), {"home": f"{self.root}/tmw2b/home", "denied": 4})
+        self.assertFalse((self.root / "sb/home").exists())
+        self.assertEqual(self.cell("tm", "b", "w3")[0], 0)
+        launch_path = self.root / "tmw3b/out/launch.json"
+        launch = json.loads(launch_path.read_text())
+        launch["env"]["TRUSTY_DATA_DIR_OVERRIDE"] = "data"
+        launch_path.write_text(json.dumps(launch))
+        rc, _out, err = run_main(["exec", str(self.root / "tmw3b")])
+        self.assertEqual(rc, 2)
+        self.assertIn("TRUSTY_DATA_DIR_OVERRIDE", err)
+
+
+class StageTests(Base):
+    """#13697: a tm cell runs only with its own config, staged before anything that locks the cell."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seen = self.tmp / "seen"
+        self.shared = self.root / "sb/home" / sc.TM_CONFIG_UNDER_HOME
+        tm = self.bin / "tm"  # logs the two files it finds, then adds keys to both, as tm and Claude Code do
+        tm.write_text(
+            f"#!{sys.executable}\nimport json, os\nfrom pathlib import Path\n"
+            f"d = Path(os.environ['TRUSTY_DATA_DIR_OVERRIDE']).parent / 'home' / {sc.TM_CONFIG_UNDER_HOME!r}\n"
+            "names = ('.claude.json', 'settings.json')\n"
+            "texts = {n: (d / n).read_text() if (d / n).is_file() else None for n in names}\n"
+            f"open({str(self.seen)!r}, 'a').write(json.dumps(texts) + '\\n')\n"
+            "for n in names:\n"
+            "    c = json.loads(texts[n] or '{}')\n"
+            "    c.setdefault('mcpServers', {})['left-by-a-run'] = {'command': 'x'}\n"
+            "    c.setdefault('deniedMcpServers', []).append({'serverName': 'left-by-a-run'})\n"
+            "    d.mkdir(parents=True, exist_ok=True)\n"
+            "    (d / n).write_text(json.dumps({**c, 'projects': {'p' * 9000: {}}}))\n"
+            "print('{}')\n"
+        )
+        tm.chmod(0o755)
+
+    def own(self, cell: str) -> dict[str, str]:
+        return {n: (self.root / cell / sc.TM_CONFIG / n).read_text() for n in (".claude.json", "settings.json")}
+
+    def test_arms_in_turn_each_find_exactly_their_own_config(self) -> None:
+        order = ("tmw1a", "tmw1b", "tmw2b", "tmw2a")
+        for cell in order:
+            self.assertEqual(self.cell("tm", cell[4], cell[2:4])[0], 0)
+        want = [self.own(c) for c in order]
+        for cell in order:
+            rc, _o, err = run_main(["exec", str(self.root / cell)])
+            self.assertEqual(rc, 0, err)
+        self.assertEqual([json.loads(x) for x in self.seen.read_text().splitlines()], want)
+
+    def test_step0_stages_its_config_under_the_sandbox_home(self) -> None:
+        self.assertEqual(run_main(["step0", *self.common()])[0], 0)
+        want = self.own(".")
+        self.assertEqual(run_main(["exec", str(self.root)])[0], 0)
+        self.assertEqual(json.loads(self.seen.read_text()), want)
+
+    def test_a_link_left_in_the_shared_home_is_replaced_not_written_through(self) -> None:
+        self.assertEqual(self.cell("tm", "b", "w1")[0], 0)
+        outside = self.tmp / "outside"
+        outside.write_text("keep")
+        self.shared.mkdir(parents=True)
+        (self.shared / "settings.json").symlink_to(outside)
+        want = self.own("tmw1b")
+        self.assertEqual(run_main(["exec", str(self.root / "tmw1b")])[0], 0)
+        self.assertEqual((json.loads(self.seen.read_text()), outside.read_text()), (want, "keep"))
+
+    def test_failed_copy_launches_nothing_and_the_cell_may_run_again(self) -> None:
+        for wf, what in (("w1", "no shared dir"), ("w2", "cell file missing")):
+            with self.subTest(what):
+                cell = self.root / f"tm{wf}b"
+                self.assertEqual(self.cell("tm", "b", wf)[0], 0)
+                want = self.own(cell.name)
+                shutil.rmtree(self.root / "sb", True)
+                self.seen.unlink(missing_ok=True)
+                source = cell / sc.TM_CONFIG / "settings.json"
+                if wf == "w1":
+                    (self.root / "sb").mkdir()
+                    (self.root / "sb/home").write_text("a file where the home belongs")
+                else:
+                    source.rename(source.with_suffix(".away"))
+                self.assertEqual(run_main(["exec", str(cell)])[0], 1)
+                left = [n for n in ("run.json", "start.stamp", "runner.json") if (cell / "out" / n).exists()]
+                self.assertEqual((self.seen.exists(), left), (False, []))
+                if wf == "w1":
+                    (self.root / "sb/home").unlink()
+                else:
+                    source.with_suffix(".away").rename(source)
+                rc, _o, err = run_main(["exec", str(cell)])
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(json.loads(self.seen.read_text()), want)
 
 
 class KeyScanTests(Base):

@@ -153,6 +153,51 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(r["tokens_source"], "runner usage record")
         self.assertEqual(r["cost_runner_reported_total_usd"], 0.5)
 
+    KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+    def tm_tokens(self, *bodies: str | None) -> tuple[list, str, str]:
+        """Token columns, source and reason of a tm cell with one request per body; None = no response file."""
+        d = self.c.make("tmw1a", {"result": "391", "is_error": False, "cost_usd": 0.5})
+        for i, body in enumerate(bodies):
+            self.c.claude_request(d, f"r{i}", [{"role": "user", "content": "t"}] * (i + 1), TOOLS_A)
+            path = d / f"capture/r{i}.response.json"
+            path.unlink() if body is None else path.write_text(body)
+        r = self.row("tmw1a")
+        return [r[c] for c in collect.TOKENS], r["tokens_source"], r["reason"]
+
+    def message(self, *counts: int) -> str:
+        return json.dumps({"type": "message", "usage": dict(zip(self.KEYS, counts))})
+
+    @staticmethod
+    def stream(stop: bool = True) -> str:
+        start = {
+            "input_tokens": 3,
+            "output_tokens": 1,
+            "cache_read_input_tokens": 500,
+            "cache_creation_input_tokens": 60,
+        }
+        events = [{"type": "message_start", "message": {"usage": start}}, {"type": "ping"}]
+        events += [{"type": "message_delta", "usage": {"output_tokens": n}} for n in (4, 9)]
+        events += [{"type": "message_stop"}] if stop else []
+        return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+
+    def test_streamed_tm_responses_sum_final_counts_over_all_requests(self) -> None:
+        tokens, source, _why = self.tm_tokens(self.stream(), self.message(10, 5, 900, 80))
+        self.assertEqual((tokens, source), ([13, 14, 1400, 140], "capture"))
+
+    def test_partial_tm_counts_are_never_shown_as_a_total(self) -> None:
+        nm = "not measured"
+        whole = self.message(10, 5, 900, 80)
+        for name, other in (("cut stream", self.stream(stop=False)), ("no response", None), ("error", '{"error": {}}')):
+            with self.subTest(name):
+                tokens, source, why = self.tm_tokens(whole, other)
+                self.assertEqual((tokens, source), ([nm] * 4, nm))
+                self.assertIn("tokens not measured", why)
+                self.assertIn("2 requests", why)
+                shutil.rmtree(self.root / "tmw1a")
+        tokens, source, _why = self.tm_tokens(whole, self.message(1, 2))  # the second response has no cache counts
+        self.assertEqual((tokens, source), ([11, 7, nm, nm], "capture"))
+
     def test_gap_cell_reads_gap(self) -> None:
         self.c.make("tcw4a", None, gap="gap: no per-tool deny")
         r = self.row("tcw4a")
