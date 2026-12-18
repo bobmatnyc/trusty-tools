@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use crate::agent_loop::DropFile;
 use crate::agents::{AgentConfig, ResolveAgentError};
 use crate::binding::ProjectBinding;
 use crate::mode::HarnessMode;
@@ -49,6 +50,8 @@ pub(super) enum MicroError {
 pub(super) struct MicroRun {
     pub(super) prompt: String,
     pub(super) tools: ToolRegistry,
+    /// Where the agent asks to drop old turns.
+    pub(super) drop_file: DropFile,
 }
 
 /// Refuse a `task.run` request that [`for_run`] would refuse later.
@@ -105,6 +108,8 @@ async fn prepare(
     check_agent(agent)?;
     let timeout = delegate_bash_timeout(resolve_deadline_secs(deadline_secs));
     let bash = SandboxedBashTool::new(work_root, timeout)?;
+    // Opened before any command runs, so no command chooses what it names.
+    let drop_file = DropFile::open(bash.temp_dir()).map_err(SandboxError::TempDir)?;
     let probe = bash
         .execute(json!({"command": ":", "timeout_secs": 30}))
         .await;
@@ -116,6 +121,7 @@ async fn prepare(
     Ok(MicroRun {
         prompt: prompt(work_root),
         tools,
+        drop_file,
     })
 }
 
@@ -171,6 +177,11 @@ fn prompt(work_root: &Path) -> String {
          - On macOS, plain `mktemp` ignores `TMPDIR`. Use `mktemp \"$TMPDIR/XXXXXX\"`.\n\
          - If a tool writes build output or a cache somewhere else, point it at a place \
          inside the project directory.\n\
+         \n\
+         After each turn the harness adds a line that starts with `[tcode] Turn`. It gives the \
+         turn's number, how full your context is, the cost and the time. To drop old turns \
+         from your context, write their numbers to a file: `echo '3 5-7' > \"$TMPDIR/drop\"`. \
+         Further lines of that file come back to you as a note.\n\
          \n\
          {rules}\
          Do not commit. Leave your changes in the working tree.\n\

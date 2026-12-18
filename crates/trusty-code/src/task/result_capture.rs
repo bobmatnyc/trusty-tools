@@ -23,6 +23,7 @@
 
 use std::path::Path;
 
+use crate::agent_loop::AgentLoopError;
 use crate::run_task::diff::{Snapshot, capture_snapshot, diff_snapshots};
 use crate::session::{SessionRegistry, SessionStatus, TaskResult, TaskResultStatus};
 
@@ -51,6 +52,63 @@ pub(super) async fn finish_with_failure(
         .await; // #12518
     let _ = registry.finish(session_id, SessionStatus::Failed);
     registry.finish_execution(session_id);
+}
+
+/// The terminal status of a run that ended with `result`, and the failure text
+/// for its [`TaskResult`]; a failure or a pause is also written to the session's
+/// log.
+///
+/// Test: `task::micro_tests::context::an_abnormal_stop_fails_the_run`.
+pub(super) fn record_ending(
+    registry: &SessionRegistry,
+    session_id: &str,
+    result: Result<(), AgentLoopError>,
+) -> (SessionStatus, Option<String>) {
+    // #2207/#3888: matched EXHAUSTIVELY over every `AgentLoopError` variant
+    // (not a catch-all) so the compiler forces a decision the next time that
+    // enum grows one — a catch-all is exactly how #3888 happened the first
+    // time (`TurnCapExceeded` silently absorbed into `Failed`). `Llm` is a
+    // genuine failure. `Timeout`/`TurnCapExceeded` are cooperative pauses,
+    // not failures — `pm_transcript` was already persisted unconditionally
+    // before this call, so the next `task.run` continues right where this one
+    // left off;
+    // `DeadlineExceeded`/`TurnCapExceeded` are distinct resumable statuses so
+    // a consumer can tell "timed out" from "used its turn budget".
+    // `StoppedBySignal` is NOT wired into this `pm_loop` today (no
+    // `.with_stop_signal(...)` call in `task::executor`), so this arm is dead code for now
+    // — but its mapping still matters for whoever wires it in later.
+    // Deliberately grouped with `Llm` as `Failed` rather than assumed
+    // resumable: `AgentLoop::with_stop_signal` has exactly one caller in the
+    // crate today (`run_task::mod`, wired to
+    // `RedelegationCapSignal::is_cap_reached()`), and that signal's own doc
+    // (`run_task::redelegation`) is explicit that it fires for "a genuinely
+    // broken run whose delegations keep failing" and "stopping really is
+    // correct" at that point — a stop-and-stay-stopped condition, not a
+    // cooperative pause like the turn cap. Whoever wires a DIFFERENT signal
+    // into this loop must revisit this arm on its own merits rather than
+    // inherit this default.
+    // #12453: the failure text also goes into the TaskResult run-task reads.
+    let mut run_error = None;
+    let terminal_status = match result {
+        Ok(()) => SessionStatus::Finished,
+        Err(AgentLoopError::Cancelled { .. }) => SessionStatus::Cancelled,
+        Err(e @ AgentLoopError::Timeout { .. }) => {
+            let _ = registry.record_log(session_id, "error", &format!("run failed: {e}"));
+            run_error = Some(e.to_string());
+            SessionStatus::DeadlineExceeded
+        }
+        Err(e @ AgentLoopError::TurnCapExceeded { .. }) => {
+            let _ =
+                registry.record_log(session_id, "info", &format!("run paused (resumable): {e}"));
+            SessionStatus::TurnCapExceeded
+        }
+        Err(e @ (AgentLoopError::Llm(_) | AgentLoopError::StoppedBySignal { .. })) => {
+            let _ = registry.record_log(session_id, "error", &format!("run failed: {e}"));
+            run_error = Some(e.to_string());
+            SessionStatus::Failed
+        }
+    };
+    (terminal_status, run_error)
 }
 
 /// Fold a finished run's terminal status and on-disk footprint into a

@@ -426,6 +426,8 @@ async fn the_compactor_works_in_micro_mode() {
     assert!(last.contains("[compacted"), "nothing was compacted");
     assert!(!last.contains("WORD0"), "the oldest turn is still sent");
     assert!(last.contains("WORD5"), "the current turn is gone");
+    let sizes: Vec<_> = requests.iter().map(|r| text_of(r).len()).collect();
+    assert!(sizes.iter().all(|size| *size < 700_000), "{sizes:?}");
     let alarms = telemetry::lifetime_compaction_alarm_count(&telemetry_dir);
     assert_eq!(alarms, 0, "a normal compaction raised an alarm");
 }

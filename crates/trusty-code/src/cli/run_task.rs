@@ -207,6 +207,10 @@ pub async fn run(
         if let Some(line) = failure_line(session.result.as_ref()) {
             println!("{line}");
         }
+        // #13775: a micro run says how full its context was and its time.
+        if let Some(meter) = session.result.as_ref().and_then(|result| result.meter) {
+            println!("{meter}");
+        }
         if let Some(usage) = status_result.get("usage") {
             println!(
                 "usage: {} turns, {} prompt / {} completion tokens, cost {}",

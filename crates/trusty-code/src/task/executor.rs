@@ -577,9 +577,10 @@ async fn run_and_record(
         pm_registry.merge_missing(tools);
     }
     // #13775: replaces the whole registry, so no tool above reaches the model.
-    if let Some(run) = micro_run {
+    let drop_file = micro_run.map(|run| {
         pm_registry = run.tools;
-    }
+        run.drop_file
+    });
 
     let pm_llm: Arc<dyn InferenceAdapter> = Arc::new(RecordingLlmClient::new(
         wrap_with_debug_capture(Arc::clone(&llm), "pm", debug_sink.as_ref()),
@@ -623,6 +624,7 @@ async fn run_and_record(
     }
 
     let mut pm_loop = AgentLoop::new(pm_loop_config, pm_llm, Arc::new(pm_registry))
+        .with_drop_file(drop_file)
         .with_tool_event_sink(Arc::clone(&sink))
         // (UI Phase 1) Attribute this loop's tool events to the PM. `sink` is the
         // SAME `Arc` handed to `build_engineer_runner` above, so without this the
@@ -680,9 +682,12 @@ async fn run_and_record(
     // needs no second call; this line only marks the current position.
     let turn_mark = pm_transcript.assistant_text_mark();
 
+    let started = std::time::Instant::now();
     let result = pm_loop
         .run_with_transcript(&mut pm_transcript, &params.task)
         .await;
+    // #13775: how full a micro run's context is and how long it took.
+    let meter = pm_loop.run_meter(&pm_transcript, started.elapsed());
 
     // #2345: capture this run's new assistant text BEFORE `pm_transcript` is
     // moved into `store_pm_transcript` below. Per-turn (not per-run) enqueue
@@ -717,52 +722,8 @@ async fn run_and_record(
     let (usage, cost) = aggregate_usage_per_role(&turns, &pm_model, &engineer_model);
     registry.set_run_outcome(&session_id, turns, usage, Some(cost));
 
-    // #2207/#3888: matched EXHAUSTIVELY over every `AgentLoopError` variant
-    // (not a catch-all) so the compiler forces a decision the next time that
-    // enum grows one — a catch-all is exactly how #3888 happened the first
-    // time (`TurnCapExceeded` silently absorbed into `Failed`). `Llm` is a
-    // genuine failure. `Timeout`/`TurnCapExceeded` are cooperative pauses,
-    // not failures — `pm_transcript` was already persisted unconditionally
-    // above, so the next `task.run` continues right where this one left off;
-    // `DeadlineExceeded`/`TurnCapExceeded` are distinct resumable statuses so
-    // a consumer can tell "timed out" from "used its turn budget".
-    // `StoppedBySignal` is NOT wired into this `pm_loop` today (no
-    // `.with_stop_signal(...)` call below), so this arm is dead code for now
-    // — but its mapping still matters for whoever wires it in later.
-    // Deliberately grouped with `Llm` as `Failed` rather than assumed
-    // resumable: `AgentLoop::with_stop_signal` has exactly one caller in the
-    // crate today (`run_task::mod`, wired to
-    // `RedelegationCapSignal::is_cap_reached()`), and that signal's own doc
-    // (`run_task::redelegation`) is explicit that it fires for "a genuinely
-    // broken run whose delegations keep failing" and "stopping really is
-    // correct" at that point — a stop-and-stay-stopped condition, not a
-    // cooperative pause like the turn cap. Whoever wires a DIFFERENT signal
-    // into this loop must revisit this arm on its own merits rather than
-    // inherit this default.
-    // #12453: the failure text also goes into the TaskResult run-task reads.
-    let mut run_error = None;
-    let terminal_status = match result {
-        Ok(_output) => SessionStatus::Finished,
-        Err(crate::agent_loop::AgentLoopError::Cancelled { .. }) => SessionStatus::Cancelled,
-        Err(e @ crate::agent_loop::AgentLoopError::Timeout { .. }) => {
-            let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
-            run_error = Some(e.to_string());
-            SessionStatus::DeadlineExceeded
-        }
-        Err(e @ crate::agent_loop::AgentLoopError::TurnCapExceeded { .. }) => {
-            let _ =
-                registry.record_log(&session_id, "info", &format!("run paused (resumable): {e}"));
-            SessionStatus::TurnCapExceeded
-        }
-        Err(
-            e @ (crate::agent_loop::AgentLoopError::Llm(_)
-            | crate::agent_loop::AgentLoopError::StoppedBySignal { .. }),
-        ) => {
-            let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
-            run_error = Some(e.to_string());
-            SessionStatus::Failed
-        }
-    };
+    let (terminal_status, run_error) =
+        result_capture::record_ending(&registry, &session_id, result.map(drop));
     // #4351: record the actionable result BEFORE `finish`, so the terminal
     // status and the refs that go with it become visible in the same
     // `session.status` snapshot rather than in two observable steps.
@@ -773,7 +734,8 @@ async fn run_and_record(
             &before_snapshot,
             &work_root,
             run_error.as_deref(),
-        ),
+        )
+        .with_meter(meter),
     );
     // #12518: the terminal record is durable before `SessionDone`.
     registry.durable_end_run(&session_id, terminal_status).await;
