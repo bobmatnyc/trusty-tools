@@ -26,6 +26,8 @@
 //! [`mock_llm`]: crate::task::mock_llm
 
 pub mod executor;
+#[cfg(test)]
+mod micro_tests;
 pub mod mock_llm;
 pub mod protocol;
 /// (#4351) Folds a finished run's terminal status and on-disk footprint into

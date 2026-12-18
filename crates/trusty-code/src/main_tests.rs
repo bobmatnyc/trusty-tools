@@ -120,3 +120,30 @@ fn tui_defaults_to_manager_mode() {
         "the two mode flags conflict"
     );
 }
+
+/// `run-task --help` states what micro mode's sandbox does not stop, and that
+/// a direct command-line run has no trusty-mpm guard (#13775).
+///
+/// Test: this test.
+#[test]
+fn run_task_help_states_the_limits_of_micro_mode() {
+    let mut cli = <Cli as clap::CommandFactory>::command();
+    let run_task = cli
+        .find_subcommand_mut("run-task")
+        .expect("run-task is a subcommand");
+    let help = run_task.render_long_help().to_string();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needed in [
+        "`micro`",
+        "limits file writes only",
+        "can read any file the user can read",
+        "can use the network",
+        "ask a service outside the sandbox",
+        "permissions, ownership, attributes or timestamps",
+        "kernel 6.2",
+        "no trusty-mpm guard",
+        "40 in micro mode",
+    ] {
+        assert!(help.contains(needed), "{needed:?} is missing: {help}");
+    }
+}

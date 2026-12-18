@@ -409,6 +409,18 @@ mod tests {
         );
     }
 
+    /// Both report forms state the mode this path ran in (#13775).
+    ///
+    /// Test: this function IS the test.
+    #[test]
+    fn report_states_the_mode() {
+        let report = sample_report(ExitCode::Success, "");
+        let json: serde_json::Value =
+            serde_json::from_str(&report.render_json()).expect("json parses");
+        assert_eq!(json["mode"], "daily-driver");
+        assert!(report.render_human().contains("mode=daily-driver\n"));
+    }
+
     /// Exit codes are distinct and stable.
     ///
     /// Why: Scripts branch on these; collisions would be silent breakage.
