@@ -568,3 +568,146 @@ fn a_sub_floor_budget_is_used_exactly_with_a_warning_13624() {
     let messages = build_digest_messages("portfolio", &status, 10);
     assert_eq!(messages[1].content.as_deref().unwrap_or_default(), "");
 }
+
+/// Prompt token estimates each request carried, recorded by [`ScriptedAdapter`].
+type SeenPromptTokens = Arc<std::sync::Mutex<Vec<usize>>>;
+
+/// A stub adapter that records each prompt's size, then answers or fails.
+///
+/// Why: #13624 AC3/AC4 need the whole `digest_op` path with a provider that
+/// either writes a narrative or refuses the call.
+/// What: `fail: false` answers a fixed narrative; `fail: true` returns
+/// [`InferenceError::Transport`], as an overflowing context would surface.
+/// Test: `a_200_project_portfolio_gets_an_llm_digest_13624`,
+/// `a_failed_digest_call_logs_the_prompt_size_13624`.
+struct ScriptedAdapter {
+    fail: bool,
+    seen: SeenPromptTokens,
+}
+
+#[async_trait]
+impl InferenceAdapter for ScriptedAdapter {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn capabilities(&self) -> &ProviderCapabilities {
+        capabilities(ProviderId::OpenAI)
+    }
+
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(prompt_tokens(&request.messages));
+        if self.fail {
+            return Err(InferenceError::Transport("context overflow".to_string()));
+        }
+        let body = serde_json::json!({
+            "id": "gen-synthetic",
+            "model": "test/scripted",
+            "choices": [{
+                "message": { "role": "assistant", "content": "synthetic digest" },
+                "finish_reason": "stop"
+            }],
+            "usage": {}
+        });
+        Ok(serde_json::from_value(body).expect("synthetic response parses"))
+    }
+}
+
+/// A hermetic state with `count` registered projects and a [`ScriptedAdapter`].
+async fn portfolio_state(
+    count: usize,
+    fail: bool,
+) -> (Arc<DaemonState>, tempfile::TempDir, SeenPromptTokens) {
+    let dir = tempfile::tempdir().expect("temp dir for hermetic DaemonState");
+    let state = Arc::new(DaemonState::with_paths(&FrameworkPaths::under(dir.path())));
+    let registry = state.project_registry().await;
+    for i in 0..count {
+        let name = format!("tm-example-{i:03}");
+        let project = serde_json::from_value(serde_json::json!({
+            "name": name,
+            "repo_url": format!("https://github.com/example/{name}"),
+            "default_branch": "main",
+        }))
+        .expect("project fixture parses");
+        registry.register(project).await.expect("register");
+    }
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let adapter: Arc<dyn InferenceAdapter> = Arc::new(ScriptedAdapter {
+        fail,
+        seen: Arc::clone(&seen),
+    });
+    state
+        .manager_state()
+        .inference()
+        .set_adapter(adapter, "test/scripted");
+    (state, dir, seen)
+}
+
+/// #13624 AC3: a 200-project portfolio stays in budget and gets an LLM digest.
+/// Why: the budget tests only measure the prompt; this one drives `digest_op`
+/// end to end, so a cap that broke the call would show as a fallback.
+/// Test: itself.
+#[tokio::test]
+async fn a_200_project_portfolio_gets_an_llm_digest_13624() {
+    let (state, _dir, seen) = portfolio_state(200, false).await;
+    let budget = state.manager_state().digest_prompt_budget_tokens();
+
+    let outcome = digest_op(&state, DigestQuery { scope: None })
+        .await
+        .expect("digest");
+
+    assert!(
+        matches!(outcome, DigestOutcome::Generated(_)),
+        "{outcome:?}"
+    );
+    let body = outcome.into_body();
+    assert_eq!(body.generated_by, "llm");
+    assert_eq!(body.narrative, "synthetic digest");
+    assert_eq!(body.status.projects.len(), 200, "snapshot covers all 200");
+    let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert_eq!(seen.len(), 1, "exactly one call");
+    assert!(seen[0] <= budget, "prompt {} > budget {budget}", seen[0]);
+}
+
+/// #13624 AC4: a failed call logs the prompt size and budget it sent.
+/// Why: pre-fix the warn carried only the error text, so a context overflow
+/// read the same as any other provider failure.
+/// What: captures events with the `LogBufferLayer` pattern used above.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_failed_digest_call_logs_the_prompt_size_13624() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    crate::test_support::enable_event_capture();
+    let (state, _dir, seen) = portfolio_state(3, true).await;
+    let budget = state.manager_state().digest_prompt_budget_tokens();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+
+    let outcome = digest_op(&state, DigestQuery { scope: None })
+        .with_subscriber(subscriber)
+        .await
+        .expect("a failed call is a degrade, never an error");
+
+    assert!(matches!(outcome, DigestOutcome::Failed(_)), "{outcome:?}");
+    let sent = seen.lock().unwrap_or_else(|p| p.into_inner())[0];
+    let lines = buffer.tail(64);
+    let line = lines
+        .iter()
+        .find(|l| l.contains("WARN") && l.contains("inference call failed"))
+        .unwrap_or_else(|| panic!("no failure warn: {lines:#?}"));
+    assert!(line.contains("context overflow"), "{line}");
+    assert!(
+        line.contains(&format!("prompt_tokens_est={sent}")),
+        "{line}"
+    );
+    assert!(line.contains(&format!("budget_tokens={budget}")), "{line}");
+    assert!(line.contains("prompt_bytes="), "{line}");
+}

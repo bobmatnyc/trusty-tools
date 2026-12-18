@@ -28,7 +28,7 @@ use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use trusty_common::inference::{ChatMessage, ChatRequest};
 
-use super::digest_budget::fit_user_message;
+use super::digest_budget::{estimate_tokens, fit_user_message};
 use super::inference::MANAGER_TEMPERATURE;
 use super::status::{PortfolioStatusResponse, load_portfolio_status, rollup_of};
 use crate::daemon::error::DaemonError;
@@ -308,7 +308,9 @@ impl DigestOutcome {
 ///
 /// Test: `parity_manager_digest_agrees_across_transports`,
 /// `rpc_manager_digest_rejects_a_malformed_scope`,
-/// `rpc_manager_digest_unknown_project_is_not_found`.
+/// `rpc_manager_digest_unknown_project_is_not_found`,
+/// `a_200_project_portfolio_gets_an_llm_digest_13624`,
+/// `a_failed_digest_call_logs_the_prompt_size_13624`.
 pub async fn digest_op(
     state: &Arc<DaemonState>,
     query: DigestQuery,
@@ -352,10 +354,13 @@ pub async fn digest_op(
 
     // Issue exactly ONE chat call; any failure degrades to the fallback (502).
     let budget = state.manager_state().digest_prompt_budget_tokens();
-    let mut request = ChatRequest::new(
-        model.clone(),
-        build_digest_messages(&scope_label, &scoped, budget),
-    );
+    let messages = build_digest_messages(&scope_label, &scoped, budget);
+    // #13624 AC4: measured once so a failed call can log the size it sent.
+    let prompt_bytes: usize = messages
+        .iter()
+        .map(|m| m.content.as_deref().unwrap_or_default().len())
+        .sum();
+    let mut request = ChatRequest::new(model.clone(), messages);
     request.max_tokens = Some(DIGEST_MAX_TOKENS);
     request.temperature = Some(MANAGER_TEMPERATURE);
 
@@ -390,7 +395,14 @@ pub async fn digest_op(
             }
         },
         Ok(Err(e)) => {
-            tracing::warn!("manager digest inference call failed: {e}");
+            // #13624 AC4: the prompt size and budget tell a context overflow
+            // apart from a transport or provider failure.
+            tracing::warn!(
+                prompt_bytes,
+                prompt_tokens_est = estimate_tokens(prompt_bytes),
+                budget_tokens = budget,
+                "manager digest inference call failed: {e}"
+            );
             Ok(digest_call_failed(
                 scope_label,
                 scoped,
