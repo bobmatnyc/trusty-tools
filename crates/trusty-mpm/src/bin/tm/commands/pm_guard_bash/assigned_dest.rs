@@ -468,11 +468,15 @@ fn reading_name(reading: String, parents: bool) -> String {
 }
 
 /// Add `value` to `name`'s slot in `map`, or, with `append`, add it to each
-/// value already there.
+/// value already there and to `${name}`, the value `name` held before.
+/// Test: `an_append_to_a_path_bearing_variable_is_refused_13057`.
 fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: String, append: bool) {
     let slot = map.entry(name.to_owned()).or_default();
     let new: Vec<String> = if append {
-        slot.iter().map(|v| format!("{v}{value}")).collect()
+        // #13057: `NAME+=v` is `NAME=${NAME}v`; the inherited value counts too.
+        let inherited = format!("${{{name}}}{value}");
+        let appended = slot.iter().map(|v| format!("{v}{value}"));
+        appended.chain(std::iter::once(inherited)).collect()
     } else {
         vec![value]
     };
