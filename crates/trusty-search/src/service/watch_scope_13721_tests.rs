@@ -45,6 +45,8 @@ fn names(list: &[PathBuf]) -> Vec<String> {
 #[test]
 fn watch_list_skips_each_excluded_name_and_keeps_the_rest() {
     let (_dir, root) = canonical_tempdir();
+    // #13721: the colocated storage directory is never handed to the OS.
+    assert!(EXCLUDED_TOP_LEVEL.contains(&".trusty-search"));
     for name in EXCLUDED_TOP_LEVEL {
         std::fs::create_dir(root.join(name)).expect("excluded dir");
     }

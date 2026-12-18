@@ -28,6 +28,8 @@ use crate::service::walker::path_in_skipped_dir;
 pub(crate) const EXCLUDED_TOP_LEVEL: &[&str] = &[
     ".claude",
     ".git",
+    // #13721: the index's own storage directory when it sits in the root.
+    ".trusty-search",
     ".worktrees",
     ".venv",
     "__pycache__",

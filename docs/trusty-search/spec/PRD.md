@@ -149,8 +149,8 @@ an inline status tag. Source paths are cited where known.
 - *Current:* `notify` + `notify-debouncer-mini` (500 ms debounce) drive a watch
   loop per index root (`src/service/watcher.rs`, `watch_loop.rs`). The
   operating system watches each top-level directory of the root, recursively,
-  except `.claude`, `.git`, `.worktrees`, `.venv`, `__pycache__`,
-  `node_modules` and `target`, which it is never asked about. The root itself
+  except `.claude`, `.git`, `.trusty-search`, `.worktrees`, `.venv`,
+  `__pycache__`, `node_modules` and `target`, which it is never asked about. The root itself
   is not handed to the operating system: a poll reads its direct entries every
   2 s (`src/service/split_watcher.rs`, `watch_scope.rs`, #13721). When a
   root's watch starts and at least one top-level directory is watched, one

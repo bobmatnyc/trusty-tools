@@ -100,6 +100,8 @@ fn is_modified(event: &WatchEvent, path: &Path) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives() {
     let (_dir, root) = canonical_tempdir();
+    // #13721: churn in the colocated storage directory is covered too.
+    assert!(EXCLUDED_TOP_LEVEL.contains(&".trusty-search"));
     for name in EXCLUDED_TOP_LEVEL {
         fs::create_dir(root.join(name)).expect("excluded dir");
         fs::write(root.join(name).join("churn.rs"), "fn c() {}\n").expect("churn");

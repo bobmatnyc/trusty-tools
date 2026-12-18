@@ -3,12 +3,17 @@ Fixed
 - The file watcher no longer asks the operating system for events under
   directories that are never indexed. For each index root it now watches the
   root's top-level directories one by one and skips `.claude`, `.git`,
-  `.worktrees`, `.venv`, `__pycache__`, `node_modules` and `target`; the root
+  `.trusty-search`, `.worktrees`, `.venv`, `__pycache__`, `node_modules` and
+  `target`; the root
   level itself is polled every 2 s. On macOS this stops fseventsd from
   carrying events for agent worktrees, build output and dependency trees. A
   new top-level directory is picked up by the poll, and a reconcile covers the
   moment its watch is added. Changes to files directly in the root now arrive
   up to 2 s late (Refs #13721).
+- A dropped-event rescan no longer writes to a write-quarantined index. A
+  queue-overflow rescan could fill such an index's in-memory chunks, which
+  search and status then reported; it is now refused and counted like a
+  per-file watcher save, and no retry is scheduled (Refs #13721).
 - When a root's watch starts, one reconcile of the root now runs, so an edit
   made while its top-level directories were being watched is indexed
   (Refs #13721).
