@@ -314,3 +314,54 @@ fn only_a_supervisor_profile_marks_an_architect_root() {
         assert_eq!(is_architect_root(&root), want, "body {body:?}");
     }
 }
+
+/// Why: #13721 failure path — a project file that cannot be trusted must
+/// leave the root unmarked, so every event is kept, and must never panic.
+/// What: a `profile` that is an integer, boolean, array or table; a file of
+/// invalid UTF-8; a directory named `.trusty-mpm.toml`; and (unix) a
+/// supervisor file with mode 000, asserted only when the process cannot read
+/// it anyway, which is the case when the suite runs as root.
+/// Test: this test.
+#[test]
+fn an_untrustworthy_project_file_never_marks_an_architect_root() {
+    for body in [
+        "profile = 5\n".as_bytes(),
+        b"profile = true\n",
+        b"profile = [\"supervisor\"]\n",
+        b"[profile]\nname = \"supervisor\"\n",
+        b"profile = \"supervisor\"\n\xff\xfe",
+    ] {
+        let (_dir, root) = canonical_tempdir();
+        std::fs::write(root.join(".trusty-mpm.toml"), body).expect("project file");
+        assert!(
+            !is_architect_root(&root),
+            "body {:?}",
+            String::from_utf8_lossy(body)
+        );
+    }
+    let (_dir, root) = canonical_tempdir();
+    std::fs::create_dir(root.join(".trusty-mpm.toml")).expect("directory in its place");
+    assert!(
+        !is_architect_root(&root),
+        "a directory is not a project file"
+    );
+}
+
+/// Why: as above, for a project file the process may not read.
+/// What: a supervisor file with mode 000. Root reads it regardless, so the
+/// assertion runs only when this process is refused (checked by reading it).
+/// Test: this test.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_project_file_does_not_mark_an_architect_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = canonical_tempdir();
+    let file = root.join(".trusty-mpm.toml");
+    std::fs::write(&file, "profile = \"supervisor\"\n").expect("project file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    // Running as root, the read succeeds and the file is legitimately marked.
+    if std::fs::read_to_string(&file).is_ok() {
+        return;
+    }
+    assert!(!is_architect_root(&root));
+}

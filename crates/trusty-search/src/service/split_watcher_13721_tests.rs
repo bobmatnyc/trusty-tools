@@ -1363,3 +1363,164 @@ async fn a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept
         "the host got no event for local/cache2, a sibling with a shared prefix"
     );
 }
+
+// #13721: failure paths. A doubtful or failing watcher input must keep events,
+// never panic and never hang.
+
+/// Why: #13721 failure path — an event the raw filter empties of paths is
+/// dropped, but one that asks for a rescan must survive, or the consumer
+/// never reconciles the gap the backend reported.
+/// What: `drop_noise` on an all-noise event with and without `Flag::Rescan`,
+/// on a path-less event, and with no root yet. Only the unflagged all-noise
+/// event is dropped; `tag_rescan` then gives the flagged one the sentinel path
+/// the debouncer keys on.
+/// Test: this test.
+#[test]
+fn drop_noise_keeps_a_flagged_event_and_a_pathless_one() {
+    let root = Path::new("/r");
+    let noise = root.join("a").join("node_modules").join("x.js");
+    let plain = Event::new(EventKind::Other).add_path(noise.clone());
+    assert!(
+        drop_noise(Some(root), false, plain.clone()).is_none(),
+        "an all-noise event must be dropped"
+    );
+    let flagged = plain.clone().set_flag(Flag::Rescan);
+    let kept = drop_noise(Some(root), false, flagged).expect("a rescan event must be kept");
+    assert!(kept.need_rescan() && kept.paths.is_empty());
+    assert_eq!(
+        tag_rescan(kept).paths,
+        vec![rescan_sentinel_path()],
+        "the kept rescan must carry the sentinel"
+    );
+    let pathless = Event::new(EventKind::Other);
+    assert!(drop_noise(Some(root), false, pathless).is_some());
+    assert!(drop_noise(None, false, plain).is_some(), "no root yet");
+}
+
+/// Whether `seen` holds a flagged rescan event that carries the sentinel path.
+fn saw_tagged_rescan(seen: &Raw) -> bool {
+    lock(seen)
+        .iter()
+        .any(|e| e.need_rescan() && e.paths.contains(&rescan_sentinel_path()))
+}
+
+/// Why: #13721 failure path — a backend rescan whose every path is noise must
+/// still reach a nested root's handler as a rescan.
+/// What: a host and a nested root; the host's guest forward gets a flagged
+/// event naming only a `node_modules` path under the nested root. The nested
+/// handler records a flagged event with the sentinel path.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_all_noise_rescan_event_still_reaches_a_nested_handler() {
+    let (_dir, root) = canonical_tempdir();
+    let inner = root.join("src").join("inner");
+    fs::create_dir_all(inner.join("lib")).expect("nested dirs");
+    let (host, _host_seen) = start_raw(&root);
+    let (_nested, nested_seen) = start_raw(&inner);
+    assert!(!saw_tagged_rescan(&nested_seen), "nothing flagged yet");
+
+    let event = Event::new(EventKind::Other)
+        .add_path(inner.join("node_modules").join("x.js"))
+        .set_flag(Flag::Rescan);
+    forward_to_guests(&host.guests, &event);
+    assert!(
+        saw_tagged_rescan(&nested_seen),
+        "the nested root lost a rescan whose paths were all noise"
+    );
+}
+
+/// Poison `m` the way a panicking holder would.
+fn poison<T: Send>(m: &std::sync::Mutex<T>) {
+    std::thread::scope(|s| {
+        let held = s.spawn(|| {
+            let _guard = m.lock().expect("lock before poison");
+            panic!("#13721: poisoning on purpose");
+        });
+        assert!(held.join().is_err());
+    });
+    assert!(m.is_poisoned());
+}
+
+/// Why: #13721 failure path — the host closing while a nested root is live
+/// must not strand or crash the nested root, and the process-wide `LIVE` list
+/// must not keep the dead host as a candidate.
+/// What: a host and a nested root; the host is dropped. `LIVE` held the host
+/// before and holds it no longer after `find_host` prunes; the nested root
+/// still gets an edit; a root started later under the same parent finds no
+/// host, arms its own directories and gets its edit.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_host_is_pruned_and_a_later_root_under_the_parent_still_works() {
+    let (_dir, root) = canonical_tempdir();
+    let inner = root.join("src").join("inner");
+    let other = root.join("src").join("other");
+    fs::create_dir_all(inner.join("lib")).expect("nested dirs");
+    fs::create_dir_all(other.join("lib")).expect("later dirs");
+    let source = inner.join("lib").join("x.rs");
+    let later = other.join("lib").join("y.rs");
+    fs::write(&source, "fn x() {}\n").expect("source");
+    fs::write(&later, "fn y() {}\n").expect("later source");
+    let (host, _host_seen) = start_raw(&root);
+    let (_nested, nested_seen) = start_raw(&inner);
+    let host_os = Arc::downgrade(&host.os);
+    let in_live = |os: &Weak<std::sync::Mutex<OsArm>>| lock(&LIVE).iter().any(|l| l.os.ptr_eq(os));
+    assert!(in_live(&host_os), "the live host must be listed");
+
+    drop(host);
+    // The nested root keeps the host's OS half alive, so only `closed` prunes.
+    assert!(
+        host_os.strong_count() > 0,
+        "the guest must hold the OS half"
+    );
+    assert!(find_host(&inner).is_none(), "a closed host is no host");
+    assert!(!in_live(&host_os), "LIVE kept the closed host");
+
+    assert!(
+        raw_arrives(&nested_seen, &source).await,
+        "the guest lost its stream when its host closed"
+    );
+    let (later_root, later_seen) = start_raw(&other);
+    assert!(
+        lock(&later_root.os).armed.contains(&other.join("lib")),
+        "a root started after the host closed must arm its own directories"
+    );
+    assert!(
+        raw_arrives(&later_seen, &later).await,
+        "no event for a root started after the host closed"
+    );
+}
+
+/// Why: #13721 failure path — `lock` recovers a poisoned mutex; a panic in a
+/// holder must not stop later events or later starts.
+/// What: the host's guest list is poisoned; an edit under the nested root
+/// still arrives. `LIVE` is poisoned; a new root still starts and gets its
+/// edit. The poison on `LIVE` is cleared afterwards for the other tests.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_poisoned_guest_list_and_live_list_do_not_stop_events() {
+    let (_dir, root) = canonical_tempdir();
+    let inner = root.join("src").join("inner");
+    let other = root.join("docs");
+    fs::create_dir_all(inner.join("lib")).expect("nested dirs");
+    fs::create_dir_all(&other).expect("later dir");
+    let source = inner.join("lib").join("x.rs");
+    let later = other.join("y.rs");
+    fs::write(&source, "fn x() {}\n").expect("source");
+    fs::write(&later, "fn y() {}\n").expect("later source");
+    let (host, _host_seen) = start_raw(&root);
+    let (_nested, nested_seen) = start_raw(&inner);
+
+    poison(&host.guests);
+    assert!(
+        raw_arrives(&nested_seen, &source).await,
+        "a poisoned guest list stopped the nested root's events"
+    );
+    poison(&LIVE);
+    let (_second, second_seen) = start_raw(&other);
+    let delivered = raw_arrives(&second_seen, &later).await;
+    LIVE.clear_poison();
+    assert!(
+        delivered,
+        "a poisoned LIVE list stopped a later root's events"
+    );
+}
