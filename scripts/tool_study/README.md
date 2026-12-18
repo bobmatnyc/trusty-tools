@@ -160,6 +160,8 @@ Each gap names the metric it affects.
 - The diff-proof hashes no binary, proxy file or system prompt file; both arms name the same binary paths. A binary replaced between the two arms' runs would not be detected. Affects every metric of that pair.
 - Host gate before each cell (memory, I/O, disk, no cargo, no release row) and the palace drawer and index chunk counts before each cell are run by the staging session, not the launcher. Affects wall time (gate) and w2, w3 success (start state).
 - Socket listing per cell is not built: the sandbox launchers start plain processes under `env -i` and offer no socket listing, and it could not be checked on the build host from here. Affects the isolation claim only.
+- A `tool_load` the proxy fails because a server is unavailable or because of an internal error is counted as a tool-choice error; check the proxy's stderr for an Arm B row whose count looks high.
+- A `tool_load` with no valid `id` is counted as one tool-choice error against target `None`.
 - One run per cell: no variance.
 
 ## Unverified points (carried from the run plan)
