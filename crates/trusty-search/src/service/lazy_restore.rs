@@ -37,7 +37,9 @@ use crate::service::SearchAppState;
 /// in `state.registry`. Idempotent if the index is already registered. After
 /// registering it clears the id's failed mark and consumes its cold entry
 /// (#12810). The handle registers with its activity clock stamped (#13265).
+/// Last, it spawns the index's schema-migration chain detached (#12402).
 /// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
+/// `a_lazily_loaded_cold_index_runs_its_schema_chain`,
 /// `on_demand_registration_clears_a_stale_failed_mark`,
 /// `a_just_restored_non_member_is_not_parked_by_the_next_sweep`, and the
 /// lazy-warmboot integration test scenario.
@@ -344,4 +346,10 @@ pub(crate) async fn restore_index_on_demand(
         )
         .await;
     }
+    // #12402: the boot chain ran only over indexes resident at boot; run it
+    // now, detached, as boot does after `restore_one_index`.
+    crate::core::migration::spawn_one_index_migration(
+        registered,
+        Arc::new(crate::core::migration::MigrationRegistry::new()),
+    );
 }
