@@ -3,7 +3,9 @@
 //! Why: a confinement test is only worth its name if the same write lands
 //! without the sandbox, so every "outside" target here is writable by the user.
 //! What: platform-neutral tests first, then the refusal test for platforms
-//! with no backend, then the macOS confinement tests.
+//! with no backend, then `confined`: the same confinement cases for macOS and
+//! Linux, with what only one of them has in its own submodule. Nothing skips: a
+//! Linux kernel without Landlock fails every case in `confined`.
 //! Test: each function is its own test case.
 
 use std::path::PathBuf;
@@ -103,7 +105,7 @@ fn missing_work_root_is_refused() {
 }
 
 /// With no backend the command is refused and never starts.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[tokio::test]
 async fn platform_without_a_backend_refuses_every_command() {
     let dirs = Layout::new();
@@ -117,8 +119,8 @@ async fn platform_without_a_backend_refuses_every_command() {
     );
 }
 
-#[cfg(target_os = "macos")]
-mod macos {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod confined {
     use std::net::TcpListener;
     use std::process::Command;
     use std::time::Instant;
@@ -137,6 +139,46 @@ mod macos {
                 after.content()
             );
         }
+    }
+
+    /// The command ran and the system denied it a write.
+    fn assert_denied(result: &ToolResult) {
+        let content = result.content();
+        assert!(
+            !result.is_error()
+                && ["Operation not permitted", "Permission denied"]
+                    .iter()
+                    .any(|text| content.contains(text)),
+            "expected a denied write: {content}"
+        );
+    }
+
+    fn assert_refused(dirs: &Layout, result: &ToolResult) {
+        assert!(!dirs.work.join("ran").exists(), "the command ran");
+        assert!(
+            result.is_error() && result.content().contains("command refused"),
+            "got: {}",
+            result.content()
+        );
+    }
+
+    /// Set in a test process that a test started to run itself again.
+    const CHILD_ENV: &str = "TCODE_TEST_SANDBOX_CHILD";
+
+    /// The arguments that make a test binary run only the test at `path`, a
+    /// `module_path!()` with the function name added.
+    fn only(path: &str) -> [&str; 2] {
+        ["--exact", path.split_once("::").expect("crate prefix").1]
+    }
+
+    /// Runs `child` and requires that its one test ran and passed.
+    fn assert_child_passes(child: &mut Command) {
+        let output = child.env(CHILD_ENV, "1").output().expect("run the child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child test failed: {stdout}"
+        );
     }
 
     /// Polls `done` for up to ten seconds.
@@ -169,11 +211,43 @@ mod macos {
 
         let denied = run(&tool, "echo x > ../outside/f").await;
         dirs.assert_outside_untouched(&denied);
-        assert!(
-            denied.content().contains("Operation not permitted"),
-            "got: {}",
-            denied.content()
-        );
+        assert_denied(&denied);
+    }
+
+    #[tokio::test]
+    async fn git_commits_inside_the_work_root() {
+        let dirs = Layout::new();
+        let result = run(
+            &dirs.tool(),
+            "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; \
+             git init -q repo && cd repo && echo a > f && git add f && \
+             git -c user.name=t -c user.email=t@example.com -c maintenance.auto=false \
+             commit -q -m first && git log --format=%s",
+        )
+        .await;
+        assert_exit_zero(&result);
+        assert!(result.content().contains("first"), "{}", result.content());
+    }
+
+    /// Overwrite, append, truncate, delete, move out and move in.
+    #[tokio::test]
+    async fn existing_outside_files_cannot_be_changed() {
+        for command in [
+            "echo x > ../target",
+            "echo x >> ../target",
+            ": > ../target",
+            "rm -f ../target",
+            "mv -f ../target stolen",
+            "echo x > mine && mv -f mine ../target",
+        ] {
+            let dirs = Layout::new();
+            let target = dirs.work.with_file_name("target");
+            std::fs::write(&target, "original").expect("seed");
+            let result = run(&dirs.tool(), command).await;
+            let left = std::fs::read_to_string(&target).unwrap_or_default();
+            assert_eq!(left, "original", "after {command}: {}", result.content());
+            assert_denied(&result);
+        }
     }
 
     /// Control: reads, the network and the usual device files stay open.
@@ -188,7 +262,7 @@ mod macos {
             &format!(
                 "cat ../outside/readable && echo n > /dev/null && echo o > /dev/stdout \
                  && echo e > /dev/stderr && echo f > /dev/fd/2 \
-                 && head -c 4 /dev/urandom > /dev/null && /usr/bin/nc -z -w 5 127.0.0.1 {port}"
+                 && head -c 4 /dev/urandom > /dev/null && bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'"
             ),
         )
         .await;
@@ -214,6 +288,7 @@ mod macos {
         )
         .await;
         dirs.assert_outside_untouched(&result);
+        assert_denied(&result);
         assert_eq!(
             std::fs::read_to_string(&target).expect("read target"),
             "original",
@@ -221,42 +296,18 @@ mod macos {
         );
     }
 
-    /// A command that replaces the work root with a link gains nothing for
-    /// the commands after it.
+    /// Links put in place of both directories between two commands gain nothing.
     #[tokio::test]
-    async fn replacing_the_work_root_with_a_link_does_not_move_it() {
+    async fn replacing_a_directory_with_a_link_does_not_move_it() {
         let dirs = Layout::new();
         let tool = dirs.tool();
-        let (work, outside) = (dirs.work.display(), dirs.outside.display());
-        let swap = run(
-            &tool,
-            &format!("cd \"$TMPDIR\" && mv '{work}' moved && ln -s '{outside}' '{work}'"),
-        )
-        .await;
-        assert_exit_zero(&swap);
-        assert!(dirs.work.is_symlink(), "the swap did not happen");
-        let result = run(&tool, &format!("echo x > a; echo x > '{work}/b'")).await;
+        for (path, aside) in [(&*dirs.work, "old-work"), (tool.temp_dir(), "old-temp")] {
+            std::fs::rename(path, dirs.work.with_file_name(aside)).expect("move aside");
+            std::os::unix::fs::symlink(&dirs.outside, path).expect("link in its place");
+        }
+        let result = run(&tool, "echo x > a; echo x > \"$TMPDIR/b\"").await;
         dirs.assert_outside_untouched(&result);
-    }
-
-    #[tokio::test]
-    async fn tmp_and_private_tmp_spellings_are_the_same_area() {
-        let base = tempfile::tempdir_in("/tmp").expect("tempdir in /tmp");
-        let dirs = Layout::in_base(base, "work");
-        let (work, outside) = (dirs.work.display(), dirs.outside.display());
-        let tool = dirs.tool();
-        let allowed = run(
-            &tool,
-            &format!("echo x > '{work}/a' && echo x > '/private{work}/b'"),
-        )
-        .await;
-        assert_exit_zero(&allowed);
-        let denied = run(
-            &tool,
-            &format!("echo x > '{outside}/a'; echo x > '/private{outside}/b'"),
-        )
-        .await;
-        dirs.assert_outside_untouched(&denied);
+        assert_denied(&result);
     }
 
     #[tokio::test]
@@ -328,41 +379,172 @@ mod macos {
         assert!(!seen.exists(), "{} remains", seen.display());
     }
 
-    /// When the sandbox cannot be applied, the command is refused.
-    ///
-    /// Why: macOS does not let a confined process apply a second profile, so
-    /// running this test inside `sandbox-exec` is a real setup failure.
-    /// What: the parent re-runs this one test inside a permissive sandbox; the
-    /// child, told apart by `CHILD_ENV`, asserts the refusal.
-    /// Test: this test.
-    #[tokio::test]
-    async fn setup_failure_refuses_the_command() {
-        const CHILD_ENV: &str = "TCODE_TEST_INSIDE_SANDBOX";
-        if std::env::var_os(CHILD_ENV).is_some() {
-            let dirs = Layout::new();
-            let result = run(&dirs.tool(), "echo x > ran").await;
-            assert!(!dirs.work.join("ran").exists(), "the command ran");
-            assert!(result.is_error(), "got: {}", result.content());
-            assert!(
-                result.content().contains("command refused"),
-                "got: {}",
-                result.content()
-            );
-            return;
+    #[cfg(target_os = "macos")]
+    mod macos {
+        use super::*;
+
+        #[tokio::test]
+        async fn tmp_and_private_tmp_spellings_are_the_same_area() {
+            let base = tempfile::tempdir_in("/tmp").expect("tempdir in /tmp");
+            let dirs = Layout::in_base(base, "work");
+            let (work, outside) = (dirs.work.display(), dirs.outside.display());
+            let tool = dirs.tool();
+            let allowed = run(
+                &tool,
+                &format!("echo x > '{work}/a' && echo x > '/private{work}/b'"),
+            )
+            .await;
+            assert_exit_zero(&allowed);
+            let denied = run(
+                &tool,
+                &format!("echo x > '{outside}/a'; echo x > '/private{outside}/b'"),
+            )
+            .await;
+            dirs.assert_outside_untouched(&denied);
         }
-        let path = concat!(module_path!(), "::setup_failure_refuses_the_command");
-        let (_, name) = path.split_once("::").expect("crate prefix");
-        let output = Command::new("/usr/bin/sandbox-exec")
-            .args(["-p", "(version 1)(allow default)"])
-            .arg(std::env::current_exe().expect("test binary"))
-            .args(["--exact", name])
-            .env(CHILD_ENV, "1")
-            .output()
-            .expect("run the child test");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "child test failed: {stdout}"
-        );
+
+        /// When the sandbox cannot be applied, the command is refused.
+        ///
+        /// Why: macOS does not let a confined process apply a second profile,
+        /// so running this test inside `sandbox-exec` is a real setup failure.
+        /// What: re-runs itself inside a permissive sandbox; the child asserts
+        /// the refusal.
+        /// Test: this test.
+        #[tokio::test]
+        async fn setup_failure_refuses_the_command() {
+            if std::env::var_os(CHILD_ENV).is_some() {
+                let dirs = Layout::new();
+                assert_refused(&dirs, &run(&dirs.tool(), "echo x > ran").await);
+                return;
+            }
+            assert_child_passes(
+                Command::new("/usr/bin/sandbox-exec")
+                    .args(["-p", "(version 1)(allow default)"])
+                    .arg(std::env::current_exe().expect("test binary"))
+                    .args(only(concat!(
+                        module_path!(),
+                        "::setup_failure_refuses_the_command"
+                    ))),
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use std::os::unix::process::CommandExt;
+
+        use super::*;
+
+        /// The policy follows the directory it was made for, not its path.
+        #[tokio::test]
+        async fn a_new_directory_at_the_same_path_is_not_writable() {
+            let dirs = Layout::new();
+            let tool = dirs.tool();
+            std::fs::rename(&dirs.work, dirs.work.with_file_name("old")).expect("move aside");
+            std::fs::create_dir(&dirs.work).expect("new directory");
+            let result = run(&tool, "echo x > f").await;
+            assert!(!dirs.work.join("f").exists(), "{}", result.content());
+            assert_denied(&result);
+        }
+
+        #[tokio::test]
+        async fn no_sandbox_descriptor_reaches_the_shell() {
+            let dirs = Layout::new();
+            let tool = dirs.tool();
+            let result = run(
+                &tool,
+                "for fd in /proc/$$/fd/*; do readlink \"$fd\"; done; true",
+            )
+            .await;
+            assert_exit_zero(&result);
+            let open = result.content();
+            assert!(open.contains("/dev/null"), "stdin must be listed: {open}");
+            let work = dirs.work.canonicalize().expect("work root");
+            for secret in [&*work, tool.temp_dir(), "landlock".as_ref()] {
+                let secret = secret.to_string_lossy();
+                assert!(!open.contains(&*secret), "{secret} is open: {open}");
+            }
+        }
+
+        /// Runs the calling test again in a child where `syscall` fails with
+        /// `ENOSYS`, as on a kernel without it. The child requires a refusal
+        /// that contains `reason`.
+        async fn refused_without(syscall: libc::c_long, reason: &str, path: &str) {
+            if std::env::var_os(CHILD_ENV).is_some() {
+                let dirs = Layout::new();
+                let result = run(&dirs.tool(), "echo x > ran").await;
+                assert_refused(&dirs, &result);
+                assert!(result.content().contains(reason), "{}", result.content());
+                return;
+            }
+            let op = |code: u32, jf: u8, k: u32| libc::sock_filter {
+                code: code as u16,
+                jt: 0,
+                jf,
+                k,
+            };
+            // Load the syscall number; if it is not `syscall`, skip the error.
+            let mut filter = [
+                op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
+                op(
+                    libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+                    1,
+                    syscall as u32,
+                ),
+                op(
+                    libc::BPF_RET | libc::BPF_K,
+                    0,
+                    libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32,
+                ),
+                op(libc::BPF_RET | libc::BPF_K, 0, libc::SECCOMP_RET_ALLOW),
+            ];
+            let mut child = Command::new(std::env::current_exe().expect("test binary"));
+            child.args(only(path));
+            // SAFETY: the closure makes two `prctl` calls on memory it owns.
+            unsafe {
+                child.pre_exec(move || {
+                    let program = libc::sock_fprog {
+                        len: filter.len() as libc::c_ushort,
+                        filter: filter.as_mut_ptr(),
+                    };
+                    let (zero, one): (libc::c_ulong, libc::c_ulong) = (0, 1);
+                    let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
+                    if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, zero, zero, zero) != 0
+                        || libc::prctl(libc::PR_SET_SECCOMP, mode, &raw const program) != 0
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            assert_child_passes(&mut child);
+        }
+
+        #[tokio::test]
+        async fn a_kernel_without_landlock_refuses_the_command() {
+            refused_without(
+                libc::SYS_landlock_create_ruleset,
+                "Landlock",
+                concat!(
+                    module_path!(),
+                    "::a_kernel_without_landlock_refuses_the_command"
+                ),
+            )
+            .await;
+        }
+
+        /// The last step fails after the fork, so only the child can see it.
+        #[tokio::test]
+        async fn a_failure_after_the_fork_refuses_the_command() {
+            refused_without(
+                libc::SYS_landlock_restrict_self,
+                "Function not implemented",
+                concat!(
+                    module_path!(),
+                    "::a_failure_after_the_fork_refuses_the_command"
+                ),
+            )
+            .await;
+        }
     }
 }
