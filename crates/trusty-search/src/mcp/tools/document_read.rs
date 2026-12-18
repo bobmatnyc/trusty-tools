@@ -181,7 +181,7 @@ fn check_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
 /// Refuses `real` unless the pinned index holds it.
 ///
 /// Why (#13630): a file under the root that gitignore or an exclude glob
-/// keeps out of the index (`.env.local`, `.git/config`) is one search never
+/// keeps out of the index (an ignored env file, `.git/config`) is one search never
 /// returns; the read must apply the same check.
 /// What: asks `search.index.file.status` about the canonical real path. The
 /// daemon maps it to its stored key against every root, so additional roots
