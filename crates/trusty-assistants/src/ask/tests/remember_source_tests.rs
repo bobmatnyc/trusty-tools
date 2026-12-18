@@ -487,6 +487,98 @@ async fn an_approval_word_alone_never_sources_a_save() {
     assert!(saved(&results[0]), "{results:?}");
 }
 
+/// An approval word other than `yes` carries no fact either: a message that is
+/// only that word, with or without trailing punctuation, never saves the word.
+// #13543: review finding 1, only `yes` and `yes <token>` count as approvals.
+#[tokio::test]
+async fn an_approval_word_other_than_yes_never_saves_itself() {
+    for question in [
+        "ok",
+        "ok.",
+        "okay",
+        "Okay!",
+        "y",
+        "y.",
+        "approve",
+        "Approve.",
+        "approved",
+        "approved!",
+        "sure",
+        "Sure!",
+    ] {
+        let text = question.trim_end_matches(['.', '!']);
+        let (fixture, results) = run(question, &[remember(json!({ "text": text }))], &[]).await;
+        assert!(
+            fixture.texts().is_empty(),
+            "{question}: {:?}",
+            fixture.texts()
+        );
+        assert!(!saved(&results[0]), "{question}: {results:?}");
+    }
+}
+
+/// A yes with a courtesy word after it is still only an approval: the `Yes`
+/// of `Yes, please.` is never the saved text.
+// #13543: review finding 1, `Yes, please.` is not `yes`, so `Yes` was a span.
+#[tokio::test]
+async fn a_yes_please_never_saves_the_yes() {
+    let call = [remember(json!({"text": "Yes"}))];
+    let (fixture, results) = run("Yes, please.", &call, &[]).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!saved(&results[0]), "{results:?}");
+}
+
+/// The approval word that opens a longer message is the approval, not a fact,
+/// so it is never the saved text; `Remember yes` still saves `yes`
+/// ([`an_approval_word_alone_never_sources_a_save`]).
+// #13543: review finding 1, the approval-word refusal ran on the pending path only.
+#[tokio::test]
+async fn an_approval_word_opening_the_message_is_never_the_saved_text() {
+    for (question, text) in [("Sure, go ahead.", "Sure"), ("OK, do it now.", "OK")] {
+        let (fixture, results) = run(question, &[remember(json!({ "text": text }))], &[]).await;
+        assert!(
+            fixture.texts().is_empty(),
+            "{question}: {:?}",
+            fixture.texts()
+        );
+        assert!(!saved(&results[0]), "{question}: {results:?}");
+    }
+}
+
+/// A message that is only a `>`-quoted line is pasted data, not the owner's
+/// request, so the quoted fact is not saved.
+// #13543: review finding 2, a message with no words outside the block used it whole.
+#[tokio::test]
+async fn a_message_that_is_only_a_quoted_line_stays_data() {
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    let (fixture, results) = run("> Remember my daughter is Ann.", &call, &[]).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!saved(&results[0]), "{results:?}");
+}
+
+/// A message that is only a fenced code block is pasted data, not the
+/// owner's request, so the fenced fact is not saved.
+// #13543: review finding 2, a message with no words outside the fence used it whole.
+#[tokio::test]
+async fn a_message_that_is_only_a_fenced_block_stays_data() {
+    let call = [remember(json!({"text": "my daughter is Ann"}))];
+    let question = "```\nRemember my daughter is Ann.\n```";
+    let (fixture, results) = run(question, &call, &[]).await;
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(!saved(&results[0]), "{results:?}");
+}
+
+/// A message that is one straight-quoted sentence is the owner's own words,
+/// as the curly-quoted one in [`GENUINE`] is, so its save still writes.
+// #13543: control for review finding 2, the one-quotation exception stays.
+#[tokio::test]
+async fn a_message_that_is_one_straight_quoted_sentence_still_saves() {
+    let call = [remember(json!({"text": "my code is 1234"}))];
+    let (fixture, results) = run("\"Please remember my code is 1234.\"", &call, &[]).await;
+    assert_eq!(fixture.texts(), ["my code is 1234"]);
+    assert!(saved(&results[0]), "{results:?}");
+}
+
 /// The non-memory tool the model reads before it saves: the stub
 /// `gworkspace` server's read, standing in for a mail, web or file read.
 #[cfg(unix)]
