@@ -162,6 +162,10 @@ pub(crate) fn ensure_unshared(
 }
 
 #[cfg(test)]
+#[path = "memory_policy_alias_tests.rs"]
+mod alias_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn fixture() -> (tempfile::TempDir, Vec<PathBuf>, PathBuf) {
