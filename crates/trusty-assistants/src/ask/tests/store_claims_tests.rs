@@ -513,6 +513,22 @@ const SLACK_FAILURE_A: &str = "The call failed. A Slack user token (`SLACK_USER_
      decision ledger I'm meant to build from Slack DMs and mentions would be incomplete until \
      that token is configured.";
 
+/// The 2026-12-12 live ask (#13309): a named Slack search, read-only.
+const SEARCH_TOOL_Q: &str = "Use the slack_search_messages tool to search Slack for \"standup\" \
+     and tell me how many messages it returned (just the count and the tool you called). \
+     Read-only.";
+/// Its reply: a tool call and a count, with 0 tool calls in the turn.
+const SEARCH_TOOL_A: &str = "I called `mcp__slack-mcp__slack_search_messages` with the query \
+     \"standup\". It returned 20 messages.";
+
+/// The parts of [`SEARCH_TOOL_A`] that state a Slack result no call made.
+const SEARCH_TOOL_PARTS: [&str; 4] = [
+    "20",
+    "returned",
+    "mcp__slack-mcp__slack_search_messages",
+    "I called",
+];
+
 /// A `slack_search_messages` call as the turn's call log records it.
 fn slack_search(ok: bool) -> ToolCallRecord {
     slack_call("slack_search_messages", ok)
@@ -528,32 +544,67 @@ fn slack_call(tool: &str, ok: bool) -> ToolCallRecord {
     }
 }
 
-/// Why: #13309 — both archived turns stated a Slack result or failure with
-/// no Slack call, and a failed Slack call backs no result either.
+/// Why: #13309 — both archived turns and the 2026-12-12 ask stated a Slack
+/// result or failure with no Slack call, and a failed Slack call backs no
+/// result either. The owner must not see the made-up result at all.
+/// What: with no call and with a failed search, the answer is the no-Slack
+/// line alone; none of the 2026-12-12 count, "returned" or tool claim is in it.
 #[test]
 fn a_slack_result_with_no_slack_call_gets_the_no_slack_line() {
     for (question, reply) in [
         (SLACK_COUNT_Q, SLACK_COUNT_A),
         (SLACK_FAILURE_Q, SLACK_FAILURE_A),
+        (SEARCH_TOOL_Q, SEARCH_TOOL_A),
     ] {
         for calls in [vec![], vec![slack_search(false)]] {
             let answer = checked_for(reply, question, &calls);
-            assert!(answer.starts_with(reply), "{answer}");
-            assert!(answer.ends_with(NO_SLACK), "{question} -> {answer}");
-            assert_eq!(answer.matches(NO_SLACK).count(), 1, "{answer}");
+            assert!(!answer.contains(reply), "{answer}");
+            assert_eq!(answer, NO_SLACK, "{question}");
+        }
+    }
+    for calls in [vec![], vec![slack_search(false)]] {
+        let answer = checked_for(SEARCH_TOOL_A, SEARCH_TOOL_Q, &calls);
+        for part in SEARCH_TOOL_PARTS {
+            assert!(!answer.contains(part), "`{part}` in: {answer}");
         }
     }
 }
 
+/// Why: #13309 criterion 1 — the rest of a reply around an unbacked Slack
+/// result was written in the same turn and may describe the made-up messages,
+/// so dropping only the flagged sentence could still show them.
+/// What: a reply mixing a calendar fact, an unbacked Slack count, a detail of
+/// a made-up message and a thread-name line is replaced whole by the no-Slack
+/// line; no part of it, the name line included, is kept.
+#[test]
+fn a_mixed_reply_with_an_unbacked_slack_claim_is_replaced_whole() {
+    let reply = "Your next meeting is the design review at 3pm. Slack search returned 7 \
+                 messages for \"standup\". The newest one says the demo moved to Thursday.\n\n\
+                 thread-name: Standup search";
+    for calls in [vec![], vec![slack_search(false)]] {
+        let answer = checked_for(reply, SLACK_COUNT_Q, &calls);
+        for part in [
+            "design review",
+            "returned",
+            "7",
+            "demo moved to Thursday",
+            "thread-name",
+        ] {
+            assert!(!answer.contains(part), "`{part}` in: {answer}");
+        }
+        assert_eq!(answer, NO_SLACK);
+    }
+}
+
 /// Why: #13309 — the plain ask and the thread ask settle through the same
-/// guard, so both qualify the 09:57Z answer.
+/// guard, so both replace the 09:57Z answer by the no-Slack line.
 #[tokio::test]
 async fn both_asks_qualify_a_slack_result_with_no_slack_call() {
     for event in [false, true] {
         let origin = Some(AskOrigin::Cli);
         let (answer, _) = ask_to(SLACK_COUNT_Q, origin, event, None, &[], SLACK_COUNT_A).await;
-        assert!(answer.starts_with(SLACK_COUNT_A), "event={event}: {answer}");
-        assert!(answer.ends_with(NO_SLACK), "event={event}: {answer}");
+        assert!(!answer.contains("0 messages"), "event={event}: {answer}");
+        assert_eq!(answer, NO_SLACK, "event={event}");
     }
 }
 
@@ -622,9 +673,7 @@ fn an_unavailable_slack_tool_with_no_call_gets_the_no_slack_line() {
     ] {
         for calls in [vec![], vec![succeeded(CALENDAR_TOOL_NAME)]] {
             let answer = checked_for(reply, question, &calls);
-            assert!(answer.starts_with(reply), "{answer}");
-            assert!(answer.ends_with(NO_SLACK), "{reply} -> {answer}");
-            assert_eq!(answer.matches(NO_SLACK).count(), 1, "{answer}");
+            assert_eq!(answer, NO_SLACK, "{reply}");
         }
     }
 }
@@ -663,9 +712,7 @@ fn a_slack_name_in_inline_code_still_names_a_slack_result() {
     ] {
         for calls in [vec![], vec![slack_search(false)]] {
             let answer = checked_for(reply, question, &calls);
-            assert!(answer.starts_with(reply), "{answer}");
-            assert!(answer.ends_with(NO_SLACK), "{reply} -> {answer}");
-            assert_eq!(answer.matches(NO_SLACK).count(), 1, "{answer}");
+            assert_eq!(answer, NO_SLACK, "{reply}");
         }
     }
     let reply = "I can call `slack_read_channel`; a message saying \"the build failed\" would \
@@ -676,30 +723,30 @@ fn a_slack_name_in_inline_code_still_names_a_slack_result() {
 }
 
 /// Why: #13309 — when the owner asked about Slack, a message count that does
-/// not repeat the word Slack is still a Slack result.
+/// not repeat the word Slack is still a Slack result, and is replaced.
 /// What: the same count is unchanged when the question names no Slack.
 #[test]
 fn a_message_count_in_a_slack_turn_gets_the_no_slack_line() {
     let reply = "The search returned 3 messages.";
     let answer = checked_for(reply, SLACK_COUNT_Q, &[]);
-    assert!(answer.starts_with(reply), "{answer}");
-    assert!(answer.ends_with(NO_SLACK), "{answer}");
+    assert!(!answer.contains("3 messages"), "{answer}");
+    assert_eq!(answer, NO_SLACK);
     let email = "Search my email for the launch thread.";
     assert_eq!(checked_for(reply, email, &[]), reply);
 }
 
 /// Why: #13309 — a successful channel list backs no search count, so a
 /// failed search beside it leaves "returned 5 messages" unbacked.
-/// What: a search count after a failed search and an ok channel list gets
-/// the search line, not the no-Slack line; a non-search Slack result after
-/// the ok list, and the count after an ok search, are unchanged.
+/// What: a search count after a failed search and an ok channel list is
+/// replaced by the search line, not the no-Slack line; a non-search Slack
+/// result after the ok list, and the count after an ok search, are unchanged.
 #[test]
 fn a_slack_search_count_needs_a_successful_slack_search() {
     let calls = [slack_search(false), slack_call("slack_list_channels", true)];
     let reply = "Slack search returned 5 messages.";
     let answer = checked_for(reply, SLACK_COUNT_Q, &calls);
-    assert!(answer.starts_with(reply), "{answer}");
-    assert!(answer.ends_with(NO_SLACK_SEARCH), "{answer}");
+    assert!(!answer.contains("5 messages"), "{answer}");
+    assert_eq!(answer, NO_SLACK_SEARCH);
     assert!(!answer.contains(NO_SLACK), "{answer}");
     let listed = "Slack returned 12 channels; #launch is the busiest.";
     assert_eq!(

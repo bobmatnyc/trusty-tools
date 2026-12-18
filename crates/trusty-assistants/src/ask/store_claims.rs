@@ -20,9 +20,10 @@
 //! [`NOT_SAVED`] when no call that is not a read succeeded. The owner's phrasing
 //! is read for one reply shape only: "already stored" ([`ALREADY_STORED`])
 //! answering a store request ([`store_request`]) with no save.
-//! #13309: a sentence stating a Slack result or failure ([`SLACK_RESULT`])
-//! with no successful `slack-mcp` call gets [`NO_SLACK_CALL`]; a search count
-//! with no successful `slack_search_messages` gets [`NO_SLACK_SEARCH`].
+//! #13309: an answer with a sentence stating a Slack result or failure
+//! ([`SLACK_RESULT`]) and no successful `slack-mcp` call is replaced by
+//! [`NO_SLACK_CALL`]; one with a search count and no successful
+//! `slack_search_messages` is replaced by [`NO_SLACK_SEARCH`].
 //! #13526: with no Slack tool offered ([`slack_offered`]) or called, only an
 //! answer sentence naming Slack gets either line; its place is the answer's
 //! last paragraph, before a closing `thread-name:` line
@@ -55,12 +56,12 @@ pub const NOT_SAVED: &str =
 /// succeeded in the turn.
 pub const NOT_REMEMBERED: &str = "Not stored: I didn't actually remember any fact from this reply.";
 
-/// The line appended to an answer stating a Slack result no Slack call backs
-/// (#13309).
+/// The whole answer in place of one stating a Slack result no Slack call
+/// backs (#13309).
 pub const NO_SLACK_CALL: &str =
     "No Slack tool ran successfully in this turn; nothing in this reply came from Slack.";
 
-/// The line appended to an answer stating a Slack search count when other
+/// The whole answer in place of one stating a Slack search count when other
 /// Slack calls succeeded but no `slack_search_messages` call did (#13309).
 pub const NO_SLACK_SEARCH: &str = "No Slack message search ran successfully in this turn; no \
      search result in this reply came from Slack.";
@@ -252,8 +253,8 @@ fn store_request(question: &str) -> bool {
         || (!q.ends_with('?') && !QUESTION_OPENING.is_match(q) && STORE_VERB.is_match(q))
 }
 
-/// The line an `answer` stating a Slack result that `calls` does not back
-/// gets, if any.
+/// The line that replaces an `answer` stating a Slack result that `calls`
+/// does not back, if any.
 ///
 /// What: a sentence is a Slack claim when it states a result ([`SLACK_RESULT`])
 /// or a count ([`SLACK_SEARCH`]) and names Slack ([`SLACK_NAMED`]), or states
@@ -264,7 +265,9 @@ fn store_request(question: &str) -> bool {
 /// `slack_search_messages`, a count gets [`NO_SLACK_SEARCH`]. #13526: with
 /// no Slack tool offered (`slack_offered`) and none called, the turn had no
 /// Slack in it, so a count that only the question ties to Slack is no Slack
-/// claim; an answer sentence naming Slack still is (#13309 case 4).
+/// claim; an answer sentence naming Slack still is (#13309 case 4). A
+/// sentence that cannot be sliced counts as a search count, so the check
+/// fails closed.
 /// Test: `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
 /// `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
 /// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
@@ -291,7 +294,10 @@ fn unbacked_slack_result(
     let slack_in_turn = slack_offered || calls.iter().any(|c| c.name.starts_with(&prefix));
     let slack_turn = slack_in_turn && SLACK_NAMED.is_match(question);
     let mut claims = sentences(own).filter_map(|range| {
-        let (words, names) = (own.get(range.clone())?, named.get(range)?);
+        // #13309: a sentence that cannot be read is a claim, so it is never kept.
+        let (Some(words), Some(names)) = (own.get(range.clone()), named.get(range)) else {
+            return Some(true);
+        };
         let count = SLACK_SEARCH.is_match(words);
         let result = SLACK_RESULT.is_match(words) || count;
         // #13309: a count in a turn that asked about Slack is a Slack count.
@@ -306,8 +312,8 @@ fn unbacked_slack_result(
 }
 
 /// The byte ranges of `text`'s sentences, split at `.`, `!`, `?` and
-/// newlines; a range past a closing delimiter is empty-reversed and skipped
-/// by `str::get`.
+/// newlines; each range is in order and on char boundaries, since every
+/// delimiter is one ASCII byte.
 fn sentences(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut start = 0;
     text.match_indices(['.', '!', '?', '\n'])
@@ -472,10 +478,13 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// The rule is an allowlist: an unlisted tool, or a read the class table
 /// does not name (`web_search`), backs no acknowledgement.
 /// #13309: an answer stating a Slack result or failure with no successful
-/// `slack-mcp` call ([`unbacked_slack_result`]) gets [`NO_SLACK_CALL`], and
-/// a search count with only other Slack calls succeeding gets
-/// [`NO_SLACK_SEARCH`], first, once, so a save line still ends the answer.
+/// `slack-mcp` call ([`unbacked_slack_result`]) is replaced, whole, by
+/// [`NO_SLACK_CALL`], and one stating a search count with only other Slack
+/// calls succeeding by [`NO_SLACK_SEARCH`]. That check runs first and no
+/// other line is added, so no part of the answer, its closing thread-name
+/// line included, reaches the owner beside an unbacked Slack result.
 /// Test: `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
+/// `super::tests::store_claims_tests::a_mixed_reply_with_an_unbacked_slack_claim_is_replaced_whole`,
 /// `super::tests::store_claims_tests::both_asks_qualify_a_slack_result_with_no_slack_call`,
 /// `super::tests::store_claims_tests::a_slack_mention_with_no_result_claim_is_unchanged`,
 /// `super::tests::store_claims_tests::a_slack_result_after_a_successful_slack_call_is_unchanged`,
@@ -512,15 +521,16 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::store_claims_tests::a_save_claim_is_backed_by_a_file_save_but_a_memory_claim_is_not`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
 /// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
-/// The second value is true when the guard added [`NO_SLACK_CALL`] or
-/// [`NO_SLACK_SEARCH`]: #13309 — a plain-ask turn the guard gave its
-/// no-Slack line stays out of the turn log, read from the guard's own
-/// decision, never from the text. #13526: `slack_offered` is whether the
-/// turn's registry held a `slack-mcp` tool ([`unbacked_slack_result`]).
+/// The second value is true when the guard replaced the answer by
+/// [`NO_SLACK_CALL`] or [`NO_SLACK_SEARCH`]: #13309 — a plain-ask turn the
+/// guard gave its no-Slack line stays out of the turn log, read from the
+/// guard's own decision, never from the text. #13526: `slack_offered` is
+/// whether the turn's registry held a `slack-mcp` tool ([`unbacked_slack_result`]).
 /// Test: `super::tests::store_claims_tests::the_not_saved_line_goes_before_a_closing_thread_name_line`,
 /// `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+/// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`,
 /// `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
-/// `super::tests::final_message_tests::a_slack_turn_count_gets_the_no_slack_line_before_the_name_line`.
+/// `super::tests::final_message_tests::a_slack_turn_count_is_replaced_name_line_and_all`.
 pub(crate) fn qualified<'a>(
     answer: &'a str,
     question: &str,
@@ -530,10 +540,15 @@ pub(crate) fn qualified<'a>(
     // #13237: the checks and the line go before a closing thread-name line.
     // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
     let kept = super::writing::split_name(answer).0.trim_end();
+    let own = own_words(answer);
+    // #13309: an unbacked Slack result is replaced, not followed by the line,
+    // and before any branch below can return the answer as it is.
+    if let Some(line) = unbacked_slack_result(answer, &own, question, calls, slack_offered) {
+        return (Cow::Borrowed(line), true);
+    }
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
         return (Cow::Borrowed(answer), false);
     }
-    let own = own_words(answer);
     // #13230: the write results decide, read by `stored`, never the owner's phrasing.
     let succeeded = |names: &[&str]| {
         calls
@@ -561,19 +576,8 @@ pub(crate) fn qualified<'a>(
     } else {
         None
     };
-    // #13309: a Slack result or failure needs a successful slack-mcp call,
-    // and a search count a successful search.
-    let slack = if kept.contains(NO_SLACK_CALL) || kept.contains(NO_SLACK_SEARCH) {
-        None
-    } else {
-        unbacked_slack_result(answer, &own, question, calls, slack_offered)
-    };
-    if line.is_none() && slack.is_none() {
-        return (Cow::Borrowed(answer), false);
+    match line {
+        Some(note) => (Cow::Owned(super::writing::with_note(answer, note)), false),
+        None => (Cow::Borrowed(answer), false),
     }
-    let mut out = answer.to_string();
-    for note in [slack, line].into_iter().flatten() {
-        super::writing::append_note(&mut out, note);
-    }
-    (Cow::Owned(out), slack.is_some())
 }
