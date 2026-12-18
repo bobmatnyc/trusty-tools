@@ -149,32 +149,6 @@ pub(super) fn arguments(
     Ok((method.into(), args))
 }
 
-/// The palace whose hits alone a recall by daemon `method` may return.
-///
-/// Why: #13549 — the daemon folds other palaces' rulings into a recall, so a
-/// read that is not an explicit cross-palace one must be held to one palace.
-/// What: `None` (no filter) for a method that is not a recall, and for
-/// `memory_recall_all` with the setting on. A single-palace recall is held to
-/// `requested`, the palace [`arguments`] put on the call: the own one, or with
-/// the setting on the one the caller named. With the setting off it is always
-/// the own one.
-/// Test: `cross_palace_tests` — the whole module.
-pub(super) fn held_palace<'a>(
-    policy: &'a MemoryPolicy,
-    method: &str,
-    requested: &'a Value,
-) -> Option<&'a str> {
-    let own = policy.namespace.as_str();
-    // #13549: docs/specs/agent-config-five-sections.md §4.1 — reads stay in the
-    // own palace; the setting permits explicit cross-palace reads only.
-    match (method, policy.cross_palace_query) {
-        ("memory_recall_all", true) => None,
-        ("memory_recall" | "memory_recall_deep", true) => Some(requested.as_str().unwrap_or(own)),
-        ("memory_recall" | "memory_recall_deep" | "memory_recall_all", false) => Some(own),
-        _ => None,
-    }
-}
-
 /// How long a corrected fact stays current when the model names no expiry.
 ///
 /// Why: #12453 M47 — the daemon retires a `fact_key` drawer after 24 hours by
@@ -321,6 +295,32 @@ impl WritePlan {
 const PLAIN_REPLY: &str = " Tell the owner in plain words what you saved, once. \
      Do not mention drawers, ids, slots, palaces or tools unless the owner asks for details; the \
      ids are in this result.";
+
+/// The palace whose hits alone a recall by daemon `method` may return.
+///
+/// Why: #13549 — the daemon folds other palaces' rulings into a recall, so a
+/// read that is not an explicit cross-palace one must be held to one palace.
+/// What: `None` (no filter) for a method that is not a recall, and for
+/// `memory_recall_all` with the setting on. A single-palace recall is held to
+/// `requested`, the palace [`arguments`] put on the call: the own one, or with
+/// the setting on the one the caller named. With the setting off it is always
+/// the own one.
+/// Test: `cross_palace_tests` — the whole module.
+pub(super) fn held_palace<'a>(
+    policy: &'a MemoryPolicy,
+    method: &str,
+    requested: &'a Value,
+) -> Option<&'a str> {
+    let own = policy.namespace.as_str();
+    // #13549: docs/specs/agent-config-five-sections.md §4.1 — reads stay in the
+    // own palace; the setting permits explicit cross-palace reads only.
+    match (method, policy.cross_palace_query) {
+        ("memory_recall_all", true) => None,
+        ("memory_recall" | "memory_recall_deep", true) => Some(requested.as_str().unwrap_or(own)),
+        ("memory_recall" | "memory_recall_deep" | "memory_recall_all", false) => Some(own),
+        _ => None,
+    }
+}
 
 // #13549: declared here, not in `assistant_memory.rs`, for its SLOC cap.
 #[cfg(test)]
