@@ -1171,10 +1171,66 @@ async fn a_root_nested_in_a_watched_directory_arms_nothing_and_still_gets_events
     );
 }
 
+/// Mark `root` as the Architect's project root the way `tm fleet init` does
+/// (#13721): `.trusty-mpm.toml` requesting the `supervisor` profile.
+fn mark_architect_root(root: &Path) {
+    fs::write(root.join(".trusty-mpm.toml"), "profile = \"supervisor\"\n").expect("marker");
+}
+
+/// Why: #13721 point 1 — excluded directories nested inside a watched repo,
+/// one level or several below the root, must make no index work.
+/// What: a plain root (no Architect marker) holding, one level down, the mix
+/// counted on the Studio's watcher roots (`__pycache__`, `node_modules`,
+/// `target`), and the same three names three levels down under `pkg/sub`. A
+/// split watcher with a recording raw handler and no debouncer: an edit to
+/// `src/lib.rs` arrives, and for [`SILENCE`] of churn in all six trees no
+/// raw event names a path under any of them.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_excluded_dirs_at_two_depths_never_reach_the_raw_handler() {
+    let (_dir, root) = canonical_tempdir();
+    let trees: Vec<PathBuf> = [
+        "scripts/__pycache__",
+        "website/node_modules",
+        "crate/target",
+        "pkg/sub/__pycache__",
+        "pkg/sub/node_modules",
+        "pkg/sub/target/debug",
+    ]
+    .iter()
+    .map(|rel| root.join(rel))
+    .collect();
+    for tree in &trees {
+        fs::create_dir_all(tree).expect("nested excluded dir");
+    }
+    fs::create_dir(root.join("src")).expect("src");
+    let churn: Vec<PathBuf> = trees.iter().map(|tree| tree.join("churn.js")).collect();
+    for file in &churn {
+        fs::write(file, "0\n").expect("churn file");
+    }
+    let source = root.join("src").join("lib.rs");
+    fs::write(&source, "fn lib() {}\n").expect("source");
+    let (_watcher, seen) = start_raw(&root);
+
+    assert!(
+        raw_arrives(&seen, &source).await,
+        "no raw event for the sibling source edit"
+    );
+    let leaked = raw_leaks_during_churn(&seen, churn, move |p| {
+        trees.iter().any(|tree| p.starts_with(tree))
+    })
+    .await;
+    assert!(
+        !leaked,
+        "a raw event under a nested excluded directory reached the handler"
+    );
+}
+
 /// Why: #13721 point 2 — the Architect's cache tree, liveness file and
 /// statusline cache are rewritten every few seconds and are never source.
-/// What: on the split, built directly (`start_split`): for [`SILENCE`] every
-/// round rewrites `local/cache/tasks.db`, `local/meta/sched.alive`,
+/// What: on the split, built directly (`start_split`), over a root marked as
+/// the Architect's (`mark_architect_root`): for [`SILENCE`] every round
+/// rewrites `local/cache/tasks.db`, `local/meta/sched.alive`,
 /// `local/meta/sched.alive.tmp`, `inbox/statusline-usage.json` and
 /// `inbox/statusline-usage.json.tmp`; no event names any of them. Then an
 /// edit to `src/lib.rs` arrives as `Modified`.
@@ -1182,6 +1238,7 @@ async fn a_root_nested_in_a_watched_directory_arms_nothing_and_still_gets_events
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn architect_noise_paths_are_dropped_while_a_sibling_edit_arrives() {
     let (_dir, root) = canonical_tempdir();
+    mark_architect_root(&root);
     for dir in ["local/cache", "local/meta", "inbox", "src"] {
         fs::create_dir_all(root.join(dir)).expect("dir");
     }
@@ -1231,62 +1288,55 @@ async fn architect_noise_paths_are_dropped_while_a_sibling_edit_arrives() {
     );
 }
 
-/// Why: #13721 point 3 — the drop must happen in the raw callback, so an
-/// excluded event never enters the debounce queue.
-/// What: a split watcher built with a recording raw handler, no debouncer:
-/// while `local/cache/c.db` is rewritten, an edit to `src/lib.rs` reaches the
-/// handler, and for [`SILENCE`] after it no raw event names a path under
-/// `local/cache`.
+/// Why: #13721 point 2 — `local/cache/`, `local/meta/sched.alive*` and
+/// `inbox/statusline-usage.json*` are Architect churn only under the
+/// Architect's root; in any other repo they may be real source.
+/// What: a root whose `.trusty-mpm.toml` requests another profile (an
+/// ordinary tm project), with a recording raw handler and no debouncer:
+/// edits to `local/cache/c.rs`, `local/meta/sched.alive.rs` and
+/// `inbox/statusline-usage.json` each reach the handler.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn excluded_events_never_reach_the_raw_handler() {
+async fn a_plain_root_keeps_its_local_cache_events() {
     let (_dir, root) = canonical_tempdir();
-    let cache = root.join("local").join("cache");
-    fs::create_dir_all(&cache).expect("cache dir");
-    fs::create_dir(root.join("src")).expect("src");
-    let churn = cache.join("c.db");
-    fs::write(&churn, "0\n").expect("churn file");
-    let source = root.join("src").join("lib.rs");
-    fs::write(&source, "fn lib() {}\n").expect("source");
+    fs::write(root.join(".trusty-mpm.toml"), "profile = \"pm\"\n").expect("project file");
+    for dir in ["local/cache", "local/meta", "inbox"] {
+        fs::create_dir_all(root.join(dir)).expect("dir");
+    }
+    let files: Vec<PathBuf> = [
+        "local/cache/c.rs",
+        "local/meta/sched.alive.rs",
+        "inbox/statusline-usage.json",
+    ]
+    .iter()
+    .map(|rel| root.join(rel))
+    .collect();
+    for file in &files {
+        fs::write(file, "0\n").expect("file");
+    }
     let (_watcher, seen) = start_raw(&root);
 
-    let arrived = {
-        let (seen, source, write_to, churn) = (
-            Arc::clone(&seen),
-            source.clone(),
-            source.clone(),
-            churn.clone(),
+    for file in &files {
+        assert!(
+            raw_arrives(&seen, file).await,
+            "a plain root got no raw event for {}",
+            file.display()
         );
-        await_watch_condition(
-            move |generation| {
-                fs::write(&churn, format!("{generation}\n")).expect("churn");
-                fs::write(&write_to, format!("fn l{generation}() {{}}\n")).expect("edit");
-            },
-            move || {
-                let (seen, source) = (Arc::clone(&seen), source.clone());
-                async move { raw_saw(&seen, |p| p == source) }
-            },
-        )
-        .await
-    };
-    assert!(arrived, "no raw event for the sibling source edit");
-    let under_cache = cache.clone();
-    let leaked =
-        raw_leaks_during_churn(&seen, vec![churn], move |p| p.starts_with(&under_cache)).await;
-    assert!(!leaked, "a raw event under local/cache reached the handler");
+    }
 }
 
 /// Why: #13721 point 4 — an exclusion must never drop a sibling that shares a
 /// name prefix, nor a root the user configured inside an excluded prefix.
-/// What: a host split watcher on `root` and a second one on
-/// `root/local/cache`, both with recording raw handlers. An edit to
-/// `local/cache/c.rs` reaches the nested root; for [`SILENCE`] of churn there
-/// the host gets no event under `local/cache`; an edit to
-/// `local/cache2/k.rs` reaches the host.
+/// What: a host split watcher on an Architect root (`mark_architect_root`)
+/// and a second one on `root/local/cache`, both with recording raw handlers.
+/// An edit to `local/cache/c.rs` reaches the nested root, which is judged
+/// from its own top; for [`SILENCE`] of churn there the host gets no event
+/// under `local/cache`; an edit to `local/cache2/k.rs` reaches the host.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept() {
     let (_dir, root) = canonical_tempdir();
+    mark_architect_root(&root);
     let cache = root.join("local").join("cache");
     let sibling_dir = root.join("local").join("cache2");
     fs::create_dir_all(&cache).expect("cache dir");

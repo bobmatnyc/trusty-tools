@@ -163,11 +163,17 @@ an inline status tag. Source paths are cited where known.
   and a reconcile runs; one that cannot be watched is logged as a warning, the
   reconcile still runs, and the next poll event for it retries. On macOS the
   watch loop judges excluded directory names relative to the root and also
-  drops events under a nested `.worktrees/`. Also on macOS the watcher drops
-  `local/cache/`, `local/meta/sched.alive*` and `inbox/statusline-usage.json*`
-  (relative to each root) in the raw event callback, before the debounce; and
-  a root inside a directory another root's watcher already watches opens no
-  watches of its own and is fed from that stream. On Linux (inotify) and every
+  drops events under a nested `.worktrees/`. Also on macOS the watcher's raw
+  event callback, before the debounce, drops events under excluded
+  directories nested at any depth (`a/node_modules/`, `pkg/sub/target/`, every
+  name the walker skips), so they queue no index work. Under the Architect's
+  root only (the root whose `.trusty-mpm.toml` sets `profile = "supervisor"`)
+  it also drops `local/cache/`, `local/meta/sched.alive*` and
+  `inbox/statusline-usage.json*`, relative to that root: `local/cache/` there
+  gets no live updates and a full reindex still covers it, while every other
+  root keeps live updates for these paths. A root inside a directory another
+  root's watcher already watches opens no watches of its own and is fed from
+  that stream. On Linux (inotify) and every
   other backend nothing changes from before #13721: one recursive watch on the
   root, no root-level poll, no re-arm, no reconcile when the watch starts, and
   the watch loop's skip-directory check is the whole-path check it was.
@@ -177,7 +183,8 @@ an inline status tag. Source paths are cited where known.
   recreates its event stream; events in that moment are lost, so a full
   reconcile of the tree runs after each change. (c) An excluded name below the
   top level (a `target/` inside a crate) is still delivered by the operating
-  system and dropped afterwards, as before. File-name patterns
+  system, because it sits inside a watched top-level directory; the raw
+  callback drops it before the debounce. File-name patterns
   (`exclude_globs`) do not narrow the operating system's watch list; the
   indexer applies them to each event after delivery. (d) Each top-level
   directory added or removed costs one full reconcile of that root. (e) The

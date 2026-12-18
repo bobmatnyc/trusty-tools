@@ -238,3 +238,79 @@ async fn the_consumer_skips_dirs_as_main_did_off_fsevents() {
         "(b) root inside .claude/worktrees, split {split}"
     );
 }
+
+/// Why: #13721 points 1 and 2 — the raw filter must drop nested skip
+/// directories under every root, and the Architect's churn paths only under
+/// the Architect's root.
+/// What: `is_noise_path` over one root, with and without the Architect flag:
+/// `a/node_modules/x.js`, `scripts/__pycache__/m.pyc` and
+/// `pkg/sub/target/debug/foo` are noise either way; `local/cache/c.rs`,
+/// `local/meta/sched.alive.tmp` and `inbox/statusline-usage.json.tmp` are
+/// noise only with the flag; `local/cache2/k.rs`, `src/lib.rs`, the root
+/// itself and a path outside the root are never noise.
+/// Test: this test.
+#[test]
+fn nested_skip_dirs_are_noise_and_architect_paths_only_under_an_architect_root() {
+    let root = Path::new("/r");
+    for rel in [
+        "a/node_modules/x.js",
+        "scripts/__pycache__/m.pyc",
+        "pkg/sub/target/debug/foo",
+    ] {
+        for architect in [false, true] {
+            assert!(
+                is_noise_path(root, architect, &root.join(rel)),
+                "{rel} kept, architect {architect}"
+            );
+        }
+    }
+    for rel in [
+        "local/cache/c.rs",
+        "local/meta/sched.alive.tmp",
+        "inbox/statusline-usage.json.tmp",
+    ] {
+        assert!(is_noise_path(root, true, &root.join(rel)), "{rel} kept");
+        assert!(
+            !is_noise_path(root, false, &root.join(rel)),
+            "{rel} dropped under a plain root"
+        );
+    }
+    for path in [
+        root.join("local/cache2/k.rs"),
+        root.join("src/lib.rs"),
+        root.to_path_buf(),
+        PathBuf::from("/elsewhere/node_modules/x.js"),
+    ] {
+        for architect in [false, true] {
+            assert!(
+                !is_noise_path(root, architect, &path),
+                "{} dropped, architect {architect}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// Why: #13721 point 2 — the Architect-root check must match the Architect's
+/// project only, and fail toward keeping events.
+/// What: `.trusty-mpm.toml` with `profile = "supervisor"` is an Architect
+/// root; `profile = "pm"`, no profile key, no file and a file that does not
+/// parse are not.
+/// Test: this test.
+#[test]
+fn only_a_supervisor_profile_marks_an_architect_root() {
+    let cases: [(Option<&str>, bool); 5] = [
+        (Some("profile = \"supervisor\"\n"), true),
+        (Some("profile = \"pm\"\n"), false),
+        (Some("[other]\nprofile = \"supervisor\"\n"), false),
+        (Some("profile = \n"), false),
+        (None, false),
+    ];
+    for (body, want) in cases {
+        let (_dir, root) = canonical_tempdir();
+        if let Some(body) = body {
+            std::fs::write(root.join(".trusty-mpm.toml"), body).expect("project file");
+        }
+        assert_eq!(is_architect_root(&root), want, "body {body:?}");
+    }
+}

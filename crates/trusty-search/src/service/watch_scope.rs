@@ -9,8 +9,9 @@
 //! root's OS watch covers; [`is_excluded_top_level`] is the name test that
 //! list and the root-level poll share; [`event_in_skipped_dir`] is the
 //! consumer's skip test in the split (FSEvents) mode, judged relative to the
-//! root; [`is_noise_path`] is the split watcher's raw-callback drop of the
-//! Architect's churn files.
+//! root; [`is_noise_path`] is the split watcher's raw-callback drop of nested
+//! skip directories under every root and of the Architect's churn files under
+//! the Architect root ([`is_architect_root`]) only.
 //! Test: `watch_list_skips_each_excluded_name_and_keeps_the_rest`,
 //! `watch_list_ignores_the_roots_own_path`,
 //! `skip_check_is_root_relative_and_still_skips_nested_build_dirs`,
@@ -110,41 +111,94 @@ pub(crate) fn event_in_skipped_dir(path: &Path, rel: &Path) -> bool {
             .any(|c| c.as_os_str() == WATCHER_ONLY_SKIP_DIR)
 }
 
-/// Root-relative directories whose whole tree is watcher noise (#13721): the
-/// Architect's cache.
-const NOISE_DIRS: &[&str] = &["local/cache"];
+/// Root-relative directories whose whole tree is watcher noise under an
+/// Architect root only (#13721): the Architect's cache.
+const ARCHITECT_NOISE_DIRS: &[&str] = &["local/cache"];
 
 /// Root-relative `(directory, file-name prefix)` pairs that are watcher noise
-/// (#13721): the Architect's liveness file and statusline cache, plus the
-/// temp and rename siblings their writers create next to them.
-const NOISE_FILES: &[(&str, &str)] = &[
+/// under an Architect root only (#13721): the Architect's liveness file and
+/// statusline cache, plus the temp and rename siblings their writers create.
+const ARCHITECT_NOISE_FILES: &[(&str, &str)] = &[
     ("local/meta", "sched.alive"),
     ("inbox", "statusline-usage.json"),
 ];
 
+/// The project file whose `profile` key marks the Architect's root (#13721).
+const ARCHITECT_MARKER_FILE: &str = ".trusty-mpm.toml";
+
+/// The `profile` value only the Architect's project requests (#13721).
+const ARCHITECT_PROFILE: &str = "supervisor";
+
+/// Whether `root` is the Architect's project root (#13721).
+///
+/// Why: `local/cache/` and the other Architect churn paths are ordinary
+/// directories in any other repo, so dropping them under every root would
+/// stop live updates there.
+/// What: `true` when `root/.trusty-mpm.toml` parses as TOML and its top-level
+/// `profile` is `"supervisor"`. `tm fleet init` writes that request into the
+/// one Architect project per user and refuses a second project requesting
+/// it. A missing, unreadable or unparsable file is `false`, so a doubtful
+/// root keeps every event.
+/// Test: `only_a_supervisor_profile_marks_an_architect_root`.
+pub(crate) fn is_architect_root(root: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.join(ARCHITECT_MARKER_FILE)) else {
+        return false;
+    };
+    let table = match text.parse::<toml::Table>() {
+        Ok(table) => table,
+        Err(err) => {
+            tracing::debug!(
+                root = %root.display(),
+                error = %err,
+                "project file does not parse; not an Architect root"
+            );
+            return false;
+        }
+    };
+    table.get("profile").and_then(toml::Value::as_str) == Some(ARCHITECT_PROFILE)
+}
+
 /// Whether a raw watcher event for `path` under `root` is noise the split
 /// watcher drops before the debouncer (#13721).
 ///
-/// Why: these paths are rewritten every few seconds and are never source;
-/// each event they produce is fseventsd work and debounce-queue work.
-/// What: judged on `path` relative to `root`, component by component, so
-/// `local/cache2/` is kept when `local/cache/` is dropped. A path outside
-/// `root`, and `root` itself, are never noise: a root the user configured is
-/// judged from its own top, so a root at `<x>/local/cache` keeps its events.
-/// Test: `architect_noise_paths_are_dropped_while_a_sibling_edit_arrives`,
-/// `excluded_events_never_reach_the_raw_handler`,
+/// Why: each event the debouncer queues for a path the consumer then drops
+/// is wasted work; dropping it in the raw callback keeps it out of the queue.
+/// What: judged on `path` relative to `root`. A path the split-mode consumer
+/// skips ([`event_in_skipped_dir`]: the walker's skip names and `.worktrees`
+/// at any depth, e.g. `a/node_modules/x.js` or `pkg/sub/target/debug/foo`)
+/// is noise under every root. Under an Architect root (`architect`) the
+/// Architect's churn paths are noise too, matched component by component, so
+/// `local/cache2/` is kept. A path outside `root`, and `root` itself, are
+/// never noise: a root the user configured is judged from its own top.
+/// Test: `nested_skip_dirs_are_noise_and_architect_paths_only_under_an_architect_root`,
+/// `nested_excluded_dirs_at_two_depths_never_reach_the_raw_handler`,
+/// `architect_noise_paths_are_dropped_while_a_sibling_edit_arrives`,
+/// `a_plain_root_keeps_its_local_cache_events`,
 /// `a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept`.
-pub(crate) fn is_noise_path(root: &Path, path: &Path) -> bool {
+pub(crate) fn is_noise_path(root: &Path, architect: bool, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
         return false;
     };
     if rel.as_os_str().is_empty() {
         return false;
     }
-    if NOISE_DIRS.iter().any(|dir| rel.starts_with(Path::new(dir))) {
+    // #13721: nested skip dirs at any depth, the consumer's split-mode rule.
+    if event_in_skipped_dir(path, rel) {
         return true;
     }
-    NOISE_FILES.iter().any(|(dir, prefix)| {
+    // #13721: the Architect's churn paths, under the Architect root only.
+    architect && is_architect_noise(rel)
+}
+
+/// Whether root-relative `rel` is one of the Architect's churn paths (#13721).
+fn is_architect_noise(rel: &Path) -> bool {
+    if ARCHITECT_NOISE_DIRS
+        .iter()
+        .any(|dir| rel.starts_with(Path::new(dir)))
+    {
+        return true;
+    }
+    ARCHITECT_NOISE_FILES.iter().any(|(dir, prefix)| {
         rel.parent() == Some(Path::new(dir))
             && rel
                 .file_name()

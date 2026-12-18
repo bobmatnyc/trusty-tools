@@ -20,14 +20,17 @@
 //! are armed. A removal the OS reports for an armed top-level directory is
 //! noted, and the next poll event re-arms that directory by path.
 //! A re-arm that fails is logged at warn and still sends the rescan sentinel.
-//! #13721: the OS half's raw callback drops the Architect's churn paths
-//! (`watch_scope::is_noise_path`) before the debouncer sees them, and a root
-//! inside a directory another split watcher already OS-watches arms nothing:
-//! it is fed from that watcher's stream (`SplitRootWatcher::attach_to_host`).
+//! #13721: the OS half's raw callback drops, before the debouncer sees them,
+//! events under nested skip directories at any depth (`a/node_modules/`,
+//! `pkg/sub/target/`) under every root, and the Architect's churn paths under
+//! the Architect root only (`watch_scope::is_noise_path`). A root inside a
+//! directory another split watcher already OS-watches arms nothing: it is fed
+//! from that watcher's stream (`SplitRootWatcher::attach_to_host`).
 //! Test: `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
 //! `a_root_nested_in_a_watched_directory_arms_nothing_and_still_gets_events`,
+//! `nested_excluded_dirs_at_two_depths_never_reach_the_raw_handler`,
 //! `architect_noise_paths_are_dropped_while_a_sibling_edit_arrives`,
-//! `excluded_events_never_reach_the_raw_handler`,
+//! `a_plain_root_keeps_its_local_cache_events`,
 //! `a_root_inside_an_excluded_prefix_keeps_its_events_and_siblings_are_kept`,
 //! `root_level_edit_arrives_through_the_poll`,
 //! `a_new_top_level_directory_is_rearmed_and_rescanned`,
@@ -57,7 +60,7 @@ use notify::{
 };
 
 use crate::service::watch_scope::{
-    is_excluded_top_level, is_noise_path, is_os_watchable, os_watch_list,
+    is_architect_root, is_excluded_top_level, is_noise_path, is_os_watchable, os_watch_list,
 };
 use crate::service::watcher::{rescan_sentinel_path, tag_rescan};
 
@@ -118,11 +121,14 @@ struct HostLink {
 /// operation and never across a call into `notify`, so the OS callback can
 /// take it without a lock cycle.
 /// What: `root` mirrors `OsArm::root`; `removed` holds direct children of it
-/// that were deleted.
+/// that were deleted; `architect` is `watch_scope::is_architect_root(root)`,
+/// read once when `root` is set.
 #[derive(Default)]
 struct TopRemovals {
     root: Option<PathBuf>,
     removed: HashSet<PathBuf>,
+    /// #13721: the raw filter drops the Architect's churn paths only when set.
+    architect: bool,
 }
 
 /// A watcher that watches a root's non-excluded top-level children through the
@@ -187,10 +193,13 @@ impl Watcher for SplitRootWatcher {
                 if os_closed.load(Ordering::SeqCst) {
                     return;
                 }
-                let root = lock(&os_removals).root.clone();
+                let (root, architect) = {
+                    let scope = lock(&os_removals);
+                    (scope.root.clone(), scope.architect)
+                };
                 // #13721: noise is dropped here, before the debouncer.
                 let res = match res {
-                    Ok(event) => match drop_noise(root.as_deref(), event) {
+                    Ok(event) => match drop_noise(root.as_deref(), architect, event) {
                         Some(event) => Ok(event),
                         None => return,
                     },
@@ -260,8 +269,14 @@ impl Watcher for SplitRootWatcher {
         // Poll first: a child created after the listing below is then a
         // Create the poll reports, and the re-arm adds it.
         self.poll.watch(&root, RecursiveMode::NonRecursive)?;
+        // #13721: read outside the lock; the raw filter keys the Architect paths on it.
+        let architect = is_architect_root(&root);
         // #13721: before any child is armed, so a removal during the start is noted.
-        lock(&self.removals).root = Some(root.clone());
+        {
+            let mut scope = lock(&self.removals);
+            scope.root = Some(root.clone());
+            scope.architect = architect;
+        }
         // #13721: prune the nested watch; the host's stream already covers it.
         if self.attach_to_host(&root) {
             return Ok(());
@@ -356,8 +371,10 @@ impl SplitRootWatcher {
             return false;
         };
         let (deliver, own_root) = (Arc::clone(&self.deliver), root.to_path_buf());
+        // #13721: the nested root's own Architect check, never the host's.
+        let own_architect = lock(&self.removals).architect;
         let sink: Sink = Arc::new(move |event: Event| {
-            if let Some(event) = drop_noise(Some(own_root.as_path()), event) {
+            if let Some(event) = drop_noise(Some(own_root.as_path()), own_architect, event) {
                 deliver(tag_rescan(event));
             }
         });
@@ -435,15 +452,16 @@ fn forward_to_guests(guests: &Mutex<Vec<Guest>>, event: &Event) {
 
 /// Drop the noise paths of a raw event, judged from `root` (#13721).
 ///
-/// What: removes every path `watch_scope::is_noise_path` names. An event left
-/// with no path is dropped whole (`None`) unless it carries `Flag::Rescan`.
-/// With no root yet, the event passes unchanged.
-fn drop_noise(root: Option<&Path>, mut event: Event) -> Option<Event> {
+/// What: removes every path `watch_scope::is_noise_path` names: nested skip
+/// directories under every root, the Architect's churn paths only when
+/// `architect`. An event left with no path is dropped whole (`None`) unless
+/// it carries `Flag::Rescan`. With no root yet, the event passes unchanged.
+fn drop_noise(root: Option<&Path>, architect: bool, mut event: Event) -> Option<Event> {
     let Some(root) = root else {
         return Some(event);
     };
     let before = event.paths.len();
-    event.paths.retain(|p| !is_noise_path(root, p));
+    event.paths.retain(|p| !is_noise_path(root, architect, p));
     if before > 0 && event.paths.is_empty() && !event.need_rescan() {
         None
     } else {
@@ -554,7 +572,7 @@ fn note_top_level_removal(removals: &Mutex<TopRemovals>, event: &Event) {
         return;
     }
     let mut guard = lock(removals);
-    let TopRemovals { root, removed } = &mut *guard;
+    let TopRemovals { root, removed, .. } = &mut *guard;
     let Some(root) = root.as_deref() else { return };
     for path in &event.paths {
         if path.parent() == Some(root) {
