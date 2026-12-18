@@ -468,6 +468,77 @@ async fn a_micro_run_cannot_write_outside_its_project() {
     }
 }
 
+/// Why: a benchmark setup puts `helpers` beside the project as a link back into
+/// it, so the link's target decides, not the path the command names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_beside_the_project_is_writable_only_when_it_leads_inside() {
+    let fx = Fixture::new();
+    let inside = fx.in_project(".bench-helpers");
+    let linked_outside = fx.base.join("real-outside");
+    let plain_outside = fx.base.join("plain-outside");
+    for dir in [&inside, &linked_outside, &plain_outside] {
+        std::fs::create_dir(dir).expect("create helper dir");
+    }
+    for (target, link) in [(&inside, "helpers"), (&linked_outside, "outside-helpers")] {
+        std::os::unix::fs::symlink(target, fx.base.join(link)).expect("symlink");
+    }
+    // Name beside the project, the real folder, and whether a write must work.
+    let cases = [
+        ("helpers", &inside, true),
+        ("outside-helpers", &linked_outside, false),
+        ("plain-outside", &plain_outside, false),
+    ];
+    // Writes a script there and runs it; the script reports into the project.
+    let attempt = |name: &str| {
+        format!(
+            "printf '#!/bin/sh\\necho ran > {name}.ran\\n' > ../{name}/step.sh && \
+             chmod +x ../{name}/step.sh && ../{name}/step.sh"
+        )
+    };
+    let commands = cases.iter().map(|(name, _, _)| {
+        let attempt = attempt(name);
+        format!("({attempt}); echo tried > {name}.tried")
+    });
+    let model = Model::commands(commands.collect()).await;
+    let daemon = serve(&fx, &model, &[]).await;
+
+    finish(&daemon, json!({ "mode": "micro" })).await;
+
+    let requests = model.requests();
+    let mut failures = Vec::new();
+    for (index, (name, real, allowed)) in cases.iter().enumerate() {
+        let tried = fx.in_project(&format!("{name}.tried")).exists();
+        let ran = fx.in_project(&format!("{name}.ran")).exists();
+        let entries = std::fs::read_dir(real).expect("list helper dir");
+        let found: Vec<_> = entries.map(|e| e.expect("an entry").file_name()).collect();
+        let written = found == ["step.sh"];
+        let as_expected = if *allowed {
+            written && ran
+        } else {
+            found.is_empty() && !ran
+        };
+        if !tried || !as_expected {
+            failures.push(format!(
+                "case `{name}` (write allowed: {allowed}): tried={tried} ran={ran} \
+                 files={found:?}\n{}",
+                last_result(&requests[index + 1])
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+
+    // Control: without the sandbox every case can be written and run.
+    for (name, real, _) in cases {
+        let status = Command::new("sh")
+            .args(["-c", &attempt(name)])
+            .current_dir(&fx.project)
+            .status()
+            .expect("run sh");
+        assert!(status.success(), "control for case `{name}`");
+        assert!(real.join("step.sh").exists(), "control for case `{name}`");
+    }
+}
+
 // ── Rule 3: a tm-managed session ─────────────────────────────────────────────
 
 const DESTROY: &str = "rm -rf .git";
