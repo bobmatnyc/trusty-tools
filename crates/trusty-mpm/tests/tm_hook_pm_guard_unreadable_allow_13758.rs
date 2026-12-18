@@ -100,8 +100,15 @@ fn run_with_stdin(session: Session, stdin: Stdio) -> Run {
 
 /// Run the guard in `session` with `bytes` on a piped stdin that is then closed.
 fn run_with_bytes(session: Session, bytes: &[u8]) -> Run {
+    run_prepared(session, bytes, |_| {})
+}
+
+/// [`run_with_bytes`] with `prepare` applied to the command before it spawns.
+fn run_prepared(session: Session, bytes: &[u8], prepare: impl FnOnce(&mut Command)) -> Run {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut child = guard_command(dir.path(), session)
+    let mut command = guard_command(dir.path(), session);
+    prepare(&mut command);
+    let mut child = command
         .stdin(Stdio::piped())
         .spawn()
         .expect("spawn tm hook --pm-guard");
@@ -307,36 +314,12 @@ fn a_session_with_no_pm_stamp_refuses_unreadable_input_13758() {
     }
 }
 
-/// Run the PM-stamped guard on garbage stdin, with `prepare` applied to its
-/// command, and return what it printed.
-fn run_pm_with_stderr(prepare: impl FnOnce(&mut Command)) -> Run {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut command = guard_command(dir.path(), Session::Pm);
-    prepare(&mut command);
-    let mut child = command
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("spawn tm hook --pm-guard");
-    child
-        .stdin
-        .take()
-        .expect("child stdin")
-        .write_all(b"garbage\n")
-        .expect("write stdin");
-    let output = child.wait_with_output().expect("wait for the guard");
-    Run {
-        status: output.status,
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
-}
-
 /// 🔴 REGRESSION (#13758 criterion 2): with fd 2 closed at exec, as the shell's
 /// `2>&-` leaves it, the line goes nowhere, so the call is refused.
 #[test]
 fn a_pm_session_with_stderr_closed_refuses_unreadable_input_13758() {
     use std::os::unix::process::CommandExt;
-    let run = run_pm_with_stderr(|command| {
+    let run = run_prepared(Session::Pm, b"garbage\n", |command| {
         // SAFETY: runs in the forked child before exec and calls only
         // `close`, which is async-signal-safe; nothing there uses fd 2 after.
         unsafe {
@@ -352,14 +335,14 @@ fn a_pm_session_with_stderr_closed_refuses_unreadable_input_13758() {
 /// 🔴 REGRESSION (#13758 criterion 2): the other stderrs that lose the line.
 #[test]
 fn a_pm_session_with_an_unwritable_stderr_refuses_unreadable_input_13758() {
-    let run = run_pm_with_stderr(|command| {
+    let run = run_prepared(Session::Pm, b"garbage\n", |command| {
         command.stderr(Stdio::null());
     });
     assert_refused(&run, "stderr discarded");
     // Every write to a read-only fd 2 fails with `EBADF`.
     let read_only = tempfile::NamedTempFile::new().expect("temp file");
     let read_only = std::fs::File::open(read_only.path()).expect("open read-only");
-    let run = run_pm_with_stderr(|command| {
+    let run = run_prepared(Session::Pm, b"garbage\n", |command| {
         command.stderr(Stdio::from(read_only));
     });
     assert_refused(&run, "stderr read-only");
