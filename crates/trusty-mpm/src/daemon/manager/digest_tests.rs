@@ -66,14 +66,14 @@ fn deterministic_narrative_marks_fallback() {
 #[test]
 fn build_digest_messages_grounds_on_snapshot() {
     let status = aggregate_portfolio_status(&[], &[], &[], &[]);
-    let messages = build_digest_messages("portfolio", &status);
+    let messages = build_digest_messages("portfolio", &status, 32_000);
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].role, "system");
     assert_eq!(messages[1].role, "user");
     let user = messages[1].content.as_deref().unwrap_or_default();
     assert!(user.contains("Scope: portfolio"));
     assert!(
-        user.contains("\"project_count\": 0"),
+        user.contains("\"project_count\":0"),
         "user message must embed the deterministic snapshot: {user}"
     );
 }
@@ -371,4 +371,343 @@ async fn an_empty_narrative_from_a_thinking_model_warns_and_falls_back_13490() {
             .all(|l| !l.contains("synthetic-reasoning-marker")),
         "the reasoning text must never be logged: {lines:#?}"
     );
+}
+
+// ── #13624: digest prompt budget ─────────────────────────────────────────
+
+use super::super::digest_budget::estimate_tokens;
+use super::super::status::rollup_of;
+use crate::daemon::managed_routes::{
+    DeliverableStatusCounts, MilestoneStatusCounts, ProjectConfigFlags, ProjectStatusResponse,
+    SessionStateCounts,
+};
+
+/// A project fixture: `active` sessions, last activity `age_secs` before a fixed epoch.
+fn project(name: &str, active: usize, age_secs: Option<i64>) -> ProjectStatusResponse {
+    let base = chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("valid ts");
+    ProjectStatusResponse {
+        project_name: name.to_string(),
+        repo_url: format!("https://github.com/example/{name}"),
+        sessions: SessionStateCounts {
+            provisioning: 0,
+            active,
+            stopped: 1,
+            errored: 0,
+            decommissioned: 0,
+            total: active + 1,
+        },
+        last_activity_at: age_secs.map(|a| base - chrono::Duration::seconds(a)),
+        config: ProjectConfigFlags {
+            gh_user_set: true,
+            github_binding_set: true,
+            gh_account_set: true,
+        },
+        deliverables: DeliverableStatusCounts {
+            proposed: 0,
+            in_progress: 1,
+            blocked: 0,
+            complete: 0,
+            delivered: 0,
+            shipped: 0,
+            total: 1,
+        },
+        milestones: MilestoneStatusCounts {
+            proposed: 0,
+            in_progress: 0,
+            complete: 0,
+            shipped: 0,
+            total: 0,
+            dangling_deliverable_refs: 0,
+        },
+    }
+}
+
+/// Estimated tokens of a built prompt (system + user), bytes / 4.
+fn prompt_tokens(messages: &[trusty_common::inference::ChatMessage]) -> usize {
+    estimate_tokens(
+        messages
+            .iter()
+            .map(|m| m.content.as_deref().unwrap_or_default().len())
+            .sum(),
+    )
+}
+
+/// Why: #13624 — a large portfolio overflowed the model context; the prompt must
+/// fit the budget and say how many projects it dropped. Pre-fix code serialized
+/// every project as pretty JSON (~600 bytes each, ~1.2 MB for 2,000) with no
+/// note line, so both assertions fail there.
+/// Test: itself.
+#[test]
+fn an_oversize_portfolio_fits_the_budget_with_a_dropped_line_13624() {
+    let projects = (0..2000)
+        .map(|i| project(&format!("p{i:04}"), 1, Some(i)))
+        .collect();
+    let status = rollup_of(projects);
+    let messages = build_digest_messages("portfolio", &status, 32_000);
+    assert!(prompt_tokens(&messages) <= 32_000, "over budget");
+    let user = messages[1].content.as_deref().unwrap_or_default();
+    assert!(
+        user.contains("active project(s) dropped"),
+        "must state the dropped count"
+    );
+    assert!(user.contains("\"project_count\":2000"), "totals cover all");
+}
+
+/// Why: #13624 ruling — idle projects shrink to a count before any active
+/// project is dropped, and the oldest active project is dropped first.
+/// Test: itself.
+#[test]
+fn idle_projects_collapse_before_the_oldest_active_is_dropped_13624() {
+    let mut projects: Vec<_> = (0..40)
+        .map(|i| project(&format!("idle{i:02}"), 0, Some(10_000)))
+        .collect();
+    projects.push(project("newest", 2, Some(1)));
+    projects.push(project("middle", 2, Some(100)));
+    projects.push(project("oldest", 2, Some(1000)));
+    let status = rollup_of(projects);
+    // A long scope label makes the per-project sizes small next to the base.
+    let scope = "x".repeat(4000);
+    let full_tokens = prompt_tokens(&build_digest_messages(&scope, &status, 1_000_000));
+    let base = prompt_tokens(&build_digest_messages(
+        &scope,
+        &rollup_of(vec![]),
+        1_000_000,
+    ));
+    let p_bytes = serde_json::to_string(&project("oldest", 2, Some(1000)))
+        .expect("serializes")
+        .len();
+    assert!(
+        p_bytes > 340,
+        "fixture must outweigh the note line: {p_bytes}"
+    );
+
+    // Room for the three active projects but not for 40 idle ones.
+    let budget = base + (3 * p_bytes + 200) / 4;
+    assert!(budget < full_tokens);
+    let messages = build_digest_messages(&scope, &status, budget);
+    assert!(prompt_tokens(&messages) <= budget);
+    let user = messages[1].content.as_deref().unwrap_or_default();
+    assert!(user.contains("\"idle_projects\":{\"count\":40}"), "{user}");
+    assert!(!user.contains("idle00"), "idle projects are counts only");
+    assert!(
+        user.contains("\"oldest\"") && !user.contains("dropped"),
+        "{user}"
+    );
+
+    // Room for two: exactly the oldest active project goes.
+    let tighter_budget = base + (2 * p_bytes + 400) / 4;
+    let tighter = build_digest_messages(&scope, &status, tighter_budget);
+    assert!(prompt_tokens(&tighter) <= tighter_budget);
+    let user = tighter[1].content.as_deref().unwrap_or_default();
+    assert!(user.contains("Note: 1 active project(s) dropped"), "{user}");
+    assert!(!user.contains("\"oldest\""), "oldest dropped first: {user}");
+    assert!(user.contains("\"newest\"") && user.contains("\"middle\""));
+}
+
+/// Why: #13624 — an in-budget snapshot is the compact status JSON, unchanged.
+/// Test: itself.
+#[test]
+fn an_in_budget_snapshot_is_the_compact_status_13624() {
+    let status = rollup_of(vec![project("alpha", 0, None), project("beta", 1, Some(5))]);
+    let messages = build_digest_messages("portfolio", &status, 32_000);
+    let user = messages[1].content.as_deref().unwrap_or_default();
+    let compact = serde_json::to_string(&status).expect("serializes");
+    assert!(user.ends_with(&compact), "{user}");
+    assert!(!user.contains("idle_projects"));
+}
+
+/// Why: #13624 — a non-default `[manager] digest_prompt_budget_tokens` in the
+/// daemon config is read by the manager state that the digest uses.
+/// Test: itself.
+#[test]
+fn a_configured_digest_budget_is_honoured_13624() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[manager]\ndigest_prompt_budget_tokens = 2000\n",
+    )
+    .expect("write config");
+    let state = super::super::state::ManagerState::provision(
+        dir.path(),
+        crate::daemon::state::PalaceAccess::Writer,
+    );
+    assert_eq!(state.digest_prompt_budget_tokens(), 2000);
+    let projects = (0..200)
+        .map(|i| project(&format!("p{i:03}"), 1, Some(i)))
+        .collect();
+    let messages = build_digest_messages(
+        "portfolio",
+        &rollup_of(projects),
+        state.digest_prompt_budget_tokens(),
+    );
+    assert!(prompt_tokens(&messages) <= 2000);
+}
+
+/// Why: #13624 critic round — a budget below the fixed-text size is used
+/// exactly, never raised to a floor; the snapshot is cut to fit.
+/// Test: itself.
+#[test]
+fn a_sub_floor_budget_is_used_exactly_with_a_warning_13624() {
+    let projects = (0..50)
+        .map(|i| project(&format!("p{i:02}"), 1, Some(i)))
+        .collect();
+    let status = rollup_of(projects);
+    let system_only = build_digest_messages("portfolio", &rollup_of(vec![]), 1_000_000)[0]
+        .content
+        .as_deref()
+        .unwrap_or_default()
+        .len();
+    // Above the system prompt, below system + totals: the exact budget holds.
+    let budget = estimate_tokens(system_only) + 20;
+    let messages = build_digest_messages("portfolio", &status, budget);
+    assert!(
+        prompt_tokens(&messages) <= budget,
+        "budget {budget} not met"
+    );
+    // Below the system prompt alone: the user message is empty.
+    let messages = build_digest_messages("portfolio", &status, 10);
+    assert_eq!(messages[1].content.as_deref().unwrap_or_default(), "");
+}
+
+/// Prompt token estimates each request carried, recorded by [`ScriptedAdapter`].
+type SeenPromptTokens = Arc<std::sync::Mutex<Vec<usize>>>;
+
+/// A stub adapter that records each prompt's size, then answers or fails.
+///
+/// Why: #13624 AC3/AC4 need the whole `digest_op` path with a provider that
+/// either writes a narrative or refuses the call.
+/// What: `fail: false` answers a fixed narrative; `fail: true` returns
+/// [`InferenceError::Transport`], as an overflowing context would surface.
+/// Test: `a_200_project_portfolio_gets_an_llm_digest_13624`,
+/// `a_failed_digest_call_logs_the_prompt_size_13624`.
+struct ScriptedAdapter {
+    fail: bool,
+    seen: SeenPromptTokens,
+}
+
+#[async_trait]
+impl InferenceAdapter for ScriptedAdapter {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn capabilities(&self) -> &ProviderCapabilities {
+        capabilities(ProviderId::OpenAI)
+    }
+
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(prompt_tokens(&request.messages));
+        if self.fail {
+            return Err(InferenceError::Transport("context overflow".to_string()));
+        }
+        let body = serde_json::json!({
+            "id": "gen-synthetic",
+            "model": "test/scripted",
+            "choices": [{
+                "message": { "role": "assistant", "content": "synthetic digest" },
+                "finish_reason": "stop"
+            }],
+            "usage": {}
+        });
+        Ok(serde_json::from_value(body).expect("synthetic response parses"))
+    }
+}
+
+/// A hermetic state with `count` registered projects and a [`ScriptedAdapter`].
+async fn portfolio_state(
+    count: usize,
+    fail: bool,
+) -> (Arc<DaemonState>, tempfile::TempDir, SeenPromptTokens) {
+    let dir = tempfile::tempdir().expect("temp dir for hermetic DaemonState");
+    let state = Arc::new(DaemonState::with_paths(&FrameworkPaths::under(dir.path())));
+    let registry = state.project_registry().await;
+    for i in 0..count {
+        let name = format!("tm-example-{i:03}");
+        let project = serde_json::from_value(serde_json::json!({
+            "name": name,
+            "repo_url": format!("https://github.com/example/{name}"),
+            "default_branch": "main",
+        }))
+        .expect("project fixture parses");
+        registry.register(project).await.expect("register");
+    }
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let adapter: Arc<dyn InferenceAdapter> = Arc::new(ScriptedAdapter {
+        fail,
+        seen: Arc::clone(&seen),
+    });
+    state
+        .manager_state()
+        .inference()
+        .set_adapter(adapter, "test/scripted");
+    (state, dir, seen)
+}
+
+/// #13624 AC3: a 200-project portfolio stays in budget and gets an LLM digest.
+/// Why: the budget tests only measure the prompt; this one drives `digest_op`
+/// end to end, so a cap that broke the call would show as a fallback.
+/// Test: itself.
+#[tokio::test]
+async fn a_200_project_portfolio_gets_an_llm_digest_13624() {
+    let (state, _dir, seen) = portfolio_state(200, false).await;
+    let budget = state.manager_state().digest_prompt_budget_tokens();
+
+    let outcome = digest_op(&state, DigestQuery { scope: None })
+        .await
+        .expect("digest");
+
+    assert!(
+        matches!(outcome, DigestOutcome::Generated(_)),
+        "{outcome:?}"
+    );
+    let body = outcome.into_body();
+    assert_eq!(body.generated_by, "llm");
+    assert_eq!(body.narrative, "synthetic digest");
+    assert_eq!(body.status.projects.len(), 200, "snapshot covers all 200");
+    let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert_eq!(seen.len(), 1, "exactly one call");
+    assert!(seen[0] <= budget, "prompt {} > budget {budget}", seen[0]);
+}
+
+/// #13624 AC4: a failed call logs the prompt size and budget it sent.
+/// Why: pre-fix the warn carried only the error text, so a context overflow
+/// read the same as any other provider failure.
+/// What: captures events with the `LogBufferLayer` pattern used above.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_failed_digest_call_logs_the_prompt_size_13624() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    crate::test_support::enable_event_capture();
+    let (state, _dir, seen) = portfolio_state(3, true).await;
+    let budget = state.manager_state().digest_prompt_budget_tokens();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+
+    let outcome = digest_op(&state, DigestQuery { scope: None })
+        .with_subscriber(subscriber)
+        .await
+        .expect("a failed call is a degrade, never an error");
+
+    assert!(matches!(outcome, DigestOutcome::Failed(_)), "{outcome:?}");
+    let sent = seen.lock().unwrap_or_else(|p| p.into_inner())[0];
+    let lines = buffer.tail(64);
+    let line = lines
+        .iter()
+        .find(|l| l.contains("WARN") && l.contains("inference call failed"))
+        .unwrap_or_else(|| panic!("no failure warn: {lines:#?}"));
+    assert!(line.contains("context overflow"), "{line}");
+    assert!(
+        line.contains(&format!("prompt_tokens_est={sent}")),
+        "{line}"
+    );
+    assert!(line.contains(&format!("budget_tokens={budget}")), "{line}");
+    assert!(line.contains("prompt_bytes="), "{line}");
 }
