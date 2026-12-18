@@ -1,0 +1,2 @@
+Security
+- A bound `memory_recall_deep` now returns only hits whose `palace_id` is the assistant's own palace; a hit from another palace, or with no string `palace_id`, is dropped and counted in a warn log line without its content, and a result with no `results` array is an error. This holds with cross-palace reads enabled too: a deep recall naming another palace returns no hits. `memory_recall_all` is unchanged (Refs #13549).

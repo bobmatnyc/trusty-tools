@@ -6,8 +6,10 @@
 //! ask-side check on it, so a foreign drawer never reaches the assistant.
 //! What: [`is_hit_list`] says which reads return recall hits; [`keep_own`]
 //! keeps the hits whose `palace_id` is the own palace and drops every other,
-//! failing closed on a result it cannot read.
-//! Test: `super::tests::memory_read_tests` — the #13523 tests.
+//! failing closed on a result it cannot read. #13549: [`own_page`] applies the
+//! same filter to a bound `memory_recall_deep` (`tools::assistant_memory`).
+//! Test: `super::tests::memory_read_tests` — the #13523 tests; `tests` — the
+//! #13549 tests.
 
 use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
@@ -70,6 +72,33 @@ pub(crate) struct Dropped {
 pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'static str> {
     let mut page: Value =
         serde_json::from_str(text).map_err(|_| "refused: the recall result is not JSON")?;
+    let dropped = filter_page(own, &mut page)?;
+    Ok((page.to_string(), dropped))
+}
+
+/// `page`, a recall result of the bound memory tool `tool`, with own hits only.
+///
+/// Why: #13549 — the bound deep recall returned every hit the daemon sent.
+/// What: [`keep_own`]'s filter on a parsed page. The dropped counts, never
+/// hit content, are logged at warn; a page it cannot read is an error that
+/// carries none of its text.
+/// Test: `tests::a_bound_deep_recall_returns_only_own_palace_hits`,
+/// `tests::a_bound_deep_recall_without_a_hits_array_is_an_error`.
+pub(crate) fn own_page(tool: &str, own: &str, mut page: Value) -> anyhow::Result<Value> {
+    let dropped = filter_page(own, &mut page).map_err(anyhow::Error::msg)?;
+    if dropped != Dropped::default() {
+        tracing::warn!(
+            tool = %tool,
+            foreign = dropped.foreign,
+            unattributed = dropped.unattributed,
+            "#13549: bound memory recall dropped hits not from the own palace"
+        );
+    }
+    Ok(page)
+}
+
+/// Drop every hit of `page` that is not from `own`; see [`keep_own`].
+fn filter_page(own: &str, page: &mut Value) -> Result<Dropped, &'static str> {
     let map = page
         .as_object_mut()
         .ok_or("refused: the recall result is not a JSON object")?;
@@ -106,7 +135,7 @@ pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'sta
             .and_then(Value::as_array)
             .is_some_and(|h| h.iter().all(|h| h["palace_id"] == own))
     );
-    Ok((page.to_string(), dropped))
+    Ok(dropped)
 }
 
 // #13549: kept out of `ask/tests/` so it adds no line to that module's list.
