@@ -1,3 +1,0 @@
-Added
-
-- `tctl stack doctor` reports the trusty-browser broker under a new `brokers` key, with a connect probe of `~/.trusty/browser/operator.sock`. The broker is not a daemon member: it gets no HTTP probe, no lifecycle control and no `tctl up` entry, and the daemon `members` table is unchanged. A missing binary (`not_installed`), a binary whose `trusty-browser install-service` never ran (`not_configured`) and a non-macOS host (`n/a`) leave the verdict alone; a configured broker that refuses the connect reads `down` and degrades the verdict like any `down` member. `tctl stack doctor trusty-browser` shows the broker row alone (Refs #13675).
