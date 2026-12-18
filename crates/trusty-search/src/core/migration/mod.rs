@@ -412,13 +412,10 @@ pub fn spawn_index_migrations(state: &crate::service::SearchAppState) {
 /// Spawn the detached migration task for one index (#143, #8085).
 ///
 /// Why: a corpus re-opened in process (#8085) missed the boot-time run, whose
-/// schema-version write failed for lack of a corpus. An index loaded after
-/// boot from the cold store missed it too (#12402).
+/// schema-version write failed for lack of a corpus.
 /// What: the per-index body of [`spawn_index_migrations`]; honours
-/// `TRUSTY_DISABLE_MIGRATIONS=1`. Also called by
-/// `service::lazy_restore::restore_index_on_demand`.
-/// Test: `a_reopen_reruns_a_schema_chain_that_failed_for_lack_of_a_corpus`,
-/// `a_lazily_loaded_cold_index_runs_its_schema_chain`.
+/// `TRUSTY_DISABLE_MIGRATIONS=1`.
+/// Test: `a_reopen_reruns_a_schema_chain_that_failed_for_lack_of_a_corpus`.
 pub(crate) fn spawn_one_index_migration(
     handle: std::sync::Arc<IndexHandle>,
     reg: std::sync::Arc<MigrationRegistry>,

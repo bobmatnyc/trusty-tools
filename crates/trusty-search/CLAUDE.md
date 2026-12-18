@@ -1468,9 +1468,6 @@ On daemon startup (after `restore_indexes`), the framework:
 4. Runs per-index migrations in background `tokio::spawn` tasks — the daemon
    continues serving queries while migration runs.
 
-An index parked in the cold store at boot (warm-boot age gate, residency cap)
-runs the same chain, detached, when a request loads it (#12402).
-
 Set `TRUSTY_DISABLE_MIGRATIONS=1` to skip auto-migrations.
 
 ### Adding a new migration

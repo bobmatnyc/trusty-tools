@@ -13,8 +13,3 @@ Fixed
   schema 5, and the next start resumes the pass. The pass holds the index's reindex permit while it runs. Out of
   scope: rows of a renamed symbol are not candidates; `reindex --force`
   removes them (Refs #12402).
-- An index the daemon parked cold at start (warm-boot age gate or residency
-  cap) now runs its schema migrations when a request loads it. Before, the
-  chain ran only over the indexes loaded at start, so such an index served at
-  its old schema with no `migration_error` and no `migration_waiting`
-  (Refs #12402).
