@@ -83,6 +83,11 @@ path = "tests/logging_e2e.rs"
 name = "mcp_search_index_env_12813"
 path = "tests/mcp_search_index_env_12813.rs"
 
+# #13775: re-execs its own binary with `--exact <test>`.
+[[test]]
+name = "bash_sandbox_acceptance"
+path = "tests/bash_sandbox_acceptance.rs"
+
 [dependencies]
 # Core error handling and async runtime
 anyhow = { workspace = true }

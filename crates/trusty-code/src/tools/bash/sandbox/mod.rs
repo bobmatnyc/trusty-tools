@@ -124,6 +124,8 @@ impl Sandbox {
 /// - A command can ask a service outside the sandbox to write for it.
 /// - On Linux, changing the permissions, ownership, attributes or timestamps of
 ///   files outside is not blocked.
+/// - A command that moves to its own session survives a timeout. It stays
+///   confined.
 ///
 /// Why: gives an agent a shell that cannot damage files outside its project.
 /// What: one value serves one run. `new` creates the run's temp directory,
