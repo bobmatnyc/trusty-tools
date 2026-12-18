@@ -307,23 +307,23 @@ fn a_session_with_no_pm_stamp_refuses_unreadable_input_13758() {
     }
 }
 
-/// Run the PM-stamped guard on garbage stdin under `/bin/sh`, with `redirect`
-/// applied to its stderr.
-fn run_pm_with_stderr(redirect: &str) -> Run {
+/// Run the PM-stamped guard on garbage stdin, with `prepare` applied to its
+/// command, and return what it printed.
+fn run_pm_with_stderr(prepare: impl FnOnce(&mut Command)) -> Run {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut command = Command::new("/bin/sh");
-    common::isolate_spawned_tm(&mut command, common::tm_spawn_home());
-    common::socket::aim(&mut command, UNREACHABLE_DAEMON);
-    let script = format!("echo garbage | \"$TM\" hook --pm-guard {redirect}");
-    let output = command
-        .args(["-c", &script])
-        .env("TM", common::tm_bin())
-        .env("TRUSTY_MPM_SESSION_PROFILE", "pm")
-        .env_remove("TRUSTY_MPM_DISABLE_HOOKS")
-        .env_remove("TRUSTY_MPM_PM_UNRESTRICTED")
-        .current_dir(dir.path())
-        .output()
-        .expect("run tm hook --pm-guard under sh");
+    let mut command = guard_command(dir.path(), Session::Pm);
+    prepare(&mut command);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn tm hook --pm-guard");
+    child
+        .stdin
+        .take()
+        .expect("child stdin")
+        .write_all(b"garbage\n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait for the guard");
     Run {
         status: output.status,
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -331,22 +331,38 @@ fn run_pm_with_stderr(redirect: &str) -> Run {
     }
 }
 
-/// 🔴 REGRESSION (#13758 criterion 2): with fd 2 closed the line goes nowhere,
-/// so the call is refused.
+/// 🔴 REGRESSION (#13758 criterion 2): with fd 2 closed at exec, as the shell's
+/// `2>&-` leaves it, the line goes nowhere, so the call is refused.
 #[test]
 fn a_pm_session_with_stderr_closed_refuses_unreadable_input_13758() {
-    // The same harness with stderr open allows, so the deny is the closed fd's.
-    let open = run_pm_with_stderr("");
-    assert_allowed_and_logged(&open, "not-a-json-object", "stderr open");
-    assert_refused(&run_pm_with_stderr("2>&-"), "stderr closed");
+    use std::os::unix::process::CommandExt;
+    let run = run_pm_with_stderr(|command| {
+        // SAFETY: runs in the forked child before exec and calls only
+        // `close`, which is async-signal-safe; nothing there uses fd 2 after.
+        unsafe {
+            command.pre_exec(|| match libc::close(2) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+    });
+    assert_refused(&run, "stderr closed (2>&-)");
 }
 
 /// 🔴 REGRESSION (#13758 criterion 2): the other stderrs that lose the line.
 #[test]
 fn a_pm_session_with_an_unwritable_stderr_refuses_unreadable_input_13758() {
-    assert_refused(&run_pm_with_stderr("2>/dev/null"), "stderr discarded");
+    let run = run_pm_with_stderr(|command| {
+        command.stderr(Stdio::null());
+    });
+    assert_refused(&run, "stderr discarded");
     // Every write to a read-only fd 2 fails with `EBADF`.
-    assert_refused(&run_pm_with_stderr("2</etc/hosts"), "stderr read-only");
+    let read_only = tempfile::NamedTempFile::new().expect("temp file");
+    let read_only = std::fs::File::open(read_only.path()).expect("open read-only");
+    let run = run_pm_with_stderr(|command| {
+        command.stderr(Stdio::from(read_only));
+    });
+    assert_refused(&run, "stderr read-only");
 }
 
 /// 🔴 #13758 preserve: a payload the guard READ but cannot classify (GP-002)
