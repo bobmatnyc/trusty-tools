@@ -60,7 +60,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --resolve <key> [--note <text…>]\n                        Mark a handoff dealt with; it is no longer listed as open\n  ",
     env!("TA_BIN_NAME"),
-    " handoff <instance> --status|--result <key>\n                        Show a handoff's state or output; starts no run\n                        --result exits 0 result, 1 unknown key, 3 no result,\n                        4 state unavailable\n  ",
+    " handoff <instance> --status|--result <key>\n                        Show a handoff's state or output; starts no run\n                        --result exits 0 result, 1 unknown key, 3 no result,\n                        4 state unavailable; --status exits 0, 1 or 4\n  ",
     env!("TA_BIN_NAME"),
     " stop <instance> [--confirm <nonce>]\n                        Stop an instance for good (two steps; no resume verb)\n  ",
     env!("TA_BIN_NAME"),

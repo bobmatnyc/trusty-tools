@@ -329,11 +329,11 @@ pub const EXIT_NO_RESULT: u8 = 3;
 pub struct NoResult;
 
 /// The process exit status of a `--result` that printed `state unavailable`
-/// (#13648).
+/// (#13648), or (#13604) a `--status` whose target could not be read.
 pub const EXIT_STATE_UNAVAILABLE: u8 = 4;
 
 /// `--result` printed `state unavailable: …`: the target could not be read,
-/// so no result can be claimed (#13648).
+/// so no result can be claimed (#13648); #13604: `--status` the same.
 #[derive(Debug, thiserror::Error)]
 #[error("state unavailable: the handoff's target could not be read")]
 pub struct StateUnavailable;
@@ -537,9 +537,10 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// #12797: a `--result` that printed no result returns [`NoResult`], which
 /// the binary maps to exit status [`EXIT_NO_RESULT`]; #13648: one that
 /// printed `state unavailable` returns [`StateUnavailable`], mapped to
-/// [`EXIT_STATE_UNAVAILABLE`]. `--status <key>` exits 0; `--status
-/// --session <id>` whose state could not be read prints its JSON line and
-/// returns [`StateUnavailable`] too (#13648).
+/// [`EXIT_STATE_UNAVAILABLE`]. A `--status` whose target state could not be
+/// read prints its JSON line and returns [`StateUnavailable`] too: by
+/// `--session <id>` (#13648) and, #13604, by key. An unreadable ledger is an
+/// error, exit 1.
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
 /// `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
 /// `handoff_status_of_an_unreadable_session_exits_4`,
@@ -555,11 +556,9 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
     match args.mode {
         StatusMode::Status => {
             println!("{}", escaped_json(&report)?);
-            // #13648: a session id has no ledger state to fall back on, so an
-            // unreadable target claims nothing; `--status <key>` exits 0.
-            if matches!(args.query, StatusQuery::Session { .. })
-                && report.state_unavailable.is_some()
-            {
+            // #13648: an unreadable target claims nothing. #13604: by key
+            // too; it exited 0 while `--result` exited non-zero.
+            if report.state_unavailable.is_some() {
                 std::io::Write::flush(&mut std::io::stdout())?;
                 return Err(StateUnavailable.into());
             }
