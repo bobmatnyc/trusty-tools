@@ -472,6 +472,51 @@ fn release_yml_summarizer_block_matches_the_installer() {
     );
 }
 
+/// Why (#13712): the installer prints the `ORT_DYLIB_PATH` note from
+/// `load_dynamic`; if release.yml builds a crate's arm64 gnu asset another way,
+/// a host gets a note it does not need or a binary that will not start. The
+/// arm64 gnu leg is load-dynamic for trusty-search only.
+/// What: for each ORT crate, reads its block's `AARCH64_GNU_LOAD_DYNAMIC`,
+/// asserts the pinned per-crate value, and asserts the installer's arm64
+/// choice at glibc 2.39 and unknown reports the same; then asserts the value
+/// reaches the arm64 matrix entry's feature choice.
+/// Test: This is the test.
+#[test]
+fn release_yml_arm64_gnu_load_dynamic_matches_installer() {
+    use super::platform::TARGET_LINUX_ARM64;
+    let yml = release_yml();
+    let rows = [
+        ("trusty-search", "true"),
+        ("trusty-memory", "false"),
+        ("trusty-summarizer", "false"),
+    ];
+    for krate in glibc::ORT_CRATES {
+        assert!(rows.iter().any(|(k, _)| *k == krate), "{krate} needs a row");
+    }
+    for (krate, expected) in rows {
+        let value = ReleaseBlock::of(&yml, krate).value("AARCH64_GNU_LOAD_DYNAMIC");
+        assert_eq!(value, expected, "{krate} arm64 gnu feature choice");
+        assert_eq!(
+            glibc::ARM64_GNU_LOAD_DYNAMIC_CRATES.contains(&krate),
+            expected == "true",
+            "{krate}"
+        );
+        for host in [Some((2, 39)), None] {
+            let choice = glibc::select_asset_suffix(krate, TARGET_LINUX_ARM64, host);
+            assert_eq!(choice.suffix, TARGET_LINUX_ARM64, "{krate} {host:?}");
+            assert_eq!(choice.load_dynamic, expected == "true", "{krate} {host:?}");
+        }
+    }
+    for wiring in [
+        r#"echo "aarch64_gnu_load_dynamic=$AARCH64_GNU_LOAD_DYNAMIC""#,
+        "AARCH64_GNU_LOAD_DYNAMIC: ${{ steps.config.outputs.aarch64_gnu_load_dynamic }}",
+        r#"arm64_gnu_ld = os.environ["AARCH64_GNU_LOAD_DYNAMIC"] == "true""#,
+        r#"native_linux_entry("aarch64-unknown-linux-gnu", use_al2023_features=arm64_gnu_ld)"#,
+    ] {
+        assert!(yml.contains(wiring), "release.yml lacks `{wiring}`");
+    }
+}
+
 /// `.github/workflows/release.yml`, read from the workspace.
 pub(crate) fn release_yml() -> String {
     std::fs::read_to_string(concat!(
@@ -481,11 +526,12 @@ pub(crate) fn release_yml() -> String {
     .expect("read release.yml")
 }
 
-/// One crate's `elif [[ "$CRATE" == "<crate>" ]]` block of release.yml.
+/// One crate's `[el]if [[ "$CRATE" == "<crate>" ]]` block of release.yml.
 ///
 /// Why (#13675): the summarizer and browser drift tests read the same block
 /// shape; one parser keeps them from drifting apart.
-/// What: the text from the crate's `elif` line to the next `elif` or `else`.
+/// What: the text from the crate's `if`/`elif` line to the next `elif` or
+/// `else` (#13712: trusty-search's block is the chain's first, an `if`).
 pub(crate) struct ReleaseBlock<'a> {
     krate: &'a str,
     text: &'a str,
@@ -495,7 +541,7 @@ impl<'a> ReleaseBlock<'a> {
     /// The block for `krate`; panics, naming it, when release.yml has none.
     pub(crate) fn of(yml: &'a str, krate: &'a str) -> Self {
         let start = yml
-            .find(&format!(r#"elif [[ "$CRATE" == "{krate}" ]]; then"#))
+            .find(&format!(r#"if [[ "$CRATE" == "{krate}" ]]; then"#))
             .unwrap_or_else(|| panic!("release.yml has a {krate} block"));
         let block = &yml[start..];
         // The block ends at the next branch of the `if` chain.
