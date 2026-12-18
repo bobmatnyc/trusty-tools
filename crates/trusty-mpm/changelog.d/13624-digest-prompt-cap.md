@@ -1,2 +1,0 @@
-Fixed
-- `tm manager` digest: the prompt sent to the model is now capped at a token budget (default 32,000, estimated as bytes / 4) and the status snapshot is compact JSON. Over budget, idle projects are reduced to a count, then the oldest active projects are dropped, and the prompt states how many were dropped. Set `[manager] digest_prompt_budget_tokens` in the daemon config to change the budget ([#13624](https://github.com/bobmatnyc/trusty-tools/issues/13624))
