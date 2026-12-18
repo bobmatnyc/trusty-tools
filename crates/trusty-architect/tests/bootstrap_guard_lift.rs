@@ -108,13 +108,17 @@ fn lifted_fresh(root: &str) -> String {
 
 /// Why: Dca A, the lift is the owner's choice and never the default (#13749).
 /// What: a fresh `init` with no opt-in, and with `ARCHITECT_GUARD_LIFT` set to
-/// anything but `1`, writes the statusLine only: no `env`, no key; doctor says off.
+/// anything but exactly `1` (empty, `0`, `true`, `yes`), writes the statusLine
+/// only: no `env`, no key; doctor says off. An opt-in read as "any non-empty
+/// value" fails on `0`, `true` and `yes`.
 /// Test: this test.
 #[test]
 fn init_without_the_opt_in_writes_no_guard_lift() {
     for env in [
         &[][..],
+        &[("ARCHITECT_GUARD_LIFT", "")][..],
         &[("ARCHITECT_GUARD_LIFT", "0")][..],
+        &[("ARCHITECT_GUARD_LIFT", "true")][..],
         &[("ARCHITECT_GUARD_LIFT", "yes")][..],
     ] {
         let wd = World::new(env);
@@ -255,29 +259,50 @@ fn doctor_reports_the_guard_lift_as_info() {
     }
 }
 
-/// Why: `--guard-lift` is a second flag, so `--start` must still start in either order (#13749).
-/// What: `init --guard-lift --start` with tmux and poller stand-ins lifts the
-/// guard and runs the poller start; exit 0.
+/// Why: init takes two flags in any order and ignores other arguments, so
+/// `--start` starts wherever it stands (#13749, departure in `crate::bootstrap`).
+/// What: with tmux and poller stand-ins, `init <unknown> --start` starts without
+/// lifting; `init --guard-lift --start` and `init --start --guard-lift` both lift
+/// and start; exit 0 each. An init that honours `--start` only as the first
+/// argument fails the first two.
 /// Test: this test.
 #[test]
 fn init_starts_after_the_guard_lift_flag() {
-    let wd = World::new(&[]);
-    for (rel, text) in [
-        (
-            "bin/tmux",
-            "#!/bin/sh\n[ \"$1\" = has-session ] && exit 0\nexit 1\n",
-        ),
-        (
-            "scripts/start-fleet-poll.sh",
-            "#!/bin/sh\necho poll-started\nexit 0\n",
-        ),
-    ] {
-        let p = wd.root.join(rel);
-        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        exec_stub::write_executable(&p, text).expect("write stub");
+    let runs: [(&[&str], bool); 3] = [
+        (&["--other", "--start"], false),
+        (&["--guard-lift", "--start"], true),
+        (&["--start", "--guard-lift"], true),
+    ];
+    for (args, lifts) in runs {
+        let wd = World::new(&[]);
+        for (rel, text) in [
+            (
+                "bin/tmux",
+                "#!/bin/sh\n[ \"$1\" = has-session ] && exit 0\nexit 1\n",
+            ),
+            (
+                "scripts/start-fleet-poll.sh",
+                "#!/bin/sh\necho poll-started\nexit 0\n",
+            ),
+        ] {
+            let p = wd.root.join(rel);
+            std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+            exec_stub::write_executable(&p, text).expect("write stub");
+        }
+        let out = wd.init(args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
+        assert!(
+            out.stdout.contains("poll-started\n"),
+            "{args:?} did not start: {}",
+            out.stdout
+        );
+        let text = wd.settings();
+        if lifts {
+            assert_eq!(text, lifted_fresh(&wd.root.to_string_lossy()), "{args:?}");
+            assert!(out.stdout.contains(LIFTED), "{args:?}: {}", out.stdout);
+        } else {
+            assert!(!text.contains(KEY), "{args:?}: {text}");
+            assert!(out.stdout.contains(OFF), "{args:?}: {}", out.stdout);
+        }
     }
-    let out = wd.init(&["--guard-lift", "--start"]);
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(out.stdout.contains("poll-started\n"), "{}", out.stdout);
-    assert_eq!(wd.settings(), lifted_fresh(&wd.root.to_string_lossy()));
 }
