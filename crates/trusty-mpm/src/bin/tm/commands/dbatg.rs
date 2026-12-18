@@ -10,7 +10,8 @@
 //! A write (`init`, a batch verb) to a store other than this process's own,
 //! known session and launch directory is refused with exit 2 before anything
 //! is sent (LDG-3.6), so the daemon being up or down changes nothing; a read
-//! (`show`) may name any store; its size warning goes to stderr (#12622). A
+//! (`show`) may name any store; its size warning, computed here from the
+//! store and not read from the `{text}` reply, goes to stderr (#12622). A
 //! transport failure (no daemon, or a dropped
 //! response) runs the same body in-process with the same `request_id`, so a
 //! batch the daemon already committed is answered from its log record, never
@@ -28,13 +29,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use trusty_architect::ledger::LedgerError;
 use trusty_architect::ledger::rpc::{
-    BatchRequest, BatchResponse, InitRequest, InitResponse, Op, ShowRequest, StoreRef,
+    BatchRequest, BatchResponse, InitRequest, InitResponse, Op, ShowRequest, StoreRef, TextResponse,
 };
 use trusty_architect::ledger::store::resolve_project;
 use trusty_architect::ledger::writer::{render_ids, render_prune};
 use trusty_common::uds::send_framed_request;
 use trusty_common::uds::server::{CODE_METHOD_NOT_FOUND, JSONRPC_VERSION, RpcResponse};
-use trusty_mpm::core::dbatg::{self, ShowResponse};
+use trusty_mpm::core::dbatg;
 
 use crate::cli::{DbatgArgs, DbatgVerb};
 
@@ -204,12 +205,12 @@ async fn verb(
         }
         DbatgVerb::Show { brief } => {
             let req = ShowRequest { store, brief };
-            let out: ShowResponse = call(&ctx.socket, "mpm.dbatg.show", &req, None, || {
+            let out: TextResponse = call(&ctx.socket, "mpm.dbatg.show", &req, None, || {
                 dbatg::show(&req)
             })
             .await?;
-            // #12622: the size warning is returned for stderr, never added to stdout.
-            warnings.extend(out.warnings);
+            // #12622: the client computes the warning (the reply stays `{text}`), for stderr.
+            warnings.extend(dbatg::show_warnings(&req.store));
             return Ok(out.text + "\n");
         }
         DbatgVerb::Batch { file } => {

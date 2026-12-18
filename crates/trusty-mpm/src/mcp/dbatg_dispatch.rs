@@ -6,8 +6,8 @@
 //! What: [`try_dispatch`] answers `Some` for `dbatg` only: it removes `op`,
 //! decodes the rest as that method's request (unknown keys refused) and runs
 //! the [`crate::core::dbatg`] body on the blocking pool. An error is the
-//! ledger's message with its exit code. `show` answers `{text, warnings}`
-//! (#12622).
+//! ledger's message with its exit code. `show` answers `{text, warnings}`,
+//! the warning computed here while `mpm.dbatg.show` stays `{text}` (#12622).
 //! Test: `dbatg_tool_writes_and_reads_a_store`, `dbatg_tool_show_carries_size_warnings`.
 
 use serde::Serialize;
@@ -32,8 +32,8 @@ pub async fn try_dispatch(name: &str, args: &Value) -> Option<Result<Value, Stri
     Some(match op.as_deref() {
         Some("init") => run(params, |r| dbatg::init(&r)).await,
         Some("batch") => run(params, |r| dbatg::batch(&r)).await,
-        // #12622: `show`'s reply carries `warnings`, the size line past 8 KB.
-        Some("show") => run(params, |r| dbatg::show(&r)).await,
+        // #12622: the tool, not the daemon reply, adds `warnings` (the size line past 8 KB).
+        Some("show") => run(params, |r| dbatg::show_with_warnings(&r)).await,
         _ => Err("dbatg: `op` must be init, batch or show (exit 2)".into()),
     })
 }
