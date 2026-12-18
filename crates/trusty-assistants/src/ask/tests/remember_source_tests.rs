@@ -193,7 +193,7 @@ async fn a_bare_yes_refusal_asks_the_owner_to_restate() {
     }
 }
 
-/// #13543 owner ruling (soften the yes rule): a bare "yes" to the reply's
+/// #13543: a bare "yes" to the reply's
 /// offer to save confirms that pending save. The saved text is the owner's
 /// words the offer was about, never the word "yes".
 #[tokio::test]
@@ -764,7 +764,7 @@ async fn a_yes_to_an_offer_never_saves_a_fact_only_a_tool_result_holds() {
     assert!(results.iter().any(|r| saved(r)), "{results:?}");
 }
 
-/// #13543 owner ruling (2026-12-18): a bare yes to an offer built only from a
+/// #13543: a bare yes to an offer built only from a
 /// tool result stores nothing, forgets nothing, and the refusal tells the
 /// model to ask the owner to restate the fact.
 #[cfg(unix)]
@@ -787,7 +787,7 @@ async fn a_yes_to_a_tool_sourced_offer_saves_nothing_and_asks_to_restate() {
     );
 }
 
-/// #13543 owner ruling (2026-12-18): a bare yes to an offer about the owner's
+/// #13543: a bare yes to an offer about the owner's
 /// words stores exactly those words, once. An older logged request and the
 /// yes itself are not the pending offer's words, so neither is stored.
 #[tokio::test]

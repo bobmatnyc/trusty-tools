@@ -148,8 +148,7 @@ fn mail_record() -> ToolCallRecord {
 /// current text, no pending save) a save is refused as a restate, though a
 /// tool result of the turn holds the fact; with current text that lacks the
 /// fact it is refused as unquoted. A pending save whose words lack the fact
-/// (an offer built from a tool result) is refused as a restate (#13543 owner
-/// ruling 2026-12-18).
+/// (an offer built from a tool result) is refused as a restate (#13543).
 #[test]
 fn a_save_with_no_owner_words_is_refused_whatever_a_tool_returned() {
     let calls = [mail_record()];

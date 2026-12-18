@@ -109,8 +109,8 @@ pub(super) fn check(
     if args.get("context").is_some() || args.get("content").is_some() {
         return Err(Refused::quoted("a save takes `text` only, not context"));
     }
-    // #13543: a bare yes confirms the pending save (owner ruling: soften the
-    // yes rule); with no pending save it has no words to quote.
+    // #13543: a bare yes confirms the pending save; with no pending save it
+    // has no words to quote.
     let owner = turn
         .current_text()
         .map(owner_part)
@@ -130,8 +130,8 @@ pub(super) fn check(
             "a save saves the owner's words, never the approval word",
         ));
     }
-    // #13543 owner ruling 2026-12-18: words the pending offer's owner message lacks
-    // (an offer built from a tool result) are the owner's to restate.
+    // #13543: words the pending offer's owner message lacks (an offer built
+    // from a tool result) are the owner's to restate.
     let pending_path = turn.current_text().is_none();
     quoted_from_owner(owner, text).map_err(|why| {
         if pending_path {
@@ -147,7 +147,7 @@ pub(super) fn check(
 /// The owner's words a bare yes in `turn` confirms a save of, when a save is
 /// pending.
 ///
-/// Why: #13543 owner ruling — "yes" to "Shall I remember that?" must save
+/// Why: #13543: "yes" to "Shall I remember that?" must save
 /// the fact, not the word "yes"; a yes to anything else saves nothing.
 /// What: `turn`'s owner message is an approval word ([`is_approval_word`],
 /// the [`super::owner_turns::is_yes`] grammar) and the thread's last logged
