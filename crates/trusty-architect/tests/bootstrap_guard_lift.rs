@@ -17,6 +17,9 @@ const KEY: &str = "TRUSTY_MPM_PM_UNRESTRICTED";
 const LIFTED: &str = "INFO     guard lift: lifted (owner choice; scripts/init.sh --guard-lift)\n";
 const OFF: &str = "INFO     guard lift: off\n";
 
+/// Extra environment variables for one case, as `(name, value)` pairs.
+type Env<'a> = &'a [(&'a str, &'a str)];
+
 struct World {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -144,7 +147,7 @@ fn init_without_the_opt_in_writes_no_guard_lift() {
 /// Test: this test.
 #[test]
 fn init_lifts_the_guard_on_the_opt_in() {
-    let runs: [(&[&str], &[(&str, &str)]); 3] = [
+    let runs: [(&[&str], Env); 3] = [
         (&["--guard-lift"], &[]),
         (&["--other", "--guard-lift"], &[]),
         (&[], &[("ARCHITECT_GUARD_LIFT", "1")]),
