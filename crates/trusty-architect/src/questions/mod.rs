@@ -87,6 +87,16 @@ pub enum Socket {
     Path(PathBuf),
 }
 
+/// A session name as tmux 3.6 stores it: `:` and `.` become `_`.
+///
+/// Why: tmux 3.7 keeps them, and splits a `-t` target at the first `:`, so a
+/// raw name cannot be targeted (#13643). One spelling for create and target
+/// gives the same stored name on both versions.
+/// Test: `exact_target_maps_colon_and_dot_to_underscore_13643`.
+fn tmux_session_name(name: &str) -> String {
+    name.replace([':', '.'], "_")
+}
+
 /// An exact tmux target: `=<session>` or `=<session>:` (its active window).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExactTarget(String);
@@ -94,12 +104,14 @@ pub(crate) struct ExactTarget(String);
 impl ExactTarget {
     /// `=<name>`: the session named exactly `name` (#8443).
     pub(crate) fn session(name: &str) -> Self {
-        Self(format!("={name}"))
+        // #13643: a `:` or `.` in the name would split the target.
+        Self(format!("={}", tmux_session_name(name)))
     }
 
     /// `=<name>:`: the active window of that session.
     pub(crate) fn active_window(name: &str) -> Self {
-        Self(format!("={name}:"))
+        // #13643: a `:` or `.` in the name would split the target.
+        Self(format!("={}:", tmux_session_name(name)))
     }
 
     /// The `-t` value.
@@ -249,7 +261,9 @@ impl TmuxCli {
         command: &str,
     ) -> Result<(), QuestionsError> {
         let dir = dir.to_string_lossy();
-        let args = ["new-session", "-d", "-s", session, "-c", &dir, "-e", env];
+        // #13643: create under the name ExactTarget targets.
+        let session = tmux_session_name(session);
+        let args = ["new-session", "-d", "-s", &session, "-c", &dir, "-e", env];
         let (code, _) = self.call(&[&args[..], &[command]].concat())?;
         if code != 0 {
             return Err(QuestionsError::Tmux {
