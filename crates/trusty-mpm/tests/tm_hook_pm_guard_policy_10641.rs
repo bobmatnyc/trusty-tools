@@ -227,11 +227,18 @@ fn the_delegation_budget_binds_a_pm_only() {
 #[test]
 fn a_malformed_payload_denies_naming_its_policy() {
     // #7975 arms, fail-closed before #10641; the deny now names GP-001 / GP-002.
+    // #13758: GP-001 refuses only in the Architect's session.
+    let architect = session(Role::ArchitectProfile);
+    assert_verdict(
+        verdict(&run_raw(&architect, b"not json")),
+        Some(guard_policy::UNREADABLE_PAYLOAD.rule),
+        "unreadable payload",
+    );
     let s = session(Role::Pm);
     assert_verdict(
         verdict(&run_raw(&s, b"not json")),
-        Some(guard_policy::UNREADABLE_PAYLOAD.rule),
-        "unreadable payload",
+        None,
+        "unreadable payload in a PM session (#13758)",
     );
     assert_verdict(
         verdict(&run_raw(

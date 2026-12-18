@@ -243,8 +243,12 @@ fn an_unreadable_payload_denies_under_each_bypass() {
     let fx = Fixture::new();
     for bypass in BYPASSES.into_iter().flatten() {
         for stdin in ["", "not json", "[1]"] {
-            let out = run(&fx, stdin, &[bypass], None);
+            // #13758: only the Architect's session still refuses GP-001 input.
+            let out = run(&fx, stdin, &[bypass], Some("architect"));
             assert!(out.contains("\"deny\""), "{bypass:?} {stdin:?}: {out}");
+            // #13758: a PM session lets it run, with a log line on stderr.
+            let out = run(&fx, stdin, &[bypass], None);
+            assert_eq!(out.trim(), "", "PM {bypass:?} {stdin:?}");
         }
     }
 }
