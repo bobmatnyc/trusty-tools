@@ -345,6 +345,10 @@ tempfile     = { workspace = true }
 # serial_test: run env-mutating tests serially to prevent env-var races across
 # parallel test threads (used by selector resolve_db_path tests).
 serial_test  = { workspace = true }
+# #13701: `credential-test-sandbox` gives connector tests the shared credential
+# sandbox (#9123). trusty-common is already a normal dependency; the dev edge
+# only turns the test-only feature on.
+trusty-common = { workspace = true, features = ["credential-test-sandbox"] }
 # #9015: `tests/support/content.rs` packs the checkout's prompts into the
 # verified bundle a spawned `trusty-review` reads. Both are already in the graph
 # through trusty-common's `content-resolver`, so no new crate compiles.

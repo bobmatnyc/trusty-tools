@@ -279,37 +279,20 @@ fn status_names_the_connector_or_both_ways_to_configure() {
 
 /// AC1: ambient AWS variables do not make a connector.
 ///
-/// Test: `#[serial_test::serial]` for env isolation; no network.
+/// Test: unkeyed `#[serial_test::serial]` plus `CredentialSandbox` (#9123),
+/// which restores the environment on drop; no network.
 #[test]
 #[serial_test::serial]
 fn ambient_aws_credentials_do_not_count() {
-    let saved: Vec<(&str, Option<String>)> = [
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_PROFILE",
-        "OPENROUTER_API_KEY",
-        "TRUSTY_REVIEW_PROVIDER",
-    ]
-    .into_iter()
-    .map(|k| (k, std::env::var(k).ok()))
-    .collect();
-    unsafe {
-        std::env::set_var("AWS_ACCESS_KEY_ID", "AKIA13701EXAMPLE");
-        std::env::set_var("AWS_SECRET_ACCESS_KEY", "secret-13701");
-        std::env::set_var("AWS_PROFILE", "default");
-        std::env::remove_var("OPENROUTER_API_KEY");
-        std::env::remove_var("TRUSTY_REVIEW_PROVIDER");
-    }
+    let mut sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    sandbox.set("AWS_ACCESS_KEY_ID", "AKIA13701EXAMPLE");
+    sandbox.set("AWS_SECRET_ACCESS_KEY", "secret-13701");
+    sandbox.set("AWS_PROFILE", "default");
+    sandbox.remove("OPENROUTER_API_KEY");
+    sandbox.remove("TRUSTY_REVIEW_PROVIDER");
     let missing = std::path::Path::new("/nonexistent/trusty-review-13701/config.toml");
     let config = super::ReviewConfig::from_env_and_file(Some(missing), None);
-    unsafe {
-        for (k, v) in &saved {
-            match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
-            }
-        }
-    }
+    drop(sandbox);
     assert_eq!(config.connector(), None);
     assert!(config.require_connector(None).is_err());
     assert_eq!(
