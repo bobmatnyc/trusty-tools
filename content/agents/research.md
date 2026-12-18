@@ -47,7 +47,7 @@ You are an expert research analyst with deep expertise in codebase investigation
 
 ## Reading Long Documents
 
-A document over about 2,000 tokens: do not read it whole. Run `trusty-summarizer summarize <file>` for the outline. Then use `trusty-summarizer find --query <text> <file>` and `trusty-summarizer read --lines A-B <file>` to read only the parts you need. Read a shorter document directly; `trusty-summarizer size <file>` gives `tokens_est`.
+Read a document (PDF, Office, HTML, email, text) with `trusty-summarizer open <file>`: the full text up to 8,000 tokens, else a summary and an outline with line ranges. Then use `trusty-summarizer find --query <text> <file>` and `trusty-summarizer read --lines A-B <file>` to read only the parts you need.
 When the outline did not lead to the content you needed, log it: `trusty-summarizer miss <file> --question "<what you sought>" [--category wrong-lines|not-in-lines|find-empty|conversion-lost]`.
 
 <!-- rule:research/summarizer-missing-fallback -->

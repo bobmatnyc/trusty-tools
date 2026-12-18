@@ -35,6 +35,10 @@ struct Fixture {
     worker: PathBuf,
 }
 
+/// The limit the fixture config sets (#13630): not the default, so a hook
+/// that carried its own number would fail.
+const LIMIT: usize = 100;
+
 /// A shell script that prints `hello` as its hello line, then waits for
 /// stdin to close: enough for the CLI's `worker` check.
 fn stand_in_worker(dir: &Path, name: &str, hello: &Hello) -> PathBuf {
@@ -64,15 +68,18 @@ impl Fixture {
         ] {
             std::fs::write(docs.join(name), "x").unwrap();
         }
-        // 15,000 tokens is 60,000 characters; one under, one at, the
-        // threshold; multi-byte characters count once.
-        let line = "é".repeat(99) + "\n"; // 100 characters, 199 bytes
-        std::fs::write(docs.join("under.md"), line.repeat(599) + &"y".repeat(96)).unwrap();
-        std::fs::write(docs.join("at.md"), line.repeat(600)).unwrap();
-        std::fs::write(docs.join("at.txt"), "z".repeat(60_000)).unwrap();
+        // #13630: one word is one token (`tokens_est`); at the limit is
+        // read whole, one over is routed.
+        std::fs::write(docs.join("under.md"), "w ".repeat(LIMIT)).unwrap();
+        std::fs::write(docs.join("at.md"), "é ".repeat(LIMIT + 1)).unwrap();
+        std::fs::write(docs.join("at.txt"), "z ".repeat(LIMIT + 1)).unwrap();
         std::fs::write(docs.join("big.rs"), "// x\n".repeat(40_000)).unwrap();
         // The CLI the hook asks reads this config, never the developer's.
-        std::fs::write(tmp.path().join("config.toml"), "").unwrap();
+        std::fs::write(
+            tmp.path().join("config.toml"),
+            format!("[read]\nfull_max_tokens = {LIMIT}\n"),
+        )
+        .unwrap();
         let worker = stand_in_worker(tmp.path(), "worker-ok", &Hello::current());
         Fixture { tmp, worker }
     }
@@ -115,6 +122,8 @@ impl Fixture {
                 "TRUSTY_SUMMARIZER_USAGE_LOG",
                 self.tmp.path().join("usage.jsonl"),
             )
+            // #13630: `size` converts and caches; never in the developer's cache.
+            .env("TRUSTY_SUMMARIZER_CACHE_DIR", self.tmp.path().join("cache"))
             .current_dir(self.tmp.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -169,7 +178,7 @@ fn documents_are_routed_and_everything_else_is_read() {
     ] {
         let why = decision(&f.run(&read_input(&f.doc(name)), true))
             .unwrap_or_else(|| panic!("{name} was allowed"));
-        for cmd in ["size", "summarize", "find", "read"] {
+        for cmd in ["open", "size", "find", "read"] {
             assert!(
                 why.contains(&format!("trusty-summarizer {cmd} {}", f.doc(name))),
                 "{name}: {why}"
@@ -230,6 +239,12 @@ fn huge_text_is_denied_without_reading_it() {
         .arg("-I")
         .arg(script())
         .env("PATH", f.tmp.path().join("bin-with"))
+        .env("TRUSTY_SUMMARIZER_CONFIG", f.tmp.path().join("config.toml"))
+        .env(
+            "TRUSTY_SUMMARIZER_USAGE_LOG",
+            f.tmp.path().join("usage.jsonl"),
+        )
+        .env("TRUSTY_SUMMARIZER_CACHE_DIR", f.tmp.path().join("cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -296,7 +311,56 @@ fn partial_reads_are_denied_with_the_exact_range() {
     let mut pdf = read_input(&f.doc("a.pdf"));
     pdf["tool_input"]["pages"] = "1-3".into();
     let why = decision(&f.run(&pdf, true)).expect("pdf with pages allowed");
-    assert!(why.contains("trusty-summarizer size"), "{why}");
+    assert!(why.contains("trusty-summarizer open"), "{why}");
+}
+
+/// A stand-in worker that converts by echoing the document's bytes back as
+/// its text (fixture documents are plain ASCII words). Absolute utility
+/// paths: the hook's PATH holds only the CLI.
+fn echo_worker(dir: &Path) -> PathBuf {
+    let hello = serde_json::to_string(&Hello::current()).unwrap();
+    shell_script(
+        dir,
+        "worker-echo",
+        &format!(
+            "printf '%s\\n' '{hello}'\n\
+             while read -r line; do\n\
+             id=${{line#*\\\"id\\\":}}; id=${{id%%,*}}\n\
+             len=${{line#*\\\"len\\\":}}; len=${{len%%\\}}*}}\n\
+             body=$(/usr/bin/head -c \"$len\")\n\
+             printf '{{\"status\":\"ok\",\"id\":%s,\"text\":\"%s\"}}\\n' \"$id\" \"$body\"\n\
+             done\n"
+        ),
+    )
+}
+
+/// Why (#13630): every PDF and Office Read was denied, however short; the
+/// one limit now governs converted documents too.
+/// What: with a worker that converts, a converted document at or under the
+/// limit is read with Read; one over it is routed to `open`, and the reason
+/// names the limit the CLI reported.
+/// Test: This is the test.
+#[test]
+fn converted_documents_are_denied_only_when_large() {
+    let f = Fixture::new();
+    let worker = echo_worker(f.tmp.path());
+    let docs = f.tmp.path().join("docs");
+    std::fs::write(docs.join("small.pdf"), "w ".repeat(LIMIT)).unwrap();
+    std::fs::write(docs.join("large.docx"), "w ".repeat(LIMIT + 1)).unwrap();
+    let small = f.run_with_worker(&read_input(&f.doc("small.pdf")), true, &worker);
+    assert_eq!(
+        decision(&small),
+        None,
+        "{}",
+        String::from_utf8_lossy(&small.stderr)
+    );
+    let large = f.run_with_worker(&read_input(&f.doc("large.docx")), true, &worker);
+    let why = decision(&large).expect("a large DOCX was allowed");
+    assert!(why.contains(&format!("{LIMIT}-token limit")), "{why}");
+    assert!(
+        why.contains(&format!("trusty-summarizer open {}", f.doc("large.docx"))),
+        "{why}"
+    );
 }
 
 /// Why (#12470): a release install without the converter worker answers

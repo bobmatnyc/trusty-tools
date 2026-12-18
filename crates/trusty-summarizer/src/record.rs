@@ -31,17 +31,8 @@ impl FileRecord {
     }
 }
 
-/// Estimated model tokens for `chars` characters of text: `ceil(chars / 4)`.
-///
-/// Why: the reader decides from a document's token count whether to call
-/// this tool first; no tokenizer is linked, so the count is an estimate.
-/// What: characters / 4, rounded up. Measured against one model's own count
-/// on the measurement set: median error 4.6 %, from -20 % to +33 % per
-/// document (README, "Output fields").
-/// Test: `token_estimate_is_chars_over_four_rounded_up`
-pub fn estimate_tokens(chars: usize) -> usize {
-    chars.div_ceil(4)
-}
+// #13630: the estimate moved to `tokens`, where it counts pieces, not chars / 4.
+pub use crate::tokens::estimate_tokens;
 
 /// A successful result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,20 +206,6 @@ impl StageStats {
     pub fn sent(mut self, chars: usize) -> Self {
         self.chars_in = Some(chars);
         self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn token_estimate_is_chars_over_four_rounded_up() {
-        assert_eq!(estimate_tokens(0), 0);
-        assert_eq!(estimate_tokens(1), 1);
-        assert_eq!(estimate_tokens(4), 1);
-        assert_eq!(estimate_tokens(5), 2);
-        assert_eq!(estimate_tokens(60_000), 15_000);
     }
 }
 

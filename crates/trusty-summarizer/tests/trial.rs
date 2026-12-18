@@ -70,6 +70,11 @@ fn lines(out: &Output) -> Vec<Value> {
         .collect()
 }
 
+/// The CLI's `tokens_est` for `text` (#13630: the library's own estimate).
+fn est(text: &str) -> usize {
+    trusty_summarizer::tokens::estimate_tokens(text)
+}
+
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
@@ -109,7 +114,8 @@ fn size_command_matches_summarize_on_text() {
     assert_eq!(caches, ["miss", "hit", "hit", "disabled"]);
     for (_, r) in &seen {
         assert_eq!(r["text_chars"], chars, "{r}");
-        assert_eq!(r["tokens_est"], chars.div_ceil(4), "{r}");
+        // #13630: the piece estimate, not chars / 4.
+        assert_eq!(r["tokens_est"], est(&text), "{r}");
     }
 
     let out = env.run(&["size", "notes.txt"]);
@@ -119,7 +125,7 @@ fn size_command_matches_summarize_on_text() {
     assert_eq!(s["format"], "text");
     assert_eq!(s["converter"], "direct");
     assert_eq!(s["text_chars"], chars);
-    assert_eq!(s["tokens_est"], chars.div_ceil(4));
+    assert_eq!(s["tokens_est"], est(&text));
     assert_eq!(s["lines"], seen[0].1["lines"]);
 
     let out = env.run(&["size", "notes.txt", "absent.txt"]);
@@ -167,7 +173,10 @@ fn miss_records_the_fields_and_no_document_text() {
     assert_eq!(e["converter"], "direct");
     assert_eq!(e["bytes"], bytes.len() as u64);
     assert_eq!(e["text_chars"], chars);
-    assert_eq!(e["tokens_est"], chars.div_ceil(4));
+    assert_eq!(
+        e["tokens_est"],
+        est(&String::from_utf8(bytes.clone()).unwrap())
+    );
     assert_eq!(e["question"], "Which site is on line 7?");
     assert_eq!(e["note"], "outline pointed at lines 1-3");
     assert_eq!(e["category"], "wrong-lines");
@@ -375,7 +384,7 @@ fn usage_lines_for_each_command_warm_and_no_warm() {
     let env = Env::new();
     let doc = env.path("notes.txt").canonicalize().unwrap();
     let text = std::fs::read_to_string(&doc).unwrap();
-    let tokens = (text.chars().count() as u64).div_ceil(4);
+    let tokens = est(&text);
     for args in [
         &["size", "notes.txt"][..],
         &["summarize", "--no-warm", "notes.txt"],
