@@ -148,55 +148,43 @@ an inline status tag. Source paths are cited where known.
 - *Vision:* Edits on disk update the index without a manual reindex.
 - *Current:* `notify` + `notify-debouncer-mini` (500 ms debounce) drive a watch
   loop per index root (`src/service/watcher.rs`, `watch_loop.rs`). The
-  operating system watches each top-level directory of the root, recursively,
-  except `.claude`, `.git`, `.trusty-search`, `.worktrees`, `.venv`,
-  `__pycache__`, `node_modules` and `target`, which it is never asked about. The root itself
-  is not handed to the operating system: a poll reads its direct entries every
-  2 s (`src/service/split_watcher.rs`, `watch_scope.rs`, #13721). When a
-  root's watch starts and at least one top-level directory is watched, one
-  full reconcile of the root runs: macOS recreates its event stream for each
-  directory added during the start, so edits made then are lost.
-- *Limits:* (a) A change to a file directly in the root, or a new top-level
-  directory, arrives up to 2 s late. (b) When a top-level directory appears or
-  disappears, the watch list changes and macOS recreates its event stream;
-  events in that moment are lost, so a full reconcile of the tree runs after
-  each change. (c) An excluded name below the top level (a `target/` inside a
-  crate) is still delivered by the operating system and dropped afterwards, as
-  before. File-name patterns (`exclude_globs`) do not narrow the operating
-  system's watch list; the indexer applies them to each event after delivery.
-  (d) Each top-level directory added or removed costs one full reconcile of
-  that root. (e) The root-level poll compares modification times at one-second
-  resolution, so two edits to the same root-level file within one second can
-  go unseen until the next change. (f) A re-arm that hangs in the operating
-  system's file-event service stalls that root's root-level poll; it does not
-  block shutdown. (g) A top-level directory whose name is not valid UTF-8 is
-  not watched by the operating system watcher. (h) On Linux the operating
-  system watches a directory by inode: a watched top-level directory that is
-  deleted loses its watch, and one that is renamed keeps its watches, which
-  still report its old name. When the operating system reports such a
-  deletion or rename, or the poll sees a top-level directory appear or
-  disappear, the next root-level poll event rebuilds the root's whole watch
-  list: every watch is removed, the root is listed again, each non-excluded
-  directory is watched, and one full reconcile runs. A renamed directory is
-  then watched under its new name, and a directory renamed out of the root or
-  to an excluded name delivers nothing more. Until that poll event, edits
-  under a renamed directory are reported under its old name; the reconcile
-  corrects the index. The poll event comes when the root's or the
-  directory's modification time moves to a later second, or a top-level
-  entry appears or disappears. If a directory is deleted, or moved out of
-  the root, and recreated under its old name in the same second as both
-  previous modification times, no poll event comes. A directory deleted, or
-  renamed out of the root or to an excluded name, and recreated under its old
-  name is also left waiting when the poll reads the change before the
-  operating system's deletion or rename report is read, which needs that
-  report to be delayed past a poll scan. In both cases the recreated directory stays
-  unwatched, and a renamed-away tree keeps reporting under the old name,
-  until an entry is added to or removed from that directory, or another
-  root-level entry changes, in a later second. A directory that cannot be
-  watched during a rebuild is logged as a warning, the reconcile still runs,
-  and the next poll event for that directory rebuilds again. On macOS no
-  rename report is recorded; a top-level directory that appears, disappears
-  or is deleted changes only its own watch, as before.
+  operating system's watch backend picks how a root is watched, in one place
+  (`watch_mode_for`, #13721, owner ruling 2026-12-18). On macOS (FSEvents)
+  the operating system watches each top-level directory of the root,
+  recursively, except `.claude`, `.git`, `.trusty-search`, `.worktrees`,
+  `.venv`, `__pycache__`, `node_modules` and `target`, which it is never asked
+  about. The root itself is not handed to the operating system: a poll reads
+  its direct entries every 2 s (`src/service/split_watcher.rs`,
+  `watch_scope.rs`). When a root's watch starts and at least one top-level
+  directory is watched, one full reconcile of the root runs: macOS recreates
+  its event stream for each directory added during the start, so edits made
+  then are lost. On Linux (inotify) and every other backend, a root keeps one
+  recursive watch on the root, as before #13721: no per-folder split, no
+  root-level poll, no re-arm and no reconcile when the watch starts. On every
+  platform the watch loop judges excluded directory names relative to the
+  root and also drops events under a nested `.worktrees/`.
+- *Limits:* (a) to (g) apply on macOS only. (a) A change to a file directly in
+  the root, or a new top-level directory, arrives up to 2 s late. (b) When a
+  top-level directory appears or disappears, the watch list changes and macOS
+  recreates its event stream; events in that moment are lost, so a full
+  reconcile of the tree runs after each change. (c) An excluded name below the
+  top level (a `target/` inside a crate) is still delivered by the operating
+  system and dropped afterwards, as before. File-name patterns
+  (`exclude_globs`) do not narrow the operating system's watch list; the
+  indexer applies them to each event after delivery. (d) Each top-level
+  directory added or removed costs one full reconcile of that root. (e) The
+  root-level poll compares modification times at one-second resolution, so
+  two edits to the same root-level file within one second can go unseen until
+  the next change. (f) A re-arm that hangs in the operating system's
+  file-event service stalls that root's root-level poll; it does not block
+  shutdown. (g) A top-level directory whose name is not valid UTF-8 is not
+  watched by the operating system watcher. A top-level directory that is
+  deleted and recreated is watched again by the next root-level poll event,
+  and a reconcile runs; one that cannot be watched is logged as a warning, the
+  reconcile still runs, and the next poll event for it retries. (h) On Linux
+  the operating system still delivers every event under the root, excluded
+  directories included, and the watch loop drops them after delivery, as
+  before #13721.
 - *Gap:* None material.
 
 ### 4.2 Lexical search — BM25 (`src/core/bm25.rs` → `trusty_common::bm25`, `src/service/grep.rs`)

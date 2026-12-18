@@ -9,8 +9,10 @@
 //! background thread; events are translated into [`WatchEvent`] and forwarded
 //! through an `UnboundedSender` so the consumer can `await` them in a tokio
 //! task. The debouncer is held inside the returned struct — dropping it stops
-//! the watcher cleanly. The OS watches only the root's non-excluded top-level
-//! directories; a poll covers the root level (#13721, `service::split_watcher`).
+//! the watcher cleanly. On macOS (FSEvents) the OS watches only the root's
+//! non-excluded top-level directories and a poll covers the root level
+//! (#13721, `service::split_watcher`); every other backend keeps one
+//! recursive OS watch on the root ([`watch_mode_for`]).
 //!
 //! Test: `modified_event_emitted_within_one_second` and
 //! `removed_event_emitted_on_delete` below. Each re-saves a file in a
@@ -20,11 +22,11 @@
 //! (`Flag::Rescan`) handling is covered by
 //! `crate::service::watch_rescan_tests`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use notify::{Event, RecursiveMode, Watcher};
+use notify::{Event, EventHandler, RecommendedWatcher, RecursiveMode, Watcher, WatcherKind};
 use notify_debouncer_mini::{
     new_debouncer_opt, Config as DebouncerConfig, DebounceEventResult, Debouncer,
 };
@@ -124,25 +126,108 @@ pub(crate) fn classify_debounced(path: PathBuf) -> WatchEvent {
     }
 }
 
+/// `notify` watcher that forwards every raw event through [`tag_rescan`] on its
+/// way to the debouncer.
+///
+/// Why: `notify_debouncer_mini` constructs its own watcher via the `T: Watcher`
+/// type parameter of `new_debouncer_opt` and never exposes the raw event
+/// stream, so wrapping the watcher is the only seam at which `Flag::Rescan` can
+/// be read. Delegating to `RecommendedWatcher` keeps exactly one OS watch per
+/// root — a second watcher would double this daemon's FSEvents streams.
+///
+/// What: a newtype over `RecommendedWatcher` whose `new` wraps the debouncer's
+/// own event handler; every other trait method delegates unchanged.
+/// #13721: the [`WatchMode::SingleRecursive`] watcher, as before the split.
+struct RescanTapWatcher {
+    inner: RecommendedWatcher,
+}
+
+impl Watcher for RescanTapWatcher {
+    fn new<F: EventHandler>(mut handler: F, config: notify::Config) -> notify::Result<Self> {
+        let inner = RecommendedWatcher::new(
+            move |res: notify::Result<Event>| handler.handle_event(res.map(tag_rescan)),
+            config,
+        )?;
+        Ok(Self { inner })
+    }
+
+    fn watch(&mut self, path: &Path, recursive_mode: RecursiveMode) -> notify::Result<()> {
+        self.inner.watch(path, recursive_mode)
+    }
+
+    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+        self.inner.unwatch(path)
+    }
+
+    fn configure(&mut self, option: notify::Config) -> notify::Result<bool> {
+        self.inner.configure(option)
+    }
+
+    fn kind() -> WatcherKind {
+        RecommendedWatcher::kind()
+    }
+}
+
+/// How [`FileWatcher`] watches one root (#13721).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WatchMode {
+    /// One recursive OS watch on the root (`RescanTapWatcher`).
+    SingleRecursive,
+    /// Per-top-level-directory OS watches plus a root-level poll
+    /// (`SplitRootWatcher`).
+    Split,
+}
+
+/// The watch mode for an OS backend kind (#13721).
+///
+/// Why: FSEvents builds its stream from the watched path list alone, so the
+/// only way to keep an excluded directory out of fseventsd is to leave it off
+/// that list. inotify needs no split and the split's re-arm paths leak and
+/// drop watches there, so by owner ruling (2026-12-18) every backend other
+/// than FSEvents keeps the single recursive watch.
+/// What: `WatcherKind::Fsevent` gives [`WatchMode::Split`]; every other kind,
+/// inotify, kqueue and the poll backend included, gives
+/// [`WatchMode::SingleRecursive`]. `FileWatcher::start` calls it with
+/// `RecommendedWatcher::kind()`; nothing else chooses the mode.
+/// Test: `watch_mode_splits_on_fsevents_only`.
+pub(crate) fn watch_mode_for(kind: WatcherKind) -> WatchMode {
+    match kind {
+        WatcherKind::Fsevent => WatchMode::Split,
+        _ => WatchMode::SingleRecursive,
+    }
+}
+
+/// The debouncer a [`FileWatcher`] owns, one per [`WatchMode`] (#13721).
+enum WatchBackend {
+    SingleRecursive {
+        _debouncer: Debouncer<RescanTapWatcher>,
+    },
+    Split {
+        _debouncer: Debouncer<SplitRootWatcher>,
+    },
+}
+
 /// Filesystem watcher over one index root with a 500ms debounce window.
 ///
-/// Owns the underlying `Debouncer<SplitRootWatcher>` so that dropping the
-/// `FileWatcher` (or calling [`Self::stop`]) terminates the OS watch and the
-/// root-level poll.
+/// Owns the underlying debouncer so that dropping the `FileWatcher` (or
+/// calling [`Self::stop`]) terminates the OS watch and, in
+/// [`WatchMode::Split`], the root-level poll.
 pub struct FileWatcher {
-    // #13721: was `RescanTapWatcher`; `SplitRootWatcher` keeps its rescan tap.
-    _debouncer: Debouncer<SplitRootWatcher>,
+    // #13721: the split on FSEvents only; see `watch_mode_for`.
+    _backend: WatchBackend,
 }
 
 impl FileWatcher {
     /// Begin watching `root_path`, within a time bound.
     ///
     /// Why: `FSEventStreamStart` can block forever when fseventsd does not
-    /// answer; the caller must get control back (#9339). Excluded top-level
-    /// directories must never reach the OS (#13721).
-    /// What: the OS watches each non-excluded top-level directory of the root
-    /// recursively and a poll covers the root level (see
-    /// `service::split_watcher`). Each debounced event is mapped into a
+    /// answer; the caller must get control back (#9339). On macOS excluded
+    /// top-level directories must never reach the OS (#13721).
+    /// What: [`watch_mode_for`] picks the mode from the OS backend. On
+    /// FSEvents the OS watches each non-excluded top-level directory of the
+    /// root recursively and a poll covers the root level (see
+    /// `service::split_watcher`); on every other backend the root is watched
+    /// recursively, as before #13721. Each debounced event is mapped into a
     /// [`WatchEvent`] and pushed to `tx`; a dropped receiver makes the send a
     /// no-op. The start itself, every per-directory OS watch included, runs
     /// through `start_bounded` with `WATCHER_START_BOUND` (5 s): one that
@@ -150,7 +235,8 @@ impl FileWatcher {
     /// watcher is shut down on its own thread when it arrives.
     /// Test: `a_root_whose_start_timed_out_is_not_reported_as_watched`,
     /// `modified_event_emitted_within_one_second`,
-    /// `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`.
+    /// `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
+    /// `watch_mode_splits_on_fsevents_only`.
     pub fn start(root_path: PathBuf, tx: UnboundedSender<WatchEvent>) -> Result<Self> {
         // #9339: bound the start; an unanswered FSEventStreamStart is a
         // reported error, not a hang.
@@ -162,35 +248,55 @@ impl FileWatcher {
 
     /// The start itself; may block on fseventsd (#9339).
     fn start_unbounded(root_path: PathBuf, tx: UnboundedSender<WatchEvent>) -> Result<Self> {
-        let mut debouncer: Debouncer<SplitRootWatcher> = new_debouncer_opt(
-            DebouncerConfig::default().with_timeout(Duration::from_millis(DEBOUNCE_MS)),
-            move |res: DebounceEventResult| match res {
-                Ok(events) => {
-                    for ev in events {
-                        // Receiver dropped → nothing to do, the channel is closed.
-                        let _ = tx.send(classify_debounced(ev.path));
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(?err, "filesystem watcher error");
-                }
+        // #13721: the one place the mode is chosen.
+        let backend = match watch_mode_for(RecommendedWatcher::kind()) {
+            WatchMode::SingleRecursive => WatchBackend::SingleRecursive {
+                _debouncer: debounced_watch::<RescanTapWatcher>(&root_path, tx)?,
             },
-        )
-        .context("create notify debouncer")?;
-
-        // #13721: `SplitRootWatcher::watch` splits the root; the mode is unused.
-        Watcher::watch(debouncer.watcher(), &root_path, RecursiveMode::Recursive)
-            .with_context(|| format!("watch path {}", root_path.display()))?;
-
-        Ok(Self {
-            _debouncer: debouncer,
-        })
+            WatchMode::Split => WatchBackend::Split {
+                _debouncer: debounced_watch::<SplitRootWatcher>(&root_path, tx)?,
+            },
+        };
+        Ok(Self { _backend: backend })
     }
 
     /// Stop the watcher and release OS resources by dropping the debouncer.
     pub fn stop(self) {
-        // Drop semantics on `_debouncer` perform the cleanup.
+        // Drop semantics on `_backend` perform the cleanup.
     }
+}
+
+/// Build a debouncer over watcher `W` and watch `root_path` recursively.
+///
+/// What: each debounced event is classified and sent to `tx`. #13721: for
+/// `SplitRootWatcher` the recursive mode is unused; its `watch` splits the
+/// root itself.
+fn debounced_watch<W: Watcher>(
+    root_path: &Path,
+    tx: UnboundedSender<WatchEvent>,
+) -> Result<Debouncer<W>> {
+    let mut debouncer: Debouncer<W> = new_debouncer_opt(
+        DebouncerConfig::default().with_timeout(Duration::from_millis(DEBOUNCE_MS)),
+        move |res: DebounceEventResult| match res {
+            Ok(events) => {
+                for ev in events {
+                    // Receiver dropped → nothing to do, the channel is closed.
+                    let _ = tx.send(classify_debounced(ev.path));
+                }
+            }
+            Err(err) => {
+                tracing::warn!(?err, "filesystem watcher error");
+            }
+        },
+    )
+    .context("create notify debouncer")?;
+
+    debouncer
+        .watcher()
+        .watch(root_path, RecursiveMode::Recursive)
+        .with_context(|| format!("watch path {}", root_path.display()))?;
+
+    Ok(debouncer)
 }
 
 #[cfg(test)]
@@ -224,6 +330,29 @@ mod tests {
     /// `/private/var/folders/…` and any future path-normalization change.
     fn is_named(path: &std::path::Path, name: &str) -> bool {
         path.file_name().and_then(|n| n.to_str()) == Some(name)
+    }
+
+    /// Why: #13721 by owner ruling 2026-12-18 — the per-folder split runs on
+    /// FSEvents only; inotify and every other backend keep one recursive watch.
+    /// What: `Fsevent` selects `Split`; each other kind selects
+    /// `SingleRecursive`.
+    /// Test: this test.
+    #[test]
+    fn watch_mode_splits_on_fsevents_only() {
+        assert_eq!(watch_mode_for(WatcherKind::Fsevent), WatchMode::Split);
+        for kind in [
+            WatcherKind::Inotify,
+            WatcherKind::Kqueue,
+            WatcherKind::PollWatcher,
+            WatcherKind::ReadDirectoryChangesWatcher,
+            WatcherKind::NullWatcher,
+        ] {
+            assert_eq!(
+                watch_mode_for(kind),
+                WatchMode::SingleRecursive,
+                "{kind:?} must keep the single recursive watch"
+            );
+        }
     }
 
     /// Modifying a file inside the watched root produces a `Modified` event.

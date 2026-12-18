@@ -1,13 +1,17 @@
-//! #13721: the real split watcher, end to end, on Linux and macOS.
+//! #13721: `FileWatcher` end to end, through the real OS backend.
 //!
 //! Why: the watch list is only proven by what the OS then delivers.
-//! What: excluded top-level churn stays silent while a sibling edit arrives;
-//! a root-level edit arrives through the poll; a new top-level directory is
-//! re-armed and rescanned while a new excluded one is not; a root inside
-//! `.claude/worktrees/` is watched and its saves are indexed; a start sends one
-//! rescan, which indexes a file written before it. Positive waits
-//! re-save once per debounce window (`watch_test_support`, #4731); negative
-//! windows are short and explicit.
+//! What: on FSEvents (macOS), where `FileWatcher` splits the root: excluded
+//! top-level churn stays silent while a sibling edit arrives; a root-level
+//! edit arrives through the poll; a new top-level directory is re-armed and
+//! rescanned while a new excluded one is not; a start sends one rescan, which
+//! indexes a file written before it. On every other backend (Linux inotify,
+//! the gate box and CI) the same tests assert the single recursive watch of
+//! main: excluded churn is delivered, no start rescan arrives, and no re-arm
+//! rescan follows a new or renamed top-level directory (`splits`). On both, a
+//! root inside `.claude/worktrees/` is watched and its saves are indexed.
+//! Positive waits re-save once per debounce window (`watch_test_support`,
+//! #4731); negative windows are short and explicit.
 //! Test: this file.
 
 use super::*;
@@ -22,9 +26,9 @@ use crate::core::CodeIndexer;
 use crate::service::watch_loop::spawn_watch_loop;
 use crate::service::watch_scope::EXCLUDED_TOP_LEVEL;
 use crate::service::watch_test_support::{
-    await_watch_condition, await_watch_condition_within, start_until_ready,
+    await_watch_condition, await_watch_condition_within, start_until_ready, WATCH_BUDGET,
 };
-use crate::service::watcher::{FileWatcher, WatchEvent};
+use crate::service::watcher::{watch_mode_for, FileWatcher, WatchEvent, WatchMode};
 use crate::service::IndexedFiles;
 
 type Rx = Arc<Mutex<mpsc::UnboundedReceiver<WatchEvent>>>;
@@ -40,6 +44,12 @@ const ROOT_LEVEL_BUDGET: Duration = Duration::from_secs(8);
 /// A positive wait on the start rescan and the reconcile it triggers: one
 /// debounce window plus margin for a loaded host. No stimulus is re-applied.
 const START_RESCAN_BUDGET: Duration = Duration::from_secs(15);
+
+/// Whether `FileWatcher` splits roots on this host's OS backend (#13721):
+/// true on FSEvents (macOS) only.
+fn splits() -> bool {
+    watch_mode_for(RecommendedWatcher::kind()) == WatchMode::Split
+}
 
 fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -64,6 +74,48 @@ async fn saw(rx: &Rx, want: impl Fn(&WatchEvent) -> bool) -> bool {
         matched |= want(&event);
     }
     matched
+}
+
+/// After a start, require the split's one start `Rescan`; on a single
+/// recursive watch require that none arrives within [`SILENCE`] (#13721).
+async fn expect_start_rescan_only_when_split(rx: &Rx) {
+    if splits() {
+        assert!(
+            rescan_within(rx, START_RESCAN_BUDGET).await,
+            "no start Rescan arrived"
+        );
+    } else {
+        assert!(
+            !rescan_within(rx, SILENCE).await,
+            "a start Rescan arrived on a single recursive watch"
+        );
+    }
+}
+
+/// Wait, re-saving `path` once per debounce window, for any file event whose
+/// file name is `path`'s (#13721). A single recursive watch may report a
+/// renamed tree under either name, so only the name is matched.
+async fn named_event_arrives(rx: &Rx, path: &Path) -> bool {
+    let (rx, write_to) = (Arc::clone(rx), path.to_path_buf());
+    let name = path.file_name().map(std::ffi::OsStr::to_os_string);
+    await_watch_condition(
+        move |generation| {
+            fs::write(&write_to, format!("fn w{generation}() {{}}\n")).expect("write");
+        },
+        move || {
+            let (rx, name) = (Arc::clone(&rx), name.clone());
+            async move {
+                saw(&rx, |event| match event {
+                    WatchEvent::Modified(p) | WatchEvent::Removed(p) => {
+                        p.file_name() == name.as_deref()
+                    }
+                    WatchEvent::Rescan => false,
+                })
+                .await
+            }
+        },
+    )
+    .await
 }
 
 /// Wait up to `budget`, changing nothing on disk, for a `Rescan` on `rx`.
@@ -92,10 +144,13 @@ fn is_modified(event: &WatchEvent, path: &Path) -> bool {
 }
 
 /// Why: criterion 1 — churn in each excluded top-level directory produces no
-/// event, while a sibling source edit in the same root does.
+/// event, while a sibling source edit in the same root does. #13721: on a
+/// single recursive watch (every backend but FSEvents) the churn is delivered,
+/// as on main, which proves the root is not split there.
 /// What: every round rewrites a file and adds a new one in every excluded
-/// directory for [`SILENCE`]; no event names a path in them. Then an edit to
-/// `src/lib.rs` arrives as `Modified`.
+/// directory. Split: for [`SILENCE`] no event names a path in them. Single
+/// recursive: an event under one of them arrives within [`WATCH_BUDGET`].
+/// Then an edit to `src/lib.rs` arrives as `Modified`.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives() {
@@ -111,11 +166,13 @@ async fn excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives() {
     fs::write(&source, "fn lib() {}\n").expect("source");
     let (_watcher, rx) = start(&root);
 
+    let split = splits();
+    let budget = if split { SILENCE } else { WATCH_BUDGET };
     let leaked = {
         let (root, rx) = (root.clone(), Arc::clone(&rx));
         let churn_root = root.clone();
         await_watch_condition_within(
-            SILENCE,
+            budget,
             move |generation| {
                 for name in EXCLUDED_TOP_LEVEL {
                     let dir = churn_root.join(name);
@@ -139,10 +196,17 @@ async fn excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives() {
         )
         .await
     };
-    assert!(
-        !leaked,
-        "an event from an excluded top-level directory arrived"
-    );
+    if split {
+        assert!(
+            !leaked,
+            "an event from an excluded top-level directory arrived"
+        );
+    } else {
+        assert!(
+            leaked,
+            "a single recursive watch delivered nothing from an excluded directory"
+        );
+    }
 
     let arrived = {
         let (source, rx) = (source.clone(), Arc::clone(&rx));
@@ -162,7 +226,8 @@ async fn excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives() {
 }
 
 /// Why: the root level is polled, not OS-watched; an edit there must still
-/// arrive, within a bound set by [`ROOT_POLL_INTERVAL`].
+/// arrive, within a bound set by [`ROOT_POLL_INTERVAL`]. #13721: on a single
+/// recursive watch the OS delivers it, inside the same bound.
 /// What: a root holding only `README.md`; its edits arrive as `Modified`
 /// within [`ROOT_LEVEL_BUDGET`].
 /// Test: this test.
@@ -200,18 +265,18 @@ async fn root_level_edit_arrives_through_the_poll() {
 /// `Rescan` and `Modified(fresh/new.rs)` arrive. Only the re-armed OS watch can
 /// deliver the file event: the poll sees `fresh` itself, not its contents.
 /// The start's own rescan is consumed first, so the `Rescan` seen is the
-/// re-arm's.
+/// re-arm's. #13721: on a single recursive watch no start `Rescan` arrives,
+/// `Modified(fresh/new.rs)` arrives through the recursive watch, and no
+/// `Rescan` arrives with it: nothing is re-armed.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_top_level_directory_is_rearmed_and_rescanned() {
     let (_dir, root) = canonical_tempdir();
     fs::create_dir(root.join("src")).expect("src");
     let (_watcher, rx) = start(&root);
-    // #13721: `src` is armed, so the start sends its own rescan; drain it.
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no start Rescan arrived"
-    );
+    let split = splits();
+    // #13721: `src` is armed, so the split's start sends its own rescan.
+    expect_start_rescan_only_when_split(&rx).await;
 
     let fresh = root.join("fresh");
     let file = fresh.join("new.rs");
@@ -233,7 +298,7 @@ async fn a_new_top_level_directory_is_rearmed_and_rescanned() {
                         seen.0 |= event == WatchEvent::Rescan;
                         seen.1 |= is_modified(&event, &file);
                     }
-                    seen.0 && seen.1
+                    (seen.0 || !split) && seen.1
                 }
             },
         )
@@ -241,12 +306,18 @@ async fn a_new_top_level_directory_is_rearmed_and_rescanned() {
     };
     let (rescan, modified) = *seen.lock().unwrap_or_else(|e| e.into_inner());
     assert!(arrived, "rescan: {rescan}, modified: {modified}");
+    assert!(
+        split || !rescan,
+        "a single recursive watch sent a Rescan for a new directory"
+    );
 }
 
 /// Why: a new top-level directory with an excluded name must not be armed.
 /// What: a root with no directories (poll only); after start `node_modules/`
 /// is created and filled for [`SILENCE`] with no event under it and no
-/// `Rescan`; a root-level edit then still arrives.
+/// `Rescan`; a root-level edit then still arrives. #13721: on a single
+/// recursive watch an event under `node_modules/` arrives within
+/// [`WATCH_BUDGET`] instead, as on main.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_excluded_top_level_directory_is_not_armed() {
@@ -256,11 +327,13 @@ async fn a_new_excluded_top_level_directory_is_not_armed() {
     let (_watcher, rx) = start(&root);
 
     let excluded = root.join("node_modules");
+    let split = splits();
+    let budget = if split { SILENCE } else { WATCH_BUDGET };
     let leaked = {
         let (excluded, rx) = (excluded.clone(), Arc::clone(&rx));
         let dir = excluded.clone();
         await_watch_condition_within(
-            SILENCE,
+            budget,
             move |generation| {
                 fs::create_dir_all(&dir).expect("node_modules");
                 fs::write(dir.join(format!("m{generation}.js")), "x\n").expect("write");
@@ -269,7 +342,7 @@ async fn a_new_excluded_top_level_directory_is_not_armed() {
                 let (excluded, rx) = (excluded.clone(), Arc::clone(&rx));
                 async move {
                     saw(&rx, |event| {
-                        *event == WatchEvent::Rescan || is_under(event, &excluded)
+                        (split && *event == WatchEvent::Rescan) || is_under(event, &excluded)
                     })
                     .await
                 }
@@ -277,7 +350,14 @@ async fn a_new_excluded_top_level_directory_is_not_armed() {
         )
         .await
     };
-    assert!(!leaked, "a new excluded directory was armed or reported");
+    if split {
+        assert!(!leaked, "a new excluded directory was armed or reported");
+    } else {
+        assert!(
+            leaked,
+            "a single recursive watch missed a new excluded directory"
+        );
+    }
 
     let arrived = {
         let (readme, rx) = (readme.clone(), Arc::clone(&rx));
@@ -317,6 +397,9 @@ async fn is_indexed(indexer: &Arc<RwLock<CodeIndexer>>, rel: &str) -> bool {
 /// sends one rescan and nothing here changes a top-level entry, so no later
 /// rescan follows. Only then is `src/late.rs` written, re-saved once per
 /// debounce window; it is indexed only if the watcher delivers its event.
+/// #13721: a single recursive watch sends no start rescan, so nothing indexes
+/// `src/early.rs` and its wait is skipped; `src/late.rs` is still indexed only
+/// through its watcher event.
 async fn assert_a_save_after_start_is_indexed(root: &Path, name: &str) {
     fs::create_dir_all(root.join("src")).expect("src");
     fs::write(root.join("src").join("early.rs"), "fn early() {}\n").expect("early");
@@ -332,19 +415,21 @@ async fn assert_a_save_after_start_is_indexed(root: &Path, name: &str) {
         )
     });
 
-    let reconciled = {
-        let indexer = Arc::clone(&indexer);
-        await_watch_condition_within(
-            START_RESCAN_BUDGET,
-            |_| {},
-            move || {
-                let indexer = Arc::clone(&indexer);
-                async move { is_indexed(&indexer, "src/early.rs").await }
-            },
-        )
-        .await
-    };
-    assert!(reconciled, "the start reconcile did not finish for {name}");
+    if splits() {
+        let reconciled = {
+            let indexer = Arc::clone(&indexer);
+            await_watch_condition_within(
+                START_RESCAN_BUDGET,
+                |_| {},
+                move || {
+                    let indexer = Arc::clone(&indexer);
+                    async move { is_indexed(&indexer, "src/early.rs").await }
+                },
+            )
+            .await
+        };
+        assert!(reconciled, "the start reconcile did not finish for {name}");
+    }
 
     let file = root.join("src").join("late.rs");
     let indexed = {
@@ -391,7 +476,8 @@ async fn a_root_inside_dot_worktrees_is_watched_and_indexed() {
 /// made during the start are lost; the start must request one reconcile.
 /// What: a root with three top-level directories; with no file change, one
 /// `Rescan` arrives within [`START_RESCAN_BUDGET`] and no second one follows
-/// within [`SILENCE`].
+/// within [`SILENCE`]. #13721: a single recursive watch sends none within
+/// [`SILENCE`], as on main.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_sends_one_rescan_with_no_file_change() {
@@ -402,14 +488,13 @@ async fn a_start_sends_one_rescan_with_no_file_change() {
     }
     let (_watcher, rx) = start(&root);
 
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no Rescan arrived after the start"
-    );
-    assert!(
-        !rescan_within(&rx, SILENCE).await,
-        "a second Rescan arrived for one start"
-    );
+    expect_start_rescan_only_when_split(&rx).await;
+    if splits() {
+        assert!(
+            !rescan_within(&rx, SILENCE).await,
+            "a second Rescan arrived for one start"
+        );
+    }
 }
 
 /// Why: an edit made during the start, for which no watcher event is ever
@@ -417,7 +502,9 @@ async fn a_start_sends_one_rescan_with_no_file_change() {
 /// What: `src/early.rs` is written before the watch loop starts, so no event
 /// can exist for it; nothing is written afterwards. The start's rescan runs
 /// the reconcile, which indexes it within [`START_RESCAN_BUDGET`]. Setup as in
-/// `a_root_inside_claude_worktrees_is_watched_and_indexed`.
+/// `a_root_inside_claude_worktrees_is_watched_and_indexed`. #13721: a single
+/// recursive watch runs no start reconcile, so the file is still not indexed
+/// after [`SILENCE`], as on main.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_written_before_start_is_indexed_by_the_start_rescan() {
@@ -438,10 +525,12 @@ async fn a_file_written_before_start_is_indexed_by_the_start_rescan() {
         )
     });
 
+    let split = splits();
+    let budget = if split { START_RESCAN_BUDGET } else { SILENCE };
     let indexed = {
         let indexer = Arc::clone(&indexer);
         await_watch_condition_within(
-            START_RESCAN_BUDGET,
+            budget,
             |_| {},
             move || {
                 let indexer = Arc::clone(&indexer);
@@ -453,9 +542,9 @@ async fn a_file_written_before_start_is_indexed_by_the_start_rescan() {
         )
         .await
     };
-    assert!(
-        indexed,
-        "a file written before the start was not indexed by the start rescan"
+    assert_eq!(
+        indexed, split,
+        "a file written before the start: indexed {indexed}, split {split}"
     );
 }
 
@@ -475,13 +564,14 @@ async fn wait_past_mtime_second(path: &Path) {
     }
 }
 
-/// Why: inotify drops its watch when an armed top-level directory is deleted;
-/// a directory recreated under the same name must be watched again, or its
-/// files are never indexed live.
+/// Why: a deleted top-level directory stays recorded as armed; a directory
+/// recreated under the same name must be watched again, or its files are
+/// never indexed live.
 /// What: `d` is armed and the start rescan drained. Once the clock is past the
 /// whole-second mtimes the poll compares, `d` is removed and recreated and
 /// `d/f.rs` written. Either `Modified(d/f.rs)` or a `Rescan` must arrive, and
-/// then a new file `d/g.rs` must arrive as `Modified`.
+/// then a new file `d/g.rs` must arrive as `Modified`. #13721: on a single
+/// recursive watch no start rescan arrives; the rest is asserted alike.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recreated_top_level_directory_is_rearmed() {
@@ -490,10 +580,7 @@ async fn a_recreated_top_level_directory_is_rearmed() {
     fs::create_dir(&dir).expect("d");
     fs::write(dir.join("x.rs"), "fn x() {}\n").expect("x");
     let (_watcher, rx) = start(&root);
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no start Rescan arrived"
-    );
+    expect_start_rescan_only_when_split(&rx).await;
     wait_past_mtime_second(&root).await;
     wait_past_mtime_second(&dir).await;
     saw(&rx, |_| false).await;
@@ -571,7 +658,9 @@ async fn modified_arrives(rx: &Rx, path: &Path) -> bool {
 /// past the whole-second mtimes, `d` is renamed to `d.old`, `d` recreated and
 /// `d/f.rs` written. `Modified(d/f.rs)` or a `Rescan` must arrive, then a new
 /// `d/g.rs` must arrive as `Modified`, then a new `d.old/h.rs` must arrive as
-/// `Modified` with that exact path once the poll has armed `d.old`.
+/// `Modified` with that exact path once the poll has armed `d.old`. #13721:
+/// on a single recursive watch no start rescan arrives, and the edit under
+/// `d.old` must arrive under either name, as main reports it.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_renamed_and_recreated_top_level_directory_is_rearmed() {
@@ -580,10 +669,7 @@ async fn a_renamed_and_recreated_top_level_directory_is_rearmed() {
     fs::create_dir_all(dir.join("sub")).expect("d/sub");
     fs::write(dir.join("sub").join("x.rs"), "fn x() {}\n").expect("x");
     let (_watcher, rx) = start(&root);
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no start Rescan arrived"
-    );
+    expect_start_rescan_only_when_split(&rx).await;
     wait_past_mtime_second(&root).await;
     wait_past_mtime_second(&dir).await;
     saw(&rx, |_| false).await;
@@ -620,10 +706,17 @@ async fn a_renamed_and_recreated_top_level_directory_is_rearmed() {
         modified_arrives(&rx, &dir.join("g.rs")).await,
         "a later edit under the recreated d was not delivered"
     );
-    assert!(
-        modified_arrives(&rx, &moved.join("h.rs")).await,
-        "an edit under the renamed d.old was not delivered under its new path"
-    );
+    if splits() {
+        assert!(
+            modified_arrives(&rx, &moved.join("h.rs")).await,
+            "an edit under the renamed d.old was not delivered under its new path"
+        );
+    } else {
+        assert!(
+            named_event_arrives(&rx, &moved.join("h.rs")).await,
+            "an edit under the renamed d.old was not delivered"
+        );
+    }
 }
 
 /// Whether `event` names a path strictly inside `dir` (not `dir` itself, which
@@ -678,7 +771,9 @@ async fn modified_arrives_none_inside(rx: &Rx, path: &Path, stale: &Path) -> (bo
 /// What: `d/sub/x.rs` is armed and the start rescan drained. `d` is renamed
 /// to `e` and the `Rescan` of the next poll cycle awaited. A new file directly
 /// in `e` and one in `e/sub` must each arrive as `Modified` under `e/...`, and
-/// no event drained meanwhile may name a path inside `d`.
+/// no event drained meanwhile may name a path inside `d`. #13721: on a single
+/// recursive watch no start or rename `Rescan` is awaited, and both new files
+/// must arrive under either name, as main reports them.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_renamed_top_level_directory_is_watched_under_its_new_name() {
@@ -687,14 +782,22 @@ async fn a_renamed_top_level_directory_is_watched_under_its_new_name() {
     fs::create_dir_all(dir.join("sub")).expect("d/sub");
     fs::write(dir.join("sub").join("x.rs"), "fn x() {}\n").expect("x");
     let (_watcher, rx) = start(&root);
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no start Rescan arrived"
-    );
+    expect_start_rescan_only_when_split(&rx).await;
     saw(&rx, |_| false).await;
 
     let renamed = root.join("e");
     fs::rename(&dir, &renamed).expect("rename d");
+    if !splits() {
+        assert!(
+            named_event_arrives(&rx, &renamed.join("t.rs")).await,
+            "a new file directly in e was not delivered"
+        );
+        assert!(
+            named_event_arrives(&rx, &renamed.join("sub").join("y.rs")).await,
+            "a new file in e/sub was not delivered"
+        );
+        return;
+    }
     assert!(
         rescan_within(&rx, START_RESCAN_BUDGET).await,
         "no Rescan arrived after d was renamed to e"
@@ -746,7 +849,9 @@ async fn moved_tree_leaks(rx: &Rx, moved: &Path, stale: &Path) -> bool {
 /// `d` is renamed to `to` and the `Rescan` of the next poll cycle awaited. For
 /// [`SILENCE`] the moved tree is written to (`moved_tree_leaks`) with no event
 /// naming a path inside `d` or `to`; then an edit to `s/k.rs` must arrive as
-/// `Modified`, so a watcher that delivers nothing fails.
+/// `Modified`, so a watcher that delivers nothing fails. #13721: on a single
+/// recursive watch no start or rename `Rescan` is awaited and the moved tree
+/// is kept as main watches it; only the sibling edit is required.
 async fn assert_a_tree_moved_away_is_silent(root: &Path, to: &Path) {
     let dir = root.join("d");
     fs::create_dir_all(dir.join("sub")).expect("d/sub");
@@ -755,21 +860,20 @@ async fn assert_a_tree_moved_away_is_silent(root: &Path, to: &Path) {
     let sibling = root.join("s").join("k.rs");
     fs::write(&sibling, "fn k() {}\n").expect("k");
     let (_watcher, rx) = start(root);
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no start Rescan arrived"
-    );
+    expect_start_rescan_only_when_split(&rx).await;
     saw(&rx, |_| false).await;
 
     fs::rename(&dir, to).expect("rename d");
-    assert!(
-        rescan_within(&rx, START_RESCAN_BUDGET).await,
-        "no Rescan arrived after d was renamed away"
-    );
-    assert!(
-        !moved_tree_leaks(&rx, to, &dir).await,
-        "an event from the moved-away tree arrived"
-    );
+    if splits() {
+        assert!(
+            rescan_within(&rx, START_RESCAN_BUDGET).await,
+            "no Rescan arrived after d was renamed away"
+        );
+        assert!(
+            !moved_tree_leaks(&rx, to, &dir).await,
+            "an event from the moved-away tree arrived"
+        );
+    }
     assert!(
         modified_arrives(&rx, &sibling).await,
         "a sibling edit was not delivered after d was renamed away"
@@ -826,44 +930,39 @@ fn only_a_removed_top_level_path_is_noted() {
     assert_eq!(noted, HashSet::from([root.join("d")]));
 }
 
-/// Why: a rename away is the one other way an armed top-level directory's
-/// watch leaves its name (inotify `MOVE_SELF`); an ordinary change to the
-/// directory must not cause a re-arm.
-/// What: `Modify(Name(From))` on `/r/d` is noted as renamed; the same on
-/// `/r/d/x.rs`, and a metadata, content, any-kind or `Name(Any)` modify of
-/// `/r/e`, are noted nowhere.
+/// Why: only a deletion leaves a stale armed entry. FSEvents reports a
+/// rename as `RenameMode::Any`, which the poll's per-path `sync_child`
+/// handles, and the inotify rename note left with the inotify split (#13721).
+/// What: rename-from, rename-any, metadata, content and any-kind modifies of
+/// `/r/d` and `/r/d/x.rs` are noted nowhere.
 /// Test: this test.
 #[test]
-fn only_a_renamed_away_top_level_path_is_noted() {
+fn a_rename_or_modify_of_a_top_level_path_is_not_noted() {
     use notify::event::{DataChange, MetadataKind, ModifyKind, RenameMode};
     let root = PathBuf::from("/r");
     let removals = std::sync::Mutex::new(TopRemovals {
         root: Some(root.clone()),
         ..TopRemovals::default()
     });
-    let modify =
-        |kind: ModifyKind, path: PathBuf| Event::new(EventKind::Modify(kind)).add_path(path);
-    let renamed_from = ModifyKind::Name(RenameMode::From);
-    note_top_level_removal(&removals, &modify(renamed_from, root.join("d")));
-    note_top_level_removal(
-        &removals,
-        &modify(renamed_from, root.join("d").join("x.rs")),
-    );
     for kind in [
+        ModifyKind::Name(RenameMode::From),
+        ModifyKind::Name(RenameMode::Any),
         ModifyKind::Metadata(MetadataKind::WriteTime),
         ModifyKind::Metadata(MetadataKind::Any),
         ModifyKind::Data(DataChange::Any),
         ModifyKind::Any,
-        ModifyKind::Name(RenameMode::Any),
     ] {
-        note_top_level_removal(&removals, &modify(kind, root.join("e")));
+        for path in [root.join("d"), root.join("d").join("x.rs")] {
+            note_top_level_removal(
+                &removals,
+                &Event::new(EventKind::Modify(kind)).add_path(path),
+            );
+        }
     }
-    let mut guard = lock(&removals);
-    assert_eq!(
-        std::mem::take(&mut guard.renamed),
-        HashSet::from([root.join("d")])
+    assert!(
+        lock(&removals).removed.is_empty(),
+        "a rename or modify was noted as a removal"
     );
-    assert!(guard.removed.is_empty(), "a rename was noted as a removal");
 }
 
 /// Why: a failed re-arm used to send no rescan and say nothing above debug,

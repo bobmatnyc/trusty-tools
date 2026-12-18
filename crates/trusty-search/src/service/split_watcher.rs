@@ -3,8 +3,9 @@
 //!
 //! Why: a recursive OS watch on the root made the OS deliver every event under
 //! it, excluded subtrees included. Watching only the non-excluded top-level
-//! children stops that delivery at the source, on macOS (FSEvents) and Linux
-//! (inotify) alike.
+//! children stops that delivery at the source. `FileWatcher` uses this watcher
+//! on FSEvents (macOS) only; every other backend keeps one recursive watch on
+//! the root (`watcher::watch_mode_for`, owner ruling 2026-12-18).
 //! What: [`SplitRootWatcher`] is the `T: Watcher` that
 //! `notify_debouncer_mini::new_debouncer_opt` builds. Its `watch(root)` polls
 //! `root` at depth 1 every [`ROOT_POLL_INTERVAL`] (`notify::PollWatcher`,
@@ -17,17 +18,7 @@
 //! reason `watch` sends one rescan sentinel once the start has armed its
 //! children: an edit under a child armed early is lost while later children
 //! are armed. A removal the OS reports for an armed top-level directory is
-//! noted, and the next poll event re-arms that directory, because inotify
-//! drops its watch with the deleted directory and a recreated one is unwatched.
-//! inotify watches by inode, so a renamed top-level directory keeps its
-//! watches under the old name, and its new name shares them. On inotify
-//! (`WatcherKind::Inotify`, read at run time) the poll therefore never changes
-//! the watch list one path at a time: a rename noted by the OS half
-//! (`MOVE_SELF`), a noted removal, or any top-level directory the poll sees
-//! appear or disappear, rebuilds the whole list (`rebuild_watch_list`). FSEvents
-//! watches paths, reports a rename as `RenameMode::Any`, and so records no
-//! rename note; on macOS the per-path re-arm runs as before and the rebuild
-//! never runs.
+//! noted, and the next poll event re-arms that directory by path.
 //! A re-arm that fails is logged at warn and still sends the rescan sentinel.
 //! Test: `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
 //! `root_level_edit_arrives_through_the_poll`,
@@ -42,7 +33,7 @@
 //! `a_top_level_directory_moved_out_of_the_root_is_silent`,
 //! `a_top_level_directory_renamed_to_an_excluded_name_is_silent`,
 //! `only_a_removed_top_level_path_is_noted`,
-//! `only_a_renamed_away_top_level_path_is_noted`,
+//! `a_rename_or_modify_of_a_top_level_path_is_not_noted`,
 //! `a_failed_rearm_rescans_and_stays_unarmed`.
 
 use std::collections::HashSet;
@@ -79,14 +70,12 @@ struct OsArm {
 /// waits on the OS thread. This set has its own mutex, held only for a set
 /// operation and never across a call into `notify`, so the OS callback can
 /// take it without a lock cycle.
-/// What: `root` mirrors `OsArm::root`; `removed` and `renamed` hold direct
-/// children of it that were deleted or renamed away.
+/// What: `root` mirrors `OsArm::root`; `removed` holds direct children of it
+/// that were deleted.
 #[derive(Default)]
 struct TopRemovals {
     root: Option<PathBuf>,
     removed: HashSet<PathBuf>,
-    /// #13721: renamed away (inotify `MOVE_SELF`); the poll rebuilds the list.
-    renamed: HashSet<PathBuf>,
 }
 
 /// A watcher that watches a root's non-excluded top-level children through the
@@ -252,10 +241,7 @@ impl Drop for SplitRootWatcher {
 /// re-arm waits on that thread. #13721: every poll event, the root's own entry
 /// included, first re-arms the top-level directories the OS half reported
 /// removed (`rearm_removed`); `removals` is released before any call into
-/// `notify`. Any rename note rebuilds the whole list (`rebuild_watch_list`)
-/// once, after the paths are filtered. On inotify a removal note, and a
-/// top-level directory that is watchable but not armed or armed but no longer
-/// watchable, rebuild it too instead of `rearm_removed` and `sync_child`.
+/// `notify`.
 fn on_poll_event<F: EventHandler>(
     os: &Weak<Mutex<OsArm>>,
     closed: &AtomicBool,
@@ -278,22 +264,10 @@ fn on_poll_event<F: EventHandler>(
             return;
         }
         let arm = &mut *guard;
-        // #13721: take the sets and release their lock before re-arming.
-        let (removed, renamed) = {
-            let mut noted = lock(removals);
-            (
-                std::mem::take(&mut noted.removed),
-                std::mem::take(&mut noted.renamed),
-            )
-        };
-        // #13721: a renamed directory's watches follow its inode; rebuild. On
-        // inotify a removal rebuilds too, so no watch changes one path alone.
-        let by_inode = watches_by_inode();
-        let mut rebuild = !renamed.is_empty() || (by_inode && !removed.is_empty());
-        if !by_inode {
-            for child in &removed {
-                changed |= rearm_removed(arm, child);
-            }
+        // #13721: take the set and release its lock before re-arming.
+        let removed = std::mem::take(&mut lock(removals).removed);
+        for child in &removed {
+            changed |= rearm_removed(arm, child);
         }
         if let Some(root) = arm.root.clone() {
             event.paths.retain(|path| {
@@ -307,18 +281,9 @@ fn on_poll_event<F: EventHandler>(
                 if path.file_name().is_some_and(is_excluded_top_level) {
                     return false;
                 }
-                if by_inode {
-                    // #13721: a per-path watch or unwatch can hit a descriptor
-                    // a renamed directory shares; change the list only whole.
-                    rebuild |= is_os_watchable(path) != arm.armed.contains(path.as_path());
-                } else {
-                    changed |= sync_child(arm, path);
-                }
+                changed |= sync_child(arm, path);
                 true
             });
-            if rebuild {
-                changed |= rebuild_watch_list(arm, &root);
-            }
         }
     }
     drop(os);
@@ -342,35 +307,27 @@ fn send_rescan<F: EventHandler>(handler: &Mutex<F>) {
 /// Note the top-level directories a removal event from the OS half names
 /// (#13721).
 ///
-/// Why: inotify drops its watch when the watched directory is deleted, so a
-/// directory recreated under the same name is unwatched while still recorded
-/// as armed. The removal event is the one signal that this happened.
+/// Why: a deleted top-level directory stays recorded as armed, so one
+/// recreated under the same name would never be watched again. The removal
+/// event is the one signal that this happened.
 /// What: runs on the OS backend's thread. For an `EventKind::Remove` event,
-/// records each path whose parent is the root in `removed`; for a rename-from
-/// event (`Modify(Name(From))`, inotify's `MOVE_SELF` on an armed directory),
-/// in `renamed`. Any other kind, an mtime or content change of the directory
-/// included, is ignored. Takes only the `removals` mutex, never `os`.
+/// records each path whose parent is the root in `removed`. Any other kind, a
+/// rename or an mtime or content change of the directory included, is
+/// ignored: FSEvents reports a rename as `RenameMode::Any`, which the poll's
+/// per-path `sync_child` already handles. Takes only the `removals` mutex,
+/// never `os`.
 /// Test: `only_a_removed_top_level_path_is_noted`,
-/// `only_a_renamed_away_top_level_path_is_noted`.
+/// `a_rename_or_modify_of_a_top_level_path_is_not_noted`.
 fn note_top_level_removal(removals: &Mutex<TopRemovals>, event: &Event) {
-    use notify::event::{ModifyKind, RenameMode};
-    let removal = match event.kind {
-        EventKind::Remove(_) => true,
-        // #13721: `mv d d.old && mkdir d` leaves the watch on the moved inode.
-        EventKind::Modify(ModifyKind::Name(RenameMode::From)) => false,
-        _ => return,
-    };
+    if !matches!(event.kind, EventKind::Remove(_)) {
+        return;
+    }
     let mut guard = lock(removals);
-    let TopRemovals {
-        root,
-        removed,
-        renamed,
-    } = &mut *guard;
+    let TopRemovals { root, removed } = &mut *guard;
     let Some(root) = root.as_deref() else { return };
-    let noted = if removal { removed } else { renamed };
     for path in &event.paths {
         if path.parent() == Some(root) {
-            noted.insert(path.clone());
+            removed.insert(path.clone());
         }
     }
 }
@@ -378,11 +335,9 @@ fn note_top_level_removal(removals: &Mutex<TopRemovals>, event: &Event) {
 /// Re-arm one top-level directory the OS half reported removed (#13721);
 /// report whether a rescan is needed.
 ///
-/// What: a directory still recorded as armed is unwatched (inotify already
-/// dropped it; FSEvents still holds the path) and forgotten, then
-/// `sync_child` arms it again if it exists. A rescan is needed when it was
-/// armed or a re-arm was attempted. #13721: path-based backends only; on
-/// inotify the note runs `rebuild_watch_list` instead.
+/// What: a directory still recorded as armed is unwatched (FSEvents still
+/// holds the path) and forgotten, then `sync_child` arms it again if it
+/// exists. A rescan is needed when it was armed or a re-arm was attempted.
 /// Test: `a_recreated_top_level_directory_is_rearmed`.
 fn rearm_removed(arm: &mut OsArm, child: &Path) -> bool {
     let was_armed = arm.armed.remove(child);
@@ -392,56 +347,11 @@ fn rearm_removed(arm: &mut OsArm, child: &Path) -> bool {
     sync_child(arm, child) || was_armed
 }
 
-/// Unwatch and forget every armed directory, ignoring errors; return them.
-fn unwatch_all(arm: &mut OsArm) -> Vec<PathBuf> {
-    let children: Vec<PathBuf> = arm.armed.drain().collect();
-    for child in &children {
-        let _ = arm.watcher.unwatch(child);
+/// Unwatch and forget every armed directory, ignoring errors.
+fn unwatch_all(arm: &mut OsArm) {
+    for child in arm.armed.drain() {
+        let _ = arm.watcher.unwatch(&child);
     }
-    children
-}
-
-/// Whether the OS backend watches by inode, as inotify does (#13721).
-fn watches_by_inode() -> bool {
-    matches!(RecommendedWatcher::kind(), WatcherKind::Inotify)
-}
-
-/// Rebuild the root's OS watch list from scratch (#13721); report whether a
-/// rescan is needed, which is always.
-///
-/// Why: inotify watches by inode. After `mv d e` the watches of `d` serve
-/// `e` under the name `d`, and arming `e` reuses their descriptors, so an
-/// `unwatch(d)` after that removes `e`'s watch, and a `d` never unwatched keeps
-/// delivering a moved-away tree under stale names.
-/// What: every armed directory is unwatched first, errors ignored (inotify may
-/// already have dropped the watch, or stop at the first failed removal); only
-/// then is each path of `os_watch_list(root)` watched through `record_rearm`,
-/// so no `unwatch` can follow a `watch` here. If the root cannot be listed,
-/// the previously armed paths that are still watchable are watched again.
-/// Runs on the poll thread with the `os` lock held.
-/// Test: `a_renamed_and_recreated_top_level_directory_is_rearmed`,
-/// `a_renamed_top_level_directory_is_watched_under_its_new_name`,
-/// `a_top_level_directory_moved_out_of_the_root_is_silent`,
-/// `a_top_level_directory_renamed_to_an_excluded_name_is_silent`,
-/// `a_recreated_top_level_directory_is_rearmed`.
-fn rebuild_watch_list(arm: &mut OsArm, root: &Path) -> bool {
-    let previous = unwatch_all(arm);
-    let children = os_watch_list(root).unwrap_or_else(|err| {
-        tracing::warn!(
-            root = %root.display(),
-            error = %err,
-            "could not list the root to rebuild its watches; watching the previous list"
-        );
-        previous
-            .into_iter()
-            .filter(|child| is_os_watchable(child))
-            .collect()
-    });
-    for child in children {
-        let result = arm.watcher.watch(&child, RecursiveMode::Recursive);
-        record_rearm(&mut arm.armed, &child, result);
-    }
-    true
 }
 
 /// Bring one top-level child's OS watch in line with the disk; report whether
@@ -453,8 +363,8 @@ fn sync_child(arm: &mut OsArm, child: &Path) -> bool {
         let result = arm.watcher.watch(child, RecursiveMode::Recursive);
         record_rearm(&mut arm.armed, child, result)
     } else if !wanted && armed {
-        // A failed unwatch means the backend already dropped it (inotify does
-        // on delete); the stream was still recreated on FSEvents.
+        // A failed unwatch means the backend already dropped it; the stream
+        // was still recreated on FSEvents.
         let _ = arm.watcher.unwatch(child);
         arm.armed.remove(child);
         true
