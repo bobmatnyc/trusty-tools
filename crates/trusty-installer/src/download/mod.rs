@@ -39,6 +39,7 @@ pub mod fetch;
 // #6231: the `--version` probe of a just-written binary, retried on ETXTBSY.
 pub(crate) mod fresh_exec;
 pub mod glibc;
+mod glibc_need;
 // #5491: pinned-version, fail-closed install path for consumers that pin exact
 // versions — additive; `try_install_prebuilt` below keeps its latest+fallback
 // semantics for its existing callers.
@@ -607,6 +608,14 @@ async fn install_from_urls(
              its CLI; refusing a partial install"
         )
         .into());
+    }
+
+    // #13712: refuse a binary this host's glibc cannot run, before it is placed
+    // and before the health gate; the caller falls back to a source build.
+    let host_glibc = glibc::host_glibc_version();
+    for name in &binary_names {
+        glibc_need::check_binary(crate_name, &extract_dir.join(name), host_glibc)
+            .map_err(anyhow::Error::from)?;
     }
 
     // Atomically place into the install directory.
