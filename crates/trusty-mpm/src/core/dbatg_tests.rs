@@ -70,6 +70,9 @@ fn dbatg_show_fails_open_on_an_unreadable_size_only() {
     assert_eq!(err.code().exit_code(), 2, "{err}");
     let lines = size_warnings(Err(LedgerError::Invalid("gone".into())));
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].starts_with("SIZE: ") && lines[0].contains("gone"), "{lines:?}");
+    assert!(
+        lines[0].starts_with("SIZE: ") && lines[0].contains("gone"),
+        "{lines:?}"
+    );
     assert!(size_warnings(Ok(None)).is_empty());
 }

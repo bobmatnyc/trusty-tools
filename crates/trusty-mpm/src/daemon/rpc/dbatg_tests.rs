@@ -173,7 +173,10 @@ async fn dbatg_show_reply_stays_text_only_over_the_daemon_socket() {
     let body = std::fs::read_to_string(&state).expect("state");
     let mut texts = Vec::new();
     // Trailing spaces pad the store to 9000 B; JSON ignores them.
-    for padded in [body.trim_end().to_owned(), format!("{:<9000}", body.trim_end())] {
+    for padded in [
+        body.trim_end().to_owned(),
+        format!("{:<9000}", body.trim_end()),
+    ] {
         std::fs::write(&state, &padded).expect("write state");
         let reply = call(&f.socket, "mpm.dbatg.show", params.clone())
             .await

@@ -446,7 +446,10 @@ async fn dbatg_cli_show_warns_from_a_text_only_daemon_reply() {
     let out = online(&root, new, Some("pm-a"), &["show", "--brief"]).await;
     assert_eq!(out.error, None);
     let down = offline(&root, Some("pm-a"), &["show", "--brief"], "").await;
-    assert_eq!(out.stdout, down.stdout, "the daemon's text is the in-process text");
+    assert_eq!(
+        out.stdout, down.stdout,
+        "the daemon's text is the in-process text"
+    );
     assert_eq!(stderr_text(&out), line, "new daemon");
 }
 
