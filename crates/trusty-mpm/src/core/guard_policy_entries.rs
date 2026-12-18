@@ -46,9 +46,10 @@ pub static POLICY_LOOKUP_MISS: GuardPolicy = policy(
 pub static UNREADABLE_PAYLOAD: GuardPolicy = policy(
     "GP-001",
     "unreadable-payload",
-    "A PreToolUse payload that is empty, unreadable or not a JSON object is denied.",
-    "#7975",
-    ALL,
+    "In the Architect's session a PreToolUse payload that is empty, unreadable, truncated or not a JSON object is denied; in a PM or agent session the call runs and the guard logs the reason on stderr.",
+    "#7975, #13758",
+    // #13758: a PM or agent session allows and logs an unreadable payload.
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );

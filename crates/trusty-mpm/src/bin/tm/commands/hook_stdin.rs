@@ -19,15 +19,20 @@
 //! [`unreadable_payload_deny_reason`] and [`unclassifiable_payload_deny_reason`]
 //! are the deny texts the guard prints. Callers whose result gates nothing keep
 //! the `Option` view in `misc::read_stdin_hook_payload`.
+//! #13758 (owner ruling D29): a PM or agent session allows an unreadable
+//! payload with one stderr line ([`allow_unreadable_and_log`]); only the
+//! Architect's session still denies it.
 //!
 //! Test: `hook_stdin_tests.rs`; end to end through the binary in
-//! `tests/tm_hook_pm_guard_stdin_7975.rs`.
+//! `tests/tm_hook_pm_guard_stdin_7975.rs` and
+//! `tests/tm_hook_pm_guard_unreadable_allow_13758.rs`.
 
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::commands::pm_guard_deny_log::DenyContext;
+use crate::commands::pm_guard_recovery::FailMode;
 
 /// How long an ADVISORY hook waits for Claude Code to close stdin.
 ///
@@ -225,18 +230,70 @@ pub(crate) fn exit_after_decision() -> ! {
     std::process::exit(0)
 }
 
-/// The guard's `PreToolUse` payload, or a printed deny and process exit.
+/// The GP-001 input state `err` falls under, as the allow log names it.
 ///
-/// Why (#7975): `tm hook --pm-guard` must fail closed on an unusable payload,
-/// and the deny must outlive a stdin that never closes — see
-/// [`exit_after_decision`]. Kept here rather than in `pm_guard.rs`, which sits
-/// at the 500-SLOC cap.
+/// Why (#13758): the log line names which of GP-001's four states fired,
+/// never the payload, which can hold a secret.
+/// What: `empty`; `unreadable` for an I/O error (non-UTF-8 included) or a
+/// stdin still open at the deadline; `truncated` for JSON that ended early;
+/// `not-a-json-object` for other unparseable text or a non-object value.
+/// Test: `unreadable_state_names_each_gp_001_state`.
+pub(crate) fn unreadable_state(err: &HookStdinError) -> &'static str {
+    match err {
+        HookStdinError::Empty => "empty",
+        HookStdinError::Read(_) | HookStdinError::TimedOut(_) => "unreadable",
+        HookStdinError::Parse(e) if e.is_eof() => "truncated",
+        HookStdinError::Parse(_) | HookStdinError::NotAnObject => "not-a-json-object",
+    }
+}
+
+/// Whether an unreadable payload runs in this session; logs it when it does.
+///
+/// Why (#13758): a PM or agent session lets a GP-001 payload run with a log line; the Architect's
+/// session keeps the #7975 refusal. The mode comes from the launch stamp
+/// ([`FailMode::ambient`], #12435), never from the payload that failed to read.
+/// What: under [`FailMode::Open`] writes one line naming GP-001 and
+/// [`unreadable_state`] to `log` and returns `true` only when the write and
+/// flush succeed, so no allow happens without its line. [`FailMode::Closed`]
+/// writes nothing and returns `false`.
+/// Test: `an_open_session_allows_an_unreadable_payload_and_logs_it`,
+/// `a_closed_session_refuses_an_unreadable_payload_and_logs_nothing`,
+/// `a_failed_log_write_refuses_the_unreadable_payload`.
+pub(crate) fn allow_unreadable_and_log(
+    mode: FailMode,
+    err: &HookStdinError,
+    log: &mut dyn std::io::Write,
+) -> bool {
+    if mode != FailMode::Open {
+        return false;
+    }
+    let state = unreadable_state(err);
+    writeln!(
+        log,
+        "tm pm-guard: GP-001 unreadable-payload, stdin {state}; the call runs (allow-and-log, #13758)"
+    )
+    .and_then(|()| log.flush())
+    .is_ok()
+}
+
+/// The guard's `PreToolUse` payload, or an exit with a decision.
+///
+/// Why (#7975): the decision on an unusable payload must outlive a stdin that
+/// never closes — see [`exit_after_decision`]. Kept here rather than in
+/// `pm_guard.rs`, which sits at the 500-SLOC cap. #13758: only the Architect's
+/// session still fails closed here.
 /// What: returns the parsed object from [`read_stdin_hook_payload_strict`]. On
-/// any [`HookStdinError`] it sends the guard's best-effort audit POST with no
-/// session or tool name (neither could be read), prints the
-/// `permissionDecision: "deny"` object carrying
-/// [`unreadable_payload_deny_reason`], and exits 0 without returning.
-/// Test: `pm_guard_denies_an_empty_stdin_payload`,
+/// any [`HookStdinError`] in a PM or agent session it logs the allow through
+/// [`allow_unreadable_and_log`] to stderr and exits 0 with nothing on stdout
+/// (an allow). In the Architect's session, or when that log write fails, it
+/// sends the guard's best-effort audit POST with no session or tool name
+/// (neither could be read), prints the `permissionDecision: "deny"` object
+/// carrying [`unreadable_payload_deny_reason`], and exits 0 without returning.
+/// Test: `a_pm_session_allows_and_logs_each_unreadable_payload_13758`,
+/// `an_agent_session_allows_and_logs_each_unreadable_payload_13758`,
+/// `a_pm_session_allows_and_logs_a_stdin_held_open_13758`,
+/// `an_architect_session_still_refuses_unreadable_input_13758`,
+/// `pm_guard_denies_an_empty_stdin_payload`,
 /// `pm_guard_denies_a_stdin_read_error`,
 /// `pm_guard_denies_truncated_or_non_object_json`,
 /// `pm_guard_denies_a_stdin_that_stays_open_past_the_read_timeout`,
@@ -245,9 +302,13 @@ pub(crate) fn exit_after_decision() -> ! {
 pub(crate) async fn read_stdin_payload_or_deny(url: &str) -> serde_json::Value {
     match read_stdin_hook_payload_strict(PM_GUARD_STDIN_TIMEOUT).await {
         Ok(payload) => payload,
-        // Neither session nor tool name could be read, so the audit carries
-        // neither: the context is read from an empty payload.
         Err(err) => {
+            // #13758: a PM or agent session runs the call, logged; the Architect refuses.
+            if allow_unreadable_and_log(FailMode::ambient(), &err, &mut std::io::stderr()) {
+                exit_after_decision()
+            }
+            // Neither session nor tool name could be read, so the audit carries
+            // neither: the context is read from an empty payload.
             let empty = serde_json::Value::Null;
             let refused = DenyContext::from_payload(url, &empty);
             let reason = unreadable_payload_deny_reason(&err);

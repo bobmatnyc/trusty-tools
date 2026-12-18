@@ -332,8 +332,9 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// and exempts everything else, matching the pre-#3977 behavior. A parsed
 /// payload missing a field degrades to ALLOW rather than wedging the PM. A stdin
 /// payload that is empty, unreadable, still open at the read deadline, or not a
-/// JSON object DENIES (#7975): Claude Code always sends `PreToolUse` one, so its
-/// absence says nothing about whether the call is safe. The decision
+/// JSON object DENIES in the Architect's session (#7975): Claude Code always
+/// sends `PreToolUse` one, so its absence says nothing about whether the call is
+/// safe. #13758: a PM or agent session allows it and logs the reason. The decision
 /// is computed purely from the static tool classification — never a daemon
 /// call — so a down daemon can never hard-block a tool call.
 /// What: returns `Ok(())` (ALLOW, no stdout) for every short-circuit or an
@@ -341,8 +342,9 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// fires a best-effort audit POST to `<url>/hooks` (tight timeout, result
 /// ignored — audit only, never gating) and prints the
 /// `hookSpecificOutput.permissionDecision = "deny"` JSON to stdout, then
-/// returns. An unreadable payload, or one naming no classifiable tool call,
-/// denies and EXITS the process instead of returning — via
+/// returns. An unreadable payload (allowed with a log line outside the
+/// Architect's session, #13758), or one naming no classifiable tool call,
+/// decides and EXITS the process instead of returning — via
 /// `hook_stdin::read_stdin_payload_or_deny` and
 /// `hook_stdin::guarded_tool_name_or_deny`. `url` is used only for the audit
 /// POST.
@@ -359,6 +361,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #7975: fail CLOSED. The guard runs on `PreToolUse` only, where Claude Code
     // always sends a JSON object on stdin, so a payload that did not read or
     // parse is a delivery fault, never "nothing to guard".
+    // #13758: closed in the Architect's session only; a PM or agent call runs, logged.
     let payload = read_stdin_payload_or_deny(url).await;
     // #10641: the failure arms judge this payload against the recovery allowlist.
     crate::commands::pm_guard_refusal::record_payload(&payload);
