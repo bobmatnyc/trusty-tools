@@ -995,3 +995,52 @@ async fn a_by_title_request_finds_a_draft_past_the_scan_budget() {
     assert!(answer.contains(&link(&sources[0])), "{answer}");
     assert_no_access_gone(BY_TITLE, &answer);
 }
+
+/// Why (#12832 criterion 1): a manuscript titled only in its own front
+/// matter was stored by `ta okg ingest` under its file stem, with that front
+/// matter nested in the body, so a by-title request named the stem as the
+/// closest title.
+/// What: `lantern.md` carries `title: Noon Lantern` and no heading. After the
+/// real ingest body, the stored OKG file has one front-matter block titled
+/// "Noon Lantern" and the document text after it, and the by-title request
+/// returns the source path and editor link.
+/// Test: self-contained.
+#[tokio::test]
+async fn a_front_matter_title_is_found_by_title_after_ingest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let desk = tmp.path().join("desk");
+    std::fs::create_dir_all(&desk).unwrap();
+    let body = "The lantern burned at noon.\n\nNobody on the pier asked why.\n";
+    std::fs::write(
+        desk.join("lantern.md"),
+        format!("---\ntitle: Noon Lantern\ngenre: fiction\n---\n{body}"),
+    )
+    .unwrap();
+    std::fs::write(
+        desk.join("harbor.md"),
+        format!("# {OTHER_TITLE}\n\nA second fictional draft.\n"),
+    )
+    .unwrap();
+    ingest(&home, &desk, "desk-drafts").await;
+    let source = std::fs::canonicalize(desk.join("lantern.md")).unwrap();
+
+    let stored = walkdir::WalkDir::new(home.okg_dir())
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .find(|t| t.contains("The lantern burned"))
+        .expect("the manuscript is stored in the OKG");
+    let head = crate::ask::okg_docs::parse_head(&stored).expect("front matter");
+    assert_eq!(head.titles, vec!["Noon Lantern".to_string()], "{stored}");
+    assert_eq!(stored.matches("title:").count(), 1, "nested: {stored}");
+    assert!(stored.contains(body.trim()), "body changed: {stored}");
+
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, BY_TITLE).await;
+    assert!(!answer.contains("was not found"), "{answer}");
+    assert!(answer.contains(&source.display().to_string()), "{answer}");
+    assert!(answer.contains(&link(&source)), "{answer}");
+}
