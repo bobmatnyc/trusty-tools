@@ -11,7 +11,7 @@
 //! Test: `super::tests::memory_read_tests` — the #13523 tests; `tests` — the
 //! #13549 tests.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use trusty_code::mcp::composed_name;
 
 use super::memory_read::MEMORY_SERVER;
@@ -50,7 +50,8 @@ pub(crate) struct Dropped {
     pub unattributed: usize,
 }
 
-/// `text` (a recall result) with only the hits whose `palace_id` is `own`.
+/// `text` (a recall result) with only the hits whose `palace_id` is `own`, or
+/// the palace the daemon resolved `own` to ([`resolved_own`], #13550).
 ///
 /// Why: #13523 — a folded ruling from another palace is not the assistant's
 /// memory. The check fails closed: a hit with no string `palace_id` is
@@ -61,14 +62,13 @@ pub(crate) struct Dropped {
 /// `truncated` is `true`, `returned` is the kept count, and a page with no
 /// `truncation_notice` gets one. Own hits are never dropped. `own` is
 /// compared byte for byte with the `palace_id` the daemon stamps.
-/// Limit: the daemon stamps the canonical id after alias resolution, so an
-/// own palace configured as an alias drops every own hit (fail-closed; the
-/// warn line counts them). The daemon-side fix is a resolved-palace field on
-/// the recall envelope (#13523 follow-up).
+/// Limit: a daemon that sends no `resolved_palace` (before #13550) still drops
+/// every own hit of an own palace configured as an alias (fail-closed).
 /// Test: `super::tests::memory_read_tests::a_folded_ruling_from_another_palace_never_reaches_the_assistant`,
 /// `super::tests::memory_read_tests::a_hit_without_a_string_palace_id_is_dropped_and_counted_without_its_content`,
 /// `super::tests::memory_read_tests::a_recall_whose_every_hit_is_foreign_is_an_empty_page_not_an_error`,
-/// `super::tests::memory_read_tests::a_recall_result_with_no_hits_array_fails_and_never_passes_through`.
+/// `super::tests::memory_read_tests::a_recall_result_with_no_hits_array_fails_and_never_passes_through`,
+/// `tests::an_aliased_own_palace_keeps_its_own_hits_and_drops_a_foreign_one`.
 pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'static str> {
     let mut page: Value =
         serde_json::from_str(text).map_err(|_| "refused: the recall result is not JSON")?;
@@ -97,11 +97,34 @@ pub(crate) fn own_page(tool: &str, own: &str, mut page: Value) -> anyhow::Result
     Ok(page)
 }
 
+/// The canonical id the daemon resolved `own` to, from the envelope of `page`.
+///
+/// Why: #13550 — hits carry the canonical id, so an own palace configured as
+/// an alias never matched its own hits. This widens what the filter accepts,
+/// so it is read only from the envelope of a request that named `own`.
+/// What: the top-level `resolved_palace` when it is a non-empty string and the
+/// envelope's `palace` (the requested name, echoed) is `own`; else `None`,
+/// which leaves the strict own-name rule. Hit fields are never consulted.
+/// Test: `tests::a_missing_or_malformed_resolved_palace_keeps_the_strict_own_name_rule`,
+/// `tests::a_resolved_palace_not_from_an_own_palace_request_widens_nothing`.
+fn resolved_own(own: &str, page: &Map<String, Value>) -> Option<String> {
+    if page.get("palace").and_then(Value::as_str) != Some(own) {
+        return None;
+    }
+    page.get("resolved_palace")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 /// Drop every hit of `page` that is not from `own`; see [`keep_own`].
 fn filter_page(own: &str, page: &mut Value) -> Result<Dropped, &'static str> {
     let map = page
         .as_object_mut()
         .ok_or("refused: the recall result is not a JSON object")?;
+    // #13550: an aliased own palace's hits carry the canonical id.
+    let resolved = resolved_own(own, map);
+    let is_own = |palace: &str| palace == own || resolved.as_deref() == Some(palace);
     let hits = match map.get_mut(HITS) {
         Some(Value::Array(hits)) => std::mem::take(hits),
         _ => return Err("refused: the recall result has no hits array"),
@@ -110,7 +133,7 @@ fn filter_page(own: &str, page: &mut Value) -> Result<Dropped, &'static str> {
     let kept: Vec<Value> = hits
         .into_iter()
         .filter(|hit| match hit.get("palace_id") {
-            Some(Value::String(palace)) if palace == own => true,
+            Some(Value::String(palace)) if is_own(palace) => true,
             Some(Value::String(_)) => {
                 dropped.foreign += 1;
                 false
@@ -130,11 +153,10 @@ fn filter_page(own: &str, page: &mut Value) -> Result<Dropped, &'static str> {
         map.insert("returned".into(), json!(returned));
         map.entry("truncation_notice").or_insert(json!(SHORTENED));
     }
-    debug_assert!(
-        map.get(HITS)
-            .and_then(Value::as_array)
-            .is_some_and(|h| h.iter().all(|h| h["palace_id"] == own))
-    );
+    debug_assert!(map.get(HITS).and_then(Value::as_array).is_some_and(|h| {
+        h.iter()
+            .all(|h| h["palace_id"].as_str().is_some_and(is_own))
+    }));
     Ok(dropped)
 }
 
