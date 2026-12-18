@@ -4,7 +4,8 @@
 //! What: excluded top-level churn stays silent while a sibling edit arrives;
 //! a root-level edit arrives through the poll; a new top-level directory is
 //! re-armed and rescanned while a new excluded one is not; a root inside
-//! `.claude/worktrees/` is watched and its saves are indexed. Positive waits
+//! `.claude/worktrees/` is watched and its saves are indexed; a start sends one
+//! rescan, which indexes a file written before it. Positive waits
 //! re-save once per debounce window (`watch_test_support`, #4731); negative
 //! windows are short and explicit.
 //! Test: this file.
@@ -36,6 +37,10 @@ const SILENCE: Duration = Duration::from_secs(4);
 /// one-second mtime resolution of the poll and the debounce window.
 const ROOT_LEVEL_BUDGET: Duration = Duration::from_secs(8);
 
+/// A positive wait on the start rescan and the reconcile it triggers: one
+/// debounce window plus margin for a loaded host. No stimulus is re-applied.
+const START_RESCAN_BUDGET: Duration = Duration::from_secs(15);
+
 fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = fs::canonicalize(dir.path()).expect("canonicalize");
@@ -59,6 +64,20 @@ async fn saw(rx: &Rx, want: impl Fn(&WatchEvent) -> bool) -> bool {
         matched |= want(&event);
     }
     matched
+}
+
+/// Wait up to `budget`, changing nothing on disk, for a `Rescan` on `rx`.
+async fn rescan_within(rx: &Rx, budget: Duration) -> bool {
+    let rx = Arc::clone(rx);
+    await_watch_condition_within(
+        budget,
+        |_| {},
+        move || {
+            let rx = Arc::clone(&rx);
+            async move { saw(&rx, |event| *event == WatchEvent::Rescan).await }
+        },
+    )
+    .await
 }
 
 fn is_under(event: &WatchEvent, dir: &Path) -> bool {
@@ -178,12 +197,19 @@ async fn root_level_edit_arrives_through_the_poll() {
 /// What: after start, `fresh/` is created and `fresh/new.rs` re-saved; both a
 /// `Rescan` and `Modified(fresh/new.rs)` arrive. Only the re-armed OS watch can
 /// deliver the file event: the poll sees `fresh` itself, not its contents.
+/// The start's own rescan is consumed first, so the `Rescan` seen is the
+/// re-arm's.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_top_level_directory_is_rearmed_and_rescanned() {
     let (_dir, root) = canonical_tempdir();
     fs::create_dir(root.join("src")).expect("src");
     let (_watcher, rx) = start(&root);
+    // #13721: `src` is armed, so the start sends its own rescan; drain it.
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no start Rescan arrived"
+    );
 
     let fresh = root.join("fresh");
     let file = fresh.join("new.rs");
@@ -316,5 +342,77 @@ async fn a_root_inside_claude_worktrees_is_watched_and_indexed() {
     assert!(
         indexed,
         "a save under a root inside .claude/worktrees was not indexed"
+    );
+}
+
+/// Why: arming each top-level child recreates the FSEvents stream, so edits
+/// made during the start are lost; the start must request one reconcile.
+/// What: a root with three top-level directories; with no file change, one
+/// `Rescan` arrives within [`START_RESCAN_BUDGET`] and no second one follows
+/// within [`SILENCE`].
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_sends_one_rescan_with_no_file_change() {
+    let (_dir, root) = canonical_tempdir();
+    for name in ["a", "b", "c"] {
+        fs::create_dir(root.join(name)).expect("dir");
+        fs::write(root.join(name).join("x.rs"), "fn x() {}\n").expect("file");
+    }
+    let (_watcher, rx) = start(&root);
+
+    assert!(
+        rescan_within(&rx, START_RESCAN_BUDGET).await,
+        "no Rescan arrived after the start"
+    );
+    assert!(
+        !rescan_within(&rx, SILENCE).await,
+        "a second Rescan arrived for one start"
+    );
+}
+
+/// Why: the Architect's criterion — an edit made during the start, for which
+/// no watcher event is ever delivered, is still indexed.
+/// What: `src/early.rs` is written before the watch loop starts, so no event
+/// can exist for it; nothing is written afterwards. The start's rescan runs
+/// the reconcile, which indexes it within [`START_RESCAN_BUDGET`]. Setup as in
+/// `a_root_inside_claude_worktrees_is_watched_and_indexed`.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_written_before_start_is_indexed_by_the_start_rescan() {
+    let (_dir, root) = canonical_tempdir();
+    fs::create_dir(root.join("src")).expect("src");
+    fs::create_dir(root.join("docs")).expect("docs");
+    fs::write(root.join("src").join("early.rs"), "fn early() {}\n").expect("early");
+    let name = "start-rescan-watch-13721";
+    let indexer = Arc::new(RwLock::new(CodeIndexer::new(name, root.clone())));
+    let tracker = IndexedFiles::new();
+    let _task = start_until_ready("watch loop", || {
+        spawn_watch_loop(
+            &root,
+            IndexId::new(name),
+            Arc::clone(&indexer),
+            tracker.clone(),
+            Arc::new(crate::core::file_events::FileEventFeed::new()),
+        )
+    });
+
+    let indexed = {
+        let indexer = Arc::clone(&indexer);
+        await_watch_condition_within(
+            START_RESCAN_BUDGET,
+            |_| {},
+            move || {
+                let indexer = Arc::clone(&indexer);
+                async move {
+                    let files = indexer.read().await.indexed_file_set().await;
+                    files.is_ok_and(|files| files.iter().any(|f| f == "src/early.rs"))
+                }
+            },
+        )
+        .await
+    };
+    assert!(
+        indexed,
+        "a file written before the start was not indexed by the start rescan"
     );
 }

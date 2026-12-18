@@ -9,6 +9,9 @@ Fixed
   new top-level directory is picked up by the poll, and a reconcile covers the
   moment its watch is added. Changes to files directly in the root now arrive
   up to 2 s late (Refs #13721).
+- When a root's watch starts, one reconcile of the root now runs, so an edit
+  made while its top-level directories were being watched is indexed
+  (Refs #13721).
 - A save under an index rooted inside `.claude/worktrees/<id>` is indexed
   again: the watcher judged excluded directory names against the whole path,
   so the root's own `.claude` segment dropped every save. Watcher events under

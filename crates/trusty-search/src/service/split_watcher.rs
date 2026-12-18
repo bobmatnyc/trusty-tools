@@ -13,12 +13,17 @@
 //! When the poll sees a top-level entry appear or disappear, the OS watch list
 //! is changed to match and a rescan sentinel follows, because FSEvents
 //! recreates its stream on every watch-list change and events in that window
-//! are lost. Both watchers feed the debouncer's one handler.
+//! are lost. Both watchers feed the debouncer's one handler. For the same
+//! reason `watch` sends one rescan sentinel once the start has armed its
+//! children: an edit under a child armed early is lost while later children
+//! are armed.
 //! Test: `excluded_top_level_churn_is_silent_while_a_sibling_edit_arrives`,
 //! `root_level_edit_arrives_through_the_poll`,
 //! `a_new_top_level_directory_is_rearmed_and_rescanned`,
 //! `a_new_excluded_top_level_directory_is_not_armed`,
-//! `a_root_inside_claude_worktrees_is_watched_and_indexed`.
+//! `a_root_inside_claude_worktrees_is_watched_and_indexed`,
+//! `a_start_sends_one_rescan_with_no_file_change`,
+//! `a_file_written_before_start_is_indexed_by_the_start_rescan`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -62,6 +67,8 @@ pub(crate) struct SplitRootWatcher {
     os: Arc<Mutex<OsArm>>,
     /// Set when teardown starts; a re-arm already running checks it.
     closed: Arc<AtomicBool>,
+    /// #13721: sends the rescan sentinel through the debouncer's handler.
+    rescan: Box<dyn Fn() + Send + Sync>,
 }
 
 /// Lock `m`; a poisoned lock still holds valid data here.
@@ -73,6 +80,9 @@ impl Watcher for SplitRootWatcher {
     fn new<F: EventHandler>(handler: F, config: notify::Config) -> notify::Result<Self> {
         let handler = Arc::new(Mutex::new(handler));
         let os_handler = Arc::clone(&handler);
+        // #13721: `watch` signals the end of the start through this.
+        let start_handler = Arc::clone(&handler);
+        let rescan: Box<dyn Fn() + Send + Sync> = Box::new(move || send_rescan(&start_handler));
         let watcher = RecommendedWatcher::new(
             move |res: notify::Result<Event>| lock(&os_handler).handle_event(res.map(tag_rescan)),
             config,
@@ -89,12 +99,28 @@ impl Watcher for SplitRootWatcher {
             move |res: notify::Result<Event>| on_poll_event(&poll_os, &poll_closed, &handler, res),
             notify::Config::default().with_poll_interval(ROOT_POLL_INTERVAL),
         )?;
-        Ok(Self { poll, os, closed })
+        Ok(Self {
+            poll,
+            os,
+            closed,
+            rescan,
+        })
     }
 
     /// Watch `root` split: polled at depth 1, its non-excluded top-level
     /// directories watched recursively through the OS. The mode is ignored;
     /// the root itself is never handed to the OS watcher.
+    ///
+    /// Why: on FSEvents every child `watch` recreates the stream from "now", so
+    /// an edit under a child armed early in the start is lost (#13721).
+    /// What: once every child is armed and the lock released, sends one rescan
+    /// sentinel through the debouncer, as a re-arm does; the consumer then
+    /// reconciles the root once. A start that fails returns before the send. A
+    /// root with no OS-watched child (poll only) sends nothing: no stream was
+    /// recreated.
+    /// Test: `a_start_sends_one_rescan_with_no_file_change`,
+    /// `a_file_written_before_start_is_indexed_by_the_start_rescan`,
+    /// `a_new_excluded_top_level_directory_is_not_armed`.
     fn watch(&mut self, root: &Path, _mode: RecursiveMode) -> notify::Result<()> {
         // A missing root fails here, as the single recursive watch did.
         let root = root
@@ -120,6 +146,13 @@ impl Watcher for SplitRootWatcher {
                 Err(_) if child.symlink_metadata().is_err() => {}
                 Err(err) => return Err(err),
             }
+        }
+        // #13721: after the last child `watch`, outside the lock, cover the
+        // events the stream recreations dropped during the start.
+        let armed_any = !arm.armed.is_empty();
+        drop(guard);
+        if armed_any {
+            (self.rescan)();
         }
         Ok(())
     }
@@ -207,12 +240,18 @@ fn on_poll_event<F: EventHandler>(
     if changed {
         // #13721: the watch-list change recreated the FSEvents stream; the
         // reconcile this triggers covers the gap and the new directory.
-        let rescan = Event::new(EventKind::Other).add_path(rescan_sentinel_path());
-        lock(handler).handle_event(Ok(rescan));
+        send_rescan(handler);
     }
     if !event.paths.is_empty() {
         lock(handler).handle_event(Ok(event));
     }
+}
+
+/// Send the rescan sentinel through the debouncer's handler (#13721); the
+/// debouncer keys events by path, so sentinels in one window become one.
+fn send_rescan<F: EventHandler>(handler: &Mutex<F>) {
+    let rescan = Event::new(EventKind::Other).add_path(rescan_sentinel_path());
+    lock(handler).handle_event(Ok(rescan));
 }
 
 /// Bring one top-level child's OS watch in line with the disk; report whether

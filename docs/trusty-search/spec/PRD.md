@@ -152,7 +152,10 @@ an inline status tag. Source paths are cited where known.
   except `.claude`, `.git`, `.worktrees`, `.venv`, `__pycache__`,
   `node_modules` and `target`, which it is never asked about. The root itself
   is not handed to the operating system: a poll reads its direct entries every
-  2 s (`src/service/split_watcher.rs`, `watch_scope.rs`, #13721).
+  2 s (`src/service/split_watcher.rs`, `watch_scope.rs`, #13721). When a
+  root's watch starts and at least one top-level directory is watched, one
+  full reconcile of the root runs: macOS recreates its event stream for each
+  directory added during the start, so edits made then are lost.
 - *Limits:* (a) A change to a file directly in the root, or a new top-level
   directory, arrives up to 2 s late. (b) When a top-level directory appears or
   disappears, the watch list changes and macOS recreates its event stream;
@@ -160,6 +163,13 @@ an inline status tag. Source paths are cited where known.
   each change. (c) An excluded name below the top level (a `target/` inside a
   crate) is still delivered by the operating system and dropped afterwards, as
   before. File-name patterns (`exclude_globs`) are not applied at the watcher.
+  (d) Each top-level directory added or removed costs one full reconcile of
+  that root. (e) The root-level poll compares modification times at one-second
+  resolution, so two edits to the same root-level file within one second can
+  go unseen until the next change. (f) A re-arm that hangs in the operating
+  system's file-event service stalls that root's root-level poll; it does not
+  block shutdown. (g) A top-level directory whose name is not valid UTF-8 is
+  not watched by the operating system watcher.
 - *Gap:* None material.
 
 ### 4.2 Lexical search — BM25 (`src/core/bm25.rs` → `trusty_common::bm25`, `src/service/grep.rs`)
