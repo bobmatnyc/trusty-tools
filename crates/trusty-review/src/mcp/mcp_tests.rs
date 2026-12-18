@@ -552,3 +552,77 @@ async fn unconfigured_server_makes_zero_provider_requests() {
         );
     }
 }
+
+/// F1 (#13701): a Fireworks connector whose roles name no model is refused
+/// before the provider factory runs, so no Bedrock provider is built.
+///
+/// Why: the built-in role ids route to Bedrock by shape, and running them
+/// there on ambient AWS credentials is the fallback #13701 forbids.
+/// What: loads a `--config` file with `[models.reviewer] provider =
+/// "fireworks"` and `FIREWORKS_API_KEY` set, hands `build_if_configured` a
+/// factory that records any role it would build on Bedrock, then asserts the
+/// factory never ran and the refusal names the roles.
+/// Test: this test; unkeyed serial plus `CredentialSandbox`; no network.
+#[tokio::test]
+#[serial_test::serial]
+async fn fireworks_connector_with_default_roles_builds_no_provider() {
+    use crate::config::connector::build_if_configured;
+    use std::sync::Mutex;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[models.reviewer]\nprovider = \"fireworks\"\n").expect("config");
+    let mut sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    sandbox.set("FIREWORKS_API_KEY", "fw-13701");
+    for var in [
+        "OPENROUTER_API_KEY",
+        "TRUSTY_REVIEW_PROVIDER",
+        "TRUSTY_REVIEW_REVIEWER_MODEL",
+        "TRUSTY_REVIEW_VERIFIER_MODEL",
+        "TRUSTY_REVIEW_SUMMARIZER_MODEL",
+    ] {
+        sandbox.remove(var);
+    }
+    let config = ReviewConfig::from_env_and_file(Some(&path), None);
+    drop(sandbox);
+
+    let built_on_bedrock = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = Arc::clone(&built_on_bedrock);
+    let built = build_if_configured(config, move |config, _connector| {
+        let roles = &config.role_models;
+        for (name, role) in [
+            ("reviewer", &roles.reviewer),
+            ("verifier", &roles.verifier),
+            ("summarizer", &roles.summarizer),
+        ] {
+            let (provider, model) =
+                crate::llm::resolve_provider_and_model(&role.model, &role.provider)
+                    .unwrap_or_else(|e| panic!("{name}: resolution failed: {e}"));
+            if provider == crate::config::Provider::Bedrock
+                && let Ok(mut seen) = record.lock()
+            {
+                seen.push(format!("{name}={model}"));
+            }
+        }
+        async move { Err::<AppState, anyhow::Error>(anyhow::anyhow!("factory reached")) }
+    })
+    .await;
+    let bedrock = built_on_bedrock
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    assert!(
+        bedrock.is_empty(),
+        "a Bedrock provider was built under the Fireworks connector: {bedrock:?}"
+    );
+    let reason = built
+        .err()
+        .expect("a Bedrock-routed role must refuse the build");
+    assert!(reason.contains("would run on AWS Bedrock"), "{reason}");
+    for role in ["reviewer", "verifier", "summarizer"] {
+        assert!(
+            reason.contains(&format!("  - {role}: us.")),
+            "{role}: {reason}"
+        );
+    }
+}
