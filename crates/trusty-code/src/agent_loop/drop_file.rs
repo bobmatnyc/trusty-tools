@@ -8,7 +8,7 @@
 //! plain file of at most [`MAX_BYTES`] bytes of UTF-8 is read, and no text of it
 //! reaches a refusal.
 //! Test: `task::micro_tests::context::a_bad_drop_request_changes_nothing`,
-//! `task::micro_tests::context::a_replaced_temp_directory_is_not_followed`.
+//! `tests::a_replaced_temp_directory_is_not_followed`.
 
 use std::ffi::CStr;
 use std::fs::File;
@@ -103,4 +103,38 @@ fn range(token: &str) -> Option<(usize, usize)> {
     let (first, last) = token.split_once('-').unwrap_or((token, token));
     let (first, last): (usize, usize) = (first.parse().ok()?, last.parse().ok()?);
     (1..=last).contains(&first).then_some((first, last))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link put in place of the temp directory does not lead the harness to a
+    /// file elsewhere, neither to read it nor to remove it. The sandbox already
+    /// stops a command from doing this, so the test does it from outside.
+    #[test]
+    fn a_replaced_temp_directory_is_not_followed() {
+        let base = tempfile::tempdir().expect("temp dir");
+        let at = |name: &str| base.path().join(name);
+        for name in ["temp", "outside"] {
+            std::fs::create_dir(at(name)).expect("create a directory");
+        }
+        std::fs::write(at("outside/drop"), "1\n").expect("write a file outside");
+        let file = DropFile::open(&at("temp")).expect("open the temp directory");
+
+        std::fs::rename(at("temp"), at("moved")).expect("move the temp directory");
+        std::os::unix::fs::symlink(at("outside"), at("temp")).expect("link in its place");
+        let through_path = std::fs::read_to_string(at("temp/drop"));
+        let through_path = through_path.expect("the path leads outside");
+        assert_eq!(through_path, "1\n", "the swap did not happen");
+
+        assert!(file.take().is_none(), "the file outside was read");
+        assert!(at("outside/drop").exists(), "the file outside was removed");
+
+        // Control: the directory that was opened is still the one that is read.
+        std::fs::write(at("moved/drop"), "3 5-7\n").expect("write a request");
+        let request = file.take().expect("a request").expect("a valid request");
+        assert_eq!(request.turns, [(3, 3), (5, 7)]);
+        assert!(!at("moved/drop").exists(), "the request was not removed");
+    }
 }

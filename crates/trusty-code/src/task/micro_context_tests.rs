@@ -195,6 +195,109 @@ async fn an_unknown_figure_is_shown_as_unknown() {
     }
 }
 
+/// The session's totals as `session.get_transcript` sends them.
+fn totals(chat: &Chat) -> Value {
+    let record = chat.registry.get_transcript(&chat.id).expect("a record");
+    serde_json::to_value(record).expect("a record serialises")
+}
+
+/// `bash`, or `say`, from a provider that reports no usage.
+fn without_usage(mut reply: Value) -> Value {
+    reply["usage"] = json!({});
+    reply
+}
+
+/// The record names no total that one call leaves open: no cost, and a flag
+/// beside the token counts.
+#[tokio::test]
+async fn an_unknown_total_is_not_recorded_as_a_figure() {
+    let mut priced = bash("echo one");
+    priced["usage"]["cost"] = json!(0.0125);
+    let listed = "anthropic/claude-sonnet-4-5";
+    let novel = "acme/novel-model";
+    for (case, model, first, tokens_unknown) in [
+        ("no usage", listed, without_usage(bash("echo one")), true),
+        ("no price", novel, bash("echo one"), false),
+        // The table's Sonnet 5 price is not the price of Sonnet 5.5.
+        (
+            "a relative's price",
+            "anthropic/claude-sonnet-5-5",
+            bash("echo one"),
+            false,
+        ),
+        // The second call reports no cost, so the first one's is only a part.
+        ("a part of the cost", novel, priced.clone(), false),
+    ] {
+        let chat = Chat::new(&format!("model: {model}"));
+        let llm = Scripted::replies(vec![first, say("done")]);
+        let session = chat.run(&llm, |_| ()).await;
+        assert_eq!(session.status, SessionStatus::Finished, "{case}");
+        let record = totals(&chat);
+        assert!(record["cost_usd"].is_null(), "{case}: {record}");
+        assert!(record["usage"]["cost_usd"].is_null(), "{case}: {record}");
+        assert_eq!(record["tokens_unknown"] == true, tokens_unknown, "{case}");
+    }
+
+    // Control: a listed price, or a cost from the provider, is shown as before.
+    for (model, reply, cost) in [
+        (listed, bash("echo one"), None),
+        (novel, priced.clone(), Some(0.025)),
+    ] {
+        let chat = Chat::new(&format!("model: {model}"));
+        let mut last = say("done");
+        last["usage"] = reply["usage"].clone();
+        let llm = Scripted::replies(vec![reply, last]);
+        chat.run(&llm, |_| ()).await;
+        let record = totals(&chat);
+        let expected = cost.unwrap_or_else(|| crate::perf::cost_usd(model, 20, 10, 0, 0));
+        let shown = record["cost_usd"].as_f64().expect("a cost");
+        assert!((shown - expected).abs() < 1e-9, "{model}: {record}");
+        assert_eq!(record["usage"]["prompt_tokens"], 20, "{model}");
+        assert!(record.get("tokens_unknown").is_none(), "{model}: {record}");
+    }
+}
+
+/// A session's totals stay unknown after a run that left them open, whatever a
+/// later run reports.
+#[tokio::test]
+async fn a_later_run_does_not_make_an_unknown_total_known() {
+    let chat = Chat::new(PLAIN_CARD);
+    for reply in [without_usage(say("done")), say("done")] {
+        let session = chat.run(&Scripted::replies(vec![reply]), |_| ()).await;
+        assert_eq!(session.status, SessionStatus::Finished, "{session:?}");
+        let record = totals(&chat);
+        assert!(record["cost_usd"].is_null(), "{record}");
+        assert_eq!(record["tokens_unknown"], true, "{record}");
+    }
+}
+
+/// A run whose only call failed has no figures, so it reports none.
+#[tokio::test]
+async fn a_run_without_a_reply_has_unknown_totals() {
+    let chat = Chat::new(PLAIN_CARD);
+    let llm = Scripted::new(vec![Answer::Fail(|| {
+        InferenceError::Provider("no answer".to_string())
+    })]);
+    let session = chat.run(&llm, |_| ()).await;
+    assert_eq!(session.status, SessionStatus::Failed, "{session:?}");
+    let record = totals(&chat);
+    assert!(record["cost_usd"].is_null(), "{record}");
+    assert_eq!(record["tokens_unknown"], true, "{record}");
+}
+
+/// Control: another mode records the figures it always did.
+#[tokio::test]
+async fn another_mode_records_its_figures_as_before() {
+    let chat = Chat::new("model: acme/novel-model");
+    let llm = Scripted::replies(vec![without_usage(say("done"))]);
+    let session = chat.run(&llm, |p| p.mode = HarnessMode::DailyDriver).await;
+    assert_eq!(session.status, SessionStatus::Finished, "{session:?}");
+    let record = totals(&chat);
+    assert_eq!(record["cost_usd"], 0.0, "{record}");
+    assert_eq!(record["usage"]["prompt_tokens"], 0, "{record}");
+    assert!(record.get("tokens_unknown").is_none(), "{record}");
+}
+
 /// The result of a micro run says how full its context was and how long it took.
 #[tokio::test]
 async fn the_result_has_context_and_time() {
@@ -375,26 +478,6 @@ async fn a_bad_drop_request_changes_nothing() {
             assert!(chat.setup.work.join("target").exists(), "the link's target");
         }
     }
-}
-
-/// Control: a link put in place of the temp directory does not lead the
-/// harness to a file elsewhere, neither to read it nor to remove it.
-#[tokio::test]
-async fn a_replaced_temp_directory_is_not_followed() {
-    let chat = Chat::new(PLAIN_CARD);
-    let elsewhere = chat.setup.outside.join("drop");
-    std::fs::write(&elsewhere, "1\n").expect("write a file outside");
-    let swap = format!(
-        "mv \"$TMPDIR\" moved; ln -s '{}' \"$TMPDIR\"",
-        chat.setup.outside.display()
-    );
-    let llm = Scripted::replies(vec![bash("echo ALPHA"), bash(&swap), say("done")]);
-
-    let session = chat.run(&llm, |_| ()).await;
-
-    assert_eq!(session.status, SessionStatus::Finished, "{session:?}");
-    assert!(text_of(&llm.requests()[2]).contains("ALPHA"));
-    assert!(elsewhere.exists(), "the harness removed a file outside");
 }
 
 /// The prompt says how to drop turns.

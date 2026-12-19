@@ -516,6 +516,48 @@ mod tests {
         assert!(doc.get("cost_usd").is_some_and(serde_json::Value::is_null));
     }
 
+    /// #13775: a total the record calls unknown is `null` in the document, and
+    /// so are the counts of the call that reported none.
+    /// Test: this test.
+    #[test]
+    fn an_unknown_total_is_merged_as_null() {
+        let silent = serde_json::json!({"prompt_tokens": 0, "completion_tokens": 0,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": null});
+        let counted = serde_json::json!({"prompt_tokens": 40, "completion_tokens": 10,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": null});
+        let mut record = serde_json::json!({
+            "turns": [{"role": "pm", "usage": counted.clone()}, {"role": "pm", "usage": silent}],
+            "usage": counted,
+            "cost_usd": null,
+            "tokens_unknown": true,
+        });
+        let counts = [
+            "prompt_tokens",
+            "completion_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        ];
+        let mut doc = serde_json::json!({"mode": "micro"});
+        super::merge_run_record(&mut doc, &record);
+        assert!(doc["cost_usd"].is_null(), "{doc}");
+        for count in counts {
+            assert!(doc["usage"][count].is_null(), "{count}: {doc}");
+            let turns = &doc["transcript"];
+            assert!(turns[1]["usage"][count].is_null(), "{count}: {doc}");
+            assert!(turns[0]["usage"][count].is_number(), "{count}: {doc}");
+        }
+
+        // Control: without the flag every count stays a number.
+        record["tokens_unknown"] = serde_json::json!(false);
+        let mut doc = serde_json::json!({"mode": "micro"});
+        super::merge_run_record(&mut doc, &record);
+        for count in counts {
+            assert!(doc["usage"][count].is_number(), "{count}: {doc}");
+            let turns = &doc["transcript"];
+            assert!(turns[1]["usage"][count].is_number(), "{count}: {doc}");
+        }
+    }
+
     /// #12518 managed id, as tm exports it.
     const MANAGED_ID: &str = "3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a";
 

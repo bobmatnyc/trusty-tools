@@ -845,6 +845,67 @@ async fn the_output_and_the_response_state_the_mode() {
     }
 }
 
+/// What a person reads and what the comparison reads show a figure that nobody
+/// reported as unknown. The model here has no listed price.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_report_shows_an_unknown_figure_as_unknown() {
+    let fx = Fixture::new();
+    let answer = |usage: Value| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "id": "gen-test",
+            "choices": [{
+                "message": { "role": "assistant", "content": "done", "tool_calls": [] },
+                "finish_reason": "stop",
+            }],
+            "usage": usage,
+        }))
+    };
+    let counts = json!({ "prompt_tokens": 30, "completion_tokens": 8, "total_tokens": 38 });
+    let mut priced = counts.clone();
+    priced["cost"] = json!(0.0125);
+    for (usage, line, tokens, cost) in [
+        (
+            json!({}),
+            "usage: 1 turns, unknown prompt / unknown completion tokens, cost unknown",
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            counts,
+            "usage: 1 turns, 30 prompt / 8 completion tokens, cost unknown",
+            json!(30),
+            Value::Null,
+        ),
+        // Control: known figures read as they always did.
+        (
+            priced,
+            "usage: 1 turns, 30 prompt / 8 completion tokens, cost $0.0125",
+            json!(30),
+            json!(0.0125),
+        ),
+    ] {
+        let model = Model::new(move |_| answer(usage.clone())).await;
+        let printed = run_task(&fx, &model, &["--mode", "micro"], &[]);
+        let printed = stdout(&printed);
+        assert!(printed.contains(line), "no {line:?}: {printed}");
+
+        let output = run_task(&fx, &model, &["--mode", "micro", "--json"], &[]);
+        let report = report(&output);
+        assert_eq!(report["status"], "finished", "{report}");
+        assert_eq!(report["cost_usd"], cost, "{report}");
+        assert_eq!(report["usage"]["prompt_tokens"], tokens, "{report}");
+        let turn = &report["transcript"][0]["usage"];
+        assert_eq!(turn["prompt_tokens"], tokens, "{report}");
+    }
+
+    // Control: another mode keeps its numbers.
+    let model = Model::new(move |_| answer(json!({}))).await;
+    let output = run_task(&fx, &model, &["--mode", "daily-driver", "--json"], &[]);
+    let report = report(&output);
+    assert!(report["cost_usd"].is_number(), "{report}");
+    assert!(report["usage"]["prompt_tokens"].is_number(), "{report}");
+}
+
 // ── Rule 5: how a run ends ───────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]

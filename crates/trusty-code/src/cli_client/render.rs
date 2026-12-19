@@ -454,6 +454,27 @@ mod tests {
         assert!(out.contains("$0.0100"));
     }
 
+    /// #13775: token counts that were not reported are not printed as zero.
+    #[test]
+    fn render_transcript_human_shows_unknown_totals() {
+        let usage = serde_json::json!({"prompt_tokens": 0, "completion_tokens": 0,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0});
+        let record = serde_json::json!({
+            "session_id": "s-1",
+            "turns": [{"role": "pm", "model": "acme/novel-model", "text": "done",
+                "tool_calls": [], "ran_test_command": false, "usage": usage.clone()}],
+            "usage": usage,
+            "cost_usd": null,
+            "mode": "micro",
+            "compaction_events": 0,
+            "tokens_unknown": true,
+        });
+        let record: TranscriptRecord = serde_json::from_value(record).expect("a record");
+        let out = render_transcript_human(&record);
+        let total = "total: unknown prompt + unknown completion tokens, cost: unknown";
+        assert!(out.contains(total), "{out}");
+    }
+
     #[test]
     fn render_transcript_human_handles_never_run_session() {
         let record = TranscriptRecord {
