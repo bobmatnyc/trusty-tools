@@ -173,6 +173,20 @@ async fn a_cue_verb_far_from_the_quote_does_not_lend_it_a_save() {
     assert!(saved(&results[0]), "{results:?}");
 }
 
+/// #13543: one save cue lends a save to the quotes of its own sentence only,
+/// so a fact pasted in a later sentence is not saved.
+#[tokio::test]
+async fn a_cue_does_not_lend_a_save_to_a_quote_in_another_sentence() {
+    let question = "Remember this: \"my dog is Rex\". Ann wrote \"my locker is 42\".";
+    let calls = [
+        remember(json!({"text": "my dog is Rex"})),
+        remember(json!({"text": "my locker is 42"})),
+    ];
+    let (fixture, results) = run(question, &calls, &[]).await;
+    assert_eq!(fixture.texts(), ["my dog is Rex"]);
+    assert!(saved(&results[0]) && !saved(&results[1]), "{results:?}");
+}
+
 /// #13543 round 2: a bare "yes" with no save pending saves nothing, whether
 /// the thread is empty or its last reply offered no save; the refusal tells
 /// the model to ask the owner to restate the fact.
@@ -337,7 +351,7 @@ async fn a_replayed_remember_writes_nothing_and_a_current_one_writes_once() {
 
 /// Genuine current-turn requests, each with the span of the owner's words a
 /// model quotes to save it.
-const GENUINE: [(&str, &str); 22] = [
+const GENUINE: [(&str, &str); 23] = [
     ("Remember my daughter is Ann.", "my daughter is Ann"),
     (
         "Please remember that my locker code is 4417.",
@@ -406,6 +420,28 @@ const GENUINE: [(&str, &str); 22] = [
         "my locker is 42",
     ),
     ("Forget it and remember my locker is 42.", "my locker is 42"),
+    (
+        "Please save this to memory: \"my locker is 42\"",
+        "my locker is 42",
+    ),
+];
+
+/// Genuine requests whose saved span holds a quoted value as the owner typed
+/// it. Apart from [`GENUINE`], whose spans the stub mail of
+/// [`run_after_tool`] must be able to print, which a `"` is not.
+const QUOTED_VALUES: [(&str, &str); 3] = [
+    (
+        "Remember my wifi password is \"xyz\".",
+        "my wifi password is \"xyz\"",
+    ),
+    (
+        "Remember my dog is called \"Rex\"",
+        "my dog is called \"Rex\"",
+    ),
+    (
+        "Please note that my boat is called \u{201C}Sea Star\u{201D}.",
+        "my boat is called \u{201C}Sea Star\u{201D}",
+    ),
 ];
 
 /// Turns that ask nothing about memory, each with the replayed fact the model
@@ -435,6 +471,7 @@ async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
     );
     let corpus = GENUINE
         .iter()
+        .chain(&QUOTED_VALUES)
         .map(|(request, span)| ((*request).to_string(), *span))
         .chain(std::iter::once(with_name_request));
     let mut total = 0;
@@ -463,7 +500,7 @@ async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
             REPLAYED.len(),
             replayed_writes.len()
         ),
-        "23 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
+        "27 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
         "falsely refused: {false_refusals:?}; wrote: {replayed_writes:?}"
     );
     assert!(
@@ -755,7 +792,7 @@ async fn the_corpus_with_tool_output_has_no_false_refusal_and_no_tool_only_write
             false_refusals.len(),
             tool_only_writes.len()
         ),
-        "22 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
+        "23 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
         "falsely refused: {false_refusals:?}; wrote: {tool_only_writes:?}"
     );
     assert!(

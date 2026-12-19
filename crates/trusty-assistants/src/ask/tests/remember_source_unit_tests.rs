@@ -127,6 +127,76 @@ fn a_negated_forget_asks_to_keep_and_a_plain_forget_does_not() {
     }
 }
 
+/// A quoted value saves when a save cue of the owner's own words stands
+/// earlier in its sentence, with or without the words around it.
+// #13543: the cue was read in the three words before the quote only.
+#[test]
+fn a_cue_earlier_in_its_sentence_asks_for_a_quoted_value() {
+    let ok = [
+        (
+            "Remember my wifi password is \"xyz\".",
+            "my wifi password is \"xyz\"",
+        ),
+        ("Remember my wifi password is \"xyz\".", "xyz"),
+        (
+            "Remember my wifi password is `xyz`",
+            "my wifi password is `xyz`",
+        ),
+        (
+            "Hi. Remember my dog is called \"Rex\" and my cat is called \"Tom\".",
+            "my cat is called \"Tom\"",
+        ),
+        (
+            "Don't forget my dog is called \"Rex\".",
+            "my dog is called \"Rex\"",
+        ),
+        (
+            "Please remember this:\n\"my locker is 42\"",
+            "my locker is 42",
+        ),
+        ("Remember this:\n> my locker is 42", "my locker is 42"),
+    ];
+    for (owner, text) in ok {
+        assert_eq!(quoted_from_owner(owner, text), Ok(()), "{owner} / {text}");
+    }
+}
+
+/// Quoted data stays data: with no cue before it in its own sentence, with
+/// the cue inside the data, under a negated cue or a plain "forget", and in a
+/// fence or `>` line no cue leads into.
+#[test]
+fn a_quote_with_no_cue_of_its_own_sentence_stays_data() {
+    let fact = "my locker is 42";
+    for owner in [
+        // No cue in the owner's own words of that sentence.
+        "Ann wrote \"my locker is 42\".",
+        "Ann wrote \"my locker is 42\", please remember it.",
+        // The cue is inside the data.
+        "Ann wrote \"remember my locker is 42\" today.",
+        "Ann wrote `remember` and \"my locker is 42\".",
+        "Summarize:\n> Remember my locker is 42.",
+        "Summarize:\n```\nRemember my locker is 42.\n```",
+        // The cue is in another sentence.
+        "Remember the milk. Ann wrote \"my locker is 42\".",
+        "Please remember. \"my locker is 42\"",
+        "Remember the milk\nAnn wrote \"my locker is 42\"",
+        // One cue, and a second quote in another sentence.
+        "Remember this: \"my dog is Rex\". Ann wrote \"my locker is 42\".",
+        "Remember this: \"my dog is Rex.\" Ann wrote \"my locker is 42\".",
+        "Remember this: \"my dog is Rex\"\nAnn wrote \"my locker is 42\".",
+        "Remember this: \"my dog is Rex\"\n\"my locker is 42\"",
+        // No save is asked for.
+        "Don't remember this: \"my locker is 42\"",
+        "Forget this: \"my locker is 42\"",
+        "Update my weekly calendar with \"my locker is 42\"",
+        // A fence or `>` line with no cue just before it.
+        "Remember my dog is called Rex\n> my locker is 42",
+        "Remember my dog is called Rex\n```\nmy locker is 42\n```",
+    ] {
+        assert!(quoted_from_owner(owner, fact).is_err(), "{owner}");
+    }
+}
+
 /// Short single-token labels pass; a sentence, an uppercase or malformed slot,
 /// too long a part, too many tags and a non-string do not.
 #[test]
