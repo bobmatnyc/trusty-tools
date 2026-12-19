@@ -180,7 +180,9 @@ pub struct StatusReport {
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished: Option<bool>,
-    /// Why the target's state could not be read.
+    /// Why the target's state could not be read. #13604: never set for a
+    /// failed or cancelled key, and a report that has it exits
+    /// [`EXIT_STATE_UNAVAILABLE`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_unavailable: Option<String>,
     /// The target's output; only `--result` prints it.
@@ -210,9 +212,10 @@ impl StatusReport {
 /// ledger's record wins over the proposal's, and a key in neither is
 /// [`HandoffError::UnknownKey`]. For a session id, no ledger is read. When a
 /// handle is known, `reader` is asked once for its live state; a failed read
-/// is `state_unavailable`, never an error. A stopped instance may still be
-/// read. For tm the state is that of the instance's durable session, which
-/// later handoffs share.
+/// is `state_unavailable`, never an error; #13604: for a failed or cancelled
+/// key it is dropped, because the ledger states the outcome. A stopped
+/// instance may still be read. For tm the state is that of the instance's
+/// durable session, which later handoffs share.
 /// Test: `super::tests::status_tests::status_reads_both_ledgers_and_changes_no_byte`,
 /// `super::tests::status_tests::an_unknown_key_is_refused_and_creates_no_file`,
 /// `super::tests::status_tests::a_session_id_is_read_without_any_ledger`,
@@ -245,6 +248,13 @@ pub async fn status(
                 report.finished = live.finished;
                 report.output = live.output;
             }
+            // #13604: the ledger states how a failed or cancelled key ended,
+            // so a failed read leaves nothing unknown.
+            Err(_)
+                if matches!(
+                    report.ledger,
+                    Some(LedgerState::Failed | LedgerState::Cancelled)
+                ) => {}
             Err(reason) => report.state_unavailable = Some(reason),
         }
     }
@@ -328,8 +338,8 @@ pub const EXIT_NO_RESULT: u8 = 3;
 #[error("no result: the handoff's state is printed above")]
 pub struct NoResult;
 
-/// The process exit status of a `--result` that printed `state unavailable`
-/// (#13648), or (#13604) a `--status` for the same report.
+/// The process exit status of every `--result` (#13648) or `--status`
+/// (#13604) whose report is `state_unavailable`, and of nothing else.
 pub const EXIT_STATE_UNAVAILABLE: u8 = 4;
 
 /// `--result` printed `state unavailable: …`: the target could not be read,
@@ -338,15 +348,16 @@ pub const EXIT_STATE_UNAVAILABLE: u8 = 4;
 #[error("state unavailable: the handoff's target could not be read")]
 pub struct StateUnavailable;
 
-/// Whether `--result` for `report` printed `state unavailable` and so exits
-/// [`EXIT_STATE_UNAVAILABLE`] (#13648): the report has a handle whose read
-/// failed, and no ledger state that already holds no result. #13604:
-/// `--status` exits on the same rule.
+/// Whether `--status` or `--result` for `report` prints `state unavailable`
+/// and so exits [`EXIT_STATE_UNAVAILABLE`] (#13648). #13604: that field alone
+/// decides, with or without a handle; [`status`] never sets it for a failed
+/// or cancelled key.
 /// Test: `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
-/// `handoff_status_of_a_key_tcode_answered_for_exits_0`,
+/// `handoff_status_and_result_of_an_unknown_outcome_tcode_cannot_confirm_exit_4`,
+/// `handoff_status_of_a_failed_or_cancelled_key_exits_0_when_tcode_cannot_be_read`,
 /// `handoff_status_and_result_of_a_handle_tcode_does_not_know_exit_4` (`tests/handoff_cli.rs`).
 pub fn is_state_unavailable(report: &StatusReport) -> bool {
-    no_result(report).is_none() && report.handle.is_some() && report.state_unavailable.is_some()
+    report.state_unavailable.is_some()
 }
 
 /// tcode's status word for a run that ended with its result.
@@ -356,12 +367,17 @@ const TC_DONE: &str = "finished";
 /// for a declined, failed, outcome_unknown or cancelled key or a tc run that ended
 /// other than `finished`; `unknown state` for a tc status word this crate
 /// does not know. `None` for a result, pending work, tm, or an unreadable
-/// target. #12797: the one state check `--result` and the `handoff_status`
-/// tool share.
+/// target (#13604: whatever the ledger state). #12797: the one state check
+/// `--result` and the `handoff_status` tool share.
 /// Test: `super::tests::status_tests::result_reports_an_ended_or_unknown_state_as_that_state`,
 /// `crate::ask::tests::handoff_status_tool_tests::an_ended_or_unknown_tc_run_reads_as_that_state_not_finished`,
 /// `crate::ask::tests::handoff_status_tool_tests::a_cancelled_key_reads_as_cancelled_with_no_result`.
 pub fn no_result(report: &StatusReport) -> Option<(&'static str, &str)> {
+    // #13604: an unread target decides first; an outcome_unknown key is not a
+    // known `no result` while tcode cannot say.
+    if report.state_unavailable.is_some() {
+        return None;
+    }
     let state = report.state.as_deref().unwrap_or_default();
     // #12797: a cancelled key holds no result, whatever its handle or target say.
     if report.ledger == Some(LedgerState::Cancelled) {
@@ -372,14 +388,13 @@ pub fn no_result(report: &StatusReport) -> Option<(&'static str, &str)> {
     if report.ledger == Some(LedgerState::Proposed) {
         return None;
     }
-    match (&report.handle, &report.state_unavailable, report.finished) {
-        (None, _, _) => match report.ledger {
+    match (&report.handle, report.finished) {
+        (None, _) => match report.ledger {
             Some(ledger) => Some(("no result", ledger.as_str())),
             None => Some(("unknown state", "unknown")),
         },
-        (Some(_), Some(_), _) => None,
-        (Some(_), None, Some(true)) if state != TC_DONE => Some(("no result", state)),
-        (Some(_), None, None) if report.target == Target::Tc => Some(("unknown state", state)),
+        (Some(_), Some(true)) if state != TC_DONE => Some(("no result", state)),
+        (Some(_), None) if report.target == Target::Tc => Some(("unknown state", state)),
         _ => None,
     }
 }
@@ -406,11 +421,11 @@ pub fn render_result(report: &StatusReport) -> String {
     }
     let state = shown(report.state.as_deref().unwrap_or_default());
     let text = match (&report.handle, &report.state_unavailable, report.finished) {
-        (None, _, _) => {
+        (_, Some(reason), _) => format!("state unavailable: {}", shown_lines(reason)),
+        (None, None, _) => {
             let ledger = report.ledger.map_or("unknown", LedgerState::as_str);
             format!("not finished\nstate: {ledger}")
         }
-        (Some(_), Some(reason), _) => format!("state unavailable: {}", shown_lines(reason)),
         (Some(_), None, Some(true)) => match &report.output {
             Some(output) => shown_lines(output),
             None => format!("finished; the target recorded no output\nstate: {state}"),
@@ -543,12 +558,14 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// printed `state unavailable` returns [`StateUnavailable`], mapped to
 /// [`EXIT_STATE_UNAVAILABLE`]. A `--status` prints its JSON line and returns
 /// [`StateUnavailable`] on the same [`is_state_unavailable`] rule: by
-/// `--session <id>` (#13648) and, #13604, by key. A key with no handle, or a
-/// cancelled one, exits 0 whatever the target read. An unreadable ledger is
-/// an error, exit 1.
+/// `--session <id>` (#13648) and, #13604, by key, an outcome_unknown key with
+/// no handle included. A failed or cancelled key is never unavailable:
+/// `--status` exits 0 and `--result` [`EXIT_NO_RESULT`], whatever the target
+/// read. An unknown key or an unreadable ledger is an error, exit 1.
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
 /// `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
-/// `handoff_status_of_a_key_tcode_answered_for_exits_0`,
+/// `handoff_status_of_a_failed_or_cancelled_key_exits_0_when_tcode_cannot_be_read`,
+/// `handoff_status_and_result_of_an_unknown_outcome_tcode_cannot_confirm_exit_4`,
 /// `handoff_status_of_an_unreadable_session_exits_4`,
 /// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
@@ -563,8 +580,7 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
         StatusMode::Status => {
             println!("{}", escaped_json(&report)?);
             // #13648: an unreadable target claims nothing. #13604: by key
-            // too, on `--result`'s rule; a key whose ledger state needs no
-            // read (no handle, or cancelled) exits 0.
+            // too. A report that printed `state_unavailable` exits 4, always.
             if is_state_unavailable(&report) {
                 std::io::Write::flush(&mut std::io::stdout())?;
                 return Err(StateUnavailable.into());

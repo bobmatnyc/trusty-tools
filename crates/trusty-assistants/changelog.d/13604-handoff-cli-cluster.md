@@ -5,9 +5,15 @@ Fixed
   `--help` says; before `--` it is refused, and the refusal names the `--`
   route. A misplaced `--cancel` was not refused: it started a run whose
   task text was `--cancel <key>`. A misplaced `--session` is told it goes
-  after `--status` or `--result`. `--status <key>` now exits 4 when
-  `--result` does: the key has a handle and its target could not be read.
-  It exited 0. A key with no handle, or a cancelled key, still exits 0.
+  after `--status` or `--result`.
+- `ta handoff --status` and `--result` exit 4 for every report that is
+  `state_unavailable`, and for nothing else (#13604). `--status <key>` exited
+  0. A key whose outcome is unknown and whose target cannot be read now exits
+  4 for both; `--result` printed `no result` and exited 3. A failed or
+  cancelled key keeps its exit codes, 0 for `--status` and 3 for `--result`,
+  and its report no longer carries `state_unavailable`: the ledger states how
+  it ended. The `handoff_status` tool reports such an unknown outcome as
+  `unavailable`.
 - Failure-path tests for `ta handoff --status` and `--result` (#13601): a
   corrupt, truncated or unreadable ledger exits 1 and changes nothing; a
   missing tcode socket exits 4 and dispatches nothing.

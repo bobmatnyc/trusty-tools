@@ -483,7 +483,8 @@ fn a_failed_or_unknown_tc_status_carries_no_result() {
 }
 
 /// Why: #12797 — `--result` exits `EXIT_NO_RESULT` for a state that holds
-/// no result, and 0 for a result, pending work, tm or an unreadable target.
+/// no result, and not for a result, pending work, tm or an unreadable target
+/// (which exits `EXIT_STATE_UNAVAILABLE`, #13604).
 /// Test: itself.
 #[test]
 fn only_a_result_or_pending_work_exits_zero() {
@@ -501,6 +502,9 @@ fn only_a_result_or_pending_work_exits_zero() {
     }
     let mut unreadable = report(Dispatched, Some("h"), None);
     unreadable.state_unavailable = Some("tcode is down".into());
+    // #13604: an unknown outcome tcode cannot confirm is unread, not `no result`.
+    let mut unconfirmed = report(OutcomeUnknown, None, None);
+    unconfirmed.state_unavailable = Some("tcode is down".into());
     let mut tm = at(live("active", None, None));
     tm.target = Target::Tm;
     for r in [
@@ -508,6 +512,7 @@ fn only_a_result_or_pending_work_exits_zero() {
         at(live("running", Some(false), None)),
         at(live("finished", Some(true), Some("changed 2 files"))),
         unreadable,
+        unconfirmed,
         tm,
     ] {
         assert!(!has_no_result(&r), "{r:?}");

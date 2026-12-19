@@ -161,7 +161,8 @@ pub fn run_to_completion() -> Result<()> {
         eprintln!("Error: {missing}");
         std::process::exit(i32::from(crate::handoff::status::EXIT_NO_RESULT));
     }
-    // #13648: `ta handoff --result` could not read the target's state.
+    // #13648, #13604: `ta handoff --status|--result` could not read the target's
+    // state.
     if let Err(e) = &result
         && let Some(unread) = e.downcast_ref::<crate::handoff::status::StateUnavailable>()
     {

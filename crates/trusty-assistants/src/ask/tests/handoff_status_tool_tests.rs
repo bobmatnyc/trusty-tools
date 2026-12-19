@@ -388,6 +388,36 @@ async fn an_outcome_unknown_key_reads_as_that_state_not_not_finished() {
     assert!(reader.reads().is_empty(), "no target read");
 }
 
+/// Why: #13604 — an outcome_unknown key with no handle whose managed session
+/// cannot be read is `unavailable`, as `ta handoff --result` says, and the
+/// reply holds no socket path.
+/// Test: itself.
+#[tokio::test]
+async fn an_outcome_unknown_key_whose_target_cannot_be_read_is_unavailable() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    std::fs::create_dir_all(home.stores_dir()).expect("stores");
+    std::fs::write(
+        Ledger::path_for(&home),
+        "{\"kind\":\"intent\",\"v\":1,\"key\":\"lost\",\"at\":\"t\",\"target\":\"tc\",\"task\":\"x\",\"managed_session_id\":\"m-1\"}\n",
+    )
+    .expect("write");
+    let reader = Arc::new(FakeReader::default());
+    let tool = HandoffStatusTool::with_reader(home.clone(), reader.clone());
+
+    let out = body(tool.execute(json!({ "key": "lost" })).await);
+    assert_eq!(out["ledger"], "outcome_unknown", "{out}");
+    assert_eq!(out["state"], "unavailable", "{out}");
+    assert!(!out.to_string().contains("tcode.sock"), "{out}");
+    let report = status(&home, &StatusQuery::Key("lost".into()), reader.as_ref())
+        .await
+        .expect("status");
+    assert!(
+        render_result(&report).starts_with("state unavailable: "),
+        "{report:?}"
+    );
+}
+
 /// Why: #12797 — a cancelled key holds no result. The tool reports it as
 /// `cancelled` with `no result`, whatever the target still says, and agrees
 /// with `ta handoff --result` (`render_result`), through the one shared
