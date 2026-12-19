@@ -50,7 +50,7 @@ pub(crate) use jsonl::to_json;
 #[cfg(test)]
 pub(crate) use list::LOADS;
 pub(crate) use memo::LIST_MAX_AGE_NS; // #13585: the view memo's age bound
-pub(crate) use value::{normalize_timestamps, sorted, with_key};
+pub(crate) use value::{check_id, normalize_timestamps, sorted, with_key};
 pub(crate) use write::OpOut;
 
 use super::writer::WriterClass;
@@ -58,7 +58,6 @@ use crate::clock::Clock;
 use crate::dashboard::pyjsonl::{self, JsonlError, join};
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::pystr::py_repr;
-use value::check_id;
 
 /// An exception the prototype raises, by class.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
