@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use trusty_common::inference::BedrockError;
 
 use super::{AgentLoop, AgentLoopError, DropFile, Transcript, compaction};
+use crate::llm::charge::uncertain_calls;
 use crate::llm::{ChatResponse, InferenceError, ToolDefinition, finish_reason};
 use crate::mode::HarnessMode;
 use crate::perf::PerfCollector;
@@ -129,7 +130,8 @@ impl AgentLoop {
     /// What: turns are numbered over the whole session; the turns used are the
     /// run's own.
     /// Test: `task::micro_tests::context::the_meter_is_the_last_line_of_every_later_request`,
-    /// `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`.
+    /// `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`,
+    /// `task::micro_tests::context::failed_calls::a_failure_then_a_good_retry_leaves_the_totals_unknown`.
     pub(super) fn show_meter(
         &self,
         transcript: &mut Transcript,
@@ -144,7 +146,9 @@ impl AgentLoop {
             return;
         };
         let totals = &record.totals;
-        let tokens = if perf.tokens_known() {
+        // #13793: a failed call that may have been charged is in no total.
+        let complete = uncertain_calls() == 0;
+        let tokens = if complete && perf.tokens_known() {
             format!(
                 "tokens {} in, {} cache read, {} cache write, {} out",
                 totals.prompt_tokens,
@@ -155,7 +159,7 @@ impl AgentLoop {
         } else {
             "tokens unknown".to_string()
         };
-        let cost = if perf.cost_known() {
+        let cost = if complete && perf.cost_known() {
             format!("~${:.4}", totals.cost_usd)
         } else {
             "unknown".to_string()
