@@ -254,6 +254,25 @@ pub struct OwnMemoryTool {
     calls: ToolCalls,
 }
 
+impl OwnMemoryTool {
+    /// [`remember_source::pending_save`] of `turn` on a blocking task, as it
+    /// reads the whole turn log (#13543). A failed task is no pending save, so
+    /// the save is refused.
+    /// Test: `super::tests::remember_source_tests::reading_the_pending_save_does_not_block_the_runtime`,
+    /// `super::tests::remember_source_tests::a_yes_with_an_unreadable_turn_log_saves_nothing`.
+    async fn pending_save(&self, turn: &AskTurn) -> Option<String> {
+        let home = self.home.path().to_path_buf();
+        let instance = self.home.id().as_str().to_string();
+        let turn = turn.clone();
+        tokio::task::spawn_blocking(move || remember_source::pending_save(&home, &instance, &turn))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "remember: no pending save, the turn log read failed");
+                None
+            })
+    }
+}
+
 #[async_trait]
 impl ToolExecutor for OwnMemoryTool {
     fn name(&self) -> &str {
@@ -299,7 +318,7 @@ impl ToolExecutor for OwnMemoryTool {
         // #13543: a bare yes confirms the save the reply before it offered
         // (owner ruling: soften the yes rule).
         let pending = if self.name == MEMORY_REMEMBER_TOOL_NAME && turn.current_text().is_none() {
-            remember_source::pending_save(self.home.path(), self.home.id().as_str(), &turn)
+            self.pending_save(&turn).await
         } else {
             None
         };
