@@ -48,9 +48,9 @@ const NEGATION_REACH: usize = 4;
 
 /// Verbs that alone ask to keep a fact: `Forget it and remember ...` (#13543).
 const KEEP_VERBS: [&str; 5] = ["remember", "memorize", "memorise", "save", "store"];
-/// What may stand between a negator and the `forget` it belongs to (#13543).
+/// What may stand between a negator and the verb it belongs to (#13543).
 /// A `you` counts only after `want`: "can't you forget X" asks to forget.
-const FORGET_LINKS: [&[&str]; 9] = [
+const VERB_LINKS: [&[&str]; 9] = [
     &[],
     &["ever"],
     &["let", "me"],
@@ -365,25 +365,23 @@ fn negated(before: &str) -> bool {
         if is_negator(word) {
             return true;
         }
-        asked |= KEEP_VERBS.contains(&bare(word));
+        if KEEP_VERBS.contains(&bare(word)) {
+            // #13543: "I don't want you to remember X" is longer than the reach.
+            if withheld(words.get(..at).unwrap_or_default()) {
+                return true;
+            }
+            asked = true;
+        }
     }
     false
 }
 
-/// Whether the words `prior` to a `forget` make it a wish to keep the fact: a
-/// negator, then one of [`FORGET_LINKS`] (`don't let me forget`), or the owner
-/// telling that he forgets (`before I forget`, `I always forget`).
+/// Whether the words `prior` to a `forget` make it a wish to keep the fact:
+/// the owner withholds the forget ([`withheld`]) or tells that he forgets
+/// (`before I forget`, `I always forget`).
 /// Test: `super::tests::remember_source_unit_tests::a_negated_forget_asks_to_keep_and_a_plain_forget_does_not`.
 fn keeps(prior: &[&str]) -> bool {
-    let negated_wish = FORGET_LINKS.iter().any(|link| {
-        prior.ends_with(link)
-            && prior
-                .iter()
-                .rev()
-                .nth(link.len())
-                .is_some_and(|word| is_negator(word) && bare(word) != "no")
-    });
-    negated_wish
+    withheld(prior)
         || matches!(
             prior,
             [.., "i" | "i'll"]
@@ -393,6 +391,19 @@ fn keeps(prior: &[&str]) -> bool {
                     "always" | "often" | "usually" | "sometimes" | "will" | "might"
                 ]
         )
+}
+
+/// Whether `prior` ends in a negator of the verb after it, with at most one of
+/// [`VERB_LINKS`] between them: `don't`, `don't let me`, `don't want you to`.
+fn withheld(prior: &[&str]) -> bool {
+    VERB_LINKS.iter().any(|link| {
+        prior.ends_with(link)
+            && prior
+                .iter()
+                .rev()
+                .nth(link.len())
+                .is_some_and(|word| is_negator(word) && bare(word) != "no")
+    })
 }
 
 /// `word` without the punctuation around it.
