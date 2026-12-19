@@ -12,7 +12,7 @@ use serde_json::Value;
 /// then the W3c hook baseline); #12302: the W5b server freeze (after the
 /// eea72b4702 harness change and the de6a0707f5 Briefs views); #12502: the W3c
 /// hook baseline after the 400-character IL line change.
-pub const FREEZES: [&str; 11] = [
+pub const FREEZES: [&str; 12] = [
     "60d8a977506d64d4039c20dd184573f2d0916568",
     "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
@@ -32,6 +32,8 @@ pub const FREEZES: [&str; 11] = [
     // #12294: the datg dash relink and il_dashboard_sync open_item_for freeze (Architect HEAD on 2026-12-15;
     // the ilsync and ilsync_close goldens; hooks/golden_w3c2.json: ilio warn rows and the questions-queue filter).
     "8f07e79e0fab359fdeb73548e8a63be72abfd760",
+    // #12087: the runtime_selftest replay freeze (Architect HEAD on 2026-12-19).
+    "c825fbee2131e6c1e995c4a51b8d58dcdc7a873b",
 ];
 
 /// #12433: the trusty-tools commits a golden may record the bundled
