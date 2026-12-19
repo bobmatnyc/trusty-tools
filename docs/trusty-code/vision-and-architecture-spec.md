@@ -2,7 +2,7 @@
 
 **Status:** FOUNDATIONAL SPEC — RE-VISION APPROVED  
 **Epic:** [#2052](https://github.com/bobmatnyc/trusty-tools/issues/2052) — trusty-code: original best-of-breed coding harness  
-**Owned by:** Bob Matsuoka (owner decision points marked below)  
+**Owned by:** the project owner (owner decision points marked below)  
 **Last updated:** 2026-09-03  
 **Supersedes:** Epic #1039 (old benchmark harness scope)
 
@@ -1141,7 +1141,7 @@ A milestone is not complete until its e2e suite passes. All pull requests contri
 
 ## 10. Resolved Decisions (Owner-Approved 2026-07-06)
 
-**These decisions were resolved by Bob Matsuoka and are now settled policy for Phase 1+ implementation.**
+**These decisions were resolved by the project owner and are now settled policy for Phase 1+ implementation.**
 
 1. **D2 Reconciliation: Three-tier mode selection hierarchy** (DECIDED).  
    Settings.json key `code_harness.mode` (default: `daily-driver`), per-task `task.run` param override, env var `TRUSTY_CODE_MODE` escape hatch. See §5.9 for mechanism and examples.
