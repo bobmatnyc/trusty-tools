@@ -12,10 +12,13 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PKG = Path(__file__).resolve().parent.parent
 REPO = PKG.parent.parent
@@ -221,6 +224,145 @@ class ExecTests(Base):
         rc, _o, err = run_main(["exec", str(self.root / "c2w3a")])
         self.assertEqual(rc, 7)
         self.assertIn("runner exited 7", err)
+
+
+class KeyScanTests(Base):
+    """#13697: the key-prefix scan passes over sockets, FIFOs and devices and never fails open."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        def hung(_sig: int, _frame: object) -> None:
+            raise AssertionError("the scan hung")
+
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, hung))
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(20)
+        (self.root / "leak").write_text(f"a {FAKE_KEY} b {FAKE_KEY}")
+
+    def listen(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.bind(str(path))  # short: the test root is under /tmp (macOS limit 104 bytes)
+        sock.listen(1)
+
+    def scan(self, live: bool = True) -> tuple[int, list[str]]:
+        return launch_cell.key_prefix_scan(self.root, live)
+
+    def test_scan_passes_a_live_socket_and_counts_the_file_beside_it(self) -> None:
+        self.listen(self.root / "a.sock")
+        for live in (True, False):
+            self.assertEqual(self.scan(live), (2, ["socket a.sock"]))
+
+    def test_scan_does_not_hang_on_a_fifo(self) -> None:
+        os.mkfifo(self.root / "a.fifo")
+        self.assertEqual(self.scan(), (2, ["fifo a.fifo"]))
+
+    def test_step0_exec_runs_with_a_live_sandbox_socket(self) -> None:
+        tm = self.bin / "tm"
+        tm.write_text(f"#!{sys.executable}\nprint('{{}}')\n")
+        tm.chmod(0o755)
+        self.listen(self.root / "sb/data/tmux/tmux-1000/default")
+        self.assertEqual(run_main(["step0", *self.common()])[0], 0)
+        rc, out, err = run_main(["exec", str(self.root)])
+        self.assertEqual(rc, 0, err)
+        run = json.loads((self.root / "out/run.json").read_text())
+        self.assertEqual((run["key_prefix_before"], run["key_prefix_after"]), (2, 2))
+        skipped = ["socket sb/data/tmux/tmux-1000/default"]
+        self.assertEqual((run["scan_not_read_before"], run["scan_not_read_after"]), (skipped, skipped))
+        for when in ("before", "after"):
+            for entry in skipped:
+                self.assertIn(f"key scan {when}: not read {entry!r}\n", out)
+        self.assertNotIn("sk-or-", out + err)
+
+    def test_a_key_in_a_file_name_is_not_printed(self) -> None:
+        os.mkfifo(self.root / FAKE_KEY)
+        self.assertEqual(self.scan(), (2, ["fifo <key prefix>"]))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            launch_cell.fail(f"PermissionError: '/r/{FAKE_KEY}'")
+        self.assertNotIn("sk-or-", err.getvalue())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_unreadable_file_or_directory_is_an_error(self) -> None:
+        for name, is_dir in (("f", False), ("d", True)):
+            path = self.root / name
+            path.mkdir() if is_dir else path.write_text(FAKE_KEY)
+            path.chmod(0)
+            for live in (True, False):
+                with self.subTest(name, live=live), self.assertRaises(PermissionError):
+                    self.scan(live)
+            path.chmod(0o700)
+            shutil.rmtree(path) if is_dir else path.unlink()
+
+    def test_symlink_to_a_file_is_read_and_one_to_a_directory_is_not_followed(self) -> None:
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "key").write_text(FAKE_KEY)
+        os.mkfifo(outside / "fifo")
+        for name, target in (("to-file", "key"), ("to-fifo", "fifo"), ("to-dir", "."), ("to-dev", "/dev/zero")):
+            (self.root / name).symlink_to(outside / target)
+        # 2 in leak, 1 through to-file
+        self.assertEqual(self.scan(), (3, ["char device to-dev", "fifo to-fifo"]))
+
+    def test_vanished_entry_is_listed_in_a_live_scan_and_fails_the_final_one(self) -> None:
+        (self.root / "dangling").symlink_to(self.tmp / "none")
+        (self.root / "d").mkdir()
+        real_scandir, real_read = os.scandir, Path.read_bytes
+
+        def scandir(path: str) -> object:  # d goes after its parent was listed
+            if Path(path) == self.root / "d":
+                os.rmdir(path)
+            return real_scandir(path)
+
+        def read_bytes(path: Path) -> bytes:  # gone goes between the type check and the read
+            if path.name == "gone":
+                path.unlink()
+            return real_read(path)
+
+        (self.root / "gone").write_text("x")
+        with mock.patch("os.scandir", scandir), mock.patch.object(Path, "read_bytes", read_bytes):
+            self.assertEqual(self.scan(), (2, ["vanished d", "vanished dangling", "vanished gone"]))
+            (self.root / "dangling").unlink()
+            (self.root / "gone").write_text("x")
+            with self.assertRaises(FileNotFoundError):
+                self.scan(live=False)
+            (self.root / "d").mkdir()
+            with self.assertRaises(FileNotFoundError):
+                self.scan(live=False)
+        shutil.rmtree(self.root)
+        with self.assertRaises(FileNotFoundError):  # a missing root is never a clean count
+            self.scan()
+
+    def test_final_scan_works_for_every_cell_type_and_fails_on_a_late_key(self) -> None:
+        for name in ("claude", "tcode", "tm"):
+            (self.bin / name).write_text(f"#!{sys.executable}\nprint('{{}}')\n")
+            (self.bin / name).chmod(0o755)
+        for runner in ("c2", "tc", "tm"):
+            self.assertEqual(self.cell(runner, "b", "w1")[0], 0)
+        self.assertEqual(run_main(["step0", *self.common()])[0], 0)
+        for cell in (*(self.root / f"{r}w1b" for r in ("c2", "tc", "tm")), self.root):
+            with self.subTest(cell.name):
+                rc, _o, err = run_main(["final-scan", str(cell)])
+                self.assertEqual(rc, 2)
+                self.assertIn("no key-prefix `before` count", err)
+                rc, _o, err = run_main(["exec", str(cell)])
+                self.assertEqual(rc, 0, err)
+                recorded = (cell / "out/run.json").read_bytes()
+                rc, out, err = run_main(["final-scan", str(cell)])
+                self.assertEqual(rc, 0, err)
+                self.assertIn("key scan final: key_prefix=", out)
+                (cell / "home/late").write_text(FAKE_KEY)
+                rc, out, err = run_main(["final-scan", str(cell)])
+                self.assertEqual(rc, 4)
+                self.assertIn("key-prefix count rose", err)
+                self.assertNotIn("sk-or-", out + err)
+                self.assertEqual((cell / "out/run.json").read_bytes(), recorded)
+                (cell / "home/late").unlink()
+                (cell / "home/dangling").symlink_to(self.tmp / "none")
+                self.assertEqual(run_main(["final-scan", str(cell)])[0], 1)
+                (cell / "home/dangling").unlink()
 
 
 class DiffProofTests(Base):

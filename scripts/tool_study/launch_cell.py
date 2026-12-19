@@ -12,11 +12,13 @@ What:
   `step0`   the same for step 0 of the run plan, rooted at the run root itself.
   `fixture` copies the three fixture files into `<sandbox>/fixture/`.
   `exec`    runs a written cell: counts `sk-or-` occurrences under the cell before
-            and after (counts only), records the clock in out/run.json and exits
-            with the runner's status. Environment values passed by name are read at
-            exec time and never written to a file.
+            and after (counts only), prints each entry the scan did not read,
+            records the clock in out/run.json and exits with the runner's status.
+            Environment values passed by name are read at exec time and never
+            written to a file.
+  `final-scan` repeats the count on a run cell once the daemons have stopped; it writes nothing.
   Every failure exits non-zero with a message on stderr; a bad argument writes nothing.
-Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`).
+Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`, `KeyScanTests`).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -38,14 +41,21 @@ import study_config as sc  # noqa: E402
 
 FIXTURE = HERE / "fixture"
 KEY_PREFIX = b"sk-or-"
+# #13697: the only entries the key scan skips; none of them holds file content, and opening one fails or blocks.
+SKIP_KINDS = {stat.S_IFSOCK: "socket", stat.S_IFIFO: "fifo", stat.S_IFCHR: "char device", stat.S_IFBLK: "block device"}
 SUBDIRS = ("cfg", "home", "proj", "out", "capture", "metrics")
 STEP0_TASK = "Reply with only the word OK."
 GIT_DATE = "2026-12-17T00:00:00Z"
 
 
 def fail(msg: str, code: int = 2) -> int:
-    print(f"launch_cell: {msg}", file=sys.stderr)
+    print(f"launch_cell: {_redact(msg)}", file=sys.stderr)
     return code
+
+
+def _redact(text: str) -> str:
+    """Mask a key-like path component: a file name can hold a key, and no match is ever printed."""
+    return re.sub(re.escape(KEY_PREFIX.decode()) + r"[^/]*", "<key prefix>", text)
 
 
 def _abs(value: str, what: str) -> Path:
@@ -166,13 +176,68 @@ def launch_command(s: sc.Spec) -> str:
     return f"{s.python} {HERE / 'launch_cell.py'} exec {s.cell_dir}"
 
 
-def key_prefix_count(root: Path) -> int:
-    """Occurrences of the provider key prefix under root. Counts only; no match is ever read out."""
+def key_prefix_scan(root: Path, live: bool) -> tuple[int, list[str]]:
+    """Count the provider key prefix under root; return (count, entries not read as `<kind> <path>`).
+
+    Why: this is a credential-leak check, so it must not fail open; live daemon sockets sit under step 0's root.
+    What: reads every regular file. Skips only SKIP_KINDS and lists each one. While daemons run (`live`), an entry
+      that is gone at the read (ENOENT) is listed as `vanished`; the final scan, with the daemons stopped, fails on
+      it. Any other error, an unreadable directory or a missing root included, raises. No match is ever read out.
+      Symlinks: one to a regular file is read through the link, and one to a SKIP_KINDS entry is skipped and
+      listed. One to a directory is not followed: a target under root is walked at its own path, and one outside
+      is not the cell's data. A dangling one gives ENOENT, so it is treated as a vanished file.
+    Test: `KeyScanTests` in scripts/tool_study/tests/test_launcher.py.
+    """
     n = 0
-    for dirpath, _dirs, files in os.walk(root):
+    not_read: list[str] = []
+
+    def note(kind: str, path: Path) -> None:
+        not_read.append(f"{kind} {_redact(str(path.relative_to(root)))}")
+
+    def read_failed(exc: OSError) -> None:  # #13697: the one place that decides what a read error means
+        if not live or not isinstance(exc, FileNotFoundError) or Path(exc.filename) == root:
+            raise exc
+        note("vanished", Path(exc.filename))
+
+    for dirpath, _dirs, files in os.walk(root, onerror=read_failed):  # os.walk drops listing errors by default
         for f in files:
-            n += Path(dirpath, f).read_bytes().count(KEY_PREFIX)
-    return n
+            path = Path(dirpath, f)
+            try:
+                kind = SKIP_KINDS.get(stat.S_IFMT(path.stat().st_mode))
+                if kind is None:
+                    n += path.read_bytes().count(KEY_PREFIX)
+                else:
+                    note(kind, path)
+            except OSError as exc:
+                read_failed(exc)
+    return n, sorted(not_read)
+
+
+def _report_scan(when: str, root: Path) -> tuple[int, list[str]]:
+    """Scan and print the counts and every entry not read at once, so a later failure cannot hide them."""
+    n, not_read = key_prefix_scan(root, live=when != "final")
+    gone = sum(1 for e in not_read if e.startswith("vanished "))
+    print(f"key scan {when}: key_prefix={n} skipped={len(not_read) - gone} vanished={gone}")
+    for entry in not_read:
+        print(f"key scan {when}: not read {entry!r}")
+    return n, not_read
+
+
+def run_final_scan(cell_dir: Path) -> int:
+    """Scan a finished cell after the sandbox daemons have stopped (#13697). Writes nothing.
+
+    Fails on a count above the `before` count in out/run.json, or when that count is not recorded.
+    Test: `KeyScanTests` in scripts/tool_study/tests/test_launcher.py.
+    """
+    path = cell_dir / "out/run.json"
+    run = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    before = run.get("key_prefix_before") if isinstance(run, dict) else None
+    if type(before) is not int:
+        return fail(f"no key-prefix `before` count recorded in {path}")
+    n, _not_read = _report_scan("final", cell_dir)
+    if n > before:
+        return fail(f"STOP: key-prefix count rose under {cell_dir} ({before} -> {n})", 4)
+    return 0
 
 
 def run_exec(cell_dir: Path) -> int:
@@ -187,15 +252,16 @@ def run_exec(cell_dir: Path) -> int:
         return fail(f"environment names not set: {', '.join(missing)}")
     env = dict(launch["env"])
     env.update({n: os.environ[n] for n in launch["pass_env"]})
-    before = key_prefix_count(cell_dir)
+    before, not_read_before = _report_scan("before", cell_dir)
     (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
     start = time.time()
     with open(launch["stdout"], "wb") as out, open(launch["stderr"], "wb") as err:
         rc = subprocess.run(launch["argv"], env=env, cwd=launch["cwd"], stdout=out, stderr=err, check=False).returncode
     end = time.time()
-    after = key_prefix_count(cell_dir)
+    after, not_read_after = _report_scan("after", cell_dir)
     run = {"cell": launch["cell"], "rc": rc, "start": round(start, 3), "end": round(end, 3)}
     run.update({"wall_s": round(end - start, 3), "key_prefix_before": before, "key_prefix_after": after})
+    run.update({"scan_not_read_before": not_read_before, "scan_not_read_after": not_read_after})
     (cell_dir / "out/run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
     print(f"{launch['cell']} rc={rc} wall_s={run['wall_s']} key_prefix before={before} after={after}")
     if after > before:
@@ -228,12 +294,14 @@ def main(argv: list[str] | None = None) -> int:
     fx = sub.add_parser("fixture")
     fx.add_argument("--run-root", required=True)
     fx.add_argument("--sandbox")
-    ex = sub.add_parser("exec")
-    ex.add_argument("cell_dir")
+    for name in ("exec", "final-scan"):
+        sub.add_parser(name).add_argument("cell_dir")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "exec":
             return run_exec(_abs(args.cell_dir, "cell_dir"))
+        if args.cmd == "final-scan":
+            return run_final_scan(_abs(args.cell_dir, "cell_dir"))
         if args.cmd == "fixture":
             root = _abs(args.run_root, "--run-root")
             sb = _abs(args.sandbox, "--sandbox") if args.sandbox else root / "sb"
