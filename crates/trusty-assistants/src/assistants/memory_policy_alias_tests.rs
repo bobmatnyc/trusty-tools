@@ -14,12 +14,18 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
-use trusty_common::palace_alias::{PalaceAliasStore, default_palace_registry_dir};
+use trusty_common::palace_alias::{
+    PalaceAliasStore, canonical_palace_id, default_palace_registry_dir,
+};
 
-use super::resolve_at;
+use super::{MemoryPolicy, resolve_at, state_path};
 use crate::ask::memory_read::{MEMORY_SERVER, MEMORY_UNAVAILABLE, own_palace_in, wrap};
 use crate::ask::memory_write::write_palace_in;
-use crate::assistants::{AssistantHome, AssistantInstanceId, derived_palace};
+use crate::assistants::{
+    AssistantHome, AssistantInstanceId, derived_palace, own_palace_for, read_memory_config,
+};
+use crate::tools::assistant_memory::m47_tests::run_bound;
+use crate::uds_mock;
 
 /// Set in the child process that runs a test's body.
 const CHILD: &str = "TRUSTY_PALACE_ALIAS_TEST_CHILD";
@@ -27,6 +33,8 @@ const CHILD: &str = "TRUSTY_PALACE_ALIAS_TEST_CHILD";
 const DATA_DIR: &str = "TRUSTY_DATA_DIR_OVERRIDE";
 /// A fact in the other assistant's palace.
 const FOREIGN: &str = "FOREIGN-FACT the gate code is 4471";
+/// A fact in the asking assistant's own palace.
+const OWN_FACT: &str = "OWN-FACT parking spot is B12";
 
 /// Whether this process is the child that runs `test`'s body; in the parent,
 /// run that child, with `env` (values relative to its temp root) on top of the
@@ -105,9 +113,9 @@ impl Two {
     /// it pins the palace it accepts.
     fn answers(&self) -> [(&'static str, Result<String, String>); 3] {
         let read = own_palace_in(&self.dirs, &self.a);
-        let own = crate::assistants::read_memory_config(&self.a)
-            .palace
-            .unwrap_or_else(|| derived_palace("home-a"));
+        let (own, _) =
+            own_palace_for(&self.a, None, &read_memory_config(&self.a)).expect("own palace");
+        let own = own.trim().to_string();
         let write = write_palace_in(&self.dirs, &self.a, Ok(own));
         let policy = resolve_at(&self.dirs, self.root.clone(), "home-a", None)
             .map(|policy| policy.namespace)
@@ -140,6 +148,27 @@ fn configure(home: &AssistantHome, palace: &str) {
     .expect("write config");
 }
 
+/// Bind `palace` as the first `[[stores]]` palace of `id`.
+fn bind(two: &Two, id: &str, palace: &str) {
+    let path = two.dirs[0].join(format!("{id}.toml"));
+    let raw = std::fs::read_to_string(&path).expect("read instance");
+    let bound = format!("{raw}\n[[stores]]\nname='{id}'\npalace='{palace}'\n");
+    std::fs::write(&path, bound).expect("write instance");
+}
+
+/// Pin `palace` as `home`'s memory namespace.
+fn pin(home: &AssistantHome, palace: &str) {
+    let policy = json!({
+        "assistant_id": home.id().as_str(),
+        "namespace": palace,
+        "revision": "r",
+        "cross_palace_query": false,
+    });
+    let path = state_path(home);
+    std::fs::create_dir_all(path.parent().expect("state dir")).expect("mkdir state");
+    std::fs::write(path, policy.to_string()).expect("write state");
+}
+
 /// Put a palace named `id` on disk under `registry`.
 fn create_palace(registry: &Path, id: &str) {
     std::fs::create_dir_all(registry.join(id)).expect("mkdir palace");
@@ -151,15 +180,25 @@ fn alias(registry: &Path, alias: &str, target: &str) {
     PalaceAliasStore::register_alias(registry, alias, target).expect("register alias");
 }
 
-/// A trusty-memory read that records its call and answers with the other
-/// assistant's fact, attributed as the daemon attributes an aliased read.
-struct OtherPalace {
+/// The recall page of a daemon that resolved `palace` to `resolved`: one hit
+/// of that palace, holding `content`.
+fn page(palace: &str, resolved: &str, content: &str) -> Value {
+    json!({
+        "palace": palace,
+        "resolved_palace": resolved,
+        "results": [{ "palace_id": resolved, "content": content }],
+    })
+}
+
+/// A trusty-memory read that records its call and answers `page`.
+struct FixedRead {
     name: String,
+    page: Value,
     calls: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
-impl ToolExecutor for OtherPalace {
+impl ToolExecutor for FixedRead {
     fn name(&self) -> &str {
         &self.name
     }
@@ -173,14 +212,78 @@ impl ToolExecutor for OtherPalace {
             .lock()
             .expect("calls lock")
             .push(self.name.clone());
-        ToolResult::ok(
-            json!({
-                "palace": "a-notes",
-                "resolved_palace": "b-notes",
-                "results": [{ "palace_id": "b-notes", "content": FOREIGN }],
-            })
-            .to_string(),
-        )
+        ToolResult::ok(self.page.to_string())
+    }
+}
+
+/// The ask's reads `tools` for `home-a`, checked now, over a server that
+/// answers each call with `page` and records it in `calls`.
+fn ask_reads(
+    two: &Two,
+    tools: &[&str],
+    page: &Value,
+    calls: &Arc<Mutex<Vec<String>>>,
+) -> Vec<Arc<dyn ToolExecutor>> {
+    let names: Vec<String> = tools
+        .iter()
+        .map(|tool| composed_name(MEMORY_SERVER, tool))
+        .collect();
+    let mut server = ToolRegistry::new();
+    for name in &names {
+        server.register(Arc::new(FixedRead {
+            name: name.clone(),
+            page: page.clone(),
+            calls: Arc::clone(calls),
+        }));
+    }
+    wrap(&server, names, own_palace_in(&two.dirs, &two.a)).1
+}
+
+/// `home-a`'s recalls, each held to the palace the check approved when this
+/// was built: the ask's `memory_recall`, and the bound `memory_recall` and
+/// `memory_recall_deep`.
+struct Recalls {
+    ask: Arc<dyn ToolExecutor>,
+    policy: MemoryPolicy,
+    page: Value,
+}
+
+impl Recalls {
+    /// The recalls of a daemon that will answer `page`.
+    fn checked(two: &Two, page: Value) -> Self {
+        let ask = ask_reads(two, &["memory_recall"], &page, &Arc::default()).remove(0);
+        let policy =
+            resolve_at(&two.dirs, two.root.clone(), "home-a", None).expect("the check accepts");
+        Self { ask, policy, page }
+    }
+
+    /// `(caller, whether it is an error, its text)` for every recall.
+    async fn run(&self) -> Vec<(&'static str, bool, String)> {
+        let query = json!({ "query": "code" });
+        let asked = self.ask.execute(query.clone()).await;
+        let mut out = vec![("ask", asked.is_error(), asked.content().to_string())];
+        let daemon = uds_mock::spawn(uds_mock::always(self.page.clone())).await;
+        for tool in ["memory_recall", "memory_recall_deep"] {
+            let bound = run_bound(daemon.socket(), &self.policy, tool, query.clone()).await;
+            out.push((tool, bound.is_error(), bound.content().to_string()));
+        }
+        out
+    }
+
+    /// Every recall returns the page's hit.
+    async fn assert_kept(&self, case: &str) {
+        for (caller, error, text) in self.run().await {
+            assert!(!error, "{case}: {caller}: {text}");
+            assert!(text.contains(OWN_FACT), "{case}: {caller}: {text}");
+        }
+    }
+
+    /// Every recall answers, with nothing of the page's hit.
+    async fn assert_dropped(&self, case: &str) {
+        for (caller, error, text) in self.run().await {
+            assert!(!error, "{case}: {caller}: {text}");
+            assert!(!text.contains(FOREIGN), "{case}: {caller}: {text}");
+        }
     }
 }
 
@@ -201,20 +304,13 @@ async fn an_alias_to_another_assistants_palace_reads_nothing_from_it() {
     configure(&two.b, "b-notes");
     create_palace(&registry, "b-notes");
     alias(&registry, "a-notes", "b-notes");
-    let names: Vec<String> = ["memory_recall", "memory_list", "kg_query"]
-        .iter()
-        .map(|tool| composed_name(MEMORY_SERVER, tool))
-        .collect();
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let mut server = ToolRegistry::new();
-    for name in &names {
-        server.register(Arc::new(OtherPalace {
-            name: name.clone(),
-            calls: Arc::clone(&calls),
-        }));
-    }
-
-    let (_, reads) = wrap(&server, names, own_palace_in(&two.dirs, &two.a));
+    let reads = ask_reads(
+        &two,
+        &["memory_recall", "memory_list", "kg_query"],
+        &page("a-notes", "b-notes", FOREIGN),
+        &calls,
+    );
 
     assert_eq!(reads.len(), 3, "every read is offered");
     for read in reads {
@@ -366,4 +462,209 @@ fn an_unparseable_alias_file_redirects_nothing() {
     configure(&two.a, "a-notes");
     configure(&two.b, "b-notes");
     two.assert_accepted("a-notes", "unparseable alias file");
+}
+
+/// Why: #13550 — `B-Notes` and `b-notes` are one directory on the macOS
+/// default disk, so each assistant read the other's palace. Two names, as
+/// configured or as an alias's target, that differ only in case are refused by
+/// every caller, on any disk.
+#[test]
+fn names_differing_only_in_case_are_refused_by_every_caller() {
+    if !in_child(
+        "names_differing_only_in_case_are_refused_by_every_caller",
+        &[],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    // Two directories on a case-sensitive disk, one on any other.
+    for palace in ["b-notes", "B-Notes"] {
+        create_palace(&registry, palace);
+    }
+    alias(&registry, "alias-upper", "B-Notes");
+    alias(&registry, "alias-lower", "b-notes");
+    let b_derived = derived_palace("home-b").to_uppercase();
+    let cases = [
+        ("a differs", "B-Notes", Some("b-notes")),
+        ("b differs", "b-notes", Some("B-Notes")),
+        ("neither exists", "New-Notes", Some("new-notes")),
+        ("b's derived palace", b_derived.as_str(), None),
+        ("a's alias target differs", "alias-upper", Some("b-notes")),
+        ("b's alias target differs", "b-notes", Some("alias-upper")),
+        ("both targets differ", "alias-upper", Some("alias-lower")),
+    ];
+    for (case, a_name, b_name) in cases {
+        let two = Two::new();
+        configure(&two.a, a_name);
+        if let Some(name) = b_name {
+            configure(&two.b, name);
+        }
+        two.assert_refused("also bound to home-b", case);
+    }
+}
+
+/// Why: #13550 — a bound or pinned name with outer spaces names the palace the
+/// other assistant uses without them.
+#[test]
+fn names_differing_only_in_outer_spaces_are_refused_by_every_caller() {
+    if !in_child(
+        "names_differing_only_in_outer_spaces_are_refused_by_every_caller",
+        &[],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "b-notes");
+    alias(&registry, "b-alias", "b-notes");
+    for spaced in [" b-notes ", "b-notes ", " B-Notes", " b-alias "] {
+        let bound = Two::new();
+        configure(&bound.a, "b-notes");
+        bind(&bound, "home-b", spaced);
+        bound.assert_refused("also bound to home-b", &format!("b bound to {spaced:?}"));
+
+        let pinned = Two::new();
+        configure(&pinned.a, "b-notes");
+        pin(&pinned.b, spaced);
+        pinned.assert_refused("also bound to home-b", &format!("b pinned to {spaced:?}"));
+
+        let own = Two::new();
+        pin(&own.a, spaced);
+        configure(&own.b, "b-notes");
+        own.assert_refused("also bound to home-b", &format!("a pinned to {spaced:?}"));
+    }
+}
+
+/// Control: the daemon matches an alias name by exact case, so a name that
+/// differs from an alias only in case follows no alias and reaches itself.
+#[test]
+fn an_alias_name_in_another_case_redirects_nothing() {
+    if !in_child("an_alias_name_in_another_case_redirects_nothing", &[]) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "b-notes");
+    alias(&registry, "a-alias", "b-notes");
+    assert_eq!(canonical_palace_id(&registry, "A-Alias"), "A-Alias");
+    let two = Two::new();
+    configure(&two.a, "A-Alias");
+    configure(&two.b, "b-notes");
+    two.assert_accepted("A-Alias", "an alias name in another case");
+}
+
+/// Control: an assistant's own name that differs from its own palace only in
+/// case or outer spaces is no conflict.
+#[test]
+fn an_own_name_in_another_case_or_with_outer_spaces_is_accepted() {
+    if !in_child(
+        "an_own_name_in_another_case_or_with_outer_spaces_is_accepted",
+        &[],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "a-notes");
+    for (configured, palace) in [("A-Notes", "A-Notes"), (" a-notes ", "a-notes")] {
+        let two = Two::new();
+        configure(&two.a, configured);
+        configure(&two.b, "b-notes");
+        two.assert_accepted(palace, configured);
+    }
+}
+
+/// Why: #13550 — the memory tools refused a `[[stores]] palace` with outer
+/// spaces as another assistant's identity, while the ask reads accepted it.
+#[test]
+fn an_own_bound_palace_with_outer_spaces_is_accepted() {
+    if !in_child("an_own_bound_palace_with_outer_spaces_is_accepted", &[]) {
+        return;
+    }
+    let two = Two::new();
+    bind(&two, "home-a", " a-notes ");
+    let read = own_palace_in(&two.dirs, &two.a);
+    assert_eq!(read.as_deref(), Ok("a-notes"), "read");
+    let policy = resolve_at(&two.dirs, two.root.clone(), "home-a", None).expect("policy");
+    assert_eq!(policy.namespace, "a-notes", "policy");
+}
+
+/// Control: on a case-insensitive disk the daemon answers a request for
+/// `A-Notes` with the id `a-notes`; the assistant keeps those own hits.
+#[tokio::test]
+async fn an_own_name_in_another_case_keeps_its_own_hits() {
+    if !in_child("an_own_name_in_another_case_keeps_its_own_hits", &[]) {
+        return;
+    }
+    let two = Two::new();
+    configure(&two.a, "A-Notes");
+    let recalls = Recalls::checked(&two, page("A-Notes", "a-notes", OWN_FACT));
+    recalls.assert_kept("own name in another case").await;
+}
+
+/// Control: #13550 — an own palace configured as a stable alias keeps its own
+/// hits on the path from the sharing check to the filter.
+#[tokio::test]
+async fn a_stable_alias_keeps_its_own_hits_after_the_check() {
+    if !in_child("a_stable_alias_keeps_its_own_hits_after_the_check", &[]) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "a-real");
+    alias(&registry, "a-notes", "a-real");
+    let two = Two::new();
+    configure(&two.a, "a-notes");
+    configure(&two.b, "b-notes");
+    let recalls = Recalls::checked(&two, page("a-notes", "a-real", OWN_FACT));
+    recalls.assert_kept("stable alias").await;
+}
+
+/// Why: #13550 — an alias re-pointed at the other assistant's palace after the
+/// check made the daemon name that palace as resolved, and the filter then
+/// kept its hits.
+#[tokio::test]
+async fn an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits() {
+    if !in_child(
+        "an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits",
+        &[],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "a-real");
+    create_palace(&registry, "b-notes");
+    alias(&registry, "a-notes", "a-real");
+    let two = Two::new();
+    configure(&two.a, "a-notes");
+    configure(&two.b, "b-notes");
+    let recalls = Recalls::checked(&two, page("a-notes", "b-notes", FOREIGN));
+
+    alias(&registry, "a-notes", "b-notes");
+
+    assert_eq!(canonical_palace_id(&registry, "a-notes"), "b-notes");
+    recalls.assert_dropped("re-pointed alias").await;
+}
+
+/// Why: #13550 — a daemon with another data directory has other aliases and
+/// palaces; the palace it resolves the own name to is not the one the check
+/// approved, also when it is a real palace under the own name.
+#[tokio::test]
+async fn an_answer_from_another_data_directory_returns_none_of_its_hits() {
+    if !in_child(
+        "an_answer_from_another_data_directory_returns_none_of_its_hits",
+        &[],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "a-real");
+    alias(&registry, "a-alias", "a-real");
+    for (case, own, resolved) in [
+        ("an alias there only", "a-notes", "other-notes"),
+        ("another alias target", "a-alias", "other-notes"),
+        ("a real palace there", "a-alias", "a-alias"),
+    ] {
+        let two = Two::new();
+        configure(&two.a, own);
+        configure(&two.b, "b-notes");
+        let recalls = Recalls::checked(&two, page(own, resolved, FOREIGN));
+        recalls.assert_dropped(case).await;
+    }
 }

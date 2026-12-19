@@ -28,6 +28,16 @@ fn policy(assistant: &str) -> MemoryPolicy {
     }
 }
 
+/// [`run_in_policy`] for a test outside this module (#13550).
+pub(crate) async fn run_bound(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    run_in_policy(socket, policy, tool, args, Replaces::Refused).await
+}
+
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {

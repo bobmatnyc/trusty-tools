@@ -137,6 +137,17 @@ async fn recall_deep_with_the_setting_on_reads_the_palace_it_names() {
     assert_eq!(palaces(&result), [OTHER], "{}", result.content());
 }
 
+/// Control: #13550 — another palace named by its alias is an explicit
+/// cross-palace read, so it returns the hits of the palace it resolves to.
+#[tokio::test]
+async fn the_setting_on_reads_another_palace_named_by_its_alias() {
+    for tool in ["memory_recall", "memory_recall_deep"] {
+        let args = json!({ "query": "plans", "palace": ALIAS });
+        let result = read(&policy(OWN, true), tool, args).await;
+        assert_eq!(palaces(&result), [CANONICAL], "{tool}");
+    }
+}
+
 /// Why: #13549 — a plain recall naming another palace returns that palace's
 /// hits, and no third palace's folded ruling.
 #[tokio::test]
