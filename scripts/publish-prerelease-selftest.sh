@@ -365,14 +365,15 @@ case("a stable version still uses the action's own draft-first path",
 
 # Concurrency (#13797): evaluate the groups of the workflow and of its release
 # job for pairs of runs. GitHub lets one run per group proceed at a time.
-def locks(ref, run_id, tag, dry="false"):
+def locks(ref, run_id, tag, dry="false", event="workflow_dispatch"):
     """Return [(group, may cancel)] that a run with these values takes."""
     values = {"github.ref": ref, "github.run_id": run_id, "needs.setup.outputs.tag": tag,
-              "needs.setup.outputs.dry_run": dry}
+              "needs.setup.outputs.dry_run": dry,
+              "github.event_name": event}
     text = open(workflow).read()
     job = re.search(r"^  release:\n(.*?)^    steps:", text, re.S | re.M)[1]
     found = []
-    for level, (body, pad) in enumerate([(text, ""), (job, "    ")]):
+    for body, pad in [(text, ""), (job, "    ")]:
         block = re.search(rf"^{pad}concurrency:\n((?:{pad}  .*\n)+)", body, re.M)
         if not block: continue
         keys = dict(re.findall(r"^ +([\w-]+): (.+)$", block[1], re.M))
@@ -380,24 +381,30 @@ def locks(ref, run_id, tag, dry="false"):
         def value(m):
             code = re.sub(r"[a-z]\w*(?:\.\w+)+", lambda n: repr(values[n[0]]), m[1])
             return str(eval(code.replace("&&", " and ").replace("||", " or ")))
-        found.append((level, re.sub(r"\$\{\{ *(.+?) *\}\}", value, keys["group"]),
+        found.append((re.sub(r"\$\{\{ *(.+?) *\}\}", value, keys["group"]),
                       keys.get("cancel-in-progress", "false") != "false"))
     return found
 
 
-waits = lambda a, b: bool({l[:2] for l in a} & {l[:2] for l in b})
-cancels = lambda later, running: any(l[2] and l[:2] in {r[:2] for r in running} for l in later)
+waits = lambda a, b: bool({l[0] for l in a} & {l[0] for l in b})
+cancels = lambda later, running: any(l[1] and l[0] in {r[0] for r in running} for l in later)
 TAG = f"demo-v{RC}"
-pushed = locks(f"refs/tags/{TAG}", "1", TAG)
+pushed = locks(f"refs/tags/{TAG}", "1", TAG, event="push")
 manual = locks("refs/heads/main", "2", TAG)
 other = locks("refs/heads/main", "3", "other-v1.0.0")
 dry = locks("refs/heads/main", "4", TAG, "true")
 empty = locks("refs/heads/main", "5", "")
+manual_at_tag = locks(f"refs/tags/{TAG}", "12", TAG)  # dispatched with the tag as its ref
 for name, ok in [
     ("a tag push and a manual run for one tag share a group", waits(pushed, manual)),
     ("two manual runs for one tag from different refs share a group", waits(manual, locks("refs/heads/x", "6", TAG))),
-    ("no later run cancels a running publish",
-     not any(cancels(l, r) for r in (pushed, manual) for l in (pushed, manual, other, dry, empty))),
+    ("a second push of one tag cancels the older run", cancels(locks(f"refs/tags/{TAG}", "8", TAG, event="push"), pushed)),
+    ("pushes of two tags neither cancel nor wait", not waits(pushed, locks("refs/tags/other-v1.0.0", "9", "other-v1.0.0", event="push"))),
+    ("a tag push and a manual run never cancel each other, dry or not",
+     not any(cancels(a, b) or cancels(b, a) for a in [pushed] for b in (manual, manual_at_tag, other, dry, empty))),
+    ("manual runs never cancel each other, dry or not",
+     not any(cancels(a, b) for a in (manual, other, dry, empty)
+             for b in (locks("refs/heads/main", "10", TAG), locks("refs/heads/main", "11", TAG, "true")))),
     ("a run for another tag does not wait", not waits(manual, other)),
     ("a dry run and a publish do not wait for each other", not waits(manual, dry)),
     ("runs with an empty tag do not wait", not waits(empty, locks("refs/heads/main", "7", "")) and not waits(empty, manual)),

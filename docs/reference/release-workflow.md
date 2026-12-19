@@ -386,10 +386,18 @@ nothing, so check that the failed build leg runs again too. If it does not, use
 | Red, "drafts exist" | Two or more drafts | Delete the wrong drafts by hand, then rerun |
 | Red, "unexpected file" | One draft with a file the build did not make | Delete that file or the draft by hand, then rerun |
 
-Only one run publishes a given tag at a time, whatever ref started it. A later
-run waits for the running `release` job, then finds the published release and
-stops. GitHub keeps one waiting job per tag: a third run cancels the waiting
-one, never the running one. Runs for other tags do not wait.
+Only one run publishes a given tag at a time, whatever ref started it; runs for
+other tags do not wait. A later run waits for the running `release` job. Then,
+for a pre-release, it finds the published release and stops; for a stable tag,
+the release action fails instead, because a published release takes no files. A
+manual run never cancels a running publish and is never cancelled while its
+publish runs, but a third run for one tag may replace a waiting one, which has
+written nothing and can be rerun.
+
+🔴 **Cancel the old run before a tag is pushed again.** A second push cancels the
+older tag run, but not a manual run for that tag. After the publish call nothing
+can repair the release. Before it, a cancelled pre-release leaves a draft, and
+the next run replaces the files whose size or sha256 differ.
 
 Do not publish the draft by hand: that skips the comparison. A tag runs the
 workflow and the script from its own commit, so a fix here reaches only tags cut
