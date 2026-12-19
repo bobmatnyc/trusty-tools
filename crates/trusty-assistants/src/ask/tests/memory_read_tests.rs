@@ -24,6 +24,7 @@ use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 
 /// The server name.
 const MEMORY: &str = "trusty-memory";
@@ -845,6 +846,8 @@ async fn reads_that_return_no_recall_hits_pass_through_unfiltered() {
         "palace": "a-notes",
         "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
         "truncated": false,
+        // #13432: the daemon's echo of the hide `memory_list` is always sent.
+        "hide_retired": true,
     })
     .to_string();
     let memory = answering_server(tmp.path(), &payload);
@@ -913,5 +916,85 @@ fn only_reads_named_as_not_hit_lists_skip_the_filter() {
     }
     for tool in ["memory_recall", "memory_recall_deep", "a_future_read"] {
         assert!(is_hit_list(&composed_name(MEMORY, tool)), "{tool}");
+    }
+}
+
+/// The `arguments` of each `tools/call` of `tool` the fixture logged.
+fn arguments_of(log: &str, tool: &str) -> Vec<Value> {
+    log.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|request| request["params"]["name"] == tool)
+        .map(|request| request["params"]["arguments"].clone())
+        .collect()
+}
+
+/// Why: #13432 criteria 1 and 2 — on the read wrapper the model can see the
+/// daemon's own schema, so it can ask for retired drawers or superseded
+/// facts. The list still reaches the server with `hide_retired: true`, and a
+/// recall with `include_superseded: false`.
+#[tokio::test]
+async fn a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let payload = json!({
+        "palace": "a-notes",
+        "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
+        "results": [hit(Some(json!("a-notes")), OWN_FACT)],
+        "hide_retired": true,
+    })
+    .to_string();
+    let memory = answering_server(tmp.path(), &payload);
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let calls = vec![
+        (
+            composed_name(MEMORY, "memory_list"),
+            json!({ "hide_retired": false }),
+        ),
+        (
+            composed_name(MEMORY, "memory_recall"),
+            json!({ "query": "plans", "include_superseded": true }),
+        ),
+    ];
+
+    let (replies, flags) = with_error_flags(tool_replies(a, &servers, &calls)).await;
+
+    assert_eq!(flags, vec![false, false], "{replies:?}");
+    let log = memory.calls();
+    let listed = arguments_of(&log, "memory_list");
+    assert_eq!(listed.len(), 1, "{log}");
+    assert_eq!(listed[0]["hide_retired"], json!(true), "{log}");
+    let recalled = arguments_of(&log, "memory_recall");
+    assert_eq!(recalled.len(), 1, "{log}");
+    assert_eq!(recalled[0]["include_superseded"], json!(false), "{log}");
+}
+
+/// Why: #13432 criterion 3 — a list reply whose `hide_retired` echo is
+/// missing, false or not a boolean comes from a daemon that may have listed
+/// retired drawers. It is a failed read: no drawer reaches the model, the
+/// lead is the plain read failure, and the log names the version needed.
+#[tokio::test]
+async fn a_wrapped_list_without_the_daemon_echo_shows_no_memory() {
+    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
+    for echo in [None, Some(json!(false)), Some(json!("true"))] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut payload = json!({
+            "palace": "a-notes",
+            "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
+        });
+        if let Some(echo) = &echo {
+            payload["hide_retired"] = echo.clone();
+        }
+        let memory = answering_server(tmp.path(), &payload.to_string());
+        let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+        let a = home_with_own_palace(tmp.path());
+        let calls = vec![(composed_name(MEMORY, "memory_list"), json!({}))];
+
+        let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+
+        assert_eq!(replies.len(), 1, "{echo:?}: {replies:?}");
+        let lead = assert_plain_error(&replies[0], flags[0], &["a-notes"], &needed);
+        assert_eq!(lead, READ_FAILED.to_lowercase(), "{echo:?}");
+        assert!(!replies[0].contains(OWN_FACT), "{echo:?}: {}", replies[0]);
+        assert_logged(&log, &needed);
     }
 }
