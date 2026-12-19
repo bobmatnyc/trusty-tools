@@ -72,6 +72,24 @@ $R record --out $D/full-file.json --seed full=r -- $P/ac_driver.py '{ROOT}/r'
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_config
 ```
 
+### technical_level from the bundled copy (#12291)
+
+The `technical_level/` recordings that print the hook line (`table`,
+`values`, the `read-*` runs of a readable store) are re-recorded from the
+bundled `python/trusty-architect/scripts` at the commit `source.txt` names
+(#12433: the bundled copy is the truth); it prints `TECH LEVEL`, the
+reference above printed `TECHNICAL LEVEL`. Every other byte matched. The
+bundled module has no `below_engineer`, so `driver.py` applies that
+definition over the module's `LEVELS` and `normalize`. Regenerate with the
+bundled scripts at that commit exported to a sandbox `P` (under
+`/private/tmp`), `driver.py` copied there as `tl_driver.py`, and each
+recording's own argv, env and seeded files:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/technical_level
+$R record --out $D/read-set.json --seed S/q=q -- $P/tl_driver.py read '{ROOT}/q'
+```
+
 ## architect_config_bundled (#12433)
 
 Thirteen runs of `architect_config.py` from the bundled
