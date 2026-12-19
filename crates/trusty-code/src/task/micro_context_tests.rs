@@ -459,8 +459,11 @@ fn openai_overflow() -> InferenceError {
     }
 }
 
+/// A case name and what makes its value.
+type Case<T> = (&'static str, fn() -> T);
+
 /// The ways a provider says that the context is full.
-fn overflows() -> [(&'static str, fn() -> Answer); 3] {
+fn overflows() -> [Case<Answer>; 3] {
     [
         ("bedrock", || Answer::Fail(bedrock_overflow)),
         ("openai", || Answer::Fail(openai_overflow)),

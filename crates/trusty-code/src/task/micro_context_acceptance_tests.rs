@@ -709,7 +709,7 @@ async fn an_overflow_on_the_output_limit_retry_is_survived() {
 async fn one_overflow_text_is_known_on_both_routes() {
     const TEXT: &str = "input length and `max_tokens` exceed context limit: \
                         188240 + 21333 > 200000";
-    let routes: [(&str, fn() -> InferenceError); 2] = [
+    let routes: [Case<InferenceError>; 2] = [
         ("bedrock", || bedrock_validation(TEXT)),
         ("openai-compatible", || InferenceError::Api {
             status: 400,
