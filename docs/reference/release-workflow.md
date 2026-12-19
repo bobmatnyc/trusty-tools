@@ -386,6 +386,11 @@ nothing, so check that the failed build leg runs again too. If it does not, use
 | Red, "drafts exist" | Two or more drafts | Delete the wrong drafts by hand, then rerun |
 | Red, "unexpected file" | One draft with a file the build did not make | Delete that file or the draft by hand, then rerun |
 
+Only one run publishes a given tag at a time, whatever ref started it. A later
+run waits for the running `release` job, then finds the published release and
+stops. GitHub keeps one waiting job per tag: a third run cancels the waiting
+one, never the running one. Runs for other tags do not wait.
+
 Do not publish the draft by hand: that skips the comparison. A tag runs the
 workflow and the script from its own commit, so a fix here reaches only tags cut
 after it. A stable version still goes through `softprops/action-gh-release`,

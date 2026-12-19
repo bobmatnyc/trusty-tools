@@ -163,10 +163,9 @@ on:
 permissions:
   contents: write
 
-# Cancel any in-flight run for the same ref to avoid wasted compute.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+# #13797: no workflow-level `concurrency`. A group on github.ref let two refs
+# publish one tag at once, and let a second dispatch from main cancel a running
+# publish, even one of another crate. The `release` job carries the group.
 
 env:
   CARGO_TERM_COLOR: always
@@ -1934,6 +1933,12 @@ jobs:
       needs.setup.outputs.bundled != 'true' &&
       needs.setup.outputs.dry_run != 'true' &&
       needs.build.result != 'skipped'
+    # #13797: one publish per tag at a time, whatever ref started the run; a
+    # later run waits, then finds the release. A dry run or an empty tag
+    # publishes nothing and gets a group of its own.
+    concurrency:
+      group: release-publish-${{ needs.setup.outputs.dry_run != 'true' && needs.setup.outputs.tag || github.run_id }}
+      cancel-in-progress: false
     timeout-minutes: 15
 
     steps:

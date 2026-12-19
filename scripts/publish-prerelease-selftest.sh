@@ -30,7 +30,7 @@ import hashlib, json, os, re, subprocess, sys
 
 args = sys.argv[1:]
 assert args.pop(0) == "api", "stub knows only `gh api`"
-method, body_file, include, slurp, jq, path = "GET", None, False, False, None, None
+method, body_file, include, slurp, paginate, jq, path = "GET", None, False, False, False, None, None
 while args:
     a = args.pop(0)
     if a == "--method": method = args.pop(0)
@@ -39,7 +39,7 @@ while args:
     elif a == "--jq": jq = args.pop(0)
     elif a == "--include": include = True
     elif a == "--slurp": slurp = True
-    elif a == "--paginate": pass
+    elif a == "--paginate": paginate = True
     else: path = a
 
 fault = os.environ.get("FAKE_FAULT", "")
@@ -49,9 +49,15 @@ short = re.sub(r"^(https://uploads\.example/)?repos/o/r/", "", path)
 db["log"].append(f"{method} {short}")
 
 
-def answer(status, value):
+# Page 1 of the release list: other tags only, one published and one draft. The
+# releases of the tag under test are on page 2, so they need --paginate.
+OTHERS = [{"id": 1, "tag_name": "demo-v2.0.0-rc.1", "draft": False, "prerelease": True, "assets": []},
+          {"id": 2, "tag_name": "demo-v2.0.0-rc.20", "draft": True, "prerelease": True, "assets": []}]
+
+
+def answer(status, value, pages=None):
     json.dump(db, open(os.environ["FAKE_STATE"], "w"))
-    text = value if isinstance(value, str) else json.dumps([value] if slurp and status < 300 else value)
+    text = value if isinstance(value, str) else json.dumps((pages or [value]) if slurp and status < 300 else value)
     # Like gh: --jq filters a success only; an error body is printed as it is.
     if jq and status < 300:
         text = subprocess.run(["jq", "-r", jq], input=text, text=True, stdout=subprocess.PIPE).stdout.rstrip("\n")
@@ -79,7 +85,7 @@ if short.startswith("releases/tags/"):
     answer(200, hit) if hit else answer(404, {"message": "Not Found", "status": "404"})
 if short.startswith("releases?"):
     if fault == "list-500": answer(500, {"message": "Server Error"})
-    answer(200, rels)
+    answer(200, OTHERS, [OTHERS, rels] if paginate else [OTHERS])
 if short == "releases" and method == "POST":
     if fault == "create-500": answer(500, {"message": "Server Error"})
     new = {**json.load(open(body_file)), "id": 100 + len(rels), "assets": []}
@@ -356,6 +362,53 @@ r = st["releases"]
 case("a stable version still uses the action's own draft-first path",
      code == 0 and len(r) == 1 and not r[0]["draft"] and not r[0]["prerelease"] and whole(r[0])
      and "--- Create / update GitHub Release and upload assets" in out and "pre-release" not in out, out, st)
+
+# Concurrency (#13797): evaluate the groups of the workflow and of its release
+# job for pairs of runs. GitHub lets one run per group proceed at a time.
+def locks(ref, run_id, tag, dry="false"):
+    """Return [(group, may cancel)] that a run with these values takes."""
+    values = {"github.ref": ref, "github.run_id": run_id, "needs.setup.outputs.tag": tag,
+              "needs.setup.outputs.dry_run": dry}
+    text = open(workflow).read()
+    job = re.search(r"^  release:\n(.*?)^    steps:", text, re.S | re.M)[1]
+    found = []
+    for level, (body, pad) in enumerate([(text, ""), (job, "    ")]):
+        block = re.search(rf"^{pad}concurrency:\n((?:{pad}  .*\n)+)", body, re.M)
+        if not block: continue
+        keys = dict(re.findall(r"^ +([\w-]+): (.+)$", block[1], re.M))
+
+        def value(m):
+            code = re.sub(r"[a-z]\w*(?:\.\w+)+", lambda n: repr(values[n[0]]), m[1])
+            return str(eval(code.replace("&&", " and ").replace("||", " or ")))
+        found.append((level, re.sub(r"\$\{\{ *(.+?) *\}\}", value, keys["group"]),
+                      keys.get("cancel-in-progress", "false") != "false"))
+    return found
+
+
+waits = lambda a, b: bool({l[:2] for l in a} & {l[:2] for l in b})
+cancels = lambda later, running: any(l[2] and l[:2] in {r[:2] for r in running} for l in later)
+TAG = f"demo-v{RC}"
+pushed = locks(f"refs/tags/{TAG}", "1", TAG)
+manual = locks("refs/heads/main", "2", TAG)
+other = locks("refs/heads/main", "3", "other-v1.0.0")
+dry = locks("refs/heads/main", "4", TAG, "true")
+empty = locks("refs/heads/main", "5", "")
+for name, ok in [
+    ("a tag push and a manual run for one tag share a group", waits(pushed, manual)),
+    ("two manual runs for one tag from different refs share a group", waits(manual, locks("refs/heads/x", "6", TAG))),
+    ("no later run cancels a running publish",
+     not any(cancels(l, r) for r in (pushed, manual) for l in (pushed, manual, other, dry, empty))),
+    ("a run for another tag does not wait", not waits(manual, other)),
+    ("a dry run and a publish do not wait for each other", not waits(manual, dry)),
+    ("runs with an empty tag do not wait", not waits(empty, locks("refs/heads/main", "7", "")) and not waits(empty, manual)),
+]:
+    case(f"concurrency: {name}", ok, f"pushed={pushed}\nmanual={manual}\nother={other}\ndry={dry}\n", {"releases": []})
+
+_, _, first = run_job(RC)
+before = json.dumps(first["releases"])
+code, out, st = run_job(RC, previous=first["releases"])
+case("the run that waited finds the published release and stops",
+     code != 0 and quiet(st) and json.dumps(st["releases"]) == before and "already published with 6 file(s)" in out, out, st)
 
 print(f"publish-prerelease-selftest: {len(failed)} failed" if failed else "publish-prerelease-selftest: ok")
 sys.exit(1 if failed else 0)
