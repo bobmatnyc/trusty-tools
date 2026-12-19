@@ -170,12 +170,15 @@ impl Drop for EndOnDrop {
 /// [`AskOrigin::ChatOwner`] grant also needs a presence proof. `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
-/// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
-/// private so no caller sets them by hand.
+/// ([`AskTurn::for_approved_run`]); such a turn never proposes. #13543:
+/// `current_text` is the owner's message of this turn, kept for a thread ask
+/// too ([`AskTurn::with_current_text`]); it is the one text a saved memory may
+/// quote. The fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
     owner_text: Option<String>,
+    current_text: Option<String>,
     from_engine: bool,
     owner_channel: bool,
     // #12453 control 5: read by `owner_audit`; #12975: and by the presence
@@ -192,6 +195,7 @@ impl AskTurn {
         Self {
             thread_id,
             owner_text,
+            current_text: None,
             from_engine: true,
             owner_channel: true,
             origin: None,
@@ -214,6 +218,26 @@ impl AskTurn {
         self.origin
     }
 
+    /// This turn, holding `text` as the owner's message of this turn.
+    ///
+    /// Why: #13543 — `owner_text` is `None` once a thread file holds the
+    /// message, and a model can re-save a replayed request, so the engine needs
+    /// one positive fact about what the owner typed now, for every kind of ask.
+    /// What: set by [`crate::ask::turn_for`] from the question (a plain ask)
+    /// or the open turn's text (a thread ask); never from history, a recall
+    /// block or a tool result. Any turn built another way holds none.
+    /// Test: `crate::ask::tests::remember_source_tests::a_replayed_remember_writes_nothing_and_a_current_one_writes_once`.
+    pub(in crate::ask) fn with_current_text(mut self, text: &str) -> Self {
+        self.current_text = Some(text.to_string());
+        self
+    }
+
+    /// The owner's message of this turn, with the window's naming request
+    /// still on it; `None` for a turn the engine did not give one (#13543).
+    pub(in crate::ask) fn current_text(&self) -> Option<&str> {
+        self.current_text.as_deref()
+    }
+
     /// This turn, marked as not from an owner channel (#12453).
     /// Test: `super::approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
     pub(in crate::ask) fn off_owner_channel(mut self) -> Self {
@@ -230,6 +254,7 @@ impl AskTurn {
         ASK_TURN.try_with(Clone::clone).unwrap_or(Self {
             thread_id: fallback_thread,
             owner_text: None,
+            current_text: None,
             from_engine: false,
             owner_channel: false,
             origin: None,
@@ -350,6 +375,34 @@ pub fn is_yes(text: &str, id: &str) -> bool {
     }
 }
 
+/// The words that alone approve a proposal (#13543).
+const APPROVAL_WORDS: [&str; 7] = ["yes", "y", "ok", "okay", "approve", "approved", "sure"];
+
+/// Whether `text` is an approval word alone: one [`APPROVAL_WORDS`] word, or
+/// `yes` plus one token.
+///
+/// Why: #13543 — an approval message grants a proposed action; it carries no
+/// fact to save, so it must never become the quoted source of a memory save.
+/// What: compared case-insensitively, word by word, each word without its
+/// trailing `.`, `!` or `,`; so `ok`, `Sure!`, `Yes, please.` and
+/// `yes wa-1234567890` match, and `Remember yes` does not.
+/// Test: `crate::ask::tests::remember_source_tests::an_approval_word_alone_never_sources_a_save`,
+/// `crate::ask::tests::remember_source_tests::an_approval_word_other_than_yes_never_saves_itself`,
+/// `crate::ask::tests::remember_source_tests::a_yes_please_never_saves_the_yes`.
+pub(crate) fn is_approval_word(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(['.', '!', ',']))
+        .filter(|word| !word.is_empty())
+        .collect();
+    match words.as_slice() {
+        [word] => APPROVAL_WORDS.contains(word),
+        ["yes", _] => true,
+        _ => false,
+    }
+}
+
 /// The owner's texts in `turn`'s thread, oldest first, then
 /// `turn.owner_text`, each without [`WINDOW_NAME_REQUEST`].
 ///
@@ -380,17 +433,8 @@ pub(crate) fn owner_turns(
     instance: &str,
     turn: &AskTurn,
 ) -> Result<Vec<String>, String> {
-    let id = AssistantInstanceId::new(instance).map_err(|e| e.to_string())?;
     let stores = home.join(STORES_DIR);
-    let base = ask_thread_id(&id);
-    let key = if turn.thread_id == base {
-        Some(None)
-    } else {
-        turn.thread_id
-            .strip_prefix(&format!("{base}:"))
-            .filter(|k| valid_thread_key(k))
-            .map(Some)
-    };
+    let key = plain_key(instance, turn)?;
     let mut texts = if let Some(key) = key {
         TurnLog::in_stores(&stores)
             .read()
@@ -419,6 +463,51 @@ pub(crate) fn owner_turns(
     };
     texts.extend(turn.owner_text.iter().cloned());
     Ok(texts.iter().map(|t| owner_part(t).to_string()).collect())
+}
+
+/// The window key of `turn`'s plain-ask thread: `Some(None)` for the
+/// instance thread, `Some(Some(key))` for a window thread, `None` for any
+/// other thread. A bad instance id is an error.
+fn plain_key<'a>(instance: &str, turn: &'a AskTurn) -> Result<Option<Option<&'a str>>, String> {
+    let id = AssistantInstanceId::new(instance).map_err(|e| e.to_string())?;
+    let base = ask_thread_id(&id);
+    Ok(if turn.thread_id == base {
+        Some(None)
+    } else {
+        turn.thread_id
+            .strip_prefix(&format!("{base}:"))
+            .filter(|k| valid_thread_key(k))
+            .map(Some)
+    })
+}
+
+/// The owner's last logged question in `turn`'s plain-ask thread and the
+/// reply it got, the question without [`WINDOW_NAME_REQUEST`].
+///
+/// Why: #13543 — a bare yes answers the reply before it, so a save it
+/// confirms is that reply's offer about the owner's previous words.
+/// What: the last `ask-turns.jsonl` record with the thread's window key and
+/// an owner-channel origin, as [`owner_turns`] filters them. `None` for a
+/// thread with no such record and for any thread that is not a plain-ask
+/// thread (a thread file holds one turn, so a yes there has none before it).
+/// An unreadable log is an error.
+/// Test: `crate::ask::tests::remember_source_tests::a_bare_yes_confirms_the_pending_save_with_its_text`.
+pub(crate) fn last_exchange(
+    home: &Path,
+    instance: &str,
+    turn: &AskTurn,
+) -> Result<Option<(String, String)>, String> {
+    let Some(key) = plain_key(instance, turn)? else {
+        return Ok(None);
+    };
+    let turns = TurnLog::in_stores(&home.join(STORES_DIR))
+        .read()
+        .map_err(|e| e.to_string())?;
+    Ok(turns
+        .into_iter()
+        .rev()
+        .find(|t| t.thread_key.as_deref() == key && AskOrigin::is_owner_channel(t.origin))
+        .map(|t| (owner_part(&t.question).to_string(), t.answer)))
 }
 
 /// `thr_` and 16 lower-case hex digits, as `threads::thread_id` makes.
