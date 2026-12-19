@@ -87,6 +87,8 @@ mod approved_write_tests;
 mod approved_write_decline_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
+// #12453 M66: the shared instruction rules, once and first, in every prompt.
+mod shared_rules_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
 // #13538: the per-instance `[slack_read]` channel allowlist.
