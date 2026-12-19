@@ -16,7 +16,8 @@
 //! - `strategy.rs` — generic `FilterLevel`/`Language`/`FilterStrategy`
 //! - `rtk.rs` — RTK subprocess delegation + async wrapper, plus
 //!   `CompressionPath` (issue #1956 stats-logging signal)
-//! - `tests.rs` — unit tests
+//! - `tests.rs` — unit tests; `rtk_unfiltered_tests.rs` — tools with no named
+//!   rtk filter (#13811)
 //!
 //! Hoisted from `trusty-agents::compress::tool_output` into
 //! `trusty-agents-common` in issue #1959 so `trusty-mpm` can reach
@@ -31,6 +32,9 @@ mod source_read;
 mod strategy;
 mod structured;
 
+// The shim is a `/bin/sh` script.
+#[cfg(all(test, unix))]
+mod rtk_unfiltered_tests;
 #[cfg(test)]
 mod tests;
 
@@ -169,8 +173,10 @@ pub fn classify_tool(tool_name: &str) -> Option<ToolFilter> {
 /// promises a filter branch is reached, not that bytes will drop.
 /// Note the RTK path is out of scope: `compress_tool_output_async` prefers
 /// the external `rtk` binary when installed, which can shrink names this
-/// returns `false` for. A hook gating on this under-wraps in that setup,
-/// which is the safe direction — see #6566.
+/// returns `false` for (`git status`). A hook gating on this under-wraps in
+/// that setup, which is the safe direction — see #6566. With `rtk` installed a
+/// name this returns `true` for but rtk has no named filter for (`ls`,
+/// `cargo clippy`, `cat notes.txt`) passes through raw (#13811).
 /// Test: `has_filter_for_true_for_covered_tools`,
 /// `has_filter_for_false_for_uncovered_tools`,
 /// `has_filter_for_agrees_with_classify_tool`.

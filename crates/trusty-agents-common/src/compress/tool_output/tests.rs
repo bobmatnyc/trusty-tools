@@ -548,7 +548,7 @@ fn rtk_pipe_argv_never_carries_the_tool_name() {
     // would execute `git status` and return its output instead of filtering
     // the output we captured. Nothing from the tool name may reach argv as an
     // executable position.
-    let argv = rtk_pipe_argv("git status");
+    let argv = rtk_pipe_argv("git status").expect("git status has a named filter");
     assert_eq!(argv[0], "pipe");
     assert!(
         !argv.contains(&"git"),
@@ -558,36 +558,40 @@ fn rtk_pipe_argv_never_carries_the_tool_name() {
         !argv.contains(&"status"),
         "`status` must never reach argv: {argv:?}"
     );
-    assert_eq!(argv, vec!["pipe", "-f", "git-status"]);
+    assert_eq!(argv, ["pipe", "-f", "git-status"]);
 }
 
 #[test]
 fn rtk_pipe_argv_is_always_pipe_mode_with_a_vetted_filter() {
-    // The general invariant behind the case above: argv[0] is always `pipe`,
-    // and the only other elements are `-f` and a name rtk itself accepts.
-    for tool in [
-        "git status",
-        "cargo test -p trusty-agents-common",
-        "rm -rf /",
-        "kubectl get pods",
-        "",
+    // The general invariant behind the case above: an argv is always `pipe`,
+    // `-f` and a name rtk itself accepts, or there is no argv (#13811).
+    for (tool, has_argv) in [
+        ("git status", true),
+        ("cargo test -p trusty-agents-common", true),
+        ("rm -rf /", false),
+        ("kubectl get pods", false),
+        ("", false),
     ] {
         let argv = rtk_pipe_argv(tool);
-        assert_eq!(argv[0], "pipe", "tool {tool:?} left pipe mode");
-        for element in &argv[1..] {
+        assert_eq!(argv.is_some(), has_argv, "tool {tool:?}: {argv:?}");
+        if let Some([mode, flag, filter]) = argv {
+            assert_eq!(mode, "pipe", "tool {tool:?} left pipe mode");
+            assert_eq!(flag, "-f", "tool {tool:?} named no filter");
             assert!(
-                *element == "-f" || rtk_filter_for(&element.replace('-', " ")).is_some(),
-                "tool {tool:?} put an unvetted element {element:?} in argv"
+                super::rtk::RTK_PIPE_FILTERS.contains(&filter),
+                "tool {tool:?} put an unvetted filter {filter:?} in argv"
             );
         }
     }
 }
 
 #[test]
-fn rtk_pipe_argv_falls_back_to_bare_pipe_for_an_unknown_tool() {
-    // rtk exits 1 on an unrecognised `-f`, so an unknown tool must omit it.
-    assert_eq!(rtk_pipe_argv("kubectl get pods"), vec!["pipe"]);
-    assert_eq!(rtk_pipe_argv(""), vec!["pipe"]);
+fn rtk_pipe_argv_is_none_for_an_unknown_tool() {
+    // #13811: rtk exits 1 on an unrecognised `-f` and guesses a filter without
+    // one, so an unknown tool must get no argv at all.
+    for tool in ["kubectl get pods", "cat notes.txt", "git fetch", ""] {
+        assert_eq!(rtk_pipe_argv(tool), None, "tool {tool:?}");
+    }
 }
 
 #[test]
@@ -644,16 +648,25 @@ async fn rtk_binary_receives_the_pipe_invocation() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn rtk_binary_omits_the_filter_flag_for_an_unknown_tool() {
+async fn rtk_binary_is_never_spawned_for_an_unknown_tool() {
+    // #13811: the marker separates "not spawned" from "spawned and failed",
+    // which both read as `None`.
     let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("shim-ran.marker");
     let shim = write_rtk_shim(
         dir.path(),
-        "#!/bin/sh\nfor a in \"$@\"; do echo \"arg=$a\"; done\ncat >/dev/null\n",
+        &format!(
+            "#!/bin/sh\ntouch '{}'\ncat >/dev/null\necho guessed\n",
+            marker.display()
+        ),
     );
-    let out = compress_via_rtk_binary(&shim, "kubectl get pods", "payload\n")
-        .await
-        .expect("shim exits zero");
-    assert_eq!(out, "arg=pipe\n");
+    let out = compress_via_rtk_binary(&shim, "kubectl get pods", "payload\n").await;
+    assert_eq!(out, None);
+    assert!(!marker.exists(), "rtk must not be spawned without a filter");
+    // The same shim does run for a named filter, so the marker can fail.
+    let out = compress_via_rtk_binary(&shim, "git status", "payload\n").await;
+    assert_eq!(out.as_deref(), Some("guessed\n"));
+    assert!(marker.exists(), "a named filter must reach the shim");
 }
 
 /// Round-trip a marker payload through the REAL `rtk`, when one is installed.
@@ -672,8 +685,9 @@ async fn real_rtk_pipe_round_trips_a_marker_payload() {
     }
     const MARKER: &str = "RTK_PIPE_MARKER_8f3a";
     let payload = format!("{MARKER}\nsecond line\nthird line\n");
-    // An unmapped tool name so rtk applies no filter and passes content through.
-    let (text, path) = compress_tool_output_async_with_path("kubectl get pods", &payload).await;
+    // #13811: a named filter, because rtk never runs without one. `git-status`
+    // keeps lines it does not recognise, so the marker survives it.
+    let (text, path) = compress_tool_output_async_with_path("git status", &payload).await;
     assert_eq!(
         path,
         CompressionPath::RtkBinary,
@@ -741,9 +755,10 @@ async fn a_resolver_naming_a_missing_binary_falls_back_to_native() {
             "/nonexistent/definitely-not-rtk-7325",
         ))
     }
+    // #13811: a named filter, so the spawn is really attempted.
     let payload = "line one\nline two\n".repeat(20);
     let (_text, path) =
-        compress_tool_output_async_with_path_using(ghost, "kubectl get pods", &payload).await;
+        compress_tool_output_async_with_path_using(ghost, "git status", &payload).await;
     assert_eq!(
         path,
         CompressionPath::NativeFallback,

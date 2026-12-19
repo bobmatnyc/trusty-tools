@@ -13,6 +13,10 @@
 //! We invoke `rtk pipe`, never a subcommand: `rtk git status` EXECUTES
 //! `git status` and returns its output, discarding stdin. This module's input
 //! is output that was already captured, so only `pipe` mode is correct.
+//!
+//! We always name the filter (#13811). A bare `rtk pipe` guesses one from the
+//! content and can return one line of a whole file with exit 0, so a tool with
+//! no named filter never reaches rtk and its output stays raw.
 //! Test: `compress_via_rtk_returns_none_when_binary_absent`,
 //! `rtk_pipe_argv_never_carries_the_tool_name`,
 //! `compress_tool_output_async_falls_back_when_rtk_absent`,
@@ -31,15 +35,18 @@ use super::compress_tool_output;
 /// "compression path: native fallback chain (rtk NOT on PATH)" framing
 /// (`docs/specs/tool-output-interception-seam.md`).
 /// What: `RtkBinary` when the external `rtk` subprocess produced the result;
-/// `NativeFallback` when the in-tree filter chain (`compress_tool_output`)
-/// did, either because `rtk` is absent from `PATH` or its invocation failed.
+/// `NativeFallback` when no `rtk` result was used: the in-tree filter chain
+/// (`compress_tool_output`) ran because `rtk` is absent or its invocation
+/// failed, or the tool has no named rtk filter and its output stayed raw
+/// (#13811).
 /// Test: `compress_tool_output_async_with_path_reports_native_fallback_when_rtk_absent`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompressionPath {
     /// The external `rtk` CLI subprocess compressed the output.
     RtkBinary,
-    /// The in-tree native filter chain (`compress_tool_output`) compressed
-    /// the output, either because `rtk` is not installed or it failed.
+    /// The in-tree native filter chain (`compress_tool_output`) handled the
+    /// output because `rtk` is not installed or it failed, or the output
+    /// passed through raw because the tool has no named rtk filter (#13811).
     NativeFallback,
 }
 
@@ -107,8 +114,8 @@ const MAX_FILTER_WORDS: usize = 3;
 /// Pick the `rtk pipe -f` filter for a tool name, if one applies.
 ///
 /// Why: A tool name here is a whole command line (`"cargo test -p foo"`).
-/// Naming the matching filter lets rtk apply the right one instead of its
-/// generic default, and returning `None` for anything unrecognised keeps an
+/// Naming the matching filter stops rtk guessing one from the content
+/// (#13811), and returning `None` for anything unrecognised keeps an
 /// invalid `-f` — which rtk rejects with exit 1 — unreachable.
 /// What: Joins the leading words with hyphens, longest run first, and takes
 /// the first exact match in [`RTK_PIPE_FILTERS`]. `"cargo test -p foo"` tries
@@ -135,16 +142,14 @@ pub(super) fn rtk_filter_for(tool_name: &str) -> Option<&'static str> {
 /// output unrelated to its input. `rtk pipe` is the one mode that reads stdin
 /// and filters it.
 /// What: `["pipe", "-f", <filter>]` when [`rtk_filter_for`] matches, else
-/// `["pipe"]`. The `&'static str` return makes it impossible for any part of
-/// `tool_name` to reach argv verbatim — every element is a compile-time
-/// constant.
+/// `None`. The fixed-size array makes an argv without a filter impossible to
+/// build (#13811), and `&'static str` makes it impossible for any part of
+/// `tool_name` to reach argv verbatim.
 /// Test: `rtk_pipe_argv_never_carries_the_tool_name`,
-/// `rtk_pipe_argv_falls_back_to_bare_pipe_for_an_unknown_tool`.
-pub(super) fn rtk_pipe_argv(tool_name: &str) -> Vec<&'static str> {
-    match rtk_filter_for(tool_name) {
-        Some(filter) => vec!["pipe", "-f", filter],
-        None => vec!["pipe"],
-    }
+/// `rtk_pipe_argv_is_none_for_an_unknown_tool`.
+pub(super) fn rtk_pipe_argv(tool_name: &str) -> Option<[&'static str; 3]> {
+    // #13811: bare `rtk pipe` guesses a filter and drops content.
+    rtk_filter_for(tool_name).map(|filter| ["pipe", "-f", filter])
 }
 
 /// Locates the `rtk` executable for [`compress_via_rtk_with`].
@@ -224,7 +229,7 @@ pub fn default_rtk_resolver() -> RtkResolver {
 /// updates from the source project. When `rtk` is not on `PATH` we fall
 /// back to the native filter.
 /// What: Resolves `rtk` through [`default_rtk_resolver`], then delegates to
-/// [`compress_via_rtk_with`].
+/// [`compress_via_rtk_with`], whose `None` contract applies here too.
 /// Test: `compress_via_rtk_returns_none_when_binary_absent`.
 pub async fn compress_via_rtk(tool_name: &str, output: &str) -> Option<String> {
     compress_via_rtk_with(default_rtk_resolver(), tool_name, output).await
@@ -236,7 +241,10 @@ pub async fn compress_via_rtk(tool_name: &str, output: &str) -> Option<String> {
 /// for why a test needs to choose the resolver (#7325).
 /// What: calls `resolve("rtk")` and delegates to [`compress_via_rtk_binary`].
 /// An absent binary is a `debug` event — the common, expected case — while a
-/// binary that runs and fails is a `warn`.
+/// binary that runs and fails is a `warn`. `None` also covers a tool with no
+/// named filter (#13811); a caller must not answer that case with
+/// [`compress_tool_output`], which can drop lines — use
+/// [`compress_tool_output_async_with_path_using`], which returns it raw.
 /// Test: `compress_via_rtk_returns_none_when_binary_absent`,
 /// `a_resolver_naming_a_missing_binary_falls_back_to_native`.
 pub async fn compress_via_rtk_with(
@@ -256,12 +264,14 @@ pub async fn compress_via_rtk_with(
 /// Why: Taking the binary as a parameter lets a test point this at a shim
 /// script that records its argv, proving the invocation shape without needing
 /// the real `rtk` on `PATH`.
-/// What: Spawns `<bin> pipe [-f <filter>]` per [`rtk_pipe_argv`], writes
-/// `output` to stdin, returns stdout. Returns `None` on any failure (spawn,
+/// What: Spawns `<bin> pipe -f <filter>` per [`rtk_pipe_argv`], writes
+/// `output` to stdin, returns stdout. Returns `None` without spawning when the
+/// tool has no named filter (#13811), and `None` on any failure (spawn,
 /// non-zero exit, stdin/stdout IO error, decode error) so the caller falls
 /// back gracefully; a non-zero exit logs a `warn` carrying the status and the
 /// head of stderr rather than failing silently.
 /// Test: `rtk_binary_receives_the_pipe_invocation`,
+/// `rtk_binary_is_never_spawned_for_an_unknown_tool`,
 /// `rtk_binary_returns_none_and_warns_on_non_zero_exit`.
 pub(super) async fn compress_via_rtk_binary(
     bin: &std::path::Path,
@@ -272,10 +282,10 @@ pub(super) async fn compress_via_rtk_binary(
     use tokio::process::Command;
 
     // See: every rtk subcommand but `pipe` RUNS the named tool
-    let argv = rtk_pipe_argv(tool_name);
+    let argv = rtk_pipe_argv(tool_name)?;
 
     let mut child = Command::new(bin)
-        .args(&argv)
+        .args(argv)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -326,10 +336,8 @@ pub(super) fn stderr_head(stderr: &[u8]) -> String {
 ///
 /// Why: Most users won't have RTK installed; the native filters are always
 /// available. When RTK is present we delegate so we stay aligned with upstream.
-/// What: Async wrapper — calls `compress_via_rtk`, falls back to
-/// `compress_tool_output` (synchronous, native) on `None`. Thin wrapper over
-/// [`compress_tool_output_async_with_path`] that discards the path signal,
-/// kept as the original stable signature so existing callers (`trusty-agents`'s
+/// What: Thin wrapper over [`compress_tool_output_async_with_path`] that
+/// discards the path signal, kept as the original stable signature so existing callers (`trusty-agents`'s
 /// `llm::tool_loop`) are unaffected by the #1959 hoist.
 /// Test: `compress_tool_output_async_falls_back_when_rtk_absent`.
 pub async fn compress_tool_output_async(tool_name: &str, output: &str) -> String {
@@ -346,8 +354,8 @@ pub async fn compress_tool_output_async(tool_name: &str, output: &str) -> String
 /// broken down by rtk-binary vs. native-fallback — see [`CompressionPath`].
 /// Splitting this out (rather than changing `compress_tool_output_async`'s
 /// signature) keeps every existing call site source-compatible.
-/// What: Tries `compress_via_rtk` first; returns `(text, RtkBinary)` on
-/// success, else `(compress_tool_output(..), NativeFallback)`.
+/// What: [`compress_tool_output_async_with_path_using`] with
+/// [`default_rtk_resolver`].
 /// Test: `compress_tool_output_async_with_path_reports_native_fallback_when_rtk_absent`.
 pub async fn compress_tool_output_async_with_path(
     tool_name: &str,
@@ -362,11 +370,18 @@ pub async fn compress_tool_output_async_with_path(
 /// so — passing [`no_rtk`] makes the assertion hold on a host with rtk
 /// installed and on one without, with no env mutation and no weakened
 /// assertion (#7325).
-/// What: identical to [`compress_tool_output_async_with_path`], except that
-/// `resolve` decides whether rtk is reachable. `RtkBinary` is still reported
-/// only when a subprocess actually ran and exited zero, so a resolver that
-/// names a missing file yields `NativeFallback`.
-/// Test: `no_rtk_resolver_forces_the_native_chain_on_any_host`,
+/// What: `resolve` decides whether rtk is reachable.
+/// - A tool with a named filter goes through rtk → `(text, RtkBinary)`. Any rtk
+///   failure, or no rtk, → `(compress_tool_output(..), NativeFallback)`.
+/// - A tool without one never reaches rtk (#13811). With rtk reachable the
+///   input comes back byte for byte as `NativeFallback`; with no rtk the native
+///   chain runs.
+///
+/// `RtkBinary` is reported only when a subprocess actually ran and exited
+/// zero, so a resolver that names a missing file yields `NativeFallback`.
+/// Test: `unfiltered_tool_output_with_a_leading_timestamp_stays_raw`,
+/// `unfiltered_long_file_read_skips_the_native_file_filter`,
+/// `no_rtk_resolver_forces_the_native_chain_on_any_host`,
 /// `a_resolver_naming_a_missing_binary_falls_back_to_native`. `trusty-mpm`'s
 /// `native_fallback_elision_reports_a_matching_non_zero_reduction` is the
 /// caller this seam was added for.
@@ -375,7 +390,14 @@ pub async fn compress_tool_output_async_with_path_using(
     tool_name: &str,
     output: &str,
 ) -> (String, CompressionPath) {
-    if let Some(s) = compress_via_rtk_with(resolve, tool_name, output).await {
+    if rtk_filter_for(tool_name).is_none() {
+        // #13811: no named filter, so the output stays raw. The native chain is
+        // skipped too: its file-read filter drops blank, `#` and `//` lines.
+        if resolve("rtk").is_some() {
+            return (output.to_string(), CompressionPath::NativeFallback);
+        }
+        tracing::debug!(tool = tool_name, "rtk not on PATH; using native fallback");
+    } else if let Some(s) = compress_via_rtk_with(resolve, tool_name, output).await {
         return (s, CompressionPath::RtkBinary);
     }
     (
