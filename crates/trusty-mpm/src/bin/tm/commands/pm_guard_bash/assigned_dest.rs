@@ -17,8 +17,9 @@
 //! gets; #12322: the PM's destination that starts with such a variable is
 //! then refused by [`opaque_dest`] (`assigned_sources.rs`), a `mktemp` value
 //! excepted, and a `for` loop over literal words adds each word as a value.
-//! A word with more than [`MAX_READINGS`] readings is
-//! [`TOO_MANY_READINGS`], which the trust-anchor rule refuses.
+//! A word with more than [`MAX_READINGS`] readings, or with one not finished
+//! after [`MAX_DEPTH`] rounds (#13033), is [`TOO_MANY_READINGS`], which the
+//! trust-anchor rule refuses.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`a_variable_destination_resolving_to_an_anchor_is_refused_t8m`,
 //! `a_variable_destination_resolving_to_a_secret_name_is_refused_t8m`,
@@ -30,7 +31,8 @@ use std::collections::BTreeMap;
 use super::AnchorWrite;
 use crate::commands::pm_guard_bash::shell_lex::{Scope, WrappedCommand, wrapped_command_scoped};
 use crate::commands::pm_guard_bash::{
-    UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw, tokenize,
+    MAX_SUBSTITUTION_DEPTH, UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw,
+    tokenize,
 };
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
 
@@ -87,7 +89,8 @@ impl Assigned {
     /// `local` and `declare` leave the assignment its own word. `+=` adds the
     /// value appended to each value already seen. The string a `sh -c`,
     /// `bash -c`, `eval` or `xargs` wrapper runs is read the same way, up to
-    /// [`MAX_DEPTH`] wrappers deep, as the write readers reach its writes.
+    /// [`MAX_SUBSTITUTION_DEPTH`] wrappers deep, as the write readers reach its
+    /// writes (#13033); they refuse a command nested deeper.
     /// #13020: a name resolves only when both readings resolve it: the one
     /// from assignments in command position ([`Self::add_sources`]), and the
     /// base reading of every word ([`Self::of_base`]), whose values stay
@@ -173,7 +176,8 @@ impl Assigned {
         } else {
             self.add_sources(&text);
         }
-        if depth < MAX_DEPTH {
+        // #13033: the write readers' own bound, past which they refuse.
+        if depth < MAX_SUBSTITUTION_DEPTH {
             // T8m: `bash -c 'S=<path>; echo x > "$S"'` assigns inside the string.
             for (inner, scope) in inners {
                 // #13068: an `eval` string binds the shell running `command`.
@@ -239,13 +243,17 @@ impl Assigned {
     /// itself excluded; empty when `word` holds no assigned variable.
     ///
     /// What: substitutes the first assigned reference, then again in each
-    /// result, up to [`MAX_DEPTH`] times; a reference left after that stays
-    /// as written. A bare `$NAME` is read at every prefix of its name that is
+    /// result, up to [`MAX_DEPTH`] times. A reference to a name the command
+    /// does not assign, or assigns only its own reference, stays as written.
+    /// A bare `$NAME` is read at every prefix of its name that is
     /// assigned, because the lexer has dropped the quote that may end the
     /// name (`"$S"v` reaches here as `$Sv`). `${NAME}` is read exactly, and
     /// so are `${NAME:?}` and `${NAME:-word}`, the latter at `word` too
     /// (#13033); any other `${…}` form is left as written. `Err` past
-    /// [`MAX_READINGS`].
+    /// [`MAX_READINGS`], and when a reading can still expand after the last
+    /// round (#13033).
+    /// Test: `a_reading_past_the_round_limit_is_refused_13033`,
+    /// `a_reading_at_the_round_limit_is_finished_13033`.
     pub(crate) fn readings(&self, word: &str) -> Result<Vec<String>, UnplaceableWrite> {
         // #13033: a `${NAME:-word}` default is a reading with nothing assigned.
         if !word.contains('$') || (self.values.is_empty() && !word.contains("${")) {
@@ -253,12 +261,18 @@ impl Assigned {
         }
         let mut done: Vec<String> = Vec::new();
         let mut frontier = vec![word.to_owned()];
-        for _ in 0..MAX_DEPTH {
+        // #13033: the pass after the last round only finishes readings; one
+        // that can still expand there is refused.
+        for round in 0..=MAX_DEPTH {
             let mut next = Vec::new();
             for spelling in frontier {
-                match self.expand_first(&spelling) {
-                    Some(expanded) => next.extend(expanded),
-                    None => push_new(&mut done, spelling, word),
+                let (expanded, finished) = self.expand_first(&spelling);
+                if round == MAX_DEPTH && !expanded.is_empty() {
+                    return Err(TOO_MANY_READINGS);
+                }
+                next.extend(expanded);
+                if finished {
+                    push_new(&mut done, spelling, word);
                 }
                 if next.len() + done.len() > MAX_READINGS {
                     return Err(TOO_MANY_READINGS);
@@ -269,16 +283,20 @@ impl Assigned {
                 break;
             }
         }
-        for spelling in frontier {
-            push_new(&mut done, spelling, word);
-        }
         Ok(done)
     }
 
-    /// `word` with its first assigned reference replaced by each value, or
-    /// `None` when it holds none.
-    fn expand_first(&self, word: &str) -> Option<Vec<String>> {
+    /// `word` with its first assigned reference replaced by each value, and
+    /// whether `word` is itself a finished reading.
+    ///
+    /// What: #13033: a value that is the reference itself (`echo "T=$T"`)
+    /// leaves `word` as it is, so it adds no spelling, and the references
+    /// after it are replaced too. `word` is finished when no reference in it
+    /// must be replaced.
+    /// Test: `a_self_reference_stays_as_written_13033`.
+    fn expand_first(&self, word: &str) -> (Vec<String>, bool) {
         let mut from = 0;
+        let mut all = Vec::new();
         while let Some(offset) = word[from..].find('$') {
             let at = from + offset;
             let after = &word[at + 1..];
@@ -303,12 +321,16 @@ impl Assigned {
                     out.extend(values.iter().map(|v| format!("{}{v}{tail}", &word[..at])));
                 }
             }
-            if !out.is_empty() {
-                return Some(out);
+            let read = out.len();
+            out.retain(|spelling| spelling != word);
+            let kept = out.len() < read;
+            all.append(&mut out);
+            if read > 0 && !kept {
+                return (all, false);
             }
             from = at + 1;
         }
-        None
+        (all, true)
     }
 
     /// The writes `write` also makes at each reading of its words.
