@@ -84,11 +84,12 @@ async fn rest_send_refuses_a_typed_draft() {
     let root = tempfile::TempDir::new().expect("tempdir");
     let (state, fake, id) = active_session(&root, DRAFT_BOX, DRAFT_BOX).await;
 
+    // #13308: a ledger token, so the refuse default leaves the box check to decide.
     let outcome = send_core(
         &state,
         &id,
         SendInputRequest {
-            text: "hello control".into(),
+            text: "Task: zz-T00@0101 hello control".into(),
             origin: None,
         },
     )
@@ -123,13 +124,19 @@ async fn rest_send_refuses_a_typed_draft() {
 #[tokio::test]
 async fn rest_send_delivers_into_an_empty_box() {
     let root = tempfile::TempDir::new().expect("tempdir");
-    let (state, fake, id) = active_session(&root, EMPTY_BOX, "● Working…\n❯ hello control\n").await;
+    let (state, fake, id) = active_session(
+        &root,
+        EMPTY_BOX,
+        "● Working…\n❯ Task: zz-T00@0101 hello control\n",
+    )
+    .await;
 
+    // #13308: a ledger token, so the refuse default leaves the box check to decide.
     let outcome = send_core(
         &state,
         &id,
         SendInputRequest {
-            text: "hello control".into(),
+            text: "Task: zz-T00@0101 hello control".into(),
             origin: None,
         },
     )
@@ -153,6 +160,15 @@ fn set_refuse(root: &tempfile::TempDir) {
     .expect("write config");
 }
 
+/// #13308: write the explicit `[pm] task_ref_mode = "warn"` opt-out.
+fn set_warn(root: &tempfile::TempDir) {
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[pm]\ntask_ref_mode = \"warn\"\n",
+    )
+    .expect("write config");
+}
+
 /// The tmux calls the fake recorded against a pane or session.
 fn tmux_calls(fake: &FakeTmuxDriver) -> usize {
     fake.pane_literal_calls.lock().unwrap().len()
@@ -170,8 +186,8 @@ fn relay(text: &str) -> SendInputRequest {
     }
 }
 
-/// #12897: warn mode (no config) delivers a relay with no task over HTTP and
-/// MCP, and both answers carry `warning`.
+/// #12897: explicit warn mode (#13308: no longer the default) delivers a
+/// relay with no task over HTTP and MCP, and both answers carry `warning`.
 /// Test: this function IS the test.
 #[tokio::test]
 async fn relay_without_task_warns_over_http_and_mcp() {
@@ -179,6 +195,7 @@ async fn relay_without_task_warns_over_http_and_mcp() {
     let shown = format!("● Working…\n❯ {text}\n");
     let root = tempfile::TempDir::new().expect("tempdir");
     let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    set_warn(&root);
 
     let outcome = send_core(&state, &id, relay(text)).await;
     let body = json_body(&outcome);
@@ -193,6 +210,7 @@ async fn relay_without_task_warns_over_http_and_mcp() {
 
     let root = tempfile::TempDir::new().expect("tempdir");
     let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    set_warn(&root);
     let value = crate::daemon::mcp_session::session_send(&state, &id, text)
         .await
         .expect("send");
@@ -249,9 +267,9 @@ async fn relay_with_task_is_delivered_in_refuse_mode_without_warning() {
     assert!(body.get("warning").is_none(), "{body}");
 }
 
-/// #12897: a config.toml the daemon cannot use falls back to warn, and both
-/// the HTTP body and the MCP answer name the fault; neither claims the file
-/// says "warn".
+/// #13308: a config.toml the daemon cannot use takes the refuse default, never
+/// warn: HTTP answers 409 and MCP `sent: false`, nothing is typed, and both
+/// answers name the fault; neither claims the file says "warn".
 /// Test: this function IS the test.
 #[tokio::test]
 async fn a_broken_config_is_named_in_the_http_and_mcp_warning() {
@@ -265,20 +283,23 @@ async fn a_broken_config_is_named_in_the_http_and_mcp_warning() {
     };
 
     let root = tempfile::TempDir::new().expect("tempdir");
-    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
     std::fs::write(root.path().join("config.toml"), broken).expect("write config");
     let outcome = send_core(&state, &id, relay(text)).await;
     let body = json_body(&outcome);
-    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(outcome.status, 409, "{body}");
+    assert_eq!(body["submit_state"], "task_id_missing", "{body}");
     assert!(named(&body["warning"]), "{body}");
+    assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call");
 
     let root = tempfile::TempDir::new().expect("tempdir");
     let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
     std::fs::write(root.path().join("config.toml"), broken).expect("write config");
     let value = crate::daemon::mcp_session::session_send(&state, &id, text)
         .await
-        .expect("send");
-    assert_eq!(value["sent"], serde_json::json!(true), "{value}");
+        .expect("a refusal is a verdict");
+    assert_eq!(value["sent"], serde_json::json!(false), "{value}");
+    assert_eq!(value["submit_state"], "task_id_missing", "{value}");
     assert!(named(&value["warning"]), "{value}");
 }
 

@@ -5,10 +5,10 @@
 //! What: spawns `tm hook --pm-guard` with a scratch `$HOME` (disk threshold
 //! 100%, repository content staged, an optional `config.toml`), a working
 //! directory that is not a git checkout (so no worktree grant), and an
-//! unreachable daemon. Warn mode (no key, and a malformed file, whose fault
-//! the context names) allows a dispatch with no `Task:` line with exactly one
-//! context object; a dotted-key `refuse` counts; refuse mode
-//! denies it naming GP-057; a ledger task line passes in refuse mode; a
+//! unreachable daemon. Refuse is the default (#13308): no key, an empty file,
+//! and a malformed or unreadable file (whose fault the deny names) deny a
+//! dispatch with no `Task:` line naming GP-057; an explicit `warn` allows it
+//! with exactly one context object; a dotted-key `refuse` counts; a ledger task line passes in refuse mode; a
 //! subagent's own dispatch is never read by this rule.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_task_ref_12897::`.
 
@@ -23,15 +23,33 @@ use trusty_mpm::core::guard_policy;
 /// Run the guard on a PM `Agent` dispatch of `prompt`, with `config` (if any)
 /// as the framework `config.toml`, and `env` set on the child.
 fn dispatch(prompt: Value, config: Option<&str>, env: &[(&str, &str)]) -> String {
+    dispatch_with(prompt, env, |root| {
+        if let Some(config) = config {
+            std::fs::write(root.join("config.toml"), config).expect("write config.toml");
+        }
+    })
+}
+
+/// Run the guard with `config.toml` a directory, so the read fails (#13308).
+fn dispatch_with_dir_config(prompt: Value) -> String {
+    dispatch_with(prompt, &[], |root| {
+        std::fs::create_dir(root.join("config.toml")).expect("mkdir config.toml");
+    })
+}
+
+/// Run the guard; `setup` prepares the framework root before the spawn.
+fn dispatch_with(
+    prompt: Value,
+    env: &[(&str, &str)],
+    setup: impl FnOnce(&std::path::Path),
+) -> String {
     let home = tempfile::tempdir().expect("home");
     let work = tempfile::tempdir().expect("work");
     common::write_disk_threshold(home.path(), 100);
     common::stage_repo_content(home.path());
-    if let Some(config) = config {
-        let root = trusty_mpm::core::config_base::framework_root_under(home.path());
-        std::fs::create_dir_all(&root).expect("mkdir framework root");
-        std::fs::write(root.join("config.toml"), config).expect("write config.toml");
-    }
+    let root = trusty_mpm::core::config_base::framework_root_under(home.path());
+    std::fs::create_dir_all(&root).expect("mkdir framework root");
+    setup(&root);
     let agents = work.path().join(".claude").join("agents");
     std::fs::create_dir_all(&agents).expect("mkdir agents");
     std::fs::write(
@@ -92,26 +110,49 @@ fn assert_one_warning(stdout: &str) {
     assert!(context.contains("Task: <id>"), "{context}");
 }
 
-// #12897: warn is the default; the dispatch runs with one notice.
-#[test]
-fn warn_mode_allows_a_dispatch_with_no_task_line_with_one_notice() {
-    assert_one_warning(&dispatch(json!("Fix it."), None, &[]));
+/// Assert `stdout` is a GP-057 deny naming the `Task:` line.
+fn assert_task_ref_deny(stdout: &str, case: &str) {
+    assert!(stdout.contains("\"deny\""), "{case}: {stdout}");
+    assert!(
+        stdout.contains(&guard_policy::TASK_REF.tag()),
+        "{case}: {stdout}"
+    );
+    assert!(stdout.contains("Task: <id>"), "{case}: {stdout}");
 }
 
-// #12897: a config.toml the hook cannot use falls back to warn, never to
-// refuse, and the context names the fault instead of claiming the file says
-// "warn".
+// #13308: refuse is the default after 2.0.0. No config file, an empty file
+// and a `[pm]` table without the key all deny a dispatch with no task line.
 #[test]
-fn a_malformed_config_names_the_fault_in_the_context() {
+fn empty_config_denies_a_dispatch_with_no_task_line() {
+    for config in [None, Some(""), Some("[pm]\ncircuit_breaker = true\n")] {
+        let stdout = dispatch(json!("Fix it."), config, &[]);
+        assert_task_ref_deny(&stdout, &format!("{config:?}"));
+    }
+}
+
+// #13308: an explicit `warn` is the one-release opt-out; it runs with one notice.
+#[test]
+fn explicit_warn_allows_a_dispatch_with_no_task_line_with_one_notice() {
+    let stdout = dispatch(
+        json!("Fix it."),
+        Some("[pm]\ntask_ref_mode = \"warn\"\n"),
+        &[],
+    );
+    assert_one_warning(&stdout);
+}
+
+// #13308: a config.toml the hook cannot use (an unknown value, a broken
+// header, an unreadable file) refuses, never warns, and names the fault.
+#[test]
+fn a_malformed_or_unreadable_config_denies_and_names_the_fault() {
     for config in ["[pm\nnot toml", "[pm]\ntask_ref_mode = \"Refuse\"\n"] {
         let stdout = dispatch(json!("Fix it."), Some(config), &[]);
-        assert_one_warning(&stdout);
+        assert_task_ref_deny(&stdout, config);
         assert!(stdout.contains("could not be used"), "{config}: {stdout}");
-        assert!(
-            !stdout.contains("task_ref_mode is \\\"warn\\\""),
-            "{config}: the mode was not read from the file: {stdout}"
-        );
     }
+    let stdout = dispatch_with_dir_config(json!("Fix it."));
+    assert_task_ref_deny(&stdout, "config.toml is a directory");
+    assert!(stdout.contains("could not be read"), "{stdout}");
 }
 
 // #12897: a dotted-key `refuse` is the same setting as the `[pm]` table form.
