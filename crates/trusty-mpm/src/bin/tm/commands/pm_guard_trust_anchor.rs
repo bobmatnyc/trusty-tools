@@ -214,7 +214,12 @@ pub(crate) fn evaluate(
         return Some(reason);
     }
     // #8433: a live channel taint binds every session, the Architect included.
-    if let Some(reason) = taint::taint_verdict(&writes, cwd, env.home.as_deref()) {
+    // #13033: the taint and presence rules read a script argument as any text.
+    let read = || match command.filter(|_| tool_name == "Bash") {
+        Some(command) => AnchorWrite::with_arguments(command),
+        None => writes.clone(),
+    };
+    if let Some(reason) = taint::taint_verdict(read, cwd, env.home.as_deref()) {
         return Some(reason);
     }
     // #8878: the ONE identity decision; an identity ruling swaps this call only.
@@ -222,11 +227,7 @@ pub(crate) fn evaluate(
     let Err(why) = architect_main_thread(payload, env, config) else {
         // #8878 PR2a: the Architect's anchor write needs a live presence grant.
         // #13033: a destination the guard does not read needs the grant too.
-        let asked = match command.filter(|_| tool_name == "Bash") {
-            Some(command) => AnchorWrite::for_presence(command),
-            None => writes.clone(),
-        };
-        let anchor = decide(asked, cwd, env.home.as_deref(), command, true);
+        let anchor = decide(read(), cwd, env.home.as_deref(), command, true);
         if let Some(reason) = anchor.and_then(|anchor| presence_gate(anchor, payload, env)) {
             return Some(reason);
         }
@@ -398,8 +399,8 @@ struct Anchors {
     /// anchor directory ([`Self::work_dir_is_anchor`]), so a bare variable or
     /// glob written there is refused.
     anchored_work_dir: bool,
-    /// #13033: set for the Architect's main thread, whose write needs a grant:
-    /// a `${…}` form other than `${NAME}` is read as any text.
+    /// #13033: set for the Architect's main thread, whose write needs a grant,
+    /// and for every session while a channel taint is live (#8433): a `${…}` form other than `${NAME}` is read as any text.
     plain_only: bool,
 }
 

@@ -108,7 +108,7 @@ impl Anchors {
         if self.table_names.is_some() {
             return self.could_be(spelling);
         }
-        // #13033: the Architect's main thread reads only a plain variable.
+        // #13033: the presence and taint rules read only a plain variable.
         let toks = read_tokens(spelling.trim_end_matches('/'), self.plain_only);
         let segments: Vec<&[Tok]> = toks
             .split(|t| *t == Tok::Slash)
