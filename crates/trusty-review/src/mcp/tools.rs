@@ -24,7 +24,10 @@ use tracing::info;
 use trusty_common::console_metrics::CONSOLE_METRICS_METHOD;
 
 use crate::{
-    config::{InvocationSurface, ReviewConfig},
+    config::{
+        InvocationSurface, ReviewConfig,
+        connector::{BEDROCK_OPT_IN_ENV, GateRefusal, refuse_bedrock_routes},
+    },
     integrations::github::RunMode,
     mcp::console_metrics,
     models::{ReviewResult, ReviewStatus},
@@ -265,7 +268,9 @@ pub(crate) mod context_args;
 /// it is dropped (via `NamedTempFile`'s `Drop`). #9197: `issue_docs` is
 /// parsed first, and the review runs through `run_review_with` (Architect
 /// ruling Q2); with no `issue_docs` the envelope is `wrap_result`'s.
+/// #13701: [`reviewer_model_for_call`] picks the model, or refuses the call.
 /// Test: `call_tool_review_diff_returns_non_empty_verdict`,
+/// `review_diff_refuses_a_bedrock_override_under_another_connector`,
 /// `review_diff_context_reaches_the_reviewer_prompt`,
 /// `review_diff_issue_docs_reach_the_reviewer_prompt`,
 /// `review_diff_without_issue_docs_reports_no_context_sources`.
@@ -281,11 +286,8 @@ async fn call_review_diff(args: &Value, state: &AppState) -> Result<Value, ToolE
     // #9196 ruling Q8: works without a head SHA, against the configured index.
     let request = context_args::with_symbol_context_flag(request, args)?;
     let context = args.get("context").and_then(Value::as_str).unwrap_or("");
-    let reviewer_model = args
-        .get("reviewer_model")
-        .and_then(Value::as_str)
-        .unwrap_or(&state.config.role_models.reviewer.model)
-        .to_string();
+    // #13701: refuses a Bedrock-routed override before any work.
+    let reviewer_model = reviewer_model_for_call(args, &state.config)?;
 
     // Write diff to a temp file so DiffSource::LocalFile can read it.
     let mut tmp = NamedTempFile::new()
@@ -456,6 +458,55 @@ fn mcp_run_mode(config: &ReviewConfig) -> RunMode {
     }
 }
 
+/// The reviewer model of one review call, refusing an override that would run
+/// on Bedrock when the user did not choose Bedrock (#13701).
+///
+/// Why: the startup gate checks the configured roles only, so a per-call
+/// `reviewer_model` could still send the caller's diff to AWS on ambient
+/// credentials. Both review tools read the argument here, before any other work.
+/// What: with no `reviewer_model` string, the configured reviewer model,
+/// unchecked. Otherwise the override, once [`refuse_bedrock_routes`] accepts it
+/// for the configured connector and the reviewer role's provider.
+///
+/// # Errors
+///
+/// [`ToolError::InvalidParams`] when the override would run on Bedrock under
+/// another connector (the text names the model, the connector and how to
+/// proceed), or when no connector is configured.
+///
+/// Test: `review_diff_refuses_a_bedrock_override_under_another_connector`,
+/// `review_pr_refuses_a_bedrock_override_under_another_connector`,
+/// `review_pr_still_runs_every_permitted_reviewer_model`
+/// (in `tools_model_gate_tests.rs`).
+fn reviewer_model_for_call(args: &Value, config: &ReviewConfig) -> Result<String, ToolError> {
+    let reviewer = &config.role_models.reviewer;
+    let Some(model) = args.get("reviewer_model").and_then(Value::as_str) else {
+        return Ok(reviewer.model.clone());
+    };
+    let gate = config
+        .require_connector(None)
+        .map_err(GateRefusal::from)
+        .and_then(|connector| {
+            refuse_bedrock_routes(connector, [("reviewer", model, &reviewer.provider)])
+        });
+    match gate {
+        Ok(()) => Ok(model.to_string()),
+        Err(GateRefusal::BedrockNotChosen { connector, .. }) => {
+            Err(ToolError::InvalidParams(format!(
+                "reviewer_model {model:?} would run on AWS Bedrock, but the configured model \
+                 connector is {connector}. No review runs and no model provider is called. To \
+                 proceed, pass a reviewer_model that connector serves, omit reviewer_model to \
+                 use the configured reviewer, or opt in to AWS Bedrock: set \
+                 {BEDROCK_OPT_IN_ENV}=bedrock, with AWS credentials for that account, and \
+                 restart the server"
+            )))
+        }
+        Err(refusal @ GateRefusal::NotConfigured(_)) => {
+            Err(ToolError::InvalidParams(refusal.to_string()))
+        }
+    }
+}
+
 /// Build `ReviewDeps` from the shared `AppState`, honouring the provider implied
 /// by a `reviewer_model` override (closes #1233).
 ///
@@ -481,6 +532,8 @@ fn mcp_run_mode(config: &ReviewConfig) -> RunMode {
 /// When it differs, builds a fresh provider via `build_provider` (async). A
 /// resolution or build failure is returned as a `ToolError` and no review runs.
 /// The verifier / search / analyze / dedup handles are always cloned from state.
+/// No connector check happens here: `reviewer_model` must come from
+/// [`reviewer_model_for_call`] (#13701).
 ///
 /// # Errors
 ///
@@ -725,3 +778,8 @@ mod tests;
 #[cfg(test)]
 #[path = "tools_dispatch_tests.rs"]
 mod dispatch_tests;
+
+// #13701: the per-call `reviewer_model` connector gate on both review tools.
+#[cfg(test)]
+#[path = "tools_model_gate_tests.rs"]
+mod model_gate_tests;
