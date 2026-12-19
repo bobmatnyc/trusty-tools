@@ -46,6 +46,22 @@ const LEAD_REACH: usize = 3;
 /// How many words before a span are read for a negator.
 const NEGATION_REACH: usize = 4;
 
+/// Verbs that alone ask to keep a fact: `Forget it and remember ...` (#13543).
+const KEEP_VERBS: [&str; 5] = ["remember", "memorize", "memorise", "save", "store"];
+/// What may stand between a negator and the `forget` it belongs to (#13543).
+/// A `you` counts only after `want`: "can't you forget X" asks to forget.
+const FORGET_LINKS: [&[&str]; 9] = [
+    &[],
+    &["ever"],
+    &["let", "me"],
+    &["let", "me", "ever"],
+    &["ever", "let", "me"],
+    &["want", "to"],
+    &["want", "to", "ever"],
+    &["want", "you", "to"],
+    &["afford", "to"],
+];
+
 /// A refused `memory_remember`.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Refused {
@@ -184,10 +200,7 @@ fn offers_save(reply: &str) -> bool {
         .filter(|sentence| sentence.trim_end().ends_with('?'))
         .any(|sentence| {
             let folded = fold(sentence);
-            let words: Vec<&str> = folded
-                .split_whitespace()
-                .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-                .collect();
+            let words: Vec<&str> = folded.split_whitespace().map(bare).collect();
             let has = |set: &[&str]| words.iter().any(|word| set.contains(word));
             has(&OFFER_CUES) || (has(&SAVE_VERBS) && has(&MEMORY_WORDS))
         })
@@ -332,31 +345,59 @@ fn usable(hay: &str, span: &str) -> bool {
 /// What: reads up to [`NEGATION_REACH`] words back and stops at a clause edge
 /// (a word ending `. , ; : ! ?`, a lone dash or a [`DATA`] region). `not`,
 /// `no`, `never`, `without`, `nor`, `neither`, `cannot`, `…n't` and `non-`
-/// count; `don't forget` and `never forget` do not, because that negator
-/// belongs to "forget".
+/// count. A `forget` ends the walk: it counts unless [`keeps`] reads it as a
+/// wish to keep the fact or a [`KEEP_VERBS`] word stands after it
+/// (`Forget it and remember ...`).
 /// Test: `super::tests::remember_source_tests::not_vegan_must_not_save_vegan`,
+/// `super::tests::remember_source_unit_tests::a_negated_forget_asks_to_keep_and_a_plain_forget_does_not`,
 /// `super::tests::remember_source_tests::the_corpus_has_no_false_refusal_and_no_replayed_write`.
 fn negated(before: &str) -> bool {
     let words: Vec<&str> = before.split_whitespace().collect();
-    let mut at = words.len();
-    let mut read = 0;
-    while at > 0 && read < NEGATION_REACH {
-        at -= 1;
-        read += 1;
-        let word = words.get(at).copied().unwrap_or_default();
-        if word.ends_with(['.', ',', ';', ':', '!', '?']) || word == "-" || word.contains(DATA) {
+    let mut asked = false;
+    for (at, word) in words.iter().enumerate().rev().take(NEGATION_REACH) {
+        if word.ends_with(['.', ',', ';', ':', '!', '?']) || *word == "-" || word.contains(DATA) {
             return false;
         }
-        if word == "forget" && at > 0 && words.get(at - 1).is_some_and(|w| is_negator(w)) {
-            at -= 1;
-            read += 1;
-            continue;
+        // #13543: "don't let me forget X" asks for X; "forget X" does not.
+        if bare(word) == "forget" {
+            return !asked && !keeps(words.get(..at).unwrap_or_default());
         }
         if is_negator(word) {
             return true;
         }
+        asked |= KEEP_VERBS.contains(&bare(word));
     }
     false
+}
+
+/// Whether the words `prior` to a `forget` make it a wish to keep the fact: a
+/// negator, then one of [`FORGET_LINKS`] (`don't let me forget`), or the owner
+/// telling that he forgets (`before I forget`, `I always forget`).
+/// Test: `super::tests::remember_source_unit_tests::a_negated_forget_asks_to_keep_and_a_plain_forget_does_not`.
+fn keeps(prior: &[&str]) -> bool {
+    let negated_wish = FORGET_LINKS.iter().any(|link| {
+        prior.ends_with(link)
+            && prior
+                .iter()
+                .rev()
+                .nth(link.len())
+                .is_some_and(|word| is_negator(word) && bare(word) != "no")
+    });
+    negated_wish
+        || matches!(
+            prior,
+            [.., "i" | "i'll"]
+                | [
+                    ..,
+                    "i",
+                    "always" | "often" | "usually" | "sometimes" | "will" | "might"
+                ]
+        )
+}
+
+/// `word` without the punctuation around it.
+fn bare(word: &str) -> &str {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
 fn is_negator(word: &str) -> bool {
@@ -387,6 +428,6 @@ fn has_lead_cue(outside: &str) -> bool {
                 .iter()
                 .rev()
                 .take(LEAD_REACH)
-                .any(|word| CUES.contains(&word.trim_matches(|c: char| !c.is_alphanumeric())))
+                .any(|word| CUES.contains(&bare(word)))
         })
 }
