@@ -3,15 +3,14 @@
 //! Why: axum's graceful shutdown waits for every open connection, so one peer
 //! that stopped reading, or one stream with no end, kept the console from
 //! exiting until it was killed, and the work after serving never ran.
-//! What: [`bounded`] serves until the shutdown signal, then waits at most
-//! [`SHUTDOWN_DRAIN`] for the open connections.
+//! What: [`announced`] tells [`bounded`] when the shutdown signal came;
+//! [`bounded`] then waits at most [`SHUTDOWN_DRAIN`] for the open connections.
 //! Test: `tailnet_peer/drain_tests.rs`.
 
 use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 
 /// How long open responses may take to finish once shutdown began.
@@ -21,32 +20,42 @@ use tokio::sync::oneshot;
 /// file's removal still run after it.
 pub const SHUTDOWN_DRAIN: Duration = Duration::from_secs(5);
 
-/// Runs the server `serve` builds over a shutdown signal, and returns once it
-/// has drained or [`SHUTDOWN_DRAIN`] after `shutdown`, whichever is first.
+/// `shutdown` for the server, and a receiver that hears when it resolved.
 ///
-/// What: until `shutdown` resolves nothing is bounded. At the bound the
-/// connections still open on `local` are logged and left: they end when the
-/// process exits. That is a success, not a server error, so the caller's
-/// cleanup runs.
+/// Test: `a_stalled_peer_cannot_hold_the_loopback_shutdown`.
+pub(super) fn announced(
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> (
+    impl Future<Output = ()> + Send + 'static,
+    oneshot::Receiver<()>,
+) {
+    let (fired, stopping) = oneshot::channel::<()>();
+    let stop = async move {
+        shutdown.await;
+        let _ = fired.send(());
+    };
+    (stop, stopping)
+}
+
+/// Runs `served`, the server whose shutdown signal `stopping` hears, and
+/// returns once it has drained or [`SHUTDOWN_DRAIN`] after that signal,
+/// whichever is first.
+///
+/// What: until the signal nothing is bounded. At the bound the connections
+/// still open on `local` are logged and left: they end when the process
+/// exits. That is a success, not a server error, so the caller's cleanup
+/// runs. `served` is the built server future, not a closure that builds it:
+/// a future generic over axum's builder cannot be proven `Send`.
 /// Test: `a_stalled_peer_cannot_hold_the_loopback_shutdown`,
 /// `a_stalled_peer_cannot_hold_the_tailnet_shutdown`.
 ///
 /// # Errors
 /// The server's own.
-pub(super) async fn bounded<Fut>(
+pub(super) async fn bounded(
     local: SocketAddr,
-    shutdown: impl Future<Output = ()> + Send + 'static,
-    serve: impl FnOnce(BoxFuture<'static, ()>) -> Fut,
-) -> io::Result<()>
-where
-    Fut: IntoFuture<Output = io::Result<()>>,
-{
-    let (fired, stopping) = oneshot::channel::<()>();
-    let served = serve(Box::pin(async move {
-        shutdown.await;
-        let _ = fired.send(());
-    }))
-    .into_future();
+    stopping: oneshot::Receiver<()>,
+    served: impl Future<Output = io::Result<()>>,
+) -> io::Result<()> {
     let overdue = async move {
         if stopping.await.is_err() {
             // The server dropped the signal unfired: `served` says why.

@@ -342,14 +342,14 @@ pub async fn serve_tailnet(
                 guard_tailnet_peer,
             ));
     // #13508: a peer that stopped reading must not hold the shutdown.
-    drain::bounded(listen, shutdown, |stop| {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(stop)
-    })
-    .await
+    let (stop, stopping) = drain::announced(shutdown);
+    let served = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(stop)
+    .into_future();
+    drain::bounded(listen, stopping, served).await
 }
 
 /// Every console listener, bound and serving ([`serve_listeners`]).
@@ -412,7 +412,7 @@ where
         let serve: BoxFuture<'static, std::io::Result<()>> = if local.ip().is_loopback() {
             // #9792: reads and writes alike must name this listener.
             let app = guard_loopback(router.clone(), local, magic_dns.clone());
-            let stop = shutdown();
+            let (stop, stopping) = drain::announced(shutdown());
             Box::pin(async move {
                 // #9066 A9, F1: the pid lookup starts at accept, off the loop.
                 #[cfg(unix)]
@@ -422,10 +422,10 @@ where
                 #[cfg(not(unix))]
                 let app = app.into_make_service();
                 // #13508: as in `serve_tailnet`.
-                drain::bounded(local, stop, |stop| {
-                    axum::serve(listener, app).with_graceful_shutdown(stop)
-                })
-                .await
+                let served = axum::serve(listener, app)
+                    .with_graceful_shutdown(stop)
+                    .into_future();
+                drain::bounded(local, stopping, served).await
             })
         } else {
             if local.ip().is_unspecified() {
