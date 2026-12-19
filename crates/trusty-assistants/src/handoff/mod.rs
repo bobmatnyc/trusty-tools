@@ -144,13 +144,15 @@ pub struct HandoffArgs {
 /// `--key <k>` and `--key=<k>` in any order, until `--` or the first other
 /// word. The remaining words, joined with single spaces, are the task, byte
 /// for byte; flags after that point are task text. `--to` is required.
-/// `--status`, `--result`, `--session` or `--resolve` (or its `=` form)
-/// anywhere after the instance and before the `--` that ends the options is
-/// [`HandoffError::MisplacedQuery`]: a request about a handoff never starts
-/// one. #13604: after that `--` it is task text, as `--help` documents.
+/// `--status`, `--result`, `--session`, `--resolve` or `--cancel` (or its
+/// `=` form) anywhere after the instance and before the `--` that ends the
+/// options is [`HandoffError::MisplacedQuery`]: a request about a handoff
+/// never starts one. #13604: after that `--` it is task text, as `--help`
+/// documents.
 /// Test: `tests::args_tests::the_target_is_required_and_checked`,
 /// `tests::args_tests::task_words_after_the_flags_are_kept_verbatim`,
 /// `tests::args_tests::a_query_word_after_the_terminator_is_task_text`,
+/// `tests::args_tests::a_misplaced_cancel_is_refused_like_the_other_query_words`,
 /// `tests::status_tests::a_reordered_status_request_dispatches_nothing`.
 pub fn parse_args(rest: &[String]) -> Result<HandoffArgs, HandoffError> {
     let Some((instance, mut words)) = rest.split_first() else {
@@ -219,10 +221,11 @@ fn options_end(words: &[String]) -> usize {
     words.len()
 }
 
-/// Whether `word` is `--status`, `--result`, `--session` or `--resolve`,
-/// bare or as `--flag=value` (#12797).
+/// Whether `word` is `--status`, `--result`, `--session`, `--resolve` or
+/// (#13604) `--cancel`, bare or as `--flag=value` (#12797).
+/// Test: `tests::args_tests::a_misplaced_cancel_is_refused_like_the_other_query_words`.
 fn is_query_flag(word: &str) -> bool {
-    ["--status", "--result", "--session", "--resolve"]
+    ["--status", "--result", "--session", "--resolve", "--cancel"]
         .iter()
         .any(|flag| {
             word.strip_prefix(*flag)
@@ -241,7 +244,7 @@ fn misplaced_query(word: &str) -> String {
          --status|--result --session <id> --to tm|tc"
     } else {
         "must directly follow the instance: ta handoff <instance> \
-         --status|--result <key>, or --resolve <key>"
+         --status|--result <key>, --resolve <key> or --cancel <key>"
     };
     format!("`{word}` {form}; to send it as task text, put it after `--`; nothing was dispatched")
 }
@@ -298,8 +301,8 @@ pub enum HandoffError {
         "the Architect takes only an assistant's proposal: use propose_handoff, then `ta approve`"
     )]
     ArchitectNeedsProposal,
-    /// #12797: a status, result, session or resolve flag came after other
-    /// words; nothing was dispatched. #13604: the text names the form the
+    /// #12797: a status, result, session, resolve or cancel flag came after
+    /// other words; nothing was dispatched. #13604: the text names the form the
     /// flag belongs to and the `--` route for task text.
     #[error("{}", misplaced_query(.0))]
     MisplacedQuery(String),
