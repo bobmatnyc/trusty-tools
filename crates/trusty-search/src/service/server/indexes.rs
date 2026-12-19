@@ -210,9 +210,13 @@ pub(crate) async fn list_indexes_report(
         let handles = state.registry.list_handles();
         // #6424: one registry load now carries repo_identity AND last_used_unix.
         let facts = resolve_persisted_facts(state, &handles);
+        // #10534: freshness and duplicate class, resident and parked rows alike.
+        let hygiene = super::index_hygiene::report(state, None).await;
         let mut entries: Vec<IndexDetailEntry> = Vec::with_capacity(handles.len());
         for handle in handles {
             let row = facts.get(&handle.id.0).cloned().unwrap_or_default();
+            let hy = hygiene.get(&handle.id.0).copied();
+            let hy = hy.unwrap_or(super::index_hygiene::Hygiene::UNKNOWN);
             let repo_identity = row.repo_identity;
             if let Some(target) = &identity_filter {
                 if repo_identity.as_ref() != Some(target) {
@@ -247,6 +251,8 @@ pub(crate) async fn list_indexes_report(
                 last_used_unix: row.last_used_unix,
                 last_indexed,
                 vector_health,
+                freshness: hy.freshness,
+                duplicate_class: hy.duplicate_class,
             });
         }
         // #8727: also every parked registration the overlap check consults.
@@ -255,6 +261,7 @@ pub(crate) async fn list_indexes_report(
             &state.cold_store.snapshot(),
             identity_filter.as_ref(),
         );
+        let parked = super::index_hygiene::annotate(parked, &hygiene);
         super::root_overlap::with_parked(serde_json::json!({ "indexes": entries }), parked)
     } else if let Some(target) = &identity_filter {
         // Flat list, but scoped to one repo identity (DOC-37).
