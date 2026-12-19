@@ -87,6 +87,9 @@ tctl restart trusty-search
 required dependencies, verify downloaded artifacts, and run a post-operation
 health tail. `ensure` patches project MCP configuration and establishes the
 project's search and memory resources.
+Outside a project folder, `install` and `ensure`
+skip the search-index and memory-palace stages, name them in the output, and
+exit 0; run `tctl ensure` inside a project to finish them.
 
 `ensure` reaches trusty-search over its Unix socket only and reads no stale
 `http_addr` file. It writes the trusty-mpm `.mcp.json` entry as `tm serve
