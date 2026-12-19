@@ -930,3 +930,66 @@ fn a_name_in_single_quotes_is_not_a_use_13020() {
         assert!(reason.contains("#12322"), "{command}: {reason}");
     }
 }
+
+/// #13033: a destination that names an anchor is refused, whether its reading
+/// finishes within the round limit or not.
+#[test]
+fn an_anchor_is_refused_on_both_sides_of_the_round_limit_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let anchor = "../home/.trusty-mpm/config.toml"; // path-literal: allow (guard input)
+    let mut allowed = Vec::new();
+    for command in [
+        format!("echo x > \"{t}/${{A:-.}}/${{B:-.}}/${{C:-.}}/${{E:-{anchor}}}\""),
+        format!("echo x > \"{t}/${{A:-.}}/${{B:-.}}/${{C:-.}}/${{D:-.}}/${{E:-{anchor}}}\""),
+        format!("A=.; B=.; C=.; D=.; E={anchor}; echo x > \"{t}/$A/$B/$C/$E\""),
+        format!("A=.; B=.; C=.; D=.; E={anchor}; echo x > \"{t}/$A/$B/$C/$D/$E\""),
+    ] {
+        match pm_bash(&fx, &command) {
+            Some(reason) => assert!(reason.contains("trust anchor"), "{command}: {reason}"),
+            None => allowed.push(command),
+        }
+    }
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// #13033: an ordinary destination that finishes in the last round is allowed,
+/// and so is a command that prints the variable it wrote through.
+#[test]
+fn an_ordinary_destination_at_the_round_limit_stays_allowed_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        format!("echo x > \"{t}/${{A:-a}}/${{B:-b}}/${{C:-c}}/${{D:-d}}\""),
+        format!("A=a; B=b; C=c; D=d; echo x > \"{t}/$A/$B/$C/$D\""),
+        format!("A=a; B=b; C=c; D=d; echo x > \"{t}/$A/$B/$C/$D/$n\""),
+        format!("T={t}/a; rm -f \"$T\"; echo \"T=$T\""),
+    ] {
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
+    }
+}
+
+/// #13033: an assignment in a nested wrapped string is read with the write
+/// beside it.
+#[test]
+fn an_assignment_in_a_deep_wrapped_string_is_read_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let anchor = "../home/.trusty-mpm/config.toml"; // path-literal: allow (guard input)
+    let root = fx.home.join(ANCHOR_ROOT).display().to_string();
+    let mut allowed = Vec::new();
+    for inner in [
+        format!("E={anchor}; echo x > {t}/$E"),
+        format!("HOME={root}; echo x > ~/config.toml"),
+    ] {
+        let mut command = inner.clone();
+        for depth in 1..=8 {
+            let quoted = shlex::try_quote(&command).expect("no NUL").into_owned();
+            command = format!("bash -c {quoted}");
+            if pm_bash(&fx, &command).is_none() {
+                allowed.push(format!("depth {depth}: {inner}"));
+            }
+        }
+    }
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
