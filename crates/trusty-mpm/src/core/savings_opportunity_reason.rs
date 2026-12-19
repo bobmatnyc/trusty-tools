@@ -24,7 +24,9 @@ use crate::core::savings_opportunity::OpportunityRow;
 /// guards (`tm hook`), so a report can rank the refusals by bytes left behind.
 /// What: serialized `snake_case`. A row written before the field existed, or
 /// carrying a value this build does not know, reads as [`SkipReason::Unknown`].
-/// Test: `a_legacy_row_without_a_skip_reason_parses_as_unknown`.
+/// #11507: a command with several causes carries the first the gate meets.
+/// Test: `a_legacy_row_without_a_skip_reason_parses_as_unknown`,
+/// `each_cause_has_a_stable_name_and_old_rows_keep_theirs`.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -38,7 +40,8 @@ pub enum SkipReason {
     NoGain,
     /// A non-Bash result (subagent, MCP, Read, …): no hook compresses these.
     NonBash,
-    /// The command chains, pipes, backgrounds or redirects (`&`, `|`, `;`, `<`, `>`).
+    /// Rows from before #11507: any chain, pipe, background or redirect, with no
+    /// cause named. A current row carries the cause below instead.
     Chained,
     /// A `#` or a trailing `\` the brace-group wrap cannot carry (#7384).
     Unwrappable,
@@ -58,12 +61,53 @@ pub enum SkipReason {
     NoCwd,
     /// A heavy build leased without compression, or refused by the lease.
     HeavyBuild,
-    /// Isolation worktree: the first word is a `KEY=value` or a wrapper.
+    /// Isolation worktree, or a chain step (#11507): the first word is a
+    /// `KEY=value` or a wrapper.
     WrapperPrefix,
     /// Isolation worktree: the program is not an executable file.
     NotExecutable,
     /// Isolation worktree: the original matches a `deny` permission rule.
     Denied,
+    /// #11507: A line break, quoted or not: the gate reads it as a second command.
+    LineBreak,
+    /// #11507: A redirect to or from a file (`> f`, `>> f`, `< f`, `&> f`, `2>/dev/null`).
+    FileRedirect,
+    /// #11507: A redirect of one descriptor to another (`2>&1`, `2>&-`).
+    FdRedirect,
+    /// #11507: A here-document or here-string (`<<EOF`, `<<<`).
+    Heredoc,
+    /// #11507: A command or process substitution (`$( )`, backticks, `<( )`).
+    Substitution,
+    /// #11507: A parenthesis outside a substitution: a subshell, array or function.
+    Subshell,
+    /// #11507: A brace: a `{ …; }` group, `{a,b}` or `${…}`.
+    Brace,
+    /// #11507: An `||` list.
+    OrChain,
+    /// #11507: A `|&` pipe.
+    StderrPipe,
+    /// #11507: A background `&`.
+    Background,
+    /// #11507: An operator character that is only text, in quotes or behind a `\`.
+    QuotedOperator,
+    /// #11507: Quoting the lexer cannot read, such as an unclosed quote.
+    Unlexable,
+    /// #11507: A `cd` other than one plain leading `cd <dir>`, or a `;` after `cd <dir> &&`.
+    CdShape,
+    /// #11507: A pipe that is not the last separator: several pipes, or one mid-chain.
+    PipePosition,
+    /// #11507: A last pipe into anything but a plain stdin reader (`| tee f`).
+    PipeTarget,
+    /// #11507: An empty step in a chain, such as after a trailing `;`.
+    EmptyStep,
+    /// #11507: A chain step whose program or verb is not on the allowlist, loops included.
+    ProgramNotAllowed,
+    /// #11507: A chain step with a listed program and a refused argument (`cargo fmt`).
+    ArgumentNotAllowed,
+    /// #11507: A chain step the destructive-delete guard refuses.
+    DeleteGuard,
+    /// #11507: Isolation worktree: a `&&`, `;` or `|` chain, which that shape cannot carry.
+    IsolatedChain,
     /// Not decidable: a legacy row, an unknown value, or a Bash call with no command.
     #[default]
     #[serde(other)]
@@ -118,6 +162,39 @@ mod tests {
         let future = legacy.replace('}', r#","skip_reason":"from_a_newer_build"}"#);
         let row: OpportunityRow = serde_json::from_str(&future).expect("parses");
         assert_eq!(row.skip_reason, SkipReason::Unknown);
+    }
+
+    /// #11507: the names are ledger data, so a rename would split a cause.
+    #[test]
+    fn each_cause_has_a_stable_name_and_old_rows_keep_theirs() {
+        for (reason, name) in [
+            (SkipReason::Chained, "chained"),
+            (SkipReason::WrapperPrefix, "wrapper_prefix"),
+            (SkipReason::LineBreak, "line_break"),
+            (SkipReason::FileRedirect, "file_redirect"),
+            (SkipReason::FdRedirect, "fd_redirect"),
+            (SkipReason::Heredoc, "heredoc"),
+            (SkipReason::Substitution, "substitution"),
+            (SkipReason::Subshell, "subshell"),
+            (SkipReason::Brace, "brace"),
+            (SkipReason::OrChain, "or_chain"),
+            (SkipReason::StderrPipe, "stderr_pipe"),
+            (SkipReason::Background, "background"),
+            (SkipReason::QuotedOperator, "quoted_operator"),
+            (SkipReason::Unlexable, "unlexable"),
+            (SkipReason::CdShape, "cd_shape"),
+            (SkipReason::PipePosition, "pipe_position"),
+            (SkipReason::PipeTarget, "pipe_target"),
+            (SkipReason::EmptyStep, "empty_step"),
+            (SkipReason::ProgramNotAllowed, "program_not_allowed"),
+            (SkipReason::ArgumentNotAllowed, "argument_not_allowed"),
+            (SkipReason::DeleteGuard, "delete_guard"),
+            (SkipReason::IsolatedChain, "isolated_chain"),
+        ] {
+            assert_eq!(serde_json::to_value(reason).expect("serializes"), name);
+            let read: SkipReason = serde_json::from_value(name.into()).expect("parses");
+            assert_eq!(read, reason);
+        }
     }
 
     #[test]

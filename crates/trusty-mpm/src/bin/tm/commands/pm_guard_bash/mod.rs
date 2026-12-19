@@ -191,7 +191,8 @@ pub(crate) use secret_file_copy::{
 // #7266 round 5: the read rule allowlists `git add`/`rm`/`mv`/`status`, and the
 // subcommand behind `git -C <path> …` is already parsed here. One parser, two
 // callers, rather than a second global-option table.
-pub(crate) use shell_lex::git_subcommand;
+// #11507: the skip reason asks whether an operator is quoted.
+pub(crate) use shell_lex::{Quote, git_subcommand, quote_at};
 // #7498 round 3 critic MEDIUM: a caller that needs the subcommand's INDEX as
 // well as its name must not re-derive it by string equality — that is a second
 // argv parse, the defect `git_argv_at_subcommand`'s own doc says it prevents.

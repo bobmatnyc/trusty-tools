@@ -106,6 +106,26 @@ fn fold_reports_seen_compressed_saved_and_skip_split() {
     assert_eq!(d.opportunity_sessions, 2, "s1 and s2");
 }
 
+/// #11507: a day holding rows from before and after the split counts both.
+#[test]
+fn old_chained_rows_count_beside_the_named_causes() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let row = |reason| {
+        let ts = "2026-11-19T01:00:00Z";
+        opp(ts, "s1", "PostToolUse", "bash", "ls", 400, 400, reason)
+    };
+    let rows = ["chained", "line_break", "chained"].map(row);
+    write(
+        &opportunity_dir_in(dir.path()).join("2026-11-19.jsonl"),
+        &rows.each_ref().map(String::as_str),
+    );
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let bash = &report.days[0].groups["bash"];
+    assert_eq!(bash.opportunity_rows, 3);
+    assert_eq!(bash.skip_reasons["chained"], 2);
+    assert_eq!(bash.skip_reasons["line_break"], 1);
+}
+
 #[test]
 fn old_format_savings_row_folds_as_unattributed() {
     let dir = tempfile::tempdir().expect("tmp");

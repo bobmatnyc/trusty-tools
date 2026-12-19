@@ -188,6 +188,8 @@ pub(crate) mod hook_rewrite_shells;
 // #10973: chained commands judged per segment.
 pub(crate) mod hook_chain_shape;
 pub(crate) mod hook_rewrite_chain;
+// #11507: the operator a refused command was refused for, named.
+pub(crate) mod hook_rewrite_cause;
 // #10973: the compression rewrite an isolation worktree's classifier accepts.
 pub(crate) mod hook_rewrite_isolated;
 // #7975: the stdin payload read that names its failure, so a guard can deny on it.

@@ -190,13 +190,49 @@ fn a_bash_opportunity_row_records_why_no_rewrite_applied() {
     let cwd = tempfile::tempdir().expect("cwd");
     for (command, reason) in [
         ("cd /x && grep -n foo big.txt", "compressed"),
-        ("cd /x && cd /y && grep -n foo big.txt", "chained"),
+        ("cd /x && cd /y && grep -n foo big.txt", "cd_shape"),
         // #10973: a trailing reader now compresses; `||` stays refused.
-        ("grep -n foo big.txt || head", "chained"),
+        ("grep -n foo big.txt || head", "or_chain"),
     ] {
         let row = bash_row(command, cwd.path(), &grep_matches());
         assert_eq!(row["skip_reason"], reason, "{command}: {row}");
     }
+}
+
+/// #11507: every cause of a chain refusal reaches the ledger under its own
+/// name, through the real hook. Before #11507 each row here read `chained`.
+#[test]
+fn each_refusal_names_its_cause_on_the_row() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    for (command, reason) in [
+        ("git diff\nls", "line_break"),
+        ("git diff > out.txt", "file_redirect"),
+        ("git diff 2>&1", "fd_redirect"),
+        ("cat <<EOF\nhi\nEOF", "heredoc"),
+        ("git diff && echo $(id)", "substitution"),
+        ("(ls) && git diff", "subshell"),
+        ("{ ls; } && git diff", "brace"),
+        ("git diff || ls", "or_chain"),
+        ("git diff |& head", "stderr_pipe"),
+        ("git diff & ls", "background"),
+        ("grep -n 'a|b' notes.txt", "quoted_operator"),
+        ("git diff && grep 'open", "unlexable"),
+        ("git diff && cd b", "cd_shape"),
+        ("git diff | grep x | head", "pipe_position"),
+        ("git diff | tee out.txt", "pipe_target"),
+        ("git diff;", "empty_step"),
+        ("git diff && sed -n 1p f", "program_not_allowed"),
+        ("git diff --output=x && ls", "argument_not_allowed"),
+        ("git log rm && git diff", "delete_guard"),
+        ("X=1 git diff && ls", "wrapper_prefix"),
+    ] {
+        let row = bash_row(command, cwd.path(), "out\n");
+        assert_eq!(row["skip_reason"], reason, "{command:?}: {row}");
+    }
+    let tree = cwd.path().join("repo/.claude/worktrees/agent-a");
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    let row = bash_row("git diff | head", &tree, "out\n");
+    assert_eq!(row["skip_reason"], "isolated_chain", "{row}");
 }
 
 /// #10973: each `PreToolUse` guard decision names itself on the row.
