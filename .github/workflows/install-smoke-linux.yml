@@ -53,8 +53,13 @@
 #   pull_request_target and interpolates no event text into any shell step.
 #
 # CONCURRENCY: one run per PR ref; a new push to the PR cancels the previous
-#   run. A push to main has a per-commit group and is never cancelled. A manual
-#   dispatch is not cancelled either.
+#   run, but a `ready_for_review` event never cancels one (#9189; this trigger
+#   lists only the default types, so the exclusion is a guard, not a live
+#   path). A push to main has a per-commit group and is never cancelled. A
+#   manual dispatch is not cancelled either.
+#
+# RED MAIN: a red push-to-main run is reported by red-main-notify.yml, which
+#   watches this workflow by its `name:` (#5657). Renaming `name:` drops that.
 name: Install smoke (Linux)
 
 on:
@@ -77,7 +82,7 @@ permissions:
 
 concurrency:
   group: install-smoke-linux-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   public-install-debian:
