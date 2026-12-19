@@ -108,7 +108,8 @@ impl Anchors {
         if self.table_names.is_some() {
             return self.could_be(spelling);
         }
-        let toks = tokens(spelling.trim_end_matches('/'));
+        // #13033: the Architect's main thread reads only a plain variable.
+        let toks = read_tokens(spelling.trim_end_matches('/'), self.plain_only);
         let segments: Vec<&[Tok]> = toks
             .split(|t| *t == Tok::Slash)
             .filter(|seg| !seg.is_empty())
@@ -252,10 +253,17 @@ pub(super) enum Tok {
     Var,
 }
 
+/// [`read_tokens`] with every [`braced_param`] form read as its variable.
+pub(super) fn tokens(word: &str) -> Vec<Tok> {
+    read_tokens(word, false)
+}
+
 /// Split `word` into [`Tok`]s. A `/` inside `${...}`, `$(...)`, backticks or
 /// a `{...}` brace is part of that expansion. An unterminated one runs to the
-/// end of the word.
-pub(super) fn tokens(word: &str) -> Vec<Tok> {
+/// end of the word. #13033: with `plain_only`, only `$NAME` and `${NAME}` are
+/// a variable; every other `${…}` is any text.
+/// Test: `an_unread_destination_needs_a_grant_13033`.
+fn read_tokens(word: &str, plain_only: bool) -> Vec<Tok> {
     let chars: Vec<char> = word.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -290,7 +298,8 @@ pub(super) fn tokens(word: &str) -> Vec<Tok> {
                     // #13033: `${NAME:?}` and `${NAME:-word}` read as `NAME`;
                     // the default word is a reading of its own (`assigned_dest.rs`).
                     let rest: String = chars[i + 1..].iter().collect();
-                    let plain = braced_param(&rest).is_some();
+                    let plain = braced_param(&rest)
+                        .is_some_and(|p| !plain_only || p.len == p.name.len() + 1);
                     i = end;
                     if plain { Tok::Var } else { Tok::Many }
                 }

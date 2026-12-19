@@ -86,6 +86,9 @@ pub(crate) struct Assigned {
     /// #13068: each shell text (the command, or a wrapped string) that binds
     /// `HOME` in the shell running it, so `~` there has no modeled value.
     home_scopes: Vec<String>,
+    /// #13033: each `for` name and the script argument (`$@`, `$1`) it takes,
+    /// which only [`with_argument_readings`] reads as a value.
+    arguments: Vec<(String, String)>,
 }
 
 impl Assigned {
@@ -422,10 +425,35 @@ pub(super) fn with_assigned_readings(
     command: &str,
     writes: Vec<AnchorWrite>,
 ) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
+    read_writes(command, writes, false)
+}
+
+/// [`with_assigned_readings`] with each script argument a `for` name takes
+/// read as one of its values too (#13033): the presence rule judges it as any
+/// text.
+/// Test: `an_unread_destination_needs_a_grant_13033`.
+pub(super) fn with_argument_readings(
+    command: &str,
+    writes: Vec<AnchorWrite>,
+) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
+    read_writes(command, writes, true)
+}
+
+/// The shared body of the two readers above.
+fn read_writes(
+    command: &str,
+    writes: Vec<AnchorWrite>,
+    arguments: bool,
+) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     if !writes.iter().any(carries_a_variable) {
         return Ok(writes);
     }
-    let assigned = Assigned::of(command);
+    let mut assigned = Assigned::of(command);
+    if arguments {
+        for (name, value) in std::mem::take(&mut assigned.arguments) {
+            push_assigned(&mut assigned.values, &name, value, false);
+        }
+    }
     // #13033: a `${NAME:-word}` default is a reading with nothing assigned.
     if assigned.is_empty() && !writes.iter().any(carries_a_braced_expansion) {
         return Ok(writes);
