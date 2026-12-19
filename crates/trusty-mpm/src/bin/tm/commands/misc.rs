@@ -488,17 +488,20 @@ async fn detect_idle_parking_from_payload_in(
 /// (#1956) otherwise, `None` when neither applies. Inside an isolation
 /// worktree, or with an unreadable cwd, a heavy build is leased uncompressed
 /// (#7477) and any other covered command takes the one-command compression
-/// shape (#10973, `hook_rewrite_isolated`).
+/// shape (#10973, `hook_rewrite_isolated`). Compression is off by default:
+/// without `TRUSTY_MPM_BASH_REWRITE` only the lease applies.
 /// Test: `hook_emits_the_guards_lease_rewrite_for_a_heavy_build` in
 /// `tests/tm_hook_pm_guard_build_lease.rs`;
-/// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`.
+/// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`,
+/// `hook_rewrites_no_bash_command_without_the_opt_in`.
 fn pretooluse_bash_rewrite(
     cmd: &str,
     tool_input: Option<&serde_json::Value>,
     cwd: Option<&std::path::Path>,
 ) -> Option<String> {
     // #10973: one decision, shared with the opportunity observer's skip reason.
-    super::hook_bash_decision::pretooluse_bash_decision(cmd, tool_input, cwd).ok()
+    use super::hook_bash_decision::{bash_rewrite_enabled, pretooluse_bash_decision};
+    pretooluse_bash_decision(cmd, tool_input, cwd, bash_rewrite_enabled()).ok()
 }
 
 /// `hook` subcommand — handle a Claude Code lifecycle hook event.
@@ -517,7 +520,8 @@ fn pretooluse_bash_rewrite(
 /// relay: it now also reads Claude Code's stdin JSON payload (see
 /// [`read_stdin_hook_payload`]) so `hook_event_name`/`tool_name`/`tool_input`
 /// can be forwarded to the daemon for observability, AND — for `PreToolUse`
-/// events where `tool_name == "Bash"` — attempts to rewrite the command to
+/// events where `tool_name == "Bash"`, only when `TRUSTY_MPM_BASH_REWRITE`
+/// opts in (off by default) — attempts to rewrite the command to
 /// pipe through `tm compress --tool "<effective tool name>"` (see
 /// `commands::hook_rewrite`, which derives a dispatch-relevant tool name
 /// from the command rather than a hardcoded `"bash"`), printing the
