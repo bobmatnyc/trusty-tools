@@ -53,8 +53,9 @@ const NEGATION_REACH: usize = 4;
 const KEEP_VERBS: [&str; 5] = ["remember", "memorize", "memorise", "save", "store"];
 /// What may stand between a negator and the verb it belongs to (#13543).
 /// A `you` counts only after `want`: "can't you forget X" asks to forget.
-const VERB_LINKS: [&[&str]; 9] = [
+const VERB_LINKS: [&[&str]; 10] = [
     &[],
+    &["to"],
     &["ever"],
     &["let", "me"],
     &["let", "me", "ever"],
@@ -540,13 +541,14 @@ fn negated_after(words: &[&str], mut asked: bool) -> bool {
 
 /// Whether the words `prior` to a `forget` make it a wish to keep the fact:
 /// the owner withholds the forget ([`withheld`]) or tells that he forgets
-/// (`before I forget`, `I always forget`).
+/// (`before I forget`, `I always forget`, `easy to forget`).
 /// Test: `super::tests::remember_source_unit_tests::a_negated_forget_asks_to_keep_and_a_plain_forget_does_not`.
 fn keeps(prior: &[&str]) -> bool {
     withheld(prior)
         || matches!(
             prior,
             [.., "i" | "i'll"]
+                | [.., "hate" | "tend" | "easy", "to"]
                 | [
                     ..,
                     "i",
