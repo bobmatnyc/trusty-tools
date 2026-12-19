@@ -38,7 +38,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::agent_loop::{
-    AgentLoop, AgentLoopConfig, CompactionConfig, ToolEventSink, resolve_cadence_config,
+    AgentLoop, AgentLoopConfig, AgentLoopError, CompactionConfig, ToolEventSink,
+    resolve_cadence_config,
 };
 use crate::agents::AgentConfig;
 use crate::agents::skill_refs::user_skill_refs_dir;
@@ -692,6 +693,9 @@ async fn run_and_record(
         .await;
     // #13775: how full a micro run's context is and how long it took.
     let meter = pm_loop.run_meter(&pm_transcript, started.elapsed());
+    // #13775: only the deadline can cut a model call off; a cancel waits for it.
+    let call_cut_off =
+        matches!(result, Err(AgentLoopError::Timeout { .. })) && pm_transcript.awaits_model();
 
     // #2345: capture this run's new assistant text BEFORE `pm_transcript` is
     // moved into `store_pm_transcript` below. Per-turn (not per-run) enqueue
@@ -726,7 +730,7 @@ async fn run_and_record(
     let (usage, cost) = aggregate_usage_per_role(&turns, &pm_model, &engineer_model);
     // #13775: a micro run does not report a total that a call left open.
     if params.mode == HarnessMode::Micro {
-        registry.note_unknown_totals(&session_id, &turns, &pm_model);
+        registry.note_unknown_totals(&session_id, &turns, &pm_model, call_cut_off);
     }
     registry.set_run_outcome(&session_id, turns, usage, Some(cost));
 

@@ -474,6 +474,23 @@ impl Transcript {
             .collect()
     }
 
+    /// Whether every tool call has its result, so that the next step is a model
+    /// call (#13775).
+    ///
+    /// Why: a run that its deadline stops here was waiting for the model. One
+    /// that stops during a command still misses a result.
+    /// Test: `task::micro_tests::context::a_call_cut_off_by_the_deadline_leaves_the_totals_unknown`,
+    /// `task::micro_tests::context::a_run_that_ends_between_calls_keeps_its_totals`.
+    pub(crate) fn awaits_model(&self) -> bool {
+        let Some(&turn) = self.turn_starts().last() else {
+            return true;
+        };
+        let calls = self.entries[turn].message.tool_calls.as_ref();
+        let later = self.entries[turn..].iter();
+        let results = later.filter(|entry| entry.message.role == "tool").count();
+        results >= calls.map_or(0, Vec::len)
+    }
+
     /// Mark the turns in `ranges` (from 1, inclusive) as compacted (#13775).
     ///
     /// What: a turn is the assistant message with the tool results that answer

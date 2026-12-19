@@ -21,18 +21,25 @@ impl SessionRegistry {
     /// Why: [`Self::set_run_outcome`] adds up numbers. A call without usage
     /// counts as zero there, and a model without a price costs what a relative
     /// does.
-    /// What: a run with no recorded call leaves both totals open. An open total
+    /// What: a run with no recorded call leaves both totals open, and so does
+    /// one whose last call was `cut_off` and left no record. An open total
     /// stays open for the rest of the session, since the totals cover all its
     /// runs. An unknown `id` is a no-op. Only a micro run calls this.
     /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`,
     /// `task::micro_tests::context::a_later_run_does_not_make_an_unknown_total_known`,
-    /// `task::micro_tests::context::a_run_without_a_reply_has_unknown_totals`.
-    pub(crate) fn note_unknown_totals(&self, id: &str, turns: &[TurnRecord], model: &str) {
+    /// `task::micro_tests::context::a_run_without_a_reply_has_unknown_totals`,
+    /// `task::micro_tests::context::a_call_cut_off_by_the_deadline_leaves_the_totals_unknown`.
+    pub(crate) fn note_unknown_totals(
+        &self,
+        id: &str,
+        turns: &[TurnRecord],
+        model: &str,
+        cut_off: bool,
+    ) {
+        let open = cut_off || turns.is_empty();
         if let Some(entry) = self.lock().get_mut(id) {
-            entry.tokens_unknown |=
-                turns.is_empty() || turns.iter().any(|turn| !turn.usage.is_counted());
-            entry.cost_unknown |=
-                turns.is_empty() || turns.iter().any(|turn| !turn.usage.is_priced(model));
+            entry.tokens_unknown |= open || turns.iter().any(|turn| !turn.usage.is_counted());
+            entry.cost_unknown |= open || turns.iter().any(|turn| !turn.usage.is_priced(model));
         }
     }
 
