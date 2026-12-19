@@ -10,6 +10,8 @@
 //! none yet, so the trust-anchor rule still judges the appended text.
 //! Test: `pm_guard_assigned_append_tests.rs`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{Assigned, is_shell_name, words};
 
 /// The value `NAME+=value` leaves in a name with no value yet: `HOME` and
@@ -43,16 +45,17 @@ impl Assigned {
         if !found.iter().any(|a| a.append) {
             return;
         }
-        let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-        let loops = words::loop_names(text);
+        // The first time each name is assigned or taken by a `for`.
+        let mut looped: BTreeMap<&str, usize> = BTreeMap::new();
+        for (name, at) in words::loop_names(text) {
+            let first = looped.entry(name).or_insert(at);
+            *first = at.min(*first);
+        }
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
         for assignment in found {
             let name = assignment.name;
-            let looped = || {
-                loops
-                    .iter()
-                    .any(|(n, at)| *n == name && *at < assignment.at)
-            };
-            if seen.insert(name) && assignment.append && !looped() {
+            let looped = looped.get(name).is_some_and(|at| *at < assignment.at);
+            if seen.insert(name) && assignment.append && !looped {
                 self.kind(name).append_first = true;
             }
         }
@@ -62,24 +65,24 @@ impl Assigned {
     /// `words` is the next line, read before its words are added.
     pub(super) fn mark_line_appends(&mut self, words: &[String]) {
         let trimmed = |w: &String| w.trim_start_matches(['(', '{']).to_owned();
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         for (at, word) in words.iter().enumerate() {
             let word = trimmed(word);
             if at > 0 && trimmed(&words[at - 1]) == "for" {
-                seen.push(word);
+                seen.insert(word);
                 continue;
             }
             let Some((left, _)) = word.split_once('=') else {
                 continue;
             };
             let name = left.strip_suffix('+').unwrap_or(left);
-            if !is_shell_name(name) || seen.iter().any(|s| s == name) {
+            if !is_shell_name(name) || seen.contains(name) {
                 continue;
             }
             if name != left && !self.kinds.contains_key(name) {
                 self.kind(name).append_first = true;
             }
-            seen.push(name.to_owned());
+            seen.insert(name.to_owned());
         }
     }
 

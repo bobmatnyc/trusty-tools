@@ -260,6 +260,7 @@ fn shell(command: &str, depth: usize, out: &mut Scan) {
         let words = with_dynamics(&seg.text, argv);
         let texts: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
         for (pos, base) in program_positions(&texts) {
+            crate::commands::pm_guard_work_budget::spend(64 * (texts.len() - pos));
             out.dynamic_env |= assigns_dynamic_name(&texts[pos..]);
             // #9001 critic r2: a program NAME the shell expands counts when its
             // segment reads as tmux or the text names tmux, whatever the

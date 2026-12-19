@@ -18,9 +18,11 @@
 //! `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
+use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
 
 /// Where one command's relative words can land.
 pub(super) struct WorkDirs {
@@ -35,6 +37,7 @@ impl WorkDirs {
     pub(super) fn of(writes: &[AnchorWrite], cwd: Option<&Path>, home: &Path) -> Self {
         let hook: Vec<PathBuf> = cwd.map(Path::to_path_buf).into_iter().collect();
         let (mut spelled, mut at, mut program) = (hook.clone(), hook.clone(), Vec::new());
+        let mut seen: HashSet<PathBuf> = spelled.iter().cloned().collect();
         let (mut moved, mut wrapped) = (false, false);
         for write in writes {
             let targets = match write {
@@ -48,19 +51,21 @@ impl WorkDirs {
                 }
                 _ => continue,
             };
-            let mut placed: Vec<PathBuf> = Vec::new();
+            let (mut placed, mut here) = (Vec::new(), HashSet::new());
             for target in targets {
                 let from = at.iter().chain(&hook).chain(&program).map(PathBuf::as_path);
                 for base in from.map(Some).chain([None]) {
+                    // Each relative `cd` is read from every earlier directory.
+                    spend(path_work(base) + target.len());
                     if let Placed::At(dir) = place(target, base, home, true)
-                        && !placed.contains(&dir)
+                        && here.insert(dir.clone())
                     {
                         placed.push(dir);
                     }
                 }
             }
             for dir in &placed {
-                if !spelled.contains(dir) {
+                if seen.insert(dir.clone()) {
                     spelled.push(dir.clone());
                 }
             }
@@ -106,6 +111,7 @@ impl Spelled {
     /// `dir` settled; `None` when it runs through something that is not a
     /// directory, where no shell can go.
     fn of(dir: &Path) -> Option<Self> {
+        spend(RESOLVE + path_work(Some(dir)));
         if dir
             .ancestors()
             .any(|d| d.metadata().is_ok_and(|m| !m.is_dir()))
@@ -185,10 +191,25 @@ pub(super) fn judge_writes(
         }
         let word = relative_literal(write)?;
         extra.iter().find_map(|spelled| {
+            spend(write_size(write) + path_work(Some(&spelled.dir)));
             let (write, base) = spelled.place(write, &word);
             anchors.judge(&write, Some(&base), home)
         })
     })
+}
+
+/// The units one step on `path` costs: it is copied, hashed and compared by
+/// its parts.
+fn path_work(path: Option<&Path>) -> usize {
+    1_024 + path.map_or(0, |path| 16 * path.as_os_str().len())
+}
+
+/// The bytes a copy of `write` takes.
+fn write_size(write: &AnchorWrite) -> usize {
+    match write {
+        AnchorWrite::Into { names, .. } => names.iter().map(|n| 32 + n.len()).sum(),
+        _ => 0,
+    }
 }
 
 /// The path `write` names when it is relative, with no glob or expansion.

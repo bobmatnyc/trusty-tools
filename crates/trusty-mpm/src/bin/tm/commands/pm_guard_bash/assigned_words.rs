@@ -16,13 +16,15 @@
 //! comment is skipped. A `$( )`, backtick or process-substitution body is
 //! lexed in turn, its offsets kept relative to the whole text. An unclosed
 //! quote or substitution ends the scan: what follows is not recorded, so a
-//! write through it stays unresolved. [`first_reference`] finds where a name is
+//! write through it stays unresolved. [`first_references`] finds where each name is
 //! first expanded, for the order test. #13020 fix round: `command`, `builtin`
 //! and `time`, with their options, keep command position for the next word.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`an_assignment_only_counts_in_command_position_13020`,
 //! `an_assignment_after_the_write_does_not_resolve_it_13020`,
 //! `an_echoed_assignment_still_refuses_13020`).
+
+use std::collections::BTreeMap;
 
 use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
 
@@ -315,32 +317,32 @@ fn split_assignment(word: &str) -> Option<(&str, bool, &str)> {
     super::is_shell_name(name).then_some((name, append, value))
 }
 
-/// The offset where `text` first expands `name` (`$name` or `${name…}`, a
-/// longer name excluded), or `None`.
+/// The offset where `text` first expands each name `found` assigns (`$name`
+/// or `${name…}`, a longer name excluded).
 ///
 /// #13020 fix round 2: only a real expansion counts. A `$` inside single
 /// quotes, after a `\`, or in a comment expands nothing, so an awk pattern
 /// naming `$RD` is not a use of `RD`.
 /// Test: `a_name_in_single_quotes_is_not_a_use_13020`.
-pub(super) fn first_reference(text: &str, name: &str) -> Option<usize> {
-    let ends_name = |rest: &str| {
-        !rest
-            .chars()
-            .next()
-            .is_some_and(|c| c == '_' || c.is_ascii_alphanumeric())
-    };
-    let live = live_dollars(text);
-    text.match_indices('$').find_map(|(at, _)| {
-        if !live.contains(&at) {
-            return None;
-        }
+pub(super) fn first_references<'a>(
+    text: &'a str,
+    found: &[Assignment<'_>],
+) -> BTreeMap<&'a str, usize> {
+    let mut first = BTreeMap::new();
+    if found.is_empty() {
+        return first;
+    }
+    for at in live_dollars(text) {
         let after = &text[at + 1..];
-        let rest = after
-            .strip_prefix('{')
-            .unwrap_or(after)
-            .strip_prefix(name)?;
-        ends_name(rest).then_some(at)
-    })
+        let after = after.strip_prefix('{').unwrap_or(after);
+        let end = after
+            .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+            .unwrap_or(after.len());
+        if end > 0 {
+            first.entry(&after[..end]).or_insert(at);
+        }
+    }
+    first
 }
 
 /// The offsets of each `$` in `text` the shell expands: not inside single
@@ -350,11 +352,14 @@ fn live_dollars(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let mut live = Vec::new();
     let mut comment = false;
+    // The `\` run that ends just before this byte.
+    let mut slashes = 0usize;
     for (i, &c) in bytes.iter().enumerate() {
         if c == b'\n' {
             comment = false;
         }
-        let escaped = bytes[..i].iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1;
+        let escaped = slashes % 2 == 1;
+        slashes = if c == b'\\' { slashes + 1 } else { 0 };
         let starts_word = i == 0
             || matches!(
                 bytes[i - 1],

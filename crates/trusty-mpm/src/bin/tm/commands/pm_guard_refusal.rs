@@ -34,6 +34,7 @@ use trusty_mpm::core::guard_policy::{self, GuardPolicy};
 use crate::commands::pm_guard_deny_log::{DenyContext, audit_denied_tool};
 use crate::commands::pm_guard_recovery::{FailMode, failure_verdict};
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
+use crate::commands::pm_guard_work_budget as work_budget;
 
 /// By when, from process start, the guard decides or the watchdog does.
 ///
@@ -214,6 +215,31 @@ where
     failure_verdict(&guard_policy::GUARD_FAILURE, &how, payload().as_ref(), mode)
 }
 
+/// Run the guard under the work budget of one call.
+///
+/// Why: a run that passes its deadline allows a PM's or an agent's call, so
+/// a command too long to read must be refused before that, in every session.
+/// What: opens the budget, and turns the unwind of a spent one into a refusal.
+/// Any other unwind goes on to [`fail_closed`].
+/// Test: `tests/tm_hook_work_budget.rs`.
+async fn within_budget(
+    url: &str,
+    guard: impl std::future::Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    work_budget::open(work_budget::CALL_LIMIT);
+    let caught = match AssertUnwindSafe(guard).catch_unwind().await {
+        Ok(outcome) => return outcome,
+        Err(caught) => caught,
+    };
+    let Some(reason) = work_budget::refusal(&*caught) else {
+        std::panic::resume_unwind(caught);
+    };
+    let payload = PAYLOAD.get().unwrap_or(&Value::Null);
+    let refused = DenyContext::from_payload(url, payload);
+    refuse(&refused, &guard_policy::UNCLASSIFIABLE_COMMAND, reason).await;
+    Ok(())
+}
+
 /// `tm hook --pm-guard` entry point: `pm_guard::pm_guard` that fails closed,
 /// bar the recovery allowlist, in the Architect's session and open in a PM or
 /// agent session (#12435).
@@ -240,7 +266,7 @@ pub(crate) async fn run(url: &str, started: std::time::Instant) -> anyhow::Resul
         });
     }
     // #10600: a guard that panics or errors decides here; it never exits non-zero.
-    let guard = crate::commands::pm_guard::pm_guard(url, started);
+    let guard = within_budget(url, crate::commands::pm_guard::pm_guard(url, started));
     if let Some(deny) = fail_closed(guard, mode, || DECISION.is_decided(), payload).await {
         emit(deny);
     }

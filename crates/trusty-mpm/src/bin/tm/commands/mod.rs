@@ -361,6 +361,8 @@ pub(crate) mod pm_guard_protected_paths;
 pub(crate) mod pm_guard_accounts;
 pub(crate) mod pm_guard_trust_anchor;
 pub(crate) mod pm_guard_trust_anchor_paths;
+// One work bound for every rule that judges a tool call.
+pub(crate) mod pm_guard_work_budget;
 pub(crate) mod pm_guard_worktree_grant;
 pub(crate) mod pm_guard_write_boundary;
 // #6653: `tm pr` — the deterministic PR-open and merge-queue gates.

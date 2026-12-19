@@ -54,6 +54,7 @@
 use super::{AnchorWrite, Assigned, MAX_DEPTH, append, home, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
+use crate::commands::pm_guard_work_budget::spend;
 
 // #13020 fix round: refusal-only readings beside the lexed sources.
 #[path = "assigned_backstop.rs"]
@@ -229,15 +230,18 @@ impl Assigned {
             Vec::new()
         };
         self.mark_first_appends(text, &found);
-        let mut seen: Vec<&str> = Vec::new();
+        let used = words::first_references(text, &found);
+        let mut seen = std::collections::BTreeSet::new();
         for assignment in &found {
             self.add_source(assignment.name, assignment.value, assignment.append);
-            if seen.contains(&assignment.name) {
+            if !seen.insert(assignment.name) {
                 continue;
             }
-            seen.push(assignment.name);
             // #13020: `found` is in text order, so this is the first assignment.
-            if words::first_reference(text, assignment.name).is_some_and(|r| r < assignment.at) {
+            if used
+                .get(assignment.name)
+                .is_some_and(|r| *r < assignment.at)
+            {
                 self.kind(assignment.name).late = true;
             }
         }
@@ -434,12 +438,15 @@ fn substitution_body(value: &str) -> Option<(&str, &str)> {
                 _ => depth,
             };
             if depth == 0 {
+                spend(i);
                 return Some((&rest[..i], &rest[i + 1..]));
             }
         }
+        spend(rest.len());
         return Some((rest, "x"));
     }
     let rest = value.strip_prefix('`')?;
+    spend(rest.len());
     Some(match rest.find('`') {
         Some(end) => (&rest[..end], &rest[end + 1..]),
         None => (rest, "x"),

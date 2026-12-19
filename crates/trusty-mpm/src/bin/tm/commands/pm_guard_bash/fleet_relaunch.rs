@@ -142,6 +142,7 @@ fn shell(command: &str, depth: usize, named: bool, verbs: Verbs) -> Option<VerbH
         let read = shell_words(&seg.text, with_dynamics(&seg.text, argv));
         let texts: Vec<String> = read.words.iter().map(|w| w.text.clone()).collect();
         for program in positions(&texts) {
+            crate::commands::pm_guard_work_budget::spend(64 * texts.len());
             if let Some(reason) = judge_program(&read.words, &texts, &program, named, verbs) {
                 return Some(reason);
             }

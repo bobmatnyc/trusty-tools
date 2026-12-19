@@ -36,6 +36,7 @@ use crate::commands::pm_guard_bash::{
     tokenize,
 };
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
+use crate::commands::pm_guard_work_budget::spend;
 
 /// The most readings one word may take before the guard stops resolving it.
 const MAX_READINGS: usize = 64;
@@ -191,6 +192,7 @@ impl Assigned {
         let inners_only: Vec<&String> = inners.iter().map(|(inner, _)| inner).collect();
         for line in text.lines() {
             let words = line_words(line);
+            spend(words.len() * inners_only.len());
             if self.base_mode {
                 self.mark_line_appends(&words);
             }
@@ -344,6 +346,7 @@ impl Assigned {
                     return Ok(());
                 }
                 charge(Site::Reading, 1);
+                spend(word.len() + value.len());
                 next.push(format!("{}{value}{}", &word[..at], &word[end..]));
                 if next.len() > MAX_READINGS {
                     return Err(TOO_MANY_READINGS);
@@ -371,6 +374,7 @@ impl Assigned {
                 let run = after
                     .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
                     .unwrap_or(after.len());
+                spend(run);
                 for len in 1..=run {
                     let Some(values) = self.values.get(&after[..len]) else {
                         continue;
@@ -431,6 +435,8 @@ impl Assigned {
                     return Err(TOO_MANY_READINGS);
                 }
                 charge(Site::Reading, copies * all.len());
+                let bytes: usize = all.iter().map(|name| 32 + name.len()).sum();
+                spend(copies * bytes);
                 renamed
                     .then(|| dest.clone())
                     .into_iter()
@@ -612,6 +618,7 @@ fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: Str
         vec![value]
     };
     charge(Site::Reading, new.len());
+    spend(new.iter().map(String::len).sum::<usize>() + slot.len());
     for value in new {
         if slot.len() < MAX_VALUES && !slot.contains(&value) {
             slot.push(value);

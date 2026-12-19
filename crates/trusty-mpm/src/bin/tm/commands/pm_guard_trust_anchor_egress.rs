@@ -25,7 +25,8 @@
 //! unreadable or malformed file denies every write to it. Deleting, moving or
 //! copying over the `.claude/` directory itself is a write to both files.
 //! Residual: a Bash write that creates `disableAllHooks` in a project whose
-//! settings never carried the entry; a hard link to a project settings file
+//! settings never carried the entry, which is every project tm launches since
+//! #12077 part 4c put the entry in the launch's own body; a hard link to a project settings file
 //! made before this rule (a new `ln` of one is judged as its source);
 //! `xargs rm`, `find -delete`, a glob after a `cd`, an operand whose
 //! parent is an expansion (`rm $F`), and a `cp -r` of a `.claude` tree that
@@ -276,6 +277,7 @@ pub(super) fn project_settings_verdict(
                 targets.push((dest.clone(), true));
                 let dir = dest.trim_end_matches('/');
                 for name in names {
+                    crate::commands::pm_guard_work_budget::spend(2 * (64 + dir.len() + name.len()));
                     targets.push((format!("{dir}/{name}"), true));
                     dirs.push((format!("{dir}/{name}"), false));
                 }

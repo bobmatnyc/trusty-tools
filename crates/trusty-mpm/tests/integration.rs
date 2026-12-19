@@ -171,6 +171,7 @@ mod tm_hook_pm_guard_trust_anchor_8878;
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
 // #13758: a PM or agent session's unreadable payload runs, logged.
 mod tm_hook_pm_guard_unreadable_allow_13758;
+mod tm_hook_work_budget;
 // #10973: a compression-opportunity row per tool result.
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
