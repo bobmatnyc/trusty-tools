@@ -29,6 +29,7 @@
 use std::collections::BTreeMap;
 
 use super::AnchorWrite;
+use crate::commands::pm_guard_bash::heredoc::scan_work::{Site, charge};
 use crate::commands::pm_guard_bash::shell_lex::{Scope, WrappedCommand, wrapped_command_scoped};
 use crate::commands::pm_guard_bash::{
     MAX_SUBSTITUTION_DEPTH, UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw,
@@ -322,6 +323,7 @@ impl Assigned {
                 }
             }
             let read = out.len();
+            charge(Site::Reading, read);
             out.retain(|spelling| spelling != word);
             let kept = out.len() < read;
             all.append(&mut out);
@@ -367,6 +369,8 @@ impl Assigned {
                 }
                 // No dedup before this: `all` keeps one entry per reading.
                 let renamed = all.len() > names.len();
+                let copies = dests.len() + usize::from(renamed);
+                charge(Site::Reading, copies * all.len());
                 renamed
                     .then(|| dest.clone())
                     .into_iter()
@@ -498,6 +502,7 @@ fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: Str
     } else {
         vec![value]
     };
+    charge(Site::Reading, new.len());
     for value in new {
         if !slot.contains(&value) {
             slot.push(value);

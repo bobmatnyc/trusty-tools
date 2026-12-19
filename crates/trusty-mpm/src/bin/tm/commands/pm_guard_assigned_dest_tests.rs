@@ -993,3 +993,17 @@ fn an_assignment_in_a_deep_wrapped_string_is_read_13033() {
     }
     assert!(allowed.is_empty(), "allowed: {allowed:#?}");
 }
+
+/// #13033: an ordinary write in a wrapped string gets the same verdict at
+/// every wrapper depth the guard follows.
+#[test]
+fn an_ordinary_write_in_a_wrapped_string_is_allowed_at_each_depth_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let mut command = format!("S={t}/a; echo x > $S");
+    for depth in 1..=8 {
+        let quoted = shlex::try_quote(&command).expect("no NUL").into_owned();
+        command = format!("bash -c {quoted}");
+        assert_eq!(pm_bash(&fx, &command), None, "denied at depth {depth}");
+    }
+}

@@ -2,7 +2,8 @@
 //! [`Assigned::readings`] returns finished readings only.
 
 use super::super::written_writes;
-use super::{AnchorWrite, Assigned, TOO_MANY_READINGS};
+use super::{AnchorWrite, Assigned, MAX_READINGS, TOO_MANY_READINGS};
+use crate::commands::pm_guard_bash::heredoc::scan_work::{Site, take};
 
 /// #13016 (e): a source reading whose basename equals a name already given
 /// still counts as a reading, so the copy as written is still emitted.
@@ -71,5 +72,97 @@ fn a_self_reference_stays_as_written_13033() {
     assert_eq!(
         assigned.readings("/q/$T/$E"),
         Ok(vec!["/q/$T/config.toml".to_owned()])
+    );
+}
+
+/// `name` assigned `count` values, one after another.
+fn values(name: &str, count: usize) -> String {
+    (0..count).map(|n| format!("{name}=v{n}; ")).collect()
+}
+
+/// #13033: the reader builds no more readings of a word than the limit and
+/// one, then refuses it.
+#[test]
+fn a_word_builds_no_more_readings_than_the_limit_13033() {
+    let command = format!("{}echo \"S=$S\"", values("S", 40));
+    let word = format!("/q{}", "/$S".repeat(40));
+    let assigned = Assigned::of(&command);
+    take(Site::Reading);
+    assert_eq!(assigned.readings(&word), Err(TOO_MANY_READINGS));
+    let built = take(Site::Reading);
+    assert!(built <= MAX_READINGS as u64 + 1, "{built} built");
+}
+
+/// #13033: a name keeps a bounded number of values, a word that reads a name
+/// at that bound is refused, and a word that reads another name is not.
+#[test]
+fn a_name_keeps_a_bounded_number_of_values_13033() {
+    let appends: String = (0..12).map(|n| format!("S+=/{n}; ")).collect();
+    let command = format!("T=/q/t; S=/q; {appends}echo x");
+    take(Site::Reading);
+    let assigned = Assigned::of(&command);
+    let built = take(Site::Reading);
+    assert!(built <= 16 * MAX_READINGS as u64, "{built} built");
+    for word in ["$S", "${S}", "/q/$S/x"] {
+        assert_eq!(assigned.readings(word), Err(TOO_MANY_READINGS), "{word}");
+    }
+    assert_eq!(assigned.readings("$T"), Ok(vec!["/q/t".to_owned()]));
+}
+
+/// #13033: a name one value under the limit is read in full, and one over it
+/// is refused, whether or not one of the values is its own reference.
+#[test]
+fn the_value_limit_is_exact_13033() {
+    let full = Assigned::of(&values("S", MAX_READINGS));
+    assert_eq!(full.readings("$S").map(|r| r.len()), Ok(MAX_READINGS));
+    for tail in ["", "echo \"S=$S\""] {
+        let command = format!("{}{tail}", values("S", MAX_READINGS + 40));
+        assert_eq!(
+            Assigned::of(&command).readings("$S"),
+            Err(TOO_MANY_READINGS),
+            "{tail}"
+        );
+        let command = format!("echo \"S=$S\"; {}", values("S", MAX_READINGS + 40));
+        assert_eq!(
+            Assigned::of(&command).readings("$S"),
+            Err(TOO_MANY_READINGS)
+        );
+    }
+}
+
+/// #13033: a copy whose sources and destination take too many readings
+/// together is refused before its writes are built.
+#[test]
+fn a_copy_builds_a_bounded_number_of_entries_13033() {
+    let sources = "$A ".repeat(20);
+    let command = format!("{}{}cp {sources}$D/", values("A", 60), values("D", 60));
+    let writes = written_writes(&command).expect("writes");
+    let into = writes
+        .iter()
+        .find(|w| matches!(w, AnchorWrite::Into { .. }))
+        .expect("a copy");
+    let assigned = Assigned::of(&command);
+    take(Site::Reading);
+    let read = assigned.write_readings(into).map(|writes| writes.len());
+    let built = take(Site::Reading);
+    assert_eq!(read, Err(TOO_MANY_READINGS));
+    assert!(built <= 22 * MAX_READINGS as u64, "{built} built");
+}
+
+/// #13033: the stated verdict for a value that grows each time it is read: a
+/// value that holds its own name, or a longer name that starts with it.
+#[test]
+fn a_value_that_grows_by_its_own_name_is_refused_13033() {
+    for command in ["T=$T/a", "T=$TMPDIR/x"] {
+        assert_eq!(
+            Assigned::of(command).readings("$T"),
+            Err(TOO_MANY_READINGS),
+            "{command}"
+        );
+    }
+    // Braces end the name, so this value is read once.
+    assert_eq!(
+        Assigned::of("T=${TMPDIR}/x").readings("$T"),
+        Ok(vec!["${TMPDIR}/x".to_owned()])
     );
 }
