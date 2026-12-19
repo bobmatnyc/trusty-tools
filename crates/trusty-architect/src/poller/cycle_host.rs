@@ -393,6 +393,22 @@ pub(super) fn host_off_alert<T: Tmux + ?Sized>(
     ))
 }
 
+/// The `script_clocks` alert and log line of a cycle whose clock file could
+/// not be written, so its timed scripts did not start (#12301).
+///
+/// Test: `unwritable_clocks_start_no_timed_script_and_alert`.
+pub(super) fn script_clocks_alert<T: Tmux + ?Sized>(
+    s: &Sensors<'_, T>,
+    now: f64,
+    log: &mut Vec<String>,
+) -> Option<Alert> {
+    let why = s.steps?.clock_fault()?;
+    let detail = format!("clocks not saved, so the timed steps did not start: {why}");
+    log.push(format!("script clocks ERROR {detail}"));
+    let sup = &s.config.supervisor;
+    Some(alert("script_clocks", "write", &detail, sup, "", now))
+}
+
 /// `tailscale_alerts(state, now, dry_run)`: a dry run reads the status only.
 ///
 /// Test: `live_cycle_raises_tailscale`, `shadow_cycle_writes_no_state_and_launches_no_runner`.
