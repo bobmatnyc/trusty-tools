@@ -11,7 +11,7 @@ use std::path::Path;
 use super::install_report::{InstallOutcome, InstallReport};
 use crate::commands::ensure::identity::tests::{git_project, write_pin};
 use crate::commands::probe::health_str;
-use crate::commands::test_support::{clear_env, set_env, ENV_TEST_LOCK};
+use crate::commands::test_support::{clear_env, set_env, tools_state_dir, ENV_TEST_LOCK};
 use crate::commands::verify_tail::{
     ensure_lines, project_stages, run_verify_tail_with, verdict, VerifyRow, VerifyTailReport,
 };
@@ -154,7 +154,7 @@ fn a_home_with_trusty_tools_installs_with_exit_0_and_names_the_skip_13727() {
     let home = tempfile::tempdir().expect("tempdir");
     let plain = home.path().join("Downloads");
     std::fs::create_dir_all(&plain).expect("mkdir");
-    std::fs::create_dir(home.path().join(".trusty-tools")).expect("mkdir");
+    std::fs::create_dir(tools_state_dir(home.path())).expect("mkdir");
     for root in [home.path(), plain.as_path()] {
         let report = tail_with_home(root, Some(home.path()), "healthy");
         let lines = ensure_lines(&report);

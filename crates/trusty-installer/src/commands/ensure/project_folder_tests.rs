@@ -21,7 +21,7 @@ use crate::commands::ensure::identity::{
 use crate::commands::ensure::project_setup::run_stages;
 use crate::commands::ensure::report::StageOutcome;
 use crate::commands::test_support::{
-    clear_env, search_stub, set_env, stub_memory_socket, SeenCalls, ENV_TEST_LOCK,
+    clear_env, search_stub, set_env, stub_memory_socket, tools_state_dir, SeenCalls, ENV_TEST_LOCK,
 };
 
 /// Run both stages in `root` against two serving stub daemons; return the
@@ -172,7 +172,7 @@ async fn the_home_folder_is_never_a_project() {
         let plain = home.join("Downloads");
         std::fs::create_dir_all(&plain).expect("mkdir");
         match marker {
-            "tools" => std::fs::create_dir(home.join(".trusty-tools")).expect("mkdir"),
+            "tools" => std::fs::create_dir(tools_state_dir(&home)).expect("mkdir"),
             "pin" => {
                 write_pin(&home, "schema_version: 1\npalace: mine\n");
             }
@@ -205,7 +205,7 @@ async fn the_home_folder_is_never_a_project() {
 async fn a_project_below_home_is_found() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = std::fs::canonicalize(tmp.path()).expect("canonicalize");
-    std::fs::create_dir(home.join(".trusty-tools")).expect("mkdir");
+    std::fs::create_dir(tools_state_dir(&home)).expect("mkdir");
     git(&home, &["init", "-q"]);
     git(&home, &["commit", "-q", "--allow-empty", "-m", "x"]);
     git(&home, &["worktree", "add", "-q", "linked"]);
@@ -234,7 +234,7 @@ async fn a_project_below_home_is_found() {
 #[test]
 fn an_uncheckable_folder_below_home_is_an_error() {
     let home = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir(home.path().join(".trusty-tools")).expect("mkdir");
+    std::fs::create_dir(tools_state_dir(home.path())).expect("mkdir");
     let looped = home.path().join("looped");
     std::fs::create_dir(&looped).expect("mkdir");
     std::os::unix::fs::symlink(looped.join(".git"), looped.join(".git")).expect("symlink");
@@ -253,7 +253,7 @@ fn an_uncheckable_folder_below_home_is_an_error() {
 #[test]
 fn without_a_home_only_the_filesystem_root_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir(dir.path().join(".trusty-tools")).expect("mkdir");
+    std::fs::create_dir(tools_state_dir(dir.path())).expect("mkdir");
     let gone = dir.path().join("gone");
     for home in [None, Some(gone.as_path())] {
         assert!(find(dir.path(), home).expect("answerable").is_some());
