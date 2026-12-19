@@ -357,10 +357,11 @@ pub struct SessionRecord {
     /// SAME backend; persisting it on the record keeps the choice authoritative
     /// across daemon restarts and resume cycles.
     ///
-    /// `#[serde(default)]` makes records persisted before this field existed
+    /// #13775: `crate::runtime::stored` keeps the stored form loadable by an
+    /// older `tm`, and makes records persisted before this field existed
     /// deserialize to [`RuntimeKind::ClaudeCode`](crate::runtime::RuntimeKind::ClaudeCode) — the pre-#1203 behavior — so
     /// old sessions resume on Claude Code exactly as before.
-    #[serde(default)]
+    #[serde(flatten, with = "crate::runtime::stored")]
     pub runtime: crate::runtime::RuntimeKind,
     /// Whether this session is EPHEMERAL — a test / throwaway session that the
     /// bulk-teardown and age-based auto-reap paths may decommission automatically.
@@ -707,8 +708,11 @@ impl SessionRecord {
     /// single place both paths ask the question, so the two cannot drift.
     /// What: `true` only for a `Stopped` record whose stop was not
     /// [`StopCause::Deliberate`] and which is not a leaked test adoption
-    /// ([`Self::is_leaked_test_adoption`], #6116). Every other state is `false`, including
-    /// `Errored` — neither caller relaunches those today, and this predicate
+    /// ([`Self::is_leaked_test_adoption`], #6116), on any runtime but
+    /// `tcode-micro`: a micro run ends when its task ends, so a stopped one is
+    /// no sign of a crash, and a relaunch would pay for the task again (#13775).
+    /// Plain `tcode` keeps its automatic resume. Every other
+    /// state is `false`, including `Errored` — neither caller relaunches those today, and this predicate
     /// answers "may an automatic path relaunch it", not "may it be resumed":
     /// an operator's own `tm session resume` is unaffected by this and still
     /// revives a deliberately-stopped session.
@@ -722,7 +726,12 @@ impl SessionRecord {
     /// `supervisor::tests` and
     /// `boot_reconcile_never_requeues_a_deliberately_stopped_session` in
     /// `stop_cause_tests.rs`; the #8942 protected-kind clause by
-    /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`.
+    /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`; the
+    /// #13775 runtime clause by
+    /// `every_runtime_but_tcode_micro_is_auto_resumable` and
+    /// `boot_reconcile_relaunches_tcode_but_never_tcode_micro` in
+    /// `stop_cause_tests.rs` and `a_sweep_resumes_tcode_but_never_tcode_micro`
+    /// in `supervisor::tests`.
     pub fn is_auto_resumable(&self) -> bool {
         matches!(self.state, ManagedSessionState::Stopped)
             // #6568: `ResumeFlapping` joins `Deliberate` here — a session whose
@@ -741,6 +750,9 @@ impl SessionRecord {
             && !self.is_leaked_test_adoption()
             // #8942: the Architect is relaunched only by `tm fleet init`.
             && !self.kind.is_protected()
+            // #13775: a micro run is one-shot; a stopped one may be finished.
+            // Plain `tcode` keeps its automatic resume.
+            && !matches!(self.runtime, crate::runtime::RuntimeKind::TcodeMicro)
     }
 
     /// The operator-facing reason auto-resume is parked, if it is (#6568).

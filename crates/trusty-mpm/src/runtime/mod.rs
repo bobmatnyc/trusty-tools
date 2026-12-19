@@ -6,7 +6,7 @@
 //! without touching the manager.
 //! What: defines [`RuntimeAdapter`] trait, [`RuntimeError`] error type, the
 //! [`RuntimeKind`] selector + its [`build_adapter`] factory, re-exports the
-//! two concrete adapters ([`ClaudeCodeAdapter`], [`TcodeAdapter`]), and
+//! the concrete adapters ([`ClaudeCodeAdapter`], [`TcodeAdapter`]), and
 //! re-exports [`build_inplace_resume_command`]/[`InPlaceResumeCommand`] — the
 //! `tm` CLI's building block for the bare-`tm` in-pane relaunch path (#2023 C).
 //! Test: each adapter carries its own unit tests; both are testable without a
@@ -40,6 +40,7 @@ mod pane_handshake;
 mod prompt_file;
 // #9025: a managed session's remote name is its tmux session name.
 pub mod remote_name;
+pub(crate) mod stored;
 mod tcode;
 
 #[cfg(test)]
@@ -173,7 +174,7 @@ pub trait RuntimeAdapter: Send + Sync {
     ///
     /// Why: logs and status responses need to identify which runtime is in use
     /// so operators can distinguish `claude-code` from `tcode` sessions.
-    /// What: returns a static string like `"claude-code"` or `"tcode"`.
+    /// What: returns the [`RuntimeKind::as_str`] spelling, like `"claude-code"`.
     /// Test: `claude_code_adapter_identifies`.
     fn identify(&self) -> &str;
 }
@@ -184,9 +185,9 @@ pub trait RuntimeAdapter: Send + Sync {
 /// (`runtime=tcode` / `--runtime tcode`); the choice must survive on the
 /// persisted [`crate::session_manager::SessionRecord`] so `resume` re-spawns the
 /// SAME backend rather than silently reverting to the default.
-/// What: a two-variant enum with `Default` = [`RuntimeKind::ClaudeCode`] (so
+/// What: an enum with `Default` = [`RuntimeKind::ClaudeCode`] (so
 /// existing behavior is unchanged), stable serde wire strings (`"claude-code"`,
-/// `"tcode"`), `FromStr` for HTTP parsing, and a `clap::ValueEnum` impl so the
+/// `"tcode"`, `"tcode-micro"`), `FromStr` for HTTP parsing, and a `clap::ValueEnum` impl so the
 /// `--runtime` CLI flag rejects bad values at parse time rather than at the HTTP
 /// layer (#1213). The `ValueEnum` value names are pinned to the same kebab-case
 /// spellings as the serde wire form so the CLI and HTTP surfaces never diverge.
@@ -201,6 +202,9 @@ pub enum RuntimeKind {
     /// trusty-code (`tcode`) over the direct Anthropic API (`ANTHROPIC_API_KEY`).
     #[value(name = "tcode")]
     Tcode,
+    /// `tcode` in micro mode (`--mode micro`), opt-in (#13775).
+    #[value(name = "tcode-micro")]
+    TcodeMicro,
 }
 
 impl Default for RuntimeKind {
@@ -218,12 +222,13 @@ impl RuntimeKind {
     ///
     /// Why: logs, the persisted record, and the HTTP/CLI surface all need one
     /// canonical spelling per backend so they never drift.
-    /// What: `"claude-code"` or `"tcode"` (matches the adapters' `identify()`).
+    /// What: `"claude-code"`, `"tcode"` or `"tcode-micro"` (matches the adapters' `identify()`).
     /// Test: `runtime_kind_as_str_matches_identify`.
     pub fn as_str(&self) -> &'static str {
         match self {
             RuntimeKind::ClaudeCode => "claude-code",
             RuntimeKind::Tcode => "tcode",
+            RuntimeKind::TcodeMicro => "tcode-micro",
         }
     }
 }
@@ -237,15 +242,16 @@ impl FromStr for RuntimeKind {
     /// strings that must map to a known backend or be rejected with a clear
     /// error rather than silently defaulting.
     /// What: accepts `claude-code`/`claude`/`claude_code` → `ClaudeCode` and
-    /// `tcode`/`trusty-code` → `Tcode` (case-insensitive); any other value is a
+    /// `tcode`/`trusty-code` → `Tcode`, `tcode-micro` → `TcodeMicro` (case-insensitive); any other value is a
     /// `RuntimeError::Spawn` describing the supported values.
     /// Test: `runtime_kind_from_str_accepts_known`, `runtime_kind_from_str_rejects_unknown`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
             "claude-code" | "claude_code" | "claude" => Ok(RuntimeKind::ClaudeCode),
             "tcode" | "trusty-code" => Ok(RuntimeKind::Tcode),
+            "tcode-micro" => Ok(RuntimeKind::TcodeMicro),
             other => Err(RuntimeError::Spawn(format!(
-                "unknown runtime '{other}'; supported values: claude-code, tcode"
+                "unknown runtime '{other}'; supported values: claude-code, tcode, tcode-micro"
             ))),
         }
     }
@@ -277,6 +283,7 @@ pub fn build_adapter(
     match kind {
         RuntimeKind::ClaudeCode => Box::new(ClaudeCodeAdapter::new(tmux, framework_root)),
         RuntimeKind::Tcode => Box::new(TcodeAdapter::new(tmux)),
+        RuntimeKind::TcodeMicro => Box::new(TcodeAdapter::new_micro(tmux)),
     }
 }
 
@@ -336,6 +343,7 @@ mod tests {
     fn runtime_kind_as_str_matches_identify() {
         assert_eq!(RuntimeKind::ClaudeCode.as_str(), "claude-code");
         assert_eq!(RuntimeKind::Tcode.as_str(), "tcode");
+        assert_eq!(RuntimeKind::TcodeMicro.as_str(), "tcode-micro");
     }
 
     #[test]
@@ -363,7 +371,7 @@ mod tests {
 
     #[test]
     fn runtime_kind_serde_round_trip() {
-        for kind in [RuntimeKind::ClaudeCode, RuntimeKind::Tcode] {
+        for &kind in RuntimeKind::value_variants() {
             let json = serde_json::to_string(&kind).unwrap();
             let back: RuntimeKind = serde_json::from_str(&json).unwrap();
             assert_eq!(kind, back);
@@ -383,19 +391,19 @@ mod tests {
     fn runtime_kind_value_enum_matches_wire() {
         // The clap CLI value names must be byte-identical to the serde wire form
         // and `as_str`, so `--runtime <x>` and `runtime=<x>` accept the same set.
-        for kind in [RuntimeKind::ClaudeCode, RuntimeKind::Tcode] {
+        for &kind in RuntimeKind::value_variants() {
             let value = kind.to_possible_value().expect("kind has a CLI value");
             assert_eq!(value.get_name(), kind.as_str());
             // Round-trips back through the HTTP-side `FromStr` parser.
             let parsed = kind.as_str().parse::<RuntimeKind>().expect("parses");
             assert_eq!(parsed, kind);
         }
-        // The CLI exposes exactly the two supported backends, in order.
+        // The CLI exposes exactly the supported backends, in order.
         let names: Vec<String> = RuntimeKind::value_variants()
             .iter()
             .map(|k| k.to_possible_value().unwrap().get_name().to_owned())
             .collect();
-        assert_eq!(names, vec!["claude-code".to_owned(), "tcode".to_owned()]);
+        assert_eq!(names, ["claude-code", "tcode", "tcode-micro"]);
     }
 
     #[test]
@@ -408,7 +416,9 @@ mod tests {
             .join(".trusty-mpm");
         let claude = build_adapter(RuntimeKind::ClaudeCode, tmux.clone(), &root);
         assert_eq!(claude.identify(), "claude-code");
-        let tcode = build_adapter(RuntimeKind::Tcode, tmux, &root);
+        let tcode = build_adapter(RuntimeKind::Tcode, tmux.clone(), &root);
         assert_eq!(tcode.identify(), "tcode");
+        let micro = build_adapter(RuntimeKind::TcodeMicro, tmux, &root);
+        assert_eq!(micro.identify(), "tcode-micro");
     }
 }

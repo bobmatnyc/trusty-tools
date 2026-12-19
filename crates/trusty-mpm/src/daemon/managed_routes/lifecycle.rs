@@ -26,6 +26,7 @@ use super::deployment_check::{RepairHost, ensure_deployment_complete};
 use super::inproject::try_inproject_spawn;
 use super::local_only_spawn::SessionSource;
 use super::managed_checkout::deny_worktree_fallback;
+use super::reconnect_runtime::reconnect_for_runtime; // #13775: every reconnect site
 use super::resume_error::ResumeManagedError;
 use crate::daemon::state::DaemonState;
 use crate::runtime::{RuntimeKind, build_record_adapter};
@@ -84,7 +85,7 @@ pub struct SpawnParams {
     pub task: String,
     /// Optional name hint overriding the auto-generated tmux session name.
     pub name_hint: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     pub runtime: Option<String>,
     /// Whether the spawned session is EPHEMERAL (a test/throwaway session) (#1508).
     ///
@@ -480,12 +481,9 @@ async fn spawn_managed_routed(
                     let mgr = state.session_manager().await;
                     let existing = mgr.list().await;
                     let source_id = format!("{}/{}", gh.owner, gh.repo);
-                    if let Some(live) = reconnect_candidate(
-                        params.force_new,
-                        &existing,
-                        &source_id,
-                        &*mgr.tmux_driver(),
-                    ) {
+                    if let Some(live) = reconnect_for_runtime(runtime, &existing, |r| {
+                        reconnect_candidate(params.force_new, r, &source_id, &*mgr.tmux_driver())
+                    })? {
                         info!(
                             id = %live.id,
                             source_id = %source_id,
@@ -543,12 +541,9 @@ async fn spawn_managed_routed(
                     let mgr = state.session_manager().await;
                     let existing = mgr.list().await;
                     let source_id = format!("{owner}/{repo}");
-                    if let Some(live) = reconnect_candidate(
-                        params.force_new,
-                        &existing,
-                        &source_id,
-                        &*mgr.tmux_driver(),
-                    ) {
+                    if let Some(live) = reconnect_for_runtime(runtime, &existing, |r| {
+                        reconnect_candidate(params.force_new, r, &source_id, &*mgr.tmux_driver())
+                    })? {
                         info!(
                             id = %live.id,
                             source_id = %source_id,

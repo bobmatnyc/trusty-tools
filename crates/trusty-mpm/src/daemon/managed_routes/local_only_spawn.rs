@@ -107,7 +107,7 @@ pub(super) async fn spawn_managed_local_only(
     );
     let source = SessionSource::local_only(local_path);
     if !params.worktree {
-        if let Some(live) = live_session_on(state, params.force_new, local_path).await {
+        if let Some(live) = live_session_on(state, runtime, params.force_new, local_path).await? {
             return Ok(live);
         }
         return super::launch_on_main::spawn_managed_on_main(
@@ -149,20 +149,25 @@ pub(super) async fn spawn_managed_local_only(
 /// The live Active session already running in exactly `dir`, when reconnect
 /// is wanted — the local-only stand-in for the `source_id` reconnect a GitHub
 /// checkout gets (#1707), since a local-only record has no `source_id`.
+/// #13775: `Err` when `runtime` may not be answered by that session.
+/// Test: `a_micro_local_only_request_never_gets_another_runtimes_session`.
 async fn live_session_on(
     state: &Arc<DaemonState>,
+    runtime: RuntimeKind,
     force_new: bool,
     dir: &Path,
-) -> Option<SessionRecord> {
+) -> Result<Option<SessionRecord>, String> {
     if force_new {
-        return None;
+        return Ok(None);
     }
     let mgr = state.session_manager().await;
     let existing = mgr.list().await;
     let tmux = mgr.tmux_driver();
-    super::launch_on_main::has_concurrent_main_checkout_session(&existing, dir)
-        .filter(|r| crate::session_manager::tmux_route::session_exists_on_own_server(&*tmux, r))
-        .cloned()
+    super::reconnect_runtime::reconnect_for_runtime(runtime, &existing, |records| {
+        super::launch_on_main::has_concurrent_main_checkout_session(records, dir)
+            .filter(|r| crate::session_manager::tmux_route::session_exists_on_own_server(&*tmux, r))
+            .cloned()
+    })
 }
 
 /// Refuse a local directory the surviving in-project path could not serve.

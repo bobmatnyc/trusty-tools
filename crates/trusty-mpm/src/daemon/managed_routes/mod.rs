@@ -91,6 +91,8 @@ pub(crate) mod residency;
 // #6497: the explicit ownership transfer for a dead owner's worktree.
 pub mod adopt_worktree;
 pub mod rename;
+// #13775: a `tcode-micro` request never reconnects to another runtime.
+mod reconnect_runtime;
 // #8942: `tm fleet init` registers the Architect's sessions.
 pub mod architect;
 mod resume_error;
@@ -106,11 +108,14 @@ mod resume_reactivate_tests;
 // #10989 F3: a resume unparks a decommission-parked index.
 #[cfg(test)]
 mod resume_restore_tests;
+// #13775: the `tcode` runtimes through spawn, resume and reconnect.
 pub(crate) mod route_outcome_http;
 mod session_prep;
 mod session_summary;
 pub(crate) mod summary;
 pub mod sync_assets;
+#[cfg(test)]
+mod tcode_session_tests;
 pub use activity::{ActivityResponse, get_session_activity};
 pub use delete::{delete_managed_session, stop_managed_session};
 pub use fleet::{FleetByProjectResponse, FleetProjectGroup, fleet_by_project_route};
@@ -183,7 +188,7 @@ pub fn channels_router() -> axum::Router<Arc<DaemonState>> {
 /// an optional name hint overrides the auto-generated tmux session name, and an
 /// optional runtime selector picks the backend (Claude Code vs trusty-code).
 /// What: deserializable JSON body with repo_url, ref, task, optional name_hint,
-/// and optional `runtime` (`"claude-code"` | `"tcode"`; defaults to claude-code).
+/// and optional `runtime` (`"claude-code"` | `"tcode"` | `"tcode-micro"`; defaults to claude-code).
 /// Test: spawn handler test in session_manager_mvp.rs; `spawn_request_runtime_*`.
 #[derive(Debug, Deserialize)]
 pub struct SpawnRequest {
@@ -196,7 +201,7 @@ pub struct SpawnRequest {
     pub task: String,
     /// Optional name hint overriding the auto-generated tmux session name.
     pub name_hint: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     ///
     /// Absent or null → the default Claude Code path, so existing callers are
     /// unaffected. Parsed via `crate::runtime::RuntimeKind::from_str`; an
@@ -288,7 +293,7 @@ pub struct SpawnResponse {
     pub created_at: String,
     /// tmux attach command string.
     pub attach_cmd: String,
-    /// Runtime backend that hosts the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend that hosts the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     pub runtime: String,
     /// The Deliverable this session is bound to, if `--deliverable` was passed
     /// (DOC-35 §10.6, #2379). `None` for the common ad-hoc-session case.
@@ -305,7 +310,7 @@ pub struct SpawnResponse {
 /// supply the `cwd`; `task` is optional (empty → a generic description) and
 /// `runtime` is optional (absent → the default managed runtime).
 /// What: `tmux_name` (the live pane to adopt), the required `cwd`, an optional
-/// `task`, and an optional `runtime` selector (`"claude-code"` | `"tcode"`).
+/// `task`, and an optional `runtime` selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
 /// Test: `adopt_existing_*` handler tests in tests/session_manager_mvp.rs.
 #[derive(Debug, Deserialize)]
 pub struct AdoptExistingRequest {
@@ -317,7 +322,7 @@ pub struct AdoptExistingRequest {
     /// Optional human-readable task description (empty/absent allowed).
     #[serde(default)]
     pub task: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`); absent → default.
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`); absent → default.
     #[serde(default)]
     pub runtime: Option<String>,
     /// Optional ephemeral marker (#1508): `true` tags this adoption as a
@@ -345,7 +350,7 @@ pub struct AdoptExistingResponse {
     pub state: String,
     /// Working directory the adopted session runs in.
     pub cwd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     pub runtime: String,
     /// tmux attach command string.
     pub attach_cmd: String,

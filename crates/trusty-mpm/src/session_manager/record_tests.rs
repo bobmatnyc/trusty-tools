@@ -196,6 +196,37 @@ fn record_without_runtime_field_defaults_to_claude_code() {
     assert_eq!(back.runtime, crate::runtime::RuntimeKind::ClaudeCode);
 }
 
+/// #13775: the stored bytes of a record for each runtime. An older `tm` loads
+/// all three, and writes the first two byte for byte the same.
+#[test]
+fn the_stored_runtime_form_is_pinned_and_round_trips() {
+    use crate::runtime::RuntimeKind;
+    const RECORD: &str = concat!(
+        r#"{"id":"11111111-2222-3333-4444-555555555555","tmux_name":"tm-a","cwd":"/tmp/a","#,
+        r#""task":"t","state":"active","created_at":"2026-12-19T00:00:00Z","#,
+        r#""last_activity_at":null,"workspace_path":null,"repo_url":null,"branch":null,"#,
+        r#""pending_decision":null,"proposed_default":null,"correlation":{"worktree":null,"#,
+        r#""branch":null,"pr_id":null,"issue_id":null},@RUNTIME,"ephemeral":false,"#,
+        r#""workspace_owned":false,"source_id":null,"claude_session_id":null,"#,
+        r#""scrollback_path":null,"last_cwd":null,"deliverable_id":null,"pane_id":null,"#,
+        r#""tmux_server":null,"injection_status":"not_applicable","worktree_owner":null,"#,
+        r#""terminal_at":null,"stop_cause":null,"kind":"ordinary"}"#,
+    );
+    for (kind, stored) in [
+        (RuntimeKind::ClaudeCode, r#""runtime":"claude-code""#),
+        (RuntimeKind::Tcode, r#""runtime":"tcode""#),
+        (
+            RuntimeKind::TcodeMicro,
+            r#""runtime":"tcode","runtime_micro":true"#,
+        ),
+    ] {
+        let json = RECORD.replace("@RUNTIME", stored);
+        let record: SessionRecord = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(record.runtime, kind);
+        assert_eq!(serde_json::to_string(&record).expect("serialize"), json);
+    }
+}
+
 #[test]
 fn record_round_trips_tcode_runtime() {
     // Why: a tcode-backed session must persist its runtime so `resume`

@@ -12,11 +12,14 @@
 //! Test: `tcode_adapter_identifies`, `tcode_build_spawn_command_*`,
 //! `tcode_adapter_spawn_sends_run_task` (see the module test block).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tracing::debug;
 
+use crate::core::bounded_proc::run_bounded;
 use crate::session_manager::ManagedTmuxDriver;
 
 use super::RuntimeAdapter;
@@ -42,6 +45,12 @@ const TCODE_BINARY: &str = "tcode";
 /// Test: `tcode_build_spawn_command_uses_default_agent`.
 const DEFAULT_AGENT: &str = "engineer";
 
+/// What the `tcode-micro` runtime appends to the `tcode` launch line (#13775).
+const MICRO_MODE_FLAG: &str = " --mode micro";
+
+/// How long `tcode run-task --help` may take before a micro launch is refused.
+const HELP_BUDGET: Duration = Duration::from_secs(10);
+
 /// Runtime adapter that launches the `tcode` CLI inside a tmux session.
 ///
 /// Why: provides the direct-Anthropic-API alternative to `ClaudeCodeAdapter`;
@@ -54,6 +63,8 @@ const DEFAULT_AGENT: &str = "engineer";
 /// Test: `tcode_adapter_identifies`, `tcode_adapter_spawn_sends_run_task`.
 pub struct TcodeAdapter {
     tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,
+    /// #13775: the `tcode` to launch in micro mode; `None` is the normal launch.
+    micro: Option<PathBuf>,
 }
 
 impl TcodeAdapter {
@@ -64,7 +75,17 @@ impl TcodeAdapter {
     /// What: stores the driver reference.
     /// Test: used in every `TcodeAdapter` test.
     pub fn new(tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>) -> Self {
-        Self { tmux }
+        Self { tmux, micro: None }
+    }
+
+    /// The `tcode-micro` runtime: the same launch with `--mode micro` (#13775).
+    ///
+    /// Why: it names `tcode` by path, so that the binary that was probed is the
+    /// one that runs, whatever PATH the pane has.
+    /// Test: `only_the_micro_runtime_appends_the_mode_flag`.
+    pub fn new_micro(tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>) -> Self {
+        let micro = Some(which::which(TCODE_BINARY).unwrap_or_else(|_| TCODE_BINARY.into()));
+        Self { tmux, micro }
     }
 
     /// Return `true` if the `tcode` binary can be found on `PATH`.
@@ -113,7 +134,14 @@ impl TcodeAdapter {
         task: &str,
         session_id: &str,
     ) -> Result<(), RuntimeError> {
-        let command = build_spawn_command(cwd, task, session_id);
+        let command = match &self.micro {
+            None => build_spawn_command(cwd, task, session_id),
+            Some(binary) => {
+                require_micro_mode(binary, HELP_BUDGET)?;
+                let binary = shell_single_quote(&binary.to_string_lossy());
+                launch_line(&binary, cwd, task, session_id) + MICRO_MODE_FLAG
+            }
+        };
         debug!(
             session = %tmux_name,
             cwd = %cwd.display(),
@@ -159,8 +187,40 @@ impl TcodeAdapter {
 /// it for the direct-API path.
 /// Test: `tcode_build_spawn_command_*` in the module test block.
 fn build_spawn_command(cwd: &Path, task: &str, session_id: &str) -> String {
+    launch_line(TCODE_BINARY, cwd, task, session_id)
+}
+
+/// Refuse a `tcode` whose `run-task --help` does not list `micro` (#13775).
+///
+/// Why: a `tcode` without micro mode runs its normal mode on `--mode micro`
+/// and reports no error.
+/// What: `--help` ends before any daemon or model call. A probe that cannot
+/// run, fails or outlives `budget` is a refusal too.
+/// Test: `a_tcode_without_micro_mode_is_never_launched`.
+fn require_micro_mode(binary: &Path, budget: Duration) -> Result<(), RuntimeError> {
+    let mut help = Command::new(binary);
+    help.args(["run-task", "--help"]).stdin(Stdio::null());
+    let why = match run_bounded(help, budget) {
+        Ok(out) if !out.status.success() => format!("failed ({})", out.status),
+        Ok(out) => {
+            let mut words = out.stdout.split(|c: char| !c.is_alphanumeric());
+            if words.any(|word| word == "micro") {
+                return Ok(());
+            }
+            "does not list micro mode".to_string()
+        }
+        Err(e) => e.to_string(),
+    };
+    Err(RuntimeError::Spawn(format!(
+        "tcode-micro refused: `{} run-task --help` {why}; install a tcode with micro mode",
+        binary.display()
+    )))
+}
+
+/// The launch line of [`build_spawn_command`], with `binary` as a shell word.
+fn launch_line(binary: &str, cwd: &Path, task: &str, session_id: &str) -> String {
     format!(
-        "export TM_MANAGED_SESSION_ID={}; {TCODE_BINARY} run-task {DEFAULT_AGENT} {} --project {}",
+        "export TM_MANAGED_SESSION_ID={}; {binary} run-task {DEFAULT_AGENT} {} --project {}",
         shell_single_quote(session_id),
         shell_single_quote(task),
         shell_single_quote(&cwd.to_string_lossy()),
@@ -211,14 +271,14 @@ impl RuntimeAdapter for TcodeAdapter {
         self.send_spawn_command(tmux_name, cwd, task, session_id)
     }
 
-    /// Return `"tcode"` as the adapter's identifier.
+    /// Return `"tcode"`, or `"tcode-micro"` in micro mode.
     ///
     /// Why: logs and status responses must identify this adapter by name so
     /// operators can distinguish it from the `claude-code` runtime.
     /// What: static string, no I/O.
     /// Test: `tcode_adapter_identifies`.
     fn identify(&self) -> &str {
-        "tcode"
+        self.micro.as_ref().map_or("tcode", |_| "tcode-micro")
     }
 }
 
@@ -236,6 +296,72 @@ mod tests {
         let fake = FakeTmux::new();
         let adapter = TcodeAdapter::new(fake);
         assert_eq!(adapter.identify(), "tcode");
+    }
+
+    /// A `tcode` stand-in that runs `body` when `run-task --help` is called.
+    fn fake_tcode(dir: &tempfile::TempDir, body: &str) -> PathBuf {
+        let path = dir.path().join("tcode");
+        let script = format!("#!/bin/sh\n[ \"$*\" = 'run-task --help' ] || exit 9\n{body}\n");
+        trusty_common::exec_stub::write_executable(&path, script).expect("stub");
+        path
+    }
+
+    fn micro_adapter(tmux: &Arc<FakeTmux>, binary: PathBuf) -> TcodeAdapter {
+        let (tmux, micro) = (tmux.clone(), Some(binary));
+        TcodeAdapter { tmux, micro }
+    }
+
+    /// #13775: literal launch lines, so neither runtime's can drift.
+    #[test]
+    fn only_the_micro_runtime_appends_the_mode_flag() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let binary = fake_tcode(&dir, "echo '`daily-driver`, `parity` or `micro`.'");
+        let (cwd, fake) = (Path::new("/tmp/ws"), FakeTmux::new());
+        for adapter in [
+            TcodeAdapter::new(fake.clone()),
+            micro_adapter(&fake, binary.clone()),
+        ] {
+            adapter
+                .send_spawn_command("t", cwd, "some task", TEST_SESSION_ID)
+                .expect("launch");
+        }
+        let line = |binary: &str| {
+            format!(
+                "export TM_MANAGED_SESSION_ID='{TEST_SESSION_ID}'; \
+                 {binary} run-task engineer 'some task' --project '/tmp/ws'"
+            )
+        };
+        let sends = fake.sends.lock().expect("send log mutex");
+        assert_eq!(sends[0].1, line("tcode"));
+        let micro = line(&format!("'{}'", binary.display())) + " --mode micro";
+        assert_eq!(sends[1].1, micro);
+        // The managed identity is published the same way for both.
+        let env_sets = fake.env_sets.lock().expect("env-set log mutex");
+        assert_eq!(env_sets.len(), 2);
+        assert_eq!(env_sets[0], env_sets[1]);
+    }
+
+    /// #13775: no micro mode, a failed probe and no binary are all refusals.
+    #[test]
+    fn a_tcode_without_micro_mode_is_never_launched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fake = FakeTmux::new();
+        for (body, why) in [
+            ("echo '`daily-driver` or `parity`'", "does not list micro"),
+            ("echo micro; exit 2", "failed"),
+        ] {
+            let err = micro_adapter(&fake, fake_tcode(&dir, body))
+                .send_spawn_command("t", dir.path(), "task", TEST_SESSION_ID)
+                .expect_err("must refuse")
+                .to_string();
+            assert!(err.contains(why), "{err}");
+            assert!(err.contains("install a tcode with micro mode"), "{err}");
+        }
+        let missing = dir.path().join("absent");
+        assert!(require_micro_mode(&missing, HELP_BUDGET).is_err());
+        let hung = fake_tcode(&dir, "echo micro; exec sleep 30");
+        assert!(require_micro_mode(&hung, Duration::from_millis(200)).is_err());
+        assert!(fake.sends.lock().expect("send log mutex").is_empty());
     }
 
     #[test]
