@@ -653,12 +653,18 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
         bind::detect_tailscale_ipv4,
         Arc::new(tailnet_peer::TailscaleCliResolver),
     );
+    // #13508: graceful shutdown waits for open responses, so it ends the
+    // dashboard's event streams first.
+    #[cfg(feature = "architect-dashboard")]
+    let shutdown = architect_dashboard::events::closing_streams(&state, shutdown_signal);
+    #[cfg(not(feature = "architect-dashboard"))]
+    let shutdown = shutdown_signal;
     let listeners = tailnet_peer::serve_listeners(
         &addrs,
         &router,
         Arc::new(tailnet_peer::TailscaleCliResolver),
         &magic_dns,
-        shutdown_signal,
+        shutdown,
     )
     .await?;
     // See #10902: the console's own UDS listener, bound once HTTP is up. A

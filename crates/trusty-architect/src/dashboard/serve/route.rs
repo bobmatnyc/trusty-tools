@@ -19,7 +19,7 @@ use super::ctx::{Ctx, Res, RouteError};
 use super::guard::origin_allowed;
 use super::http::Conn;
 use super::seam::OwnRoute;
-use super::{api, docs, reader, url, views};
+use super::{api, docs, events, reader, url, views};
 
 /// Serves one parsed request; the returned connection holds the response.
 pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
@@ -198,10 +198,8 @@ fn inner(cx: &mut Ctx) -> Res {
         (Some("api"), Some("share")) => return own(cx, OwnRoute::Share, &rest),
         _ => {}
     }
-    // #12302: the SSE stream is not served in-process; it answers the route
-    // table's own unknown-path 404 rather than falling into the store API.
     if p == ["api", "events"] {
-        return cx.err(404, "not_found", "no such path");
+        return events::stream(cx); // #13508: the SSE stream
     }
     if head != "api" {
         return cx.err(404, "not_found", "no such path");
