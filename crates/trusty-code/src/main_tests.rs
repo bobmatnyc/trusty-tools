@@ -141,6 +141,8 @@ fn run_task_help_states_the_limits_of_micro_mode() {
         "ask a service outside the sandbox",
         "check its config and hooks before you run git there",
         "Build output must go inside the project",
+        "may not be `/`, the home directory or a directory above it",
+        "also refused when the home directory cannot be determined",
         "permissions, ownership, attributes or timestamps",
         "kernel 6.2",
         "no trusty-mpm guard",

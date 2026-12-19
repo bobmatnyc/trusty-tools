@@ -9,7 +9,7 @@
 //! and the stored conversation are the ones normal mode has.
 //! Test: `task::micro_tests`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -21,7 +21,9 @@ use crate::mode::HarnessMode;
 use crate::permissions::config::{RuleBody, RuleDecision};
 use crate::provider::resolve_deadline_secs;
 use crate::run_task::delegate_bash_timeout;
-use crate::task::TaskRunParams;
+use crate::session::SessionRegistry;
+use crate::task::result_capture::finish_with_failure;
+use crate::task::{TaskRunParams, micro_root};
 use crate::tools::{BASH_TOOL_NAME, SandboxError, SandboxedBashTool, ToolExecutor, ToolRegistry};
 
 /// The turn cap of a micro run that sets none.
@@ -32,6 +34,19 @@ const DEFAULT_MAX_TURNS: u32 = 40;
 pub(super) enum MicroError {
     #[error("micro mode needs a project: its shell may write only there")]
     NoProject,
+    #[error("micro mode refuses the project {}: it is the root of the file system", .0.display())]
+    FileSystemRoot(PathBuf),
+    #[error(
+        "micro mode refuses the project {}: it is the home directory {} or holds it",
+        .root.display(),
+        .home.display()
+    )]
+    HoldsHome { root: PathBuf, home: PathBuf },
+    #[error(
+        "micro mode cannot determine the home directory, so it cannot tell whether the project \
+         holds it: {0}"
+    )]
+    UnknownHome(String),
     #[error("micro mode cannot load the agent: {0}")]
     Agent(#[from] ResolveAgentError),
     #[error("micro mode gives an agent only `bash`, which `{agent}` may not use")]
@@ -69,6 +84,27 @@ pub(super) async fn check_request(
     prepare(root, &agent, None).await.map(|_| ())
 }
 
+/// End a micro run whose work root [`micro_root::check`] refuses; `false` lets
+/// the run go on.
+///
+/// Why: a run starts by reading every file of its work root, and that must not
+/// happen for `/` or a home directory.
+/// Test: `a_run_started_on_a_root_that_holds_home_never_calls_the_model`.
+pub(super) async fn refuse_root(
+    registry: &SessionRegistry,
+    params: &TaskRunParams,
+    work_root: &Path,
+) -> bool {
+    if params.mode != HarnessMode::Micro {
+        return false;
+    }
+    let Err(e) = micro_root::check(work_root) else {
+        return false;
+    };
+    finish_with_failure(registry, &params.session_id, &e.to_string()).await;
+    true
+}
+
 /// The prompt and tool of this run when it is a micro run, `None` otherwise.
 ///
 /// Test: `a_micro_run_has_bash_only_and_ends_on_a_plain_reply`.
@@ -94,10 +130,12 @@ pub(super) fn default_max_turns(mode: HarnessMode) -> Option<u32> {
 
 /// The prompt and the one tool of a micro run in `work_root`.
 ///
-/// What: refuses an agent micro mode cannot honour, then builds the sandbox and
-/// runs an empty command in it, because the platform can refuse a sandbox only
-/// when a command starts.
+/// What: refuses an agent micro mode cannot honour and a work root that is `/` or
+/// holds the home directory. Then it builds the sandbox and runs an empty command
+/// in it, because the platform can refuse a sandbox only when a command starts.
 /// Test: `an_agent_micro_mode_cannot_honour_is_refused`,
+/// `task_run_refuses_a_project_that_holds_the_home_directory`,
+/// `task_run_refuses_the_root_of_the_file_system`,
 /// `a_sandbox_that_cannot_be_set_up_fails_the_run`,
 /// `micro_bash_cannot_write_outside_the_project`.
 async fn prepare(
@@ -106,6 +144,7 @@ async fn prepare(
     deadline_secs: Option<u64>,
 ) -> Result<MicroRun, MicroError> {
     check_agent(agent)?;
+    micro_root::check(work_root)?;
     let timeout = delegate_bash_timeout(resolve_deadline_secs(deadline_secs));
     let bash = SandboxedBashTool::new(work_root, timeout)?;
     // Opened before any command runs, so no command chooses what it names.

@@ -250,8 +250,10 @@ enum Command {
         /// `micro` (#13775) runs AGENT alone with a short prompt and one tool,
         /// `bash`, in a sandbox that can write only in the project and in one
         /// temp directory per run. AGENT must have `bash` and no permission
-        /// rule for another tool. The sandbox limits file writes only. The
-        /// shell can read any file the user can read, credentials included,
+        /// rule for another tool. The project may not be `/`, the home
+        /// directory or a directory above it. The run is also refused when the
+        /// home directory cannot be determined. The sandbox limits file writes
+        /// only. The shell can read any file the user can read, credentials included,
         /// and can use the network. A command can ask a service outside the
         /// sandbox to write for it. It can also change the project's `.git`:
         /// check its config and hooks before you run git there. Build output

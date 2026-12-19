@@ -7,7 +7,7 @@
 //! Test: each function is its own test case.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -781,6 +781,196 @@ async fn task_run_refuses_what_micro_mode_cannot_honour() {
         assert!(message.contains(reason), "{message}");
     }
     assert!(registry.list().is_empty(), "a session was started");
+}
+
+/// Set in a test process that [`child_home`] started.
+const CHILD_ENV: &str = "TCODE_TEST_MICRO_HOME_CHILD";
+
+/// Runs `test` again in a child process whose `HOME` is `home` below a new temp
+/// directory, and requires that it passed; returns `None` then. In the child it
+/// returns that `HOME`.
+///
+/// Why: the variable belongs to the whole process, so changing it here would
+/// reach other tests. The directory holds `up/home/project` and a plain `file`.
+fn child_home(test: &str, home: &str) -> Option<PathBuf> {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        return std::env::var_os("HOME").map(PathBuf::from);
+    }
+    let owner = tempfile::tempdir().expect("temp dir");
+    let base = owner.path().canonicalize().expect("resolve the temp dir");
+    std::fs::create_dir_all(base.join("up/home/project")).expect("create a home");
+    std::fs::write(base.join("file"), "").expect("write a file");
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", &format!("task::micro_tests::{test}")])
+        .env(CHILD_ENV, "1")
+        .env("HOME", base.join(home))
+        .output()
+        .expect("run the child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "child test failed: {stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    None
+}
+
+/// Spellings of the directories that hold `home`, which is `<base>/up/home`:
+/// itself, the two above it, and links to them.
+fn roots_holding(home: &Path) -> Vec<PathBuf> {
+    let up = home.parent().expect("a directory above home");
+    let base = up.parent().expect("a directory above that");
+    let (home_link, up_link) = (base.join("home-link"), base.join("up-link"));
+    std::os::unix::fs::symlink(home, &home_link).expect("link to home");
+    std::os::unix::fs::symlink(up, &up_link).expect("link above home");
+    let mut roots = vec![
+        home.to_path_buf(),
+        up.to_path_buf(),
+        base.to_path_buf(),
+        home_link,
+        up_link,
+        home.join("project/.."),
+        PathBuf::from(format!("{}/", home.display())),
+    ];
+    // Another spelling of home only where case does not matter, as on a default
+    // macOS volume.
+    let shouted = up.join("HOME");
+    if shouted.is_dir() {
+        roots.push(shouted);
+    }
+    roots
+}
+
+/// `task.run` refuses a project that is the home directory or holds it, however
+/// it is spelled. Without a session there is no run, so no model call.
+#[tokio::test]
+async fn task_run_refuses_a_project_that_holds_the_home_directory() {
+    let test = "task_run_refuses_a_project_that_holds_the_home_directory";
+    let Some(home) = child_home(test, "up/home") else {
+        return;
+    };
+    let _env = TaskRunEnv::new(None).await;
+    let mut setup = Setup::new(PLAIN_CARD);
+    let registry = Arc::new(SessionRegistry::new());
+    let refuses = |refused: Value, root: &Path| {
+        let root = root.display();
+        assert_eq!(refused["error"]["code"], -32003, "{root}: {refused}");
+        let message = refused["error"]["message"].to_string();
+        for part in ["micro mode", "home directory"] {
+            assert!(message.contains(part), "{root}: {message}");
+        }
+        assert!(registry.list().is_empty(), "{root}: a session was started");
+    };
+    for root in roots_holding(&home) {
+        let params = json!({"mode": "micro", "project": root});
+        refuses(task_run(&setup, &registry, params).await, &root);
+    }
+
+    // The daemon's own project, with none in the request.
+    setup.binding = ProjectBinding::resolve(Some(home.clone())).expect("bind home");
+    let refused = task_run(&setup, &registry, json!({"mode": "micro"})).await;
+    refuses(refused, &home);
+}
+
+/// `task.run` refuses the root of the file system, wherever home is. Without a
+/// session there is no run, so no model call.
+#[tokio::test]
+async fn task_run_refuses_the_root_of_the_file_system() {
+    let _env = TaskRunEnv::new(None).await;
+    let setup = Setup::new(PLAIN_CARD);
+    let registry = Arc::new(SessionRegistry::new());
+    let link = setup.outside.join("link");
+    std::os::unix::fs::symlink("/", &link).expect("link to the root");
+    for root in [Path::new("/"), Path::new("/usr/.."), link.as_path()] {
+        let params = json!({"mode": "micro", "project": root});
+        let refused = task_run(&setup, &registry, params).await;
+        assert_eq!(refused["error"]["code"], -32003, "{refused}");
+        let message = refused["error"]["message"].to_string();
+        assert!(message.contains("root of the file system"), "{message}");
+        assert!(registry.list().is_empty(), "a session was started");
+    }
+}
+
+/// The run itself refuses the same roots, as they are spelled, before the model
+/// is called.
+#[tokio::test]
+async fn a_run_started_on_a_root_that_holds_home_never_calls_the_model() {
+    let test = "a_run_started_on_a_root_that_holds_home_never_calls_the_model";
+    let Some(home) = child_home(test, "up/home") else {
+        return;
+    };
+    let mut setup = Setup::new(PLAIN_CARD);
+    let mut cases: Vec<(PathBuf, &str)> = roots_holding(&home)
+        .into_iter()
+        .map(|root| (root, "home directory"))
+        .collect();
+    // Last: a run that is not refused reads every file of its root.
+    cases.push((PathBuf::from("/"), "root of the file system"));
+    for (root, reason) in cases {
+        setup.binding = ProjectBinding::Directory(root.clone());
+        let llm = Script::new(vec![say("done")]);
+        let session = setup.run(&llm, micro(), |_| ()).await;
+        let root = root.display();
+        assert_eq!(llm.requests().len(), 0, "{root}: the model was called");
+        let failure = failure(&session);
+        assert!(failure.contains("micro mode"), "{root}: {failure}");
+        assert!(failure.contains(reason), "{root}: {failure}");
+    }
+}
+
+/// When `HOME` does not resolve, nobody can tell what the project holds, so an
+/// ordinary project is refused too, by `task.run` and by the run itself.
+#[tokio::test]
+async fn an_unknown_home_directory_refuses_every_micro_run() {
+    let test = "an_unknown_home_directory_refuses_every_micro_run";
+    // Below a plain file, so nothing can create it.
+    if child_home(test, "file/home").is_none() {
+        return;
+    }
+    let _env = TaskRunEnv::new(None).await;
+    let setup = Setup::new(PLAIN_CARD);
+
+    let llm = Script::new(vec![say("done")]);
+    let session = setup.run(&llm, micro(), |_| ()).await;
+    assert_eq!(llm.requests().len(), 0, "the model was called");
+    let failure = failure(&session);
+    assert!(
+        failure.contains("cannot determine the home directory"),
+        "{failure}"
+    );
+
+    let registry = Arc::new(SessionRegistry::new());
+    let refused = task_run(&setup, &registry, json!({"mode": "micro"})).await;
+    assert_eq!(refused["error"]["code"], -32003, "{refused}");
+    let message = refused["error"]["message"].to_string();
+    assert!(
+        message.contains("cannot determine the home directory"),
+        "{message}"
+    );
+    assert!(registry.list().is_empty(), "a session was started");
+}
+
+/// Control: a project below home runs, also beside a link to home, and another
+/// mode still runs in home itself.
+#[tokio::test]
+async fn a_project_below_home_still_runs() {
+    let test = "a_project_below_home_still_runs";
+    let Some(home) = child_home(test, "up/home") else {
+        return;
+    };
+    let project = home.join("project");
+    std::os::unix::fs::symlink(&home, project.join("home")).expect("link to home");
+    let mut setup = Setup::new(PLAIN_CARD);
+    setup.binding = ProjectBinding::Directory(project.clone());
+    let llm = Script::new(vec![bash("echo made > made.txt"), say("done")]);
+    let session = setup.run(&llm, micro(), |_| ()).await;
+    assert_eq!(session.status, SessionStatus::Finished, "{session:?}");
+    assert!(project.join("made.txt").exists(), "bash ran");
+
+    setup.binding = ProjectBinding::Directory(home);
+    let llm = Script::new(vec![say("done")]);
+    let session = setup.run(&llm, HarnessMode::DailyDriver, |_| ()).await;
+    assert_eq!(session.status, SessionStatus::Finished, "{session:?}");
 }
 
 /// A second request that names no project stays on the session's own project,

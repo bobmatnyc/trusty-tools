@@ -753,6 +753,61 @@ async fn micro_is_refused_when_its_sandbox_cannot_be_set_up() {
     assert!(model.hits().await > 0);
 }
 
+/// A project that is the home directory, or holds it, would make the whole home
+/// directory writable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_that_holds_the_home_directory_is_refused() {
+    let fx = Fixture::new();
+    let model = Model::done().await;
+    let home = fx.base.join("home");
+    let below = home.join("project");
+    std::fs::create_dir(&below).expect("create a project below home");
+    let link = fx.base.join("home-link");
+    std::os::unix::fs::symlink(&home, &link).expect("symlink");
+    let daemon = serve(&fx, &model, &[("HOME", text(&home))]).await;
+
+    // `/` is last: a run that is not refused reads every file of its root.
+    for (project, reason) in [
+        (text(&home), "home directory"),
+        (text(&link), "home directory"),
+        (text(&fx.base), "home directory"),
+        ("/", "root of the file system"),
+    ] {
+        let message = refused(&daemon, json!({ "mode": "micro", "project": project })).await;
+        assert!(message.contains(reason), "{project}: {message}");
+        assert_eq!(model.hits().await, 0, "{project}");
+    }
+    let sessions = daemon.call(3, "session.list", json!({})).await;
+    assert_eq!(sessions["result"]["sessions"], json!([]), "{sessions}");
+
+    // Controls: a project below home, and home itself in another mode.
+    finish(&daemon, json!({ "mode": "micro", "project": text(&below) })).await;
+    assert_eq!(model.hits().await, 1);
+    finish(&daemon, json!({ "project": text(&home) })).await;
+    assert!(model.hits().await > 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_line_refuses_a_project_that_holds_the_home_directory() {
+    let fx = Fixture::new();
+    let model = Model::done().await;
+    // The project is home, then the directory above it.
+    for home in [fx.project.clone(), fx.in_project("src")] {
+        let env = [("HOME", text(&home))];
+        let output = run_task(&fx, &model, &["--mode", "micro"], &env);
+        assert!(!output.status.success(), "{}", stdout(&output));
+        let message = stderr(&output);
+        for part in ["micro mode", "home directory"] {
+            assert!(message.contains(part), "no {part}: {message}");
+        }
+        assert_eq!(model.hits().await, 0);
+    }
+    // Control: with home elsewhere the same project runs.
+    let output = run_task(&fx, &model, &["--mode", "micro"], &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(model.hits().await, 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_micro_request_outranks_the_project_settings() {
     let fx = Fixture::new();
