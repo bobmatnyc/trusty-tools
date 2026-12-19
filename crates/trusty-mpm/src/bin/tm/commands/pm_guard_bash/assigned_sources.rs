@@ -28,6 +28,8 @@
 //! A destination with a literal directory before the expansion keeps the
 //! #12419 judgment. #13016: a bare `$NAME` resolves only when its whole name
 //! does and every assigned shorter name does; `$C_` is not lifted by `C`.
+//! A name whose first assignment appends (`S+=x`) starts with an inherited
+//! value and is refused (`assigned_append.rs`).
 //! #13020: a second reading records a source only for an assignment in
 //! command position, outside quotes and comments (`assigned_words.rs`), and
 //! refuses a name the command expands before its first assignment as
@@ -49,7 +51,7 @@
 //! `pm_guard_home_rebind_13068_tests.rs`,
 //! `pm_guard_differential_13068_tests.rs`.
 
-use super::{AnchorWrite, Assigned, MAX_DEPTH, home, is_shell_name, literal_value, words};
+use super::{AnchorWrite, Assigned, MAX_DEPTH, append, home, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
 
@@ -70,6 +72,8 @@ pub(super) struct Kinds {
     input: bool,
     /// #13020: expanded before the command first assigns it.
     late: bool,
+    /// Its first assignment appends, so it starts with an inherited value.
+    pub(super) append_first: bool,
 }
 
 /// Why a destination cannot be resolved; the text completes "`<token>` …".
@@ -87,6 +91,8 @@ enum Unresolved {
     Unbraced,
     /// #13020: expanded before the command assigns it.
     Late,
+    /// First assigned with `+=`, so it starts with an inherited value.
+    Appended,
     /// #13068: `~` after the command binds `HOME`.
     HomeBound,
 }
@@ -110,6 +116,7 @@ impl Unresolved {
                 "expands `HOME`, which this command binds (an assignment, `read`, `printf -v`, \
                  `unset` or `${HOME:=…}`), so the guard models no value for it"
             }
+            Self::Appended => "is first assigned with `+=` in this command",
             Self::Unbraced => {
                 "is not assigned in this command; to end a shorter name before more letters, \
                  brace it (`\"${S}_bak\"`, not `\"$S\"_bak`)"
@@ -221,6 +228,7 @@ impl Assigned {
         } else {
             Vec::new()
         };
+        self.mark_first_appends(text, &found);
         let mut seen: Vec<&str> = Vec::new();
         for assignment in &found {
             self.add_source(assignment.name, assignment.value, assignment.append);
@@ -365,6 +373,9 @@ impl Assigned {
         // #13020: before its first assignment the name is inherited.
         if kinds.late {
             return fail(Unresolved::Late);
+        }
+        if kinds.append_first {
+            return fail(Unresolved::Appended);
         }
         if kinds.opaque {
             return fail(Unresolved::Opaque);
@@ -593,7 +604,11 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
                 .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0))),
         };
         if let Some((token, why)) = unresolved {
-            return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
+            let what = format!("`{token}` in `{word}`");
+            return Some(match why {
+                Unresolved::Appended => reason(&what, &append::why(&token)),
+                why => reason(&what, why.why()),
+            });
         }
     }
     // #13068: a `~` destination in a shell text that binds `HOME`.

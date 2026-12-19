@@ -52,17 +52,32 @@ const DECLARERS: [&str; 5] = ["export", "local", "declare", "typeset", "readonly
 /// inside substitution bodies included.
 pub(super) fn assignments(text: &str) -> Vec<Assignment<'_>> {
     let mut out = Vec::new();
-    lex(text, 0, text.len(), &mut out);
+    lex(text, 0, text.len(), &mut out, &mut Vec::new());
     out.sort_by_key(|a| a.at);
     out
 }
 
-/// Lex `text[from..to]`, pushing each assignment onto `out`.
-fn lex<'a>(text: &'a str, from: usize, to: usize, out: &mut Vec<Assignment<'a>>) {
+/// Each `for NAME` head in command position, with the name's byte offset.
+pub(super) fn loop_names(text: &str) -> Vec<(&str, usize)> {
+    let mut loops = Vec::new();
+    lex(text, 0, text.len(), &mut Vec::new(), &mut loops);
+    loops
+}
+
+/// Lex `text[from..to]`, pushing each assignment onto `out` and each `for`
+/// name onto `loops`.
+fn lex<'a>(
+    text: &'a str,
+    from: usize,
+    to: usize,
+    out: &mut Vec<Assignment<'a>>,
+    loops: &mut Vec<(&'a str, usize)>,
+) {
     let bytes = text.as_bytes();
     let (mut i, mut command, mut declarer, mut target) = (from, true, false, false);
     // #13020 fix round: options of `time`, `command` and `builtin`.
     let mut prefix = false;
+    let mut head = false;
     while i < to {
         match bytes[i] {
             b' ' | b'\t' => i += 1,
@@ -73,6 +88,7 @@ fn lex<'a>(text: &'a str, from: usize, to: usize, out: &mut Vec<Assignment<'a>>)
             }
             b';' | b'&' | b'|' | b'(' | b')' | b'\n' => {
                 (command, declarer, target, prefix) = (true, false, false, false);
+                head = false;
                 i += 1;
             }
             _ => {
@@ -81,12 +97,16 @@ fn lex<'a>(text: &'a str, from: usize, to: usize, out: &mut Vec<Assignment<'a>>)
                     return;
                 };
                 for (start, stop) in bodies {
-                    lex(text, start, stop, out);
+                    lex(text, start, stop, out, loops);
                 }
                 let word = &text[i..end];
                 let at = i;
                 i = end;
                 if std::mem::take(&mut target) {
+                    continue;
+                }
+                if std::mem::take(&mut head) {
+                    loops.push((word, at));
                     continue;
                 }
                 if let Some(rest) = redirect_rest(word) {
@@ -119,6 +139,7 @@ fn lex<'a>(text: &'a str, from: usize, to: usize, out: &mut Vec<Assignment<'a>>)
                     prefix = true;
                     continue;
                 }
+                head = command && word == "for";
                 declarer = command && DECLARERS.contains(&word);
                 command = false;
             }

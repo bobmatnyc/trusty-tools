@@ -115,7 +115,8 @@ impl Assigned {
     /// lexer reads still yields its words. A word counts when it is
     /// `NAME=value` or `NAME+=value` after any leading `(` or `{`; `export`,
     /// `local` and `declare` leave the assignment its own word. `+=` adds the
-    /// value appended to each value already seen. The string a `sh -c`,
+    /// value appended to each value already seen (`assigned_append.rs` when
+    /// there is none). The string a `sh -c`,
     /// `bash -c`, `eval` or `xargs` wrapper runs is read the same way, up to
     /// [`MAX_SUBSTITUTION_DEPTH`] wrappers deep, as the write readers reach its
     /// writes (#13033); they refuse a command nested deeper.
@@ -130,7 +131,10 @@ impl Assigned {
         // default `mktemp` lands, and a `PATH` it sets decides which runs.
         assigned.finish_mktemp();
         // #13020 ruling (b): every base reading stays a reading.
-        let base = Self::of_base(command);
+        let mut base = Self::of_base(command);
+        if !assigned.unframed {
+            base.clear_append_marks();
+        }
         for (name, values) in &base.values {
             for value in values {
                 push_assigned(&mut assigned.values, name, value.clone(), false);
@@ -187,6 +191,9 @@ impl Assigned {
         let inners_only: Vec<&String> = inners.iter().map(|(inner, _)| inner).collect();
         for line in text.lines() {
             let words = line_words(line);
+            if self.base_mode {
+                self.mark_line_appends(&words);
+            }
             // #12322: a wrapper's string is read below, not as one assignment.
             for word in words
                 .iter()
@@ -385,8 +392,9 @@ impl Assigned {
     ///
     /// What: a redirect target is unquoted first ([`dequote`]). A copy's
     /// destination is read, and each name it receives is read too, as the
-    /// name it takes inside a directory ([`reading_name`], #13016). A `cd`
-    /// and an edit tool's literal path take no reading. #13033: `Err` when
+    /// name it takes inside a directory ([`reading_name`], #13016). An edit
+    /// tool's literal path takes no reading; a `cd` target's are kept in the
+    /// same write ([`read_writes`]). #13033: `Err` when
     /// the copy's entries pass [`MAX_COPY_ENTRIES`], before they are built.
     /// Test: `a_copy_builds_a_bounded_number_of_entries_13033`.
     pub(crate) fn write_readings(
@@ -435,7 +443,9 @@ impl Assigned {
                     })
                     .collect()
             }
-            AnchorWrite::DirChange(_) | AnchorWrite::Literal(_) => Vec::new(),
+            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir(_) | AnchorWrite::Literal(_) => {
+                Vec::new()
+            }
         })
     }
 }
@@ -471,7 +481,8 @@ fn read_writes(
     writes: Vec<AnchorWrite>,
     arguments: bool,
 ) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
-    if !writes.iter().any(carries_a_variable) {
+    // A command that only moves writes nothing to read.
+    if !writes.iter().any(carries_a_variable) || writes.iter().all(AnchorWrite::moves_only) {
         return Ok(writes);
     }
     let mut assigned = Assigned::of(command);
@@ -487,7 +498,12 @@ fn read_writes(
         return Ok(writes);
     }
     let mut out = Vec::with_capacity(writes.len());
-    for write in writes {
+    for mut write in writes {
+        if let AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir(dirs) = &mut write {
+            for dir in dirs.clone() {
+                dirs.extend(assigned.readings(&dir)?);
+            }
+        }
         let extra = assigned.write_readings(&write)?;
         out.push(write);
         out.extend(extra);
@@ -551,7 +567,10 @@ fn carries(write: &AnchorWrite, text: &str) -> bool {
         AnchorWrite::Into { dest, names, .. } => {
             dest.contains(text) || names.iter().any(|n| n.contains(text))
         }
-        AnchorWrite::DirChange(_) | AnchorWrite::Literal(_) => false,
+        AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir(dirs) => {
+            dirs.iter().any(|w| w.contains(text))
+        }
+        AnchorWrite::Literal(_) => false,
     }
 }
 
@@ -575,7 +594,8 @@ fn reading_name(reading: String, parents: bool) -> String {
 }
 
 /// Add `value` to `name`'s slot in `map`, or, with `append`, add it to each
-/// value already there. #13033: a slot stops at [`MAX_VALUES`], where every
+/// value already there, or keep [`append::first_value`] when there is none.
+/// #13033: a slot stops at [`MAX_VALUES`], where every
 /// word that reads `name` is refused.
 /// Test: `a_name_keeps_a_bounded_number_of_values_13033`,
 /// `the_value_limit_is_exact_13033`.
@@ -584,7 +604,9 @@ fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: Str
     if slot.len() >= MAX_VALUES {
         return;
     }
-    let new: Vec<String> = if append {
+    let new: Vec<String> = if append && slot.is_empty() {
+        vec![append::first_value(name, value)]
+    } else if append {
         slot.iter().map(|v| format!("{v}{value}")).collect()
     } else {
         vec![value]
@@ -644,6 +666,10 @@ mod home;
 // #12322: the source of each assigned name, and the unresolved-destination rule.
 #[path = "assigned_sources.rs"]
 mod sources;
+
+// #12322: a name whose first assignment appends to an inherited value.
+#[path = "assigned_append.rs"]
+mod append;
 
 // #13020: the assignments a command makes in command position.
 #[path = "assigned_words.rs"]
