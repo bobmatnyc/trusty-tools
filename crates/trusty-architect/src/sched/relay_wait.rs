@@ -214,7 +214,7 @@ mod tests {
             ("python3 scripts/fleet-poll.py --once".to_owned(), true),
             (format!("python3 {o}/fleet-poll.py"), false),
             ("python3 /gone/scripts/fleet-poll.py".to_owned(), false),
-            (format!("python3 {m}/fleet-poll-ledger.py"), false),
+            (format!("python3 {m}/my-fleet-poll.py"), false),
             (format!("vim {m}/fleet-poll.py"), false),
         ] {
             assert_eq!(is_poller(&command, &mine), want, "{command}");
