@@ -139,9 +139,11 @@ pub fn render_event_line(envelope: &SessionEventEnvelope) -> String {
 /// `turns`) renders a single explanatory line rather than an empty string.
 /// Test: `tests::render_transcript_human_lists_turns_and_totals`,
 /// `tests::render_transcript_human_handles_never_run_session`,
+/// `tests::render_transcript_human_shows_a_run_without_a_reply`,
 /// `tests::render_transcript_human_shows_unknown_totals`.
 pub fn render_transcript_human(record: &TranscriptRecord) -> String {
-    if record.turns.is_empty() {
+    // #13793: a micro run whose every call failed has no turn either.
+    if record.turns.is_empty() && !record.tokens_unknown {
         return format!(
             "session {} has not run a task yet (no transcript)",
             record.session_id
@@ -452,6 +454,7 @@ mod tests {
             usage: TokenUsage::new(10, 5, 0, 0),
             cost_usd: Some(0.01),
             tokens_unknown: false,
+            uncertain_calls: 0,
             mode: Some(crate::mode::HarnessMode::DailyDriver),
             compaction_events: 0,
             goals: vec![],
@@ -506,6 +509,7 @@ mod tests {
             usage: TokenUsage::default(),
             cost_usd: None,
             tokens_unknown: false,
+            uncertain_calls: 0,
             mode: None,
             compaction_events: 0,
             goals: vec![],
