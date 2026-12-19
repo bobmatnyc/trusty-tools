@@ -36,6 +36,7 @@ use crate::dashboard::store::py::PyStore;
 use crate::il::json::{Json, obj};
 use crate::poller::Config;
 use crate::pyjson_load::{PyInt, PyValue};
+use crate::questions::ExactTarget;
 use crate::sched::Layout;
 use crate::sched::cutover::{Mode, read_mode};
 use crate::tasks::track::drive_io::{DashWrite, atomic_write, dumps, read_state};
@@ -150,8 +151,10 @@ struct LivePorts<'p> {
 
 impl CuePorts for LivePorts<'_> {
     fn idle(&mut self, session: &str) -> bool {
-        let target = format!("={session}:");
-        match self.tmux.run(&["capture-pane", "-t", &target, "-p", "-e"]) {
+        // #13643: one exact-target spelling, shared with every other site.
+        let target = ExactTarget::active_window(session);
+        let args = ["capture-pane", "-t", target.as_target(), "-p", "-e"];
+        match self.tmux.run(&args) {
             Ok(capture) => idle_pane(&capture),
             Err(e) => {
                 self.logged

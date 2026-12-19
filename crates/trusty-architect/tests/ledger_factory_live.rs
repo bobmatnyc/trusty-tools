@@ -393,6 +393,29 @@ fn factory_live_tmux_reads_gate_the_send() -> TestResult {
     Ok(())
 }
 
+/// #13643: the idle probe of a dotted session reads `=<s>:`, so tmux 3.7 does
+/// not take `=pm-x.y` for pane `y` of `pm-x`; the relay gets the plain name.
+#[test]
+fn factory_live_targets_a_dotted_session_exactly_13643() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    world(root, "")?;
+    put_item(root, "T05", "pm-x.y")?;
+    let (relay, tmux) = (Relay::default(), tmux());
+    let got = step(root, &relay, &tmux, NOW)?;
+    let calls = tmux.calls();
+    let probes: Vec<&Vec<String>> = calls.iter().filter(|c| c[0] == "capture-pane").collect();
+    assert_eq!(
+        probes,
+        [&["capture-pane", "-t", "=pm-x.y:", "-p", "-e"]],
+        "{got:?}"
+    );
+    let sent = relay.calls.borrow();
+    let names: Vec<&str> = sent.iter().map(|(argv, ..)| argv[2].as_str()).collect();
+    assert_eq!(names, ["pm-x.y"], "{got:?}");
+    Ok(())
+}
+
 /// An inbox a rollback's lock does not cover sends nothing.
 #[test]
 fn factory_live_refuses_an_inbox_outside_the_root() -> TestResult {
