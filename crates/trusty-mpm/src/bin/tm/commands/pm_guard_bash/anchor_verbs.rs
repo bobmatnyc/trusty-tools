@@ -69,8 +69,13 @@ pub(crate) enum AnchorWrite {
     /// (`xargs cp -t DIR`).
     IntoUnnamed(String),
     /// A `cd`, `pushd` or `popd`: relative paths no longer name the hook cwd.
-    /// #12419: the directory it moves to, when its operand names one.
-    DirChange(Option<String>),
+    /// #12419: the directory it moves to, at each spelling the command gives
+    /// its operand; empty when the command does not show it.
+    DirChange(Vec<String>),
+    /// The directory option of a wrapper (`env -C DIR`, `sudo -D DIR`), read as
+    /// [`Self::DirChange`] is: its program's relative paths start there, the
+    /// shell's own do not.
+    ProgramDir(Vec<String>),
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
     Delete(String),
@@ -116,6 +121,11 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
 }
 
 impl AnchorWrite {
+    /// Whether this writes nothing and only names a directory.
+    pub(crate) fn moves_only(&self) -> bool {
+        matches!(self, Self::DirChange(_) | Self::ProgramDir(_))
+    }
+
     /// [`anchor_writes`] as the presence, taint and question-table rules
     /// read `command` (#13033): a script argument a `for` name takes is a reading too.
     /// Test: `an_unread_destination_needs_a_grant_13033`.
@@ -147,7 +157,10 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
     };
     let args = operands(&argv[at + 1..]);
     match verb {
-        Verb::Cd => out.push(AnchorWrite::DirChange(cd_target(&argv[at], &args))),
+        Verb::Cd => {
+            let target = cd_target(&argv[at], &args);
+            out.push(AnchorWrite::DirChange(target.into_iter().collect()));
+        }
         Verb::Rm => out.extend(delete_operands(&args).map(AnchorWrite::Delete)),
         // #8433: each operand is written; `-s`'s value is read as one too.
         Verb::Truncate => out.extend(delete_operands(&args).map(AnchorWrite::File)),

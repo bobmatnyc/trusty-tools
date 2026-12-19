@@ -40,7 +40,9 @@
 //! fences the `twin/` tree only, not every write. The caller reads stdin before
 //! the bypass variables, so neither one decides an unreadable payload: #13758
 //! allows and logs it in a stamped PM or agent session, and denies it otherwise.
-//! Limit: after a `cd`, a relative path cannot be placed, so `cd X && cp Y .`
+//! A literal relative write is judged in each directory a `cd`, `env -C` or
+//! `sudo -D` spells as well (`pm_guard_trust_anchor_work_dir.rs`).
+//! Limit: after a `cd`, a relative path has no one base, so `cd X && cp Y .`
 //! is denied for every session but the Architect's main thread: `.` could be
 //! `~/.trusty-mpm`, and the guard does not evaluate the `cd`. Spell the
 //! destination as an absolute path instead.
@@ -290,13 +292,7 @@ fn call_writes(
     }
     let command = tool_input?.get("command")?.as_str()?;
     match anchor_writes(command) {
-        Ok(writes)
-            if writes
-                .iter()
-                .all(|w| matches!(w, AnchorWrite::DirChange(_))) =>
-        {
-            None
-        }
+        Ok(writes) if writes.iter().all(AnchorWrite::moves_only) => None,
         other => Some(other),
     }
 }
@@ -305,8 +301,7 @@ fn call_writes(
 ///
 /// What: an unknown home ([`unknown_home_reason`]), an unplaceable write, or
 /// a config location that does not resolve deny outright; otherwise the first
-/// write [`Anchors::judge`] denies. A `cd` anywhere in the command makes every
-/// relative path unplaceable. #13033: `plain_only` is [`Anchors::plain_only`].
+/// write [`judge_writes`] denies in any directory the command spells. #13033: `plain_only` is [`Anchors::plain_only`].
 /// Test: `an_unknown_home_denies_every_write`, `an_unplaceable_write_is_denied`,
 /// `an_unlocatable_anchor_denies_every_write`.
 fn decide(
@@ -332,29 +327,9 @@ fn decide(
     anchors.command = command.map(str::to_owned);
     anchors.plain_only = plain_only;
     // #12419 fix round: a spelled working directory that is an anchor directory.
-    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
-    judge_writes(&anchors, &writes, cwd, home)
-}
-
-/// The first of `writes` that `anchors` denies; a `cd` anywhere in the
-/// command makes every relative path unplaceable.
-fn judge_writes(
-    anchors: &Anchors,
-    writes: &[AnchorWrite],
-    cwd: Option<&Path>,
-    home: &Path,
-) -> Option<String> {
-    let base = if writes
-        .iter()
-        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
-    {
-        None
-    } else {
-        cwd
-    };
-    writes
-        .iter()
-        .find_map(|write| anchors.judge(write, base, home))
+    let dirs = WorkDirs::of(&writes, cwd, home);
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&dirs, home);
+    judge_writes(&anchors, &writes, &dirs, home)
 }
 
 /// Every normal path component of `paths`: the names an unplaceable
@@ -524,7 +499,7 @@ impl Anchors {
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
-            AnchorWrite::DirChange(_) => None,
+            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir(_) => None,
         }
     }
 
@@ -759,6 +734,11 @@ mod names;
 #[path = "pm_guard_trust_anchor_pattern.rs"]
 mod pattern;
 
+// #12419: the directories a relative write can land in.
+#[path = "pm_guard_trust_anchor_work_dir.rs"]
+mod work_dir;
+use work_dir::{WorkDirs, judge_writes};
+
 // #12322: the deny text for an unplaceable target names the token it skipped.
 #[path = "pm_guard_trust_anchor_unknown.rs"]
 mod unknown;
@@ -790,6 +770,14 @@ mod lift_tests;
 #[cfg(test)]
 #[path = "pm_guard_assigned_dest_tests.rs"]
 mod assigned_dest_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_assigned_append_tests.rs"]
+mod assigned_append_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_work_dir_tests.rs"]
+mod work_dir_tests;
 
 #[cfg(test)]
 #[path = "pm_guard_differential_13020_tests.rs"]

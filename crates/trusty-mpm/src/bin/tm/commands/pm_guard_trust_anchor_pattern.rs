@@ -25,13 +25,13 @@
 //! Test: `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
 //! `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::egress::{CLAUDE_DIR, SETTINGS_NAMES, literal_parent, name_could_be, pattern_at};
 use super::names::{Tok, could_name_table, tokens};
 use super::{
-    AnchorWrite, Anchors, Placed, Resolved, anchor_reason, has_shell_pattern, place, resolve,
-    starts_with_ci, unresolvable_reason,
+    Anchors, Placed, Resolved, anchor_reason, has_shell_pattern, place, resolve, starts_with_ci,
+    unresolvable_reason,
 };
 
 impl Anchors {
@@ -125,52 +125,11 @@ impl Anchors {
 }
 
 impl Anchors {
-    /// Whether a directory the command's relative words land in is an anchor
-    /// directory (#12419 fix round).
-    ///
-    /// Why: `cd ~/.trusty-mpm && sed -i … $f`, or `echo x > $f` run from that
-    /// directory, spells where `$f` lands; only a variable that holds an
-    /// anchor path is the carve-out.
-    /// What: the hook `cwd`, then each `cd`/`pushd` target in order, each
-    /// placed against the one before. One that resolves to a directory
-    /// [`Self::is_anchor_dir`] names, or that does not resolve, is `true`. A
-    /// target the command does not show (`cd $D`, `cd -`) adds nothing.
-    /// Test: `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
-    pub(super) fn work_dir_is_anchor(
-        &self,
-        writes: &[AnchorWrite],
-        cwd: Option<&Path>,
-        home: &Path,
-    ) -> bool {
-        let mut dirs: Vec<PathBuf> = cwd.map(Path::to_path_buf).into_iter().collect();
-        let mut at = cwd.map(Path::to_path_buf);
-        for write in writes {
-            if let AnchorWrite::DirChange(target) = write {
-                at =
-                    target
-                        .as_deref()
-                        .and_then(|dir| match place(dir, at.as_deref(), home, true) {
-                            Placed::At(path) => Some(path),
-                            Placed::Unknown => None,
-                        });
-                dirs.extend(at.clone());
-            }
-        }
-        let home = match resolve(home) {
-            Resolved::Path(home) => home,
-            Resolved::Unresolvable => home.to_path_buf(),
-        };
-        dirs.iter().any(|dir| match resolve(dir) {
-            Resolved::Path(dir) => self.is_anchor_dir(&dir, &home),
-            Resolved::Unresolvable => true,
-        })
-    }
-
     /// Whether the resolved `dir` is an anchor directory: an anchor or a
     /// directory above one, inside a fenced tree, at or under a directory
     /// that holds an anchor (the home itself excepted, which only counts as a
     /// directory above one), or a `.claude` directory.
-    fn is_anchor_dir(&self, dir: &Path, home: &Path) -> bool {
+    pub(super) fn is_anchor_dir(&self, dir: &Path, home: &Path) -> bool {
         let above = self.guarded.iter().any(|g| starts_with_ci(g, dir));
         let fenced = self.fence.iter().any(|f| starts_with_ci(dir, f));
         let under = self
