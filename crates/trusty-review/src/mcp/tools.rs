@@ -102,13 +102,14 @@ pub fn tool_descriptors() -> Value {
                     "reviewer_model": {
                         "type": "string",
                         "description": "Override the reviewer model slug. \
-                                       Use a `bedrock/<id>` prefix to force AWS Bedrock, \
-                                       `openrouter/<id>` for OpenRouter. \
-                                       Default: us.anthropic.claude-sonnet-5-5 on Bedrock.",
+                                       Use `openrouter/<id>` for OpenRouter. A model that runs \
+                                       on AWS Bedrock (`bedrock/<id>` or `us.<id>`) is refused \
+                                       unless the server is configured for Bedrock. \
+                                       Default: the server's configured reviewer model.",
                         "examples": [
+                            "openrouter/openai/gpt-5.4-mini-20260317",
                             "bedrock/us.anthropic.claude-sonnet-4-6",
-                            "bedrock/us.anthropic.claude-haiku-4-5",
-                            "openrouter/openai/gpt-5.4-mini-20260317"
+                            "bedrock/us.anthropic.claude-haiku-4-5"
                         ]
                     },
                     // #9192: optional PR context, all off by default.
