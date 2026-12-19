@@ -249,7 +249,8 @@ impl<'a> ScriptSteps<'a> {
         line
     }
 
-    /// Why the clock file could not be written, when it could not (#12301).
+    /// Why the clock file could not be written and what that stops, when it
+    /// could not (#12301).
     pub(in crate::poller) fn clock_fault(&self) -> Option<String> {
         self.clocks().fault().map(str::to_owned)
     }
@@ -341,16 +342,24 @@ impl<'a> ScriptSteps<'a> {
             return log;
         }
         drop(clocks);
+        let mut failed: Vec<&str> = Vec::new();
         for d in due {
             let mut args = d.args.to_vec();
-            if sweep && d.script == "il_dashboard_sync.py" {
+            let sweeps = sweep && d.script == "il_dashboard_sync.py";
+            if sweeps {
                 args.push("--pm-sweep");
             }
             let argv = self.argv(true, d.script, &args);
             if let Err(e) = self.runner.spawn_detached(&argv, None) {
                 log.push(format!("{} ERROR {e}", d.name));
+                failed.push(d.name);
+                if sweeps {
+                    failed.push(IL_PM_SWEEP);
+                }
             }
         }
+        // #12301: a script that did not start must not wait out its period.
+        self.clocks().release(&failed);
         log
     }
 }

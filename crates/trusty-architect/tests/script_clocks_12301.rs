@@ -34,10 +34,14 @@ const ALL: [&str; 5] = [
 ];
 
 /// Records every child; the ledger shim exits 1, any other child exits 0.
+/// The spawn of the script named `fail` is refused; with `block`, a directory
+/// then takes the place of that file, which moves to `<stem>.kept`.
 #[derive(Default)]
 struct Fake {
     spawned: RefCell<Vec<String>>,
     shim_runs: RefCell<usize>,
+    fail: Option<&'static str>,
+    block: Option<PathBuf>,
 }
 
 /// `<script>.py <args>` of one argv.
@@ -53,8 +57,17 @@ fn script_of(argv: &[String]) -> String {
 
 impl Subprocess for Fake {
     fn spawn_detached(&self, argv: &[String], _: Option<&Path>) -> io::Result<u32> {
-        self.spawned.borrow_mut().push(script_of(argv));
-        Ok(1)
+        let script = script_of(argv);
+        let refused = self.fail.is_some_and(|f| script.starts_with(f));
+        self.spawned.borrow_mut().push(script);
+        if !refused {
+            return Ok(1);
+        }
+        if let Some(file) = &self.block {
+            fs::rename(file, file.with_extension("kept"))?;
+            fs::create_dir(file)?;
+        }
+        Err(io::Error::other("spawn refused"))
     }
     fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
         let shim = argv.iter().any(|a| a.ends_with(SHIM));
@@ -74,10 +87,19 @@ fn once(env: &Env, at: f64) -> TestResult<(Vec<String>, usize)> {
 }
 
 fn run(env: &Env, cfg: &Config, at: f64, dry_run: bool) -> TestResult<(Vec<String>, usize)> {
-    let fake = Fake::default();
+    run_with(env, cfg, &Fake::default(), at, dry_run)
+}
+
+fn run_with(
+    env: &Env,
+    cfg: &Config,
+    fake: &Fake,
+    at: f64,
+    dry_run: bool,
+) -> TestResult<(Vec<String>, usize)> {
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
     let clock = FakeClock::new(T0 + at);
-    let steps = ScriptSteps::new(&fake, cfg);
+    let steps = ScriptSteps::new(fake, cfg);
     let runner = Runner {
         steps: Some(&steps),
         config: cfg,
@@ -183,6 +205,59 @@ fn unwritable_clocks_start_no_timed_script_and_alert() -> TestResult {
     Ok(())
 }
 
+/// Error arm: a script whose spawn fails is due again in the next process, 60 s
+/// or 20 s later, and only that one; the retry then keeps its cadence. Red on
+/// 3eedd33d75: the failed start stayed recorded, so it waited out its period.
+#[test]
+fn a_failed_start_is_due_again_in_the_next_process() -> TestResult {
+    let [ingest, progress, il] = EACH_MINUTE;
+    let il_sweep = "il_dashboard_sync.py --pm-sweep";
+    let cases: [(&'static str, f64, &[&str]); 4] = [
+        ("track_gh.py", 60.0, &[ingest, progress, il, "track_gh.py"]),
+        ("track_gh.py", 20.0, &["track_gh.py"]),
+        (il, 60.0, &[ingest, progress, il_sweep]),
+        (il, 20.0, &[il_sweep]),
+    ];
+    for (fail, at, want) in cases {
+        let env = env()?;
+        let fake = Fake {
+            fail: Some(fail),
+            ..Fake::default()
+        };
+        assert_eq!(run_with(&env, &env.config, &fake, 0.0, false)?.0, ALL);
+        assert!(env.log().contains("ERROR spawn refused"), "{}", env.log());
+        assert_eq!(once(&env, at)?.0, want, "{fail} at {at}");
+        assert_eq!(once(&env, at + 60.0)?.0, EACH_MINUTE, "{fail} after {at}");
+        assert!(!env.alerts_raw().contains("\"script_clocks\""));
+    }
+    Ok(())
+}
+
+/// Error arm: the spawn fails and the clock file can no longer be written. The
+/// `script_clocks:write` alert names the script; the saved starts still hold
+/// in the next process, where the alert clears.
+#[test]
+fn an_unsaved_release_raises_the_write_alert() -> TestResult {
+    let env = env()?;
+    let file = clock_file(&env);
+    let fake = Fake {
+        fail: Some("track_gh.py"),
+        block: Some(file.clone()),
+        ..Fake::default()
+    };
+    assert_eq!(run_with(&env, &env.config, &fake, 0.0, false)?.0, ALL);
+    assert!(push_entry(&env, "script_clocks:write").is_some());
+    let why = "clocks not saved, so the failed start of track_gh is not tried again";
+    assert!(env.log().contains(why), "{}", env.log());
+    assert!(env.alerts_raw().contains(why), "{}", env.alerts_raw());
+
+    fs::remove_dir(&file)?;
+    fs::rename(file.with_extension("kept"), &file)?;
+    assert_eq!(once(&env, 60.0)?.0, EACH_MINUTE);
+    assert!(push_entry(&env, "script_clocks:write").is_none());
+    Ok(())
+}
+
 /// A start later than now (the clock moved back) does not block its script.
 #[test]
 fn a_start_in_the_future_does_not_block_a_script() -> TestResult {
@@ -214,7 +289,7 @@ fn a_skipped_shim_keeps_its_failure_open_across_processes() -> TestResult {
 }
 
 /// A shadow run, a dry run, a shadow dry run and the loop write no clock file
-/// and leave a live one as it is.
+/// and leave a live one as it is. In the loop a failed start keeps its clock.
 #[test]
 fn only_a_live_single_run_touches_the_clock_file() -> TestResult {
     let env = env()?;
@@ -229,7 +304,10 @@ fn only_a_live_single_run_touches_the_clock_file() -> TestResult {
     hands_off()?;
     assert!(clock_files(env.root())?.is_empty());
 
-    let fake = Fake::default();
+    let fake = Fake {
+        fail: Some("track_gh.py"),
+        ..Fake::default()
+    };
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
     let clock = FakeClock::new(T0);
     let steps = ScriptSteps::new(&fake, &env.config);

@@ -7,9 +7,11 @@
 //! last failures. By default they live in memory, as the loops keep them.
 //! [`ScriptClocks::open`] ties them to a file: a start is then saved before
 //! the script runs, and a start that cannot be saved does not happen and
-//! leaves a [`ScriptClocks::fault`]. A missing or broken file reads as "never
-//! ran"; a start later than now is dropped (the clock moved back). Only
-//! `Runner::run_single` opens the file, live and under `poll.lock`.
+//! leaves a [`ScriptClocks::fault`]. A script whose spawn then failed is due
+//! again in the next process ([`ScriptClocks::release`]). A missing or broken
+//! file reads as "never ran"; a start later than now is dropped (the clock
+//! moved back). Only `Runner::run_single` opens the file, live and under
+//! `poll.lock`.
 //! Test: `tests/script_clocks_12301.rs`.
 
 use std::collections::BTreeMap;
@@ -89,7 +91,28 @@ impl ScriptClocks {
         for name in names {
             next.last.insert((*name).to_owned(), now);
         }
-        self.store(next)
+        self.store(next, "the timed steps did not start")
+    }
+
+    /// Takes back the claims of `names`, whose spawn failed, so the next
+    /// process starts them again; the other claims stay. Clocks in memory keep
+    /// the claims, as the prototype's loop does. A save that fails leaves a
+    /// [`Self::fault`].
+    /// Test: `a_failed_start_is_due_again_in_the_next_process`,
+    /// `an_unsaved_release_raises_the_write_alert`.
+    pub(super) fn release(&mut self, names: &[&str]) {
+        if names.is_empty() || self.file.is_none() {
+            return;
+        }
+        let mut next = self.book.clone();
+        for name in names {
+            next.last.remove(*name);
+        }
+        let effect = format!(
+            "the failed start of {} is not tried again before its next period",
+            names.join(", ")
+        );
+        self.store(next, &effect);
     }
 
     /// The ledger shim's failures from its last run.
@@ -102,21 +125,26 @@ impl ScriptClocks {
         if self.book.shim_failing != failing {
             let mut next = self.book.clone();
             next.shim_failing = failing.to_vec();
-            self.store(next);
+            self.store(next, "the ledger step's failures were not kept");
         }
     }
 
-    /// Why the last save failed, when one did.
+    /// The first save that failed and its effect, when one did.
     pub(super) fn fault(&self) -> Option<&str> {
         self.fault.as_deref()
     }
 
-    /// Saves `next` (when there is a file), then keeps it.
-    fn store(&mut self, next: Book) -> bool {
+    /// Saves `next` (when there is a file), then keeps it. A failed save is
+    /// the fault, with its `effect`.
+    fn store(&mut self, next: Book, effect: &str) -> bool {
         if let Some(file) = &self.file
             && let Err(why) = save(file, &next)
         {
-            self.fault = Some(why);
+            // #12301: the first one stays; the ledger step's failed claim,
+            // later in the cycle, must not hide an unsaved release.
+            if self.fault.is_none() {
+                self.fault = Some(format!("clocks not saved, so {effect}: {why}"));
+            }
             return false;
         }
         self.book = next;
