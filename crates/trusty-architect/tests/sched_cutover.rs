@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use sched_support::*;
+use trusty_architect::SystemClock;
 use trusty_architect::sched::SchedError;
 use trusty_architect::sched::cutover::{Mode, Ops, Thresholds, cutover, read_mode, rollback};
 use trusty_architect::sched::daemon::{STALE_AFTER_S, write_alive};
@@ -225,13 +226,14 @@ fn rollback_flips_to_shadow_then_starts_the_supervisor() {
     let l = layout(dir.path());
     let ops = FakeOps::default();
     let now = parity_pass::seed(&l, 3).unwrap();
+    put_default_registry(dir.path()).unwrap();
     cutover(&l, &ops, &th(3), now).unwrap();
-    let msg = rollback(&l, &ops, now + 60).unwrap();
+    let msg = rollback(&l, &ops, now + 60, &l.registry(), &SystemClock).unwrap();
     assert!(msg.starts_with("shadow:"), "{msg}");
     assert_eq!(ops.calls(), ["stop", "start"]);
     assert_eq!(read_mode(&l).unwrap(), Mode::Shadow);
     // Idempotent: again ensures the supervisor runs (the script is itself idempotent).
-    rollback(&l, &ops, now + 120).unwrap();
+    rollback(&l, &ops, now + 120, &l.registry(), &SystemClock).unwrap();
     assert_eq!(ops.calls(), ["stop", "start", "start"]);
     assert_eq!(read_mode(&l).unwrap(), Mode::Shadow);
     // A failed start leaves the mode on shadow and says so.
@@ -239,7 +241,7 @@ fn rollback_flips_to_shadow_then_starts_the_supervisor() {
         fail_start: true,
         ..FakeOps::default()
     };
-    let e = rollback(&l, &bad, now + 180).unwrap_err();
+    let e = rollback(&l, &bad, now + 180, &l.registry(), &SystemClock).unwrap_err();
     assert!(e.to_string().contains("mode is shadow") && e.to_string().contains("script failed"));
     assert_eq!(read_mode(&l).unwrap(), Mode::Shadow);
 }
