@@ -102,3 +102,43 @@ fn shipped_runtime_selftest_without_a_checkout_exits_1() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("no Architect checkout"), "{err}");
 }
+
+// #12087: 3.51 and 3.54 print these for one fault (3.53.4 prints the first two as 3.54 does);
+// the operator reads SQLite's own message, as from Python's `sqlite3.Error`.
+#[test]
+fn both_sqlite3_wordings_give_the_same_failure_line() {
+    let arg = "in 9th command line argument:";
+    let co = setup();
+    let root = co.path();
+    std::fs::create_dir_all(root.join("local/cache")).expect("dirs");
+    std::fs::write(root.join("local/cache/tasks.db"), "").expect("db");
+    for (old, new, want) in [
+        (
+            "Error: in prepare, file is not a database (26)".to_owned(),
+            format!("Parse error {arg} file is not a database (26)"),
+            "file is not a database",
+        ),
+        (
+            "Error: in prepare, no such table: events".to_owned(),
+            format!("Parse error {arg} no such table: events"),
+            "no such table: events",
+        ),
+        (
+            "Error: stepping, disk I/O error (10)".to_owned(),
+            format!("Error {arg} disk I/O error (10)"),
+            "disk I/O error",
+        ),
+    ] {
+        for wording in [old, new] {
+            let stub = format!("#!/bin/sh\necho '{wording}' >&2\nexit 1\n");
+            exec_stub::write_executable(&root.join("stubs/sqlite3"), stub).expect("sqlite3");
+            let out = run_bin(root, root, &["--only", "tasks_db,events"]);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                format!("tasks_db: {want}\nevents: tasks.db events table unreadable: {want}\n"),
+                "{wording}"
+            );
+            assert_eq!(out.status.code(), Some(1), "{wording}");
+        }
+    }
+}

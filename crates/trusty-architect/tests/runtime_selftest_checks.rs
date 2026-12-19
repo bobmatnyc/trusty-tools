@@ -194,11 +194,22 @@ fn the_canary_writes_nothing_without_a_named_root() {
     let out = w.run_with(&["--only", "canary"], &[], closed_port());
     assert_eq!((out.stdout.as_str(), out.code), (line, 1));
     assert_eq!(w.calls(), "", "no child was started");
-    // A full run refuses it too; only the reading checks start children.
+    // A full run refuses it too; only the reading checks start children, and
+    // the one sync among them is a dry run, which writes nothing.
+    w.stub(
+        "sync",
+        "echo \"$*\" >> sync-args; echo 'would_create=0 would_close=0'",
+    );
     let out = w.run_with(&["--no-state"], &[], closed_port());
     assert!(out.stdout.starts_with(line), "{}", out.stdout);
     assert_eq!(out.code, 1);
     assert!(!w.root.join("applied").exists(), "nothing was applied");
+    let syncs = std::fs::read_to_string(w.root.join("sync-args")).expect("the sync ran");
+    let syncs: Vec<&str> = syncs.lines().collect();
+    assert!(
+        syncs.len() == 1 && syncs[0].ends_with(" --dry-run"),
+        "{syncs:?}"
+    );
 }
 
 #[test]

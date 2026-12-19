@@ -9,7 +9,7 @@
 //! failure and writes `inbox/selftest-state.json` through a `.tmp` file and a
 //! rename. A check that raises, or panics, is a failure line, never a pass.
 //! The port starts the script's children as [`Commands`]: the ported `datg`,
-//! `dashboard-db` and `il-dashboard-sync`, and `python3` for the two parts
+//! `dashboard-db` and dashboard sync, and `python3` for the two parts
 //! that stay Python (`ilio.apply_block`, `ledger_spec_check.py`).
 //!
 //! Differences from the script, all stated here:
@@ -119,7 +119,7 @@ pub struct Options<'a> {
     pub http: SocketAddr,
     /// The time bounds.
     pub limits: Limits,
-    /// The ledger's id prefix ([`crate::ilsync::PREFIX`] in the binary).
+    /// The ledger's id prefix; the binary passes the dashboard sync's.
     pub prefix: &'a str,
 }
 
@@ -177,8 +177,11 @@ impl<'a> Cx<'a> {
 /// `Ok(None)` is a pass, `Ok(Some(line))` a failure, `Err` what the check raised.
 type Verdict = Result<Option<String>, Crash>;
 
+/// One check of the running system.
+type Check = fn(&Cx<'_>) -> Verdict;
+
 /// The checks, in the script's order.
-const CHECKS: [(&str, fn(&Cx<'_>) -> Verdict); 10] = [
+const CHECKS: [(&str, Check); 10] = [
     ("canary", canary::check),
     ("http", http::check),
     ("poller", poller::check),

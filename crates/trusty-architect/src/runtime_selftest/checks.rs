@@ -32,15 +32,26 @@ const MCP_AGE_S: f64 = 30.0 * 60.0;
 /// The age at which the newest message is old.
 const MSG_AGE_S: f64 = 15.0 * 60.0;
 
-/// SQLite's own message out of the `sqlite3` command's first error line:
-/// without the shell's `Error: in prepare, `, its `unable to open database
-/// "<path>": ` and its trailing ` (<code>)`. Any other text is kept.
+/// Why: the script prints `sqlite3.Error`, which is SQLite's message alone; the
+/// command adds a label, and its wording changed between 3.51.0 and 3.53.4.
+/// What: SQLite's own message out of the command's first error line: without
+/// `Error: in prepare, ` or `Error: stepping, ` (3.51.0), `Parse error in 9th
+/// command line argument: ` or `Error in 9th command line argument: ` (3.54.1),
+/// `unable to open database "<path>": ` and the trailing ` (<code>)`. Any
+/// other text is kept.
+/// Test: `sqlite_errors_read_as_the_python_module_words_them`,
+/// `both_sqlite3_wordings_give_the_same_failure_line`.
 fn sqlite_text(e: &str) -> String {
-    let Some((_, msg)) = e.split_once("Error: ") else {
+    let first = e.lines().next().unwrap_or_default();
+    let msg = if let Some((_, msg)) = first.split_once("th command line argument: ") {
+        msg
+    } else if let Some((_, msg)) = first.split_once("Error: ") {
+        msg.strip_prefix("in prepare, ")
+            .or_else(|| msg.strip_prefix("stepping, "))
+            .unwrap_or(msg)
+    } else {
         return e.to_owned();
     };
-    let msg = msg.lines().next().unwrap_or_default();
-    let msg = msg.strip_prefix("in prepare, ").unwrap_or(msg);
     let msg = match msg.strip_prefix("unable to open database \"") {
         Some(rest) => rest.split_once("\": ").map_or(msg, |(_, why)| why),
         None => msg,
@@ -231,7 +242,7 @@ pub(super) fn events(cx: &Cx<'_>) -> Verdict {
 pub(super) fn ledger_spec(cx: &Cx<'_>) -> Verdict {
     let script = cx.o.checkout.join("scripts").join("ledger_spec_check.py");
     let cmd = argv(
-        &[cx.o.commands.python.clone()],
+        std::slice::from_ref(&cx.o.commands.python),
         &["-I", &script.to_string_lossy()],
     );
     let r = match run(cx, &cmd, &[], None, cx.o.limits.guards) {
@@ -279,6 +290,19 @@ mod tests {
             (
                 "Error: in prepare, file is not a database (26)",
                 "file is not a database",
+            ),
+            ("Error: stepping, integer overflow", "integer overflow"),
+            (
+                "Parse error in 9th command line argument: no such table: msgs\n  select 1",
+                "no such table: msgs",
+            ),
+            (
+                "Parse error in 9th command line argument: file is not a database (26)",
+                "file is not a database",
+            ),
+            (
+                "Error in 9th command line argument: integer overflow",
+                "integer overflow",
             ),
         ] {
             assert_eq!(sqlite_text(&format!("{shell}{line}")), want);
