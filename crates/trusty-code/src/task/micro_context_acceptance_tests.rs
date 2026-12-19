@@ -443,26 +443,38 @@ async fn an_overflow_leaves_no_tool_result_without_its_call() {
     assert_paired(&requests[2], "after the overflow");
 }
 
-/// A deadline that cuts a command off leaves a turn without its result. The next
-/// run may drop other turns, and then every call still sent has a result.
+/// A deadline that cuts a command off ends the run as deadline_exceeded, with an
+/// error text. The session takes no further run, so no request ever carries the
+/// call that got no result.
 #[tokio::test]
-async fn a_turn_cut_off_by_the_deadline_is_sent_with_a_result() {
+async fn a_run_cut_off_during_a_command_ends_its_session() {
     let chat = Chat::new(PLAIN_CARD);
     // The run's deadline kills the command and its process group.
-    let first = Scripted::replies(vec![turn_of(1, &["echo ALPHA", "sleep 50"])]);
-    let session = chat.run(&first, |p| p.deadline_secs = Some(2)).await;
-    assert_eq!(session.status, SessionStatus::DeadlineExceeded);
+    let first = Scripted::replies(vec![turn_of(1, &["touch started; sleep 50"])]);
+    let session = chat.run(&first, |p| p.deadline_secs = Some(5)).await;
 
-    let second = Scripted::replies(vec![
-        turn_of(2, &["echo BRAVO"]),
-        turn_of(3, &["echo 2 > \"$TMPDIR/drop\""]),
-        say("done"),
-    ]);
-    finished(&chat.run(&second, |_| ()).await, "second run");
+    assert_eq!(
+        session.status,
+        SessionStatus::DeadlineExceeded,
+        "{session:?}"
+    );
+    let started = chat.setup.work.join("started");
+    assert!(started.exists(), "the command did not start");
+    assert_eq!(first.requests().len(), 1, "the command ended by itself");
+    let result = session.result.as_ref().expect("a result");
+    assert_eq!(result.status.as_str(), "deadline_exceeded");
+    let error = result.error.as_deref().unwrap_or_default();
+    assert!(error.contains("timeout of 5s"), "{error:?}");
 
-    let requests = second.requests();
-    assert!(!wire(&requests[2]).contains("BRAVO"), "turn 2 stayed");
-    assert_paired(&requests[2], "after the drop");
+    let second = Scripted::replies(vec![say("done")]);
+    let adapter: Arc<dyn InferenceAdapter> = second.clone();
+    let params = chat.setup.params(&chat.id, micro());
+    let refused = spawn_task_run(Arc::clone(&chat.registry), adapter, params)
+        .expect_err("the session takes no further run");
+    assert_eq!(refused.code, -32003, "{refused:?}");
+    assert!(refused.message.contains("terminal"), "{refused:?}");
+    assert!(!chat.registry.is_executing(&chat.id), "a run was started");
+    assert!(second.requests().is_empty(), "the model was called");
 }
 
 /// One run meets every kind of unusable drop file in turn. Each is refused once,
