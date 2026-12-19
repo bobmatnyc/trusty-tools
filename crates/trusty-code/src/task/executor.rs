@@ -45,7 +45,7 @@ use crate::agents::AgentConfig;
 use crate::agents::skill_refs::user_skill_refs_dir;
 use crate::binding::ProjectBinding;
 use crate::jsonrpc::RpcError;
-use crate::llm::{DebugCaptureSink, InferenceAdapter, wrap_with_debug_capture};
+use crate::llm::{DebugCaptureSink, InferenceAdapter, charge, wrap_with_debug_capture};
 use crate::mode::HarnessMode;
 use crate::project_context::load_project_context;
 use crate::prompt::assemble_system_prompt_for_mode;
@@ -688,9 +688,9 @@ async fn run_and_record(
     let turn_mark = pm_transcript.assistant_text_mark();
 
     let started = std::time::Instant::now();
-    let result = pm_loop
-        .run_with_transcript(&mut pm_transcript, &params.task)
-        .await;
+    let run = pm_loop.run_with_transcript(&mut pm_transcript, &params.task);
+    // #13793: a micro run counts its failed calls that may have been charged.
+    let (result, uncertain) = charge::counting(params.mode == HarnessMode::Micro, run).await;
     // #13775: how full a micro run's context is and how long it took.
     let meter = pm_loop.run_meter(&pm_transcript, started.elapsed());
     // #13775: only the deadline can cut a model call off; a cancel waits for it.
@@ -730,7 +730,7 @@ async fn run_and_record(
     let (usage, cost) = aggregate_usage_per_role(&turns, &pm_model, &engineer_model);
     // #13775: a micro run does not report a total that a call left open.
     if params.mode == HarnessMode::Micro {
-        registry.note_unknown_totals(&session_id, &turns, &pm_model, call_cut_off);
+        registry.note_unknown_totals(&session_id, &turns, &pm_model, call_cut_off, uncertain);
     }
     registry.set_run_outcome(&session_id, turns, usage, Some(cost));
 

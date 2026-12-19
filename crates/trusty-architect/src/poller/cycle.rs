@@ -42,7 +42,8 @@ use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
 use super::cycle_host::{
-    ArchitectPane, account_step, architect_steps, host_off_alert, quota_steps, tailscale_step,
+    ArchitectPane, account_step, architect_steps, host_off_alert, quota_steps, script_clocks_alert,
+    tailscale_step,
 };
 use super::dep_health::{dep_health_step, read_tm_health};
 use super::dry_keys::{pm_intake_line, wall_ms};
@@ -414,6 +415,8 @@ pub fn collect<T: Tmux + ?Sized>(
     failing.extend(rc_failing);
     failing.extend(host_failing);
     failing.extend(host_off_alert(&s, now, &mut log));
+    // #12301: the timed scripts and the ledger step held back this cycle.
+    failing.extend(script_clocks_alert(&s, now, &mut log));
     failing.extend(intake.failing);
     // #11541: self-refresh faults (last run's record, this cycle's reads).
     let sup = &s.config.supervisor;

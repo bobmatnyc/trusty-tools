@@ -18,6 +18,8 @@
 //! gh_limit, svc_probe, id_headroom, the Architect's rc and name) run on the
 //! real machine, through [`HostSteps`]; with no `HOME` they use the passwd
 //! entry's home, and with none at all each cycle raises a `host_steps` alert.
+//! #12301: a live `--once` keeps the script steps' clocks in
+//! `<inbox>/script-clocks.json`, so one process per minute keeps the cadence.
 //! Test: `poll_config_reads_the_shipped_names`,
 //! `run_single_fails_closed_when_tmux_cannot_list_panes` (tests/verbs_poll.rs).
 

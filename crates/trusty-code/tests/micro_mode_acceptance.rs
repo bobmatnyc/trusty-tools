@@ -906,6 +906,102 @@ async fn the_report_shows_an_unknown_figure_as_unknown() {
     assert!(report["usage"]["prompt_tokens"].is_number(), "{report}");
 }
 
+/// A reply whose tokens and cost the provider reports.
+fn priced(message: Value, finish_reason: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "id": "gen-test",
+        "choices": [{ "message": message, "finish_reason": finish_reason }],
+        "usage": {
+            "prompt_tokens": 30, "completion_tokens": 8, "total_tokens": 38, "cost": 0.0125
+        },
+    }))
+}
+
+fn priced_done() -> ResponseTemplate {
+    let message = json!({ "role": "assistant", "content": "done", "tool_calls": [] });
+    priced(message, "stop")
+}
+
+/// #13793: a failed model call may be charged, so the final line and the report
+/// show no known total after one, whether or not a later try succeeds. The
+/// failed call is not counted as a turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_model_call_reads_as_unknown_in_every_output() {
+    type Script = fn(usize) -> ResponseTemplate;
+    let retried: Script = |n| match n {
+        0 => ResponseTemplate::new(503),
+        _ => priced_done(),
+    };
+    // The body ends inside a frame, before any text.
+    let broken: Script = |n| match n {
+        0 => ResponseTemplate::new(200).set_body_raw("data: {\"choices\":", "text/event-stream"),
+        _ => priced_done(),
+    };
+    // The client drops the named field and sends the call again by itself.
+    let rejected: Script = |n| match n {
+        0 => ResponseTemplate::new(400).set_body_json(json!({ "error": {
+            "message": "'temperature' is not supported with this model.",
+        }})),
+        _ => priced_done(),
+    };
+    let failed: Script = |n| match n {
+        0 => {
+            let arguments = json!({ "command": "echo work" }).to_string();
+            let call = json!({
+                "id": "call-0",
+                "type": "function",
+                "function": { "name": "bash", "arguments": arguments },
+            });
+            let message = json!({ "role": "assistant", "content": null, "tool_calls": [call] });
+            priced(message, "tool_calls")
+        }
+        _ => ResponseTemplate::new(503),
+    };
+    for (case, script, hits, status) in [
+        ("retried", retried, 2, "finished"),
+        ("broken stream", broken, 2, "finished"),
+        ("rejected field", rejected, 2, "finished"),
+        ("never succeeds", failed, 4, "failed"),
+    ] {
+        let fx = Fixture::new();
+        let model = Model::new(script).await;
+        let printed = stdout(&run_task(&fx, &model, &["--mode", "micro"], &[]));
+        let line = "usage: 1 turns, unknown prompt / unknown completion tokens, cost unknown";
+        assert!(printed.contains(line), "{case}: no {line:?}: {printed}");
+        assert_eq!(model.hits().await, hits, "{case}");
+
+        let fx = Fixture::new();
+        let model = Model::new(script).await;
+        let report = report(&run_task(&fx, &model, &["--mode", "micro", "--json"], &[]));
+        assert_eq!(report["status"], status, "{case}: {report}");
+        assert_eq!(report["turns"], 1, "{case}: {report}");
+        assert!(report["cost_usd"].is_null(), "{case}: {report}");
+        for count in ["prompt_tokens", "completion_tokens"] {
+            assert!(report["usage"][count].is_null(), "{case}: {report}");
+        }
+        assert_eq!(model.hits().await, hits, "{case}");
+    }
+}
+
+/// Control for #13793: another mode reports the figures of its good calls after
+/// a failed one, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_mode_reports_a_failed_model_call_as_before() {
+    let fx = Fixture::new();
+    let model = Model::new(|n| match n {
+        0 => ResponseTemplate::new(503),
+        _ => priced_done(),
+    })
+    .await;
+    let output = run_task(&fx, &model, &["--mode", "daily-driver", "--json"], &[]);
+    let report = report(&output);
+    let turns = report["turns"].as_u64().expect("a turn count");
+    assert!(turns > 0, "{report}");
+    assert_eq!(report["usage"]["prompt_tokens"], 30 * turns, "{report}");
+    assert!(report["cost_usd"].is_number(), "{report}");
+    assert_eq!(model.hits().await as u64, turns + 1, "{report}");
+}
+
 // ── Rule 5: how a run ends ───────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]

@@ -28,6 +28,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 
 use super::{AgentLoop, AgentLoopError};
+use crate::llm::charge::note_failed_call;
 use crate::llm::{ChatRequest, ChatResponse, ChatStreamEvent, InferenceError, StreamAssembly};
 
 // #2272: three attempts bound transient provider disruption inside one logical
@@ -90,6 +91,8 @@ impl AgentLoop {
     /// working?" unanswerable from the outside — the operator would see a
     /// working, non-streaming tcode and no signal that anything failed. A
     /// retried handshake reopens a STREAM, so that property holds.
+    ///
+    /// (#13793) Each failed attempt is handed to `note_failed_call` once.
     /// Test: `agent_loop::tests::sink_events::*`,
     /// `agent_loop::tests::inference_retry::*`.
     pub(super) async fn chat_turn(
@@ -100,7 +103,7 @@ impl AgentLoop {
         let Some(sink) = self.sink.clone() else {
             let mut attempt = 1;
             loop {
-                match self.llm.chat(request).await {
+                match self.llm.chat(request).await.inspect_err(note_failed_call) {
                     Ok(response) => return Ok(response),
                     Err(error) if error.is_retryable() && attempt < INFERENCE_MAX_ATTEMPTS => {
                         self.wait_before_inference_retry(attempt, &error).await;
@@ -118,7 +121,8 @@ impl AgentLoop {
 
         let mut attempt = 1;
         loop {
-            let mut stream = match self.llm.chat_stream(request).await {
+            let opened = self.llm.chat_stream(request).await;
+            let mut stream = match opened.inspect_err(note_failed_call) {
                 Ok(stream) => stream,
                 Err(error) if error.is_retryable() && attempt < INFERENCE_MAX_ATTEMPTS => {
                     self.wait_before_inference_retry(attempt, &error).await;
@@ -140,7 +144,7 @@ impl AgentLoop {
             let mut retry_error = None;
 
             while let Some(event) = stream.next().await {
-                let event = match event {
+                let event = match event.inspect_err(note_failed_call) {
                     Ok(event) => event,
                     Err(error)
                         if error.is_retryable()

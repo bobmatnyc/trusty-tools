@@ -33,6 +33,8 @@ pub mod ledger_shim;
 // MB1595 window 3: reminders the live poller fired, in a shadow run.
 pub mod live_reminders;
 pub mod notify_macos;
+// #12301: the scripts' cadence clocks, shared by `--once` processes.
+mod script_clocks;
 // df-T7i P1b: the prototype's run_* scripts, started on its cadence.
 pub mod scripts;
 pub mod usage;
