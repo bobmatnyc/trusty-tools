@@ -29,4 +29,7 @@ Fixed
   sentence (`Remember my wifi password is "xyz"`); a cue in another sentence or
   inside the quote does not ask for it. A fence or `>` line still needs the cue
   just before it. `Don't let me forget X` and `I don't want to forget X` save X;
-  `forget X` and `I don't want you to remember X` do not.
+  `forget X` and `I don't want you to remember X` do not. A refusal that leads
+  into X with a colon or a dash (`Don't save this: X`), or points at it from the
+  next clause or sentence (`Don't save this. X`, `X. Forget it.`), saves nothing,
+  unless a later request asks for X.

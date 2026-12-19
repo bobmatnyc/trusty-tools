@@ -9,7 +9,8 @@
 //! What: [`check`] holds a `memory_remember` to one positive fact. Its `text`
 //! must be a verbatim span of the owner's message of THIS turn
 //! ([`AskTurn::current_text`]), compared after one fixed fold ([`fold`]):
-//! whole words, not behind a negator, and not inside a quote, fence or `>`
+//! whole words, not behind a negator or refused by the sentence beside it
+//! ([`refused_beside`]), and not inside a quote, fence or `>`
 //! line unless a save cue outside them leads into it ([`with_asked_data`]).
 //! Labels and the drawers a save replaces go through
 //! [`super::remember_labels`]. A bare yes
@@ -27,11 +28,12 @@ use serde_json::Value;
 use super::live_state::ToolCallRecord;
 use super::owner_turns::{AskTurn, is_approval_word, last_exchange, owner_part};
 use super::remember_labels;
+use super::remember_refusal::refused_beside;
 
 /// Stands in for a quoted, fenced or `>`-quoted region of the owner's text.
-const DATA: char = '\u{FFFC}';
+pub(super) const DATA: char = '\u{FFFC}';
 /// Verbs that ask to save a quoted value later in their own sentence (#13543).
-const CUES: [&str; 9] = [
+pub(super) const CUES: [&str; 9] = [
     "remember", "save", "store", "note", "memorize", "memorise", "keep", "jot", "forget",
 ];
 /// Verbs that ask for a save only within [`LEAD_REACH`] words of the quote, as
@@ -478,7 +480,7 @@ fn lead_cue(before: &str, cues: &[&str], near: &[&str]) -> bool {
 
 /// Whether the word `at` of `words` is one of `cues` and asks for a save: not
 /// behind a negator, and a `forget` only when [`keeps`] holds.
-fn asks(words: &[&str], at: usize, cues: &[&str]) -> bool {
+pub(super) fn asks(words: &[&str], at: usize, cues: &[&str]) -> bool {
     let cue = words.get(at).map(|word| bare(word)).unwrap_or_default();
     let prior = words.get(..at).unwrap_or_default();
     cues.contains(&cue)
@@ -489,7 +491,8 @@ fn asks(words: &[&str], at: usize, cues: &[&str]) -> bool {
         }
 }
 
-/// Whether `hay` holds `span` whole-word and not behind a negator.
+/// Whether `hay` holds `span` whole-word, not behind a negator and not refused
+/// by the clause or sentence beside it ([`refused_beside`]).
 fn usable(hay: &str, span: &str) -> bool {
     hay.match_indices(span).any(|(at, _)| {
         let before = hay.get(..at).unwrap_or_default();
@@ -498,7 +501,7 @@ fn usable(hay: &str, span: &str) -> bool {
             !(before.ends_with(char::is_alphanumeric) && span.starts_with(char::is_alphanumeric));
         let closes =
             !(after.starts_with(char::is_alphanumeric) && span.ends_with(char::is_alphanumeric));
-        opens && closes && !negated(before)
+        opens && closes && !negated(before) && !refused_beside(before, after)
     })
 }
 
@@ -520,21 +523,25 @@ fn negated(before: &str) -> bool {
 }
 
 /// Whether the sentence of a span, with `words` before it, opens with a save
-/// the owner withholds, or a forget, and a colon: `Don't save this: X`.
+/// the owner withholds, or a forget, and a colon or a spaced dash:
+/// `Don't save this: X`, `Forget this - X`.
 ///
 /// What: the last [`CUES`] word of the sentence decides. It withholds the span
-/// when a colon follows it and it does not ask for a save ([`asks`]); a
-/// [`KEEP_VERBS`] word after the colon asks anew. An owner telling what he cannot do (`I can't remember if I told you: X`) withholds
-/// nothing. #13543: a colon ends the walk of [`negated_after`], as it may
-/// follow an unrelated negator (`That's not right: X`).
-/// Test: `super::tests::remember_source_unit_tests::a_withheld_save_or_a_forget_before_a_colon_saves_nothing`.
+/// when such a mark follows it and it does not ask for a save ([`asks`]); a
+/// [`KEEP_VERBS`] word after the mark asks anew. An owner telling what he
+/// cannot do (`I can't remember if I told you: X`) withholds nothing.
+/// #13543: either mark ends the walk of [`negated_after`], as it may follow an
+/// unrelated negator (`That's not right: X`).
+/// Test: `super::tests::remember_source_unit_tests::a_withheld_save_or_a_forget_before_a_colon_saves_nothing`,
+/// `super::tests::remember_source_unit_tests::a_refusal_that_points_at_the_fact_from_beside_it_saves_nothing`.
 fn withheld_before_colon(words: &[&str]) -> bool {
     let mut colon = false;
     for (at, word) in words.iter().enumerate().rev() {
         if ends_sentence(word) {
             return false;
         }
-        colon |= word.ends_with(':');
+        // #13543: a spaced dash leads into the text as a colon does.
+        colon |= word.ends_with(':') || *word == "-";
         let cues: &[&str] = if colon { &CUES } else { &KEEP_VERBS };
         if cues.contains(&bare(word)) {
             let told = matches!(words.get(..at), Some([.., "i", told]) if is_negator(told));
@@ -600,7 +607,7 @@ fn withheld(prior: &[&str]) -> bool {
 }
 
 /// `word` without the punctuation around it.
-fn bare(word: &str) -> &str {
+pub(super) fn bare(word: &str) -> &str {
     word.trim_matches(|c: char| !c.is_alphanumeric())
 }
 

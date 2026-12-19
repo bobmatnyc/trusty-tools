@@ -131,6 +131,7 @@ mod own_hits;
 pub mod memory_write;
 // #13543: where a saved memory's words come from, and its labels.
 mod remember_labels;
+mod remember_refusal;
 mod remember_source;
 // #13152: forget queued per turn; several drawers ask first.
 mod memory_forget;
