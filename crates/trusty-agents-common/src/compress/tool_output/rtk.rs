@@ -380,7 +380,8 @@ pub async fn compress_tool_output_async_with_path(
 /// `RtkBinary` is reported only when a subprocess actually ran and exited
 /// zero, so a resolver that names a missing file yields `NativeFallback`.
 /// Test: `unfiltered_tool_output_with_a_leading_timestamp_stays_raw`,
-/// `unfiltered_long_file_read_skips_the_native_file_filter`,
+/// `unfiltered_long_listing_skips_the_native_list_filter`,
+/// `a_file_read_stays_raw_with_rtk_whatever_its_path`,
 /// `no_rtk_resolver_forces_the_native_chain_on_any_host`,
 /// `a_resolver_naming_a_missing_binary_falls_back_to_native`. `trusty-mpm`'s
 /// `native_fallback_elision_reports_a_matching_non_zero_reduction` is the
@@ -392,7 +393,7 @@ pub async fn compress_tool_output_async_with_path_using(
 ) -> (String, CompressionPath) {
     if rtk_filter_for(tool_name).is_none() {
         // #13811: no named filter, so the output stays raw. The native chain is
-        // skipped too: its file-read filter drops blank, `#` and `//` lines.
+        // skipped too: its `ls` and `cargo clippy` filters drop lines.
         if resolve("rtk").is_some() {
             return (output.to_string(), CompressionPath::NativeFallback);
         }

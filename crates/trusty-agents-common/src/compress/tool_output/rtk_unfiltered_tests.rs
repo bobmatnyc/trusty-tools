@@ -11,10 +11,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use super::{
-    CompressionPath, FILE_READ_LINE_GATE, compress_tool_output,
-    compress_tool_output_async_with_path_using,
-};
+use super::{CompressionPath, compress_tool_output, compress_tool_output_async_with_path_using};
 
 thread_local! {
     /// The shim [`shim_rtk`] names. `RtkResolver` is a plain `fn`, so it cannot
@@ -78,7 +75,16 @@ async fn unfiltered_git_fetch_output_stays_raw() {
 }
 
 #[tokio::test]
-async fn unfiltered_long_file_read_skips_the_native_file_filter() {
+async fn unfiltered_long_listing_skips_the_native_list_filter() {
+    // #13817: `ls` took over from `cat notes.txt`, which has no native filter now.
+    let input = "synthetic-entry\n".repeat(250);
+    // The trap: the native chain drops lines from exactly this input.
+    assert_ne!(compress_tool_output("ls -la", &input), input);
+    assert_stays_raw("ls -la", &input).await;
+}
+
+#[tokio::test]
+async fn a_file_read_stays_raw_with_rtk_whatever_its_path() {
     let mut input = String::new();
     for i in 0..250 {
         match i % 5 {
@@ -88,10 +94,14 @@ async fn unfiltered_long_file_read_skips_the_native_file_filter() {
             _ => input.push_str(&format!("synthetic body line {i}\n")),
         }
     }
-    assert!(input.lines().count() > FILE_READ_LINE_GATE);
-    // The trap: the native chain drops lines from exactly this input.
-    assert_ne!(compress_tool_output("cat notes.txt", &input), input);
-    assert_stays_raw("cat notes.txt", &input).await;
+    for tool in [
+        "cat notes.txt",
+        "cat notes/test.log",
+        "cat cargo-diff.txt",
+        "cat /tmp/gate.txt",
+    ] {
+        assert_stays_raw(tool, &input).await;
+    }
 }
 
 #[tokio::test]

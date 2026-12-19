@@ -112,8 +112,7 @@ fn filter_git_log_passthrough_short() {
 #[test]
 fn filter_file_read_strips_blank_comment_lines() {
     let mut input = String::new();
-    // 50 code lines + 50 comment lines + 50 blank lines = 150
-    // But we need > 200 for dispatch — generate enough.
+    // 120 code lines + 60 comment lines + 60 blank lines.
     for i in 0..120 {
         input.push_str(&format!("let x_{i} = {i};\n"));
     }
@@ -123,7 +122,9 @@ fn filter_file_read_strips_blank_comment_lines() {
     for _ in 0..60 {
         input.push('\n');
     }
-    let out = compress_tool_output("read_file", &input);
+    // #13817: called directly; no tool name reaches this filter any more.
+    assert_eq!(compress_tool_output("read_file", &input), input);
+    let out = filter_file_read(&input);
     assert!(!out.contains("// comment"));
     assert!(out.contains("let x_0"));
     assert!(out.contains("let x_119"));
@@ -851,13 +852,11 @@ fn classify_tool_routes_known_tool_families() {
     assert_eq!(classify_tool("cargo clippy"), Some(ToolFilter::CargoCheck));
     assert_eq!(classify_tool("git diff"), Some(ToolFilter::GitDiff));
     assert_eq!(classify_tool("git log"), Some(ToolFilter::GitLog));
-    // #6986: `cat file.rs` now short-circuits to `None` — a source read is a
-    // passthrough. The FileRead branch still routes for a read verb applied
-    // to something that is not source, which is what this line now pins.
-    assert_eq!(
-        classify_tool("cat /tmp/gate.txt"),
-        Some(ToolFilter::FileRead)
-    );
+    // #13817: was `FileRead`. A file read is raw, captured gate output included.
+    assert_eq!(classify_tool("cat /tmp/gate.txt"), None);
+    // #13817: `read`/`cat` inside an argument no longer wins over the program.
+    assert_eq!(classify_tool("grep thread"), Some(ToolFilter::Grep));
+    assert_eq!(classify_tool("ls category"), Some(ToolFilter::Ls));
     assert_eq!(classify_tool("grep -n foo"), Some(ToolFilter::Grep));
     assert_eq!(classify_tool("rg foo"), Some(ToolFilter::Grep));
     assert_eq!(classify_tool("find ."), Some(ToolFilter::Grep));
@@ -888,14 +887,15 @@ fn classify_tool_returns_none_for_uncovered_tools() {
 
 #[test]
 fn has_filter_for_true_for_covered_tools() {
-    for name in ["cargo test", "git diff", "git log", "grep -n", "ls", "cat"] {
+    for name in ["cargo test", "git diff", "git log", "grep -n", "ls"] {
         assert!(has_filter_for(name), "expected a filter for {name}");
     }
 }
 
 #[test]
 fn has_filter_for_false_for_uncovered_tools() {
-    for name in ["git status", "sed -n", "gh pr", "wc -l", "ssh"] {
+    // #13817: `cat` moved here from the covered list.
+    for name in ["git status", "sed -n", "gh pr", "wc -l", "ssh", "cat"] {
         assert!(!has_filter_for(name), "expected no filter for {name}");
     }
 }
@@ -915,6 +915,8 @@ fn has_filter_for_agrees_with_classify_tool() {
         "git diff",
         "git log",
         "read",
+        "cat /tmp/gate.txt",
+        "locate notes",
         "grep",
         "ls",
         "git status",
@@ -974,10 +976,10 @@ fn cat_of_a_rust_test_file_survives_compression_byte_for_byte() {
 #[test]
 fn cat_of_a_rust_module_keeps_its_doc_comments() {
     // The second symptom in #6986: `cat …/mod.rs` cleared the `test`/`cargo`
-    // substring branches, reached `FileRead`, and `filter_file_read` dropped
+    // substring branches, reached `FileRead` (gone in #13817), and `filter_file_read` dropped
     // every `//`-prefixed line — the doc comments were the point of the read.
     let src = rust_source_fixture(120);
-    assert!(src.lines().count() > FILE_READ_LINE_GATE);
+    assert!(src.lines().count() > 200, "long enough for the old filter");
     let out = compress_tool_output("cat crates/trusty-agents/src/ticketing/gh_cli/mod.rs", &src);
     assert!(
         out.contains("/// Why: item 0"),
@@ -1017,6 +1019,22 @@ fn classify_tool_passes_through_source_reads() {
 }
 
 #[test]
+fn classify_tool_passes_through_every_file_read() {
+    // #13817: every read verb, each with a path word that names a filter.
+    for verb in ["cat", "bat", "head", "tail", "nl", "less", "more", "sed"] {
+        for path in ["notes/test.log", "cargo-diff.txt", "git.log", "checks.out"] {
+            let name = format!("{verb} {path}");
+            assert_eq!(classify_tool(&name), None, "{name}");
+            assert!(!has_filter_for(&name), "{name}");
+        }
+    }
+    assert_eq!(classify_tool("/bin/CAT -n /tmp/gate.txt"), None);
+    // The same words outside a file read still choose their filter.
+    assert_eq!(classify_tool("git diff test"), Some(ToolFilter::TestRunner));
+    assert_eq!(classify_tool("diff a.txt"), Some(ToolFilter::GitDiff));
+}
+
+#[test]
 fn is_source_file_read_matches_the_reported_shapes() {
     assert!(is_source_file_read("cat crates/x/src/tests.rs"));
     assert!(is_source_file_read("head -50 crates/x/src/mod.rs"));
@@ -1040,7 +1058,7 @@ fn is_source_file_read_requires_a_read_verb() {
 #[test]
 fn is_source_file_read_ignores_gate_capture_extensions() {
     // `<gate> > /tmp/gate.txt` is this project's documented capture pattern,
-    // so reading one back is genuine gate output and stays compressible.
+    // so reading one back is not a SOURCE read. #13817: it is raw all the same.
     for name in [
         "cat /tmp/gate.txt",
         "cat /tmp/cargo-test.log",
@@ -1048,6 +1066,7 @@ fn is_source_file_read_ignores_gate_capture_extensions() {
         "cat .zshrc",
     ] {
         assert!(!is_source_file_read(name), "{name}");
+        assert_eq!(classify_tool(name), None, "{name}");
     }
 }
 
