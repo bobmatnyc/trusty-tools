@@ -163,6 +163,10 @@ impl Layout {
     pub fn lock(&self) -> PathBuf {
         self.meta("sched.lock")
     }
+    /// `inbox/poll.lock`, held by a running live poller (#12301).
+    pub fn poll_lock(&self) -> PathBuf {
+        self.root.join("inbox/poll.lock")
+    }
     /// `local/meta/cutover.json`, the mode marker.
     pub fn cutover(&self) -> PathBuf {
         self.meta("cutover.json")

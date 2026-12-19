@@ -63,7 +63,7 @@ use super::self_ctx_alerts::self_ctx_alerts;
 use super::self_refresh::self_refresh_fault_alerts;
 use super::slack::PushSender;
 use super::state::PollState;
-// #12301 wire-3: the Rust ledger steps, then the Python remainder.
+// #12301 wire-3: the ten ledger steps, in Rust.
 use super::steps::ledger_cycle::ledger_step;
 use super::steps::live_reminders::shadow_reminder_step;
 use super::steps::scripts::ScriptSteps;
@@ -326,7 +326,6 @@ pub fn collect<T: Tmux + ?Sized>(
     laps.lap("scripts");
     let mut shim_failing = Vec::new();
     if let Some(steps) = s.steps.filter(|_| !s.dry_run || s.config.shadow) {
-        // #12301 wire-3: the ported steps in Rust, the rest in fleet-poll-ledger.py.
         // #12301 wire-3c: `exited_step` lists panes over this cycle's tmux.
         let shim = ledger_step(steps, s.config, now, s.tmux);
         candidates.extend(shim.alerts);

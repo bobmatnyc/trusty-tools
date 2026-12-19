@@ -7,10 +7,10 @@
 //! What: slice 1 ports [`usage`] (sampling and `usage` alerts, run by the
 //! cycle) and [`notify_macos`] (the notification for `architect_*` alerts,
 //! run after the alerts are written). df-T7i P1b adds [`scripts`]; #11540
-//! adds [`ledger_shim`].
+//! adds [`ledger_shim`]; #12301 runs its ten steps in Rust ([`ledger_cycle`]).
 //! Test: see each module.
 
-// #12301 wire-3: the cycle's ledger step: the Rust steps, then the Python remainder.
+// #12301 wire-3: the cycle's ledger step, all ten steps in Rust.
 pub mod ledger_cycle;
 // #12301 wire-3c: morning_brief and dream, in Rust.
 pub mod ledger_daily;
@@ -20,6 +20,8 @@ pub mod ledger_dash;
 pub mod ledger_exited;
 // #12301 wire-3c: factory_overdue as the shadow-only, compute-only tap.
 pub mod ledger_factory;
+// #12301 wire-3f: factory_overdue live, the one step that types a cue.
+pub mod ledger_factory_live;
 // #12301 wire-3d: a shadow cycle's live reads for the per-step parity.
 pub mod ledger_probe;
 // #12301 wire-3c: the per-step and tap lines a shadow cycle logs.
@@ -28,7 +30,7 @@ pub mod ledger_trace;
 pub mod ledger_fleet;
 // #12301: the port of fleet-poll-ledger.py; wire-3 runs it from `ledger_cycle`.
 pub mod ledger_run;
-// #11540: the ledger-bound steps, a Python shim run every 60 s.
+// #11540: the ledger step's cadence, state keys and result.
 pub mod ledger_shim;
 // MB1595 window 3: reminders the live poller fired, in a shadow run.
 pub mod live_reminders;

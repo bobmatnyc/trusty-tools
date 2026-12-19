@@ -2,7 +2,7 @@
 //!
 //! Why: until the poller flip (#12293) the live factory step is Python's. A
 //! shadow cycle needs the Rust answer to compare with it, through a path
-//! that cannot write; the live Rust step is `steps::ledger_factory_live`.
+//! that cannot write; the live Rust step is `poller::steps::ledger_factory_live`.
 //! What: [`compute`] runs the factory check with `write` false (it plans
 //! no store update), builds the one batched `factory_overdue` alert as the
 //! wrapper does (display `[dashboard]: factory overdue: <detail>`), and the
@@ -34,6 +34,16 @@ pub struct OverdueOut {
     pub overdue: Vec<(String, String, String)>,
 }
 
+/// The one batched `factory_overdue` alert of the check's `rows`, as the
+/// wrapper builds it; `None` when nothing is overdue.
+// #12301 wire-3f: shared with the live step.
+pub fn overdue_alert(rows: &[(String, String, String)], now: f64) -> Option<Alert> {
+    let (fp, detail) = overdue_alert_parts(rows)?;
+    let mut a = alert("factory_overdue", &fp, &detail, "", "", now);
+    a.display = format!("[dashboard]: factory overdue: {detail}");
+    Some(a)
+}
+
 /// Why: the shadow tap's whole factory step, with no writer in reach.
 /// What: see the module docs; `items` and `sessions` are the store's
 /// collections, `inbox` the poller's inbox.
@@ -50,12 +60,10 @@ pub fn compute(
     rig: &FactoryRig,
 ) -> Result<OverdueOut, String> {
     let found = factory::check(now, items, sessions, inbox, rig, false)?;
-    let mut out = OverdueOut::default();
-    if let Some((fp, detail)) = overdue_alert_parts(&found.overdue) {
-        let mut a = alert("factory_overdue", &fp, &detail, "", "", now);
-        a.display = format!("[dashboard]: factory overdue: {detail}");
-        out.alerts.push(a);
-    }
+    let mut out = OverdueOut {
+        alerts: overdue_alert(&found.overdue, now).into_iter().collect(),
+        ..OverdueOut::default()
+    };
     let dir = inbox.join("factory-actions");
     for (id, session, _) in &found.overdue {
         let f = items
