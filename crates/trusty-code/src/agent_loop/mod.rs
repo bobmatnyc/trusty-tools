@@ -1060,7 +1060,7 @@ impl AgentLoop {
             HarnessMode::Parity => self.registry.schemas(),
             // P1B hooks in here: a deferred/metadata-only schema set. Full
             // schemas until then (#2059 M1 scope).
-            HarnessMode::DailyDriver => self.registry.schemas(),
+            HarnessMode::DailyDriver | HarnessMode::Micro => self.registry.schemas(),
         };
         schemas
             .into_iter()

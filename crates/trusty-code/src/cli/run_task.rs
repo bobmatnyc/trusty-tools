@@ -20,7 +20,7 @@
 //! contract (a single JSON document on stdout). #8155: that snapshot also
 //! carries the run's `transcript`, `turns`, `usage` and `cost_usd`. `--mode` (#2059) is passed
 //! straight through as `task.run`'s own `mode` param — this function does
-//! NOT resolve or validate it; the daemon's `crate::mode::resolve_mode`
+//! NOT resolve or validate it; the daemon's `crate::mode::resolve_run_mode`
 //! (highest to lowest: `TRUSTY_CODE_MODE` > this param >
 //! `.claude/settings.json` > default) is the single source of truth, and
 //! the resolved value is printed back (human line and `--json` output both
@@ -46,7 +46,7 @@ use super::tcode_exe;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// `tcode run-task <AGENT> <TASK> [--project P] [--json] [--engineer-model M]
-/// [--mode daily-driver|parity] [--timeout-seconds N] [--no-delegate]`.
+/// [--mode daily-driver|parity|micro] [--timeout-seconds N] [--no-delegate]`.
 ///
 /// Why/What: see module docs. Returns the process exit code the caller
 /// should use (mirrors the legacy path's `ExitCode` contract via

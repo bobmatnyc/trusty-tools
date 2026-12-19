@@ -24,7 +24,34 @@
 use std::path::Path;
 
 use crate::run_task::diff::{Snapshot, capture_snapshot, diff_snapshots};
-use crate::session::{SessionStatus, TaskResult, TaskResultStatus};
+use crate::session::{SessionRegistry, SessionStatus, TaskResult, TaskResultStatus};
+
+/// Record a diagnostic log line and transition the session to `Failed`.
+///
+/// Why: a PM-config load failure happens before any loop runs, so there is
+/// no transcript/usage to persist — just the terminal state and a reason an
+/// operator (or a future `session.get_transcript`) can see.
+///
+/// #4351: also records a refless `Failed` `TaskResult` carrying `message`, so
+/// a caller reading `session.status` gets the same shaped answer here as it
+/// does from a run that actually executed. No turn ran, so there is nothing on
+/// disk to point at — every ref stays `None` rather than being guessed.
+pub(super) async fn finish_with_failure(
+    registry: &SessionRegistry,
+    session_id: &str,
+    message: &str,
+) {
+    let _ = registry.record_log(session_id, "error", message);
+    registry.set_task_result(
+        session_id,
+        TaskResult::new(TaskResultStatus::Failed).with_summary(Some(message.to_string())),
+    );
+    registry
+        .durable_end_run(session_id, SessionStatus::Failed)
+        .await; // #12518
+    let _ = registry.finish(session_id, SessionStatus::Failed);
+    registry.finish_execution(session_id);
+}
 
 /// Fold a finished run's terminal status and on-disk footprint into a
 /// [`TaskResult`].
