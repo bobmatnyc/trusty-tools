@@ -1451,7 +1451,14 @@ jobs:
       - name: cargo test --workspace --no-run (build phase)
         if: needs.changes.outputs.docs_only != 'true'
         timeout-minutes: 30
-        run: cargo test --workspace --exclude trusty-code-gui --no-run
+        run: |
+          # #13742: temporary measurement, remove once the runner loss is explained.
+          # Logs memory, swap, disk and the top process every 15 s; never affects the build.
+          s() { echo "[build-sampler #13742] $(date -u +%T) $(free -m | awk '/^Mem:/{u=$3;a=$7} /^Swap:/{w=$3} END{printf "used=%sMB avail=%sMB swap=%sMB",u,a,w}') disk_free=$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}')MB top=$(ps -eo rss=,comm= --sort=-rss | awk 'NR==1{r=$1;$1="";printf "%s %dMB",substr($0,2),r/1024}')"; }
+          (set +e +o pipefail; trap 'kill $t 2>/dev/null; exit 0' TERM; while :; do s 2>/dev/null; sleep 15 & t=$!; wait $t; done) &
+          sp=$!
+          trap 'kill $sp 2>/dev/null || :; wait $sp 2>/dev/null || :' EXIT
+          cargo test --workspace --exclude trusty-code-gui --no-run
 
       # The `.rcgu.o` sweep that used to sit here (#3668) was deleted as dead
       # code. It found nothing left to delete: `CARGO_PROFILE_TEST_DEBUG=
