@@ -60,7 +60,7 @@ fn differ_dream(records: &mut [ShadowRecord], n: usize) {
     }
 }
 
-/// Moves Python's factory stamp of the first `n` records a minute back:
+/// Moves the live factory stamp of the first `n` records ten minutes back:
 /// another cycle's stamp, so both C rows are not compared.
 fn stale_stamp(records: &mut [ShadowRecord], n: usize) {
     for r in records.iter_mut().take(n) {
@@ -70,7 +70,7 @@ fn stale_stamp(records: &mut [ShadowRecord], n: usize) {
             .and_then(|t| t.live.as_mut())
             .and_then(|l| l.factory.as_mut())
         {
-            f.ts_ms -= 60_000;
+            f.ts_ms -= 600_000;
         }
     }
 }
