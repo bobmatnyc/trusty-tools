@@ -208,12 +208,14 @@ fn a_live_taint_denies_an_unread_destination_to_every_session_13033() {
         "D=/tmp/x; echo x > \"${D:?}/a.part\"",
         "D=/tmp/x; echo x > \"${D:-x}/a.part\"",
         "cp a.txt \"${D:?}/\"",
+        "D=${X:-x}; echo x > \"$D\"",
+        "D=${X:-x}; echo x > \"$D/a.part\"",
         "for f in \"$@\"; do echo x > \"$f\"; done",
         "for f in \"$1\"; do cp a.txt \"$f\"; done",
     ] {
         for (n, env) in envs.iter().enumerate() {
             let reason = bash(&fx, env, command).unwrap_or_default();
-            if !reason.contains("#8433") {
+            if !reason.contains("write denied (#8433)") {
                 missed.push(format!("{n}: {command}"));
             }
         }

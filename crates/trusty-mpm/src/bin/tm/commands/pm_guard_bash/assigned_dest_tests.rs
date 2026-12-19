@@ -2,7 +2,7 @@
 //! [`Assigned::readings`] returns finished readings only.
 
 use super::super::written_writes;
-use super::{AnchorWrite, Assigned, MAX_READINGS, TOO_MANY_READINGS};
+use super::{AnchorWrite, Assigned, MAX_READINGS, TOO_MANY_READINGS, opaque_dest};
 use crate::commands::pm_guard_bash::heredoc::scan_work::{Site, take};
 
 /// #13016 (e): a source reading whose basename equals a name already given
@@ -164,5 +164,19 @@ fn a_value_that_grows_by_its_own_name_is_refused_13033() {
     assert_eq!(
         Assigned::of("T=${TMPDIR}/x").readings("$T"),
         Ok(vec!["${TMPDIR}/x".to_owned()])
+    );
+}
+
+/// #12322: the unresolved-destination rule refuses a chain past its own depth
+/// limit, asked directly: the round limit (#13033) answers first elsewhere.
+#[test]
+fn an_unresolved_chain_past_the_limit_is_refused_12322() {
+    let four = "A=/q/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"";
+    assert_eq!(opaque_dest(four), None);
+    let five = "A=/q/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\"";
+    let reason = opaque_dest(five).expect("refused");
+    assert!(
+        reason.contains("resolves through more than 4 nested variables"),
+        "{reason}"
     );
 }
