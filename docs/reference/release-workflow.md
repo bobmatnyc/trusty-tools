@@ -361,6 +361,28 @@ both version numbers are permanently spent. The release shipped as
 before `cargo publish`, once every other gate is already green. A tag that
 exists for thirty seconds has nothing to strand.
 
+## Publishing a Pre-release (#13797)
+
+A published GitHub release is immutable here: its files cannot be added or
+changed, and deleting it burns the tag name. A version with a `-` (for example
+`2.0.0-rc.2`) is published by `scripts/publish-prerelease.sh`, which drafts the
+release, uploads the files, compares them with the build matrix and publishes
+last. Every matrix leg must be there, best-effort legs included.
+
+| The `release` job | What exists | What to do |
+|---|---|---|
+| Green | The pre-release with all its files, not marked latest | Nothing |
+| Red, "stays unpublished" | One draft | Fix the cause, then use "Re-run failed jobs". The job continues from the draft |
+| Red, "Nothing was created" | No new release | Same |
+| Red, "already published" | An immutable release | Compare its files with the build matrix. If one is missing, cut a new version |
+| Red, "drafts exist" | Two or more drafts | Delete the wrong drafts by hand, then rerun |
+| Red, "unexpected file" | One draft with a file the build did not make | Delete that file or the draft by hand, then rerun |
+
+Do not publish the draft by hand: that skips the comparison. A tag runs the
+workflow and the script from its own commit, so a fix here reaches only tags cut
+after it. A stable version still goes through `softprops/action-gh-release`,
+which drafts first as well.
+
 ## Version-Parity Guard (issue #3366)
 
 🟡 **Cargo's 0.x rule applies: for a `0.y.z` crate the breaking bump is MINOR.**

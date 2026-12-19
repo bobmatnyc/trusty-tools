@@ -11,7 +11,9 @@
 # WHAT:
 #   1. `setup`     — parse tag / dispatch inputs → validate crate → emit build matrix.
 #   2. `build`     — matrix fan-out: compile, strip, tar+sha256 each asset.
-#   3. `release`   — create/update GitHub Release, upload all assets.
+#   3. `release`   — create/update GitHub Release, upload all assets. A
+#      pre-release (version contains '-') goes through
+#      scripts/publish-prerelease.sh instead of the action (#13797).
 #   4. `homebrew-bump` — ACTIVE. Renders tap/Formula/<crate>.rb via
 #      scripts/generate-homebrew-formula.sh and pushes it to
 #      bobmatnyc/homebrew-trusty when the content changed. Gated on the repo
@@ -2103,6 +2105,8 @@ jobs:
       # exists for — `github.ref_name` is the dispatched-against REF (e.g. the
       # literal string "main"), not a tag at all.
       - name: Detect a stuck immutable asset-less release for this tag
+        # #13797: stable only; a pre-release has its own check below.
+        if: steps.prerelease.outputs.is_prerelease != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.setup.outputs.tag }}
@@ -2131,6 +2135,9 @@ jobs:
           echo "Existing release for '${TAG}' has 0 assets but is NOT immutable — softprops's normal update path can attach assets to it in place; nothing to delete."
 
       - name: Create / update GitHub Release and upload assets
+        # #13797: stable only. For a stable version this action drafts, uploads,
+        # then publishes; for a pre-release it publishes BEFORE the upload.
+        if: steps.prerelease.outputs.is_prerelease != 'true'
         uses: softprops/action-gh-release@v2
         with:
           # See #5455: single resolved tag (needs.setup.outputs.tag), not
@@ -2158,6 +2165,29 @@ jobs:
           files: |
             release-assets/**/*.tar.gz
             release-assets/**/*.tar.gz.sha256
+
+      # ── Pre-release: draft, upload, compare, publish (#13797) ────────────────
+      # A failure leaves a draft and a red job; rerunning the job continues from
+      # that draft. Both steps are tested by scripts/publish-prerelease-selftest.sh.
+      - name: Check the pre-release state of this tag
+        if: steps.prerelease.outputs.is_prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.setup.outputs.tag }}
+        run: ./scripts/publish-prerelease.sh check
+
+      - name: Publish the pre-release with all its files
+        if: steps.prerelease.outputs.is_prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.setup.outputs.tag }}
+          TITLE: "${{ needs.setup.outputs.crate }} v${{ needs.setup.outputs.version }}"
+          NOTES_FILE: RELEASE_NOTES.md
+          ASSETS_DIR: release-assets
+          MATRIX: ${{ needs.setup.outputs.matrix }}
+        run: ./scripts/publish-prerelease.sh publish
 
   # ─────────────────────────────────────────────────────────────────────────────
   # JOB 4: homebrew-bump

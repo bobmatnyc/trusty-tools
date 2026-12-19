@@ -304,6 +304,11 @@ jobs:
           bash scripts/check-content-release-coverage-selftest.sh
           bash scripts/release-gate-selftest.sh
 
+      # #13797: release.yml's publish steps run only on a real tag. This runs
+      # them, as written in the workflow file, against a stub gh.
+      - name: Pre-release publish selftest (#13797)
+        run: bash scripts/publish-prerelease-selftest.sh
+
       - name: Rustdoc scope + link-gate selftests (#8716)
         run: |
           bash scripts/rustdoc-links-scope-selftest.sh

@@ -77,6 +77,7 @@ gate that cannot fail makes its own green meaningless:
 | `check_rustdoc_links.sh` | `scripts/check_rustdoc_links_selftest.sh`, run as a step of `ci.yml`'s `changes` job since #8716 |
 | `rustdoc-links-scope.sh` | `scripts/rustdoc-links-scope-selftest.sh`, in the same `changes` step. It also asserts the `--require-published` wiring in `ci.yml` and `pre-publish.yml` |
 | `generate-homebrew-formula.sh` | `scripts/generate-homebrew-formula-selftest.sh` |
+| `publish-prerelease.sh` | `scripts/publish-prerelease-selftest.sh`, run as a step of `ci.yml`'s `changes` job (#13797). It runs the `release` job's steps from `release.yml` against a stub `gh`; `--workflow <path>` points it at another copy of that file |
 | `classify-ci-results.sh` | `scripts/check-ci-helpers-selftest.sh` |
 | `detect-embedder-cuda-relevant.sh` | `scripts/check-ci-helpers-selftest.sh` |
 | `ci-affected-test-plan.sh` | `scripts/ci-affected-test-plan-selftest.sh`, run by `ci.yml`'s `affected-plan` job after `select-test-crates_selftest.sh` and before the plan step. It uses a stub selector, so its cases do not depend on this repo's graph; three live cases use the real one |
