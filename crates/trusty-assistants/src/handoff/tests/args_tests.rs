@@ -1,5 +1,6 @@
 //! `ta handoff` argument parsing (#11650 item 1).
 
+use super::super::cancel::{CancelArgs, parse_cancel_args};
 use super::super::{HandoffArgs, HandoffError, Target, parse_args};
 
 fn words(parts: &[&str]) -> Vec<String> {
@@ -115,8 +116,8 @@ fn a_misplaced_query_word_names_its_form_and_the_workaround() {
     assert_eq!(
         refusal(&["izzie", "--to", "tc", "--status", "k1"]),
         "`--status` must directly follow the instance: ta handoff <instance> \
-         --status|--result <key>, or --resolve <key>; to send it as task text, \
-         put it after `--`; nothing was dispatched"
+         --status|--result <key>, --resolve <key> or --cancel <key>; to send it \
+         as task text, put it after `--`; nothing was dispatched"
     );
     let session = "`--session` goes after --status or --result: ta handoff <instance> \
                    --status|--result --session <id> --to tm|tc; to send it as task text, \
@@ -130,5 +131,51 @@ fn a_misplaced_query_word_names_its_form_and_the_workaround() {
     assert!(
         typed.starts_with("`--session=s1` goes after --status or --result"),
         "{typed}"
+    );
+}
+
+/// Why: #13604 review — `--cancel` was missing from the refused words, so
+/// `ta handoff izzie --to tc --cancel k1` started a tc run whose task text
+/// was `--cancel k1`. A `--cancel` before `--`, after task words or not, is
+/// refused like `--status`; after `--` it is task text. A `--cancel` right
+/// after the instance never reaches `parse_args`: it parses as a cancel.
+/// Test: itself.
+#[test]
+fn a_misplaced_cancel_is_refused_like_the_other_query_words() {
+    for parts in [
+        &["izzie", "--to", "tc", "--cancel", "k1"][..],
+        &["izzie", "--to", "tc", "fix", "it", "--cancel", "k1"],
+        &["izzie", "--cancel=k1", "--to", "tc", "fix"],
+    ] {
+        let err = parse_args(&words(parts)).expect_err("refused");
+        let word = parts
+            .iter()
+            .find(|w| w.starts_with("--cancel"))
+            .expect("word");
+        assert!(
+            matches!(&err, HandoffError::MisplacedQuery(w) if w == word),
+            "{parts:?}: {err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "`{word}` must directly follow the instance: ta handoff <instance> \
+                 --status|--result <key>, --resolve <key> or --cancel <key>; to send it \
+                 as task text, put it after `--`; nothing was dispatched"
+            )
+        );
+    }
+    let after = parse_args(&words(&[
+        "izzie", "--to", "tc", "--", "fix", "--cancel", "k1",
+    ]))
+    .expect("after `--` it is task text");
+    assert_eq!(after.task, "fix --cancel k1");
+    // The control: in its own place `--cancel` parses as a cancel.
+    assert_eq!(
+        parse_cancel_args(&words(&["izzie", "--cancel", "k1"])).expect("cancel"),
+        CancelArgs {
+            instance: "izzie".into(),
+            key: "k1".into(),
+        }
     );
 }

@@ -927,3 +927,111 @@ fn handoff_status_and_result_with_the_tcode_socket_missing_exit_4() {
     assert_eq!(env.ledger(), body, "no ledger byte changed");
     assert_eq!(names(&stores), ["handoffs.jsonl"]);
 }
+
+/// A mock tcode on the env's socket that knows no session, so every
+/// `session.status` answers `-32007`, as after a restart; returns the mock
+/// and its stop handle.
+fn serve_empty_tcode(
+    env: &Env,
+) -> (
+    CancelTcode,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let mock = CancelTcode::default();
+    let listener = trusty_common::uds::bind_hardened(&env.tc_socket()).expect("bind mock tcode");
+    let router = Arc::new(RpcRouter::new().fallback(mock.clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    (mock, stop, server)
+}
+
+/// #13604: tc keys with no handle (`k1` failed, `k2` outcome unknown, both
+/// with a managed session id) and a cancelled key with a handle (`k3`).
+const NO_HANDLE_ROWS: [&str; 7] = [
+    r#"{"kind":"intent","v":1,"key":"k1","at":"2026-12-01T00:00:00Z","target":"tc","task":"build it","managed_session_id":"6f1c2a00-0000-4000-8000-000000000001"}"#,
+    r#"{"kind":"done","v":1,"key":"k1","at":"2026-12-01T00:00:01Z","result":{"outcome":"failed","error":"tcode was down"}}"#,
+    r#"{"kind":"intent","v":1,"key":"k2","at":"2026-12-01T00:00:02Z","target":"tc","task":"build it","managed_session_id":"6f1c2a00-0000-4000-8000-000000000002"}"#,
+    r#"{"kind":"done","v":1,"key":"k2","at":"2026-12-01T00:00:03Z","result":{"outcome":"outcome_unknown","error":"connection reset"}}"#,
+    r#"{"kind":"intent","v":1,"key":"k3","at":"2026-12-01T00:00:04Z","target":"tc","task":"build it"}"#,
+    r#"{"kind":"done","v":1,"key":"k3","at":"2026-12-01T00:00:05Z","result":{"outcome":"dispatched","handle":"tc-sess-9"}}"#,
+    r#"{"kind":"cancelled","v":1,"key":"k3","at":"2026-12-01T00:00:06Z"}"#,
+];
+
+/// Why: #13604 review — `--status` exited 4 for a failed or outcome-unknown
+/// tc key whose managed id tcode answered `-32007` for, while `--result`
+/// exited 3. The target answered, so the state is not unavailable:
+/// `--status` exits 0 and shows the ledger state, as before the fix for an
+/// unreadable target. A cancelled key with a handle after a tcode restart
+/// is the same: `--status` exits 0, `--result` 3.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_of_a_key_tcode_answered_for_exits_0() {
+    let env = Env::new();
+    let body = format!("{}\n", NO_HANDLE_ROWS.join("\n"));
+    seed_ledger(&env, &body);
+    let (mock, stop, server) = serve_empty_tcode(&env);
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+
+    for (key, ledger) in [
+        ("k1", "failed"),
+        ("k2", "outcome_unknown"),
+        ("k3", "cancelled"),
+    ] {
+        let status = run(&["e2e", "--status", key]);
+        let stderr = String::from_utf8_lossy(&status.stderr);
+        assert_eq!(status.status.code(), Some(0), "{key}: stderr: {stderr}");
+        let shown: Value = serde_json::from_slice(&status.stdout).expect("one JSON report");
+        assert_eq!(shown["ledger"], ledger, "{shown}");
+        assert!(shown["state_unavailable"].is_string(), "{shown}");
+        assert!(shown.get("state").is_none(), "no state claimed: {shown}");
+
+        let result = run(&["e2e", "--result", key]);
+        assert_eq!(result.status.code(), Some(3), "{key}: {result:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout),
+            format!("no result\nstate: {ledger}\n")
+        );
+    }
+    // Each `--status` and `--result` read tcode once; nothing else was sent.
+    assert_eq!(mock.count("session.status"), 6);
+    assert_eq!(mock.methods.lock().expect("methods").len(), 6);
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// Why: #13604 review — the control for the test above: a dispatched key
+/// whose handle tcode answers `-32007` for, after a restart, has a handle
+/// whose read failed, so `--status` and `--result` both exit 4.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handoff_status_and_result_of_a_handle_tcode_does_not_know_exit_4() {
+    let env = Env::new();
+    let body = format!("{}\n{}\n", K1_ROWS[0], K1_ROWS[1]);
+    seed_ledger(&env, &body);
+    let (mock, stop, server) = serve_empty_tcode(&env);
+    let run = |args: &[&str]| tokio::task::block_in_place(|| env.handoff(args));
+
+    let status = run(&["e2e", "--status", "k1"]);
+    let stderr = String::from_utf8_lossy(&status.stderr);
+    assert_eq!(status.status.code(), Some(4), "stderr: {stderr}");
+    assert!(stderr.contains("state unavailable"), "{stderr}");
+    let shown: Value = serde_json::from_slice(&status.stdout).expect("one JSON report");
+    assert_eq!(shown["handle"], "tc-sess-7", "{shown}");
+    assert!(shown["state_unavailable"].is_string(), "{shown}");
+
+    let result = run(&["e2e", "--result", "k1"]);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(4), "{result:?}");
+    assert!(text.starts_with("state unavailable: "), "{text}");
+    assert_eq!(mock.count("session.status"), 2);
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+    let _ = stop.send(());
+    server.await.expect("server");
+}
