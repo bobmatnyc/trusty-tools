@@ -53,7 +53,8 @@ impl Anchors {
     pub(super) fn could_be(&self, spelling: &str) -> bool {
         // #9815 (ruling (b)): the question table matches its own names only.
         if let Some(names) = &self.table_names {
-            return could_name_table(names, spelling);
+            // #13033: a required variable alone is any text to this rule.
+            return ends_in_required(spelling) || could_name_table(names, spelling);
         }
         let name = spelling.trim_end_matches('/');
         let name = name.rsplit('/').next().unwrap_or(name);
@@ -222,6 +223,20 @@ pub(super) fn could_name_table(names: &[String], spelling: &str) -> bool {
             matches(last, &name)
         }),
     }
+}
+
+/// Whether `spelling`'s final component is one `${NAME:?}` or `${NAME?}`
+/// (#13033), its message included.
+/// Test: `the_architect_is_denied_targets_that_could_name_the_table`.
+fn ends_in_required(spelling: &str) -> bool {
+    let spelling = spelling.trim_end_matches('/');
+    spelling.match_indices("${").any(|(at, open)| {
+        let text = &spelling[at + open.len()..];
+        (at == 0 || spelling[..at].ends_with('/'))
+            && braced_param(text).is_some_and(|p| {
+                p.default.is_none() && p.len == text.len() && p.len > p.name.len() + 1
+            })
+    })
 }
 
 /// `toks` with each literal folded as APFS compares names (#10107).

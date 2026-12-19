@@ -116,8 +116,8 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
 }
 
 impl AnchorWrite {
-    /// [`anchor_writes`] as the presence and taint rules read `command`
-    /// (#13033): a script argument a `for` name takes is a reading too.
+    /// [`anchor_writes`] as the presence, taint and question-table rules
+    /// read `command` (#13033): a script argument a `for` name takes is a reading too.
     /// Test: `an_unread_destination_needs_a_grant_13033`.
     pub(crate) fn with_arguments(command: &str) -> Result<Vec<Self>, UnplaceableWrite> {
         assigned::with_argument_readings(command, written_writes(command)?)

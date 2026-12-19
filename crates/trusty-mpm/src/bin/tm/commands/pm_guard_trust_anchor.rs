@@ -214,7 +214,8 @@ pub(crate) fn evaluate(
         return Some(reason);
     }
     // #8433: a live channel taint binds every session, the Architect included.
-    // #13033: the taint and presence rules read a script argument as any text.
+    // #13033: the taint, presence and question-table rules read a script
+    // argument as any text.
     let read = || match command.filter(|_| tool_name == "Bash") {
         Some(command) => AnchorWrite::with_arguments(command),
         None => writes.clone(),
@@ -232,7 +233,7 @@ pub(crate) fn evaluate(
             return Some(reason);
         }
         // #9815: the question table binds the Architect too, taint or none.
-        return questions::questions_verdict(&writes, cwd, env.home.as_deref());
+        return questions::questions_verdict(&read(), cwd, env.home.as_deref());
     };
     decide(writes, cwd, env.home.as_deref(), command, false)
         // #12322 (ruling A): a destination the guard cannot resolve is refused.
