@@ -4,6 +4,7 @@
 //! [`LIMIT`]; no test sleeps for a fixed time to let something happen.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::events::{Broker, Event, EventStream, QUEUE_MAX, ScanState, StreamError, VersionSource};
 use super::list_memo_tests::{ListViews, items, options};
 use super::{DashRequest, DashResponse, Dashboard};
+use crate::dashboard::store::py::PyStore;
+use crate::pyjson_load::PyValue;
 
 /// The bound on every wait.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -303,4 +306,109 @@ fn a_store_that_cannot_be_scanned_refuses_the_stream() {
         503,
         "a missing store is not an empty one"
     );
+}
+
+/// A dashboard over settled `items` and `sessions`, so each list is memoised.
+fn two_collections(tree: &Path) -> Dashboard {
+    let dash = dashboard(tree);
+    let sessions = tree.join("store/sessions");
+    std::fs::create_dir_all(&sessions).expect("mkdir");
+    std::fs::write(sessions.join("S1.json"), r#"{"version": 1}"#).expect("write");
+    settle(&sessions);
+    settle(&tree.join("store/items"));
+    dash
+}
+
+/// Sets `dir`'s mtime a minute back.
+fn settle(dir: &Path) {
+    let past = SystemTime::now() - Duration::from_secs(60);
+    std::fs::File::open(dir)
+        .and_then(|f| f.set_modified(past))
+        .expect("set mtime");
+}
+
+/// The shared list read of `coll`, as the routes do it.
+fn ids(store: &PyStore, coll: &str) -> Vec<String> {
+    let (docs, _) = store
+        .list_docs_shared_gen(&PyValue::Str(coll.into()), None, None, false, None)
+        .expect("a readable collection");
+    docs.iter().map(|d| d.id.clone()).collect()
+}
+
+/// The generation of `coll`'s memoised list, `None` when none is held.
+fn held(store: &PyStore, coll: &str) -> Option<u64> {
+    store
+        .list_generation(&PyValue::Str(coll.into()))
+        .expect("a readable collection")
+}
+
+/// `sessions/S2` at version 1, written as another process writes it.
+fn write_session(tree: &Path) {
+    let dir = tree.join("store/sessions");
+    std::fs::write(dir.join(".S2.tmp"), r#"{"version": 1}"#).expect("write");
+    std::fs::rename(dir.join(".S2.tmp"), dir.join("S2.json")).expect("rename");
+}
+
+/// Fails when a watcher pass drops every memo: `items` then holds none.
+#[test]
+fn a_change_in_one_collection_keeps_the_others_memo() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dash = two_collections(tmp.path());
+    let store = &dash.state.store;
+    let stream = open(&dash).take_events().expect("an open stream");
+    ids(store, "items");
+    assert_eq!(ids(store, "sessions"), ["S1"]);
+    let items = held(store, "items");
+    assert!(items.is_some(), "a settled list is memoised");
+    assert!(held(store, "sessions").is_some());
+
+    write_session(tmp.path());
+    assert_eq!(next(&stream), Some(ev("sessions", "S2", 1)));
+    assert_eq!(ids(store, "sessions"), ["S1", "S2"], "a stale answer");
+    assert_eq!(held(store, "items"), items, "the items memo was dropped");
+}
+
+/// Fails when a watcher pass discards every scan in progress: the `items`
+/// scan, held at a document that is a pipe, then stores nothing.
+#[test]
+fn a_change_in_one_collection_keeps_the_others_scan() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dash = two_collections(tmp.path());
+    let store = &dash.state.store;
+    // A linked document changes without a trace in the directory's stamp, so
+    // the watcher does not read `items` again.
+    let doc = tmp.path().join("linked.json");
+    std::fs::write(&doc, r#"{"version": 1}"#).expect("write");
+    let items = tmp.path().join("store/items");
+    std::os::unix::fs::symlink(&doc, items.join("linked.json")).expect("symlink");
+    settle(&items);
+    let stream = open(&dash).take_events().expect("an open stream");
+
+    let pipe = tmp.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("run mkfifo").success());
+    std::fs::rename(&pipe, &doc).expect("rename");
+    store.invalidate();
+    assert_eq!(ids(store, "sessions"), ["S1"]);
+    assert!(held(store, "sessions").is_some());
+
+    std::thread::scope(|s| {
+        let scan = s.spawn(|| ids(store, "items"));
+        // Opening the pipe succeeds once the scan is reading it.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(std::fs::OpenOptions::new().write(true).open(doc)));
+        let opened = rx.recv_timeout(LIMIT).expect("the scan reads the pipe");
+        let mut writer = opened.expect("open the pipe");
+        write_session(tmp.path());
+        wait_for("the watcher to drop the sessions memo", || {
+            held(store, "sessions").is_none()
+        });
+        writer.write_all(br#"{"version": 2}"#).expect("write");
+        drop(writer);
+        let read = scan.join().expect("the scan");
+        assert!(read.contains(&"linked".to_owned()), "{read:?}");
+    });
+    assert!(held(store, "items").is_some(), "the items scan was dropped");
+    assert_eq!(next(&stream), Some(ev("sessions", "S2", 1)));
+    assert_eq!(ids(store, "sessions"), ["S1", "S2"], "a stale answer");
 }

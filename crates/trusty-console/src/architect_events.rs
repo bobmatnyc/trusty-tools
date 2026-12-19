@@ -52,8 +52,10 @@ pub(super) fn body(opening: Vec<u8>, stream: Arc<EventStream>) -> Body {
 /// stream has no end of its own.
 /// What: each future from the returned closure awaits one from `shutdown`,
 /// then calls `Dashboard::close_events`, which is safe to repeat. With no
-/// ready mount it is `shutdown` alone.
-/// Test: `an_open_stream_does_not_delay_shutdown`.
+/// ready mount it is `shutdown` alone. A peer that has stopped reading cannot
+/// take its stream's end; the listeners' `SHUTDOWN_DRAIN` bounds that wait.
+/// Test: `an_open_stream_does_not_delay_shutdown`,
+/// `the_served_console_ends_its_streams_at_sigterm`.
 pub fn closing_streams<S, F>(
     state: &AppState,
     shutdown: S,

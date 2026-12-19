@@ -105,9 +105,10 @@ impl VersionSource for PyStore {
     }
 
     /// Read through the list memo's file cache, so only a changed file is
-    /// parsed; the memoised list itself is dropped first, as it may be old.
+    /// parsed; `coll`'s memoised list is dropped first, as it may be old. The
+    /// other collections' memos stay (#13508).
     fn versions(&self, coll: &str) -> Result<BTreeMap<String, i64>, String> {
-        self.invalidate();
+        self.invalidate_coll(coll);
         let (docs, _) = self
             .list_docs_shared_gen(&s(coll), None, None, false, None)
             .map_err(|e| e.to_string())?;
@@ -125,8 +126,8 @@ impl VersionSource for PyStore {
 
     /// #13508: the list memo answers one read with the old list after another
     /// process's write; the page's read for an event must get the new one.
-    fn refresh(&self) {
-        self.invalidate();
+    fn refresh(&self, coll: &str) {
+        self.invalidate_coll(coll);
     }
 }
 

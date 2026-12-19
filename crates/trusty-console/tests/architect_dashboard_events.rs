@@ -29,6 +29,10 @@ fn write_doc(dir: &Path, id: &str, version: u64) {
     std::fs::rename(&tmp, dir.join(format!("{id}.json"))).expect("rename");
 }
 
+/// The bound on the built console's start and on its exit.
+#[cfg(unix)]
+const SERVE_LIMIT: Duration = Duration::from_secs(30);
+
 fn get(host: &str, path: &str) -> Request<Body> {
     Request::builder()
         .uri(path)
@@ -174,6 +178,88 @@ async fn an_open_stream_does_not_delay_shutdown() {
         .expect("server");
     assert!(!client.until("never sent").await, "the stream ended");
     assert_eq!(rig.dash.event_clients(), 0);
+}
+
+/// The child, killed when a failed assertion leaves it running.
+#[cfg(unix)]
+struct Console(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Console {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Item 4 on the production path: the built `trusty-console serve`, stopped
+/// as launchd stops it. Were `run_serve` to pass its listeners the plain
+/// signal, the stream would be cut at the drain bound without its last
+/// chunk. The discovery file's removal is the work that follows serving.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_served_console_ends_its_streams_at_sigterm() {
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let checkout = support::checkout(dir.path());
+    let (home, data) = (dir.path().join("home"), dir.path().join("data"));
+    let bin = dir.path().join("bin");
+    for d in [&home, &data, &bin] {
+        std::fs::create_dir(d).expect("mkdir");
+    }
+    // Only temp paths and an empty PATH: no host config, no service started.
+    let child = Command::new(env!("CARGO_BIN_EXE_trusty-console"))
+        .args(["serve", "--http", "127.0.0.1:0"])
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &bin)
+        .env("TRUSTY_DATA_DIR_OVERRIDE", &data)
+        .env("TRUSTY_MPM_ROOT", dir.path().join("mpm"))
+        .env("DASHBOARD_ROOT", checkout.join("store"))
+        .env("ARCHITECT_PROJECT_DIR", &checkout)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the console");
+    let mut console = Console(child);
+
+    let recorded = data.join("trusty-console/http_addr");
+    let end = Instant::now() + SERVE_LIMIT;
+    let addr = loop {
+        let text = std::fs::read_to_string(&recorded).unwrap_or_default();
+        if let Ok(addr) = text.trim().parse::<std::net::SocketAddr>() {
+            break addr;
+        }
+        let exited = console.0.try_wait().expect("child status");
+        assert!(exited.is_none(), "the console ended early: {exited:?}");
+        assert!(Instant::now() < end, "the console never served");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let mut client = Client::send(&addr.to_string(), EVENTS).await;
+    assert!(client.until(": open\n\n").await, "{}", client.seen);
+
+    let sent = Command::new("kill")
+        .args(["-TERM", &console.0.id().to_string()])
+        .status()
+        .expect("run kill");
+    assert!(sent.success());
+    assert!(
+        client.until("\r\n0\r\n\r\n").await,
+        "cut off without the last chunk: {}",
+        client.seen
+    );
+    let end = Instant::now() + SERVE_LIMIT;
+    let status = loop {
+        if let Some(status) = console.0.try_wait().expect("child status") {
+            break status;
+        }
+        assert!(Instant::now() < end, "the console never exited");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(status.success(), "{status}");
+    assert!(!recorded.exists(), "the discovery file was left behind");
 }
 
 /// Item 6: the neighbours' guards cover the stream, and a refused request

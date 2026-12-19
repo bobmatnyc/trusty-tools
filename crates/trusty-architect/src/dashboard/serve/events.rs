@@ -21,7 +21,7 @@
 //! and `broker_scan_reports_changes` (src/dashboard/serve/tests.rs), the
 //! `api-events*` goldens of `dashboard_serve_matches_python_goldens`.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -102,10 +102,10 @@ pub trait VersionSource: Send + Sync {
     /// # Errors
     /// The collection could not be read.
     fn versions(&self, coll: &str) -> Result<BTreeMap<String, i64>, String>;
-    /// Called before a client is told to read: after a baseline and before
-    /// each batch of events. Drops what a read could answer stale.
+    /// Called before the events of `coll` are published. Drops what a read of
+    /// `coll` could answer stale, and nothing of another collection.
     // #13508: the page reads once per event, not on a 2 s poll.
-    fn refresh(&self) {}
+    fn refresh(&self, _coll: &str) {}
 }
 
 /// One collection as the last pass read it.
@@ -319,7 +319,6 @@ impl Broker {
         }
         // Not under `inner`: an unsubscribe must not wait for the store.
         let state = self.baseline()?;
-        self.source.refresh();
         let mut inner = lock(&self.inner);
         if inner.closed {
             return Err(StreamError::Closed);
@@ -479,8 +478,10 @@ impl Broker {
         let mut failed = 0;
         while !watch.wait(self.interval) {
             let events = self.scan(&mut state);
-            if !events.is_empty() {
-                self.source.refresh();
+            // #13508: the collections that changed, each once.
+            let changed: BTreeSet<&str> = events.iter().map(|ev| ev.coll.as_str()).collect();
+            for coll in changed {
+                self.source.refresh(coll);
             }
             for ev in &events {
                 self.publish(ev);

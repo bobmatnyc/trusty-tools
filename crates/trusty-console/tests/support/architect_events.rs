@@ -37,6 +37,17 @@ fn copy_tree(src: &Path, dst: &Path) {
     }
 }
 
+/// A temp copy of the fixture checkout under `dir`.
+pub fn checkout(dir: &Path) -> PathBuf {
+    let checkout = dir.join("architect");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trusty-architect/tests/fixtures/serve/tree");
+    copy_tree(&fixture, &checkout);
+    std::fs::write(checkout.join("local/cli-profiles.json"), "{\"tools\": {}}")
+        .expect("profile table");
+    checkout
+}
+
 /// The console router over a built mount.
 pub struct Rig {
     /// The router behind the production loopback guard.
@@ -56,12 +67,7 @@ pub struct Rig {
 impl Rig {
     pub async fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let checkout = dir.path().join("architect");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../trusty-architect/tests/fixtures/serve/tree");
-        copy_tree(&fixture, &checkout);
-        std::fs::write(checkout.join("local/cli-profiles.json"), "{\"tools\": {}}")
-            .expect("profile table");
+        let checkout = checkout(dir.path());
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let store = checkout.join("store");
