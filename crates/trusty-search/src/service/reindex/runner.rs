@@ -210,6 +210,13 @@ pub(super) async fn run_reindex(
         };
     let walk_ms = started.elapsed().as_millis() as u64;
     let total = walk.files.len();
+    // #13768: zero files must not empty a populated index; refuse like a budget.
+    let budget = match budget {
+        Ok(()) if total == 0 => {
+            super::zero_walk::check_zero_walk(&handle, force, walk.cloud_only.len()).await
+        }
+        verdict => verdict,
+    };
     {
         let mut diag = handle.walk_diagnostics.write().await;
         diag.last_walk_files_seen = total as u64;
@@ -224,7 +231,7 @@ pub(super) async fn run_reindex(
         }
     }
 
-    // #4356: act on the budget verdict computed alongside the walk above. This
+    // #4356: act on the budget (or #13768 zero-walk) verdict from above. This
     // is the last point where nothing has been committed — no staging corpus is
     // open, no chunk is written — so a refusal leaves the existing index
     // byte-identical.

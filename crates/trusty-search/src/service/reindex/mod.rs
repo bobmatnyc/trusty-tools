@@ -78,6 +78,8 @@ mod stage_timings;
 mod stages;
 // #13137: the walk runs off the async workers under a deadline.
 mod walk_bound;
+// #13768: a zero-file walk never empties a populated index.
+mod zero_walk;
 // #13170: download an opted-in root's cloud-only documents before indexing.
 mod hydrate;
 #[cfg(test)]

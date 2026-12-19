@@ -821,6 +821,7 @@ Look for `last_walk_error`. Common causes and fixes:
 |--------------------------|-------|-----|
 | `root path does not exist: /…` | Index was registered with a path that no longer exists | Re-register with the correct path: `trusty-search index /new/path --name myproj` |
 | `walk produced zero files … check gitignore rules` | All discovered files were excluded by `.gitignore`, extension allow-list, or `path_filter` | Check `.gitignore` for overly broad rules; ensure at least one supported extension (`.rs`, `.py`, `.ts`, etc.) exists under the root path |
+| `… nothing was replaced, the index keeps its stored chunks` | A reindex found zero files, and the run was forced or the root could not be read (unmounted, no permission) | Restore the root or fix the filters, then reindex. To empty the index on purpose, run `trusty-search index remove` and register it again |
 
 If `last_walk_error` is `null` but `chunk_count` is still 0, the walk found
 files but the chunker produced no output — this usually means all files are
