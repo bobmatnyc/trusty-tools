@@ -1,0 +1,194 @@
+# trusty-code on macOS (#13775).
+#
+# Why: the sandboxed `bash` tool has one backend per platform. ci.yml runs the
+# Landlock half on Linux; nothing else runs the `sandbox-exec` half.
+# What: one job, each claim readable in its log:
+#   1. `sandbox-exec` works on this runner, shown with plain commands;
+#   2. the sandbox tests ran, and passed, at the PR head;
+#   3. the whole trusty-code suite at the PR head;
+#   4. the tests in RED_FAILED, and no others, fail at RED_SHA, which has the
+#      tests but not the fix, so a pass in 2 means something.
+# No live model call: no secrets, no provider key, AWS config and instance
+# metadata switched off. The `#[ignore]`d live tests never run:
+# `--include-ignored` goes to the sandbox targets only.
+# Not cached: this repo saves caches from main only, and this never runs there.
+name: trusty-code macOS
+
+on:
+  # No `branches:` filter, so a stacked PR runs it and a retarget needs no
+  # `edited` event (compare #4179). Not a required check, so `paths:` is safe.
+  pull_request:
+    paths:
+      - "crates/trusty-code/**"
+      - ".github/workflows/trusty-code-macos.yml"
+
+permissions:
+  contents: read
+
+# The `ready_for_review` clause is the repo-wide rule of #9189.
+concurrency:
+  group: trusty-code-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
+
+env:
+  SKIP_UI_BUILD: "1"
+  RUST_LOG: "warn"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  AWS_CONFIG_FILE: /dev/null
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
+  AWS_EC2_METADATA_DISABLED: "true"
+
+# `bash` by name adds `pipefail`: `cargo … | tee` keeps cargo's exit code.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  macos:
+    name: trusty-code tests (macOS)
+    runs-on: macos-15
+    timeout-minutes: 90
+    # The red proof. Change these three together. A line is `<target> <test>`,
+    # with target `unit` or `acceptance` and the name as cargo prints it.
+    env:
+      RED_SHA: 270a96fda3da565ad36e51783bd94b8dfb0f5da4
+      # The sandbox tests that fail at RED_SHA on macOS.
+      RED_FAILED: |
+        unit tools::bash::sandbox::tests::confined::a_later_run_is_not_led_outside_by_an_earlier_one
+        unit tools::bash::sandbox::tests::confined::the_shell_receives_only_the_standard_streams
+        unit tools::bash::sandbox::tests::confined::macos::neither_directory_can_be_removed_or_replaced
+        unit tools::bash::sandbox::tests::confined::macos::a_removed_temp_dir_cannot_be_created_again
+        unit tools::bash::sandbox::tests::confined::macos::a_directory_around_the_temp_dir_cannot_be_moved
+        unit tools::bash::sandbox::tests::confined::macos::nothing_can_be_mounted
+        unit tools::bash::sandbox::tests::confined::macos::nothing_can_be_unmounted
+        unit tools::bash::sandbox::tests::confined::macos::no_disk_image_can_be_attached
+        unit tools::bash::sandbox::tests::confined::macos::no_system_service_mounts_or_unmounts_for_a_command
+        unit tools::bash::sandbox::tests::confined::macos::a_failure_to_limit_descriptors_refuses_the_command
+      # At the PR head each must pass: the earlier tests, then RED_FAILED's.
+      HEAD_PASSED: |
+        unit tools::bash::sandbox::tests::confined::descendants_are_confined
+        unit tools::bash::sandbox::tests::confined::links_and_dot_dot_do_not_widen_the_writable_area
+        unit tools::bash::sandbox::tests::confined::path_text_cannot_alter_the_profile
+        unit tools::bash::sandbox::tests::confined::replacing_a_directory_with_a_link_does_not_move_it
+        unit tools::bash::sandbox::tests::confined::macos::setup_failure_refuses_the_command
+        unit tools::bash::sandbox::tests::confined::macos::tmp_and_private_tmp_spellings_are_the_same_area
+        unit tools::bash::sandbox::tests::confined::tmpdir_is_shared_by_the_run_and_removed_after_a_timeout
+        unit tools::bash::sandbox::tests::confined::writes_land_only_in_the_work_root_and_tmpdir
+        unit tools::bash::sandbox::tests::missing_work_root_is_refused
+        unit tools::bash::sandbox::tests::temp_dir_exists_for_one_run_only
+        unit tools::bash::sandbox::tests::confined::a_later_run_is_not_led_outside_by_an_earlier_one
+        unit tools::bash::sandbox::tests::confined::the_shell_receives_only_the_standard_streams
+        unit tools::bash::sandbox::tests::confined::macos::neither_directory_can_be_removed_or_replaced
+        unit tools::bash::sandbox::tests::confined::macos::a_removed_temp_dir_cannot_be_created_again
+        unit tools::bash::sandbox::tests::confined::macos::a_directory_around_the_temp_dir_cannot_be_moved
+        unit tools::bash::sandbox::tests::confined::macos::nothing_can_be_mounted
+        unit tools::bash::sandbox::tests::confined::macos::nothing_can_be_unmounted
+        unit tools::bash::sandbox::tests::confined::macos::no_disk_image_can_be_attached
+        unit tools::bash::sandbox::tests::confined::macos::no_system_service_mounts_or_unmounts_for_a_command
+        unit tools::bash::sandbox::tests::confined::macos::a_failure_to_limit_descriptors_refuses_the_command
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The PR head itself, not GitHub's merge commit.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: No model credentials in the environment
+        run: |
+          if env | cut -d= -f1 | grep -E '^AWS_(ACCESS|SECRET|SESSION|BEARER|PROFILE)|_API_KEY$'; then
+            echo "::error::the variables above could allow a live model call"
+            exit 1
+          fi
+          echo "none set"
+
+      - name: sandbox-exec confines writes on this runner
+        id: probe
+        run: |
+          sw_vers
+          dir=$(cd "$(mktemp -d)" && pwd -P)
+          mkdir "$dir/in" "$dir/out"
+          profile='(version 1)(allow default)(deny file-write*)(allow file-write* (subpath (param "IN")))'
+          write() { /usr/bin/sandbox-exec -D IN="$dir/in" -p "$profile" /usr/bin/touch "$1"; }
+          fail() { echo "::error::sandbox-exec here differs from a normal Mac: $1"; exit 1; }
+
+          echo x > "$dir/out/control" || fail "the outside is not writable without a sandbox"
+          write "$dir/in/file" || fail "an inside write was refused"
+          [ -e "$dir/in/file" ] || fail "an inside write left no file"
+          echo "inside write: allowed"
+          rc=0
+          write "$dir/out/file" 2> "$dir/err" || rc=$?
+          cat "$dir/err"
+          [ ! -e "$dir/out/file" ] || fail "an outside write landed"
+          [ "$rc" -ne 0 ] || fail "an outside write reported success"
+          grep -q "Operation not permitted" "$dir/err" || fail "an outside write failed for another reason"
+          echo "outside write: blocked (exit $rc)"
+
+      # The toolchain of ci.yml's test jobs.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Sandbox tests at the PR head
+        run: |
+          git rev-parse HEAD
+          rc=0
+          cargo test --locked -p trusty-code --lib tools::bash::sandbox::tests -- --include-ignored \
+            2>&1 | tee "$RUNNER_TEMP/unit.log" || rc=$?
+          cargo test --locked -p trusty-code --test bash_sandbox_acceptance -- --include-ignored \
+            2>&1 | tee "$RUNNER_TEMP/acceptance.log" || rc=$?
+
+          for want in "unit 25" "acceptance 23"; do
+            target=${want% *}
+            n=$(grep -cE '^test .* \.\.\. ok$' "$RUNNER_TEMP/$target.log" || true)
+            echo "$target: $n passed, at least ${want#* } required"
+            [ "$n" -ge "${want#* }" ] || { echo "::error::too few $target tests passed"; rc=1; }
+          done
+          [ -n "$HEAD_PASSED" ] || { echo "::error::HEAD_PASSED is empty"; rc=1; }
+          while read -r target name; do
+            grep -qxF "test $name ... ok" "$RUNNER_TEMP/$target.log" \
+              || { echo "::error::did not run and pass: $target $name"; rc=1; }
+          done < <(printf '%s' "$HEAD_PASSED")
+          exit "$rc"
+
+      - name: cargo test -p trusty-code at the PR head
+        if: ${{ !cancelled() && steps.probe.outcome == 'success' }}
+        timeout-minutes: 45
+        run: cargo test --locked -p trusty-code --no-fail-fast
+
+      # Last, because it moves the checkout. It stays in the same directory, so
+      # only the crates that differ are built again.
+      - name: The expected sandbox tests fail at RED_SHA
+        if: ${{ !cancelled() && steps.probe.outcome == 'success' }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$RED_SHA"
+          git checkout --force --detach "$RED_SHA"
+          bad=0
+          : > "$RUNNER_TEMP/failed"
+          # red <target> <cargo arguments>: adds the failed tests of one target.
+          red() {
+            log="$RUNNER_TEMP/red-$1.log"; rc=0
+            cargo test --locked -p trusty-code "${@:2}" -- --include-ignored 2>&1 | tee "$log" || rc=$?
+            sed -nE "s/^test ([^ ]+) \.\.\. FAILED$/$1 \1/p" "$log" > "$log.failed"
+            cat "$log.failed" >> "$RUNNER_TEMP/failed"
+            if [ "$rc" -ne 0 ] && [ ! -s "$log.failed" ]; then
+              echo "::error::$1: cargo exit $rc with no failed test, so it did not build or run"
+              bad=1
+            fi
+          }
+          red unit --lib tools::bash::sandbox::tests
+          # An early RED_SHA lacks this target.
+          if [ -f crates/trusty-code/tests/bash_sandbox_acceptance.rs ]; then
+            red acceptance --test bash_sandbox_acceptance
+          fi
+
+          # `-u`: the report of a failed test can repeat its line.
+          printf '%s' "$RED_FAILED" | LC_ALL=C sort -u > "$RUNNER_TEMP/expected"
+          LC_ALL=C sort -u "$RUNNER_TEMP/failed" > "$RUNNER_TEMP/actual"
+          [ -s "$RUNNER_TEMP/expected" ] || { echo "::error::RED_FAILED is empty"; bad=1; }
+          if ! diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"; then
+            echo "::error::the failed tests at $RED_SHA are not the expected ones"
+            bad=1
+          fi
+          [ "$bad" -eq 0 ] || exit 1
+          echo "red proof: these tests failed, as expected, and no others:"
+          cat "$RUNNER_TEMP/actual"
