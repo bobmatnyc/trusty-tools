@@ -608,7 +608,6 @@ pub async fn run(rest: &[String]) -> anyhow::Result<()> {
             // too. A report that printed `state_unavailable` exits 4, always.
             if is_state_unavailable(&report) {
                 std::io::Write::flush(&mut std::io::stdout())?;
-                return Err(StateUnavailable.into());
             }
         }
         StatusMode::Result => {
