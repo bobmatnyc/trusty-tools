@@ -73,7 +73,7 @@ use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SEND_EMAIL_TOOL_NAME, SendEmailTool};
-use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER, OwnPalace};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
@@ -473,11 +473,11 @@ pub(crate) fn build_registry_with(
     }
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
-    let own = memory_read::own_palace_of(home);
+    let own = memory_read::checked_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
-    let palace = own.clone().ok();
+    let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone();
+    let own_for_writes = own.clone().map(|own| own.name);
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
     let (mut registry, excluded) = read_only_view_with_slack(
@@ -722,7 +722,7 @@ pub(crate) fn read_only_view(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     read_only_view_with_slack(
         scratch,
@@ -747,7 +747,7 @@ pub(crate) fn read_only_view_with_slack(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
     slack: SlackReadScope,
     search_pin: Option<String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {

@@ -25,7 +25,18 @@ fn policy(assistant: &str) -> MemoryPolicy {
         namespace: crate::assistants::derived_palace(assistant),
         revision: "r".into(),
         cross_palace_query: false,
+        reached: None,
     }
+}
+
+/// [`run_in_policy`] for a test outside this module (#13550).
+pub(crate) async fn run_bound(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    run_in_policy(socket, policy, tool, args, Replaces::Refused).await
 }
 
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
@@ -88,7 +99,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaem
                     let hits: Vec<_> = rows
                         .iter()
                         .filter(|r| r.0 == palace)
-                        .map(|r| json!({"drawer_id": r.1, "content": r.3}))
+                        .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     Ok(json!({ "results": hits }))
                 }
