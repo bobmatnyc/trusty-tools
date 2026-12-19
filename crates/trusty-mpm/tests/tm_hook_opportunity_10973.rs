@@ -24,6 +24,8 @@ fn run_hook_in(home: &Path, payload: &serde_json::Value) -> String {
         .current_dir(home)
         .env_remove("TRUSTY_MPM_DISABLE_HOOKS")
         .env_remove("CLAUDE_MPM_SUB_AGENT")
+        // The rewrite is off by default; these rows assert its guards.
+        .env("TRUSTY_MPM_BASH_REWRITE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
