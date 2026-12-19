@@ -49,7 +49,7 @@ class Cells:
         if out is not None:
             (d / "out/runner.json").write_text(json.dumps(out))
         if run is not None or gap is None:
-            (d / "out/run.json").write_text(json.dumps(run or {"rc": 0, "wall_s": 100.0}))
+            (d / "out/run.json").write_text(json.dumps(run or {"rc": 0, "wall_s": 100.0, "key_prefix_after": 0}))
         return d
 
     @staticmethod

@@ -24,6 +24,7 @@ Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`, `
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
@@ -41,6 +42,7 @@ import study_config as sc  # noqa: E402
 
 FIXTURE = HERE / "fixture"
 KEY_PREFIX = b"sk-or-"
+SCAN_CHUNK = 1 << 20
 # #13697: the only entries the key scan skips; none of them holds file content, and opening one fails or blocks.
 SKIP_KINDS = {stat.S_IFSOCK: "socket", stat.S_IFIFO: "fifo", stat.S_IFCHR: "char device", stat.S_IFBLK: "block device"}
 SUBDIRS = ("cfg", "home", "proj", "out", "capture", "metrics")
@@ -176,6 +178,44 @@ def launch_command(s: sc.Spec) -> str:
     return f"{s.python} {HERE / 'launch_cell.py'} exec {s.cell_dir}"
 
 
+def _count_in(fd: int) -> int:
+    """Count KEY_PREFIX in an open file, one chunk in memory at a time."""
+    n, tail = 0, b""
+    while chunk := os.read(fd, SCAN_CHUNK):
+        buf = tail + chunk
+        n += buf.count(KEY_PREFIX)
+        tail = buf[1 - len(KEY_PREFIX) :]  # too short to hold a whole prefix, so none is counted twice
+    return n
+
+
+def _scan_entry(path: Path) -> tuple[str | None, int]:
+    """Return (SKIP_KINDS kind, 0) for an entry to skip, else (None, prefix count).
+
+    Why: the entry can be swapped between the type check and the open, so the opened object decides (#13697).
+    What: a known socket, FIFO or device is never opened. O_NONBLOCK keeps a swapped-in FIFO from blocking the
+      open, and fstat classifies what was opened. A socket cannot be opened (ENXIO on Linux, EOPNOTSUPP on macOS);
+      that error is a skip only when a second check finds a SKIP_KINDS entry, else it raises.
+    Test: `test_file_swapped_for_a_fifo_after_the_check_is_skipped` and the socket, device and open-error tests.
+    """
+    if kind := SKIP_KINDS.get(stat.S_IFMT(path.stat().st_mode)):
+        return kind, 0
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    except OSError as exc:
+        if exc.errno in (errno.ENXIO, errno.EOPNOTSUPP):
+            if kind := SKIP_KINDS.get(stat.S_IFMT(path.stat().st_mode)):
+                return kind, 0
+        raise
+    try:
+        kind = SKIP_KINDS.get(stat.S_IFMT(os.fstat(fd).st_mode))
+        return kind, 0 if kind else _count_in(fd)
+    except OSError as exc:
+        exc.filename = exc.filename or str(path)  # a descriptor error names no file
+        raise
+    finally:
+        os.close(fd)
+
+
 def key_prefix_scan(root: Path, live: bool) -> tuple[int, list[str]]:
     """Count the provider key prefix under root; return (count, entries not read as `<kind> <path>`).
 
@@ -203,13 +243,13 @@ def key_prefix_scan(root: Path, live: bool) -> tuple[int, list[str]]:
         for f in files:
             path = Path(dirpath, f)
             try:
-                kind = SKIP_KINDS.get(stat.S_IFMT(path.stat().st_mode))
-                if kind is None:
-                    n += path.read_bytes().count(KEY_PREFIX)
-                else:
-                    note(kind, path)
+                kind, found = _scan_entry(path)
             except OSError as exc:
                 read_failed(exc)
+                continue
+            n += found
+            if kind:
+                note(kind, path)
     return n, sorted(not_read)
 
 
@@ -240,13 +280,29 @@ def run_final_scan(cell_dir: Path) -> int:
     return 0
 
 
+def _write_run(path: Path, run: dict) -> None:
+    """Replace out/run.json in one step, so a kill leaves the old or the new record, never a part."""
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def run_exec(cell_dir: Path) -> int:
-    """Run one written cell; see the module doc."""
+    """Run one written cell; see the module doc.
+
+    Why: a launch is paid, so a cell whose runner may have started must keep its record and never run again (#13697).
+    What: out/run.json is created, exclusively, after the before scan and before the launch; its presence refuses
+      a second exec. It is written again when the runner ends and after the after scan. `after_scan` is
+      `not finished`, `ok` or `failed: <error>`; `key_prefix_after` is present only with `ok`.
+    Test: `RunRecordTests` in scripts/tool_study/tests/test_launcher.py.
+    """
+    run_path = cell_dir / "out/run.json"
     launch = json.loads((cell_dir / "out/launch.json").read_text(encoding="utf-8"))
     if launch["gap"]:
         return fail(f"{launch['cell']} is a measurement gap and is not launched: {launch['gap']}", 3)
-    if (cell_dir / "out/run.json").exists():
-        return fail(f"{launch['cell']} already ran (out/run.json exists); a cell runs once")
+    ran = f"{launch['cell']} already ran or started (out/run.json exists); a cell runs once"
+    if run_path.exists():
+        return fail(ran)
     missing = [n for n in launch["pass_env"] if n not in os.environ]
     if missing:
         return fail(f"environment names not set: {', '.join(missing)}")
@@ -255,14 +311,25 @@ def run_exec(cell_dir: Path) -> int:
     before, not_read_before = _report_scan("before", cell_dir)
     (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
     start = time.time()
+    run = {"cell": launch["cell"], "start": round(start, 3), "key_prefix_before": before}
+    run.update({"scan_not_read_before": not_read_before, "after_scan": "not finished"})
+    try:
+        with open(run_path, "x", encoding="utf-8") as f:
+            f.write(json.dumps(run, indent=2) + "\n")
+    except FileExistsError:
+        return fail(ran)
     with open(launch["stdout"], "wb") as out, open(launch["stderr"], "wb") as err:
         rc = subprocess.run(launch["argv"], env=env, cwd=launch["cwd"], stdout=out, stderr=err, check=False).returncode
     end = time.time()
-    after, not_read_after = _report_scan("after", cell_dir)
-    run = {"cell": launch["cell"], "rc": rc, "start": round(start, 3), "end": round(end, 3)}
-    run.update({"wall_s": round(end - start, 3), "key_prefix_before": before, "key_prefix_after": after})
-    run.update({"scan_not_read_before": not_read_before, "scan_not_read_after": not_read_after})
-    (cell_dir / "out/run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
+    run.update({"rc": rc, "end": round(end, 3), "wall_s": round(end - start, 3)})
+    _write_run(run_path, run)
+    try:
+        after, not_read_after = _report_scan("after", cell_dir)
+    except OSError as exc:
+        _write_run(run_path, {**run, "after_scan": _redact(f"failed: {type(exc).__name__}: {exc}")})
+        raise
+    run.update({"key_prefix_after": after, "scan_not_read_after": not_read_after, "after_scan": "ok"})
+    _write_run(run_path, run)
     print(f"{launch['cell']} rc={rc} wall_s={run['wall_s']} key_prefix before={before} after={after}")
     if after > before:
         return fail(f"STOP: key-prefix count rose under {cell_dir} ({before} -> {after})", 4)

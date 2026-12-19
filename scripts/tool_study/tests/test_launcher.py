@@ -7,6 +7,7 @@ directory. Run: python3 -m unittest discover -s scripts/tool_study/tests -v
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -14,8 +15,10 @@ import re
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,6 +27,7 @@ PKG = Path(__file__).resolve().parent.parent
 REPO = PKG.parent.parent
 sys.path.insert(0, str(PKG))
 
+import collect  # noqa: E402
 import diff_proof  # noqa: E402
 import launch_cell  # noqa: E402
 import study_config as sc  # noqa: E402
@@ -309,20 +313,20 @@ class KeyScanTests(Base):
     def test_vanished_entry_is_listed_in_a_live_scan_and_fails_the_final_one(self) -> None:
         (self.root / "dangling").symlink_to(self.tmp / "none")
         (self.root / "d").mkdir()
-        real_scandir, real_read = os.scandir, Path.read_bytes
+        real_scandir, real_open = os.scandir, os.open
 
         def scandir(path: str) -> object:  # d goes after its parent was listed
             if Path(path) == self.root / "d":
                 os.rmdir(path)
             return real_scandir(path)
 
-        def read_bytes(path: Path) -> bytes:  # gone goes between the type check and the read
+        def open_(path: Path, flags: int) -> int:  # gone goes between the type check and the open
             if path.name == "gone":
                 path.unlink()
-            return real_read(path)
+            return real_open(path, flags)
 
         (self.root / "gone").write_text("x")
-        with mock.patch("os.scandir", scandir), mock.patch.object(Path, "read_bytes", read_bytes):
+        with mock.patch("os.scandir", scandir), mock.patch("os.open", open_):
             self.assertEqual(self.scan(), (2, ["vanished d", "vanished dangling", "vanished gone"]))
             (self.root / "dangling").unlink()
             (self.root / "gone").write_text("x")
@@ -363,6 +367,136 @@ class KeyScanTests(Base):
                 (cell / "home/dangling").symlink_to(self.tmp / "none")
                 self.assertEqual(run_main(["final-scan", str(cell)])[0], 1)
                 (cell / "home/dangling").unlink()
+
+    def swap_scan(self, swap: object) -> tuple[int, list[str]]:
+        """Scan while `swap(path)` replaces the regular file `z` right after its type check."""
+        (self.root / "z").write_text(FAKE_KEY)
+        real_stat, pending = Path.stat, [True]
+
+        def stat_then_swap(path: Path, **kw: object) -> os.stat_result:
+            st = real_stat(path, **kw)
+            if path.name == "z" and pending:
+                pending.clear()
+                path.unlink()
+                swap(path)
+            return st
+
+        signal.alarm(5)
+        with mock.patch.object(Path, "stat", stat_then_swap):
+            return self.scan()
+
+    def test_file_swapped_for_a_fifo_after_the_check_is_skipped(self) -> None:
+        self.assertEqual(self.swap_scan(os.mkfifo), (2, ["fifo z"]))
+
+    def test_file_swapped_for_a_socket_after_the_check_is_skipped(self) -> None:
+        self.assertEqual(self.swap_scan(self.listen), (2, ["socket z"]))
+
+    def test_file_swapped_for_a_device_after_the_check_is_skipped(self) -> None:
+        self.assertEqual(self.swap_scan(lambda p: p.symlink_to("/dev/null")), (2, ["char device z"]))
+
+    def test_open_error_on_a_regular_file_is_never_a_skip(self) -> None:
+        for code in (errno.ENXIO, errno.EOPNOTSUPP, errno.EACCES):
+            exc = OSError(code, "x", str(self.root / "leak"))
+            with self.subTest(code), mock.patch.object(launch_cell.os, "open", side_effect=exc):
+                with self.assertRaises(OSError) as caught:
+                    self.scan()
+                self.assertEqual(caught.exception.errno, code)
+
+    def test_large_file_is_read_in_chunks_and_a_split_prefix_counts_once(self) -> None:
+        mib = 1 << 20
+        with open(self.root / "big", "wb") as f:
+            for k in range(1, 16):  # 1 to 5 bytes of the prefix before each MiB boundary
+                f.seek(k * mib - 1 - k % 5)
+                f.write(b"sk-or-")
+            f.truncate(16 * mib)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(self.scan(), (17, []))
+        self.assertLess(tracemalloc.get_traced_memory()[1], 4 * mib)
+
+
+class RunRecordTests(Base):
+    """#13697: a cell whose runner may have started keeps its record and never launches again."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.launches = self.tmp / "launches"
+        self.cell_dir = self.root / "c2w1a"
+        self.loop = self.cell_dir / "home/loop"  # a symlink loop is a read error (ELOOP), also for root
+
+    def make(self, body: str = "") -> None:
+        path = self.bin / "claude"
+        path.write_text(
+            f"#!{sys.executable}\nimport json, os, sys\nopen({str(self.launches)!r}, 'a').write('x')\n"
+            f"print(json.dumps({{'result': '391'}}))\n{body}\n"
+        )
+        path.chmod(0o755)
+        self.assertEqual(self.cell("c2", "a", "w1")[0], 0)
+
+    def exec(self) -> tuple[int, str, str]:
+        return run_main(["exec", str(self.cell_dir)])
+
+    def assert_never_again(self) -> None:
+        rc, _o, err = self.exec()
+        self.assertEqual((rc, self.launches.read_text()), (2, "x"), err)
+        self.assertIn("runs once", err)
+
+    def record(self) -> dict:
+        return json.loads((self.cell_dir / "out/run.json").read_text())
+
+    def test_failed_after_scan_blocks_a_second_launch(self) -> None:
+        self.make("os.symlink('loop', os.environ['HOME'] + '/loop')")
+        self.assertEqual(self.exec()[0], 1)
+        self.loop.unlink()  # the read error is gone, so only the run record stops a second launch
+        self.assert_never_again()
+
+    def test_failed_after_scan_keeps_the_run_record(self) -> None:
+        self.make("os.symlink('loop', os.environ['HOME'] + '/loop')\nsys.exit(7)")
+        self.assertEqual(self.exec()[0], 1)
+        self.assertTrue((self.cell_dir / "out/run.json").is_file(), "no run record")
+        run = self.record()
+        self.assertEqual((run["rc"], run["key_prefix_before"]), (7, 0))
+        self.assertGreaterEqual(run["end"], run["start"])
+        self.assertTrue(run["after_scan"].startswith("failed: OSError"), run["after_scan"])
+        self.assertNotIn("key_prefix_after", run)
+        row = collect.cell_row(self.cell_dir)
+        self.assertEqual((row["status"], row["wall_s"]), ("invalid", run["wall_s"]))
+        self.loop.unlink()
+        self.assertEqual(run_main(["final-scan", str(self.cell_dir)])[0], 0)
+        (self.cell_dir / "home/late").write_text(FAKE_KEY)
+        self.assertEqual(run_main(["final-scan", str(self.cell_dir)])[0], 4)
+
+    def test_kill_during_the_run_or_the_after_scan_keeps_the_record(self) -> None:
+        kill = "import signal; os.kill(os.getppid(), signal.SIGKILL)"
+        in_scan = (
+            "import os, signal, sys; sys.path.insert(0, sys.argv[1]); import launch_cell as lc; real = lc._report_scan\n"
+            "lc._report_scan = lambda w, r: os.kill(os.getpid(), signal.SIGKILL) if w == 'after' else real(w, r)\n"
+            "lc.main(['exec', sys.argv[2]])"
+        )
+        plain = "import sys; sys.path.insert(0, sys.argv[1]); import launch_cell as lc; lc.main(['exec', sys.argv[2]])"
+        for code, body, ran in ((plain, kill, False), (in_scan, "", True)):
+            with self.subTest(ran=ran):
+                shutil.rmtree(self.cell_dir, True)
+                self.launches.unlink(missing_ok=True)
+                self.make(body)
+                argv = [sys.executable, "-c", code, str(PKG), str(self.cell_dir)]
+                proc = subprocess.run(argv, capture_output=True, check=False, timeout=30)
+                self.assertEqual(proc.returncode, -signal.SIGKILL, proc.stderr)
+                run = self.record()
+                self.assertEqual((run["key_prefix_before"], run["after_scan"]), (0, "not finished"))
+                self.assertIn("start", run)
+                self.assertEqual(("end" in run, run.get("rc")), (ran, 0 if ran else None))
+                self.assertEqual(collect.cell_row(self.cell_dir)["status"], "invalid")
+                self.assert_never_again()
+
+    def test_failed_before_scan_launches_nothing_and_may_run_again(self) -> None:
+        self.make()
+        self.loop.symlink_to("loop")
+        self.assertEqual(self.exec()[0], 1)
+        self.assertFalse(self.launches.exists() or (self.cell_dir / "out/run.json").exists())
+        self.loop.unlink()
+        self.assertEqual(self.exec()[0], 0)
+        self.assertEqual((self.launches.read_text(), self.record()["after_scan"]), ("x", "ok"))
 
 
 class DiffProofTests(Base):

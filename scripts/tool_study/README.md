@@ -109,7 +109,7 @@ Run this for each cell that ran, step 0 included (its cell directory is the run 
 <PY> <REPO>/scripts/tool_study/launch_cell.py final-scan <cell directory>
 ```
 
-It counts `sk-or-` again, prints the count and every skipped entry, and writes nothing. Exit 0: the count is not above the `before` count in `out/run.json`. Exit 4: it is above. Exit 2: no `before` count is recorded (the cell never finished `exec`). Exit 1: a read error; here an entry that is gone at the read (ENOENT) is an error too.
+It counts `sk-or-` again, prints the count and every skipped entry, and writes nothing. Exit 0: the count is not above the `before` count in `out/run.json`. Exit 4: it is above. Exit 2: no `before` count is recorded (`exec` never got past its before scan). It also works after a failed or killed after scan. Exit 1: a read error; here an entry that is gone at the read (ENOENT) is an error too.
 
 ### Diff-proof and collection
 
@@ -132,7 +132,7 @@ Exit 0: only tool loading differs. Exit 1: another difference, or a gap, listed 
 | Writer | Files (relative to the cell directory `<C>` = `<run-root>/<cell id>`) |
 |---|---|
 | `launch_cell.py cell` | `out/task.txt`, `out/launch.json` (argv, fixed environment, passed names, file list, base commit, the model the runner was told to use), `out/base.sha`, `proj/` (git, fixed date: one base commit for all cells); `c2`: `cfg/mcp.json`, `cfg/settings.json`; `tc`: `home/.trusty-tools/mcp/servers.toml`; `tm`: `home/.trusty-tools/trusty-mpm/claude-config/settings.json` and `.claude.json`; Arm B: `cfg/servers.json`, `cfg/policy.toml` |
-| `launch_cell.py exec` | `out/start.stamp`, `out/runner.json` and `out/runner.err` (step 0: `out/s0.json`, `out/s0.err`), `out/run.json` (exit code, start, end, wall seconds, `sk-or-` counts and entries not read, before and after) |
+| `launch_cell.py exec` | `out/start.stamp`, `out/runner.json` and `out/runner.err` (step 0: `out/s0.json`, `out/s0.err`), `out/run.json` (exit code, start, end, wall seconds, `sk-or-` counts and entries not read, before and after, `after_scan`) |
 | the runner | `capture/` (Claude Code body capture or the Trusty Code transcript), `metrics/tool-proxy-<cell id>.jsonl` (Arm B) |
 | `diff_proof.py` | `--out` file |
 | `collect.py` | TSV, one row per cell; close cells and invalid rows on stderr |
@@ -140,6 +140,10 @@ Exit 0: only tool loading differs. Exit 1: another difference, or a gap, listed 
 Exit codes: 0 done; 1 an I/O failure, or `collect.py` with an invalid row; 2 a bad argument (nothing written) or a re-run of a cell; 3 `exec` on a gap cell; 4 the `sk-or-` count rose (`exec` or `final-scan`). A runner exit code is passed through.
 
 The `sk-or-` scan reads every regular file under the cell directory (step 0: the run root). It skips only sockets, FIFOs and devices. The before and after scans run beside live daemons, so an entry that is gone at the read (ENOENT, a dangling symlink included) counts as `vanished`. Each skipped or vanished entry is counted and printed with its kind and path, never its content. Any other read error fails with code 1, an unreadable directory included. A symlink to a file is read; a symlink to a directory is not followed.
+
+The type is checked again on the opened file, so an entry swapped for a socket, FIFO or device during the scan is skipped and listed and cannot block it. Files are read in 1 MiB chunks.
+
+A cell launches once. `exec` creates `out/run.json` with the start time and the `before` count after the before scan and before the launch, adds the exit code and end time when the runner ends, and adds the `after` count last. While the file exists, `exec` refuses with code 2, also when the runner failed to start. `after_scan` reads `ok`, `not finished` (the run or the scan was killed) or `failed: <error>` (`exec` exits 1). Without an `after` count the collector marks the row `invalid`. A failed before scan launches nothing and leaves no `out/run.json`, so `exec` can be run again.
 
 Collector columns: first-call request bytes, tool-schema bytes, tool count, `defer_loading` count and system bytes; `first_call_tokens` (bytes/4, estimated); `model_requested` (launch), `model_first_request`, and the sha256 (16 hex) of the first request's system text and first user message with the cell id replaced; `first_request_tools_check` (Arm B: 5 proxy tools and 0 server tools; Arm A: 0 proxy tools and at least 1 server tool; anything else makes the row invalid); `first_request_pair_check` (task text, system text and model compared with the other arm); model requests and tool calls; proxy discovery and protocol round trips and `proxy_not_loaded`; `tool_call` round trips, request and response bytes and upstream round trips in their own columns; wall seconds; `cost_runner_reported_total_usd` (`c2`, `tm`: the runner's own total, same source in both arms) and `cost_per_request_sum_usd` (`tc`: sum of `usage.cost` over the capture) in separate columns; input, output, cache read and cache creation tokens with their source; success and its reason; tool-choice errors; `denied_tool_reached_server`; `bypass_check`; close flag. A value not measured reads `not measured`, a column that does not apply `not applicable`, a gap cell `gap`. A missing or truncated input, a leaked tool list or a possible tool bypass makes the row `invalid` with the reason; its measured values stay in the row and it is never dropped. No body text, header or key value is printed.
 

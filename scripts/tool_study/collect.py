@@ -128,6 +128,8 @@ def cell_row(cell: Path) -> dict:
         return {**row, "status": "invalid", "reason": str(exc)}
     notes, invalid = [f"runner rc={run.get('rc')}"], []
     row["wall_s"] = run.get("wall_s", NM)
+    if type(run.get("key_prefix_after")) is not int:  # #13697: a run without its leak check is not a clean cell
+        invalid.append(f"after key scan not recorded ({run.get('after_scan', 'no status')})")
     if cap is None:
         if runner != "tm":
             return {**row, "status": "invalid", "reason": "capture empty"}
