@@ -442,6 +442,84 @@ class ToolChoiceErrorTests(unittest.TestCase):
         )
 
 
+class ArmAServersShownTests(unittest.TestCase):
+    """#13697: tm Arm A defers its server tools, so the first request may list none of them by name."""
+
+    PLACEHOLDER = {"name": "DeferredToolPlaceholder", "defer_loading": True}
+    BUILTIN = [{"name": n, "input_schema": {}} for n in ("Bash", "ToolSearch")]
+    LATER = {"name": "mcp__trusty-search__search_semantic", "input_schema": {}}
+    NOT_SHOWN = "arm A servers not shown (no server tool in any request, no server tool call)"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="as-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def row(self, cell: str, first: list, later: list, turns: list | None = None) -> dict:
+        """The row of one Claude Code cell whose first request lists `first` and whose second lists `later`."""
+        c = Cells(self.root)
+        shutil.rmtree(self.root / cell, True)
+        d = c.make(cell, {"result": "391", "cost_usd": 0.1})
+        user = {"role": "user", "content": "t"}
+        c.claude_request(d, "r1", [user], first)
+        c.claude_request(d, "r2", [user, *(turns or Cells.tool_turn("ToolSearch", "s1"))], later)
+        return {r["cell"]: r for r in collect.collect(self.root)}[cell]
+
+    def test_tm_arm_a_deferred_servers_listed_later_is_ok(self) -> None:
+        first = [*self.BUILTIN, self.PLACEHOLDER]
+        r = self.row("tmw1a", first, [*first, self.LATER])
+        self.assertEqual(r["status"], "ok", r["reason"])
+        self.assertTrue(r["first_request_tools_check"].startswith("ok: 0 proxy tool(s), 0 server tool(s)"))
+        self.assertEqual(r["defer_loading_count"], 1)
+
+    def test_tm_arm_a_without_server_evidence_is_invalid_not_a_leak(self) -> None:
+        first = [*self.BUILTIN, self.PLACEHOLDER]
+        r = self.row("tmw1a", first, first)
+        self.assertEqual(r["status"], "invalid")
+        self.assertIn(self.NOT_SHOWN, r["reason"])
+        self.assertNotIn("LEAK", r["reason"] + r["first_request_tools_check"])
+
+    def test_tm_arm_a_only_a_non_error_server_result_is_evidence(self) -> None:
+        first = [*self.BUILTIN, self.PLACEHOLDER]
+        cases = {
+            "ok result": (Cells.tool_turn(SEARCH, "t1"), "ok"),
+            "error result": (Cells.tool_turn(SEARCH, "t1", True, "index not found"), "invalid"),
+            "runner refusal": (Cells.tool_turn(SEARCH, "t1", True, f"No such tool available: {SEARCH}"), "invalid"),
+            "no result": (Cells.tool_turn(SEARCH, "t1")[:1], "invalid"),
+            "another server": (Cells.tool_turn("mcp__other__search", "t1"), "invalid"),
+        }
+        for name, (turns, want) in cases.items():
+            with self.subTest(name):
+                r = self.row("tmw1a", first, first, turns)
+                self.assertEqual(r["status"], want, r["reason"])
+                (self.assertNotIn if want == "ok" else self.assertIn)(self.NOT_SHOWN, r["reason"])
+
+    def test_tm_arm_a_needs_the_exact_deferred_placeholder(self) -> None:
+        wrong = {
+            "absent": [],
+            "other name": [{"name": "DeferredToolPlaceholder2", "defer_loading": True}],
+            "not deferred": [{"name": "DeferredToolPlaceholder"}],
+        }
+        for name, entry in wrong.items():
+            with self.subTest(name):
+                first = [*self.BUILTIN, *entry]
+                r = self.row("tmw1a", first, [*first, self.LATER], Cells.tool_turn(SEARCH, "t1"))
+                self.assertEqual(r["status"], "invalid")
+                self.assertIn("no DeferredToolPlaceholder with defer_loading in the first request", r["reason"])
+                self.assertNotIn("no server tool in any request", r["reason"])
+
+    def test_tm_arm_a_proxy_tool_in_the_first_request_is_a_leak(self) -> None:
+        first = [*self.BUILTIN, self.PLACEHOLDER, TOOLS_B[0]]
+        r = self.row("tmw1a", first, [*first, self.LATER])
+        self.assertEqual(r["status"], "invalid")
+        self.assertEqual(r["first_request_tools_check"], "LEAK: 1 proxy tool(s), 0 server tool(s)")
+
+    def test_c2_arm_a_without_a_first_request_server_tool_is_still_a_leak(self) -> None:
+        first = [*self.BUILTIN, self.PLACEHOLDER]
+        r = self.row("c2w1a", first, [*first, self.LATER], Cells.tool_turn(SEARCH, "t1"))
+        self.assertEqual(r["status"], "invalid")
+        self.assertEqual(r["first_request_tools_check"], "LEAK: 0 proxy tool(s), 0 server tool(s)")
+
+
 class CloseRuleTests(unittest.TestCase):
     @staticmethod
     def pair(cost_b: float, wall_b: float, success_b: str = "pass") -> list[dict]:

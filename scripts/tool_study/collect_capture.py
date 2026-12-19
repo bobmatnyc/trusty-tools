@@ -30,6 +30,8 @@ RUNNER_DENIAL = re.compile(r"haven't granted it yet|Permission to use \S+ has be
 # The result text Trusty Code writes for an MCP error (McpBridgeTool::execute, crates/trusty-code/src/mcp/tool.rs).
 TC_MCP_ERROR = re.compile(r"MCP tool '[^']*' on server '[^']*' (?:reported an error|failed)")
 
+DEFER_PLACEHOLDER = "DeferredToolPlaceholder"  # #13697: Claude Code's own entry when it defers tool schemas
+
 
 class CellInvalid(Exception):
     """A file the row depends on is missing or malformed; the row is invalid with this reason."""
@@ -83,6 +85,8 @@ class Capture:
     defer_count: int = 0
     system_bytes: int = 0
     first: First | None = None
+    placeholder: bool = False  # the first request holds DEFER_PLACEHOLDER with `defer_loading`
+    later_tool_names: set[str] = field(default_factory=set)  # `tools` of every other request; Claude capture only
     # (tool name as the runner saw it, status): status is ok, error, runner_denied or no_result.
     calls: list[tuple[str, str]] = field(default_factory=list)
     tokens: dict[str, float] | None = None
@@ -101,6 +105,12 @@ def _first(requests: list[tuple[str, dict, int]]) -> tuple[dict, int]:
     return req, size
 
 
+def _names(req: dict) -> list[str]:
+    """Tool names of one request: `name` (Claude Code) or `function.name` (Trusty Code)."""
+    tools = [t for t in req.get("tools") or [] if isinstance(t, dict)]
+    return [str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools]
+
+
 def _fill_first(cap: Capture, req: dict, size: int, cell_id: str) -> None:
     tools = req.get("tools") or []
     cap.first_request_bytes = size
@@ -111,8 +121,9 @@ def _fill_first(cap: Capture, req: dict, size: int, cell_id: str) -> None:
     msgs = [m for m in req.get("messages") or [] if isinstance(m, dict)]
     system = _text(req.get("system")) or "\n".join(_text(m.get("content")) for m in msgs if m.get("role") == "system")
     user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
-    names = [str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools if isinstance(t, dict)]
-    cap.first = First(str(req.get("model")), names, _sha(system, cell_id), _sha(user, cell_id))
+    deferred = [t.get("name") for t in tools if isinstance(t, dict) and t.get("defer_loading")]
+    cap.placeholder = DEFER_PLACEHOLDER in deferred
+    cap.first = First(str(req.get("model")), _names(req), _sha(system, cell_id), _sha(user, cell_id))
 
 
 def _load_json(path: Path) -> dict:
@@ -166,7 +177,9 @@ def read_claude_capture(cap_dir: Path, cell_id: str = "") -> Capture | None:
         return None
     reqs = [(f.name, _load_json(f), f.stat().st_size) for f in files]
     cap = Capture(method="request file size; tools compact JSON", model_requests=len(reqs))
-    _fill_first(cap, *_first(reqs), cell_id)
+    first, size = _first(reqs)
+    _fill_first(cap, first, size, cell_id)
+    cap.later_tool_names = {n for _n, req, _s in reqs if req is not first for n in _names(req)}
     uses: dict[str, str] = {}
     results: dict[str, str] = {}
     for _n, req, _s in reqs:

@@ -10,15 +10,16 @@ What: `collect(run_root)` reads every `<run-root>/<cell id>/` that has
   tool calls with their result status, per-request cost for Trusty Code),
   metrics/tool-proxy-<cell>.jsonl (Arm B), out/palace-after.txt (w2, w3).
   Tool-choice errors and the success evidence come from tool_errors.py. A gap
-  cell reads "gap"; a missing or malformed input, a leaked tool list or a
-  possible tool bypass makes the row "invalid" with the reason. `pair_check`
-  compares the two arms' first requests and models; `flag_close` applies the
+  cell reads "gap"; a missing or malformed input, a leaked tool list, tm Arm A
+  servers not shown or a possible tool bypass makes the row "invalid" with the
+  reason. `pair_check` compares the two arms' first requests and models; `flag_close` applies the
   repeats rule to pairs whose inputs were all measured. A value not measured
   reads "not measured"; derived estimates carry "estimated". Only sizes,
   counts, hashes, tokens, timings, tool names and pass/fail leave this module.
   The CLI writes TSV (stdout or --out) and exits 1, naming the rows, when any
   row is invalid.
-Test: scripts/tool_study/tests/test_collect.py (`CollectTests`, `ToolChoiceErrorTests`, `CloseRuleTests`).
+Test: scripts/tool_study/tests/test_collect.py (`CollectTests`, `ToolChoiceErrorTests`,
+  `ArmAServersShownTests`, `CloseRuleTests`).
 """
 
 from __future__ import annotations
@@ -34,10 +35,18 @@ sys.path.insert(0, str(HERE))
 
 import study_tasks as st  # noqa: E402
 import tool_errors as te  # noqa: E402
-from collect_capture import CellInvalid, read_claude_capture, read_proxy_metrics, read_tcode_capture  # noqa: E402
+from collect_capture import (  # noqa: E402
+    DEFER_PLACEHOLDER,
+    Capture,
+    CellInvalid,
+    read_claude_capture,
+    read_proxy_metrics,
+    read_tcode_capture,
+)
 
 NM, NA, GAP = "not measured", "not applicable", "gap"
 CLOSE_PCT = 0.15  # #13697: repeats rule, Architect ruling on #13697
+SERVER_PREFIX = "mcp__trusty-"
 SERVERS = ("trusty-memory", "trusty-mpm", "trusty-search", "trusty-review")
 FIRST = ["first_request_bytes", "tool_schema_bytes", "tool_count", "defer_loading_count", "system_bytes"]
 FIRST_REQ = ["model_first_request", "first_request_system_sha", "first_request_task_sha"]
@@ -93,11 +102,29 @@ def _usage_record(cell: Path, out: dict) -> dict | None:
     return None
 
 
-def tools_check(arm: str, names: list[str]) -> tuple[bool, str]:
-    """First-request tool list: Arm B holds the 5 proxy tools and no server tool; Arm A no proxy tool."""
-    t = [te.norm(n) for n in names]
+def _deferred_check(cap: Capture) -> tuple[bool, str]:
+    """tm Arm A, no proxy or server tool in the first request: the placeholder and server evidence, or what is missing."""
+    missing = [] if cap.placeholder else [f"no {DEFER_PLACEHOLDER} with defer_loading in the first request"]
+    listed = any(n.startswith(SERVER_PREFIX) for n in cap.later_tool_names)
+    called = any(n.startswith(SERVER_PREFIX) and status == "ok" for n, status in cap.calls)
+    if not listed and not called:
+        missing.append("no server tool in any request, no server tool call")
+    if missing:
+        return False, f"arm A servers not shown ({'; '.join(missing)})"
+    how = "listed in a later request" if listed else "called with a non-error result"
+    return True, f"ok: 0 proxy tool(s), 0 server tool(s), deferred; server tool {how}"
+
+
+def tools_check(runner: str, arm: str, cap: Capture) -> tuple[bool, str]:
+    """First-request tool list: Arm B holds the 5 proxy tools and no server tool; Arm A a server tool and no proxy tool.
+
+    #13697: Claude Code defers tm's servers, so tm Arm A may list no server tool there; `_deferred_check` then decides.
+    """
+    t = [te.norm(n) for n in cap.first.tool_names]
     proxy = sum(1 for n in t if n.startswith("tool-proxy__"))
     server = sum(1 for n in t if n.partition("__")[0] in SERVERS)
+    if (runner, arm, proxy, server) == ("tm", "a", 0, 0):
+        return _deferred_check(cap)
     ok = (proxy, server == 0) == (5, True) if arm == "b" else proxy == 0 and server > 0
     return (ok, f"{'ok' if ok else 'LEAK'}: {proxy} proxy tool(s), {server} server tool(s)")
 
@@ -149,9 +176,10 @@ def cell_row(cell: Path) -> dict:
         row.update(
             model_first_request=f.model, first_request_system_sha=f.system_sha, first_request_task_sha=f.task_sha
         )
-        ok, row["first_request_tools_check"] = tools_check(arm, f.tool_names)
+        ok, row["first_request_tools_check"] = tools_check(runner, arm, cap)
         if not ok:
-            invalid.append(f"first-request tool list {row['first_request_tools_check']}")
+            why = row["first_request_tools_check"]
+            invalid.append(f"first-request tool list {why}" if why.startswith("LEAK") else why)
     if proxy is None:
         row.update({k: NA for k in PROXY + CALL})
     else:
