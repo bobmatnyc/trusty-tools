@@ -306,6 +306,11 @@ async fn run_and_record(
         }
     };
 
+    // #13775: before the snapshot below, which reads every file of the root.
+    if micro::refuse_root(&registry, &params, &work_root).await {
+        return;
+    }
+
     // #4351: the "before" half of the run's on-disk footprint, taken before a
     // single turn executes so the after-comparison names THIS run's change and
     // not pre-existing dirty-tree noise. Non-mutating (see `run_task::diff`).
@@ -617,8 +622,7 @@ async fn run_and_record(
     // Applied after the literal so an ABSENT override leaves
     // `AgentLoopConfig::default()`'s own cap of 8 untouched. #13775: micro
     // mode has its own default.
-    let micro_turns = micro::default_max_turns(params.mode);
-    if let Some(turns) = params.max_turns.or(micro_turns) {
+    if let Some(turns) = params.max_turns.or(micro::default_max_turns(params.mode)) {
         pm_loop_config.max_turns = turns;
     }
 

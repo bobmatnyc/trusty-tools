@@ -27,6 +27,7 @@
 
 pub mod executor;
 mod micro;
+mod micro_root;
 #[cfg(test)]
 mod micro_tests;
 pub mod mock_llm;
