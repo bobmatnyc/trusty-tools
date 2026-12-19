@@ -40,6 +40,14 @@ use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
 /// The most readings one word may take before the guard stops resolving it.
 const MAX_READINGS: usize = 64;
 
+/// #13033: the most values one name keeps: enough that a word reading a name
+/// at this bound always passes [`MAX_READINGS`], even when one value is the
+/// name's own reference.
+const MAX_VALUES: usize = MAX_READINGS + 2;
+
+/// #13033: the most names the readings of one copy may give its destinations.
+const MAX_COPY_ENTRIES: usize = 16_384;
+
 /// How many times a reading is substituted again (`A=/x; S=$A/y`).
 const MAX_DEPTH: usize = 4;
 
@@ -267,11 +275,10 @@ impl Assigned {
         for round in 0..=MAX_DEPTH {
             let mut next = Vec::new();
             for spelling in frontier {
-                let (expanded, finished) = self.expand_first(&spelling);
-                if round == MAX_DEPTH && !expanded.is_empty() {
+                let finished = self.expand_first(&spelling, &mut next)?;
+                if round == MAX_DEPTH && !next.is_empty() {
                     return Err(TOO_MANY_READINGS);
                 }
-                next.extend(expanded);
                 if finished {
                     push_new(&mut done, spelling, word);
                 }
@@ -287,28 +294,44 @@ impl Assigned {
         Ok(done)
     }
 
-    /// `word` with its first assigned reference replaced by each value, and
-    /// whether `word` is itself a finished reading.
+    /// Push onto `next` `word` with its first assigned reference replaced by
+    /// each value, and return whether `word` is itself a finished reading.
     ///
     /// What: #13033: a value that is the reference itself (`echo "T=$T"`)
     /// leaves `word` as it is, so it adds no spelling, and the references
     /// after it are replaced too. `word` is finished when no reference in it
-    /// must be replaced.
-    /// Test: `a_self_reference_stays_as_written_13033`.
-    fn expand_first(&self, word: &str) -> (Vec<String>, bool) {
+    /// must be replaced. `Err` as soon as `next` passes [`MAX_READINGS`].
+    /// Test: `a_self_reference_stays_as_written_13033`,
+    /// `a_word_builds_no_more_readings_than_the_limit_13033`.
+    fn expand_first(&self, word: &str, next: &mut Vec<String>) -> Result<bool, UnplaceableWrite> {
         let mut from = 0;
-        let mut all = Vec::new();
         while let Some(offset) = word[from..].find('$') {
             let at = from + offset;
             let after = &word[at + 1..];
-            let mut out = Vec::new();
+            let (mut read, mut kept) = (false, false);
+            // #13033: each reading is counted as it is built.
+            let mut put = |value: &str, end: usize| {
+                read = true;
+                if value == &word[at..end] {
+                    kept = true;
+                    return Ok(());
+                }
+                charge(Site::Reading, 1);
+                next.push(format!("{}{value}{}", &word[..at], &word[end..]));
+                if next.len() > MAX_READINGS {
+                    return Err(TOO_MANY_READINGS);
+                }
+                Ok(())
+            };
             if let Some(braced) = after.strip_prefix('{') {
                 // #13033: `${S:?}` reads as `$S`; `${S:-w}` as `$S` and as `w`.
                 if let Some(param) = braced_param(braced) {
-                    let tail = &braced[param.len..];
+                    // `param.len` counts from after the `${`.
+                    let end = at + 2 + param.len;
                     let values = self.values.get(param.name).into_iter().flatten();
-                    let words = values.map(String::as_str).chain(param.default);
-                    out.extend(words.map(|v| format!("{}{v}{tail}", &word[..at])));
+                    for value in values.map(String::as_str).chain(param.default) {
+                        put(value, end)?;
+                    }
                 }
             } else {
                 let run = after
@@ -318,21 +341,17 @@ impl Assigned {
                     let Some(values) = self.values.get(&after[..len]) else {
                         continue;
                     };
-                    let tail = &after[len..];
-                    out.extend(values.iter().map(|v| format!("{}{v}{tail}", &word[..at])));
+                    for value in values {
+                        put(value, at + 1 + len)?;
+                    }
                 }
             }
-            let read = out.len();
-            charge(Site::Reading, read);
-            out.retain(|spelling| spelling != word);
-            let kept = out.len() < read;
-            all.append(&mut out);
-            if read > 0 && !kept {
-                return (all, false);
+            if read && !kept {
+                return Ok(false);
             }
             from = at + 1;
         }
-        (all, true)
+        Ok(true)
     }
 
     /// The writes `write` also makes at each reading of its words.
@@ -340,7 +359,9 @@ impl Assigned {
     /// What: a redirect target is unquoted first ([`dequote`]). A copy's
     /// destination is read, and each name it receives is read too, as the
     /// name it takes inside a directory ([`reading_name`], #13016). A `cd`
-    /// and an edit tool's literal path take no reading.
+    /// and an edit tool's literal path take no reading. #13033: `Err` when
+    /// the copy's entries pass [`MAX_COPY_ENTRIES`], before they are built.
+    /// Test: `a_copy_builds_a_bounded_number_of_entries_13033`.
     pub(crate) fn write_readings(
         &self,
         write: &AnchorWrite,
@@ -370,6 +391,10 @@ impl Assigned {
                 // No dedup before this: `all` keeps one entry per reading.
                 let renamed = all.len() > names.len();
                 let copies = dests.len() + usize::from(renamed);
+                // #13033: counted before any entry is built.
+                if copies * all.len() > MAX_COPY_ENTRIES {
+                    return Err(TOO_MANY_READINGS);
+                }
                 charge(Site::Reading, copies * all.len());
                 renamed
                     .then(|| dest.clone())
@@ -494,9 +519,15 @@ fn reading_name(reading: String, parents: bool) -> String {
 }
 
 /// Add `value` to `name`'s slot in `map`, or, with `append`, add it to each
-/// value already there.
+/// value already there. #13033: a slot stops at [`MAX_VALUES`], where every
+/// word that reads `name` is refused.
+/// Test: `a_name_keeps_a_bounded_number_of_values_13033`,
+/// `the_value_limit_is_exact_13033`.
 fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: String, append: bool) {
     let slot = map.entry(name.to_owned()).or_default();
+    if slot.len() >= MAX_VALUES {
+        return;
+    }
     let new: Vec<String> = if append {
         slot.iter().map(|v| format!("{v}{value}")).collect()
     } else {
@@ -504,7 +535,7 @@ fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: Str
     };
     charge(Site::Reading, new.len());
     for value in new {
-        if !slot.contains(&value) {
+        if slot.len() < MAX_VALUES && !slot.contains(&value) {
             slot.push(value);
         }
     }
