@@ -6,6 +6,7 @@ What: read-only snapshot merged from files the poller and the PMs already write;
 Sources (each reported in `sources` as ok | empty | missing):
   live      inbox/dashboard-live.json   per session state + idle_min
   feed      inbox/dashboard-feed.json   per session ctx_k, out_tokens_1h, agents_active
+  fleet     fleet_names                 session names when live and feed give none: tmux, else inbox/poll-state.json; session docs (#13273)
   sessions  the `sessions` store docs   goal, summary
   items     the `items` store docs      open items with blocks_session -> state stop
   messages  inbox/pm-messages.jsonl     PM -> Architect  (dir "in"), last WINDOW_S
@@ -62,12 +63,12 @@ from datetime import datetime, timezone
 
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
-    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, attach_sizes, collect_worktrees, worktree_sizes, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
+    ARCHITECT, FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, attach_sizes, collect_worktrees, worktree_sizes, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
 from dashboard_agentmeta import worktree_meta
 from dashboard_former import current_sids, daemon_records, daemon_sessions_path, former_sessions, tag_agent_worktrees  # noqa: F401
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
-    tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, fold_worktree)
+    tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, file_loc, fold_worktree)
 
 AGENT_OK_S, AGENT_SLOW_S, AGENT_MAX_S = 90, 300, 15 * 60
 READ_CAP = 2 * 1024 * 1024        # per-file bytes read in one call; a bigger backlog is skipped to the tail
@@ -393,38 +394,6 @@ def _collect_docs(projects_dir, dir_owner, roots, now, architect_dir):
     return rows[:DOC_ROWS], sends
 
 
-_loc_cache = {}   # path -> ((mtime_ns, size), loc)
-
-
-def file_loc(path):
-    """Physical line count of the file's current contents (blank and comment lines included), cached by mtime+size.
-    Empty file -> 0; missing, unreadable or binary (NUL byte) -> None (the UI shows an em dash, never a fake 0)."""
-    try:
-        st = os.stat(path)
-        if not os.path.isfile(path):
-            return None
-        key = (st.st_mtime_ns, st.st_size)
-        hit = _loc_cache.get(path)
-        if hit and hit[0] == key:
-            return hit[1]
-        n, last = 0, b"\n"
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                if b"\0" in chunk:
-                    n = None
-                    break
-                n += chunk.count(b"\n")
-                last = chunk[-1:]
-        if n is not None and last != b"\n":
-            n += 1
-    except OSError:
-        return None
-    if len(_loc_cache) > 4096:
-        _loc_cache.clear()
-    _loc_cache[path] = (key, n)
-    return n
-
-
 def doc_diff(doc_id_, now=None):
     """Unified diff text of the latest change behind a docs row id, or None for an unknown id."""
     with _doc_lock:   # #10161: never iterate _doc_state while a scan appends to it
@@ -441,9 +410,22 @@ def doc_diff(doc_id_, now=None):
 # ---- session status: the four labels every surface shows (the owner 2026-10-25 12:02Z) ----
 
 
-def shown_names(live, feed):
-    """The session names build() serves: those of the live file, else those of the feed (worktrees are collected only for these; see #12663)."""
-    return sorted((live or {}).keys() | (set((feed or {}).get("sessions") or {}) if not live else set()))
+def fleet_names(session_docs, tmux, poll_state, now=None):
+    """Why: nothing on a current install writes dashboard-live.json or dashboard-feed.json, so shown_names needs another source (#13273).
+    What: (names, ok). names = fleet_status's managed sessions minus the Architect; with tmux unknown (None) the `sessions` map of
+    poll-state.json (the poller's watched panes) stands in for the live file. ok is False when neither tmux nor poll-state could be read.
+    Test: tests/test_dashboard_worktrees.py"""
+    polled = (poll_state or {}).get("sessions")
+    polled = polled if isinstance(polled, dict) else None
+    live = {n: {} for n in polled or {}} if tmux is None else None
+    return sorted(n for n in fleet_status(session_docs, None, tmux, live, now)["sessions"] if n != ARCHITECT), tmux is not None or polled is not None
+
+
+def shown_names(live, feed, fallback=()):
+    """Why: worktrees are collected only for the sessions build() serves (#12663).
+    What: the names of the live file, else of the feed; when both give none, `fallback` (fleet_names), so the fleet still shows (#13273).
+    Test: tests/test_dashboard_worktrees.py"""
+    return sorted((live or {}).keys() | (set((feed or {}).get("sessions") or {}) if not live else set())) or sorted(fallback)
 
 
 def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None,
@@ -470,7 +452,10 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     cwds = session_cwds(None, project_cwds, ev_rows or [])
     sids = session_sids(ev_rows)
     sources["events"] = "ok" if cwds else "missing"
-    names = shown_names(live, feed)
+    fb, fb_ok = fleet_names(session_docs, tmux, read_json(os.path.join(inbox, "poll-state.json")), now)
+    names = shown_names(live, feed, fb)
+    if not live and not fsess:   # #13273: the names came from fleet_names; an unreadable source is reported, never an empty healthy fleet
+        sources["fleet"] = "ok" if fb_ok else "missing"
     placed = {s for ss in cwds.values() for s in ss}
     for d, ss in name_dirs(projects_dir, [n for n in names if n not in placed], cwds).items():   # no event for it: join by name
         cwds.setdefault(d, []).extend(ss)

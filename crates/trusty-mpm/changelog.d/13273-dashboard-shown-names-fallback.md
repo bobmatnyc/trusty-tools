@@ -1,0 +1,2 @@
+Fixed
+- Architect root and Live dashboards: when neither `inbox/dashboard-live.json` nor `inbox/dashboard-feed.json` has sessions, the session list now comes from the managed fleet (live `tm-*` tmux sessions, else the poller's `poll-state.json`, plus recently updated session docs; the Architect and its poller left out), so sessions and their worktrees show again. If neither tmux nor `poll-state.json` can be read, the Live page reports `fleet: unavailable` ([#13273](https://github.com/bobmatnyc/trusty-tools/issues/13273))
