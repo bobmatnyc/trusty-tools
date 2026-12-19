@@ -33,6 +33,8 @@ mod batch_remove_ops;
 // #8959: durable "persisted symbol graph is stale" mark.
 mod kg_dirty_ops;
 mod kg_ops;
+// #12402: the outstanding-M006-pass marker.
+mod m006_plan_ops;
 mod meta_ops;
 // #4333: typed classification of *why* a corpus open failed, so a transient
 // timeout is never reported as a corrupted on-disk format.
