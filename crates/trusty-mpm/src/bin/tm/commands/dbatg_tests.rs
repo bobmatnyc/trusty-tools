@@ -7,7 +7,7 @@ use clap::Parser;
 use serde_json::Value;
 use trusty_architect::ledger::init_store;
 
-use super::{Ctx, Outcome, execute, fallback_registry};
+use super::{Ctx, Outcome, execute, fallback_registry, stderr_text};
 use crate::cli::{Cli, Command, DbatgArgs, DbatgVerb};
 
 /// A project with store `pm-a` (code `th`) and goal `th-G01`.
@@ -243,6 +243,37 @@ async fn dbatg_cli_fallback_init_writes_only_the_daemons_registry() {
     assert!(root.join(".trusty-mpm/dbatg/pm-c/state.json").exists());
 }
 
+/// #12622 criterion C: past the 8 KB bar `show` (plain, `--brief`, and on
+/// another session's store) prints the size line on stderr and stdout
+/// unchanged; under the bar stderr is empty.
+#[tokio::test]
+async fn dbatg_cli_show_warns_on_stderr_past_the_size_bar_only() {
+    let (_dir, root) = project();
+    let path = root.join(".trusty-mpm/dbatg/pm-a/state.json");
+    let body = std::fs::read_to_string(&path)
+        .expect("state")
+        .trim_end()
+        .to_owned();
+    let line = "dbatg: SIZE: state.json 9000 B over the 8192 B bar; run prune\n";
+    let cases: [(Option<&str>, &[&str]); 3] = [
+        (Some("pm-a"), &["show"]),
+        (Some("pm-a"), &["show", "--brief"]),
+        (Some("pm-b"), &["--session", "pm-a", "show", "--brief"]),
+    ];
+    for (own, argv) in cases {
+        std::fs::write(&path, &body).expect("reset");
+        let under = offline(&root, own, argv, "").await;
+        assert_eq!(under.error, None, "{argv:?}");
+        assert_eq!(stderr_text(&under), "", "{argv:?}: warned under the bar");
+        // Trailing spaces pad the store to 9000 B; JSON ignores them.
+        std::fs::write(&path, format!("{body:<9000}")).expect("pad");
+        let over = offline(&root, own, argv, "").await;
+        assert_eq!(over.error, None, "{argv:?}");
+        assert_eq!(over.stdout, under.stdout, "{argv:?}: stdout changed");
+        assert_eq!(stderr_text(&over), line, "{argv:?}");
+    }
+}
+
 /// The fallback registry is this process's only for its own default socket.
 #[test]
 fn dbatg_cli_fallback_registry_is_the_daemons_or_none() {
@@ -369,6 +400,57 @@ async fn dbatg_cli_reports_a_daemon_predating_dbatg_as_exit_3() {
     assert!(msg.contains("tm restart"), "{msg}");
     assert!(msg.contains("r-old"), "{msg}");
     assert!(!msg.contains("mpm.ping") && !msg.contains('\n'), "{msg}");
+}
+
+/// A daemon from before #12622 at a 0600 socket under `root/old-show`: it
+/// answers every call with `reply` and nothing else.
+fn text_only_daemon(root: &Path, reply: Value) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    // The client dials only a 0600 socket in a 0700 directory.
+    let dir = root.join("old-show");
+    std::fs::create_dir(&dir).expect("socket dir");
+    std::fs::set_permissions(&dir, PermissionsExt::from_mode(0o700)).expect("chmod dir");
+    let socket = dir.join("trusty-mpm.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    std::fs::set_permissions(&socket, PermissionsExt::from_mode(0o600)).expect("chmod sock");
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (read, mut write) = stream.into_split();
+            let mut line = String::new();
+            let _ = BufReader::new(read).read_line(&mut line).await;
+            let frame = serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": reply});
+            let _ = write.write_all(format!("{frame}\n").as_bytes()).await;
+        }
+    });
+    socket
+}
+
+/// #12622: the daemon's `show` reply carries only `text`, from an old daemon
+/// and a new one alike; the CLI reads it and computes the size warning
+/// itself, so stderr carries the size line past the 8 KB bar either way.
+#[tokio::test(flavor = "multi_thread")]
+async fn dbatg_cli_show_warns_from_a_text_only_daemon_reply() {
+    let (_dir, root) = project();
+    let path = root.join(".trusty-mpm/dbatg/pm-a/state.json");
+    let body = std::fs::read_to_string(&path).expect("state");
+    // Trailing spaces pad the store to 9000 B; JSON ignores them.
+    std::fs::write(&path, format!("{:<9000}", body.trim_end())).expect("pad");
+    let line = "dbatg: SIZE: state.json 9000 B over the 8192 B bar; run prune\n";
+    let old = text_only_daemon(&root, serde_json::json!({"text": "TOP old"}));
+    let out = online(&root, old, Some("pm-a"), &["show", "--brief"]).await;
+    assert_eq!(out.error, None);
+    assert_eq!(out.stdout, "TOP old\n");
+    assert_eq!(stderr_text(&out), line, "old daemon");
+    let (new, _stop) = daemon(&root).await;
+    let out = online(&root, new, Some("pm-a"), &["show", "--brief"]).await;
+    assert_eq!(out.error, None);
+    let down = offline(&root, Some("pm-a"), &["show", "--brief"], "").await;
+    assert_eq!(
+        out.stdout, down.stdout,
+        "the daemon's text is the in-process text"
+    );
+    assert_eq!(stderr_text(&out), line, "new daemon");
 }
 
 /// See run 44709752864: the fallback tests' parse and the in-process write
