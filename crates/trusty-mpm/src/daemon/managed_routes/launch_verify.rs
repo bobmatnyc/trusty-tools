@@ -842,6 +842,63 @@ mod tests {
         );
     }
 
+    /// #13775: the probe looks for `claude`, so its answer says nothing about a
+    /// `tcode` pane. Neither a live pane without `claude` nor one whose session
+    /// already ended (a run shorter than the first probe) is a failed launch.
+    #[tokio::test]
+    async fn a_tcode_launch_is_never_failed_for_a_missing_claude_process() {
+        use crate::runtime::RuntimeKind::{Tcode, TcodeMicro};
+        for (runtime, session_live) in [
+            (Tcode, true),
+            (Tcode, false),
+            (TcodeMicro, true),
+            (TcodeMicro, false),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec_dir = tempfile::tempdir().expect("spec dir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = runtime;
+            let before = mgr.get(&record.id).await.expect("record");
+            let driver = ProbeDriver {
+                session_live,
+                runtime_up: false,
+            };
+            let spec = Some(spec_dir.path());
+
+            let spawned = record_spawn_outcome_in(&mgr, &driver, &record, spec).await;
+            let resumed = record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await;
+
+            assert_eq!((spawned, resumed), (None, None), "{runtime:?}");
+            let after = mgr.get(&record.id).await.expect("record");
+            assert_eq!(after.state, before.state, "{runtime:?}: {}", after.task);
+            assert_eq!(after.task, before.task, "{runtime:?}");
+        }
+    }
+
+    /// #13775 control: Claude Code keeps its verdict on the spawn path. A pane
+    /// that never ran `claude` is an errored record with the reason in its task.
+    #[tokio::test]
+    async fn a_claude_spawn_without_a_claude_process_is_still_errored() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spec_dir = tempfile::tempdir().expect("spec dir");
+        let (mgr, record) = manager_with_session(dir.path()).await;
+        let driver = ProbeDriver {
+            session_live: true,
+            runtime_up: false,
+        };
+
+        let msg = record_spawn_outcome_in(&mgr, &driver, &record, Some(spec_dir.path()))
+            .await
+            .expect("a claude that never came up is a failed launch");
+
+        let after = mgr.get(&record.id).await.expect("record");
+        assert_eq!(
+            after.state,
+            crate::session_manager::ManagedSessionState::Errored
+        );
+        assert!(after.task.contains(&msg), "{}", after.task);
+    }
+
     /// #8233 round 3, finding 2: a store failure while recording the launch
     /// failure must not be silent.
     ///

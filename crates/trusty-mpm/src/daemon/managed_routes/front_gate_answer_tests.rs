@@ -72,6 +72,34 @@ async fn spawn_runtime_errs_when_the_runtime_never_came_up() {
     assert_eq!(after.state, ManagedSessionState::Errored);
 }
 
+/// #13775: an approved `tcode` launch is delivered, though no `claude` process
+/// ever appears in its pane.
+#[tokio::test]
+async fn a_front_gate_tcode_launch_is_not_failed_for_a_missing_claude() {
+    use crate::runtime::RuntimeKind;
+    for runtime in [RuntimeKind::Tcode, RuntimeKind::TcodeMicro] {
+        let dir = TempDir::new().unwrap();
+        let spec = TempDir::new().unwrap();
+        let driver = AnswerDriver::new();
+        driver.hooks.lock().unwrap().runtime_never_starts = true;
+        let mgr = SessionManager::new(dir.path(), driver.clone())
+            .await
+            .expect("manager");
+        let id = seed_answerable(&mgr, &dir, ManagedSessionState::Provisioning).await;
+        let mut record = mgr.get(&id).await.expect("record");
+        record.runtime = runtime;
+        let adapter = CountingAdapter::default();
+
+        let launched = launch_withheld(&mgr, &record, &adapter, &[], Some(spec.path())).await;
+
+        assert_eq!(launched, Ok(()), "{runtime:?}");
+        assert_eq!(adapter.spawns(), 1);
+        let after = mgr.get(&id).await.expect("record");
+        assert_eq!(after.state, ManagedSessionState::Active, "{runtime:?}");
+        assert_eq!(after.task, record.task, "{runtime:?}");
+    }
+}
+
 /// #9843 (FO-2): a record whose `Active` write failed is not launched; the
 /// launch fails instead of running behind a record that still reads
 /// `Provisioning`.
