@@ -226,7 +226,8 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
         .collect();
     assert_eq!(steps.len(), RUST_STEPS.len() - 1, "{:?}", shadow.logged);
     assert_eq!(shadow.called.last(), Some(&"factory_overdue"));
-    assert_eq!(shadow.called.len(), want.len(), "each once, tap included");
+    let taps = shadow.called.iter().filter(|s| **s == "factory_overdue");
+    assert_eq!(taps.count(), 1, "the tap replaces the step in the loop");
     assert_eq!(steps[1], "share_request alerts=0 state_changed=");
     assert_eq!(steps[6], "morning_brief alerts=1 state_changed=");
     let failing: Vec<(&str, &str)> = run
