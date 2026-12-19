@@ -1019,6 +1019,9 @@ async fn serve_shipped_cards(fx: &Fixture, model: &Model) -> SocketDaemon {
     std::fs::remove_dir_all(&fx.project).expect("clear project");
     std::fs::create_dir(&fx.project).expect("create project");
     let daemon = serve(fx, model, &[]).await;
+    // The socket is bound before the cards are written; an answer comes after.
+    let health = daemon.call(1, "health", json!({})).await;
+    assert!(health["error"].is_null(), "{health}");
     let card = fx.in_project(".trusty-code/agents/rust-engineer.md");
     assert!(card.is_file(), "no cards deployed\n{}", daemon.stderr());
     daemon
