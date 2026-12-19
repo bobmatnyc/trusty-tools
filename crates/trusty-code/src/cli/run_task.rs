@@ -20,7 +20,7 @@
 //! contract (a single JSON document on stdout). #8155: that snapshot also
 //! carries the run's `transcript`, `turns`, `usage` and `cost_usd`. `--mode` (#2059) is passed
 //! straight through as `task.run`'s own `mode` param — this function does
-//! NOT resolve or validate it; the daemon's `crate::mode::resolve_mode`
+//! NOT resolve or validate it; the daemon's `crate::mode::resolve_run_mode`
 //! (highest to lowest: `TRUSTY_CODE_MODE` > this param >
 //! `.claude/settings.json` > default) is the single source of truth, and
 //! the resolved value is printed back (human line and `--json` output both
@@ -38,6 +38,7 @@ use serde_json::json;
 use trusty_code::cli_client::StdioRpcClient;
 use trusty_code::cli_client::render::{exit_code_for_status, render_event_line};
 use trusty_code::events::Event;
+use trusty_code::mode::HarnessMode;
 use trusty_code::session::Session;
 
 use super::tcode_exe;
@@ -46,7 +47,7 @@ use super::tcode_exe;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// `tcode run-task <AGENT> <TASK> [--project P] [--json] [--engineer-model M]
-/// [--mode daily-driver|parity] [--timeout-seconds N] [--no-delegate]`.
+/// [--mode daily-driver|parity|micro] [--timeout-seconds N] [--no-delegate]`.
 ///
 /// Why/What: see module docs. Returns the process exit code the caller
 /// should use (mirrors the legacy path's `ExitCode` contract via
@@ -207,22 +208,45 @@ pub async fn run(
         if let Some(line) = failure_line(session.result.as_ref()) {
             println!("{line}");
         }
+        // #13775: a micro run says how full its context was and its time.
+        if let Some(meter) = session.result.as_ref().and_then(|result| result.meter) {
+            println!("{meter}");
+        }
         if let Some(usage) = status_result.get("usage") {
+            // #13775: `null` is a count that a call did not report.
+            let count = |name: &str| {
+                usage[name]
+                    .as_u64()
+                    .map_or("unknown".to_string(), |count| count.to_string())
+            };
+            let no_cost = if session.mode == Some(HarnessMode::Micro) {
+                "unknown"
+            } else {
+                "unavailable"
+            };
             println!(
                 "usage: {} turns, {} prompt / {} completion tokens, cost {}",
                 status_result["turns"],
-                usage["prompt_tokens"],
-                usage["completion_tokens"],
+                count("prompt_tokens"),
+                count("completion_tokens"),
                 status_result["cost_usd"]
                     .as_f64()
                     .map(|c| format!("${c:.4}"))
-                    .unwrap_or_else(|| "unavailable".to_string())
+                    .unwrap_or_else(|| no_cost.to_string())
             );
         }
     }
 
     Ok(exit_code_for_status(session.status).code())
 }
+
+/// The token counts of one `usage` object.
+const TOKEN_COUNTS: [&str; 4] = [
+    "prompt_tokens",
+    "completion_tokens",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+];
 
 /// Fold a `session.get_transcript` record into the `--json` document (#8155).
 ///
@@ -233,30 +257,43 @@ pub async fn run(
 /// `usage` (the four token counts, the legacy report's shape) and `cost_usd`
 /// (`null` when unpriced), and (#12518) `request_overrides`. `snapshot` keys
 /// are otherwise left untouched; a
-/// non-object `snapshot` is left as it is.
+/// non-object `snapshot` is left as it is. (#13775) When the record says that the
+/// token totals are unknown, which only a micro run's can be, the four counts are
+/// `null`, and so are those of each turn that reported none.
 /// Test: `cli::run_task::tests::run_record_merges_the_legacy_report_keys`,
+/// `cli::run_task::tests::an_unknown_total_is_merged_as_null`,
 /// `tests/cli_e2e.rs::run_task_json_carries_turns_usage_cost_and_transcript`.
 fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value) {
     let Some(doc) = snapshot.as_object_mut() else {
         return;
     };
-    let turns = record
+    let mut turns = record
         .get("turns")
         .cloned()
         .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
     let count = turns.as_array().map_or(0, Vec::len);
     let usage = &record["usage"];
+    let tokens_unknown = record["tokens_unknown"] == true;
+    if tokens_unknown {
+        let usages = turns.as_array_mut().into_iter().flatten();
+        for usage in usages.filter_map(|turn| turn.get_mut("usage")) {
+            if usage["prompt_tokens"] == 0 && usage["completion_tokens"] == 0 {
+                for name in TOKEN_COUNTS {
+                    usage[name] = serde_json::Value::Null;
+                }
+            }
+        }
+    }
+    let totals: serde_json::Map<String, serde_json::Value> = TOKEN_COUNTS
+        .into_iter()
+        .map(|name| {
+            let total = (!tokens_unknown).then(|| usage[name].as_u64().unwrap_or(0));
+            (name.to_string(), json!(total))
+        })
+        .collect();
     doc.insert("transcript".to_string(), turns);
     doc.insert("turns".to_string(), json!(count));
-    doc.insert(
-        "usage".to_string(),
-        json!({
-            "prompt_tokens": usage["prompt_tokens"].as_u64().unwrap_or(0),
-            "completion_tokens": usage["completion_tokens"].as_u64().unwrap_or(0),
-            "cache_read_tokens": usage["cache_read_tokens"].as_u64().unwrap_or(0),
-            "cache_creation_tokens": usage["cache_creation_tokens"].as_u64().unwrap_or(0),
-        }),
-    );
+    doc.insert("usage".to_string(), totals.into());
     doc.insert("cost_usd".to_string(), record["cost_usd"].clone());
     // #12518: the daemon's effective overrides and dropped forced markers.
     doc.insert(
@@ -510,6 +547,48 @@ mod tests {
         assert_eq!(doc["usage"]["prompt_tokens"], 40);
         assert_eq!(doc["usage"]["completion_tokens"], 10);
         assert!(doc.get("cost_usd").is_some_and(serde_json::Value::is_null));
+    }
+
+    /// #13775: a total the record calls unknown is `null` in the document, and
+    /// so are the counts of the call that reported none.
+    /// Test: this test.
+    #[test]
+    fn an_unknown_total_is_merged_as_null() {
+        let silent = serde_json::json!({"prompt_tokens": 0, "completion_tokens": 0,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": null});
+        let counted = serde_json::json!({"prompt_tokens": 40, "completion_tokens": 10,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": null});
+        let mut record = serde_json::json!({
+            "turns": [{"role": "pm", "usage": counted.clone()}, {"role": "pm", "usage": silent}],
+            "usage": counted,
+            "cost_usd": null,
+            "tokens_unknown": true,
+        });
+        let counts = [
+            "prompt_tokens",
+            "completion_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        ];
+        let mut doc = serde_json::json!({"mode": "micro"});
+        super::merge_run_record(&mut doc, &record);
+        assert!(doc["cost_usd"].is_null(), "{doc}");
+        for count in counts {
+            assert!(doc["usage"][count].is_null(), "{count}: {doc}");
+            let turns = &doc["transcript"];
+            assert!(turns[1]["usage"][count].is_null(), "{count}: {doc}");
+            assert!(turns[0]["usage"][count].is_number(), "{count}: {doc}");
+        }
+
+        // Control: without the flag every count stays a number.
+        record["tokens_unknown"] = serde_json::json!(false);
+        let mut doc = serde_json::json!({"mode": "micro"});
+        super::merge_run_record(&mut doc, &record);
+        for count in counts {
+            assert!(doc["usage"][count].is_number(), "{count}: {doc}");
+            let turns = &doc["transcript"];
+            assert!(turns[1]["usage"][count].is_number(), "{count}: {doc}");
+        }
     }
 
     /// #12518 managed id, as tm exports it.

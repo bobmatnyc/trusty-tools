@@ -200,10 +200,12 @@ pub enum RescanError {
 /// aborts the pass with [`RescanError`], and a refused per-file removal is
 /// counted in [`RescanStats::files_failed`] (#9230).
 ///
-/// The batch path is deliberately not gated on `refuse_incremental_write`: a
+/// #13721: this function is not gated on `refuse_incremental_write`. A
 /// write-quarantined index holds no `CorpusStore`, so a bulk commit writes
-/// nothing durable at all. That is the same reasoning `CodeIndexer::index_file`
-/// documents for leaving `index_files_batch*` ungated.
+/// nothing durable, but it still fills the in-memory chunk map, which search,
+/// status and `chunk_count` then report. The watcher's rescan arm therefore
+/// calls `reconcile_registered`, which refuses a quarantined index before
+/// the walk.
 ///
 /// Test: `rescan_reconcile_indexes_files_written_during_the_gap`,
 /// `rescan_reconcile_drops_files_deleted_during_the_gap`,
@@ -241,8 +243,14 @@ pub async fn reconcile_after_rescan(
 /// What: `registry` absent means this loop was started without one, which is
 /// the pre-#7379 unfiltered behaviour and still reconciles the full root.
 /// `registry` present but holding no handle is the failure above.
+/// #13721: a write-quarantined index is refused first, before the registry
+/// lookup and the walk. The refusal is counted by `refuse_incremental_write`
+/// as op `rescan-reconcile`, nothing is read, written or swept, and the pass
+/// returns `Ok` with zero stats, so [`rescan_follow_up`] answers `InSync` and
+/// no retry is armed. A retry would only be refused again.
 /// Test: `rescan_without_a_registered_handle_schedules_a_retry`,
-/// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`.
+/// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`,
+/// `a_rescan_of_a_quarantined_index_writes_nothing_and_arms_no_retry`.
 pub(crate) async fn reconcile_registered(
     index_id: &IndexId,
     // #7434: every root of the index, primary first.
@@ -251,6 +259,18 @@ pub(crate) async fn reconcile_registered(
     indexed_files: &IndexedFiles,
     registry: Option<&crate::core::registry::IndexRegistry>,
 ) -> Result<RescanStats, RescanError> {
+    // #13721: the batch path below fills the in-memory chunk map even with no
+    // corpus wired, so a quarantined index must not reach it.
+    let target = roots
+        .first()
+        .map_or_else(String::new, |r| r.canonical().display().to_string());
+    let refused = indexer
+        .read()
+        .await
+        .refuse_incremental_write("rescan-reconcile", &target);
+    if refused {
+        return Ok(RescanStats::default());
+    }
     let policy = match registry {
         Some(registry) => match registry.get(index_id) {
             Some(handle) => Some(handle),

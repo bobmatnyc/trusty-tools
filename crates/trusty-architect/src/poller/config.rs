@@ -351,6 +351,13 @@ impl Config {
         self.out_dir().join("poll-state.json")
     }
 
+    /// `<inbox>/script-clocks.json`: the script steps' last starts, shared by
+    /// `--once` processes. Its own file, because the Python poller shares
+    /// `poll-state.json` (#12301).
+    pub fn script_clocks(&self) -> PathBuf {
+        self.out_dir().join("script-clocks.json")
+    }
+
     /// The state file a run reads: [`Config::dry_run_state`] in a dry run
     /// that names one, else [`Config::state`].
     pub fn state_read(&self, dry_run: bool) -> PathBuf {

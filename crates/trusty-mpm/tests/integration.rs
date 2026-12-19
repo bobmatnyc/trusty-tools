@@ -149,6 +149,8 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #13775: the payload of a Trusty Code micro-mode command through the real hook.
+mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;
 mod tm_hook_pm_guard_pem_consumers;
 // #8928 step 7: the Write/Edit protected-path check.

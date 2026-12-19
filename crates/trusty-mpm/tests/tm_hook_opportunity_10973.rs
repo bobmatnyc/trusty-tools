@@ -233,11 +233,16 @@ fn a_non_bash_row_is_non_bash_or_no_gain() {
     let long_read: String = (0..400)
         .map(|i| format!("// comment {i}\n\nlet v{i} = {i};\n"))
         .collect();
-    for text in [long_read, "short".to_string()] {
+    // #13817: a file read stays raw however long, so `Grep` is the one that gains.
+    for (tool, text) in [
+        ("Grep", grep_matches()),
+        ("Read", long_read),
+        ("Read", "short".to_string()),
+    ] {
         let payload = serde_json::json!({
             "hook_event_name": "PostToolUse",
             "session_id": "sess-10973-reason",
-            "tool_name": "Read",
+            "tool_name": tool,
             "tool_response": text,
         });
         run_hook_in(home.path(), &payload);
@@ -246,5 +251,5 @@ fn a_non_bash_row_is_non_bash_or_no_gain() {
         .into_iter()
         .map(|r| r["skip_reason"].clone())
         .collect();
-    assert_eq!(reasons, ["non_bash", "no_gain"]);
+    assert_eq!(reasons, ["non_bash", "no_gain", "no_gain"]);
 }

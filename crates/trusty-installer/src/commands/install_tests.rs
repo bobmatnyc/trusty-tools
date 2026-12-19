@@ -1062,6 +1062,7 @@ fn with_verify_failure_flips_all_ok() {
     let verify_failed = crate::commands::verify_tail::VerifyTailReport {
         command: "install.verify",
         ensure_ok: true,
+        ensure_skipped: Vec::new(),
         members: Vec::new(),
         verified: false,
         services_skipped: None,
@@ -1084,6 +1085,7 @@ fn with_verify_success_preserves_all_ok() {
     let verify_ok = crate::commands::verify_tail::VerifyTailReport {
         command: "install.verify",
         ensure_ok: true,
+        ensure_skipped: Vec::new(),
         members: Vec::new(),
         verified: true,
         services_skipped: None,

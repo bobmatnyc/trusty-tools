@@ -658,8 +658,10 @@ session is `ARCHITECT_SESSION` (default `tm-architect`), probed through
 with a usage line or the `architect_config:` error.
 
 `init` copies the templates without overwriting, links `inbox/briefs` to
-`local/briefs`, sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` and the status line
-in `.claude/settings.json` only when absent, installs the notify hook
+`local/briefs`, sets the status line in `.claude/settings.json` only when
+absent, and sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` there only with
+`--guard-lift` or `ARCHITECT_GUARD_LIFT=1` (#13749; an existing value is
+kept), installs the notify hook
 (the architect repo's install-notify-hook.sh) in each watch-set project tmux can show,
 prints the tm supervisor grant, then runs the doctor (whose failure does not
 stop it). The poller and RC steps run the checkout's

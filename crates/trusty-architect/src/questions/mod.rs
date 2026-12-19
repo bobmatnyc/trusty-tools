@@ -107,9 +107,24 @@ pub(crate) fn tmux_session_name(name: &str) -> String {
 pub(crate) struct ExactTarget(String);
 
 impl ExactTarget {
-    /// `=<name>`: the session named exactly `name` (#8443).
+    /// The session named exactly `name` (#8443): `=<name>`, or `=<name>:`
+    /// when `name` holds a `.`.
+    ///
+    /// Why: tmux 3.7 keeps a `.` in a session name and reads `=tm-x.y` as
+    /// session `tm-x`, pane `y`; the trailing `:` ends the session part
+    /// (#13643, tmux 3.7b). Other names keep the bare form the
+    /// frozen scripts send, so the rc, bootstrap and questions goldens hold.
+    /// What: `=` makes the match exact, so a name that is a prefix of another
+    /// session never reaches that session. A `:` in a name is not
+    /// addressable by any form; such names are refused at creation.
+    /// Test: `exact_session_target_ends_a_dotted_name_13643`.
     pub(crate) fn session(name: &str) -> Self {
-        Self(format!("={name}"))
+        // #13643: `=tm-x.y` is pane `y` of `tm-x` on tmux 3.7; `=tm-x.y:` is the session.
+        if name.contains('.') {
+            Self(format!("={name}:"))
+        } else {
+            Self(format!("={name}"))
+        }
     }
 
     /// `=<name>:`: the active window of that session.
@@ -330,8 +345,21 @@ mod tests {
     fn questions_session_maps_colon_and_dot_to_underscore_13643() {
         assert_eq!(tmux_session_name("q:a.b"), "q_a_b");
         assert_eq!(tmux_session_name("tm-q"), "tm-q");
-        assert_eq!(ExactTarget::session("tm-x.y").as_target(), "=tm-x.y");
+        assert_eq!(ExactTarget::session("tm-x.y").as_target(), "=tm-x.y:");
         assert_eq!(ExactTarget::active_window("tm-x.y").as_target(), "=tm-x.y:");
+    }
+
+    /// #13643: a dotted name ends in `:`, so tmux 3.7 reads it as the
+    /// session and not as `tm-x` pane `y`; other names keep `=<name>`.
+    #[test]
+    fn exact_session_target_ends_a_dotted_name_13643() {
+        assert_eq!(ExactTarget::session("tm-x.y").as_target(), "=tm-x.y:");
+        assert_eq!(ExactTarget::session("tm-a.b.c").as_target(), "=tm-a.b.c:");
+        assert_eq!(ExactTarget::session("tm-x").as_target(), "=tm-x");
+        assert_eq!(
+            ExactTarget::session("tm-architect-poll").as_target(),
+            "=tm-architect-poll"
+        );
     }
 
     #[test]

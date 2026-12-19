@@ -19,7 +19,8 @@
 //! `cutover_is_idempotent_when_already_live`, `rollback_flips_to_shadow_then_starts_the_supervisor`,
 //! `cutover_restores_the_supervisor_when_the_marker_cannot_be_written`,
 //! `cutover_refuses_a_failing_step_row`,
-//! `drill_cutover_force_then_rollback_restores_shadow_and_supervisor`.
+//! `drill_cutover_force_then_rollback_restores_shadow_and_supervisor`,
+//! `stop_args_target_the_session_exactly_13643`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ use super::{Layout, SchedError};
 use super::{parity, parity_step};
 use crate::classify::alerts::iso;
 use crate::process::{RunFailure, run_bounded};
+use crate::questions::ExactTarget;
 
 /// Who owns the wake duty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,13 +144,28 @@ fn bounded(cmd: Command, what: &str) -> Result<(bool, String), String> {
     }
 }
 
+impl SystemOps {
+    /// The `tmux` argv that stops the supervisor session, and nothing else.
+    ///
+    /// Why: a hand-formatted `=<s>` reads `tm-x.y-poll` as pane `y-poll` of
+    /// `tm-x` on tmux 3.7 (#13643). What: `[-S <socket>] kill-session -t
+    /// <ExactTarget::session>`. Test: `stop_args_target_the_session_exactly_13643`.
+    fn stop_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(s) = &self.socket {
+            args.extend(["-S".to_owned(), s.clone()]);
+        }
+        // #13643: one exact-target spelling, shared with every other site.
+        let target = ExactTarget::session(&self.session);
+        args.extend(["kill-session", "-t", target.as_target()].map(str::to_owned));
+        args
+    }
+}
+
 impl Ops for SystemOps {
     fn stop_supervisor(&self) -> Result<String, String> {
         let mut cmd = Command::new("tmux");
-        if let Some(s) = &self.socket {
-            cmd.args(["-S", s]);
-        }
-        cmd.args(["kill-session", "-t", &format!("={}", self.session)]);
+        cmd.args(self.stop_args());
         let (ok, text) = bounded(cmd, "tmux kill-session")?;
         // A missing session is the stopped state: tmux says so on stderr.
         if ok || text.contains("can't find session") || text.contains("no server running") {
@@ -277,4 +294,29 @@ pub fn rollback(layout: &Layout, ops: &dyn Ops, now: i64) -> Result<String, Sche
     Ok(format!(
         "shadow: poll-supervise.sh owns the wake duty; {started}"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #13643: a dotted `<ARCHITECT_SESSION>-poll` is killed as `=<s>:`, so
+    /// tmux 3.7 does not read it as a pane of a shorter session; an ordinary
+    /// name keeps the exact `=<s>`.
+    #[test]
+    fn stop_args_target_the_session_exactly_13643() {
+        let ops = |session: &str, socket: Option<&str>| SystemOps {
+            root: PathBuf::from("/arch"),
+            socket: socket.map(str::to_owned),
+            session: session.to_owned(),
+        };
+        assert_eq!(
+            ops("tm-x.y-poll", Some("/tmp/s")).stop_args(),
+            ["-S", "/tmp/s", "kill-session", "-t", "=tm-x.y-poll:"]
+        );
+        assert_eq!(
+            ops("tm-architect-poll", None).stop_args(),
+            ["kill-session", "-t", "=tm-architect-poll"]
+        );
+    }
 }
