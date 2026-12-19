@@ -5,5 +5,8 @@ Changed
 - The factory cue uses the wording of the current Python script (#12301).
 - An unreadable `pm-messages.jsonl` is an error of the factory check, not "no run reported" (#12301).
 - `rollback` waits for a running Rust poll cycle before it starts the Python poller. If the cycle does not end within 150 seconds the mode stays `shadow` and nothing is started (#12301).
-- `FACTORY_AUTOSEND` in the scheduler's environment reaches the poll job; `off` stops the factory cues (#12301).
+- `FACTORY_AUTOSEND` in the scheduler's environment reaches the poll job; `off` stops the factory cues. `trusty-architect-sched plist` writes the value it finds in its own environment into the plist (#12301).
+- `cutover` waits until no `relay.sh` runs before it stops the Python poller. If one still runs after 150 seconds, or the process list cannot be read, it refuses, names the reason and leaves the mode and the poller as they were (#12301).
+- `local/rig.json` takes `factory_sender_aliases`, an object of session name to a list of sender names. A factory run reported under an alias counts for its session (#12301).
+- A poll cycle types at most one factory cue; other due cues wait for a later cycle (#12301).
 - The parity report compares the factory tap with the live Python poller's `factory-check.json` (#12301).

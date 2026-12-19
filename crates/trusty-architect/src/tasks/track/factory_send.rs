@@ -83,6 +83,11 @@ pub trait CuePorts {
     fn ready(&mut self, session: &str) -> Result<(), String>;
     /// `send(session, text)`: what the relay's answer proves, and its message.
     fn send(&mut self, session: &str, text: &str) -> (Relayed, String);
+    /// Relay runs one pass may start; the script has no such limit.
+    // #12301 gap 4: the live port allows one.
+    fn max_relays(&self) -> usize {
+        usize::MAX
+    }
 }
 
 /// The files one [`auto_send`] pass writes.
@@ -276,6 +281,8 @@ struct Pass<'a> {
     /// `(session, flag)` set at the end of the pass, not in a pre-send save:
     /// a pass killed in a later send raises the alert again instead of never.
     told: Vec<(String, &'static str)>,
+    /// Relay runs started.
+    relays: usize,
 }
 
 impl Pass<'_> {
@@ -333,6 +340,7 @@ impl Pass<'_> {
             self.state = before;
             return Err(e);
         }
+        self.relays += 1;
         let (answer, msg) = ports.send(name, &text);
         let status = match answer {
             Relayed::Sent => SENT,
@@ -372,7 +380,9 @@ impl Pass<'_> {
 /// `sent`, `refused` (nothing typed), `unknown_alert` (the pass that finds an
 /// unconfirmed send),
 /// `unknown` (later passes), `busy`, `wait`, `hold` (band not `open`),
-/// `maxed`, `maxed_alert` (the first pass at the cap). Each send is
+/// `maxed`, `maxed_alert` (the first pass at the cap), `later` (due, but the
+/// pass has started [`CuePorts::max_relays`]; no record is made, so the cue
+/// stays due). Each send is
 /// write-ahead (see the module docs). An error stops the pass; the earlier
 /// sends are on disk and their outcomes are returned beside it.
 /// Test: `factory_auto_send_matches_python`, `factory_auto_send_corrupt_state_fails_closed`,
@@ -404,6 +414,7 @@ pub fn auto_send(
         rig,
         state,
         told: Vec::new(),
+        relays: 0,
     };
     let mut out = SendPass::default();
     for doc in items.iter().filter(|d| is_factory(&d.data)) {
@@ -469,6 +480,8 @@ fn one(
         "wait"
     } else if band != Some("open") {
         "hold"
+    } else if pass.relays >= ports.max_relays() {
+        return Ok(Some((name, "later", None)));
     } else if !ports.idle(&name) {
         "busy"
     } else {

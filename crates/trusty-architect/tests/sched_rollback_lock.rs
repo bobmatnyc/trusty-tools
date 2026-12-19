@@ -90,17 +90,22 @@ impl Ops for Starts {
             .push(done);
         Ok("started".to_owned())
     }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
 }
 
-/// The child half: one live factory step under the poll lock.
+/// The child half: two live factory steps under the poll lock. One step
+/// starts one relay (#12301 gap 4), so the second cue is the second step's.
 #[test]
 fn cycle_child() -> TestResult {
     let Some(root) = std::env::var_os(CHILD_ROOT).map(PathBuf::from) else {
         return Ok(());
     };
     let _lock = PollLock::acquire(&Layout::new(&root, &root).poll_lock())?;
-    let got = step(&root, &SystemSubprocess, &tmux(), NOW)?;
-    fs::write(root.join("child.log"), got.log.join("\n"))?;
+    let mut log = step(&root, &SystemSubprocess, &tmux(), NOW)?.log;
+    log.extend(step(&root, &SystemSubprocess, &tmux(), NOW + 60.0)?.log);
+    fs::write(root.join("child.log"), log.join("\n"))?;
     fs::write(root.join("cycle-done"), "")?;
     Ok(())
 }

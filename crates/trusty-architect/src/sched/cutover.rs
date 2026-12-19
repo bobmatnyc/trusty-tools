@@ -8,9 +8,12 @@
 //! scheduler reads it every tick, so the marker is what moves the poll job
 //! between the shadow dry-run and the live `poll --once`. [`cutover`] refuses
 //! unless the parity report meets [`Thresholds`] (or `force`), the same
-//! verdict `parity` prints, per-step rows included (#12301 wire-3e), stops the
-//! supervisor session through [`Ops`], then writes the marker; if the marker
-//! write fails it restarts the supervisor. [`rollback`] writes the `shadow`
+//! verdict `parity` prints, per-step rows included (#12301 wire-3e), waits
+//! until no Python `relay.sh` runs, stops the supervisor session through
+//! [`Ops`], looks for a relay that outlived it, then writes the marker. A
+//! relay that still runs after [`RELAY_WAIT`], or relays that cannot be read,
+//! refuse the cutover: the supervisor runs and the marker is as before. If the
+//! marker write fails it restarts the supervisor. [`rollback`] writes the `shadow`
 //! marker first (the scheduler starts no live cycle after it, and a running
 //! one sends no further factory cue), takes `inbox/poll.lock` so that no
 //! Rust cycle is running, then runs `scripts/start-fleet-poll.sh` through
@@ -21,6 +24,9 @@
 //! Test: `cutover_refuses_below_the_parity_threshold`, `cutover_flips_to_live_after_stopping_the_supervisor`,
 //! `cutover_is_idempotent_when_already_live`, `rollback_flips_to_shadow_then_starts_the_supervisor`,
 //! `cutover_restores_the_supervisor_when_the_marker_cannot_be_written`,
+//! `cutover_waits_for_a_running_relay_then_goes_live`,
+//! `cutover_refuses_when_a_relay_outlasts_the_bound`,
+//! `cutover_refuses_when_the_relays_cannot_be_read` (tests/sched_cutover_relay.rs),
 //! `cutover_refuses_a_failing_step_row`,
 //! `drill_cutover_force_then_rollback_restores_shadow_and_supervisor`,
 //! `stop_args_target_the_session_exactly_13643`,
@@ -34,6 +40,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::relay_wait::{self, RELAY_QUIET, RELAY_WAIT};
 use super::state::write_atomic;
 use super::{Layout, SchedError};
 use super::{parity, parity_step};
@@ -110,7 +117,7 @@ fn log_line(layout: &Layout, now: i64, msg: &str) {
     }
 }
 
-/// The two side effects outside the scheduler's own files.
+/// What a switch reads and does outside the scheduler's own files.
 pub trait Ops {
     /// Stops the `tm-architect-poll` session (and so `poll-supervise.sh` and
     /// its poller). Success when it was already stopped.
@@ -123,6 +130,11 @@ pub trait Ops {
     /// # Errors
     /// A message when the script could not run or exited non-zero.
     fn start_supervisor(&self) -> Result<String, String>;
+    /// The pids of the `relay.sh` runs of the Python side, empty when none.
+    ///
+    /// # Errors
+    /// A message when that cannot be told.
+    fn running_relays(&self) -> Result<Vec<u32>, String>;
 }
 
 /// The real [`Ops`]: tmux and the start script.
@@ -198,6 +210,10 @@ impl Ops for SystemOps {
             Err(format!("start-fleet-poll.sh failed: {text}"))
         }
     }
+
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        relay_wait::running_relays()
+    }
 }
 
 /// The parity a cutover needs.
@@ -227,14 +243,29 @@ impl Default for Thresholds {
 /// Moves the wake duty to the scheduler.
 ///
 /// # Errors
-/// [`SchedError::Cutover`] when parity is below the thresholds or the
-/// supervisor cannot be stopped (nothing changed); parity read errors as
-/// [`parity::load`].
+/// [`SchedError::Cutover`] when parity is below the thresholds, the
+/// supervisor cannot be stopped, or a Python relay still runs after
+/// [`RELAY_WAIT`] or cannot be ruled out (the mode and the supervisor are as
+/// before); parity read errors as [`parity::load`].
 pub fn cutover(
     layout: &Layout,
     ops: &dyn Ops,
     th: &Thresholds,
     now: i64,
+) -> Result<String, SchedError> {
+    cutover_within(layout, ops, th, now, RELAY_WAIT)
+}
+
+/// [`cutover`] with the bound of each wait for running relays given.
+///
+/// # Errors
+/// As [`cutover`].
+pub fn cutover_within(
+    layout: &Layout,
+    ops: &dyn Ops,
+    th: &Thresholds,
+    now: i64,
+    wait: Duration,
 ) -> Result<String, SchedError> {
     if read_mode(layout)? == Mode::Live {
         return Ok("already live: nothing to do".to_owned());
@@ -267,11 +298,19 @@ pub fn cutover(
         // #12301: a pass names the steps the gate cannot see on alert evidence.
         format!("parity ok; {}", parity_step::evidence_lists(&rep.steps, th))
     };
+    // #12301 gap 7: a poller stopped inside a send leaves no record of it, and
+    // the Rust sender would type that cue again.
+    relay_wait::wait_for_none(ops, wait, RELAY_QUIET)
+        .map_err(|e| SchedError::Cutover(format!("{e}; nothing changed, run the cutover again")))?;
     let stopped = ops.stop_supervisor().map_err(SchedError::Cutover)?;
-    if let Err(e) = write_mode(layout, "live", now) {
+    // A relay may outlive its poller, so the marker waits for that one too.
+    let moved = relay_wait::wait_for_none(ops, wait, Duration::ZERO).and_then(|()| {
+        write_mode(layout, "live", now).map_err(|e| format!("marker not written ({e})"))
+    });
+    if let Err(e) = moved {
         let restored = ops.start_supervisor();
         return Err(SchedError::Cutover(format!(
-            "marker not written ({e}); supervisor restart: {}",
+            "{e}; supervisor restart: {}",
             restored.unwrap_or_else(|m| m)
         )));
     }

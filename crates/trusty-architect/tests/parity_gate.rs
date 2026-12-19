@@ -562,6 +562,9 @@ impl Ops for Calls {
         self.0.lock().map_err(|e| e.to_string())?.push("start");
         Ok("started".into())
     }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
 }
 
 /// `cutover` refuses on the failing row, names it and both evidence lists

@@ -19,14 +19,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cycle_support::{TestResult, config_at};
-use factory_live_support::{NOW, json_at, set_mode, step, step_with, tmux, world};
+use factory_live_support::{NOW, json_at, put_item, set_mode, step, step_with, tmux, world};
 use serde_json::json;
 use trusty_architect::ScriptedTmux;
 use trusty_architect::poller::Config;
 use trusty_architect::poller::steps::ledger_cycle::ledger_step;
 use trusty_architect::poller::steps::ledger_factory_live::{RELAY_TIMEOUT, read_answer};
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
-use trusty_architect::sched::{Engine, Layout, state::SchedState};
+use trusty_architect::sched::cli::{Deps, execute};
+use trusty_architect::sched::{Engine, Layout, SystemRunner, state::SchedState};
 use trusty_architect::tasks::track::factory_send::Relayed;
 
 type Answer = io::Result<ChildOutput>;
@@ -449,6 +450,145 @@ fn poll_job_passes_factory_autosend() -> TestResult {
     assert_eq!(stamp["sends"], json!({}));
     let on = step(root, &relay, &tmux(), NOW)?;
     assert_eq!(relay.sends(), 1, "without it the cue goes out: {on:?}");
+    Ok(())
+}
+
+/// The `EnvironmentVariables` of a rendered plist.
+fn plist_env(xml: &str) -> TestResult<Vec<(String, String)>> {
+    let (_, rest) = xml
+        .split_once("<key>EnvironmentVariables</key>")
+        .ok_or("no environment")?;
+    let dict = rest.split("</dict>").next().unwrap_or_default();
+    dict.split("<key>")
+        .skip(1)
+        .map(|pair| {
+            let (key, value) = pair.split_once("</key>").ok_or("no key end")?;
+            let value = value.trim();
+            let value = value.strip_prefix("<string>").ok_or("no string")?;
+            let value = value.strip_suffix("</string>").ok_or("no string end")?;
+            Ok((key.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// #12301 gap 3: the operator's `FACTORY_AUTOSEND` at `plist` time decides
+/// the poll step. The plist's environment is the scheduler's only one; the
+/// real runner starts the poll job, a stub that writes down its environment,
+/// and the step runs over exactly that.
+#[test]
+fn factory_autosend_travels_from_the_plist_to_the_poll_step() -> TestResult {
+    for (shell, want) in [(Some("off"), 0), (Some("on"), 1), (None, 1)] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        world(root, "")?;
+        let clock = trusty_architect::FakeClock::new(sched_support::T0 as f64);
+        let mut env = vec![("SECRET_TOKEN".to_owned(), "nope".to_owned())];
+        env.extend(shell.map(|v| ("FACTORY_AUTOSEND".to_owned(), v.to_owned())));
+        let deps = Deps {
+            clock: &clock,
+            runner: sched_support::FakeRunner::new(),
+            ops: None,
+            env,
+            home: root.to_owned(),
+            cwd: root.to_owned(),
+            scratch: root.join("scratch"),
+        };
+        let argv = ["plist", "--root", &root.to_string_lossy()].map(str::to_owned);
+        let daemon_env = plist_env(&execute(&argv, &deps)?.stdout)?;
+        assert!(daemon_env.iter().all(|(k, _)| k != "SECRET_TOKEN"));
+
+        let poll =
+            r#""poll":{"every_s":60,"live_argv":["/bin/sh","-c","/usr/bin/env > poll-env"]}"#;
+        let mut e = Engine::new(
+            Layout::new(root, root),
+            &clock,
+            std::sync::Arc::new(SystemRunner),
+            daemon_env,
+            sched_support::reg_with(&sched_support::script("job1", "1h", ""), poll),
+            SchedState::default(),
+            root.join("scratch"),
+        );
+        assert_eq!(sched_support::tick_and_wait(&mut e).0, ["poll"]);
+        let seen = fs::read_to_string(root.join("poll-env"))?;
+        let vars: Vec<(&str, &str)> = seen.lines().filter_map(|l| l.split_once('=')).collect();
+        let got = vars.iter().find(|(k, _)| *k == "FACTORY_AUTOSEND");
+        assert_eq!(got.map(|(_, v)| *v), shell, "the poll job's environment");
+
+        let relay = Relay::default();
+        let cfg = config_at(root, &[])?;
+        let ran = step_with(root, &cfg, &relay, &tmux(), &vars, NOW)?;
+        assert_eq!(relay.sends(), want, "{shell:?}: {ran:?}");
+        assert_eq!(ran.kinds(), ["factory_overdue"], "{shell:?}: the check ran");
+    }
+    Ok(())
+}
+
+/// #12301 gap 1: a run reported under a configured alias is the session's
+/// run, so no cue goes out; without the alias the same message is nobody's.
+#[test]
+fn factory_live_counts_a_run_reported_under_a_configured_alias() -> TestResult {
+    let alias = r#"{"factory_sender_aliases": {"pm-beta": ["pm-beta-old"]}}"#;
+    let other = r#"{"factory_sender_aliases": {"pm-gamma": ["pm-beta-old"]}}"#;
+    for (rig, want) in [(Some(alias), 0), (Some(other), 1), (None, 1)] {
+        for (key, name) in [("session", "mcp:pm-beta-old"), ("sender", "pm-beta-old")] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            world(root, "")?;
+            if let Some(text) = rig {
+                fs::write(root.join("local/rig.json"), text)?;
+            }
+            let msg = json!({"ts": "2026-11-30T07:00:00Z", "kind": "done", key: name,
+                "text": "factory run: 3 issues closed"});
+            fs::write(root.join("inbox/pm-messages.jsonl"), format!("{msg}\n"))?;
+            let relay = Relay::default();
+            let got = step(root, &relay, &tmux(), NOW)?;
+            assert_eq!(relay.sends(), want, "{rig:?} {key}: {got:?}");
+            assert!(!got.failed, "{got:?}");
+            let due = match want {
+                0 => "2026-12-01T07:00:00Z",
+                _ => "2026-11-29T10:00:00Z",
+            };
+            assert_eq!(json_at(root, ITEM)?["factory"]["next_due"], due, "{rig:?}");
+        }
+    }
+    Ok(())
+}
+
+/// #12301 gap 4: three due cues go out over three cycles, one relay each,
+/// whatever the first relay answers. A waiting cue gets no record, so it has
+/// both its sends left.
+#[test]
+fn factory_live_starts_one_relay_per_cycle_and_keeps_the_other_cues() -> TestResult {
+    for first in ["pm-beta sent 08:00:01Z\n", "pm-beta NOT-OURS box text\n"] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        world(root, "")?;
+        put_item(root, "T06", "pm-gamma")?;
+        put_item(root, "T07", "pm-delta")?;
+        let relay = Relay::answering([out(Some(0), first, "")]);
+        let order = ["pm-beta", "pm-gamma", "pm-delta"];
+        for (n, name) in order.iter().enumerate() {
+            let got = step(root, &relay, &tmux(), NOW + 60.0 * n as f64)?;
+            let sent: Vec<String> = relay
+                .calls
+                .borrow()
+                .iter()
+                .map(|c| c.0[2].clone())
+                .collect();
+            assert_eq!(sent, order[..=n], "cycle {n}: {got:?}");
+            assert!(!got.failed, "{got:?}");
+            let sends = json_at(root, "inbox/factory-check.json")?["sends"].clone();
+            let state = json_at(root, "inbox/factory-send.json")?;
+            if n > 0 {
+                assert_eq!(sends[*name], "sent", "{sends}");
+                assert_eq!(state[*name]["sends"], 1, "{state}");
+            }
+            for waiting in &order[n + 1..] {
+                assert_eq!(sends[*waiting], "later", "{sends}");
+                assert!(state.get(*waiting).is_none(), "not used up: {state}");
+            }
+        }
+    }
     Ok(())
 }
 

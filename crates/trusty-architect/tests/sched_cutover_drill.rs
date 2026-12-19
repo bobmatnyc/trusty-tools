@@ -75,6 +75,9 @@ impl Ops for FakeOps {
             Ok("started".into())
         }
     }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
 }
 
 /// One drill command at `now`, as `trusty-architect-sched <line> --root <dir>`.

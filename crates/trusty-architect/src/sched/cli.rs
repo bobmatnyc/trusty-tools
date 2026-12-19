@@ -33,6 +33,7 @@ use super::spawn::JobRunner;
 use super::state::SchedState;
 use super::{Layout, SchedError, parity, status};
 use crate::clock::Clock;
+use crate::poller::steps::ledger_factory_live::AUTOSEND_VAR;
 
 /// Everything outside the filesystem a verb touches, injectable.
 pub struct Deps<'a> {
@@ -166,6 +167,8 @@ pub fn execute(argv: &[String], d: &Deps<'_>) -> Result<Outcome, SchedError> {
                 root: root.clone(),
                 log_dir: root.join("local/logs/sched"),
                 path_env: PlistSpec::default_path(&d.home),
+                // #12301 gap 3: the operator's value, for the daemon and its poll job.
+                autosend: get(AUTOSEND_VAR),
             };
             ok(spec.render())
         }

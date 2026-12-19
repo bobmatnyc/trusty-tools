@@ -48,6 +48,7 @@ pub mod parity_step; // #12301 wire-3d: per-step parity section
 pub mod parity_step_gate; // #12301 wire-3e: per-step gate, evidence lists
 pub mod parity_step_kinds; // #12301 wire-3d: kind to ledger step
 pub mod plist;
+pub mod relay_wait; // #12301 gap 7: a cutover waits for running relays
 pub mod runlog;
 pub mod shadow;
 pub mod slot;

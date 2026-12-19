@@ -8,7 +8,8 @@
 //! `<root>/scripts/relay.sh <session> <cue>` (the script's argv, cwd and 60 s
 //! bound) and stamps `<inbox>/factory-check.json`. Before each send it reads
 //! the cutover marker again (it must say `live`) and tmux's sessions (the
-//! Python poller's must be absent). `FACTORY_AUTOSEND=off` sends nothing. A
+//! Python poller's must be absent). One cycle starts at most one relay; other
+//! due cues wait for a later cycle. `FACTORY_AUTOSEND=off` sends nothing. A
 //! missing or non-open band holds. A failed read is one `ERROR` line, so one
 //! `step-factory_overdue` alert, and no send.
 //! The relay's answer: `sent` with exit 0 is sent; a `SKIP` line with exit 1
@@ -198,6 +199,12 @@ impl CuePorts for LivePorts<'_> {
         };
         self.answers.push((session.to_owned(), msg.clone()));
         (answer, msg)
+    }
+
+    // #12301 gap 4: the scheduler kills a poll at 120 s, and one relay may
+    // take RELAY_TIMEOUT, so a second could be cut off as `unknown`.
+    fn max_relays(&self) -> usize {
+        1
     }
 }
 

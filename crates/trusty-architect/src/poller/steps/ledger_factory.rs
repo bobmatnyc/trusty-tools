@@ -4,8 +4,8 @@
 //! live; a shadow cycle needs the Rust answer to compare with it, through a
 //! path that cannot write. The live Rust step is `ledger_factory_live`.
 //! What: [`factory_tap`] reads the store's `items` and `sessions` over
-//! [`DashDeps`], the owner label and the rig's factory sessions from the
-//! checkout's config, and the inbox (`ARCHITECT_INBOX_DIR`, then
+//! [`DashDeps`], the owner label, the rig's factory sessions and their sender
+//! aliases from the checkout's config, and the inbox (`ARCHITECT_INBOX_DIR`, then
 //! `SUPERVISOR_INBOX_DIR`, then `<root>/inbox`, as the factory verb reads
 //! it), then runs [`overdue::compute`]: the `factory_overdue` alert and the
 //! cue per overdue session. A read or check error is the wrapper's `factory
@@ -74,6 +74,8 @@ pub(super) fn open(
     let frig = FactoryRig {
         owner_label: cfg.owner_name,
         extra: rig.factory_sessions,
+        // #12301 gap 1: a run reported under an alias is a run.
+        aliases: rig.factory_sender_aliases.into_iter().collect(),
         ..FactoryRig::default()
     };
     Ok((store, frig))
