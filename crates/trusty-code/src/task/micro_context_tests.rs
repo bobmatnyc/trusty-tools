@@ -13,6 +13,10 @@ use super::*;
 #[path = "micro_context_acceptance_tests.rs"]
 mod acceptance;
 
+/// Failed model calls and the totals after them (#13793).
+#[path = "micro_failed_call_tests.rs"]
+mod failed_calls;
+
 /// What a meter line starts with.
 const METER: &str = "[tcode] Turn ";
 /// A model whose window and price are listed.

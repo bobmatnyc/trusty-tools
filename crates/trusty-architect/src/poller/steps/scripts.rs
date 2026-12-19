@@ -21,14 +21,14 @@
 //! Test: `script_steps_follow_the_prototype_cadence`,
 //! `script_steps_honour_off_switches`, `a_failing_script_is_a_log_line`.
 
-use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::script_clocks::ScriptClocks;
 use crate::classify::Alert;
 use crate::poller::Config;
 use crate::poller::host_steps::HostSteps;
@@ -120,7 +120,7 @@ struct Detached {
     off: &'static str,
 }
 
-const DETACHED: [Detached; 5] = [
+static DETACHED: [Detached; 5] = [
     Detached {
         name: "task sweep",
         script: "task_ingest.py",
@@ -159,10 +159,13 @@ const DETACHED: [Detached; 5] = [
 ];
 /// `il_dashboard_sync.py --pm-sweep` cadence (the heavier PM-ledger sweep).
 const IL_PM_SWEEP_EVERY: f64 = 300.0;
+/// The `--pm-sweep` flag's name on the clocks.
+const IL_PM_SWEEP: &str = "il pm sweep";
 
 /// The script steps of one poller process: the scripts directory, the
-/// interpreter, the off switches read once, and the in-memory cadence clocks
-/// (the prototype keeps them in module globals, so a restart runs each at once).
+/// interpreter, the off switches read once, and the cadence clocks, in memory
+/// (the prototype keeps them in module globals, so a restart runs each at once)
+/// until [`ScriptSteps::share_clocks`] ties them to a file (#12301).
 pub struct ScriptSteps<'a> {
     /// Starts the children.
     pub runner: &'a dyn Subprocess,
@@ -172,9 +175,9 @@ pub struct ScriptSteps<'a> {
     pub python: String,
     /// The variables that were set to `off`.
     pub off: Vec<String>,
-    last: Mutex<BTreeMap<&'static str, f64>>,
-    /// The ledger shim's last failures, carried over the cycles it skips.
-    shim_failing: Mutex<Vec<Alert>>,
+    /// The last starts, and the ledger shim's failures carried over the
+    /// cycles it skips.
+    clocks: Mutex<ScriptClocks>,
     /// #12301: the host steps' seams; `None` (the default) keeps them off.
     host: Option<HostSteps<'a>>,
     /// #12301: why the live poller could not turn the host steps on.
@@ -200,8 +203,7 @@ impl<'a> ScriptSteps<'a> {
             scripts: cfg.root.join("scripts"),
             python: cfg.python.clone(),
             off: cfg.scripts_off.clone(),
-            last: Mutex::new(BTreeMap::new()),
-            shim_failing: Mutex::new(Vec::new()),
+            clocks: Mutex::new(ScriptClocks::default()),
             host: None,
             host_off: None,
         }
@@ -232,32 +234,44 @@ impl<'a> ScriptSteps<'a> {
         self.host_off.as_deref()
     }
 
+    fn clocks(&self) -> MutexGuard<'_, ScriptClocks> {
+        self.clocks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads the clocks from `file` and saves every later start there, so
+    /// separate processes share one cadence; returns a log line when the file
+    /// is broken. The caller holds `poll.lock` (#12301).
+    /// Test: `two_single_runs_share_the_script_clocks`,
+    /// `a_broken_clock_file_runs_each_script_once`.
+    pub fn share_clocks(&self, file: PathBuf, now: f64) -> Option<String> {
+        let (clocks, line) = ScriptClocks::open(file, now);
+        *self.clocks() = clocks;
+        line
+    }
+
+    /// Why the clock file could not be written and what that stops, when it
+    /// could not (#12301).
+    pub(in crate::poller) fn clock_fault(&self) -> Option<String> {
+        self.clocks().fault().map(str::to_owned)
+    }
+
     /// True when step `name` never ran or last ran `every` seconds or more
-    /// before `now`; then records `now` as its last run. The same in-memory
-    /// clock as the detached scripts (#9779 review: the ledger shim).
+    /// before `now`; then records `now` as its last run. The same clocks as
+    /// the detached scripts (#9779 review: the ledger shim). False too when
+    /// a shared clock file could not record it (#12301).
     pub fn due(&self, name: &'static str, every: f64, now: f64) -> bool {
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        if now - last.get(name).copied().unwrap_or(f64::NEG_INFINITY) < every {
-            return false;
-        }
-        last.insert(name, now);
-        true
+        let mut clocks = self.clocks();
+        clocks.is_due(name, every, now) && clocks.claim(&[name], now)
     }
 
     /// The ledger shim's failures from its last run.
     pub(super) fn shim_failing(&self) -> Vec<Alert> {
-        self.shim_failing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.clocks().shim_failing()
     }
 
     /// Records the ledger shim's failures from this run.
     pub(super) fn set_shim_failing(&self, failing: &[Alert]) {
-        *self
-            .shim_failing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = failing.to_vec();
+        self.clocks().set_shim_failing(failing);
     }
 
     fn is_off(&self, name: &str) -> bool {
@@ -308,27 +322,44 @@ impl<'a> ScriptSteps<'a> {
         }
         let rc = self.argv(false, "questions_rc.py", &[]);
         self.bounded("questions rc", &rc, 300, true, 4, &mut log);
-        let mut last = match self.last.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        for d in &DETACHED {
-            if self.is_off(d.off) || now - last.get(d.name).copied().unwrap_or(0.0) < d.every {
-                continue;
-            }
-            last.insert(d.name, now);
+        let mut clocks = self.clocks();
+        let due: Vec<&Detached> = DETACHED
+            .iter()
+            .filter(|d| !self.is_off(d.off) && clocks.is_due(d.name, d.every, now))
+            .collect();
+        if due.is_empty() {
+            return log;
+        }
+        let sweep = due.iter().any(|d| d.script == "il_dashboard_sync.py")
+            && clocks.is_due(IL_PM_SWEEP, IL_PM_SWEEP_EVERY, now);
+        let mut names: Vec<&str> = due.iter().map(|d| d.name).collect();
+        if sweep {
+            names.push(IL_PM_SWEEP);
+        }
+        // #12301: saved before any start, so a start that cannot be recorded
+        // never repeats in each new process; the cycle alerts instead.
+        if !clocks.claim(&names, now) {
+            return log;
+        }
+        drop(clocks);
+        let mut failed: Vec<&str> = Vec::new();
+        for d in due {
             let mut args = d.args.to_vec();
-            if d.script == "il_dashboard_sync.py"
-                && now - last.get("il pm sweep").copied().unwrap_or(0.0) >= IL_PM_SWEEP_EVERY
-            {
-                last.insert("il pm sweep", now);
+            let sweeps = sweep && d.script == "il_dashboard_sync.py";
+            if sweeps {
                 args.push("--pm-sweep");
             }
             let argv = self.argv(true, d.script, &args);
             if let Err(e) = self.runner.spawn_detached(&argv, None) {
                 log.push(format!("{} ERROR {e}", d.name));
+                failed.push(d.name);
+                if sweeps {
+                    failed.push(IL_PM_SWEEP);
+                }
             }
         }
+        // #12301: a script that did not start must not wait out its period.
+        self.clocks().release(&failed);
         log
     }
 }

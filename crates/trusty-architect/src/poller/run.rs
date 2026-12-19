@@ -459,6 +459,13 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             return Err(RunError::BadConfig(list.join("; ")));
         }
         let (_lock, mut session) = self.start(every)?;
+        // #12301: each `--once` is a new process, so the scripts' clocks are a
+        // file, used only while `_lock` is held; a dry or shadow run has none.
+        if let Some(steps) = self.steps.filter(|_| !self.hands_off()) {
+            let now = self.clock.now_unix();
+            let line = steps.share_clocks(self.config.script_clocks(), now);
+            self.write_log(line.as_slice());
+        }
         let summary = self.run_once(&mut session)?;
         if let Some(why) = &summary.skipped {
             return Err(RunError::Incomplete(format!(

@@ -112,6 +112,8 @@ milestone, so a workstream parked there evicts the real slot.
 
 ## Release milestones (odd = bugfix, even = feature)
 
+**trusty-mpm minor numbers follow the same idea:** even minor releases carry features, odd minor releases carry bug fixes. 2.1.0 and 2.3.0 are bug-fix releases; 2.2.0 (compression) and 2.4.0 are feature releases. This rule is about the minor number. The patch-number rules below stay as they are.
+
 Each crate maintains two types of patch-release milestones (owner convention 2026-09-24):
 
 **Bugfix milestones** use the next odd patch: `<crate> <version> · bugfix`. The `<version>` is the next odd patch above the crate's current `Cargo.toml` version — an even patch goes up by 1, and an odd patch goes up by 2. Examples: 1.7.2 → 1.7.3, 0.52.1 → 0.52.3. A `bug`-labelled issue moves into the bugfix milestone only when it has no milestone or sits in a `Backlog · …` milestone. A bug already in any other milestone (epic, feature release, cross-harness) stays there and is listed as HELD for the owner. An odd-patch release ships from its bugfix milestone.

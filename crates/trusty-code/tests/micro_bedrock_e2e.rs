@@ -382,3 +382,34 @@ async fn a_bedrock_stream_that_closes_early_fails_the_run() {
     assert!(stdout.contains("error: "), "{stdout}");
     assert_eq!(bodies(&server).await.len(), 1, "{stdout}");
 }
+
+/// #13793: the client answers a rejected field by sending the call again without
+/// it. The rejected call may be charged, so the totals read as unknown.
+///
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_field_bedrock_rejects_leaves_the_totals_unknown() {
+    let done = || reply(&[text_delta("All done.")], "end_turn");
+    let output = run(&serving(vec![done()]).await).await;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let known = "usage: 1 turns, 300 prompt / 20 completion tokens, cost $";
+    assert!(stdout.contains(known), "control: {stdout}");
+
+    let rejected = ResponseTemplate::new(400)
+        .insert_header("x-amzn-errortype", "ValidationException")
+        .set_body_json(json!({"message": "This model doesn't support the temperature field."}));
+    let server = serving(vec![rejected, done()]).await;
+    let output = run(&server).await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("status=finished"), "{stdout}\n{stderr}");
+    let sent = bodies(&server).await;
+    let temperatures: Vec<bool> = sent
+        .iter()
+        .map(|body| body["inferenceConfig"]["temperature"].is_number())
+        .collect();
+    assert_eq!(temperatures, [true, false], "{stdout}\n{stderr}");
+    let line = "usage: 1 turns, unknown prompt / unknown completion tokens, cost unknown";
+    assert!(stdout.contains(line), "{stdout}");
+}
