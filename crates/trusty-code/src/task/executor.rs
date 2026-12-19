@@ -57,7 +57,7 @@ use crate::run_task::{
     resolve_agent_model_slug,
 };
 use crate::runner::{InProcessAgentRunner, RegistryFactory};
-use crate::session::{SessionRegistry, SessionStatus};
+use crate::session::SessionRegistry;
 use crate::skills::{FsSkillResolver, format_skill_catalog, locate_skills_dir};
 use crate::task::result_capture::{self, finish_with_failure};
 use crate::tools::{
