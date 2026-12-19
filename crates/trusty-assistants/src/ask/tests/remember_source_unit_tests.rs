@@ -102,6 +102,10 @@ fn a_negated_forget_asks_to_keep_and_a_plain_forget_does_not() {
         "Don't ever forget",
         "I can't afford to forget",
         "I always forget that",
+        "Try not to forget",
+        "I would hate to forget that",
+        "I tend to forget",
+        "It's easy to forget that",
         "Sorry can't talk don't forget",
         "Forget it and save",
     ] {
@@ -114,6 +118,7 @@ fn a_negated_forget_asks_to_keep_and_a_plain_forget_does_not() {
         "Forget",
         "Please forget that",
         "I want you to forget",
+        "You need to forget",
         "Can't you forget",
         "No need to remember",
         "I don't want you to remember",
