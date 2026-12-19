@@ -1010,3 +1010,23 @@ fn an_ordinary_write_in_a_wrapped_string_is_allowed_at_each_depth_13033() {
         assert_eq!(pm_bash(&fx, &command), None, "denied at depth {depth}");
     }
 }
+
+/// #13033: a default form of a name the command never assigns, held by an
+/// assigned value, gets the plain-variable verdict too: in a directory above
+/// an anchor both are denied, and elsewhere both pass.
+#[test]
+fn a_default_form_inside_a_value_gets_the_plain_variable_verdict_13033() {
+    let fx = fixture();
+    let home = fx.home.display();
+    for form in ["$X", "${X:-y}", "${X-y}"] {
+        for command in [
+            format!("D={home}/{form}; cp a.txt \"$D\""),
+            format!("D={home}/{form}; echo x > \"$D/notes.md\""),
+            format!("D={home}; D+=/{form}; echo x > \"$D/notes.md\""),
+        ] {
+            assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+        }
+        let command = format!("D=/no-such-13033/{form}; echo x > \"$D/notes.md\"");
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
+    }
+}
