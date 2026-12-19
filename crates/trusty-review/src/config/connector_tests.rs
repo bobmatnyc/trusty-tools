@@ -8,8 +8,8 @@
 //! Test: this is the test module.
 
 use super::connector::{
-    BEDROCK_OPT_IN_ENV, Connector, ConnectorInputs, NOT_CONFIGURED_MESSAGE, NotConfigured,
-    require_connector, resolve_connector, status_report,
+    BEDROCK_OPT_IN_ENV, Connector, ConnectorInputs, GateRefusal, NOT_CONFIGURED_MESSAGE,
+    NotConfigured, refuse_bedrock_routes, require_connector, resolve_connector, status_report,
 };
 use super::{FileModels, Provider, RoleCliOverrides, RoleConfigOverride, RoleEnv, RoleModels};
 
@@ -33,8 +33,20 @@ fn no_key_and_no_explicit_bedrock_resolves_none() {
     assert_eq!(resolve_connector(&fireworks_no_key), None);
 }
 
-/// #13701: an explicit Fireworks selection with its key is a connector, and
-/// every role then defaults to Fireworks, none to Bedrock (HIGH-2).
+/// The `(role, model, provider)` triples `require_runnable` checks.
+fn role_triples(roles: &RoleModels) -> [(&'static str, &str, &Provider); 3] {
+    [
+        ("reviewer", &roles.reviewer),
+        ("verifier", &roles.verifier),
+        ("summarizer", &roles.summarizer),
+    ]
+    .map(|(label, role)| (label, role.model.as_str(), &role.provider))
+}
+
+/// #13701: an explicit Fireworks selection with its key is a connector. Every
+/// role's provider is Fireworks, but with no model named the built-in ids
+/// route to Bedrock, so the run is refused; with a Fireworks model named for
+/// every role, every role runs on Fireworks.
 #[test]
 fn explicit_fireworks_with_its_key_is_the_connector_for_every_role() {
     let inputs = ConnectorInputs {
@@ -58,6 +70,136 @@ fn explicit_fireworks_with_its_key_is_the_connector_for_every_role() {
     for role in [&roles.reviewer, &roles.verifier, &roles.summarizer] {
         assert_eq!(role.provider, Provider::Fireworks);
     }
+    assert!(
+        refuse_bedrock_routes(Connector::Fireworks, role_triples(&roles)).is_err(),
+        "built-in ids route to Bedrock and must refuse"
+    );
+
+    let fireworks_id = "accounts/fireworks/models/llama-v3p1-70b-instruct";
+    let named = RoleEnv {
+        reviewer_model: Some(fireworks_id.to_string()),
+        verifier_model: Some(fireworks_id.to_string()),
+        summarizer_model: Some(fireworks_id.to_string()),
+        ..env
+    };
+    let roles = RoleModels::resolve(None, &named, Some(&file));
+    assert_eq!(
+        refuse_bedrock_routes(Connector::Fireworks, role_triples(&roles)),
+        Ok(())
+    );
+    for (name, model, provider) in role_triples(&roles) {
+        let (ran_on, _) = crate::llm::resolve_provider_and_model(model, provider)
+            .unwrap_or_else(|e| panic!("{name}: resolution failed: {e}"));
+        assert_eq!(ran_on, Provider::Fireworks, "{name}");
+    }
+}
+
+/// #13701: `[models.reviewer] provider = "fireworks"` with its key and no role
+/// model is refused, so no role runs on a provider its connector did not choose.
+///
+/// Why: the role layer pairs Fireworks with the Bedrock built-in ids, because
+/// no tier maps to Fireworks, and `resolve_provider_and_model` routes each
+/// `us.` id to Bedrock by shape. Running them there would be the ambient-AWS
+/// fallback #13701 forbids.
+/// What: pins the role-layer pair, the Bedrock routing, and the refusal that
+/// names all three roles with their ids.
+#[test]
+fn per_role_fireworks_config_refuses_every_role_routed_to_bedrock() {
+    use crate::llm::models::{
+        DEFAULT_REVIEWER_MODEL, DEFAULT_SUMMARIZER_MODEL, DEFAULT_VERIFIER_MODEL,
+    };
+    let file = FileModels {
+        reviewer: Some(RoleConfigOverride {
+            provider: Some("fireworks".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let env = RoleEnv {
+        fireworks_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    for (name, role, model) in [
+        ("reviewer", &roles.reviewer, DEFAULT_REVIEWER_MODEL),
+        ("verifier", &roles.verifier, DEFAULT_VERIFIER_MODEL),
+        ("summarizer", &roles.summarizer, DEFAULT_SUMMARIZER_MODEL),
+    ] {
+        // Role layer: the connector's provider, the built-in Bedrock id.
+        assert_eq!(
+            (&role.provider, role.model.as_str()),
+            (&Provider::Fireworks, model),
+            "{name}: role-layer pair"
+        );
+        // Execution layer: the id's own shape would route it to Bedrock.
+        let (ran_on, _) = crate::llm::resolve_provider_and_model(&role.model, &role.provider)
+            .unwrap_or_else(|e| panic!("{name}: resolution failed: {e}"));
+        assert_eq!(ran_on, Provider::Bedrock, "{name}: the pair it would build");
+    }
+    // Run layer: the gate refuses every role whose id routes to Bedrock.
+    let refusal = refuse_bedrock_routes(Connector::Fireworks, role_triples(&roles))
+        .expect_err("a Fireworks connector must not run roles on Bedrock");
+    let GateRefusal::BedrockNotChosen { connector, routed } = &refusal else {
+        panic!("wrong refusal: {refusal:?}");
+    };
+    assert_eq!(*connector, Connector::Fireworks);
+    let want: Vec<(String, String)> = [
+        ("reviewer", DEFAULT_REVIEWER_MODEL),
+        ("verifier", DEFAULT_VERIFIER_MODEL),
+        ("summarizer", DEFAULT_SUMMARIZER_MODEL),
+    ]
+    .map(|(r, m)| (r.to_string(), m.to_string()))
+    .to_vec();
+    assert_eq!(routed, &want);
+    let text = refusal.to_string();
+    for needle in [
+        "trusty-review is off",
+        "Fireworks (FIREWORKS_API_KEY)",
+        "TRUSTY_REVIEW_REVIEWER_MODEL",
+        "TRUSTY_REVIEW_PROVIDER=bedrock",
+        DEFAULT_VERIFIER_MODEL,
+    ] {
+        assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+    }
+}
+
+/// #13701: the Bedrock opt-in still runs on Bedrock, and a role whose own
+/// layer names `bedrock` under another connector is that role's choice.
+#[test]
+fn explicit_bedrock_role_under_another_connector_is_allowed() {
+    // `TRUSTY_REVIEW_PROVIDER=bedrock`: the Bedrock connector, built-in ids.
+    let env = RoleEnv {
+        provider: Some("bedrock".to_string()),
+        fireworks_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::from_env(&env);
+    assert_eq!(
+        refuse_bedrock_routes(Connector::Bedrock, role_triples(&roles)),
+        Ok(())
+    );
+    // OpenRouter decides first; only the verifier names Bedrock.
+    let file = FileModels {
+        reviewer: Some(RoleConfigOverride {
+            provider: Some("openrouter".to_string()),
+            ..Default::default()
+        }),
+        verifier: Some(RoleConfigOverride {
+            provider: Some("bedrock".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let env = RoleEnv {
+        openrouter_key_present: true,
+        ..Default::default()
+    };
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    assert_eq!(roles.verifier.provider, Provider::Bedrock);
+    assert_eq!(
+        refuse_bedrock_routes(Connector::OpenRouter, role_triples(&roles)),
+        Ok(())
+    );
 }
 
 /// HIGH-2 (#13701): with only an OpenRouter key and one role set explicitly,
@@ -206,6 +348,16 @@ fn role_models_default_to_openrouter_when_only_the_key_is_set() {
     assert_eq!(roles.verifier.provider, Provider::OpenRouter);
     assert_eq!(roles.summarizer.provider, Provider::OpenRouter);
     assert_eq!(roles.explicit_provider, None);
+    // #13701: the tier defaults run on OpenRouter, so the gate passes.
+    assert_eq!(
+        refuse_bedrock_routes(Connector::OpenRouter, role_triples(&roles)),
+        Ok(())
+    );
+    for (name, model, provider) in role_triples(&roles) {
+        let (ran_on, _) = crate::llm::resolve_provider_and_model(model, provider)
+            .unwrap_or_else(|e| panic!("{name}: resolution failed: {e}"));
+        assert_eq!(ran_on, Provider::OpenRouter, "{name}");
+    }
 }
 
 /// The explicit provider is recorded from env, CLI and config file layers.

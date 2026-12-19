@@ -361,6 +361,52 @@ both version numbers are permanently spent. The release shipped as
 before `cargo publish`, once every other gate is already green. A tag that
 exists for thirty seconds has nothing to strand.
 
+## Publishing a Pre-release (#13797)
+
+A published GitHub release is immutable here: its files cannot be added or
+changed, and deleting it burns the tag name. A version with a `-` (for example
+`2.0.0-rc.2`) is published by `scripts/publish-prerelease.sh`, which drafts the
+release, uploads the files, compares them with the build matrix and publishes
+last.
+
+🔴 **Every platform in the build matrix is required for a pre-release**, legs
+marked `best_effort` included. When a file was not built, the job uploads the
+others to the draft, fails, and names each missing file. A rerun of the failed
+job continues from that draft. A rerun of the `release` job alone builds
+nothing, so check that the failed build leg runs again too. If it does not, use
+"Re-run all jobs"; files that changed are replaced in the draft.
+
+| The `release` job | What exists | What to do |
+|---|---|---|
+| Green | The pre-release with all its files, not marked latest | Nothing |
+| Red, "Missing file(s), not built" | One draft with the built files | Fix the build leg, then rerun as described above |
+| Red, "stays unpublished" | One draft | Fix the cause, then use "Re-run failed jobs". The job continues from the draft |
+| Red, "Nothing was created" | No new release | Same |
+| Red, "already published" | An immutable release | Compare its files with the build matrix. If one is missing, cut a new version |
+| Red, "drafts exist" | Two or more drafts | Delete the wrong drafts by hand, then rerun |
+| Red, "unexpected file" | One draft with a file the build did not make | Delete that file or the draft by hand, then rerun |
+
+Only one run publishes a given tag at a time, whatever ref started it; runs for
+other tags do not wait. A later run waits for the running `release` job. Then,
+for a pre-release, it finds the published release and stops; for a stable tag,
+the release action fails instead, because a published release takes no files. A
+manual run never cancels a running publish and is never cancelled while its
+publish runs, but a third run for one tag may replace a waiting one, which has
+written nothing and can be rerun.
+
+🔴 **Cancel the old run before a tag is pushed again.** A second push cancels the
+older tag run, but not a manual run for that tag. After the publish call nothing
+can repair the release. Before it, a cancelled pre-release leaves a draft, and
+the next run replaces the files whose size or sha256 differ.
+
+Do not publish the draft by hand: that skips the comparison. A tag runs the
+workflow and the script from its own commit, so a fix here reaches only tags cut
+after it. A stable version still goes through `softprops/action-gh-release`,
+which drafts first as well. Before that, `publish-prerelease.sh check-stable`
+reads the release of the tag. A 404 means "no release yet" and the job goes on;
+any other failed or unreadable answer stops the job before anything is written,
+and a rerun repeats the check.
+
 ## Version-Parity Guard (issue #3366)
 
 🟡 **Cargo's 0.x rule applies: for a `0.y.z` crate the breaking bump is MINOR.**

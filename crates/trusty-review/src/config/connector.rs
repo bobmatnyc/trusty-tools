@@ -11,7 +11,8 @@
 //! a non-empty `OPENROUTER_API_KEY`, and an explicit Bedrock selection
 //! (`TRUSTY_REVIEW_PROVIDER=bedrock`, or the same `provider` key at the
 //! `--provider` / manifest / `[models.*].provider` layers). Ambient AWS
-//! credentials alone never count.
+//! credentials alone never count. [`ReviewConfig::require_runnable`] also
+//! refuses a role whose model id would run on Bedrock under another connector.
 //! Test: `config::connector_tests`.
 
 use std::future::Future;
@@ -91,6 +92,83 @@ impl std::fmt::Display for NotConfigured {
 
 impl std::error::Error for NotConfigured {}
 
+/// Why a reviewing command refuses to start (#13701).
+///
+/// Why: a configured connector is not enough — a role whose model id routes
+/// to Bedrock would still run there on ambient AWS credentials.
+/// What: [`NotConfigured`], or the `(label, model id)` pairs that would run
+/// on Bedrock under `connector`. Both render as "trusty-review is off: ...".
+/// Test: `connector_tests::per_role_fireworks_config_refuses_every_role_routed_to_bedrock`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GateRefusal {
+    /// No connector is configured.
+    #[error(transparent)]
+    NotConfigured(#[from] NotConfigured),
+    /// A role would run on Bedrock, which `connector` did not choose.
+    #[error("{}", bedrock_refusal_message(*connector, routed))]
+    BedrockNotChosen {
+        /// The configured connector, never [`Connector::Bedrock`].
+        connector: Connector,
+        /// `(role, model id)` for each refused role.
+        routed: Vec<(String, String)>,
+    },
+}
+
+/// The refusal text for roles that would run on Bedrock (#13701).
+fn bedrock_refusal_message(connector: Connector, routed: &[(String, String)]) -> String {
+    let roles: String = routed
+        .iter()
+        .map(|(role, model)| format!("  - {role}: {model}\n"))
+        .collect();
+    format!(
+        "trusty-review is off: the model connector is {connector}, but these roles \
+would run on AWS Bedrock, which that connector did not choose:\n{roles}\
+No review runs and no model provider is called.\nTo proceed, do one of:\n  \
+- name a model the connector serves for each role listed: TRUSTY_REVIEW_REVIEWER_MODEL, \
+TRUSTY_REVIEW_VERIFIER_MODEL, TRUSTY_REVIEW_SUMMARIZER_MODEL (or model under \
+[models.<role>] in a file passed with --config)\n  \
+- opt in to AWS Bedrock: export {BEDROCK_OPT_IN_ENV}=bedrock, with AWS credentials for \
+that account\nAmbient AWS credentials alone do not turn Bedrock on. Check with: \
+trusty-review status"
+    )
+}
+
+/// Refuse every `(label, model id, provider)` that would run on Bedrock under
+/// a connector that is not Bedrock (#13701).
+///
+/// Why: `llm::resolve_model` routes a Bedrock-shaped id (`us.…`, `bedrock/…`)
+/// to Bedrock before the role's provider is used, so a Fireworks or
+/// OpenRouter connector could still send code to AWS.
+/// What: with the Bedrock connector, `Ok`. Otherwise each id is resolved as
+/// `build_provider` would; one that lands on Bedrock while its own provider
+/// is not `bedrock` is refused. A provider of `bedrock` there was named
+/// explicitly, because a non-Bedrock connector never defaults a role to it.
+/// Test: `connector_tests::per_role_fireworks_config_refuses_every_role_routed_to_bedrock`,
+/// `connector_tests::explicit_bedrock_role_under_another_connector_is_allowed`.
+pub fn refuse_bedrock_routes<'a>(
+    connector: Connector,
+    asked: impl IntoIterator<Item = (&'a str, &'a str, &'a Provider)>,
+) -> Result<(), GateRefusal> {
+    if connector == Connector::Bedrock {
+        return Ok(());
+    }
+    let routed: Vec<(String, String)> = asked
+        .into_iter()
+        // #13701: a role's own explicit `bedrock` is its choice, not a fallback.
+        .filter(|(_, _, provider)| **provider != Provider::Bedrock)
+        .filter(|(_, model, provider)| {
+            crate::llm::resolve_model(model, provider)
+                .is_ok_and(|resolved| resolved.provider == Provider::Bedrock)
+        })
+        .map(|(label, model, _)| (label.to_string(), model.to_string()))
+        .collect();
+    if routed.is_empty() {
+        Ok(())
+    } else {
+        Err(GateRefusal::BedrockNotChosen { connector, routed })
+    }
+}
+
 /// Resolve the user's model connector, or `None`.
 ///
 /// Why: #13701 — review runs only on a connector the user configured.
@@ -148,18 +226,18 @@ pub fn require_connector<T>(
 /// Why: the MCP stdio server builds its state (providers and the verifier
 /// liveness call) in the background; with no connector that build, and so
 /// the liveness model call, must not run.
-/// What: `Err(NOT_CONFIGURED_MESSAGE)` without calling `build` when no
-/// connector resolves; otherwise `build(config, connector)`, with its error
-/// rendered as `{e:#}`.
-/// Test: `mcp::tests::unconfigured_server_makes_zero_provider_requests`.
+/// What: the [`ReviewConfig::require_runnable`] refusal as text, without
+/// calling `build`, when it refuses; otherwise `build(config, connector)`,
+/// with its error rendered as `{e:#}`.
+/// Test: `mcp::tests::unconfigured_server_makes_zero_provider_requests`,
+/// `mcp::tests::fireworks_connector_with_default_roles_builds_no_provider`.
 pub async fn build_if_configured<T, F, Fut>(config: ReviewConfig, build: F) -> Result<T, String>
 where
     F: FnOnce(ReviewConfig, Connector) -> Fut,
     Fut: Future<Output = anyhow::Result<T>>,
 {
-    let Some(connector) = config.connector() else {
-        return Err(NOT_CONFIGURED_MESSAGE.to_string());
-    };
+    // #13701: a role that would run on Bedrock under another connector refuses too.
+    let connector = config.require_runnable(None).map_err(|e| e.to_string())?;
     build(config, connector).await.map_err(|e| format!("{e:#}"))
 }
 
@@ -205,5 +283,29 @@ impl ReviewConfig {
         cli_provider: Option<&str>,
     ) -> Result<Connector, NotConfigured> {
         resolve_connector(&self.connector_inputs(cli_provider)).ok_or(NotConfigured)
+    }
+
+    /// [`Self::require_connector`], then refuse any role that would run on
+    /// Bedrock under another connector (#13701).
+    ///
+    /// Why: every reviewing surface calls this one gate, so `run`, `report`,
+    /// `serve --stdio` and embedded hosts refuse the same configs.
+    /// What: the connector, or [`GateRefusal`] from [`refuse_bedrock_routes`]
+    /// over the reviewer, verifier and summarizer roles.
+    /// Test: `connector_tests::per_role_fireworks_config_refuses_every_role_routed_to_bedrock`,
+    /// `mcp::tests::fireworks_connector_with_default_roles_builds_no_provider`.
+    pub fn require_runnable(&self, cli_provider: Option<&str>) -> Result<Connector, GateRefusal> {
+        let connector = self.require_connector(cli_provider)?;
+        let roles = &self.role_models;
+        refuse_bedrock_routes(
+            connector,
+            [
+                ("reviewer", &roles.reviewer),
+                ("verifier", &roles.verifier),
+                ("summarizer", &roles.summarizer),
+            ]
+            .map(|(label, role)| (label, role.model.as_str(), &role.provider)),
+        )?;
+        Ok(connector)
     }
 }
