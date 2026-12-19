@@ -36,6 +36,8 @@
 //! exact shape is confirmed against the live Claude Code hooks reference
 //! (<https://code.claude.com/docs/en/hooks>, confirmed 2026-07-03; see that
 //! function's doc comment for the citation).
+//! The hook applies it only when `TRUSTY_MPM_BASH_REWRITE` opts in; it is off
+//! by default (`hook_bash_decision::bash_rewrite_enabled`).
 //! Test: `rewrite_*`, `is_orchestrator_command_*`, `first_command_token_*`,
 //! `is_safe_tool_name_*`, `build_pretooluse_rewrite_response_*` below.
 
