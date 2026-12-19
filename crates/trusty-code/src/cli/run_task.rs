@@ -38,6 +38,7 @@ use serde_json::json;
 use trusty_code::cli_client::StdioRpcClient;
 use trusty_code::cli_client::render::{exit_code_for_status, render_event_line};
 use trusty_code::events::Event;
+use trusty_code::mode::HarnessMode;
 use trusty_code::session::Session;
 
 use super::tcode_exe;
@@ -212,21 +213,40 @@ pub async fn run(
             println!("{meter}");
         }
         if let Some(usage) = status_result.get("usage") {
+            // #13775: `null` is a count that a call did not report.
+            let count = |name: &str| {
+                usage[name]
+                    .as_u64()
+                    .map_or("unknown".to_string(), |count| count.to_string())
+            };
+            let no_cost = if session.mode == Some(HarnessMode::Micro) {
+                "unknown"
+            } else {
+                "unavailable"
+            };
             println!(
                 "usage: {} turns, {} prompt / {} completion tokens, cost {}",
                 status_result["turns"],
-                usage["prompt_tokens"],
-                usage["completion_tokens"],
+                count("prompt_tokens"),
+                count("completion_tokens"),
                 status_result["cost_usd"]
                     .as_f64()
                     .map(|c| format!("${c:.4}"))
-                    .unwrap_or_else(|| "unavailable".to_string())
+                    .unwrap_or_else(|| no_cost.to_string())
             );
         }
     }
 
     Ok(exit_code_for_status(session.status).code())
 }
+
+/// The token counts of one `usage` object.
+const TOKEN_COUNTS: [&str; 4] = [
+    "prompt_tokens",
+    "completion_tokens",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+];
 
 /// Fold a `session.get_transcript` record into the `--json` document (#8155).
 ///
@@ -237,30 +257,43 @@ pub async fn run(
 /// `usage` (the four token counts, the legacy report's shape) and `cost_usd`
 /// (`null` when unpriced), and (#12518) `request_overrides`. `snapshot` keys
 /// are otherwise left untouched; a
-/// non-object `snapshot` is left as it is.
+/// non-object `snapshot` is left as it is. (#13775) When the record says that the
+/// token totals are unknown, which only a micro run's can be, the four counts are
+/// `null`, and so are those of each turn that reported none.
 /// Test: `cli::run_task::tests::run_record_merges_the_legacy_report_keys`,
+/// `cli::run_task::tests::an_unknown_total_is_merged_as_null`,
 /// `tests/cli_e2e.rs::run_task_json_carries_turns_usage_cost_and_transcript`.
 fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value) {
     let Some(doc) = snapshot.as_object_mut() else {
         return;
     };
-    let turns = record
+    let mut turns = record
         .get("turns")
         .cloned()
         .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
     let count = turns.as_array().map_or(0, Vec::len);
     let usage = &record["usage"];
+    let tokens_unknown = record["tokens_unknown"] == true;
+    if tokens_unknown {
+        let usages = turns.as_array_mut().into_iter().flatten();
+        for usage in usages.filter_map(|turn| turn.get_mut("usage")) {
+            if usage["prompt_tokens"] == 0 && usage["completion_tokens"] == 0 {
+                for name in TOKEN_COUNTS {
+                    usage[name] = serde_json::Value::Null;
+                }
+            }
+        }
+    }
+    let totals: serde_json::Map<String, serde_json::Value> = TOKEN_COUNTS
+        .into_iter()
+        .map(|name| {
+            let total = (!tokens_unknown).then(|| usage[name].as_u64().unwrap_or(0));
+            (name.to_string(), json!(total))
+        })
+        .collect();
     doc.insert("transcript".to_string(), turns);
     doc.insert("turns".to_string(), json!(count));
-    doc.insert(
-        "usage".to_string(),
-        json!({
-            "prompt_tokens": usage["prompt_tokens"].as_u64().unwrap_or(0),
-            "completion_tokens": usage["completion_tokens"].as_u64().unwrap_or(0),
-            "cache_read_tokens": usage["cache_read_tokens"].as_u64().unwrap_or(0),
-            "cache_creation_tokens": usage["cache_creation_tokens"].as_u64().unwrap_or(0),
-        }),
-    );
+    doc.insert("usage".to_string(), totals.into());
     doc.insert("cost_usd".to_string(), record["cost_usd"].clone());
     // #12518: the daemon's effective overrides and dropped forced markers.
     doc.insert(

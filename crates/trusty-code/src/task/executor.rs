@@ -724,6 +724,10 @@ async fn run_and_record(
     // outcome still persists real telemetry, not zeroed placeholders.
     let turns = transcript.lock().map(|g| g.clone()).unwrap_or_default();
     let (usage, cost) = aggregate_usage_per_role(&turns, &pm_model, &engineer_model);
+    // #13775: a micro run does not report a total that a call left open.
+    if params.mode == HarnessMode::Micro {
+        registry.note_unknown_totals(&session_id, &turns, &pm_model);
+    }
     registry.set_run_outcome(&session_id, turns, usage, Some(cost));
 
     let (terminal_status, run_error) =

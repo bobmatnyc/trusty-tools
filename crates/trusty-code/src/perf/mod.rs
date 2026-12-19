@@ -78,6 +78,21 @@ impl TokenUsage {
         }
     }
 
+    /// Whether the provider reported token counts for this one call (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`.
+    pub(crate) fn is_counted(&self) -> bool {
+        self.prompt_tokens != 0 || self.completion_tokens != 0
+    }
+
+    /// Whether this one call of `model` has a cost of its own: the provider's,
+    /// or counted tokens and a listed price (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`.
+    pub(crate) fn is_priced(&self, model: &str) -> bool {
+        self.cost_usd.is_some() || (self.is_counted() && pricing::is_listed(model))
+    }
+
     /// Add another usage record into this one (in place).
     ///
     /// Why: Each phase may comprise multiple LLM turns (tool loop); we sum
@@ -351,9 +366,8 @@ impl PerfCollector {
     /// Test: `collector_records_phases`, `record_phase_prefers_authoritative_cost`.
     pub fn record_phase(&mut self, name: &str, duration_ms: u64, model: &str, usage: &TokenUsage) {
         // #13775: the totals below stay numbers; these say when they are guesses.
-        let unmetered = usage.prompt_tokens == 0 && usage.completion_tokens == 0;
-        self.unmetered |= unmetered;
-        self.unpriced |= usage.cost_usd.is_none() && (unmetered || !pricing::is_listed(model));
+        self.unmetered |= !usage.is_counted();
+        self.unpriced |= !usage.is_priced(model);
         let cost = usage.cost_usd.unwrap_or_else(|| {
             cost_usd(
                 model,

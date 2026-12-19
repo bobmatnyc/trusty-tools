@@ -138,7 +138,8 @@ pub fn render_event_line(envelope: &SessionEventEnvelope) -> String {
 /// any), then a trailing usage/cost summary line. A never-run session (empty
 /// `turns`) renders a single explanatory line rather than an empty string.
 /// Test: `tests::render_transcript_human_lists_turns_and_totals`,
-/// `tests::render_transcript_human_handles_never_run_session`.
+/// `tests::render_transcript_human_handles_never_run_session`,
+/// `tests::render_transcript_human_shows_unknown_totals`.
 pub fn render_transcript_human(record: &TranscriptRecord) -> String {
     if record.turns.is_empty() {
         return format!(
@@ -157,10 +158,18 @@ pub fn render_transcript_human(record: &TranscriptRecord) -> String {
             out.push_str(&format!("tool calls: {}\n", turn.tool_calls.join(", ")));
         }
     }
+    // #13775: a count that a call did not report is not a zero.
+    let count = |tokens: u32| {
+        if record.tokens_unknown {
+            "unknown".to_string()
+        } else {
+            tokens.to_string()
+        }
+    };
     out.push_str(&format!(
         "\ntotal: {} prompt + {} completion tokens, cost: {}\n",
-        record.usage.prompt_tokens,
-        record.usage.completion_tokens,
+        count(record.usage.prompt_tokens),
+        count(record.usage.completion_tokens),
         record
             .cost_usd
             .map(|c| format!("${c:.4}"))
@@ -442,6 +451,7 @@ mod tests {
             }],
             usage: TokenUsage::new(10, 5, 0, 0),
             cost_usd: Some(0.01),
+            tokens_unknown: false,
             mode: Some(crate::mode::HarnessMode::DailyDriver),
             compaction_events: 0,
             goals: vec![],
@@ -482,6 +492,7 @@ mod tests {
             turns: vec![],
             usage: TokenUsage::default(),
             cost_usd: None,
+            tokens_unknown: false,
             mode: None,
             compaction_events: 0,
             goals: vec![],
