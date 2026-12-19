@@ -148,8 +148,9 @@ pub struct Transcript {
     /// (#13698) Whether the current run registers `recall_session`; the
     /// compaction note names that tool only when this is `true`.
     recall_tool_registered: bool,
-    /// (#13775) Whether a compacted span is summarised in a `user` message
-    /// instead of a `system` one; see [`Self::summarize_as_user`].
+    /// (#13775) Set in micro mode only: a compacted span is summarised in a
+    /// `user` message instead of a `system` one, and nothing is pinned; see
+    /// [`Self::summarize_as_user`] and [`Self::mark_compacted`].
     user_summaries: bool,
 }
 
@@ -402,14 +403,17 @@ impl Transcript {
     /// already `compacted`, not `pinned`, and not `system`/`user` role, sets
     /// `compacted = true` and `cadence_turn_range = cadence_range`. Records
     /// `last_compaction_len` and returns whether anything was newly marked,
-    /// exactly as `maybe_compact` did before this extraction.
+    /// exactly as `maybe_compact` did before this extraction. (#13775) In micro
+    /// mode `pinned` is ignored: it has no `use_skill` tool, so such a result
+    /// answers an invented call and must go together with that call.
     /// Test: `transcript::tests::maybe_compact_marks_middle_span_only` (via
     /// `maybe_compact`); `transcript::tests::compact_span_tagged_*` (via the
-    /// cadence path).
+    /// cadence path);
+    /// `transcript::tests::micro_compaction_keeps_no_result_without_its_call`.
     fn mark_compacted(&mut self, keep_from: usize, cadence_range: Option<(usize, usize)>) -> bool {
         let mut newly_compacted = false;
         for entry in &mut self.entries[..keep_from] {
-            if entry.compacted || entry.pinned {
+            if entry.compacted || (entry.pinned && !self.user_summaries) {
                 continue;
             }
             if entry.message.role == "system" || entry.message.role == "user" {

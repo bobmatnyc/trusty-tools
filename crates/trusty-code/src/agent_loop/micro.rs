@@ -40,10 +40,11 @@ const BEDROCK_TOO_LONG: [&str; 4] = [
     "exceed context limit",
     "too many input tokens",
 ];
-const OPENAI_TOO_LONG: [&str; 3] = [
+const OPENAI_TOO_LONG: [&str; 4] = [
     "context_length_exceeded",
     "maximum context length",
     "prompt is too long",
+    "exceed context limit",
 ];
 
 /// What the model is told after an overflow removed its history.
