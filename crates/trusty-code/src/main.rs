@@ -253,7 +253,9 @@ enum Command {
         /// rule for another tool. The sandbox limits file writes only. The
         /// shell can read any file the user can read, credentials included,
         /// and can use the network. A command can ask a service outside the
-        /// sandbox to write for it. On Linux, changing the permissions,
+        /// sandbox to write for it. It can also change the project's `.git`:
+        /// check its config and hooks before you run git there. Build output
+        /// must go inside the project. On Linux, changing the permissions,
         /// ownership, attributes or timestamps of outside files is not
         /// blocked. macOS uses sandbox-exec; Linux needs Landlock on kernel
         /// 6.2 or newer; elsewhere the run is refused. A run started from the
