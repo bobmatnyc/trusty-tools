@@ -28,8 +28,8 @@ use crate::ask::{AskEngine, AskOrigin, Origin, turn_prompt};
 use crate::assistants::AssistantHome;
 use crate::handoff::approvals::{Approvals, propose};
 use crate::handoff::status::{
-    LedgerState, LiveState, StatusQuery, StatusReport, TargetReader, decode_tc_status,
-    render_result, status,
+    LedgerState, LiveState, NO_LINKED_SESSION, StatusQuery, StatusReport, TargetReader,
+    decode_tc_status, render_result, status,
 };
 use crate::handoff::tests::{FakeArchitect, FakeTc, FakeTm};
 use crate::handoff::{Clients, HandoffArgs, Ledger, Target, handoff};
@@ -214,6 +214,7 @@ fn report(
         state: state.map(str::to_string),
         finished,
         state_unavailable: unavailable.map(str::to_string),
+        note: None,
         output: output.map(str::to_string),
     }
 }
@@ -384,7 +385,11 @@ async fn an_outcome_unknown_key_reads_as_that_state_not_not_finished() {
     let report = status(&home, &StatusQuery::Key("crashed".into()), reader.as_ref())
         .await
         .expect("status");
-    assert_eq!(as_result_text(&out), render_result(&report));
+    // #13604: `--result` adds a note line; the tool's reply does not change.
+    assert_eq!(
+        format!("{}note: {NO_LINKED_SESSION}\n", as_result_text(&out)),
+        render_result(&report)
+    );
     assert!(reader.reads().is_empty(), "no target read");
 }
 

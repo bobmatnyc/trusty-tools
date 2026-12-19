@@ -247,6 +247,7 @@ fn report(ledger: LedgerState, handle: Option<&str>, live: Option<LiveState>) ->
         state: live.as_ref().map(|l| l.state.clone()),
         finished: live.as_ref().and_then(|l| l.finished),
         state_unavailable: None,
+        note: None,
         output: live.and_then(|l| l.output),
     }
 }

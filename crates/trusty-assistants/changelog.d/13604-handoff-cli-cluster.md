@@ -14,6 +14,10 @@ Fixed
   and its report no longer carries `state_unavailable`: the ledger states how
   it ended. The `handoff_status` tool reports such an unknown outcome as
   `unavailable`.
+- A key whose outcome is unknown and that stores no session id (a tc key from
+  before #13648, or any tm or Architect key) still exits 0 for `--status` and
+  3 for `--result`. Both reports now carry a `note`: the outcome is unknown
+  and no session is linked to the key (#13604).
 - Failure-path tests for `ta handoff --status` and `--result` (#13601): a
   corrupt, truncated or unreadable ledger exits 1 and changes nothing; a
   missing tcode socket exits 4 and dispatches nothing.

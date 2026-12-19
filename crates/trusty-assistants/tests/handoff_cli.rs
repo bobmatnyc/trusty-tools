@@ -1043,6 +1043,52 @@ async fn handoff_status_and_result_of_an_unknown_outcome_tcode_cannot_confirm_ex
     server.await.expect("server");
 }
 
+/// Why: #13604 — a key whose outcome is unknown and that stores no session id
+/// (a tc row older than #13648, every tm and Architect key) has no target to
+/// read. `--status` exits 0 and `--result` 3, and both say in words that the
+/// outcome is unknown and no session is linked, never `state_unavailable`.
+/// Test: itself.
+#[test]
+fn handoff_status_and_result_of_an_unknown_outcome_with_no_session_say_so() {
+    const NOTE: &str =
+        "the outcome is unknown and no session is linked to this key, so no target was read";
+    let env = Env::new();
+    let targets = ["tc", "tm", "architect"];
+    let body: String = targets
+        .iter()
+        .map(|target| {
+            let intent = json!({"kind": "intent", "v": 1, "key": target,
+                "at": "2026-12-01T00:00:00Z", "target": target, "task": "build it"});
+            let done = json!({"kind": "done", "v": 1, "key": target,
+                "at": "2026-12-01T00:00:01Z",
+                "result": {"outcome": "outcome_unknown", "error": "connection reset"}});
+            format!("{intent}\n{done}\n")
+        })
+        .collect();
+    seed_ledger(&env, &body);
+
+    for target in targets {
+        let status = env.handoff(&["e2e", "--status", target]);
+        assert_eq!(status.status.code(), Some(0), "{target}: {status:?}");
+        let shown: Value = serde_json::from_slice(&status.stdout).expect("one JSON report");
+        assert_eq!(
+            shown,
+            json!({"key": target, "target": target, "ledger": "outcome_unknown", "note": NOTE})
+        );
+
+        let result = env.handoff(&["e2e", "--result", target]);
+        assert_eq!(result.status.code(), Some(3), "{target}: {result:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout),
+            format!("no result\nstate: outcome_unknown\nnote: {NOTE}\n"),
+            "{target}"
+        );
+    }
+    assert!(!env.tm_log().exists(), "tm never ran");
+    assert!(!env.tc_socket().exists(), "no socket was created");
+    assert_eq!(env.ledger(), body, "no ledger byte changed");
+}
+
 /// Why: #13604 — a dispatched key whose handle tcode answers `-32007` for,
 /// after a restart, has a target that could not be read, so `--status` and `--result` both exit 4.
 /// Test: itself.

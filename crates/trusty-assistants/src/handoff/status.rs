@@ -159,6 +159,11 @@ pub trait TargetReader: Send + Sync {
     async fn read(&self, target: Target, handle: &str) -> Result<LiveState, String>;
 }
 
+/// The report's `note` for an `outcome_unknown` key with no session id to
+/// read: no handle and no stored managed id (#13604).
+pub const NO_LINKED_SESSION: &str =
+    "the outcome is unknown and no session is linked to this key, so no target was read";
+
 /// What `--status` prints and `--result` renders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StatusReport {
@@ -185,6 +190,9 @@ pub struct StatusReport {
     /// [`EXIT_STATE_UNAVAILABLE`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state_unavailable: Option<String>,
+    /// #13604: [`NO_LINKED_SESSION`], for the one state it describes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
     /// The target's output; only `--result` prints it.
     #[serde(skip)]
     pub output: Option<String>,
@@ -201,6 +209,7 @@ impl StatusReport {
             state: None,
             finished: None,
             state_unavailable: None,
+            note: None,
             output: None,
         }
     }
@@ -239,6 +248,13 @@ pub async fn status(
             None,
         ),
     };
+    // #13604: nothing can be read for this key, so the report says why.
+    if report.ledger == Some(LedgerState::OutcomeUnknown)
+        && report.handle.is_none()
+        && managed.is_none()
+    {
+        report.note = Some(NO_LINKED_SESSION);
+    }
     // #13648: a tc key not dispatched yet is read by its managed id; the
     // ledger keeps its own state and the report no handle.
     if let Some(handle) = report.handle.clone().or(managed) {
@@ -410,14 +426,20 @@ pub fn has_no_result(report: &StatusReport) -> bool {
 /// What: the output when the target reports the work finished; the first
 /// line `not finished` and a `state:` line when it is pending; #12797:
 /// `no result` or `unknown state` and a `state:` line when `no_result`
-/// says so; `result unavailable: …` for a target with no per-task end
-/// (tm); `state unavailable: …` when the target could not be read. Every
+/// says so, and (#13604) a `note:` line when the report has one;
+/// `result unavailable: …` for a target with no per-task end (tm); `state unavailable: …` when the target could not be read. Every
 /// line is escaped for the terminal.
 /// Test: `super::tests::status_tests::result_prints_the_output_or_not_finished`,
-/// `super::tests::status_tests::result_reports_an_ended_or_unknown_state_as_that_state`.
+/// `super::tests::status_tests::result_reports_an_ended_or_unknown_state_as_that_state`,
+/// `handoff_status_and_result_of_an_unknown_outcome_with_no_session_say_so` (`tests/handoff_cli.rs`).
 pub fn render_result(report: &StatusReport) -> String {
     if let Some((headline, word)) = no_result(report) {
-        return format!("{headline}\nstate: {}\n", shown(word));
+        let note = report.note.map(|n| format!("note: {n}\n"));
+        return format!(
+            "{headline}\nstate: {}\n{}",
+            shown(word),
+            note.unwrap_or_default()
+        );
     }
     let state = shown(report.state.as_deref().unwrap_or_default());
     let text = match (&report.handle, &report.state_unavailable, report.finished) {
@@ -561,11 +583,14 @@ pub(crate) fn decode_tc_status(answer: &Value) -> Result<LiveState, String> {
 /// `--session <id>` (#13648) and, #13604, by key, an outcome_unknown key with
 /// no handle included. A failed or cancelled key is never unavailable:
 /// `--status` exits 0 and `--result` [`EXIT_NO_RESULT`], whatever the target
-/// read. An unknown key or an unreadable ledger is an error, exit 1.
+/// read. An outcome_unknown key with no session id to read exits the same two
+/// codes and prints [`NO_LINKED_SESSION`]. An unknown key or an unreadable
+/// ledger is an error, exit 1.
 /// Test: `handoff_status_and_result_read_tc_without_dispatching`,
 /// `handoff_result_exits_nonzero_when_the_state_is_unavailable`,
 /// `handoff_status_of_a_failed_or_cancelled_key_exits_0_when_tcode_cannot_be_read`,
 /// `handoff_status_and_result_of_an_unknown_outcome_tcode_cannot_confirm_exit_4`,
+/// `handoff_status_and_result_of_an_unknown_outcome_with_no_session_say_so`,
 /// `handoff_status_of_an_unreadable_session_exits_4`,
 /// `handoff_status_of_an_unknown_key_exits_nonzero` (`tests/handoff_cli.rs`).
 pub async fn run(rest: &[String]) -> anyhow::Result<()> {
