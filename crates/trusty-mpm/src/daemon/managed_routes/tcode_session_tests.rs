@@ -1,9 +1,10 @@
 //! `tcode` and `tcode-micro` through the spawn, resume and reconnect routes
 //! (#13775).
 //!
-//! Why: the post-launch check looks for a `claude` process, so it recorded a
-//! working `tcode` run as failed; and a `tcode-micro` request could be answered
-//! with a live session on another runtime, as success.
+//! Why: the post-launch check looks for a `claude` process, so it must give no
+//! verdict on a `tcode-micro` run, and keep the one it gives plain `tcode`; and
+//! a `tcode-micro` request could be answered with a live session on another
+//! runtime, as success.
 //! What: drives the real `spawn_managed`, `resume_managed` and `resume_sweep`
 //! over a driver whose panes are live and never run `claude`, with a fake
 //! `tcode` first on `PATH`. Every test is `#[serial]` and holds a
@@ -234,6 +235,29 @@ impl Fixture {
         assert_eq!(record.state, ManagedSessionState::Active, "{}", record.task);
         assert_eq!(record.task, task, "the stored task was changed");
     }
+
+    /// Assert the launch check marked `id` `Errored` and noted why on `task`.
+    async fn assert_errored(&self, id: &ManagedSessionId, task: &str) {
+        let mgr = self.state.session_manager().await;
+        let record = mgr.get(id).await.expect("record");
+        assert_eq!(record.state, ManagedSessionState::Errored);
+        assert!(record.task.starts_with(task), "{}", record.task);
+        assert!(
+            record.task.contains("launch ran and failed"),
+            "{}",
+            record.task
+        );
+    }
+
+    /// Assert the end state of a launch whose pane never runs `claude`: only a
+    /// `tcode-micro` one stays `Active`.
+    async fn assert_launch_result(&self, id: &ManagedSessionId, runtime: RuntimeKind, task: &str) {
+        if runtime == RuntimeKind::TcodeMicro {
+            self.assert_running(id, task).await;
+        } else {
+            self.assert_errored(id, task).await;
+        }
+    }
 }
 
 /// Capture every log line on this thread while the returned guard lives.
@@ -255,12 +279,13 @@ fn assert_no_verified_claim(buffer: &trusty_common::log_buffer::LogBuffer) {
     assert!(claim.is_none(), "unobserved launch confirmed: {claim:?}");
 }
 
-/// A `tcode` launch on the main checkout is not failed for lack of `claude`;
-/// `force_new` starts it beside a live Claude Code session.
+/// A `tcode-micro` launch on the main checkout is not failed for lack of
+/// `claude`, and a plain `tcode` one is; `force_new` starts either beside a live
+/// Claude Code session.
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_tcode_launch_on_main_stays_active_without_a_claude_process() {
+async fn only_a_micro_launch_on_main_stays_active_without_a_claude_process() {
     for runtime in TCODE_RUNTIMES {
         let fx = Fixture::new(Site::OnMain).await;
         let other = fx.live_session(RuntimeKind::ClaudeCode).await;
@@ -275,7 +300,7 @@ async fn a_tcode_launch_on_main_stays_active_without_a_claude_process() {
         assert_ne!(record.id, other.id, "force_new must not reconnect");
         assert_eq!(record.runtime, runtime);
         assert_eq!(record.cwd, fx.checkout, "the launch-on-main route ran");
-        fx.assert_running(&record.id, NEW_TASK).await;
+        fx.assert_launch_result(&record.id, runtime, NEW_TASK).await;
         let sent = fx.driver.sent();
         let launches = sent.iter().filter(|l| l.contains(" run-task ")).count();
         assert_eq!(launches, 1, "one launch line: {sent:?}");
@@ -287,7 +312,7 @@ async fn a_tcode_launch_on_main_stays_active_without_a_claude_process() {
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_tcode_worktree_launch_stays_active_without_a_claude_process() {
+async fn only_a_micro_worktree_launch_stays_active_without_a_claude_process() {
     for runtime in TCODE_RUNTIMES {
         let fx = Fixture::new(Site::LocalOnly).await;
         let record = fx
@@ -299,15 +324,16 @@ async fn a_tcode_worktree_launch_stays_active_without_a_claude_process() {
             "the worktree route ran: {}",
             record.cwd.display()
         );
-        fx.assert_running(&record.id, NEW_TASK).await;
+        fx.assert_launch_result(&record.id, runtime, NEW_TASK).await;
     }
 }
 
-/// An operator resume of a `tcode` session is not a failed launch.
+/// An operator resume of a `tcode-micro` session is not a failed launch; one of
+/// a plain `tcode` session is, and the caller gets the error.
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_tcode_resume_succeeds_without_a_claude_process() {
+async fn only_a_micro_resume_succeeds_without_a_claude_process() {
     for runtime in TCODE_RUNTIMES {
         let fx = Fixture::new(Site::LocalOnly).await;
         let id = fx.live_session(runtime).await.id;
@@ -315,21 +341,25 @@ async fn a_tcode_resume_succeeds_without_a_claude_process() {
 
         let got = resume_managed(&fx.state, &id).await;
 
-        assert!(got.is_ok(), "the resume reported a failure: {got:?}");
-        fx.assert_running(&id, OLD_TASK).await;
+        let micro = runtime == RuntimeKind::TcodeMicro;
+        assert_eq!(got.is_ok(), micro, "{runtime:?}: {got:?}");
+        fx.assert_launch_result(&id, runtime, OLD_TASK).await;
     }
 }
 
-/// The daemon's auto-relaunch sends a stopped `tcode` session's launch line
-/// again and counts it as resumed, and no log line calls it verified. A stopped
-/// `tcode-micro` session gets no launch line.
+/// A stopped plain `tcode` session is auto-resumed once: its launch line is
+/// sent, the launch check marks it `Errored`, and after a reaper pass the next
+/// sweep does not run the task again. A stopped `tcode-micro` session gets no
+/// launch line at all.
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_tcode_auto_relaunch_succeeds_and_micro_is_left_stopped() {
-    for (runtime, resumes) in [(RuntimeKind::Tcode, true), (RuntimeKind::TcodeMicro, false)] {
+async fn an_auto_resumed_tcode_is_errored_and_not_run_again() {
+    use crate::daemon::orphan_gc::{AlwaysIdleProbe, PaneInfo};
+    for (runtime, launches) in [(RuntimeKind::Tcode, 1), (RuntimeKind::TcodeMicro, 0)] {
         let fx = Fixture::new(Site::LocalOnly).await;
-        let id = fx.live_session(runtime).await.id;
+        let session = fx.live_session(runtime).await;
+        let id = session.id;
         fx.set_state(&id, ManagedSessionState::Stopped).await;
         super::auto_relaunch::install_auto_relauncher(&fx.state).await;
         let mgr = fx.state.session_manager().await;
@@ -337,23 +367,35 @@ async fn a_tcode_auto_relaunch_succeeds_and_micro_is_left_stopped() {
             auto_resume: true,
             ..Default::default()
         };
+        // The run ended: the pane is back at its shell.
+        let idle_pane = PaneInfo {
+            session_name: session.tmux_name.clone(),
+            pane_current_command: "zsh".into(),
+            pane_pid: None,
+            pane_id: None,
+            pane_current_path: None,
+        };
         let (logs, guard) = capture_logs();
 
-        let report = crate::supervisor::resume_sweep(&mgr, &cfg).await;
+        let first = crate::supervisor::resume_sweep(&mgr, &cfg).await;
+        crate::daemon::runtime_reap::stop_runtime_exited(&mgr, &[idle_pane], &AlwaysIdleProbe)
+            .await;
+        let second = crate::supervisor::resume_sweep(&mgr, &cfg).await;
         drop(guard);
 
-        assert_eq!(report.resume_failures, 0, "{runtime:?}");
         let sent = fx.driver.sent();
-        let launches = sent.iter().filter(|l| l.contains(" run-task ")).count();
-        if resumes {
-            assert_eq!(report.resumed, vec![id.to_string()]);
-            assert_eq!(launches, 1, "one launch line: {sent:?}");
-            fx.assert_running(&id, OLD_TASK).await;
+        let runs = sent.iter().filter(|l| l.contains(" run-task ")).count();
+        assert_eq!(runs, launches, "{runtime:?}: {sent:?}");
+        assert!(first.resumed.is_empty(), "{:?}", first.resumed);
+        assert_eq!(first.resume_failures, launches, "{runtime:?}");
+        assert!(second.resumed.is_empty(), "{:?}", second.resumed);
+        assert_eq!(second.resume_failures, 0, "{runtime:?}");
+        if runtime == RuntimeKind::Tcode {
+            fx.assert_errored(&id, OLD_TASK).await;
         } else {
-            assert!(report.resumed.is_empty(), "{:?}", report.resumed);
-            assert!(sent.is_empty(), "{sent:?}");
             let record = mgr.get(&id).await.expect("record");
             assert_eq!(record.state, ManagedSessionState::Stopped);
+            assert_eq!(record.task, OLD_TASK);
         }
         assert_no_verified_claim(&logs);
     }

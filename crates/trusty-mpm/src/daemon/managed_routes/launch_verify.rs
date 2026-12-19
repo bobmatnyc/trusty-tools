@@ -34,9 +34,10 @@
 //! `TM_MANAGED_SESSION_ID`. Reporting the failure is safe at any budget;
 //! recovering from it is not.
 //!
-//! **Claude Code only (#13775).** The probe looks for a `claude` process, and a
-//! `tcode` run can end before the first probe, so `record_launch_outcome` gives
-//! no verdict on the `tcode` runtimes: neither started nor failed.
+//! **Not for `tcode-micro` (#13775).** The probe looks for a `claude` process,
+//! so `record_launch_outcome` gives no verdict on a `tcode-micro` launch:
+//! neither started nor failed. Plain `tcode` is still probed, and is marked
+//! errored when its pane is live, because no `claude` ever appears there.
 //!
 //! Test: `verify_launch_reports_running_when_the_runtime_comes_up`,
 //! `verify_launch_reports_not_started_when_the_pane_stays_bare`,
@@ -309,8 +310,9 @@ pub(crate) async fn record_resume_outcome_in(
 /// Test: `not_delivered_and_ran_and_failed_are_worded_apart`,
 /// `an_undelivered_launch_is_reported_as_not_delivered`,
 /// `an_undelivered_launch_is_not_interrupted_while_the_runtime_may_come_up`,
-/// `a_tcode_launch_is_never_failed_for_a_missing_claude_process` (#13775: a
-/// `tcode` record is logged as unobserved and not changed).
+/// `a_micro_launch_is_never_failed_for_a_missing_claude_process` (#13775: a
+/// `tcode-micro` record is logged as unobserved and not changed),
+/// `every_other_launch_without_a_claude_process_is_still_errored`.
 async fn record_launch_outcome(
     mgr: &crate::session_manager::SessionManager,
     tmux: &dyn ManagedTmuxDriver,
@@ -319,7 +321,7 @@ async fn record_launch_outcome(
     spec_dir: Option<&std::path::Path>,
 ) -> Option<String> {
     // #13775: the probe below sees only `claude`; see the module docs.
-    if record.runtime != crate::runtime::RuntimeKind::ClaudeCode {
+    if record.runtime == crate::runtime::RuntimeKind::TcodeMicro {
         tracing::info!(
             id = %record.id,
             name = %record.tmux_name,
@@ -859,17 +861,13 @@ mod tests {
     }
 
     /// #13775: the probe looks for `claude`, so its answer says nothing about a
-    /// `tcode` pane. Neither a live pane without `claude` nor one whose session
-    /// already ended (a run shorter than the first probe) is a failed launch.
+    /// `tcode-micro` pane. Neither a live pane without `claude` nor one whose
+    /// session already ended (a run shorter than the first probe) is a failed
+    /// launch.
     #[tokio::test]
-    async fn a_tcode_launch_is_never_failed_for_a_missing_claude_process() {
-        use crate::runtime::RuntimeKind::{Tcode, TcodeMicro};
-        for (runtime, session_live) in [
-            (Tcode, true),
-            (Tcode, false),
-            (TcodeMicro, true),
-            (TcodeMicro, false),
-        ] {
+    async fn a_micro_launch_is_never_failed_for_a_missing_claude_process() {
+        let runtime = crate::runtime::RuntimeKind::TcodeMicro;
+        for session_live in [true, false] {
             let dir = tempfile::tempdir().expect("tempdir");
             let spec_dir = tempfile::tempdir().expect("spec dir");
             let (mgr, mut record) = manager_with_session(dir.path()).await;
@@ -884,35 +882,59 @@ mod tests {
             let spawned = record_spawn_outcome_in(&mgr, &driver, &record, spec).await;
             let resumed = record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await;
 
-            assert_eq!((spawned, resumed), (None, None), "{runtime:?}");
+            assert_eq!((spawned, resumed), (None, None), "live: {session_live}");
             let after = mgr.get(&record.id).await.expect("record");
-            assert_eq!(after.state, before.state, "{runtime:?}: {}", after.task);
-            assert_eq!(after.task, before.task, "{runtime:?}");
+            assert_eq!(after.state, before.state, "{}", after.task);
+            assert_eq!(after.task, before.task, "live: {session_live}");
         }
     }
 
-    /// #13775 control: Claude Code keeps its verdict on the spawn path. A pane
-    /// that never ran `claude` is an errored record with the reason in its task.
+    /// #13775 control: Claude Code and plain `tcode` keep their verdict. A live
+    /// pane without `claude` is an errored record with the reason in its task,
+    /// on the spawn and the resume path; a session that is gone gives none.
     #[tokio::test]
-    async fn a_claude_spawn_without_a_claude_process_is_still_errored() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let spec_dir = tempfile::tempdir().expect("spec dir");
-        let (mgr, record) = manager_with_session(dir.path()).await;
-        let driver = ProbeDriver {
-            session_live: true,
-            runtime_up: false,
-        };
+    async fn every_other_launch_without_a_claude_process_is_still_errored() {
+        use crate::runtime::RuntimeKind::{ClaudeCode, Tcode};
+        for (runtime, resume, session_live) in [
+            (ClaudeCode, false, true),
+            (Tcode, false, true),
+            (Tcode, true, true),
+            (Tcode, false, false),
+            (Tcode, true, false),
+        ] {
+            let case = format!("{runtime:?}, resume: {resume}, live: {session_live}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec_dir = tempfile::tempdir().expect("spec dir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = runtime;
+            let before = mgr.get(&record.id).await.expect("record");
+            let driver = ProbeDriver {
+                session_live,
+                runtime_up: false,
+            };
+            let spec = Some(spec_dir.path());
 
-        let msg = record_spawn_outcome_in(&mgr, &driver, &record, Some(spec_dir.path()))
-            .await
-            .expect("a claude that never came up is a failed launch");
+            let verdict = if resume {
+                record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await
+            } else {
+                record_spawn_outcome_in(&mgr, &driver, &record, spec).await
+            };
 
-        let after = mgr.get(&record.id).await.expect("record");
-        assert_eq!(
-            after.state,
-            crate::session_manager::ManagedSessionState::Errored
-        );
-        assert!(after.task.contains(&msg), "{}", after.task);
+            let after = mgr.get(&record.id).await.expect("record");
+            if session_live {
+                let msg = verdict.expect("a runtime that never came up is a failed launch");
+                assert_eq!(
+                    after.state,
+                    crate::session_manager::ManagedSessionState::Errored,
+                    "{case}"
+                );
+                assert!(after.task.contains(&msg), "{case}: {}", after.task);
+            } else {
+                assert_eq!(verdict, None, "{case}");
+                assert_eq!(after.state, before.state, "{case}");
+                assert_eq!(after.task, before.task, "{case}");
+            }
+        }
     }
 
     /// #8233 round 3, finding 2: a store failure while recording the launch

@@ -711,7 +711,7 @@ impl SessionRecord {
     /// ([`Self::is_leaked_test_adoption`], #6116), on any runtime but
     /// `tcode-micro`: a micro run ends when its task ends, so a stopped one is
     /// no sign of a crash, and a relaunch would pay for the task again (#13775).
-    /// Plain `tcode` ends the same way and is still relaunched. Every other
+    /// Plain `tcode` keeps its automatic resume. Every other
     /// state is `false`, including `Errored` — neither caller relaunches those today, and this predicate
     /// answers "may an automatic path relaunch it", not "may it be resumed":
     /// an operator's own `tm session resume` is unaffected by this and still

@@ -108,8 +108,7 @@ impl RuntimeRelauncher for DaemonRelauncher {
             },
         )?;
         // The SAME verification the interactive resume runs: a record becomes
-        // `Active` only behind a runtime this actually saw. #13775: a `tcode`
-        // launch is not observed, so it stays `Active` on the sent line alone.
+        // `Active` only behind a runtime this actually saw.
         match super::launch_verify::record_resume_outcome(&mgr, tmux.as_ref(), record, &workspace)
             .await
         {
