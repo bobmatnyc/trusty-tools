@@ -58,6 +58,7 @@ fn rig_reads_every_key() {
         "gh_config_dir_default": "~/.config/gh-example",
         "production_sessions": ["tm-prod-01"],
         "factory_sessions": ["tm-factory-01", "tm-factory-02"],
+        "factory_sender_aliases": {"tm-factory-01": ["tm-old-01", "tm-old-02"]},
         "work_driver_skip": ["tm-edge-*"],
         "parked_projects": ["org-b/parked"],
         "default_orgs": {"two": "org-b"},
@@ -78,6 +79,13 @@ fn rig_reads_every_key() {
     assert_eq!(rig.gh_config_dir_default, "~/.config/gh-example");
     assert_eq!(rig.production_sessions, ["tm-prod-01"]);
     assert_eq!(rig.factory_sessions, ["tm-factory-01", "tm-factory-02"]);
+    assert_eq!(
+        rig.factory_sender_aliases.into_iter().collect::<Vec<_>>(),
+        [(
+            "tm-factory-01".to_owned(),
+            vec!["tm-old-01".to_owned(), "tm-old-02".to_owned()]
+        )]
+    );
     assert_eq!(rig.work_driver_skip, ["tm-edge-*"]);
     assert_eq!(rig.parked_projects, ["org-b/parked"]);
     assert_eq!(
@@ -109,6 +117,14 @@ fn rig_refuses_bad_type_without_the_value() {
         (
             r#"{"gh_config_dirs": "secret-value"}"#,
             "gh_config_dirs: must be an object of name -> string",
+        ),
+        (
+            r#"{"factory_sender_aliases": {"tm-a": "secret-value"}}"#,
+            "factory_sender_aliases.tm-a: must be a list of strings",
+        ),
+        (
+            r#"{"factory_sender_aliases": ["secret-value"]}"#,
+            "factory_sender_aliases: must be an object of name -> list of strings",
         ),
         (r#"{"org_palace": 3}"#, "org_palace: must be a string"),
         (r#"{"watched_repo": []}"#, "watched_repo: is not a rig key"),

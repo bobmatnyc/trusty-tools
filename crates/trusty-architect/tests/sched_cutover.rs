@@ -47,6 +47,9 @@ impl Ops for FakeOps {
             Ok("started".into())
         }
     }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
 }
 
 const T: &str = "2026-11-21T14:00:00Z";
@@ -259,6 +262,7 @@ fn plist_has_keepalive_label_and_program_arguments() {
         root: PathBuf::from("/arch"),
         log_dir: PathBuf::from("/arch/local/logs/sched"),
         path_env: PlistSpec::default_path(std::path::Path::new("/home/user")),
+        autosend: None,
     };
     let x = spec.render();
     assert_eq!(LABEL, "com.trusty.architect-sched");
@@ -292,6 +296,7 @@ fn plist_escapes_xml_and_carries_no_credentials() {
         root: PathBuf::from("/arch"),
         log_dir: PathBuf::from("/l"),
         path_env: "/bin".into(),
+        autosend: None,
     };
     let x = spec.render();
     assert!(x.contains("/a&amp;b/&lt;sched&gt;"));

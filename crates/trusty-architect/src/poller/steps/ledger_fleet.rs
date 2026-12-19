@@ -10,8 +10,7 @@
 //! `remind_fire` commit through [`Ledger::write_ops`]) and `ctx_watch_alerts`
 //! ([`crate::ctxwatch::cli::step`]). Each builds `fleet-poll.alert` dicts; a
 //! failure is the wrapper's `<step> ERROR <Class>: <message>` log line and no
-//! alerts, as the wrapper's `except` does. The steps [`super::ledger_cycle`]
-//! leaves to `fleet-poll-ledger.py` run there, whatever this type can do.
+//! alerts, as the wrapper's `except` does.
 //! #12301 wire-3b: `run_dashboard_updates` and `stale_task_alerts` run in
 //! Rust too ([`super::ledger_dash`]), over the [`DashDeps`] that
 //! [`RustFleetPoll::with_dashboard`] gives; without them each raises.
@@ -19,11 +18,11 @@
 //! ([`super::ledger_daily`]) read the same store seam; `list_panes` and
 //! `exited_step` ([`super::ledger_exited`]) read tmux through
 //! [`RustFleetPoll::with_tmux`] and the store seam; without a seam each
-//! raises. `factory_overdue_alerts` is compute only, always
-//! ([`super::ledger_factory`]): its live store update and cue stay in
-//! `fleet-poll-ledger.py` until the poller flip (#12293), and the cycle
-//! calls it only as the shadow tap; the cues it would type are handed over
-//! in [`FleetPoll::take_would_send`].
+//! raises. `factory_overdue_alerts` is, dry, the compute-only shadow tap
+//! ([`super::ledger_factory`]), whose cues are handed over in
+//! [`FleetPoll::take_would_send`].
+//! #12301 wire-3f: live, it is [`super::ledger_factory_live`] over the seam
+//! [`RustFleetPoll::with_factory_live`] gives; without it the step raises.
 //! A dry run (shadow) writes no file and starts no job.
 //! Departures, each marked `// #12301: departure` at its site: the step log
 //! lines join the cycle's log (`poll.log`, or the shadow inbox's), never a
@@ -33,7 +32,7 @@
 //! logged ERROR, so the step fails loud (the module already refuses to
 //! write it, #12294).
 //! Test: `ledger_steps_replay_the_frozen_wrappers`,
-//! `rust_fleet_poll_raises_for_the_python_steps`,
+//! `rust_fleet_poll_raises_without_its_seams`,
 //! `dashboard_steps_replay_the_frozen_wrappers`, `tests/ledger_wire3c.rs`.
 
 use std::path::{Path, PathBuf};
@@ -42,6 +41,7 @@ use super::ledger_daily::{dream_alerts, morning_alerts};
 use super::ledger_dash::{DashDeps, dashboard_updates, stale_alerts};
 use super::ledger_exited::{exited, pane_rows};
 use super::ledger_factory::factory_tap;
+use super::ledger_factory_live::{FactoryLive, factory_live};
 // #12301 wire-3c: the sibling step modules name the error through this file.
 pub(super) use super::ledger_run::Raised;
 use super::ledger_run::{Alerts, Factory, FleetPoll};
@@ -88,6 +88,8 @@ pub struct RustFleetPoll<'a> {
     dash: Option<DashDeps<'a>>,
     // #12301 wire-3c: `list_panes`' tmux; `None` makes it raise.
     tmux: Option<&'a dyn Tmux>,
+    // #12301 wire-3f: the live factory step's seam; `None` makes it raise.
+    live: Option<FactoryLive<'a>>,
     // #12301 wire-3c: the factory tap's `(session, cue)` pairs, not yet taken.
     would_send: Vec<(String, String)>,
     // #12301 wire-3d: the factory tap's overdue sessions, not yet taken.
@@ -103,6 +105,7 @@ impl<'a> RustFleetPoll<'a> {
             written: Vec::new(),
             dash: None,
             tmux: None,
+            live: None,
             would_send: Vec::new(),
             overdue: Vec::new(),
         }
@@ -119,6 +122,13 @@ impl<'a> RustFleetPoll<'a> {
     #[must_use]
     pub fn with_tmux(mut self, tmux: &'a dyn Tmux) -> Self {
         self.tmux = Some(tmux);
+        self
+    }
+
+    /// These steps with the live factory step on, over `live` (#12301 wire-3f).
+    #[must_use]
+    pub fn with_factory_live(mut self, live: FactoryLive<'a>) -> Self {
+        self.live = Some(live);
         self
     }
 
@@ -407,6 +417,11 @@ fn no_tmux() -> Raised {
     raised("RuntimeError", "no tmux seam (#12301 wire-3c)")
 }
 
+/// The error a live factory step without its seam raises (#12301 wire-3f).
+fn no_live() -> Raised {
+    raised("RuntimeError", "no live factory seam (#12301 wire-3f)")
+}
+
 impl FleetPoll for RustFleetPoll<'_> {
     fn il_cron_alerts(&mut self, now: f64, dry_run: bool) -> Alerts {
         self.il_cron(now, dry_run)
@@ -433,10 +448,19 @@ impl FleetPoll for RustFleetPoll<'_> {
         let found = stale_alerts(d, self.deps.root, now, &mut self.logged);
         Ok(found.iter().map(to_json).collect())
     }
-    // #12301 wire-3c: the shadow tap; compute only whatever `dry_run` says,
-    // and no `factory-check.json` stamp (`checked` stays `None`).
-    fn factory_overdue_alerts(&mut self, now: f64, _dry_run: bool) -> Result<Factory, Raised> {
+    // #12301: dry, the compute-only tap (no stamp: `checked` stays `None`);
+    // live, the step that updates the store and types the due cues.
+    fn factory_overdue_alerts(&mut self, now: f64, dry_run: bool) -> Result<Factory, Raised> {
         let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        if !dry_run {
+            let live = self.live.as_ref().ok_or_else(no_live)?;
+            let tmux = self.tmux.ok_or_else(no_tmux)?;
+            let (root, env) = (self.deps.root, self.deps.env);
+            return Ok(Factory {
+                alerts: factory_live(live, tmux, d, root, env, now, &mut self.logged),
+                checked: None,
+            });
+        }
         let (alerts, cues, overdue) =
             factory_tap(d, self.deps.root, self.deps.env, now, &mut self.logged);
         self.would_send = cues;

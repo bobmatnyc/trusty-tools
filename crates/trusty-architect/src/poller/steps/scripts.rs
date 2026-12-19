@@ -59,11 +59,45 @@ pub trait Subprocess {
     /// # Errors
     /// The child could not be started, timed out (killed), or not waited on.
     fn output(&self, argv: &[String], timeout: Duration) -> io::Result<ChildOutput>;
+
+    /// [`Subprocess::output`] with the working directory `cwd`.
+    /// It refuses by default, so a runner that cannot set one starts nothing
+    /// (#12301).
+    ///
+    /// # Errors
+    /// As [`Subprocess::output`]; a runner without it is `Unsupported`.
+    fn output_in(
+        &self,
+        _argv: &[String],
+        _cwd: &Path,
+        _timeout: Duration,
+    ) -> io::Result<ChildOutput> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this runner cannot set a working directory",
+        ))
+    }
 }
 
 /// [`Subprocess`] over `std::process`, every run bounded.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemSubprocess;
+
+/// Runs `cmd` to completion within `timeout`.
+fn finish(cmd: Command, timeout: Duration) -> io::Result<ChildOutput> {
+    let done = run_bounded(cmd, timeout).map_err(|f| match f {
+        RunFailure::Spawn(e) | RunFailure::Wait(e) => e,
+        RunFailure::Timeout => io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("timed out after {} seconds", timeout.as_secs()),
+        ),
+    })?;
+    Ok(ChildOutput {
+        code: done.status.code(),
+        stdout: String::from_utf8_lossy(&done.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
+    })
+}
 
 fn command(argv: &[String]) -> io::Result<Command> {
     let (program, args) = argv
@@ -96,18 +130,13 @@ impl Subprocess for SystemSubprocess {
     }
 
     fn output(&self, argv: &[String], timeout: Duration) -> io::Result<ChildOutput> {
-        let done = run_bounded(command(argv)?, timeout).map_err(|f| match f {
-            RunFailure::Spawn(e) | RunFailure::Wait(e) => e,
-            RunFailure::Timeout => io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("timed out after {} seconds", timeout.as_secs()),
-            ),
-        })?;
-        Ok(ChildOutput {
-            code: done.status.code(),
-            stdout: String::from_utf8_lossy(&done.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
-        })
+        finish(command(argv)?, timeout)
+    }
+
+    fn output_in(&self, argv: &[String], cwd: &Path, timeout: Duration) -> io::Result<ChildOutput> {
+        let mut cmd = command(argv)?;
+        cmd.current_dir(cwd);
+        finish(cmd, timeout)
     }
 }
 
